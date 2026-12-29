@@ -41,12 +41,16 @@ h2 button { font-weight:inherit }
 .history-text.strong { font-weight:700 }
 .formatted-text { color:var(--detail) }
 .formatted-text :is(h4,h5,h6,p,pre,ul,ol,table) { margin:8px 0 }
+.formatted-text :is(h4,h5,h6) { font-weight:700 }
+.formatted-text h4 { font-size:17px }
+.formatted-text h5 { font-size:15px }
+.formatted-text h6 { font-size:14px }
 .formatted-text :is(ul,ol) { padding-inline-start:22px }
 .formatted-text ol { list-style:decimal }
 .formatted-text li { border:0; padding:0; position:static }
 .formatted-text li::before { content:none }
 .formatted-text pre { white-space:pre-wrap; padding:8px; background:var(--tile) }
-.formatted-text table { border-collapse:collapse }
+.formatted-text table { display:block; overflow-x:auto; overflow-wrap:normal; border-collapse:collapse }
 .formatted-text :is(th,td) { border:1px solid var(--line); padding:3px 6px }
 .formatted-text a, .syntax-key { color:var(--id) }
 .syntax-text { color:var(--hint) }

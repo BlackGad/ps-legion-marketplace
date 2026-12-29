@@ -48,6 +48,7 @@ from legion.core._strategy_models import MilestoneStage
 from legion.core import _place
 from legion.core._run import RunResult
 from legion.host._dashboard_door import DashboardDoor
+from legion.host import _text_parts
 from legion.host._post_refusal import PostRefusalError
 from legion.host._health import Health
 from legion.host._service_folder import ServiceFolder
@@ -73,6 +74,7 @@ from legion.services.takeover.dispatches import dispatch_status
 from prompt_toolkit.application import get_app_session
 from prompt_toolkit.input import PipeInput
 from pydantic import SecretStr
+from pygments.lexers import get_lexer_by_name
 from rich.cells import cell_len
 from strategy_fixtures import (
     SMALL_FOLDER,
@@ -2364,6 +2366,10 @@ def test_words_reasons_and_history_arrive_as_formatted_parts(place: DashboardHom
     backlog = browser_read(place, f"{key}/backlog")
     assert backlog["data"]["project"]["backlog_items"][0]["reason"] == "**Open reason**"
     assert backlog["display"]["project"]["backlog_reasons"][identifier] == {"parts": [["p", None, ["strong", None, "Open reason"]]]}
+    for address in (key, f"{key}/goals", f"{key}/history"):
+        reading = browser_read(place, address)
+        assert reading["data"]["project"]["backlog_items"][0]["reason"] == "**Open reason**"
+        assert "backlog_reasons" not in reading["display"]["project"]
     folder = shop / ".legion/state/history"
     folder.mkdir()
     name = "20260719-1000-backlog-idea.md"
@@ -2415,6 +2421,53 @@ def test_code_blocks_are_coloured_and_unknown_languages_stay_plain(place: Dashbo
             ["pre", None, ["code", None, "    exact text\n"]],
         ]
     }
+
+
+def test_code_colouring_discards_partial_results_after_its_budget(monkeypatch: pytest.MonkeyPatch) -> None:
+    ticks = iter([0.0, 0.1, 0.4, 0.5])
+    monkeypatch.setattr(_text_parts, "monotonic", lambda: next(ticks, 0.6), raising=False)
+    lexer = get_lexer_by_name("python")
+    tokenize = lexer.get_tokens_unprocessed
+    read_tokens: list[str] = []
+
+    def tokens(text: str):
+        for position, kind, value in tokenize(text):
+            read_tokens.append(value)
+            yield position, kind, value
+
+    monkeypatch.setattr(lexer, "get_tokens_unprocessed", tokens)
+    text = "return 3 # example\n"
+    assert _text_parts.code_parts(text, lexer) == [["pre", None, ["code", None, text]]]
+    assert read_tokens == ["return", " "]
+
+
+def test_long_markdown_code_blocks_stay_plain(place: DashboardHome, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(_text_parts, "monotonic", lambda: 0.0)
+    lines = "a\n" * 9_999
+    text = lines + "#!\n"
+    assert owner_words_display(place, f"```python\n{text}```") == {"parts": [["pre", None, ["code", None, text]]]}
+    assert _text_parts.code_parts(text, get_lexer_by_name("python")) == [["pre", None, ["code", None, lines, ["span", "comment", "#!"], "\n"]]]
+
+
+def test_one_long_code_line_skips_colouring(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(_text_parts, "monotonic", lambda: 0.0)
+    lexer = get_lexer_by_name("python")
+    line = "# " + "a" * 3_998
+    assert _text_parts.code_parts(line + "\n", lexer) == [["pre", None, ["code", None, ["span", "comment", line], "\n"]]]
+    text = line + "a\n"
+    assert _text_parts.code_parts(text, lexer) == [["pre", None, ["code", None, text]]]
+
+
+@pytest.mark.parametrize(("language", "limit"), [("xquery", 1_000), ("csharp", 20_000)])
+def test_lexers_with_slow_single_tokens_have_shorter_limits(monkeypatch: pytest.MonkeyPatch, language: str, limit: int) -> None:
+    lexer = get_lexer_by_name(language)
+    monkeypatch.setattr(lexer, "get_tokens_unprocessed", lambda _: pytest.fail("The input should be plain before entering the lexer"))
+    text = "a\n" * (limit // 2) + "a"
+    assert _text_parts.code_parts(text, lexer) == [["pre", None, ["code", None, text]]]
+
+
+def test_numbered_markdown_lists_keep_their_first_number(place: DashboardHome) -> None:
+    assert owner_words_display(place, "3. First\n4. Second") == {"parts": [["ol", 3, ["li", None, "First"], ["li", None, "Second"]]]}
 
 
 def test_line_breaks_of_the_owner_stay(place: DashboardHome) -> None:

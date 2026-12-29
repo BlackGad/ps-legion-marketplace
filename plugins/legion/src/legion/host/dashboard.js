@@ -41,7 +41,7 @@ const syntaxColors = new Set(["key", "text", "number", "word", "comment", "added
 function appendParts(parent, parts) {
   for (const part of parts) {
     if (typeof part === "string") {
-      element("span", parent, part);
+      parent.append(part);
       continue;
     }
     if (!Array.isArray(part)) continue;
@@ -58,6 +58,7 @@ function appendParts(parent, parts) {
       node.rel = "noopener noreferrer";
     }
     if (tag === "span" && syntaxColors.has(extra)) node.className = "syntax-" + extra;
+    if (tag === "ol" && Number.isInteger(extra)) node.start = extra;
     appendParts(node, children);
   }
 }

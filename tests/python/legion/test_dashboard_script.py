@@ -44,7 +44,7 @@ const shell = anything();
 shell.querySelector = () => null;
 const notice = {textContent: ""}, clicked = [], focused = [];
 page.querySelector = selector => selector === "#status" ? status : selector === "#notice" ? notice : selector === "#view" ? shell : anything();
-const made = [];
+const made = [], textNodes = [];
 let detailsStart = 0;
 const detailsNode = anything();
 detailsNode.replaceChildren = () => { detailsStart = made.length; };
@@ -66,6 +66,9 @@ globalThis.getSelection = () => ({isCollapsed: true});
 page.createElement = tag => {
   const node = made[made.push(anything()) - 1];
   node.tag = tag;
+  node.append = (...children) => {
+    for (const child of children) if (typeof child === "string") textNodes.push([tag, child]);
+  };
   node.nextElementSibling = null;
   node.focus = () => focused.push(node.dataset.id);
   return node;
@@ -125,6 +128,9 @@ process.once("beforeExit", async () => {
 process.on("exit", () => {
   const drawn = {projects: projects(), descriptions: descriptions(), texts: strings("textContent"), links: strings("href"), classes: strings("className")};
   drawn.tags = strings("tag");
+  drawn.textNodes = textNodes;
+  drawn.texts.push(...textNodes.map(([, text]) => text));
+  drawn.listStarts = made.filter(node => node.tag === "ol").map(node => node.start).filter(Number.isInteger);
   drawn.anchors = made.filter(node => node.tag === "a").map(node => [node.href, node.target, node.rel]);
   const titles = made.filter(node => node.id === "title").map(node => node.textContent);
   const left = {opened: typeof opened === "string" ? opened : null, panelTitle: titles.at(-1), panelTitles: titles,
@@ -496,6 +502,7 @@ def test_the_script_builds_only_known_tags(tmp_path: Path) -> None:
         identifier: {
             "parts": [
                 ["h4", None, "Heading"],
+                ["ol", 3, ["li", None, "First"]],
                 ["img", "https://example.invalid/image"],
                 ["constructor", None, "Unknown"],
                 ["a", "javascript:sample", "Unsafe"],
@@ -509,7 +516,7 @@ def test_the_script_builds_only_known_tags(tmp_path: Path) -> None:
 
     assert "**Preview**" in result["texts"]
     assert "h4" in result["tags"]
-    assert "Heading" in result["texts"]
+    assert (result["listStarts"], ["h4", "Heading"] in result["textNodes"]) == ([3], True)
     assert "img" not in result["tags"]
     assert "constructor" not in result["tags"]
     assert result["anchors"] == [["https://example.invalid/guide", "_blank", "noopener noreferrer"]]

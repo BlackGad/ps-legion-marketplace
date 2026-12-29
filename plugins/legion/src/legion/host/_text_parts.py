@@ -1,5 +1,6 @@
 from functools import lru_cache
-from itertools import groupby
+from itertools import groupby, takewhile
+from time import monotonic
 
 from markdown_it import MarkdownIt
 from markdown_it.tree import SyntaxTreeNode
@@ -17,6 +18,19 @@ from pygments.token import (
 from pygments.util import ClassNotFound
 
 _MARKDOWN = MarkdownIt("commonmark", {"html": False, "breaks": True}).enable(["table", "strikethrough"])
+_MAX_MARKDOWN_CODE = 20_000
+_COLOR_SECONDS = 0.3
+# A time check between tokens cannot interrupt one slow lexer call.
+_MAX_CODE_LINE = 4_000
+_LEXER_LENGTH_LIMITS = {
+    "C#": 20_000,
+    "Devicetree": 1_000,
+    "LilyPond": 1_000,
+    "Nemerle": 20_000,
+    "Numba_IR": 1_000,
+    "X++": 20_000,
+    "XQuery": 1_000,
+}
 _COLORS = {
     Name.Tag: "key",
     Name.Attribute: "key",
@@ -31,13 +45,17 @@ _COLORS = {
 
 def code_parts(text: str, lexer: Lexer | None) -> list[JsonValue]:
     parts: list[JsonValue] = []
-    if lexer is None:
+    if lexer is None or len(text) > _LEXER_LENGTH_LIMITS.get(lexer.name, len(text)) or any(len(line) > _MAX_CODE_LINE for line in text.split("\n")):
         parts.append(text)
     else:
-        tokens = ((next((color for family, color in _COLORS.items() if token in family), None), word) for _, token, word in lexer.get_tokens_unprocessed(text) if word)
+        deadline = monotonic() + _COLOR_SECONDS
+        bounded = takewhile(lambda _: monotonic() < deadline, lexer.get_tokens_unprocessed(text))
+        tokens = ((next((color for family, color in _COLORS.items() if token in family), None), word) for _, token, word in bounded if word)
         for color, group in groupby(tokens, key=lambda item: item[0]):
             words = "".join(word for _, word in group)
             parts.append(["span", color, words] if color else words)
+        if monotonic() >= deadline:
+            parts = [text]
     return [["pre", None, ["code", None, *parts]]]
 
 
@@ -65,7 +83,7 @@ def _parts(node: SyntaxTreeNode) -> list[JsonValue]:
         case "code_inline":
             return [["code", None, node.content]]
         case "fence" | "code_block":
-            return code_parts(node.content, _lexer(node.info))
+            return code_parts(node.content, _lexer(node.info) if len(node.content) <= _MAX_MARKDOWN_CODE else None)
         case "softbreak" | "hardbreak":
             return [["br", None]]
     children = [part for child in node.children for part in _parts(child)]
@@ -75,7 +93,7 @@ def _parts(node: SyntaxTreeNode) -> list[JsonValue]:
         href = node.attrGet("href")
         return [["a", href, *children]] if isinstance(href, str) and href.lower().startswith(("http://", "https://")) else children
     tag = f"h{min(int(node.tag[1]) + 3, 6)}" if node.type == "heading" else node.tag
-    return [[tag, None, *children]]
+    return [[tag, node.attrGet("start") if tag == "ol" else None, *children]]
 
 
 @lru_cache(maxsize=256)

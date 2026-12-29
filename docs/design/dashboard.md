@@ -398,7 +398,7 @@ sequenceDiagram
 
 The service turns Markdown into parts for headings, lists, tables, links and code. The browser builds these from a fixed list of tags and displays HTML in Markdown as text. It keeps the owner's line breaks. Only `http` and `https` links can be clicked, and they open in a new tab. A picture inside Markdown shows its description.
 
-Pygments colours a code block by the language named on it. A block with no known language stays plain.
+Pygments colours a Markdown code block with a known language up to 20,000 characters, with up to 4,000 characters per line. Devicetree, LilyPond, Numba IR and XQuery have a 1,000-character limit. The code renderer caps C#, Nemerle and X++ at 20,000 characters. It checks a 0.3-second colouring budget between tokens and shows the whole block as plain code when a limit is reached.
 
 | Shown as Markdown | Always plain |
 | --- | --- |

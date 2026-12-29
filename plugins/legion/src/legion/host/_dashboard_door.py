@@ -203,7 +203,7 @@ class DashboardDoor:
                 "closing": project.closing,
                 "milestone_states": project.milestone_states,
                 "opened_words": words,
-                "backlog_reasons": {item.id: MarkdownText(item.reason) for item in details.backlog_items},
+                "backlog_reasons": {item.id: MarkdownText(item.reason) for item in details.backlog_items} if place == f"{details.id}/backlog" else {},
             }
             if details.history is not None:
                 opened = details.history.opened
