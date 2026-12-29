@@ -68,9 +68,9 @@ You and the overseer agree on the goal and the plan; then it breaks the plan int
 
 ### See where everything stands
 
-![The dashboard shows a project's goal with its milestones, the work going on now, the Inbox, the backlog and the tasks of the current milestone.](docs/images/dashboard.png)
+![The dashboard page of the project shop: a menu with its goals, backlog and history, two goals, two requests that need you, the Guardian's story with the conversation and the running tasks, the current milestone and the Inbox.](docs/images/dashboard.png)
 
-When several members work at once, you want one place that says what is going on. The dashboard shows where each project stands: its goal, the milestone you are in, who works on what and why, and what waits for you. Look at everything, at one project or at one Guardian, and open any part for the details.
+When several members work at once, you want one place that says what is going on. The dashboard shows where each project stands: its goal, the milestone you are in, who works on what and why, and what waits for you. Look at everything, at one project or at one Guardian, and open any part for the details. Each project also has pages for its goals, its backlog and its finished work.
 
 Open it in your browser:
 

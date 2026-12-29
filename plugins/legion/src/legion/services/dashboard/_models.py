@@ -71,6 +71,7 @@ class DashboardProblem(BaseModel):
     id: str | None = None  # The Guardian or the project it stands at.
     message: str
     fix: str | None = None
+    roadmap: bool = Field(default=False, exclude=True)
 
 
 class DashboardLetter(BaseModel):
@@ -134,4 +135,14 @@ class Dashboard(BaseModel):
 
     @property
     def work_problems(self) -> list[DashboardProblem]:
-        return [problem for problem in self.problems if problem.about != "guardian"]
+        seen_roadmaps: set[str | None] = set()
+        shown = []
+        for problem in self.problems:
+            if problem.about == "guardian":
+                continue
+            if not problem.roadmap:
+                shown.append(problem)
+            elif problem.id not in seen_roadmaps:
+                seen_roadmaps.add(problem.id)
+                shown.append(DashboardProblem(about="project", id=problem.id, message="The roadmap has damaged files. Ask your Guardian."))
+        return shown
