@@ -73,13 +73,13 @@ page.createElement = tag => {
   const node = made[made.push(anything()) - 1];
   node.tag = tag;
   if (scenario.fileRefresh && tag === "div") {
-    let text, fileBody = false;
+    let text;
     Object.defineProperty(node, "textContent", {
       get: () => text,
       set: value => {
         // A shorter body can clamp the dialog's scroll position during replacement.
-        if (fileBody) dialog.scrollTop = 0;
-        if (value === "Loading…") fileBody = true;
+        if (node.fileBody === true) dialog.scrollTop = 0;
+        if (value === "Loading…") node.fileBody = true;
         text = value;
       },
     });
@@ -105,7 +105,10 @@ globalThis.fetch = async (path, options) => {
   if (path === "/dashboard/key" && options.headers.Authorization === "Bearer fresh") return {ok: true, status: 200, json: async () => ({key: "new-key"})};
   if (path.startsWith("/dashboard/file")) {
     const refresh = scenario.fileRefresh && requests.filter(([url]) => url.startsWith("/dashboard/file")).length > 1;
-    if (scenario.holdFile || refresh) await new Promise(resolve => { releaseFile = resolve; });
+    if (scenario.holdFile || refresh) {
+      const status = await new Promise(resolve => { releaseFile = resolve; });
+      if (status) return {ok: false, status};
+    }
     return {ok: true, status: 200, json: async () => ({parts: [["p", null, refresh ? "Updated fixture" : "Opened fixture"]]})};
   }
   const answer = scenario.answer;
@@ -155,6 +158,13 @@ process.once("beforeExit", async () => {
     scenario.loadingAgain = made.slice(detailsStart).some(node => node.textContent === "Loading…");
     dialog.scrollTop = 910;
   }
+  if (scenario.failRefresh) {
+    releaseFile(500);
+    await new Promise(resolve => setImmediate(resolve));
+    scenario.fileTextAfterFailure = made.slice(detailsStart).find(node => node.fileBody === true)?.textContent;
+    scenario.scrollAfterFailure = dialog.scrollTop;
+    await read();
+  }
   releaseFile?.();
   if (scenario.flush) setImmediate(() => read());
 });
@@ -168,7 +178,8 @@ process.on("exit", () => {
   const titles = made.filter(node => node.id === "title").map(node => node.textContent);
   const left = {opened: typeof opened === "string" ? opened : null, panelTitle: titles.at(-1), panelTitles: titles,
     detailTitle: made.slice(detailsStart).findLast(node => node.id === "title")?.textContent ?? null,
-    notice: notice.textContent, panelStatus: panelStatus.textContent, detailsKept: scenario.detailsKept, loadingAgain: scenario.loadingAgain, scroll: dialog.scrollTop,
+    notice: notice.textContent, panelStatus: panelStatus.textContent, detailsKept: scenario.detailsKept, loadingAgain: scenario.loadingAgain,
+    scroll: dialog.scrollTop, fileTextAfterFailure: scenario.fileTextAfterFailure, scrollAfterFailure: scenario.scrollAfterFailure,
     fileRows: made.filter(node => String(node.dataset.id).startsWith("detail:file:")).map(node => node.className), clicked, actions, focused: focused.at(-1) ?? null};
   console.log(JSON.stringify({...drawn, ...left, status: status.textContent, stored: Object.fromEntries(stored), requests}));
 });
@@ -1080,6 +1091,21 @@ def test_an_open_file_is_fetched_again_only_after_a_change(tmp_path: Path) -> No
     assert result["requests"].count(["/dashboard/file?" + urlencode({"place": file}), "Bearer k"]) == 2
     assert result["detailsKept"]
     assert not result["loadingAgain"]
+    assert "Updated fixture" in result["texts"]
+    assert result["scroll"] == 910
+
+
+@pytest.mark.integration
+def test_failed_refresh_keeps_the_file_and_retries_on_an_unchanged_reading(tmp_path: Path) -> None:
+    place, source, address, file, steps = artifact_page(tmp_path)
+    before = browser_read(place, address)
+    source.write_bytes(b"# New fixture with a different size")
+    after = browser_read(place, address)
+    result = opened(tmp_path, answer=before, after=after, fileRefresh=True, failRefresh=True, **steps)
+    assert "Opened fixture" in result["texts"]
+    assert result["fileTextAfterFailure"] == ""
+    assert result["scrollAfterFailure"] == 910
+    assert result["requests"].count(["/dashboard/file?" + urlencode({"place": file}), "Bearer k"]) == 3
     assert "Updated fixture" in result["texts"]
     assert result["scroll"] == 910
 

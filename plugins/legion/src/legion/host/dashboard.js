@@ -205,7 +205,7 @@ function opener(parent, id, text, render, style, address) {
 
 function showPanel(node) {
   if (node.file && activeFile?.address === node.file.address) {
-    if (activeFile.version !== node.file.version) {
+    if (activeFile.retry || activeFile.version !== node.file.version) {
       activeFile = {...activeFile, ...node.file};
       readFile(activeFile);
     }
@@ -720,6 +720,7 @@ function filePanel(file) {
 }
 
 async function readFile(file) {
+  file.retry = false;
   try {
     const reply = await request("/dashboard/file?" + new URLSearchParams({place:file.address}), key);
     if (activeFile !== file) return;
@@ -732,8 +733,11 @@ async function readFile(file) {
     const answer = await reply.json();
     if (activeFile !== file) return;
     replaceFileText(file, answer);
+    file.hasText = Array.isArray(answer.parts);
   } catch {
-    if (activeFile === file) replaceFileText(file, {problem:"This file could not be read. Try again."});
+    if (activeFile !== file) return;
+    if (file.hasText) file.retry = true;
+    else replaceFileText(file, {problem:"This file could not be read. Try again."});
   }
 }
 
@@ -1184,7 +1188,10 @@ async function read() {
     if (!current()) return;
     setStatus("");
     const snapshot = JSON.stringify({...answer.data, read_at:answer.data.read_at.slice(0, 16), display:answer.display});
-    if (previous === snapshot) return;
+    if (previous === snapshot) {
+      if (activeFile?.retry) readFile(activeFile);
+      return;
+    }
     data = answer.data;
     ({known, work:display = {}, project:projectView, history:historyPage, artifacts, roles, guardian_repairs:guardianRepairs, quiet:quietIds = []} = answer.display);
     work = (data.runs || []).map(run => ({...run, uid:"run:" + run.id, projects:run.project ? [run.project] : []}));
