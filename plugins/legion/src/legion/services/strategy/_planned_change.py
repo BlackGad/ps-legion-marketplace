@@ -221,10 +221,10 @@ class ChangePlanner:
         desired = raw.get("status", old.status)
         if kind == "milestone" and place.goal != NO_GOAL and target.goal_id == NO_GOAL and (old.status in ("done", "dropped") or desired in ("done", "dropped")):
             raise StrategyError("finish it where it is")
-        if item.force and desired == old.status:
+        filing_done_goal = kind == "goal" and desired == old.status == "done"
+        if item.force and desired == old.status and not filing_done_goal:
             return Outcome({"skip": "already done", "item": _dict(old)})
         update_waiting = desired == "waiting" and "waitingOn" in raw
-        filing_done_goal = kind == "goal" and desired == old.status == "done"
         finishing = desired in ("done", "dropped") and (desired != old.status or filing_done_goal)
         changing = {"status", "waitingOn"} if update_waiting else {"status"}
         saved_result = getattr(old, "result", None)

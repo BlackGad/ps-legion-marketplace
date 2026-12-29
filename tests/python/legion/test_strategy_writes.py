@@ -275,10 +275,17 @@ def force_write(repo: Path, request: dict[str, Any]) -> dict[str, Any]:
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize("kind", ["goal", "milestone"])
-def test_force_drops_only_what_was_open(shared_repo: Path, kind: str) -> None:
+@pytest.mark.parametrize(("kind", "already_done"), [("goal", False), ("milestone", False), ("goal", True)], ids=["goal", "milestone", "done-goal"])
+def test_force_drops_only_what_was_open(shared_repo: Path, kind: str, already_done: bool) -> None:
     repo = shared_repo
+    if already_done:
+        path = f"{FORCE_GOAL}/goal.json"
+        write_json(repo / ".legion/state" / path, {**stored(repo, path), "status": "done", "result": "Checked earlier.", "finishedAt": "2026-11-02T09:00:00Z"})
+        git(repo, "add", f".legion/state/{path}")
+        git(repo, "commit", "--quiet", "-m", "Save an older done goal")
     request = force_finish(repo, kind)
+    if already_done:
+        del request["item"]["result"]
     refusal = open_refusal(repo, request)
     owner = repo
     assert "Settle running members" in refusal["ask"]
@@ -299,6 +306,9 @@ def test_force_drops_only_what_was_open(shared_repo: Path, kind: str) -> None:
         assert 'reason: "The remaining work is optional."' in record
         assert 'waitingOn: "CI"' in record
         assert 'outcome: "done"' in record
+        if already_done:
+            assert 'result: "Checked earlier."' in record
+            assert 'finished: "2026-11-02T09:00:00Z"' in record
     else:
         dropped = stored(repo, f"{FORCE_MILESTONE}/tasks/3.json")
         assert dropped["status"] == "dropped"
@@ -382,6 +392,7 @@ def test_force_without_open_children_uses_normal_finish_rules(tagged_repo: Path,
 
 def test_force_ignores_changes_elsewhere(tagged_repo: Path) -> None:
     request = force_finish(tagged_repo, "milestone")
+    request["tags"] = open_refusal(tagged_repo, request)["tags"]
     file = f"goals/{SIDE}/goal.json"
     request["tags"].update(goals_show(tagged_repo, SIDE).tags)
     request["tags"][f"{FORCE_MILESTONE}/tasks/99.md"] = "none"
