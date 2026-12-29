@@ -9,19 +9,15 @@ import sys
 import tarfile
 import time
 from collections.abc import Callable, Iterator
-from contextlib import ExitStack, contextmanager, suppress
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import IO
 from uuid import uuid4
 
 from legion.core import _home
-from legion.core._attachment_inbox import (
-    DELIVERY_FAILED,
-    INBOX,
-    portable_name,
-    windows_device_name,
-)
+from legion.core._attachment_inbox import DELIVERY_FAILED, INBOX, portable_name
+from legion.core._regular_file import NotRegularFileError, open_regular, plain_local_path
 
 WARNING_BYTES = 1024**3
 _CHUNK_BYTES = 1024**2
@@ -50,22 +46,7 @@ def identity(sources: list[Path]) -> str | None:
 
 
 def _portable_path(source: Path) -> bool:
-    if source.anchor.startswith(("//", "\\\\")):
-        return False
-    for part in source.parts[1:]:
-        if part == ".." or any(char in part for char in (":", "\\", "\0")):
-            return False
-        if os.name == "nt" and (part.endswith((".", " ")) or windows_device_name(part)):
-            return False
-    return portable_name(source.name)
-
-
-def _regular(info: os.stat_result) -> bool:
-    return stat.S_ISREG(info.st_mode) and info.st_nlink == 1
-
-
-def _open_readonly(name: str, flags: int) -> int:
-    return os.open(name, flags | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
+    return plain_local_path(source) and portable_name(source.name)
 
 
 def _stderr_progress(message: str) -> None:
@@ -82,21 +63,11 @@ def _progress(deadline: float, report: Callable[[str], None] = _stderr_progress)
 
 @contextmanager
 def _open_regular(source: Path, error: str, *, stop_root: Path | None = None) -> Iterator[tuple[IO[bytes], int]]:
-    with ExitStack() as handles:
-        try:
-            root = Path(source.anchor) if stop_root is None else stop_root
-            if (stop_root is None and _home.is_reparse(root)) or not _home.owner_path_safe(source, root):
-                raise AttachmentError(error)
-            original = source.lstat()
-            if not _regular(original):
-                raise AttachmentError(error)
-            incoming = handles.enter_context(open(source, "rb", buffering=0, opener=_open_readonly))
-            opened = os.fstat(incoming.fileno())
-            if not _regular(opened) or not os.path.samestat(original, opened):
-                raise AttachmentError(error)
-        except (OSError, ValueError):
-            raise AttachmentError(error) from None
-        yield incoming, opened.st_size
+    try:
+        with open_regular(source, stop_root=stop_root) as opened:
+            yield opened
+    except NotRegularFileError:
+        raise AttachmentError(error) from None
 
 
 def _copy(source: Path, output: Path, position: int, progress_at: float, report: Callable[[str], None]) -> tuple[int, float]:

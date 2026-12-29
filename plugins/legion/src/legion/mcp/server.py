@@ -16,6 +16,7 @@ from legion.reports._answer import Answer, failure
 from legion.core import _stop_event
 from legion.core._home import checked_home, legion_home
 from legion.core._launch_record import MEMBER, is_member
+from legion.mcp._artifacts_tool import add_artifacts_tool
 from legion.mcp._bridge import MEMBER_BRIDGE_REFUSAL, JsonObject
 from legion.mcp._call_checks import check_tool_calls
 from legion.mcp._context_tools import add_context_tools
@@ -45,6 +46,7 @@ def build(home: Optional[Path] = None) -> FastMCP:
     add_inbox_tools(server)
     add_roadmap_tools(server, home)
     add_story_tool(server, home)
+    add_artifacts_tool(server)
 
     check_tool_calls(server, home)
     return server

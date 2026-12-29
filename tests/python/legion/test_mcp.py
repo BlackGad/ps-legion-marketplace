@@ -204,6 +204,7 @@ def test_all_hosts_register_same_installed_command() -> None:
                 "inbox_write",
                 "inbox_owner",
                 "story",
+                "artifacts",
             ],
         }
     }

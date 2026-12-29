@@ -18,6 +18,7 @@ from legion.console._action_group import ActionGroup
 from legion.console._page import Page, confirm_danger
 from legion.console._text_page import TextPage
 from legion.core._atomic_write import FileChangedError
+from legion.services.artifacts import guardian_packs
 from legion.services.guardians._guardian import validate_name
 from legion.services.guardians._guardian_delete import delete_guardian
 from legion.services.guardians._guardian_store import GuardianDetails, missing_guardian_record
@@ -123,15 +124,20 @@ class GuardianPage:
             self.stores.guardians.edit_guardian(guardian, lambda record: replace(record, name=name))
 
     def delete(self, identifier: str, name: str) -> bool:
+        packs = guardian_packs(self.stores.home, identifier).ids()
+        warning = "This cannot be undone."
+        if packs:
+            count = "1 pack is" if len(packs) == 1 else f"{len(packs)} packs are"
+            warning = f"Its {count} deleted too. {warning}"
         box = DangerBox(
             "Delete this Guardian?",
             {"Guardian": Cell(name, role="guardian")},
-            "This cannot be undone.",
+            warning,
             "delete",
         )
         if not confirm_danger(box, color=self.color):
             return False
-        delete_guardian(self.stores, identifier)
+        delete_guardian(self.stores, identifier, packs)
         return True
 
     def _edit_text(self, guardian: str, name: str, field: GuardianTextField) -> None:

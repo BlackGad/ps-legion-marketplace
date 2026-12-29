@@ -409,6 +409,32 @@ def test_dismiss_checks_for_new_dispatches_and_lanes_at_confirmation(repo: Path,
 
 
 @pytest.mark.integration
+def test_dismiss_names_the_packs_and_stops_at_new_ones(repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    set_up("private")
+    docs = repo / ".legion/docs"
+    shown = docs / "20260314-174455-ab12"
+    shown.mkdir(parents=True)
+    (shown / "Notes.txt").touch()
+    late = docs / "20260314-174456-ab12"
+
+    class ConfirmWithPack(io.StringIO):
+        def readline(self, size: int = -1, /) -> str:
+            with guard(repo, timeout=0):
+                late.mkdir()
+                (late / "index.json").write_text('{"title":"Notes"}', encoding="utf-8")
+            return super().readline(size)
+
+    monkeypatch.setattr(sys, "stdin", ConfirmWithPack("y\n"))
+    code = run(["dismiss"])
+    output = capsys.readouterr()
+    assert "Pack deleted with it: 1." in output.out
+    assert output.err == f"New packs since the question: {late.name}. Start again to review them.\n"
+    assert code == 1
+    assert shown.is_dir()
+    assert late.is_dir()
+
+
+@pytest.mark.integration
 @pytest.mark.parametrize("registered_repo", ["current", "different"])
 def test_dismiss_only_counts_other_launches_in_this_repo(repo: Path, registered_repo: str, monkeypatch: pytest.MonkeyPatch) -> None:
     set_up("private")
