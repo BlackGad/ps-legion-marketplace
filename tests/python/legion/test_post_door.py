@@ -76,7 +76,6 @@ from post_fixtures import (
     skill_source,
 )
 from pydantic import SecretStr
-from pygments.lexers import get_lexer_by_name
 from starlette.types import Message, Receive
 from strategy_fixtures import write_json
 from test_dashboard import ARTIFACT_NAME, PACK, artifact
@@ -1579,19 +1578,6 @@ def test_large_or_binary_text_says_why_it_is_not_shown(artifact_browser: Artifac
     (folder / "wide.md").write_bytes("# A heading".encode("utf-16"))
     response = browser.get("/dashboard/file", params={"place": f"{repo_key(shop)}/artifacts/{PACK}/wide.md"}, headers=view)
     assert response.json() == {"parts": [["h4", None, "A heading"]]}
-
-
-def test_a_full_file_with_a_slow_lexer_stays_plain(artifact_browser: ArtifactBrowser, monkeypatch: pytest.MonkeyPatch) -> None:
-    _, shop, folder, browser, view = artifact_browser
-    source = "a\n" * (128 * 1024)
-    (folder / "sample.xq").write_bytes(source.encode())
-
-    def slow(*_args: object) -> None:
-        pytest.fail("The XQuery lexer must not run on a file this large")
-
-    monkeypatch.setattr(type(get_lexer_by_name("xquery")), "get_tokens_unprocessed", slow)
-    response = browser.get("/dashboard/file", params={"place": f"{repo_key(shop)}/artifacts/{PACK}/sample.xq"}, headers=view)
-    assert response.json() == {"parts": [["pre", None, ["code", None, source]]]}
 
 
 def test_a_listed_hard_link_returns_the_read_error(artifact_browser: ArtifactBrowser) -> None:

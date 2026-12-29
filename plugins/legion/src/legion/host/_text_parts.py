@@ -6,7 +6,7 @@ from markdown_it import MarkdownIt
 from markdown_it.tree import SyntaxTreeNode
 from pydantic import JsonValue
 from pygments.lexer import Lexer
-from pygments.lexers import get_lexer_by_name, get_lexer_for_filename
+from pygments.lexers import find_lexer_class_by_name, find_lexer_class_for_filename
 from pygments.token import (
     Comment,
     Generic,
@@ -18,11 +18,45 @@ from pygments.token import (
 from pygments.util import ClassNotFound
 
 _MARKDOWN = MarkdownIt("commonmark", {"html": False, "breaks": True}).enable(["table", "strikethrough"])
-_COLOR_SECONDS = 0.3
+_COLOR_SECONDS = 1.0
 # A time check between tokens cannot interrupt a slow lexer call.
 _CODE_LIMITS = {
     **dict.fromkeys(("Diff", "INI", "JSON", "SQL", "TOML"), 256 * 1024),
     **dict.fromkeys(("YAML", "Bash", "PowerShell", "Python"), 32 * 1024),
+    **dict.fromkeys(
+        (
+            "JavaScript",
+            "TypeScript",
+            "JSX",
+            "TSX",
+            "HTML",
+            "XML",
+            "CSS",
+            "SCSS",
+            "C",
+            "C++",
+            "C#",
+            "Java",
+            "Kotlin",
+            "Go",
+            "Rust",
+            "Ruby",
+            "PHP",
+            "Swift",
+            "Lua",
+            "Perl",
+            "S",
+            "Docker",
+            "Makefile",
+            "Batchfile",
+            "Properties",
+            "GraphQL",
+            "Protocol Buffer",
+            "Terraform",
+            "Markdown",
+        ),
+        4_000,
+    ),
 }
 _COLORS = {
     Name.Tag: "key",
@@ -36,12 +70,13 @@ _COLORS = {
 }
 
 
-def code_parts(text: str, lexer: Lexer | None) -> list[JsonValue]:
-    parts: list[JsonValue] = []
-    if lexer is None or len(text) > _CODE_LIMITS.get(lexer.name, 4_000):
-        parts.append(text)
-    else:
-        deadline = monotonic() + _COLOR_SECONDS
+def code_parts(text: str, lexer_class: type[Lexer] | None, deadline: float) -> list[JsonValue]:
+    parts: list[JsonValue] = [text]
+    limit = _CODE_LIMITS.get(lexer_class.name) if lexer_class is not None else None
+    if lexer_class is not None and limit is not None and len(text) <= limit and monotonic() < deadline:
+        # Markdown examples must not hand their inner fences to arbitrary lexers.
+        lexer = lexer_class(handlecodeblocks=False)
+        parts = []
         source = text.replace("\r\n", "\n")
         if source and not source.endswith("\n"):
             source += "\n"
@@ -56,20 +91,17 @@ def code_parts(text: str, lexer: Lexer | None) -> list[JsonValue]:
 
 
 def file_parts(name: str, text: str, *, markdown: bool) -> list[JsonValue]:
+    deadline = monotonic() + _COLOR_SECONDS
     if markdown:
-        return _markdown_parts(text)
-    try:
-        # A short sample is enough to choose between lexers with the same suffix.
-        lexer = get_lexer_for_filename(name, text[:1000])
-    except ClassNotFound:
-        lexer = None
-    return code_parts(text, lexer)
+        return _markdown_parts(text, deadline)
+    # A short sample is enough to choose between lexers with the same suffix.
+    return code_parts(text, find_lexer_class_for_filename(name, text[:1000]), deadline)
 
 
-def _lexer(info: str) -> Lexer | None:
+def _lexer_class(info: str) -> type[Lexer] | None:
     if words := info.split():
         try:
-            return get_lexer_by_name(words[0])
+            return find_lexer_class_by_name(words[0])
         except ClassNotFound:
             pass
     return None
@@ -81,7 +113,7 @@ def _image_text(node: SyntaxTreeNode) -> str:
     return "".join(_image_text(child) for child in node.children) if node.children else node.content
 
 
-def _parts(node: SyntaxTreeNode) -> list[JsonValue]:
+def _parts(node: SyntaxTreeNode, deadline: float) -> list[JsonValue]:
     match node.type:
         case "text":
             return [node.content] if node.content else []
@@ -90,10 +122,11 @@ def _parts(node: SyntaxTreeNode) -> list[JsonValue]:
         case "code_inline":
             return [["code", None, node.content]]
         case "fence" | "code_block":
-            return code_parts(node.content, _lexer(node.info))
+            lexer_class = _lexer_class(node.info) if monotonic() < deadline else None
+            return code_parts(node.content, lexer_class, deadline)
         case "softbreak" | "hardbreak":
             return [["br", None]]
-    children = [part for child in node.children for part in _parts(child)]
+    children = [part for child in node.children for part in _parts(child, deadline)]
     if node.is_root or node.hidden or not node.tag:
         return children
     if node.type == "link":
@@ -103,9 +136,9 @@ def _parts(node: SyntaxTreeNode) -> list[JsonValue]:
     return [[tag, node.attrGet("start") if tag == "ol" else None, *children]]
 
 
-def _markdown_parts(text: str) -> list[JsonValue]:
+def _markdown_parts(text: str, deadline: float) -> list[JsonValue]:
     try:
-        return _parts(SyntaxTreeNode(_MARKDOWN.parse(text)))
+        return _parts(SyntaxTreeNode(_MARKDOWN.parse(text)), deadline)
     except RecursionError:
         # Inline emphasis can nest more deeply than the parser's block limit.
         return [text]
@@ -113,4 +146,4 @@ def _markdown_parts(text: str) -> list[JsonValue]:
 
 @lru_cache(maxsize=256)
 def markdown_parts(text: str) -> list[JsonValue]:
-    return _markdown_parts(text)
+    return _markdown_parts(text, monotonic() + _COLOR_SECONDS)

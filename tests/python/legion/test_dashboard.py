@@ -78,7 +78,8 @@ from legion.services.takeover.dispatches import dispatch_status
 from prompt_toolkit.application import get_app_session
 from prompt_toolkit.input import PipeInput
 from pydantic import SecretStr
-from pygments.lexers import get_lexer_by_name
+from pygments.lexer import Lexer
+from pygments.lexers import find_lexer_class, get_lexer_by_name
 from rich.cells import cell_len
 from starlette.requests import Request
 from strategy_fixtures import (
@@ -2495,18 +2496,18 @@ def test_code_blocks_are_coloured_and_unknown_languages_stay_plain(place: Dashbo
 def test_code_colouring_discards_partial_results_after_its_budget(monkeypatch: pytest.MonkeyPatch) -> None:
     ticks = iter([0.0, 0.1, 0.4, 0.5])
     monkeypatch.setattr(_text_parts, "monotonic", lambda: next(ticks, 0.6), raising=False)
-    lexer = get_lexer_by_name("python")
-    tokenize = lexer.get_tokens_unprocessed
+    lexer_type = type(get_lexer_by_name("python"))
+    tokenize = lexer_type.get_tokens_unprocessed
     read_tokens: list[str] = []
 
-    def tokens(text: str):
-        for position, kind, value in tokenize(text):
+    def tokens(lexer: Lexer, text: str):
+        for position, kind, value in tokenize(lexer, text):
             read_tokens.append(value)
             yield position, kind, value
 
-    monkeypatch.setattr(lexer, "get_tokens_unprocessed", tokens)
+    monkeypatch.setattr(lexer_type, "get_tokens_unprocessed", tokens)
     text = "return 3 # example\n"
-    assert _text_parts.code_parts(text, lexer) == [["pre", None, ["code", None, text]]]
+    assert _text_parts.code_parts(text, lexer_type, 0.3) == [["pre", None, ["code", None, text]]]
     assert read_tokens == ["return", " "]
 
 
@@ -2533,11 +2534,49 @@ def test_yaml_colouring_stops_at_the_common_language_limit(markdown: bool, monke
     assert _text_parts.file_parts(name, above_source, markdown=markdown) == [["pre", None, ["code", None, above]]]
 
 
-def test_unknown_lexer_budget_keeps_long_markdown_code_plain(place: DashboardHome, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_code_colouring_limits_name_installed_lexers() -> None:
+    assert all(find_lexer_class(name) is not None for name in _text_parts._CODE_LIMITS)
+
+
+@pytest.mark.parametrize("nested", [False, True], ids=["direct", "inside-markdown-example"])
+def test_unlisted_lexer_keeps_short_markdown_code_plain(place: DashboardHome, monkeypatch: pytest.MonkeyPatch, nested: bool) -> None:
     lexer_type = type(get_lexer_by_name("mako"))
     monkeypatch.setattr(lexer_type, "get_tokens_unprocessed", lambda *_: pytest.fail("The lexer should not be entered"))
-    text = "\n" * 4_001
-    assert owner_words_display(place, f"```mako\n{text}```") == {"parts": [["pre", None, ["code", None, text]]]}
+    text = "Short template\n"
+    fence = f"```mako\n{text}```"
+    if nested:
+        assert owner_words_display(place, f"~~~~markdown\n{fence}\n~~~~") == {
+            "parts": [["pre", None, ["code", None, ["span", "text", "```mako"], "\n", ["span", "text", text + "```\n"]]]],
+        }
+    else:
+        assert owner_words_display(place, fence) == {"parts": [["pre", None, ["code", None, text]]]}
+
+
+def test_markdown_fences_share_one_colouring_deadline(monkeypatch: pytest.MonkeyPatch) -> None:
+    elapsed = 0.0
+    entered: list[str] = []
+    lexer_type = type(get_lexer_by_name("python"))
+    tokenize = lexer_type.get_tokens_unprocessed
+
+    def tokens(lexer: Lexer, source: str):
+        nonlocal elapsed
+        entered.append(source)
+        elapsed += 0.25
+        yield from tokenize(lexer, source)
+
+    monkeypatch.setattr(lexer_type, "get_tokens_unprocessed", tokens)
+    monkeypatch.setattr(_text_parts, "monotonic", lambda: elapsed)
+    snippets = [f"# Section {number}\n" for number in range(5)]
+    text = "\n".join(f"```python\n{snippet}```\n" for snippet in snippets)
+
+    assert _text_parts.file_parts("sample.md", text, markdown=True) == [
+        ["pre", None, ["code", None, ["span", "comment", "# Section 0"], "\n"]],
+        ["pre", None, ["code", None, ["span", "comment", "# Section 1"], "\n"]],
+        ["pre", None, ["code", None, ["span", "comment", "# Section 2"], "\n"]],
+        ["pre", None, ["code", None, snippets[3]]],
+        ["pre", None, ["code", None, snippets[4]]],
+    ]
+    assert entered == snippets[:4]
 
 
 def test_numbered_markdown_lists_keep_their_first_number(place: DashboardHome) -> None:
