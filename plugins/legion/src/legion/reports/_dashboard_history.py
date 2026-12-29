@@ -8,8 +8,15 @@ from itertools import groupby
 from legion.console import Cell, Lines, View
 from legion.console._box import Box
 from legion.console._box_row import BoxRow
+from legion.console._cell import CellRole
 from legion.services.dashboard._models import ProjectDetails
 from legion.services.strategy import _history
+
+
+@dataclass(frozen=True)
+class MarkdownText:
+    text: str
+    role: CellRole | None = None
 
 
 @dataclass(frozen=True)
@@ -68,8 +75,8 @@ _FACT_LABELS = {
 _PRESENTED_FACTS = {*_FACT_LABELS, "id", "kind", "title", "outcome", "closed", "tracker", "fromBacklog"}
 
 
-def _fact_lines(facts: dict[str, object]) -> list[Cell]:
-    shown = []
+def _fact_lines(facts: dict[str, object]) -> list[Cell | MarkdownText]:
+    shown: list[Cell | MarkdownText] = []
     for key, label in _FACT_LABELS.items():
         value = facts.get(key)
         if not isinstance(value, str) or value == _history.NOT_RECORDED:
@@ -83,7 +90,11 @@ def _fact_lines(facts: dict[str, object]) -> list[Cell]:
                 pass
             else:
                 value = f"{at.day} {month_name[at.month]} {at.year} at {at:%H:%M:%S} UTC"
-        shown.extend([Cell(label, role="strong"), *(Cell(line) for line in value.split("\n"))])
+        shown.append(Cell(label, role="strong"))
+        if key == "parkedBecause":
+            shown.append(MarkdownText(value))
+        else:
+            shown.extend(Cell(line) for line in value.split("\n"))
     tracker = facts.get("tracker")
     if isinstance(tracker, dict):
         provider = tracker.get("provider", "")
@@ -96,7 +107,7 @@ def _fact_lines(facts: dict[str, object]) -> list[Cell]:
     return shown
 
 
-def _story(heading: str, header: list[str], body: list[str]) -> list[Cell]:
+def _story(heading: str, header: list[str], body: list[str]) -> list[Cell | MarkdownText]:
     facts: dict[str, object] = {}
     extra = []
     words = []
@@ -116,20 +127,20 @@ def _story(heading: str, header: list[str], body: list[str]) -> list[Cell]:
         elif line and line not in (_history.OWNER_HEADING, f"# {facts.get('title')}"):
             extra.append(Cell(line))
 
-    shown = []
+    shown: list[Cell | MarkdownText] = []
     if heading:
         outcome = facts.get("outcome")
         shown.append(Cell(f"{heading} · {outcome}" if outcome else heading, role="strong"))
     shown.extend(_fact_lines(facts))
     if words and words != [_history.NOT_RECORDED]:
-        shown.extend([Cell("Your words", role="strong"), *(Cell(word, role="owner") for word in words)])
+        shown.extend([Cell("Your words", role="strong"), MarkdownText("\n".join(words), role="owner")])
     return [*shown, *extra]
 
 
-def history_lines(text: str) -> list[Cell]:
+def history_lines(text: str) -> list[Cell | MarkdownText]:
     lines = [line.removesuffix("\r") for line in text.split("\n")]
     if lines[:2] != ["---", _history.MARK]:
-        return [Cell(line) for line in lines]
+        return [MarkdownText("\n".join(lines))]
     closing = lines.index("---", 2)
     body = lines[closing + 1 :]
     if _history.INSIDE_HEADING not in body:
@@ -157,14 +168,19 @@ def history_lines(text: str) -> list[Cell]:
     return shown
 
 
-def history_detail(details: ProjectDetails) -> list[Cell]:
+def history_detail(details: ProjectDetails) -> list[Cell | MarkdownText]:
     opened = details.history.opened if details.history else None
     return history_lines(opened.text) if opened and opened.text is not None else []
 
 
 def history_boxes(details: ProjectDetails) -> list[Box]:
     opened = details.history.opened if details.history else None
-    content = history_detail(details)
+    content: list[Cell] = []
+    for line in history_detail(details):
+        if isinstance(line, MarkdownText):
+            content.extend(Cell(text, role=line.role) for text in line.text.split("\n"))
+        else:
+            content.append(line)
     boxes = []
     for month, rows in history_months(details).items():
         entries = []

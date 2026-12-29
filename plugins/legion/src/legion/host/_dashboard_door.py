@@ -18,9 +18,10 @@ from pydantic import JsonValue
 from starlette.responses import HTMLResponse, JSONResponse, Response
 
 from legion.console._style import DASHBOARD_COLORS
+from legion.host._text_parts import markdown_parts
 from legion.reports._answer import Answer
 from legion.reports._dashboard import DashboardReport
-from legion.reports._dashboard_history import history_detail, history_months
+from legion.reports._dashboard_history import MarkdownText, history_detail, history_months
 from legion.reports._dashboard_roadmap import ROLES, list_badge, project_display
 from legion.reports._dashboard_view import (
     GUARDIAN_REPAIR_DETAIL,
@@ -48,6 +49,8 @@ _EMPTY_DISPLAY_VALUES = (None, "", [], {})
 
 
 def _display_json(value: object) -> JsonValue:
+    if isinstance(value, MarkdownText):
+        return {"parts": markdown_parts(value.text)}
     if is_dataclass(value) and not isinstance(value, type):
         shown = {}
         for field in fields(value):
@@ -187,6 +190,9 @@ class DashboardDoor:
         display = {"known": reading.data.known, "work": browser_work(reading.data), "roles": ROLES, "guardian_repairs": repairs, "quiet": sorted(quiet_ids(reading.data))}
         if (details := reading.data.project) is not None:
             project = project_display(details, terminal=False)
+            words: dict[str, str | MarkdownText] = dict(details.opened_words)
+            if (text := details.opened_words.get("text")) is not None:
+                words["text"] = MarkdownText(text)
             display["project"] = {
                 "goals": {entry.goal.id: {"steps": entry.steps, "notes": entry.notes, "badge": entry.badge} for entry in project.goals},
                 "goals_box": project.goals_box,
@@ -196,7 +202,8 @@ class DashboardDoor:
                 "backlog": project.backlog,
                 "closing": project.closing,
                 "milestone_states": project.milestone_states,
-                "opened_words": details.opened_words,
+                "opened_words": words,
+                "backlog_reasons": {item.id: MarkdownText(item.reason) for item in details.backlog_items} if place == f"{details.id}/backlog" else {},
             }
             if details.history is not None:
                 opened = details.history.opened

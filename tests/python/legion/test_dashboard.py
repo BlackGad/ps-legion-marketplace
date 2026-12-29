@@ -48,6 +48,7 @@ from legion.core._strategy_models import MilestoneStage
 from legion.core import _place
 from legion.core._run import RunResult
 from legion.host._dashboard_door import DashboardDoor
+from legion.host import _text_parts
 from legion.host._post_refusal import PostRefusalError
 from legion.host._health import Health
 from legion.host._service_folder import ServiceFolder
@@ -73,6 +74,7 @@ from legion.services.takeover.dispatches import dispatch_status
 from prompt_toolkit.application import get_app_session
 from prompt_toolkit.input import PipeInput
 from pydantic import SecretStr
+from pygments.lexers import get_lexer_by_name
 from rich.cells import cell_len
 from strategy_fixtures import (
     SMALL_FOLDER,
@@ -2331,10 +2333,161 @@ def test_words_are_only_read_for_the_requested_item_and_parent(place: DashboardH
     assert reads == []
     for key, path in docs.items():
         answer = browser_read(place, f"{address}/{key}")
-        assert answer["display"]["project"]["opened_words"] == {"id": key, "text": "**Keep**  <this>\r\n\r\n  as written.\r\n>= 3\r\n"}
+        assert answer["display"]["project"]["opened_words"] == {
+            "id": key,
+            "text": {"parts": [["p", None, ["strong", None, "Keep"], "  <this>"], ["p", None, "as written."], ["blockquote", None, ["p", None, "= 3"]]]},
+        }
         assert "opened_words" not in answer["data"]["project"]
         assert reads.pop() == path
         assert reads == []
     key = f"task:{GOAL}/{MILESTONE}/1"
     docs[key].write_bytes(b"\xff")
     assert browser_read(place, f"{address}/{key}")["display"]["project"]["opened_words"] == {"id": key, "error": "Your words could not be read."}
+
+
+def owner_words_display(place: DashboardHome, text: str) -> dict:
+    shop = place.project("shop", "Shop goal")
+    (shop / f".legion/state/goals/{GOAL}/goal.md").write_text("\n".join(f"> {line}" for line in text.split("\n")), encoding="utf-8")
+    return browser_read(place, f"{repo_key(shop)}/goals/goal:{GOAL}")["display"]["project"]["opened_words"]["text"]
+
+
+def test_words_reasons_and_history_arrive_as_formatted_parts(place: DashboardHome) -> None:
+    assert owner_words_display(place, "# Plan\n\n- One\n- Two\n\n| A | B |\n| --- | --- |\n| ~~old~~ | new |") == {
+        "parts": [
+            ["h4", None, "Plan"],
+            ["ul", None, ["li", None, "One"], ["li", None, "Two"]],
+            ["table", None, ["thead", None, ["tr", None, ["th", None, "A"], ["th", None, "B"]]], ["tbody", None, ["tr", None, ["td", None, ["s", None, "old"]], ["td", None, "new"]]]],
+        ],
+    }
+    shop = place.root / "shop"
+    key = repo_key(shop)
+    identifier = "20260501-100200-a004"
+    write_json(shop / f".legion/state/backlog/{identifier}.json", item(identifier, "Idea", "open", origin="owner", reason="**Open reason**"))
+    backlog = browser_read(place, f"{key}/backlog")
+    assert backlog["data"]["project"]["backlog_items"][0]["reason"] == "**Open reason**"
+    assert backlog["display"]["project"]["backlog_reasons"][identifier] == {"parts": [["p", None, ["strong", None, "Open reason"]]]}
+    for address in (key, f"{key}/goals", f"{key}/history"):
+        reading = browser_read(place, address)
+        assert reading["data"]["project"]["backlog_items"][0]["reason"] == "**Open reason**"
+        assert "backlog_reasons" not in reading["display"]["project"]
+    folder = shop / ".legion/state/history"
+    folder.mkdir()
+    name = "20260719-1000-backlog-idea.md"
+    (folder / name).write_text(
+        f'---\nlegion-history: 1\nkind: "backlog"\nid: "{identifier}"\ntitle: "Idea"\noutcome: "dropped"\n'
+        'closed: "2026-07-19T10:00:00Z"\nreason: "**Dropped reason**"\nparkedBecause: "*Parked reason*"\n---\n> # Owner heading\n',
+        encoding="utf-8",
+    )
+    assert browser_read(place, f"{key}/history/{name}")["display"]["history"]["opened"]["lines"] == [
+        {"text": "Why it was dropped", "role": "strong"},
+        {"text": "**Dropped reason**"},
+        {"text": "Why it was parked", "role": "strong"},
+        {"parts": [["p", None, ["em", None, "Parked reason"]]]},
+        {"text": "Your words", "role": "strong"},
+        {"parts": [["h4", None, "Owner heading"]]},
+    ]
+
+
+def test_html_and_unsafe_links_stay_text(place: DashboardHome) -> None:
+    assert owner_words_display(
+        place,
+        "<b>raw</b> [Unsafe](javascript:sample) [Mail](mailto:test@example.invalid) [Relative](/guide) "
+        "[Secure](https://example.invalid/guide) [Public](http://example.invalid) ![A *map*](https://example.invalid/map.png)",
+    ) == {
+        "parts": [
+            [
+                "p",
+                None,
+                "<b>raw</b> [Unsafe](javascript:sample) ",
+                "Mail",
+                " ",
+                "Relative",
+                " ",
+                ["a", "https://example.invalid/guide", "Secure"],
+                " ",
+                ["a", "http://example.invalid", "Public"],
+                " ",
+                "A map",
+            ]
+        ],
+    }
+
+
+def test_code_blocks_are_coloured_and_unknown_languages_stay_plain(place: DashboardHome) -> None:
+    assert owner_words_display(place, '```json\n{"count": 2, "letter": "a"}\n```\n\n```diff\n+new\n-old\n```\n\n```no-such-language\n    exact text\n```') == {
+        "parts": [
+            ["pre", None, ["code", None, "{", ["span", "key", '"count"'], ": ", ["span", "number", "2"], ", ", ["span", "key", '"letter"'], ": ", ["span", "text", '"a"'], "}\n"]],
+            ["pre", None, ["code", None, ["span", "added", "+new"], "\n", ["span", "removed", "-old"], "\n"]],
+            ["pre", None, ["code", None, "    exact text\n"]],
+        ]
+    }
+
+
+def test_code_colouring_discards_partial_results_after_its_budget(monkeypatch: pytest.MonkeyPatch) -> None:
+    ticks = iter([0.0, 0.1, 0.4, 0.5])
+    monkeypatch.setattr(_text_parts, "monotonic", lambda: next(ticks, 0.6), raising=False)
+    lexer = get_lexer_by_name("python")
+    tokenize = lexer.get_tokens_unprocessed
+    read_tokens: list[str] = []
+
+    def tokens(text: str):
+        for position, kind, value in tokenize(text):
+            read_tokens.append(value)
+            yield position, kind, value
+
+    monkeypatch.setattr(lexer, "get_tokens_unprocessed", tokens)
+    text = "return 3 # example\n"
+    assert _text_parts.code_parts(text, lexer) == [["pre", None, ["code", None, text]]]
+    assert read_tokens == ["return", " "]
+
+
+def test_long_markdown_code_blocks_stay_plain(place: DashboardHome, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(_text_parts, "monotonic", lambda: 0.0)
+    lines = "a\n" * 9_999
+    text = lines + "#!\n"
+    assert owner_words_display(place, f"```python\n{text}```") == {"parts": [["pre", None, ["code", None, text]]]}
+    assert _text_parts.code_parts(text, get_lexer_by_name("python")) == [["pre", None, ["code", None, lines, ["span", "comment", "#!"], "\n"]]]
+
+
+def test_one_long_code_line_skips_colouring(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(_text_parts, "monotonic", lambda: 0.0)
+    lexer = get_lexer_by_name("python")
+    line = "# " + "a" * 3_998
+    assert _text_parts.code_parts(line + "\n", lexer) == [["pre", None, ["code", None, ["span", "comment", line], "\n"]]]
+    text = line + "a\n"
+    assert _text_parts.code_parts(text, lexer) == [["pre", None, ["code", None, text]]]
+
+
+@pytest.mark.parametrize(("language", "limit"), [("xquery", 1_000), ("csharp", 20_000)])
+def test_lexers_with_slow_single_tokens_have_shorter_limits(monkeypatch: pytest.MonkeyPatch, language: str, limit: int) -> None:
+    lexer = get_lexer_by_name(language)
+    monkeypatch.setattr(lexer, "get_tokens_unprocessed", lambda _: pytest.fail("The input should be plain before entering the lexer"))
+    text = "a\n" * (limit // 2) + "a"
+    assert _text_parts.code_parts(text, lexer) == [["pre", None, ["code", None, text]]]
+
+
+def test_numbered_markdown_lists_keep_their_first_number(place: DashboardHome) -> None:
+    assert owner_words_display(place, "3. First\n4. Second") == {"parts": [["ol", 3, ["li", None, "First"], ["li", None, "Second"]]]}
+
+
+def test_line_breaks_of_the_owner_stay(place: DashboardHome) -> None:
+    assert owner_words_display(place, "First\nSecond  \nThird\n\nFourth") == {
+        "parts": [["p", None, "First", ["br", None], "Second", ["br", None], "Third"], ["p", None, "Fourth"]],
+    }
+
+
+def test_the_terminal_shows_history_as_before(place: DashboardHome) -> None:
+    shop = place.project("shop")
+    folder = shop / ".legion/state/history"
+    folder.mkdir(parents=True)
+    name = "20260719-1000-backlog-idea.md"
+    (folder / name).write_bytes(
+        f'---\r\nlegion-history: 1\r\nkind: "backlog"\r\nid: "{GOAL}"\r\ntitle: "Idea"\r\noutcome: "dropped"\r\n'
+        'closed: "2026-07-19T10:00:00Z"\r\nparkedBecause: "*Wait*\\nsecond line"\r\n---\r\n> **Keep**\r\n>\r\n> - This\r\n'.encode(),
+    )
+    address = f"{repo_key(shop)}/history"
+    book = DashboardPage(report(place), color=False).read(f"{address}/{name}")
+    [grid] = [piece for piece in book.view(f"project:{address}").pieces if isinstance(piece, BoxGrid)]
+    [panel] = [row.detail for column in grid.columns for box in column for row in box.rows]
+    assert panel is not None
+    assert "Why it was parked\n*Wait*\nsecond line\nYour words\n**Keep**\n\n- This" in drawn_view(panel)
