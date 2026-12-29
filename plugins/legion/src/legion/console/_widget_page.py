@@ -88,6 +88,7 @@ class WidgetPage:
         self.box = self.row = ""
         self.opened = False
         self.panel_path: list[str] = []
+        self.followed = 0  # The first steps of the path that following an item added. Back does not stop there.
         self.panel_row = ""
         self.offset = self.nav_offset = self.panel_offset = 0
         self.follow = True
@@ -107,7 +108,7 @@ class WidgetPage:
             if not self.reading.attempted:
                 text = "[Esc] Back"
             elif self.opened:
-                escape = "Back" if self.panel_path else "Close"
+                escape = "Back" if len(self.panel_path) > self.followed else "Close"
                 if _panel_rows(self._details()):
                     text = f"[Enter] Open  [↑↓] Move  [PgUp/PgDn] Scroll  [Esc] {escape}"
                 else:
@@ -134,6 +135,7 @@ class WidgetPage:
     def _close_details(self) -> None:
         self.opened = False
         self.panel_path.clear()
+        self.followed = 0
         self.panel_row = ""
 
     def _boxes(self) -> list[Box]:
@@ -207,6 +209,7 @@ class WidgetPage:
                         self.row, self.focus = opener.id, "row"
                     if nested:
                         self.panel_path.insert(0, identity)
+                        self.followed += 1
                     return
 
     def _publish(self, book: WidgetBook) -> None:
@@ -371,7 +374,7 @@ class WidgetPage:
 
     def _back(self, event: KeyPressEvent) -> None:
         if self.opened:
-            if self.panel_path:
+            if len(self.panel_path) > self.followed:
                 self.panel_row = self.panel_path.pop()
                 self.panel_offset = 0
             else:

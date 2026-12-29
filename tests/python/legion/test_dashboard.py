@@ -640,8 +640,6 @@ def test_live_dashboard_reaches_goal_and_milestone_panels(tmp_path: Path, monkey
                 # The row folds away when its task is done, so the open task goes on inside its goal.
                 eventually(lambda: any("done" in line.split("┃")[-1] for line in current() if "┃" in line), "the finished task", timeout=5)
                 pipe.send_text("\x1b")
-                see("┃ Goal")
-                pipe.send_text("\x1b")
                 see("❯ Goal")
                 pipe.send_text("\r")
                 see("2 of 2")
@@ -2234,7 +2232,7 @@ def test_words_are_only_read_for_the_requested_item_and_parent(place: DashboardH
         f"task:{GOAL}/{MILESTONE}/1": milestone / "tasks/1.md",
     }
     for path in docs.values():
-        path.write_bytes(b"**Keep**  <this>\r\n\r\n  as written.\r\n")
+        path.write_bytes(b"> **Keep**  <this>\r\n>\r\n>   as written.\r\n>= 3\r\n")
     address = repo_key(shop) + "/goals"
     reads = []
     read_bytes = Path.read_bytes
@@ -2250,7 +2248,7 @@ def test_words_are_only_read_for_the_requested_item_and_parent(place: DashboardH
     assert reads == []
     for key, path in docs.items():
         answer = browser_read(place, f"{address}/{key}")
-        assert answer["display"]["project"]["opened_words"] == {"id": key, "text": "**Keep**  <this>\r\n\r\n  as written.\r\n"}
+        assert answer["display"]["project"]["opened_words"] == {"id": key, "text": "**Keep**  <this>\r\n\r\n  as written.\r\n>= 3\r\n"}
         assert "opened_words" not in answer["data"]["project"]
         assert reads.pop() == path
         assert reads == []
