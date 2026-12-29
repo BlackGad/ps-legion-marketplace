@@ -159,12 +159,12 @@ From 100 columns the widgets can stand side by side, and the details open from t
 - In the list, projects under work stand first, the one with the newest activity on top. Then come the others by name. Guardians follow the same order. Quiet names are grey. Each group shows a work count in orange if a line or letter needs the owner, cyan while the group is under work, or grey otherwise.
 - A project has the name of its folder. When two are the same, the folder above is added, as in `work/shop`.
 - Goals with a member working on a task come first, newest run first by start or request time. The first such run for a goal supplies its current milestone.
-- Other active goals follow, then waiting goals, both in the owner's order. Within each goal the display looks for an active, waiting or paused milestone, in that order.
+- Without a linked run, the takeover brief's choice leads. It prefers the first active goal with an active milestone, then the first active or waiting goal. The other active goals follow, then waiting goals, both in the owner's order. Within each goal the display looks for an active, waiting or paused milestone, in that order.
 - The first goal supplies Current milestone and the title on the All work card. When no goal is in work, the project shows the first open goal in the owner's order. On Goals, the remaining paused goals come newest pause first, followed by planned goals in the owner's order.
 
 ### Printed once
 
-`legion dashboard --text` prints the widgets of All work, without the list and the keys. `--by guardian` makes one card for each Guardian. `--project <folder>` prints the project page. From the project folder, `legion goals list` prints the full open roadmap and `legion backlog list` prints the backlog.
+`legion dashboard --text` prints the widgets of All work, without the list and the keys. `--by guardian` makes one card for each Guardian. `--project <folder>` prints the project page with the first three backlog items and the total. Saved HTML includes the same preview. From the project folder, `legion goals list` prints the full open roadmap and `legion backlog list` prints the backlog.
 
 ## Needs you
 
@@ -273,7 +273,7 @@ The list writes itself. When a Guardian has read the whole [context of a place](
 
 ## Staying fresh
 
-Other programs change the facts and share no signal. After each read the dashboard waits two seconds or ten times the read time, whichever is longer. Opening a project, one of its pages or a run linked to a roadmap task requests that project's details. Project, Goals and Backlog use the same reading. A late reading for a different page leaves the chosen page in place. Returning to All work requests its overview. [Status](visual-identity.md#status) reads again on F5, Refresh or return from an issue action.
+Other programs change the facts and share no signal. After each read the dashboard waits two seconds or ten times the read time, whichever is longer. Opening a project, one of its pages or a run linked to a roadmap task requests that project's details. Project, Goals and Backlog use the same reading. A reply for a different place is discarded before updating the page, focus or details. A linked run panel can request a project reading. Closing it restores the page's own reading. Returning to All work requests its overview. [Status](visual-identity.md#status) reads again on F5, Refresh or return from an issue action.
 
 ```mermaid
 flowchart LR
@@ -323,7 +323,7 @@ JSON has the same data for both views. `--by` does not change it. `--project` ad
 - `window` is false for an open chat. `working` is `null` before any hook has spoken. `story` and `story_at` are `null` without a story or with the option off. `members` holds the IDs of the runs under work that the window started. A need's `project` is `null` when its bullet names none, and `older` marks a line that left the count.
 - `state` is `starting`, `running`, `overdue`, `not_started`, `no_watcher`, `done`, `failed`, `stopped` or `lost`. The first three count as under work.
 - What cannot be read is `null`: `runs` without a readable journal, `letters` without the service. `under_work` is `null` for a project that is Not known.
-- A problem about `runs` or `sessions` means that a Guardian without work is Not known, not quiet.
+- Problems reading runs or conversations can leave a Guardian's work Not known. An unreadable handoff is named on the page and leaves the work counts and Quiet as they are.
 - Each item in `problems` says what it is `about`, with the `id` of the Guardian or project it stands at, a `message` and a `fix` when there is one.
 
 ## In a browser
@@ -360,7 +360,7 @@ sequenceDiagram
 ```
 
 - **Who may open it:** whoever can read the service's own key. That is the user of this computer who owns the Legion home. The service key does not reach the browser.
-- **The place** is empty for All work and Guardians, a project ID for its overview, or the ID followed by `/goals` or `/backlog`. Terminal and browser use the same addresses. The browser sends `?place=<address>` and keeps its choice in the tab. An unknown project or page returns 404.
+- **The place** is empty for All work and Guardians, a project ID for its overview, or the ID followed by `/goals` or `/backlog`. Terminal and browser use the same addresses. The browser sends `?place=<address>` and keeps its choice in the tab. An unknown project, unknown page, extra segment or vanished folder returns 404. An existing folder named by a run can still have an overview without a roadmap. A failed read returns 500.
 - **The view key** is made new at each start of the service. The service keeps it in memory, and the browser tab keeps a copy. It opens only `/dashboard/view` and `/dashboard/limits`. It cannot stop the service, read a letter's text or act as the owner or a Guardian.
 - The opening code works once, expires after 30 seconds and opens only the exchange. The service keeps up to eight codes in memory and drops the oldest when it needs space.
 - Another user on the same Linux computer who reads the process list during those 30 seconds could use the code first, in which case the owner's page asks them to run the command again.
@@ -374,7 +374,7 @@ sequenceDiagram
 - The browser requests limits when it opens and every five minutes while visible. Reset countdowns follow the page clock between readings. Returning to a tab after its next read is due requests limits at once. The service runs one limits check at a time in its own worker and shares the result across tabs for five minutes. A tab that receives 202 tries again in one second. If a check fails, the widget shows the failure and keeps the last values and their age.
 - The service supplies the refresh interval and countdown units to the page. On shutdown it cancels queued limits work and stops before checking another account. The service lock is released while an in-flight probe finishes.
 - The list stays on the left or above the cards at 700 pixels and below. It counts the rows of each entry. The count is cyan while the project is [under work](#under-work), or while a Guardian has a live run or was active in the last hour, and muted otherwise. Orange counts show lines or letters that need the owner. Each row of `letters` names its destination Guardian and project when known. An unaddressed letter still counts in All work.
-- Choose a project for its Goal, current milestone, Needs you, Now and Backlog. Now has the same [three blocks](#each-window) as in the terminal. Click a milestone to see its tasks, or click the Goal to see the full timeline. Choose a Guardian for Needs you, work by project and accounts. A click on a line shows its full question, with the link opening in a new tab. Arrows and Tab move. Enter or a click opens details on the right, full width on narrow screens. Esc or a click outside the panel closes it and returns focus to the opener, or to the widget heading if its preview row has gone. Esc again goes back to All work.
+- Choose a project for its goal timelines, Current milestone, Needs you and Now. Goals and Backlog open below the selected project. Now has the same [three blocks](#each-window) as in the terminal. Click a milestone to see its tasks, or click the Goal to see the full timeline. Choose a Guardian for Needs you, work by project and accounts. A click on a line shows its full question, with the link opening in a new tab. Arrows and Tab move. Enter or a click opens details on the right, full width on narrow screens. Esc or a click outside the panel closes it and returns focus to the opener, or to the widget heading if its preview row has gone. Esc again goes back to All work.
 - On wide screens drag the panel’s left edge to resize. Double-click that edge to reset. When browser storage is available, the width is kept until the Legion service restarts. The panel fits the window and fills it on narrow screens.
 - The goal panel follows milestones from done to later with current tasks visible and other goals folded. A state and its count can wrap at spaces. When earlier milestones appear or are uncertain, the panel explains the title match. Work shows account, Guardian, task and related runs. Only active or ended runs show elapsed time and an expected end. Times use the local 24-hour clock with a date outside today. Conversations show their state, story, what they wait for and projects. Needs you gives each letter's reason, backlog gives dates and reasons in the order of the terminal, and an account shows its work across Guardians.
 - An unchanged reading leaves the page alone until the minute changes. Refresh keeps selection, panel, focus and scroll while the entry remains available. A task preview opens the milestone panel, so it stays open when that row leaves the preview. The milestone widget follows the current milestone. A missing item with its own panel closes that panel with an explanation. A missing project, page or Guardian returns to All work.

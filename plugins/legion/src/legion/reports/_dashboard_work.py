@@ -163,10 +163,13 @@ def _task_detail(data: Dashboard, task_key: str, project: DashboardProject | Non
         task = next((task for task in details.roadmap.tasks if task.id == task_id), None) if details else None
         return Cell(small_request_label(task_id, task.title if task else None), role="id"), None
     milestones = [*details.roadmap.milestones, *(item for goal in details.roadmap.goals for item in goal.milestones or [])] if details else []
-    milestone = next((item for item in milestones if item.id == milestone_id), None)
-    if milestone is None:
+    matching = [item for item in milestones if item.id == milestone_id]
+    if len(matching) > 1:
+        return Cell(f"Task {task_id} · milestone ID matches several items", role="muted"), None
+    if not matching:
         word = roadmap_status(data, project.id) if project and (details is None or details.roadmap.problems) else "Not known"
         return Cell(f"Task {task_id} · {word}", role="muted"), None
+    (milestone,) = matching
     tasks = milestone.tasks or []
     position = next((index for index, task in enumerate(tasks, 1) if task.id == task_id), 0)
     label = f"task {position} of {len(tasks)}" if position else f"Task {task_id} not found"

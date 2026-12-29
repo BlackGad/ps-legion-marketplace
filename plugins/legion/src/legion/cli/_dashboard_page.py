@@ -22,9 +22,11 @@ class DashboardPage:
 
     def read(self, place: str = "") -> WidgetBook:
         try:
-            data = self.report.read(place=place).data
+            book = dashboard_book(self.report.read(place=place).data)
         except ReportError as error:
             if not isinstance(error.__cause__, UnknownDashboardPageError):
                 raise
-            data = self.report.read().data
-        return replace(dashboard_book(data), context=place)
+            book = dashboard_book(self.report.read().data)
+            # A run may still name a project whose folder disappeared.
+            book = replace(book, entries=[entry for entry in book.entries if entry.id != f"project:{place}"])
+        return replace(book, context=place)

@@ -3,6 +3,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from functools import cache, partial
 from pathlib import Path
+from stat import S_ISDIR
 
 from legion.core._home import repo_key, resolve_directory, same_path
 from legion.core._place import Place, find_place
@@ -68,6 +69,7 @@ class DashboardReader:
         # So far a problem is a run, a session or a read that is damaged. It may hide work of any Guardian and project.
         known = not self.problems
         self._find_projects(runs or [], [item for items in conversations.values() for item in items])
+        key = self._selected_id(selected) if selected is not None else self._project_id(place)
         self._members(conversations, runs or [])
         needs = self._handoffs(conversations)
         guardians = self._guardians(conversations, runs or [], needs)
@@ -91,7 +93,6 @@ class DashboardReader:
                 if row.attention and row.attention.kind == "taken" and row.taken_guardian:
                     reason = row.attention.text(names.get(row.taken_guardian, row.taken_guardian))
                 summaries.append(DashboardLetter(id=row.letter_id, project=project, guardian=row.destination.guardian or row.taken_guardian, sender=sender, saved_at=row.saved_at, reason=reason))
-        key = self._selected_id(selected) if selected is not None else self._project_id(place)
         projects, details = self._projects(guardians, runs or [], letters, key, known=known)
         self._name_projects(needs, projects)
         previews = {row.letter_id: row.first_line for row in inbox.letters if row.first_line} if inbox is not None else {}
@@ -307,7 +308,7 @@ class DashboardReader:
             linked = task_runs.get(path, [])
             roadmap = goals_list(path) if key == selected or linked else None
             reading = roadmap or headings(path)
-            work = self._goals_in_work(reading.goals, linked)
+            work = self._goals_in_work(reading.goals, linked, roadmap.milestones if roadmap else [])
             goal, milestone = work[0] if work else current_roadmap(reading.goals)
             for problem in reading.problems:
                 self._problem("project", problem, key)
@@ -326,21 +327,29 @@ class DashboardReader:
             )
         return sorted(projects, key=lambda project: (-busy[project.path].timestamp() if project.path in busy else 0, project.name.casefold())), details
 
-    def _goals_in_work(self, goals: list[Goal], runs: list[DashboardRun]) -> list[tuple[Goal, Milestone | None]]:
+    def _goals_in_work(self, goals: list[Goal], runs: list[DashboardRun], standalone: list[Milestone]) -> list[tuple[Goal, Milestone | None]]:
         work: dict[str, tuple[Goal, Milestone | None]] = {}
         if runs:
+            # A dispatch holds milestone/task. Equal milestone IDs under different parents cannot identify a goal.
+            occurrences = Counter(item.id for item in standalone)
+            occurrences.update(item.id for goal in goals for item in goal.milestones or [])
             linked = {
                 f"{milestone.id}/{task.id}": (goal, milestone)
                 for goal in goals
                 if goal.status not in ("done", "dropped")
                 for milestone in goal.milestones or []
-                if milestone.status not in ("done", "dropped")
+                if milestone.status not in ("done", "dropped") and occurrences[milestone.id] == 1
                 for task in milestone.tasks or []
+                if task.status not in ("done", "dropped")
             }
             for run in sorted(runs, key=lambda item: item.started or item.requested, reverse=True):
                 if run.task_key is not None and run.task_key in linked:
                     goal, milestone = linked[run.task_key]
                     work.setdefault(goal.id, (goal, milestone))
+        if not work:
+            lead, milestone = current_roadmap(goals)
+            if lead and lead.status in ("active", "waiting"):
+                work[lead.id] = lead, milestone
         for status in ("active", "waiting"):
             for goal in goals:
                 if goal.status == status and goal.id not in work:
@@ -351,14 +360,18 @@ class DashboardReader:
         if not place:
             return None
         key, *page = place.split("/", 2)
-        if key not in self.paths or (page and (len(page) != 1 or page[0] not in PROJECT_PAGES)):
-            raise UnknownDashboardPageError("This page is no longer available.")
-        if not self._sealed(self.paths[key]):
-            # Live runs can still name a project whose folder lost its seal.
-            if page:
-                raise UnknownDashboardPageError("This page is no longer available.")
-            return None
-        return key
+        path = self.paths.get(key)
+        if path is not None and (not page or (len(page) == 1 and page[0] in PROJECT_PAGES)):
+            if self._sealed(path):
+                return key
+            if not page:
+                # An existing folder named by a run can have an overview without a roadmap.
+                try:
+                    if S_ISDIR(path.stat().st_mode):
+                        return None
+                except (FileNotFoundError, NotADirectoryError):
+                    pass
+        raise UnknownDashboardPageError("This page is no longer available.")
 
     def _selected_id(self, folder: Path) -> str:
         path = find_place(folder, self.stores.home).main

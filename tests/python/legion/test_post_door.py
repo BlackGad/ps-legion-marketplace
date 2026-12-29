@@ -263,9 +263,8 @@ def test_browser_dashboard_has_its_own_view_key(tmp_path: Path, app: FastAPI, st
             child = browser.get("/dashboard/view", params={"place": f"{repo_key(project)}/{page}"}, headers=view)
             assert child.status_code == 200
             assert child.json()["data"]["project"] == details.json()["data"]["project"]
-        assert browser.get("/dashboard/view", params={"place": f"{repo_key(project)}/unknown"}, headers=view).status_code == 404
-        assert browser.get("/dashboard/view", params={"place": "unknown"}, headers=view).status_code == 404
-        assert browser.get("/dashboard/view", params={"place": str(project)}, headers=view).status_code == 404
+        for unknown in (f"{repo_key(project)}/unknown", f"{repo_key(project)}/goals/extra", f"{repo_key(project)}/goals/", "unknown", project.name, str(project)):
+            assert browser.get("/dashboard/view", params={"place": unknown}, headers=view).status_code == 404
 
     with (
         open_test_app(state, lambda: None, Stores(tmp_path), None, safe=MissingSafe()) as restarted,

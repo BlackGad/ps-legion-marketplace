@@ -162,14 +162,12 @@ class WidgetPage:
 
     def _publish(self, book: WidgetBook) -> None:
         wanted = self._context()
-        row = self._row()
-        had_details = self._details() is not None
-        if book.context != wanted and self.book.context == wanted:
-            return
-        ids = [entry.id for entry in book.entries if entry.id]
-        if book.context != wanted and self.entry not in ids:
+        if book.context != wanted:
             self._refresh()
             return
+        row = self._row()
+        had_details = self._details() is not None
+        ids = [entry.id for entry in book.entries if entry.id]
         self.book = book
         if self.nav not in ids:
             self.nav = book.entries[0].id

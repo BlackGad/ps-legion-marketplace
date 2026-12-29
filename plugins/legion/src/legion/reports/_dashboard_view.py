@@ -262,8 +262,10 @@ def _focus(cells: WorkCells, group: Group, *, printed: bool = False) -> View:
         details = data.project
         right = []
         if details and details.id == group.id:
-            display = project_display(details, terminal=not printed)
+            display = project_display(details, terminal=not printed, printed=printed)
             top.append(BoxGrid([display.top]))
+            if printed:
+                left.append(display.backlog)
             right.append(display.milestone)
         else:
             top.append(BoxGrid([[Box("goal", Cell("Goal"), [BoxRow(Cell(roadmap_status(data, group.id), role="muted"))])]]))

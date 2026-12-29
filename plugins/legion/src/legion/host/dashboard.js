@@ -8,7 +8,7 @@ const silent = "If Legion was restarted, open Dashboard in Legion or run legion 
 // The browser gives each tab its own store, so a reload finds the view key and the choice again.
 const tabKey = "legion-dashboard-tab";
 let key, timer, reading = false, changed = false, attempt = 0;
-let by, selection, opened, returnTo, data, work, known, display, projectView, roles, guardianRepairs, quietIds, previous;
+let by, selection, opened, openedProject, returnTo, data, work, known, display, projectView, roles, guardianRepairs, quietIds, previous;
 const limitsInterval = "{limitsInterval}";
 const resetCountdown = "{resetCountdown}";
 const resetUnits = ["{resetUnits}"];
@@ -158,12 +158,13 @@ function navigation(group) {
 // A panel follows its opener across readings, including when rows change order.
 function opener(parent, id, text, render, style, projectId) {
   const node = button(parent, id, text, () => {
+    const before = readPlace();
     opened = id;
+    openedProject = projectId;
     showPanel(node);
-    if (projectId && data.project?.id !== projectId) navigate();
+    if (readPlace() !== before) navigate();
   }, style);
   node.render = render;
-  node.projectId = projectId;
   return node;
 }
 
@@ -177,10 +178,12 @@ function showPanel(node) {
 }
 
 function closePanel() {
+  const before = readPlace();
   if (panel.open) panel.close();
   (find(returnTo) || find(opened))?.focus({preventScroll:true});
-  opened = returnTo = null;
+  opened = openedProject = returnTo = null;
   details.replaceChildren();
+  if (readPlace() !== before) navigate();
 }
 
 $("#close").onclick = closePanel;
@@ -442,6 +445,10 @@ function taskRow(parent, task, selected) {
   if (task.status === "waiting") element("div", row, task.waitingOn, "owner");
 }
 
+function milestoneKey(item) {
+  return "milestone:" + item.goalId + "/" + item.id;
+}
+
 function goalPanel({goal, steps, notes, badge}) {
   title(badge.text ? "Goal · " + badge.text : "Goal", goal.title);
   description(details, goal.description);
@@ -455,7 +462,7 @@ function goalPanel({goal, steps, notes, badge}) {
   for (const {id, label, value, notes, stage} of steps) {
     const row = timeline(line, label.text, value.text, stage, value.role);
     for (const note of notes) element("div", row, note.text, note.role);
-    const milestone = goal.milestones?.find(item => item.id === id);
+    const milestone = goal.milestones?.find(item => milestoneKey(item) === id);
     for (const task of milestone?.tasks || []) taskRow(row, task);
   }
 }
@@ -512,7 +519,7 @@ function pageView(group, page) {
   const {roadmap, backlog_items} = data.project;
   if (page === "backlog") {
     projectCard(view, backlog, row => {
-      const item = backlog_items.find(item => item.id === row.id);
+      const item = backlog_items.find(item => "backlog:" + item.id === row.id);
       if (!item) return;
       return () => {
         title("Backlog · " + row.value.text, item.title);
@@ -524,9 +531,9 @@ function pageView(group, page) {
   const {left, right} = columns();
   projectCard(left, goals_box, row => goalOpener(goals, row.id));
   projectCard(right, on_its_own, row => {
-    const milestone = roadmap.milestones.find(item => "milestone:" + item.id === row.id);
+    const milestone = roadmap.milestones.find(item => milestoneKey(item) === row.id);
     if (milestone) return () => milestonePanel(null, milestone);
-    const task = roadmap.tasks.find(item => "task:" + item.milestoneId + "/" + item.id === row.id);
+    const task = roadmap.tasks.find(item => "task:" + item.goalId + "/" + item.milestoneId + "/" + item.id === row.id);
     if (task) return () => {
       title("Task", task.title);
       taskRow(details, task);
@@ -535,7 +542,7 @@ function pageView(group, page) {
 }
 
 function goalOpener(goals, id) {
-  const goal = goals.find(goal => goal.id === id);
+  const goal = goals.find(goal => goal.row.id === id);
   if (goal) return () => goalPanel(goal);
 }
 
@@ -576,10 +583,10 @@ function focusView(group) {
     if (projectDetails) {
       const {goals, top} = projectDetails;
       for (const box of top) {
-        const goal = goals.find(goal => "goal:" + goal.id === box.id);
+        const goal = goals.find(goal => goal.row.id === box.id);
         projectCard(view, box, row => {
           if (!goal) return goalOpener(goals, row.id);
-          const milestone = goal.goal.milestones?.find(item => item.id === row.id);
+          const milestone = goal.goal.milestones?.find(item => milestoneKey(item) === row.id);
           if (milestone) return () => milestonePanel(goal.goal, milestone);
         }, goal && (() => goalPanel(goal)));
       }
@@ -589,9 +596,8 @@ function focusView(group) {
     nowWidget(left, items);
     if (!projectDetails) return void element("div", right, roadmapStatus(group.id), "muted");
     const {goals, milestone} = projectDetails;
-    const lead = goals.find(goal => "goal:" + goal.id === projectDetails.top[0].id);
-    const currentId = lead?.steps.find(step => step.stage === "current")?.id;
-    const current = lead?.goal.milestones?.find(item => item.id === currentId);
+    const lead = goals.find(goal => goal.row.id === projectDetails.top[0].id);
+    const current = lead?.goal.milestones?.find(item => milestoneKey(item) === milestone.id);
     projectCard(right, milestone, null, current && (() => milestonePanel(lead.goal, current)));
   } else {
     if (guardianRepairs.ids.includes(group.id)) element("div", head, guardianRepairs.detail, "muted");
@@ -862,6 +868,10 @@ async function readLimits() {
   }
 }
 
+function readPlace() {
+  return openedProject || (selection?.startsWith("project:") ? selection.slice(8) : "");
+}
+
 function navigate() {
   changed = true;
   read();
@@ -878,11 +888,12 @@ async function read() {
   reading = true;
   changed = false;
   const opening = attempt, started = performance.now();
-  const id = selection.startsWith("project:") ? selection.slice(8) : find(opened)?.projectId;
+  const id = readPlace();
+  const current = () => opening === attempt && !changed && id === readPlace();
   let serviceMs = Infinity, retry;
   try {
     const reply = await request("/dashboard/view" + (id ? "?" + new URLSearchParams({place:id}) : ""), key);
-    if (opening !== attempt || changed) return;
+    if (!current()) return;
     serviceMs = Number(reply.headers.get("Dashboard-Read-Ms") ?? Infinity);
     if (reply.status === 202) {
       retry = 300;
@@ -905,7 +916,7 @@ async function read() {
     }
     if (!reply.ok) throw new Error();
     const answer = await reply.json();
-    if (opening !== attempt || changed) return;
+    if (!current()) return;
     setStatus("");
     const snapshot = JSON.stringify({...answer.data, read_at:answer.data.read_at.slice(0, 16), display:answer.display});
     if (previous === snapshot) return;
@@ -918,7 +929,7 @@ async function read() {
     draw();
     previous = snapshot;
   } catch {
-    if (opening === attempt) setStatus("Read failed. " + stale + " " + silent);
+    if (current()) setStatus("Read failed. " + stale + " " + silent);
   } finally {
     reading = false;
     const pause = Math.max(2000, 10 * Math.min(serviceMs, performance.now() - started));
