@@ -6,8 +6,9 @@ Use the [work sizes](terms.md#work-sizes) and [strategy tools](read-tools.md#str
 
 - <a id="ad-hoc-approval"></a>To keep plans true to the product, plan goals, milestones and tasks from the repository's own design. Check each ad hoc request against it. An ad hoc request that changes behaviour creates or updates the matching spec in the design home as part of the work, without extra ceremony, keeping it a current-state document for people (Documentation Stratification). The owner's direct instruction approves the behaviour it explicitly settles; only design choices it leaves open need their approval, and Constructive Dissent applies when it contradicts the spec. For a request that leaves behaviour unchanged, propose a design update only when the change would leave the design wrong or silent about something a newcomer needs (System Coherence).
 - To keep the design in the product, have the owner approve a first design drawn from the real code before planning a repository that has none. Write design documents without any Legion references (System Coherence).
-
 ## Intake and planning alignment
+
+The dashboard shows the milestone's closing steps and opens details for each goal, milestone and task. The details show the owner's words from the companion and any saved pause note.
 
 - **Plan now.** When the owner names a larger outcome, brainstorm its milestones, their order, and observable done criteria. Follow [Point A](#planning-scope) before presenting the proposal. Get the owner's yes before [creating](strategy-writes.md#add) and [ordering](strategy-writes.md#reorder) those items. Give each goal and milestone one line on what it brings. Save the [owner's intent](read-tools.md#owner-intent) with each new goal or milestone. Ask which milestone to start. Use [milestone-flow.md](milestone-flow.md) for its spec and plan. Use [On its own](#on-its-own) for ad hoc requests.
 - **Park it.** [Add an item](strategy-writes.md#add) with its origin, reason and [owner intent](read-tools.md#owner-intent). When it comes from the owner's tracker, set `external` with `provider`, `id` and optional `url`.

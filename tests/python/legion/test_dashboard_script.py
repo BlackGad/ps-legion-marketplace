@@ -6,6 +6,7 @@ import subprocess
 import time
 from dataclasses import replace
 from pathlib import Path
+from urllib.parse import quote_plus
 
 import pytest
 from dashboard_home import (
@@ -90,6 +91,7 @@ process.once("beforeExit", () => {
     scenario.answer = scenario.then;
     read();
   }
+  if (scenario.flush) setImmediate(() => read());
 });
 process.on("exit", () => {
   const drawn = {projects: projects(), descriptions: descriptions(), texts: strings("textContent"), links: strings("href")};
@@ -179,7 +181,7 @@ def test_a_finished_goal_closes_only_its_panel(tmp_path: Path, keep_project: boo
         tmp_path,
         stored=json.dumps({"key": "k", "by": "project", "selection": selection}),
         answer=before,
-        then=after,
+        detailAnswer=after,
         click=(f"goals:goal:{GOAL}",),
     )
     assert result["opened"] is None
@@ -235,6 +237,34 @@ def test_milestones_with_the_same_id_open_under_their_own_goal(tmp_path: Path) -
     )
     assert result["panelTitle"] == "Shipping"
     assert "Goal · Second shop" in result["texts"]
+
+
+@pytest.mark.integration
+def test_the_browser_opens_a_nested_task_in_the_same_panel(tmp_path: Path) -> None:
+    place = DashboardHome(tmp_path)
+    shop = place.project("shop", "Spring shop", "Payment")
+    folder = shop / f".legion/state/goals/{GOAL}/milestones/{MILESTONE}"
+    write_tasks(folder, GOAL, MILESTONE, [("1", "Refund form", "done", None)])
+    write_json(folder / "milestone.json", item(MILESTONE, "Payment", "active", goalId=GOAL, stage="Simplify"))
+    words = "**Keep** <this>\n\n  as written."
+    (folder / "tasks/1.md").write_bytes(words.encode("utf-8"))
+    address = f"{repo_key(shop)}/goals"
+    task = f"task:{GOAL}/{MILESTONE}/1"
+    detail = f"{address}/{task}"
+    before = browser_read(place, address)
+    # Opening the goal starts its read. Hold it to exercise navigating on to a task during that read.
+    result = opened(
+        tmp_path,
+        stored=json.dumps({"key": "k", "by": "project", "selection": f"project:{address}"}),
+        answer=before,
+        click=(f"goals:goal:{GOAL}", f"detail:{task}"),
+        detailAnswer=browser_read(place, detail),
+        flush=True,
+    )
+    assert result["panelTitle"] == "Refund form"
+    assert words in result["texts"]
+    assert "closing · Simplify" in result["texts"]
+    assert any(request == f"/dashboard/view?place={quote_plus(detail)}" for request, _ in result["requests"])
 
 
 @pytest.mark.integration

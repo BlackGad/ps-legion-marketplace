@@ -15,7 +15,7 @@ from io import StringIO
 from pathlib import Path
 from threading import Event
 from time import monotonic
-from typing import Any, cast
+from typing import Any, cast, get_args
 from urllib.parse import parse_qs, urlsplit
 from unittest.mock import Mock
 
@@ -42,6 +42,7 @@ from legion.console._box_grid import BoxGrid
 from legion.console._page import Page as ConsolePage
 from legion.console._widget_book import WidgetBook
 from legion.core._home import dispatch_journal, repo_key, repository_notes_path
+from legion.core._strategy_models import MilestoneStage
 from legion.core import _place
 from legion.core._run import RunResult
 from legion.host._dashboard_door import DashboardDoor
@@ -52,6 +53,7 @@ from legion.host._service_state import ServiceState
 from legion.mcp._context_view import read_context
 from legion.mcp._paging import Page
 from legion.reports._dashboard import DashboardGroup, DashboardReport
+from legion.reports._dashboard_roadmap import CLOSING_STEPS
 from legion.reports._report import ReportError
 from legion.services.dashboard import _reader as dashboard_reader
 from legion.services.dashboard._models import Dashboard, DashboardProject
@@ -385,6 +387,7 @@ def test_live_dashboard_reaches_goal_and_milestone_panels(tmp_path: Path, monkey
     place = drawn_home(tmp_path)
     milestone = tmp_path / f"shop/.legion/state/goals/{GOAL}/milestones/{MILESTONE}"
     write_tasks(milestone, GOAL, MILESTONE, [("1", "Prices", "done", None), ("2", "Card form", "active", None)])
+    (milestone / "tasks/2.md").write_text("Keep <card> labels.\n\n**Show errors here.**", encoding="utf-8")
     write_json(
         milestone / "tasks/2.json",
         item("2", "Card form", "active", goalId=GOAL, milestoneId=MILESTONE, description="The page where a customer enters their card details."),
@@ -412,6 +415,11 @@ def test_live_dashboard_reaches_goal_and_milestone_panels(tmp_path: Path, monkey
                 see("┃ Goal")
                 see("card details.")
                 assert any("┃ │" in line and "card details." in line for line in current())
+                pipe.send_text("\x1b[B\x1b[B\x1b[B\r")
+                see("┃ Task")
+                see("**Show errors here.**")
+                pipe.send_text("\x1b")
+                see("┃ Goal")
                 pipe.send_text("\x1b")
                 see("❯ Goal")
                 pipe.send_text("\x1b[C")
@@ -446,7 +454,7 @@ def test_live_dashboard_reaches_goal_and_milestone_panels(tmp_path: Path, monkey
                 pipe.send_text("\x1b")
                 see("❯1 task")
                 pipe.send_text("\x1b[B\r")
-                see("┃ Milestone")
+                see("┃ Task")
                 pipe.send_text("\x1b")
                 see("❯2 Card form")
                 pipe.send_text("\x1b[A")
@@ -457,12 +465,12 @@ def test_live_dashboard_reaches_goal_and_milestone_panels(tmp_path: Path, monkey
                 pipe.send_text("\x1b[C")
                 see("❯1 task")
                 pipe.send_text("\x1b[B\r")
-                see("┃ Milestone")
-                see("2 Card form")
+                see("┃ Task")
                 write_tasks(milestone, GOAL, MILESTONE, [("2", "Card form", "done", None)])
-                see("2 of 2")
                 pipe.send_text("\x1b")
                 see("❯ Current milestone")
+                pipe.send_text("\r")
+                see("2 of 2")
             finally:
                 pipe.send_text("\x03")
 
@@ -904,8 +912,11 @@ def test_live_dashboard_reopens_a_quiet_project_during_an_overview_read(place: D
                 write_json(milestone.parents[1] / next_id / "milestone.json", item(next_id, "Sensors fitted", "active", goalId=GOAL))
                 release.set()
                 eventually(finished.is_set, "held read returned", timeout=5)
+                see("1 of 2 milestones done")
+                if not child_page:
+                    # The completed milestone's five steps fill the first screen.
+                    pipe.send_text("\x1b[6~")
                 see("Sensors fitted" if child_page else "◉  Sensors fitted")
-                assert "milestones done" in current()
             finally:
                 release.set()
                 pipe.send_text("\x03")
@@ -927,7 +938,7 @@ def test_only_a_matching_goals_read_closes_a_finished_goal_panel(place: Dashboar
         if address == key and arm.is_set():
             started.set()
             assert released.wait(timeout=5)
-        if address == f"{key}/goals":
+        if address == f"{key}/goals/goal:{GOAL}":
             matching.set()
             assert continue_read.wait(timeout=5)
         return read_book(address)
@@ -1331,7 +1342,8 @@ def test_dashboard_shows_a_paused_task(place: DashboardHome) -> None:
     assert detail
     assert "Check the payment form." in drawn_view(detail)
     project_view = browser_read(place, repo_key(shop))["display"]["project"]
-    [row] = project_view["milestone"]["rows"]
+    row, closing = project_view["milestone"]["rows"]
+    assert closing["value"]["text"] == "after the tasks"
     assert (row["label"]["text"], row["value"]["text"]) == ("1 Check refunds", "paused")
     assert [note["text"].strip() for note in row["notes"]] == ["Check the total.", "Review the receipt."]
     assert "Return to rollout." in [cell["text"] for cell in project_view["top"][0]["intro"]]
@@ -1846,3 +1858,96 @@ def test_the_command_prints_the_dashboard_of_a_home(tmp_path: Path) -> None:
     assert "Not available, the Legion service is stopped" in text
     # The watching process of this run is the test, which lives.
     assert answer(legion("--json"))["runs"][0]["state"] == "running"
+
+
+@pytest.mark.parametrize("standalone", [False, True])
+@pytest.mark.parametrize(
+    ("status", "stage", "task_state", "expected"),
+    [
+        ("active", None, None, ["after the tasks"]),
+        ("active", "Simplify", "planned", ["after the tasks"]),
+        ("active", "Simplify", "paused", ["after the tasks"]),
+        ("active", "Simplify", "waiting", ["after the tasks"]),
+        ("active", "Tasks", "dropped", ["to come"] * 5),
+        ("paused", "Simplify", None, ["done", "now", "to come", "to come", "to come"]),
+        ("waiting", "Simplify", "done", ["done", "now", "to come", "to come", "to come"]),
+        ("done", None, "done", ["done"] * 5),
+        ("dropped", None, "dropped", []),
+    ],
+)
+def test_dashboard_closing_steps(place: DashboardHome, standalone: bool, status: str, stage: str | None, task_state: str | None, expected: list[str]) -> None:
+    if standalone and status in ("done", "dropped"):
+        pytest.skip("Ended standalone milestones leave the roadmap")
+    shop = place.project("shop", "" if standalone else "Shop goal")
+    parent = SMALL_GOAL if standalone else GOAL
+    if standalone:
+        write_json(shop / f".legion/state/goals/{parent}/goal.json", item(parent, "On its own", "active"))
+    folder = shop / f".legion/state/goals/{parent}/milestones/{MILESTONE}"
+    waiting = "Waiting for a decision." if status == "waiting" else None
+    pause = "Stop at the form. Next, check refunds." if status == "paused" else None
+    write_json(folder / "milestone.json", item(MILESTONE, "Payment", status, goalId=parent, stage=stage, pauseNote=pause, waitingOn=waiting))
+    if task_state:
+        write_tasks(folder, parent, MILESTONE, [("1", "Card form", task_state, "Waiting for a decision." if task_state == "waiting" else None)])
+    address = repo_key(shop) + "/goals"
+    key = f"milestone:{parent}/{MILESTONE}"
+    answer = browser_read(place, address)["display"]["project"]
+    closing = answer["closing"][key]
+    assert [row["value"]["text"] for row in closing] == expected
+    if standalone:
+        book = DashboardPage(report(place), color=False).read(address)
+        grid = next(piece for piece in book.view(f"project:{address}").pieces if isinstance(piece, BoxGrid))
+        detail = grid.columns[1][0].rows[0].detail
+        assert detail is not None
+    else:
+        detail = goal_panel(place, shop)
+    screen = drawn_view(detail)
+    for row in closing:
+        assert re.search(re.escape(row["label"]["text"]) + " +" + row["value"]["text"], screen)
+    if "now" in expected:
+        assert f"{status} · closing · Simplify" in screen
+        note = waiting or pause
+        assert note is not None
+        assert note in screen
+    if status == "dropped":
+        assert "dropped" in screen
+        assert "Card form" not in screen
+
+
+def test_closing_steps_match_the_last_milestone_stages() -> None:
+    assert tuple(CLOSING_STEPS) == get_args(MilestoneStage)[-5:]
+
+
+def test_words_are_only_read_for_the_requested_item_and_parent(place: DashboardHome, monkeypatch: pytest.MonkeyPatch) -> None:
+    shop = place.project("shop", "Shop goal", "Payment")
+    goal = shop / f".legion/state/goals/{GOAL}"
+    milestone = goal / f"milestones/{MILESTONE}"
+    write_tasks(milestone, GOAL, MILESTONE, [("1", "Card form", "active", None), ("2", "Refunds", "planned", None)])
+    docs = {
+        f"goal:{GOAL}": goal / "goal.md",
+        f"milestone:{GOAL}/{MILESTONE}": milestone / "milestone.md",
+        f"task:{GOAL}/{MILESTONE}/1": milestone / "tasks/1.md",
+    }
+    for path in docs.values():
+        path.write_bytes(b"**Keep**  <this>\r\n\r\n  as written.\r\n")
+    address = repo_key(shop) + "/goals"
+    reads = []
+    read_bytes = Path.read_bytes
+
+    def track(path: Path) -> bytes:
+        if path in docs.values():
+            reads.append(path)
+        return read_bytes(path)
+
+    monkeypatch.setattr(Path, "read_bytes", track)
+    for suffix in ("", f"/task:{SMALL_GOAL}/{MILESTONE}/1", f"/task:{GOAL}/{MILESTONE}/2", "/task:../../anything"):
+        assert browser_read(place, address + suffix)["display"]["project"]["opened_words"] == {}
+    assert reads == []
+    for key, path in docs.items():
+        answer = browser_read(place, f"{address}/{key}")
+        assert answer["display"]["project"]["opened_words"] == {"id": key, "text": "**Keep**  <this>\r\n\r\n  as written.\r\n"}
+        assert "opened_words" not in answer["data"]["project"]
+        assert reads.pop() == path
+        assert reads == []
+    key = f"task:{GOAL}/{MILESTONE}/1"
+    docs[key].write_bytes(b"\xff")
+    assert browser_read(place, f"{address}/{key}")["display"]["project"]["opened_words"] == {"id": key, "error": "The owner’s words could not be read."}

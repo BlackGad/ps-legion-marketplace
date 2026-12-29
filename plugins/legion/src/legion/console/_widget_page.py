@@ -23,10 +23,11 @@ from legion.console._box_grid import BoxGrid
 from legion.console._box_row import BoxRow
 from legion.console._cell import Cell
 from legion.console._lines import Lines
+from legion.console._list_piece import ListPiece
 from legion.console._page_entry import PageEntry
 from legion.console._page_keys import PageKeys, page_renderer, run_page
 from legion.console._page_reload import PageReload
-from legion.console._view import View
+from legion.console._view import Gutter, View
 from legion.console._widget_book import WidgetBook
 
 
@@ -42,6 +43,16 @@ def _move[T](items: list[T], current: T, step: int) -> T:
 
 def _sidebar_width(width: int) -> int:
     return min(19, width // 5) if width >= 80 else 0
+
+
+def _panel_rows(view: View | None) -> list[BoxRow]:
+    rows = []
+    for piece in view.pieces if view else ():
+        if isinstance(piece, ListPiece) and piece.opener:
+            rows.append(piece.opener)
+        elif isinstance(piece, Gutter):
+            rows.extend(_panel_rows(piece.view))
+    return rows
 
 
 def _behind_panel(line: Text) -> Text:
@@ -76,6 +87,8 @@ class WidgetPage:
         self.focus: Literal["list", "box", "row"] = "list"
         self.box = self.row = ""
         self.opened = False
+        self.panel_path: list[str] = []
+        self.panel_row = ""
         self.offset = self.nav_offset = self.panel_offset = 0
         self.follow = True
         self.notice = ""
@@ -94,7 +107,13 @@ class WidgetPage:
             if not self.reading.attempted:
                 text = "[Esc] Back"
             elif self.opened:
-                text = "[Enter] Open link  [↑↓] Move  [Esc] Close" if self._link() else "[↑↓] Move  [Esc] Close"
+                escape = "Back" if self.panel_path else "Close"
+                if _panel_rows(self._details()):
+                    text = f"[Enter] Open  [↑↓] Move  [PgUp/PgDn] Scroll  [Esc] {escape}"
+                else:
+                    text = f"[↑↓] Move  [Esc] {escape}"
+                    if self._link():
+                        text = "[Enter] Open link  " + text
             else:
                 text = "[↑↓←→] Move  [Enter] Open  [Esc] Back"
             return [Cell(text, role="hint"), Cell()]
@@ -125,9 +144,22 @@ class WidgetPage:
     def _row(self) -> BoxRow | None:
         return next((row for row in self._rows() if row.id == self.row), None)
 
-    def _details(self) -> View | None:
+    def _panel(self) -> tuple[View | None, str, int]:
         box, row = self._box(), self._row()
-        return (row.detail if row else None) or (box.detail if box else None)
+        detail = (row.detail if row else None) or (box.detail if box else None)
+        context = (row.context if row else "") or (box.context if box else "")
+        depth = 0
+        for key in self.panel_path:
+            child = next((child for child in _panel_rows(detail) if child.id == key), None)
+            if child is None:
+                break
+            detail = child.detail
+            context = child.context or context
+            depth += 1
+        return detail, context, depth
+
+    def _details(self) -> View | None:
+        return self._panel()[0]
 
     def _link(self) -> str:
         row = self._row()
@@ -151,8 +183,8 @@ class WidgetPage:
 
     def _context(self) -> str:
         entry = self._entry()
-        row = self._row() if self.opened else None
-        return (row.context if row else "") or (entry.context if entry else "")
+        context = self._panel()[1] if self.opened else ""
+        return context or (entry.context if entry else "")
 
     def _refresh(self) -> None:
         context = self._context()
@@ -176,6 +208,11 @@ class WidgetPage:
             self.notice = "The entry is no longer shown."
             return
         self.view = book.view(self.entry)
+        # The opened row can disappear during a read. Return to its parent panel.
+        if self.panel_path and (depth := self._panel()[2]) < len(self.panel_path):
+            del self.panel_path[depth:]
+            self.panel_row = ""
+            self.notice = "The item is no longer shown."
         if row and row.fallback and self._row() is None:
             self.row = row.fallback
         if (self.box and self._box() is None) or (self.row and self._row() is None):
@@ -183,6 +220,8 @@ class WidgetPage:
                 if row or had_details:
                     self.notice = "The item is no longer shown."
                 self.opened = False
+                self.panel_path.clear()
+                self.panel_row = ""
             if self._box() is None:
                 self.box = next((box.id for box in self._boxes()), "")
             self.row = ""
@@ -197,6 +236,8 @@ class WidgetPage:
         self.box = next((box.id for box in self._boxes()), "")
         self.row = self.notice = ""
         self.opened = False
+        self.panel_path.clear()
+        self.panel_row = ""
         self.offset = self.panel_offset = 0
         self.focus = "box" if self.box else "list"
         self.follow = True
@@ -249,7 +290,11 @@ class WidgetPage:
         step = -1 if key == "up" else 1
         if self.opened:
             if key in ("up", "down"):
-                self.panel_offset += step
+                if rows := _panel_rows(self._details()):
+                    keys = [row.id for row in rows]
+                    self.panel_row = (keys[0] if step > 0 else keys[-1]) if not self.panel_row else _move(keys, self.panel_row, step)
+                else:
+                    self.panel_offset += step
             return
         self.follow = True
         if self.focus == "list":
@@ -280,6 +325,7 @@ class WidgetPage:
         distance = max(1, event.app.output.get_size().rows - 5)
         step = -distance if event.key_sequence[0].key == "pageup" else distance
         if self.opened:
+            self.panel_row = ""
             self.panel_offset += step
         elif self.focus == "list":
             entries = [entry.id for entry in self._entries() if entry.id]
@@ -291,7 +337,12 @@ class WidgetPage:
 
     def _open(self, _event: KeyPressEvent) -> None:
         if self.opened:
-            if self._link():
+            if self.panel_row and any(row.id == self.panel_row for row in _panel_rows(self._details())):
+                self.panel_path.append(self.panel_row)
+                self.panel_row = ""
+                self.panel_offset = 0
+                self._refresh()
+            elif self._link():
                 self._open_link()
             return
         if self.focus == "list":
@@ -306,7 +357,12 @@ class WidgetPage:
 
     def _back(self, event: KeyPressEvent) -> None:
         if self.opened:
-            self.opened = False
+            if self.panel_path:
+                self.panel_row = self.panel_path.pop()
+                self.panel_offset = 0
+            else:
+                self.opened = False
+                self.panel_row = ""
             self._refresh()
         elif self.entry != self.book.entries[0].id:
             entry = self._entry()
@@ -368,9 +424,10 @@ class WidgetPage:
         main = main[self.offset : self.offset + height]
         panel_lines = []
         if detail is not None:
-            drawer = page_renderer((panel or content) - 2, self.color)
+            drawer = page_renderer((panel or content) - 2, self.color, selected=self.panel_row)
             panel_lines = drawer.screen_lines(detail)
-            self.panel_offset = _offset(self.panel_offset, len(panel_lines), height)
+            at = next((index for index, line in enumerate(panel_lines) if any(span.style == _style.POINTER_ROLE for span in line.spans)), None)
+            self.panel_offset = _offset(self.panel_offset, len(panel_lines), height, at)
             panel_lines = panel_lines[self.panel_offset : self.panel_offset + height]
             if not panel:
                 main = panel_lines

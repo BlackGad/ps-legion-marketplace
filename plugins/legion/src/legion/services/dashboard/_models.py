@@ -114,6 +114,7 @@ class ProjectDetails(BaseModel):
     current_milestones: dict[str, Milestone] = Field(exclude=True)
     milestone_history: dict[str, MilestoneHistory]
     backlog_problems: list[str] = Field(default_factory=list, exclude=True)
+    opened_words: dict[str, str] = Field(default_factory=dict, exclude=True)
 
 
 class Dashboard(BaseModel):

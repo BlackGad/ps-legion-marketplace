@@ -9,6 +9,7 @@ const silent = "If Legion was restarted, open Dashboard in Legion or run legion 
 const tabKey = "legion-dashboard-tab";
 let key, timer, reading = false, changed = false, attempt = 0;
 let by, selection, opened, openedProject, returnTo, data, work, known, display, projectView, roles, guardianRepairs, quietIds, previous;
+const panelPath = [];
 const limitsInterval = "{limitsInterval}";
 const resetCountdown = "{resetCountdown}";
 const resetUnits = ["{resetUnits}"];
@@ -160,6 +161,7 @@ function opener(parent, id, text, render, style, projectId) {
     const before = readPlace();
     opened = id;
     openedProject = projectId;
+    panelPath.length = 0;
     showPanel(node);
     if (readPlace() !== before) navigate();
   }, style);
@@ -181,12 +183,22 @@ function closePanel() {
   if (panel.open) panel.close();
   (find(returnTo) || find(opened))?.focus({preventScroll:true});
   opened = openedProject = returnTo = null;
+  panelPath.length = 0;
   details.replaceChildren();
   if (readPlace() !== before) navigate();
 }
 
-$("#close").onclick = closePanel;
-panel.oncancel = event => { event.preventDefault(); closePanel(); };
+function backPanel() {
+  if (!panelPath.length) return closePanel();
+  const from = panelPath.pop();
+  panel.scrollTop = 0;
+  showWorkPanel(find(opened));
+  find("detail:" + from)?.focus({preventScroll:true});
+  navigate();
+}
+
+$("#close").onclick = backPanel;
+panel.oncancel = event => { event.preventDefault(); backPanel(); };
 panel.onclose = () => { if (!panel.open && opened) closePanel(); };
 if (!("closedBy" in panel)) {
   let startedOutside = false;
@@ -241,10 +253,10 @@ function title(label, text) {
   element("h3", details, text).id = "title";
 }
 
-function widget(parent, id, text, render) {
+function widget(parent, id, text, render, context) {
   const card = element("section", parent);
   const header = element("h2", card);
-  const open = opener(header, id, text, render);
+  const open = opener(header, id, text, render, undefined, context);
   card.onclick = event => { if (!event.target.closest("button, hr") && getSelection()?.isCollapsed) open.click(); };
   return card;
 }
@@ -447,9 +459,23 @@ function description(parent, text) {
   if (text) element("div", parent, text, "description muted");
 }
 
+function taskKey(task) {
+  return "task:" + task.goalId + "/" + task.milestoneId + "/" + task.id;
+}
+
+function childOpener(parent, id, text) {
+  return button(parent, "detail:" + id, text, () => {
+    panelPath.push(id);
+    panel.scrollTop = 0;
+    showWorkPanel(find(opened));
+    navigate();
+  }, "work-detail");
+}
+
 function taskRow(parent, task, selected) {
   const row = element("div", parent, null, "row");
-  const line = split(row, task.id + " " + task.title, task.status, roles[task.status]);
+  const node = childOpener(row, taskKey(task), null);
+  const line = split(node, task.id + " " + task.title, task.status, roles[task.status]);
   if (selected === task.id) line.firstChild.className = "selected";
   description(row, task.description);
   description(row, task.pauseNote);
@@ -460,26 +486,86 @@ function milestoneKey(item) {
   return "milestone:" + item.goalId + "/" + item.id;
 }
 
+function showWorkPanel(root) {
+  while (panelPath.length) {
+    const id = panelPath.at(-1), roadmap = data.project?.roadmap;
+    for (const goal of [null, ...(roadmap?.goals || [])]) {
+      for (const milestone of (goal ? goal.milestones : roadmap?.milestones) || []) {
+        if (milestoneKey(milestone) === id) return showPanel({render: () => milestonePanel(goal, milestone)});
+        const task = milestone.tasks?.find(task => taskKey(task) === id);
+        if (task) return showPanel({render: () => taskPanel(task)});
+      }
+    }
+    const task = roadmap?.tasks.find(task => taskKey(task) === id);
+    if (task) return showPanel({render: () => taskPanel(task)});
+    panelPath.pop();
+    $("#notice").textContent = "That item is no longer available.";
+    navigate();
+  }
+  showPanel(root);
+}
+
+function ownerWords(id) {
+  const words = projectView?.opened_words;
+  if (words?.id !== id || readPlace() !== data.project.id + "/goals/" + id) return;
+  if (words.error) element("div", details, words.error, "muted");
+  else {
+    element("div", details, "Owner’s words", "label");
+    element("div", details, words.text, "reason");
+  }
+}
+
+function closingRows(parent, milestone) {
+  for (const row of projectView?.closing?.[milestoneKey(milestone)] || []) {
+    const block = element("div", parent, null, "row");
+    split(block, row.label.text, row.value.text, row.value.role);
+    for (const note of row.notes) description(block, note.text);
+  }
+}
+
+function taskPanel(task) {
+  title("Task", task.title);
+  split(details, task.id, task.status, roles[task.status]);
+  description(details, task.description);
+  description(details, task.pauseNote);
+  if (task.status === "waiting") element("div", details, task.waitingOn, "owner");
+  if (task.result) element("div", details, task.result, "reason");
+  ownerWords(taskKey(task));
+}
+
 function goalPanel({goal, steps, notes, badge}) {
   title(badge.text ? "Goal · " + badge.text : "Goal", goal.title);
+  element("div", details, goal.status, roles[goal.status]);
   description(details, goal.description);
   description(details, goal.pauseNote);
   for (const cell of notes) {
     if (cell.progress != null) progress(details, cell.progress, 1, cell.role);
     else element("div", details, cell.text, cell.role === "muted" ? "meta" : cell.role);
   }
+  ownerWords("goal:" + goal.id);
   if (!steps.length) return;
   const line = element("ol", details);
   for (const {id, label, value, notes, stage} of steps) {
-    const row = timeline(line, label.text, value.text, stage, value.role);
-    for (const note of notes) element("div", row, note.text, note.role);
     const milestone = goal.milestones?.find(item => milestoneKey(item) === id);
+    const row = milestone ? element("li", line, null, stage) : timeline(line, label.text, value.text, stage, value.role);
+    if (milestone) split(childOpener(row, id, null), label.text, value.text, value.role);
+    for (const note of notes) element("div", row, note.text, note.role);
+    if (milestone?.status === "dropped") continue;
     for (const task of milestone?.tasks || []) taskRow(row, task);
+    if (milestone) closingRows(row, milestone);
   }
 }
 
 function milestonePanel(goal, milestone) {
   title("Milestone", milestone.title);
+  const closing = projectView?.closing?.[milestoneKey(milestone)]?.find(row => row.value.text === "now");
+  const state = closing ? [milestone.status === "paused" || milestone.status === "waiting" ? milestone.status : "", "closing", closing.label.text].filter(Boolean).join(" · ") : milestone.status;
+  element("div", details, state, roles[milestone.status]);
+  if (milestone.status === "dropped") {
+    description(details, milestone.result);
+    ownerWords(milestoneKey(milestone));
+    return;
+  }
   description(details, milestone.description);
   description(details, milestone.pauseNote);
   const tasks = (milestone.tasks || []).filter(task => task.status !== "dropped");
@@ -487,11 +573,13 @@ function milestonePanel(goal, milestone) {
   split(element("div", details, null, "label"), goal ? "Goal · " + goal.title : "On its own", tasks.length ? done + " of " + tasks.length : "", roles[milestone.status]);
   progress(details, done, tasks.length);
   if (milestone.status === "waiting") element("div", details, milestone.waitingOn, "owner");
+  ownerWords(milestoneKey(milestone));
   for (const task of milestone.tasks || []) taskRow(details, task);
+  closingRows(details, milestone);
 }
 
 function projectCard(parent, box, rowPanel, headingPanel) {
-  const card = headingPanel ? widget(parent, box.id, box.title.text, headingPanel) : element("section", parent);
+  const card = headingPanel ? widget(parent, box.id, box.title.text, headingPanel, box.context) : element("section", parent);
   card.className = box.timeline ? "goal-summary" : "project-box";
   const heading = card.querySelector("h2") || element("h2", card, box.title.text);
   if (box.badge.text) element("span", heading, box.badge.text, box.badge.role || "muted");
@@ -505,7 +593,7 @@ function projectCard(parent, box, rowPanel, headingPanel) {
     for (const step of box.rows) {
       const slot = element("li", line, null, step.stage);
       const render = rowPanel?.(step);
-      const node = render ? opener(slot, box.id + ":" + step.id, null, render) : slot;
+      const node = render ? opener(slot, box.id + ":" + step.id, null, render, undefined, step.context) : slot;
       if (!render) slot.onclick = event => event.stopPropagation();
       element("b", node, step.label.text).title = step.label.text;
       element("span", node, step.value.text, "state " + step.value.role);
@@ -515,7 +603,7 @@ function projectCard(parent, box, rowPanel, headingPanel) {
     const id = box.id + ":" + row.id, style = "row " + (row.label.role || "");
     const render = rowPanel?.(row);
     const node = row.target ? button(card, id, null, () => choose(row.target), style)
-      : render ? opener(card, id, null, render, style)
+      : render ? opener(card, id, null, render, style, row.context)
       : headingPanel && row.id ? button(card, id, null, () => { heading.querySelector("button").click(); returnTo = id; }, style)
       : element("div", card, null, style);
     split(node, row.label.text, row.value.text, row.value.role);
@@ -544,11 +632,8 @@ function pageView(group, page) {
   projectCard(right, on_its_own, row => {
     const milestone = roadmap.milestones.find(item => milestoneKey(item) === row.id);
     if (milestone) return () => milestonePanel(null, milestone);
-    const task = roadmap.tasks.find(item => "task:" + item.goalId + "/" + item.milestoneId + "/" + item.id === row.id);
-    if (task) return () => {
-      title("Task", task.title);
-      taskRow(details, task);
-    };
+    const task = roadmap.tasks.find(item => taskKey(item) === row.id);
+    if (task) return () => taskPanel(task);
   });
 }
 
@@ -611,7 +696,10 @@ function focusView(group) {
     const {goals, milestone} = projectDetails;
     const lead = goals.find(goal => goal.row.id === projectDetails.top[0].id);
     const current = lead?.goal.milestones?.find(item => milestoneKey(item) === milestone.id);
-    projectCard(right, milestone, null, current && (() => milestonePanel(lead.goal, current)));
+    projectCard(right, milestone, row => {
+      const task = current?.tasks?.find(item => taskKey(item) === row.id);
+      if (task) return () => taskPanel(task);
+    }, current && (() => milestonePanel(lead.goal, current)));
   } else {
     if (guardianRepairs.ids.includes(group.id)) element("div", head, guardianRepairs.detail, "muted");
     const {left, right} = columns();
@@ -796,7 +884,7 @@ function draw() {
   focus = kept(focus);
   if (opened) {
     const node = find(opened);
-    if (node) showPanel(node);
+    if (node) showWorkPanel(node);
     else {
       closePanel();
       $("#notice").textContent = "That item is no longer available.";
@@ -884,6 +972,7 @@ async function readLimits() {
 }
 
 function readPlace() {
+  if (panelPath.length && data.project) return data.project.id + "/goals/" + panelPath.at(-1);
   return openedProject || (selection?.startsWith("project:") ? selection.slice(8) : "");
 }
 
