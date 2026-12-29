@@ -300,7 +300,7 @@ def test_update_process_preserves_open_letters(lifecycle: Lifecycle) -> None:
 
 
 @pytest.fixture
-def recorded_tool_commands(monkeypatch: pytest.MonkeyPatch, launcher_parents: list[_process.ProcessInfo]) -> None:
+def recorded_tool_commands(monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest, launcher_parents: list[_process.ProcessInfo]) -> None:
     # Feed the CLI and uv responses through the process adapter. Use the same fake
     # programs as the integration cases so the listing formats and fixture files agree.
     launchers: set[Path] = set()
@@ -351,7 +351,6 @@ def recorded_tool_commands(monkeypatch: pytest.MonkeyPatch, launcher_parents: li
             return subprocess.CompletedProcess(command, 0 if launcher.is_file() else 1)
         return run(command, **options)
 
-    monkeypatch.setattr(subprocess, "run", smoke_test)
     # These cases run in one pytest process with a fixture home and a fixed parent chain.
     ancestors = _process.ancestors
 
@@ -360,8 +359,10 @@ def recorded_tool_commands(monkeypatch: pytest.MonkeyPatch, launcher_parents: li
             return launcher_parents.copy()
         return ancestors(pid, lookup)
 
-    monkeypatch.setattr(_process, "ancestors", process_parents)
-    monkeypatch.setattr(_user_path, "persistent_folders", lambda: [folder for folder in _user_path.user_path().split(";") if folder])
+    if request.node.get_closest_marker("integration") is None:
+        monkeypatch.setattr(subprocess, "run", smoke_test)
+        monkeypatch.setattr(_process, "ancestors", process_parents)
+        monkeypatch.setattr(_user_path, "persistent_folders", lambda: [folder for folder in _user_path.user_path().split(";") if folder])
     monkeypatch.setattr(_tool_version, "run_command", invoke)
     monkeypatch.setattr(_plugins, "run_command", invoke)
     monkeypatch.setattr(_uv_tool, "run_command", invoke)
