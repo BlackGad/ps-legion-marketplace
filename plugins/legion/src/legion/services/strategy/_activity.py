@@ -20,6 +20,8 @@ from legion.core._home import (
 from legion.core._launch_record import GuardianLaunch, is_member
 from legion.core._run import RunResult
 from legion.core._strategy_models import (
+    NO_GOAL,
+    NO_MILESTONE,
     TAG_REGEX,
     ActivityEntry,
     ActivityLog,
@@ -249,6 +251,18 @@ class StrategySession:
         trailer = max(_trailer_tags(self.state, latest=True), default="")
         logged = self.activity.newest() if self.activity is not None else ""
         return issue_tag(max(self.head.last, trailer, logged))
+
+    def restore_commit(self, path: Path) -> str:
+        failure = "could not check the state's Git history"
+        try:
+            # Use HEAD when it has the whole path, even if its last change only removed children.
+            if git(self.state, "ls-tree", "HEAD", "--", str(path), failure=failure):
+                return git(self.state, "rev-parse", "HEAD", failure=failure).strip()
+            return git(self.state, "log", "-1", "--format=%H", "--diff-filter=AM", "--", str(path), failure=failure).strip()
+        except RepositoryError as error:
+            if _unborn(self.state):
+                return ""
+            raise StrategyError(str(error)) from None
 
     def tags_for(self, names: Iterable[str]) -> dict[str, str]:
         # An interrupted write blocks every tag; a file the table does not know has no tag yet.
@@ -511,18 +525,29 @@ def _repo_of(repo: Path, current: StrategySession | None) -> Path:
     return current.state.parents[1] if current is not None else repo
 
 
-def goals_list_files(report: GoalList) -> list[str]:
-    files = ["goals/order.json"]
-    for goal in report.goals:
-        base = f"goals/{goal.id}"
-        files += [f"{base}/goal.json", f"{base}/milestones/order.json"]
-        for milestone in goal.milestones or []:
+def goals_list_files(report: GoalList, state: _read.StateFiles | None) -> list[str]:
+    fixed = f"goals/{NO_GOAL}"
+    small = f"{fixed}/milestones/{NO_MILESTONE}/tasks"
+    files = {"goals/order.json", f"{small}/order.json"}
+    folders = {f"goals/{goal.id}": goal.milestones or [] for goal in report.goals}
+    if state:
+        files.update(
+            name
+            for name in state.files
+            if name in {f"{fixed}/goal.json", f"{fixed}/milestones/{NO_MILESTONE}/milestone.json", f"{fixed}/milestones/order.json"}
+            or (name.startswith(small + "/") and name.endswith((".json", ".md")))
+        )
+    if report.milestones:
+        folders[fixed] = report.milestones
+    for base, milestones in folders.items():
+        files.update([f"{base}/goal.json", f"{base}/milestones/order.json"])
+        for milestone in milestones:
             folder = f"{base}/milestones/{milestone.id}"
-            files.append(f"{folder}/milestone.json")
+            files.add(f"{folder}/milestone.json")
             if milestone.task_counts is None:
-                files.append(f"{folder}/tasks/order.json")
-            files += [f"{folder}/tasks/{task.id}.json" for task in milestone.tasks or []]
-    return files
+                files.add(f"{folder}/tasks/order.json")
+            files.update(f"{folder}/tasks/{task.id}.json" for task in milestone.tasks or [])
+    return sorted(files)
 
 
 def backlog_list_files(report: BacklogList) -> list[str]:
@@ -549,14 +574,14 @@ def goal_show_files(current: StrategySession, report: GoalShow, reference: str) 
 
 def _compact_goals(report: GoalList) -> GoalList:
     goals = [goal.model_copy(update={"milestones": [_read.count_finished_tasks(milestone) for milestone in goal.milestones or []]}) for goal in report.goals]
-    return report.model_copy(update={"goals": goals})
+    return report.model_copy(update={"goals": goals, "milestones": [_read.count_finished_tasks(item) for item in report.milestones]})
 
 
 def goals_list(repo: Path, all_items: bool = False) -> GoalList:
     with _read_session(repo) as current:
         report = _read.goals_list(_repo_of(repo, current), all_items, _state_of(current))
         report = _compact_goals(report)
-        return _tagged(report, current, goals_list_files(report))
+        return _tagged(report, current, goals_list_files(report, _state_of(current)))
 
 
 def goals_show(repo: Path, reference: str, all_items: bool = False) -> GoalShow:
@@ -586,12 +611,12 @@ def strategy_brief(root: Path) -> tuple[StrategySummary, list[Milestone], dict[s
         with _read_session(root, resolved=True) as current:
             state = _state_of(current)
             goals, backlog = _read.goals_list(root, state=state), _read.backlog_list(root, state=state)
-            summary = _read.summarize(goals.goals, len(backlog.items))
+            summary = _read.summarize(goals, len(backlog.items))
             compact = _compact_goals(goals)
             finished = [milestone for goal in compact.goals for milestone in goal.milestones or [] if milestone.task_counts is not None]
             if current is None:
                 return summary, finished, {}, None
-            return summary, finished, current.tags_for([*goals_list_files(compact), *backlog_list_files(backlog)]), current.interrupted or None
+            return summary, finished, current.tags_for([*goals_list_files(compact, state), *backlog_list_files(backlog)]), current.interrupted or None
     except (OSError, StrategyError) as error:
         try:
             return _read.summary(root), [], {}, str(error)

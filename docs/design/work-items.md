@@ -2,7 +2,7 @@
 
 How Legion keeps what the owner asks for, from a short question to a goal that interrupts another goal, and where the reports and evidence of that work live. This document is for people who build or change it.
 
-**Built:** steps 1 and 2 of [Order of building](#order-of-building). Finishing saves the result and date in one step. Tasks and milestones keep their place. Goals and backlog items go to history. Open descendants block the finish. The owner approved this design. [Coordination](coordination.md) describes the current work tools, and [Dashboard](dashboard.md) describes the current page.
+**Built:** steps 1 through 3 of [Order of building](#order-of-building). Finishing saves the result and date in one step. Work with a parent keeps its place. Goals, backlog items, small requests and milestones on their own go to history. Open descendants block the finish until settled or dropped with the owner’s approval. The owner approved this design. [Coordination](coordination.md) describes the current work tools, and [Dashboard](dashboard.md) describes the current page.
 
 ## Why
 
@@ -37,9 +37,9 @@ The folders of goals, milestones and tasks stay as they are. Legion gets one fix
 - The two fixed ones cannot be renamed, finished or deleted. No list shows them, but what is in them is shown openly.
 - The answer of the tool says it plainly: "added as a small request, without a milestone".
 - Numbers of small requests are not used twice. The fixed milestone keeps the last number given.
-- The two are ordinary files like every other goal and milestone, made when the first small request needs them. So runs, links and Git work with them as they do today.
+- The two are ordinary files like every other goal and milestone, made when the first child needs them. So runs, links and Git work with them as they do today.
 
-The standing Side work milestones are then not needed.
+The dashboard shows this work under **On its own** in the Goal panel. The two fixed parents are omitted from goal and milestone counts.
 
 ## Done
 

@@ -432,11 +432,12 @@ def test_failed_spawn_logs_nothing(orchestrated_repo: DispatchBench) -> None:
     assert log.read_bytes() == before
 
 
-def test_start_entry_names_task_key(orchestrated_repo: DispatchBench) -> None:
+@pytest.mark.parametrize("key", [TASK_KEY, "20000101-000001-0000/7"])
+def test_start_entry_names_task_key(orchestrated_repo: DispatchBench, key: str) -> None:
     bench = orchestrated_repo
-    assert not bench.admit("run-1", task_key=TASK_KEY).skip
+    assert not bench.admit("run-1", task_key=key).skip
     log = json.loads((bench.repo / ".legion/temp/activity.json").read_bytes())
-    assert log["entries"][-1]["what"] == "dispatch: started run-1 for 20261217-094500-c3d4/2"
+    assert log["entries"][-1]["what"] == f"dispatch: started run-1 for {key}"
 
 
 @pytest.mark.parametrize("unreadable_log", [False, True], ids=["recorded", "warning"])
@@ -1954,15 +1955,16 @@ def test_dispatch_allows_unkeyed_and_different_key_with_held_task(dispatch: Disp
     assert not admit_without_running(dispatch, "run-2", worktree=other, task_key=key).skip
 
 
-def test_resume_keeps_task_key_after_cleanup_clears(dispatch: DispatchBench) -> None:
-    finish_for_resume(dispatch, cleanup=True)
+@pytest.mark.parametrize("key", [TASK_KEY, "20000101-000001-0000/7"])
+def test_resume_keeps_task_key_after_cleanup_clears(dispatch: DispatchBench, key: str) -> None:
+    finish_for_resume(dispatch, cleanup=True, key=key)
     with pytest.raises(DispatchError, match=r"has unsettled dispatch run-1$"):
         dispatch.admit("run-2", resume="run-1")
     assert _journal.clear_cleanup(dispatch.home, "run-1")
     assert not admit_without_running(dispatch, "run-2", resume="run-1").skip
     resumed = _journal.get(dispatch.home, "run-2")
     assert resumed is not None
-    assert json.loads(resumed["request"]).get("task_key") == TASK_KEY
+    assert json.loads(resumed["request"]).get("task_key") == key
 
 
 def test_identical_retry_of_keyed_resume_without_key_replays(dispatch: DispatchBench) -> None:

@@ -77,12 +77,13 @@ Legion checks the item's `revision` as well as file tags. If the revision is sta
 | Write | Tags needed |
 | --- | --- |
 | Add goal, milestone or backlog item | None. A new item does not rewrite an order file |
-| Add task | The milestone's `tasks/order.json` (or `none`) |
+| Add task | The milestone's `tasks/order.json` (or `none`). Also the fixed milestone record if it already exists and the task is a small request |
 | Set, or move to another status | The item file |
 | Reorder | The order file (or `none`) |
 | Finish a goal | Every file under its folder, and `goals/order.json` if it lists the goal |
-| Finish a task or milestone | The item file |
-| Confirm a finish with open work | Every existing file under the goal or milestone, plus the goal's order tag if that order is rewritten |
+| Finish a task or milestone with a parent | The item file |
+| Finish a small request or a milestone on its own | The files being filed and the order if it names the item. Use the exact milestone show for the whole milestone folder |
+| Confirm a finish with open work | Every existing file under the goal or milestone, plus the parent order tag if that order is rewritten |
 | Finish a backlog item | The item file, its companion if one exists, and `backlog/order.json` if it lists the item |
 | Move a milestone to another goal | Every file under its folder, and the old goal's `milestones/order.json` if it lists the milestone. The new goal's order file is not rewritten |
 | Pick up a backlog item | The item file, its companion if one exists, `backlog/order.json` if it lists the item, and for a new task the milestone's `tasks/order.json` (or `none`) |
@@ -91,11 +92,17 @@ For a normal write the order tag is needed when the write changes that order fil
 
 Pickup copies the source Markdown into the new item's companion and adds the backlog item's title, origin, reason and tracker, and `why` when given. It writes no history file: the work tells the story.
 
+## Work without a parent
+
+The fixed goal `20000101-000000-0000` holds standalone milestones. Its fixed milestone `20000101-000001-0000` holds small requests. The parents are planned records and the first child creates any missing parents in the same commit. A small request add or pick-up uses the shared task order tag and rewrites the fixed milestone with the next `lastNumber` and revision. The order file stays when empty. State with a missing or damaged fixed record must be restored from Git. Keep one writer across computers that share state and sync before adding requests.
+
+List reads hide the fixed parents and include their children. Tags include their records and order files, plus existing small request companions and `none` for the missing small request order. Standalone milestone finishes use the whole folder tags from exact show. A task key uses the fixed milestone ID for small requests and remains valid after filing.
+
 ## History files
 
 `move` to `done` needs `item.result`, what came out and how it was checked. `dropped` uses `why`. Retained tasks and milestones store the outcome and `finishedAt` and keep any waiting reason for history. Finishing clears the milestone stage. Roadmap and dashboard views display the reason as a blocker only while the item waits. `set` cannot change the result or time. A task keeps the owner's words in `tasks/<n>.md` when `add` carried `intent`.
 
-Finishing a goal or backlog item creates one file, `history/<YYYYMMDD-HHMM>-<kind>[-<slug>].md` in UTC, with `-2`, `-3` for a taken name. The yearly tables and existing history files remain readable.
+Finishing a goal, backlog item, standalone milestone or small request creates one file, `history/<YYYYMMDD-HHMM>-<kind>[-<slug>].md` in UTC, with `-2`, `-3` for a taken name. The yearly tables and existing history files remain readable.
 
 - The header holds `legion-history: 1` and then one JSON value per line. Readers take only marked files, read only the header and report a marked file they cannot read. Other notes in `history/` are ignored. A repeated header name takes its last value, and a companion line that already starts with `>` is not quoted again.
 - The body holds the owner's words and everything inside with its facts and words. A goal may carry evidence links from its companions.

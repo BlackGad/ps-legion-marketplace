@@ -22,6 +22,19 @@ ITEM_ONE = "20261102-090000-c001"
 ITEM_TWO = "20261102-090100-c002"
 ITEM_THREE = "20261103-090200-c003"
 CLOSED_GOAL = "20261001-100000-d001"
+SMALL_GOAL = "20000101-000000-0000"
+SMALL_MILESTONE = "20000101-000001-0000"
+SMALL_FOLDER = f"goals/{SMALL_GOAL}/milestones/{SMALL_MILESTONE}"
+SMALL_ORDER = f"{SMALL_FOLDER}/tasks/order.json"
+
+
+def seed_small_request(repo: Path, *, status: str = "active") -> Path:
+    state = repo / ".legion/state"
+    write_json(state / f"goals/{SMALL_GOAL}/goal.json", item(SMALL_GOAL, "On its own", "planned"))
+    folder = state / SMALL_FOLDER
+    write_json(folder / "milestone.json", item(SMALL_MILESTONE, "Small requests", "planned", goalId=SMALL_GOAL, lastNumber=7))
+    write_tasks(folder, SMALL_GOAL, SMALL_MILESTONE, [("7", "Fix the links", status, None)])
+    return state
 
 
 def write_json(path: Path, value: Any) -> None:

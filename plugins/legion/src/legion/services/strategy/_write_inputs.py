@@ -15,6 +15,8 @@ from pydantic import (
 from pydantic.alias_generators import to_camel
 
 from legion.core._strategy_models import (
+    NO_GOAL,
+    NO_MILESTONE,
     BacklogStatus,
     Description,
     External,
@@ -29,6 +31,7 @@ from legion.core._strategy_models import (
 )
 from legion.services.strategy._read import StrategyError
 
+FIXED_PARENT = "this place for work without a parent cannot be changed"
 DONE_WHY = "why: not used with done; put it into item.result"
 
 Group = Literal["goals", "backlog"]
@@ -101,8 +104,8 @@ _WRITE_FIELDS = {
     "goals": {
         "add": {
             "goal": ("title description external?", "kind", "intent why?"),
-            "milestone": ("title description external?", "kind goalId", "intent why?"),
-            "task": ("title description", "kind goalId milestoneId number", "intent?"),
+            "milestone": ("title description external?", "kind goalId?", "intent why?"),
+            "task": ("title description", "kind goalId? milestoneId? number?", "intent?"),
         },
         "set": {"": (f"id revision status? {WORK}", SOURCE, "")},
         "move": {
@@ -111,8 +114,8 @@ _WRITE_FIELDS = {
         },
         "reorder": {
             "goal": ("", "kind order", ""),
-            "milestone": ("", "kind goalId order", ""),
-            "task": ("", "kind goalId milestoneId order", ""),
+            "milestone": ("", "kind goalId? order", ""),
+            "task": ("", "kind goalId? milestoneId? order", ""),
         },
     },
     "backlog": {
@@ -122,8 +125,8 @@ _WRITE_FIELDS = {
         "reorder": {"": ("", "order", "")},
         "pick_up": {
             "goal": (f"id revision status? {PARKED}", "kind description title?", "why?"),
-            "milestone": (f"id revision status? {PARKED}", "kind goalId description title?", "why?"),
-            "task": (f"id revision status? {PARKED}", "kind goalId milestoneId number description title?", "why?"),
+            "milestone": (f"id revision status? {PARKED}", "kind goalId? description title?", "why?"),
+            "task": (f"id revision status? {PARKED}", "kind goalId? milestoneId? number? description title?", "why? intent?"),
         },
     },
 }
@@ -187,6 +190,29 @@ def _move_details(group: Group, arguments: dict[str, object], status: object, pr
         problems.append(DONE_WHY)
 
 
+def _parent_target(action: str, target: Target, scope: dict[str, object], intent: object, problems: list[str]) -> Target:
+    if target.kind == "milestone":
+        return target.model_copy(update={"goal_id": target.goal_id or NO_GOAL})
+    if target.kind != "task":
+        return target
+    goal, milestone = target.goal_id, target.milestone_id
+    if goal and not milestone:
+        problems.append("target.milestoneId: required; name the milestone, or omit both for a small request")
+        return target
+    if milestone == NO_MILESTONE and goal not in (None, NO_GOAL):
+        problems.append("target.goalId: the fixed milestone belongs to work on its own")
+    milestone = milestone or NO_MILESTONE
+    if action != "reorder":
+        if milestone == NO_MILESTONE:
+            if "number" in scope:
+                problems.append("target.number: Legion numbers small requests")
+            if intent is None:
+                problems.append("intent: required for a small request; send the owner's words")
+        elif target.number is None:
+            problems.append("target.number: required; send this field")
+    return target.model_copy(update={"goal_id": goal or NO_GOAL, "milestone_id": milestone})
+
+
 def validate_write(group: Group, arguments: dict[str, object]) -> WriteInput:
     actions = _WRITE_FIELDS[group]
     action = arguments.get("action")
@@ -223,6 +249,12 @@ def validate_write(group: Group, arguments: dict[str, object]) -> WriteInput:
     else:
         problems.append(f"action: send one of {', '.join(actions)}")
     target = _model(Target, {} if raw_target is None else raw_target, "target", problems)
+    if action in ("add", "pick_up", "reorder"):
+        target = _parent_target(cast(str, action), target, scope, arguments.get("intent"), problems)
+    if group == "goals" and (
+        (action in ("set", "move") and fields.get("id") in (NO_GOAL, NO_MILESTONE)) or (action == "reorder" and any(entry in (NO_GOAL, NO_MILESTONE) for entry in target.order or []))
+    ):
+        problems.append(FIXED_PARENT)
     tags = arguments.get("tags")
     if tags is not None and (not isinstance(tags, dict) or any(not isinstance(key, str) or not isinstance(value, str) for key, value in tags.items())):
         problems.append("tags: send an object mapping paths to tag strings")
@@ -298,7 +330,8 @@ def input_schema(group: Group) -> Schema:
     task_ref = {"$ref": "#/$defs/taskId"}
     for name in ("goalId", "milestoneId"):
         target[name] = time_ref.copy()
-    target["number"] = task_ref
+    target["milestoneId"]["description"] = "With no goal, names a milestone on its own. A task with neither parent is a small request."
+    target["number"] = {**task_ref, "description": "Required for a task in a milestone. Omit for a small request and send intent."}
     fields["id"] = time_ref.copy()
     target["order"]["items"] = time_ref
     if group == "goals":
@@ -317,7 +350,7 @@ def input_schema(group: Group) -> Schema:
         fields["finishedAt"]["description"] = "Set by Legion."
         fields["stage"]["description"] = "Active, waiting or paused milestones. Null clears."
         fields["external"]["description"] = "Goals and milestones. Null clears in set."
-        target["goalId"]["description"] = "Milestone destination for reparent. Move source parents go in item."
+        target["goalId"]["description"] = "Omit to add a milestone on its own. For reparent, send the destination goal or 20000101-000000-0000. Source parents go in item."
     else:
         fields["result"]["description"] = "Move to done: say where it was built, after the owner agrees."
     for name in ("external", "stage"):

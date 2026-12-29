@@ -34,6 +34,7 @@ from legion.services.takeover.repository import project_file_problems, repositor
 from mcp.shared.memory import create_connected_server_and_client_session
 from mcp.types import TextContent
 from strategy_fixtures import (
+    seed_small_request,
     DOCS,
     GOAL,
     item,
@@ -735,6 +736,14 @@ def test_takeover_brief_handles_invalid_settings(launched: tuple[Path, Path], ca
 
 
 @pytest.mark.integration
+def test_takeover_names_started_work_on_its_own(launched: tuple[Path, Path], capsys: pytest.CaptureFixture[str]) -> None:
+    repo, _ = launched
+    seed_small_request(repo)
+    strategy = read_brief(capsys)["strategy"]
+    assert strategy["goal"] is None
+    assert strategy["onItsOwn"] == ["Small request 7 · Fix the links"]
+
+
 def test_brief_strategy_tags_are_union_of_lists(launched: tuple[Path, Path], capsys: pytest.CaptureFixture[str]) -> None:
     repo, _ = launched
     state = seed(repo)
