@@ -52,6 +52,7 @@ from legion.host._service_state import ServiceState
 from legion.mcp._context_view import read_context
 from legion.mcp._paging import Page
 from legion.reports._dashboard import DashboardGroup, DashboardReport
+from legion.reports._dashboard_history import history_lines
 from legion.reports._report import ReportError
 from legion.services.dashboard import _reader as dashboard_reader
 from legion.services.dashboard._models import Dashboard, DashboardProject
@@ -241,6 +242,11 @@ def test_history_goal_reads_in_plain_words(place: DashboardHome) -> None:
     assert panel.count("Improve checkout") == 1
     assert panel.count("Your words") == 2
     assert all(label not in panel for label in ("---", "legion-history", GOAL, "not recorded", "2026-07-19T10"))
+
+
+def test_history_text_changed_by_hand_is_still_shown() -> None:
+    header = '---\r\nlegion-history: 1\r\nkind: "goal"\r\nresult: 7\r\ndescription: ["keep me"]\r\n---\r'
+    assert [cell.text for cell in history_lines(header)] == ["result: 7", 'description: ["keep me"]']
 
 
 @pytest.mark.integration

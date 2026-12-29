@@ -3,7 +3,6 @@ from calendar import month_name
 from collections import Counter
 from dataclasses import dataclass
 from datetime import datetime
-from hashlib import sha256
 from itertools import groupby
 
 from legion.console import Cell, Lines, View
@@ -37,8 +36,7 @@ def history_months(details: ProjectDetails) -> dict[str, list[HistoryRow]]:
         seen: Counter[str] = Counter()
         rows = []
         for item in items:
-            facts = [item.kind, item.id, item.date, item.file, item.title, item.closed, item.parent]
-            identity = sha256(json.dumps(facts, ensure_ascii=False).encode()).hexdigest()
+            identity = json.dumps([item.kind, item.id, item.date, item.file, item.title, item.closed, item.parent])
             seen[identity] += 1
             rows.append(
                 HistoryRow(
@@ -108,7 +106,7 @@ def _story(heading: str, header: list[str], body: list[str]) -> list[Cell]:
         except ValueError:
             extra.append(Cell(line))
             continue
-        if key in _PRESENTED_FACTS:
+        if key in _PRESENTED_FACTS and isinstance(value, dict if key == "tracker" else str):
             facts[key] = value
         else:
             extra.append(Cell(line))
@@ -129,7 +127,7 @@ def _story(heading: str, header: list[str], body: list[str]) -> list[Cell]:
 
 
 def history_lines(text: str) -> list[Cell]:
-    lines = text.replace("\r\n", "\n").split("\n")
+    lines = [line.removesuffix("\r") for line in text.split("\n")]
     if lines[:2] != ["---", _history.MARK]:
         return [Cell(line) for line in lines]
     closing = lines.index("---", 2)
