@@ -308,7 +308,7 @@ def _plan(tool: ToolDescriptor, settings: PersonalisationSettings, request: Requ
 def _plan_caches(home: Path, settings: PersonalisationSettings, request: Request, layout: RunLayout, *, enabled: bool) -> dict[str, str | None]:
     if not enabled:
         return {}
-    accounts = [_home.home_path(account.config_dir, home) for account in settings.agents]
+    accounts = [_home.home_path(account.config_dir, home) for account in settings.agents if account.config_dir is not None]
     protected = [home, *accounts, request.repo or request._checkout, request._checkout, Path(layout.directory)]
     return package_caches(Path.home(), os.environ, protected=protected)
 
@@ -1024,10 +1024,8 @@ def _admit(stores: Stores, request: Request, caller: GuardianLaunch | None, *, c
                         program = target(agent, tool, home, worker=worker)
                         require_local_member_version(tool, program)
                         layout = run_layout(_exchange.local_run_base(home), token)
-                plan_start = partial(_plan, tool, settings, request, session, layout, placement=destination)
-                plan = plan_start(caches={})
-                caches = _plan_caches(home, settings, request, layout, enabled=destination == "local" and plan.limited)
-                plan = plan_start(caches=caches) if any(caches.values()) else plan
+                caches = _plan_caches(home, settings, request, layout, enabled=destination == "local")
+                plan = _plan(tool, settings, request, session, layout, placement=destination, caches=caches)
                 plan.require_local_version(tool, program)
                 if destination == "container":
                     _require_no_update(home)

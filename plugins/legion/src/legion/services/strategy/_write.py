@@ -7,7 +7,7 @@ from typing import cast
 
 from legion.core._launch_record import GuardianLaunch
 from legion.services.stores import Stores
-from legion.services.strategy import _activity
+from legion.services.strategy import _activity, _read
 from legion.services.strategy._places import Places
 from legion.services.strategy._planned_change import ChangePlanner, RevisionChangedError
 from legion.services.strategy._publishing import publish
@@ -24,7 +24,7 @@ def write_request(group: Group, arguments: dict[str, object], stores: Stores, ca
     with _activity.session(repo, stores, operation="write", caller=caller) as current:
         state = current.state
         try:
-            outcome = ChangePlanner(Places(state)).plan(group, action, item, why, intent)
+            outcome = ChangePlanner(Places(state, current.last_commit), current.tags_for, tags).plan(group, action, item, why, intent)
         except RevisionChangedError as error:
             seen = tags.get(error.file)
             if seen and _activity.TAG_PATTERN.fullmatch(seen) and seen != current.tags_for([error.file])[error.file]:
@@ -41,6 +41,14 @@ def write_request(group: Group, arguments: dict[str, object], stores: Stores, ca
             publish(state, change, snapshot, outcome.subject, outcome.why, pending.tag)
             current.record_write(pending.hashes)
             outcome.result["tags"] = dict.fromkeys(pending.hashes, pending.tag)
+            if outcome.finished is not None:
+                root = state.parents[1]
+                try:
+                    outcome.result["next"] = _read.what_next(_read.goals_list(root), _read.backlog_list(root), outcome.finished)
+                except Exception as error:
+                    outcome.result["next"] = None
+                    detail = str(error) if isinstance(error, _read.StrategyError) else type(error).__name__
+                    outcome.result["nextProblem"] = f"Could not propose what comes next ({detail}). Read the goals and backlog again."
         if change.companions:
             outcome.result["markdown"] = str(next(iter(change.companions)))
         return outcome.result

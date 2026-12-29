@@ -52,8 +52,8 @@ def test_fence_points_the_environment_at_the_temporary_home(fence: Fence) -> Non
     assert "LEGION_TASK" not in os.environ
     # A Codex session names its thread here; tests assume no thread.
     assert "CODEX_THREAD_ID" not in os.environ
-    # A child interpreter writes its bytecode cache and reads startup and user files only inside the fence.
-    assert Path(os.environ["PYTHONPYCACHEPREFIX"]) == fence.home / "pycache"
+    # Children share compiled imports within the worker's temporary folder.
+    assert Path(os.environ["PYTHONPYCACHEPREFIX"]) == fence.root.parent / "pycache"
     assert "PYTHONSTARTUP" not in os.environ
     assert "PYTHONUSERBASE" not in os.environ
     assert {name for name in os.environ if name.startswith("GIT_")} == {"GIT_CONFIG_NOSYSTEM", "GIT_CONFIG_GLOBAL"}

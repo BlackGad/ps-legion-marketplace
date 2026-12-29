@@ -80,7 +80,7 @@ def carry_on(session: Session) -> None:
         reason = f"{where.name} is empty. It renews {where.renews}." if where else "Choose an account to continue here."
         look.bad(reason)
         look.quiet("Another account can read the session handoff.")
-        look.choose("What do you want to do?", {"move": "Continue on another account"})
+        look.choose("What do you want to do?", {"move": look.ACCOUNT_CONTINUATION})
         look.rewind(start)
         return move(session)
     session = use(session, session.latest.account)
@@ -107,6 +107,20 @@ def use(session: Session, name: str) -> Session:
 
 def switch_account(session_id: str) -> None:
     move(Memory.load().session(session_id))
+
+
+def continue_on_another_account() -> None:
+    start, selected = len(look.page), None
+    sessions = sorted(Memory.load().sessions, key=lambda item: item.used, reverse=True)
+    rows = {f"= {item.id}": row(item) for item in sessions}
+    while True:
+        look.rewind(start)
+        selected = look.account_sessions(rows, selected)
+        try:
+            switch_account(selected.removeprefix("= "))
+            return
+        except look.Back:
+            continue
 
 
 def rename(session_id: str) -> None:
@@ -556,6 +570,10 @@ def menu() -> None:
                 continue
             if answer == "all":
                 selected, everything = next(f"= {item.id}" for item in memory.recent() if item not in sessions), True
+                continue
+            if answer == "continue-account":
+                selected = answer
+                continue_on_another_account()
                 continue
             if answer in SCREENS:
                 selected = answer

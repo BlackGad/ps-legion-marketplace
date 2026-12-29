@@ -112,7 +112,13 @@ def test_run_verbs_stage_start_once_and_discard_idempotently(context: RunContext
     with pytest.raises(RunRefusalError, match="already started"):
         call(context, "start", "account")
     assert launches == [(["fixture", TOKEN, "account"], {})]
+    orphan = context.base / f"commit-{TOKEN}-fixture"
+    orphan.mkdir()
+    unrelated = context.base / "commit-other-fixture"
+    unrelated.mkdir()
     assert call(context, "discard") == b"discarded\n"
+    assert not orphan.exists()
+    assert unrelated.is_dir()
     assert call(context, "discard") == b"skip: worker run (already done)\n"
 
 

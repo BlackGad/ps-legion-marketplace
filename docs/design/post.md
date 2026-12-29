@@ -226,7 +226,7 @@ Post gives each letter one of three levels:
 | Order | The same text, when the owner allowed [orders](#orders) for the topic | Yes | Yes | Yes |
 
 - **Ordinary work** includes delegating, replying to a letter, adding a duty or creating `.legion`.
-- Giving, putting back or deleting a [letter that needs the owner](#letters-that-need-the-owner) takes the owner's word or an order. Information cannot start it.
+- Giving, putting back or deleting a [letter that needs the owner](#letters-that-need-the-owner) takes [the owner's words in the session or an order](../../plugins/legion/skills/legion-overseer/references/inbox.md#owner-inbox-actions). Information cannot start it.
 - **Only the owner may approve** to merge, release, install, delete anything else or spend.
 - Pairing, rights and deleting sessions stay in the console. No letter can do them.
 - The owner's voice message counts the same as typed text, also as an order. The Guardian writes back what it heard.
@@ -242,7 +242,7 @@ river:  I am not sure I heard you right.
 
 Post adds a repository to each letter from a topic: the one of the topic, otherwise the one of the message that the owner replies to, otherwise none. It says what the letter is probably about. It does not decide what [an order](#orders) can approve.
 
-An edit arrives as a new letter with the whole text and files. The envelope's `edits` names the original message. Reading or taking the letter shows `previous_text` when Post still has the preceding version in the same mailbox and topic history. The edit time is used for orders. When the saved text and files match, Post quietly drops the edit.
+When Post saves an edit as a new letter, the envelope's `edits` names the original message. Reading or taking the letter shows `previous_text` when Post still has the preceding version in the same mailbox and topic history. The edit time is used for orders. When Post can already tell that the edit is unchanged, it leaves the matching letter as it is and sends no answer. An informational edit, another known quote or another writer ends the earlier order even when the text is the same.
 
 ### When a topic changes
 
@@ -349,7 +349,7 @@ You:    Give the first one to Stone and delete the other
 
 - Any Guardian can list these letters, also those for others: sender, receiver, first line and reason. It opens the text when the owner asks for it.
 - It finds [finished letters](#looking-back) in the same way.
-- On [the owner's word](#messages-from-outside), it can give a new or taken letter to another Guardian, put a taken letter back, or delete a letter, including a finished one. Inbox offers the same. A letter alone cannot ask for this. The revision covers the state, time taken and receiver. If one changed, Post returns the current state and keeps the action unapplied.
+- It can give a new or taken letter to another Guardian, put a taken letter back, or delete a letter, including a finished one, when the owner asks. Inbox offers the same. The revision covers the state, time taken and receiver. If one changed, Post returns the current state and keeps the action unapplied.
 - Giving a letter to another Guardian makes it information. It keeps its original topic as a possible reply address. Only the Guardian of the same talk topic can reply there, and the topic's delivery settings must still match. A repeat of the first send still gets the [first answer](#looking-back).
 - Giving or putting back a letter restarts its waiting time. The owner's actions also try to wake a session at the receiving address.
 
@@ -474,7 +474,7 @@ Post refusals carry a JSON body with exactly `code` and `detail`. Legion uses th
 | `POST /post/proof` | For `legion status --test`: write a letter and its pack, take the row back so no reader sees it, then read the pack and remove it. Answers 204 |
 | `POST /post/summary` | Send JSON null for own mail or the resolved repository path for place mail. Returns the context section as a JSON string |
 | `POST /post/owner/inbox` | Count, list, open, give, put back or delete letters. Fetch a file by letter ID and part ID. Delete all finished letters using the page's `read_at` time |
-| `POST /post/guardian/inbox` | List up to 100 matches and their total, open, give, put back or delete one letter on the owner's word. To save a file through `inbox`, the caller must have access to its mailbox |
+| `POST /post/guardian/inbox` | List up to 100 matches and their total, open, give, put back or delete one letter, [as the owner asks](../../plugins/legion/skills/legion-overseer/references/inbox.md#owner-inbox-actions). To save a file through `inbox`, the caller must have access to its mailbox |
 | `GET /post/letters` | List envelopes. Use `view` to choose `all`, `waiting` (new), `taken` (this session) or `others` (other sessions of this Guardian). Use `after` and `limit` for paging |
 | `GET /post/letters/{letter_id}` | Read JSON with `envelope` and `manifest` |
 | `GET /post/letters/{letter_id}/files/{part_id}` | Read the file bytes. A single HTTP byte range can return part of the file |
@@ -710,7 +710,7 @@ An order can approve what [only the owner may](#messages-from-outside), such as 
 3. Ask for a typed `yes`. Anything else leaves it off. If the topic is different by then, also in its mode, pairing, capabilities or the channel's name, nothing is switched on and Post asks again. Switching off asks nothing.
 4. The right ends when [the topic changes](#when-a-topic-changes) and when a capability that it needs goes away. It also ends when a named topic goes to rest or the part outside the topics changes mode. [A new key](#changing-a-key) keeps the right, but orders that are still open become information.
 
-Each right has its own ID, and Post records it with each order that arrives. An order is open while its letter is new or taken. When a right ends, its open orders become information. A new right does not revive them. When Post accepts an edit, any unfinished order from an earlier version becomes information and the order check names the newer version.
+Each right has its own ID, and Post records it with each order that arrives. An order is open while its letter is new or taken. When a right ends, its open orders become information. A new right does not revive them. When Post sees an edit it cannot yet tell is unchanged, it makes every unfinished earlier version in that topic's current history information. This includes same-text edits that are informational or change the known quote or writer. An unchanged edit spares only the matching letter. When an edit returns to text whose earlier letter was already superseded, it can become a new letter. The order check says that a newer version was sent, even if Post refuses the edit. If Post later verifies that the files match, the edit can still become a new letter under the usual rules. A message that arrives after a saved edit of it in the same topic history gets no order right.
 
 **A message is an order only when it was surely written under the present right.** The right that Post finds when the message begins to arrive must still be the right when Post accepts it. Clocks differ, so for every program Post counts the stated time a minute earlier, or the time of arrival a minute earlier when that comes first. The counted time must be:
 
@@ -772,7 +772,7 @@ See the [Post refusal table](#post-refusals) for the JSON body and codes, and us
 
 In the multipart form, the first part is `metadata` without a filename. Its JSON fields are `id`, `written_at` (Unix seconds), optional `topic`, `answers`, `edits`, `sender`, `forwarded`, `informational` and `menu`, and a `manifest` with `text` and `parts`. In a talk topic, the paired writer's own words or voice carry the owner's word. `sender` names anybody else who wrote it, and `"sender": null` says that the program does not know the writer. `forwarded: true` marks text that was passed on. These make the message information, along with a blank name or `informational: true`. Use `informational: true` for a sticker rendered as text. A program leaves `sender` out only when the owner wrote the message. `menu` is one [command](#the-menu); anything else is refused as an invalid message. Each part declares `part_id`, `display_name`, `size`, a SHA-256 `digest`, optional `type` and optional `voice`. Send the attachment bytes as form parts named by their `part_id`. Each attachment form part needs a filename.
 
-For an edit, use a stable new `id` for that version, the original provider message ID in `edits` and the edit time in `written_at`. Send the whole text and all files. Use `answers` for a reply to a Guardian's message. The outgoing `message` field gives the provider's original message ID for both replies and reactions.
+For an edit, use a stable new `id` for that version, the original provider message ID in `edits` and the edit time in `written_at`. Send the whole text and all files. Send the versions of one message in order and finish retrying one before sending the next. Use `answers` for a reply to a Guardian's message. The outgoing `message` field gives the provider's original message ID for both replies and reactions.
 
 The event stream sends each entry ID as a JSON string in an SSE `data` field. Poll `GET /channel/entries` on reconnect. Each command result can carry `topic_id` when reporting a successful topic add. Message results can carry `message_ids`, and a retry can carry `retry_at` in Unix seconds.
 
@@ -974,7 +974,7 @@ sequenceDiagram
 - The key is checked before a message is read. One key is not tried in place of the other.
 - Each call of a program is also checked against its capabilities, its topics and, for a waiting message, whether it is meant for this program.
 - A program's key opens only `/channel`. It cannot stop the service, pair, change settings or see another channel. The service's own key cannot act as a channel.
-- Each channel can bring 60 new messages per minute and keep 1,000 incoming letters waiting or taken per topic. An own program gets HTTP 429 with code `rate` at the minute limit or `backlog` when the topic is full. At the minute limit, Post answers a skill program with `rate` and the program retries the same message after a pause. A full topic gets a permanent refusal. Sending continues in both cases. A repeat with the same ID and contents keeps its existing receipt. There is no limit for [files](#size-and-number-of-files).
+- Each channel can bring 60 new messages per minute and keep 1,000 incoming letters waiting or taken per topic. Edits count toward the minute limit and need room if they would add a letter. An unchanged edit gets a `dropped` receipt at the minute limit. See [how Post handles orders when an edit arrives](#orders). An own program gets HTTP 429 with code `rate` at the minute limit or `backlog` when a full topic refuses a letter. At the minute limit, Post answers a skill program with `rate` and the program retries the same message after a pause. The backlog refusal is permanent. Sending continues in both refusal cases. A repeat with the same ID and contents keeps its existing receipt. There is no limit for [files](#size-and-number-of-files).
 - Pairing, changes of rights and refusals are recorded without message text or keys.
 - The service publishes its `address` as `127.0.0.1:<port>` in `<home>/.legion/service/address.json`. A program that cannot connect reads the file again. The port can change, and a reader holding the file open can delay its replacement.
 

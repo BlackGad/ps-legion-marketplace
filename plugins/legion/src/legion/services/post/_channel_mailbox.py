@@ -2,7 +2,7 @@ import logging
 import re
 import sqlite3
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import KW_ONLY, dataclass
 from pathlib import Path
 
@@ -122,19 +122,41 @@ class ChannelMailbox:
         return OutsideReceipt(status="dropped")
 
     def _inspect(self, source: ChannelSource, message: OutsideMessage, manifest: Manifest) -> Intake | OutsideReceipt:
-        with self.index.connection() as db:
+        connect = self.index.connection if message.edits is None else self.index.transaction
+        with connect() as db:
             config = self._checked(db, source, message.writer, message.place)
             if config is None:
                 return OutsideReceipt(status="dropped")
             prepared = PackManifest.prepare(manifest)
             content = fingerprint(message.model_dump_json(), prepared.digest)
             item = self.topics.topic(db, source.channel, message.topic)
+            prior = self.index.receipts.find(db, "channel", source.channel, message.id)
+            # An own program still sends the whole multipart body on a repeat.
+            if prior is not None and isinstance(source, SkillSource):
+                return self._repeat(prior, content)
             choice = MenuChoice.read(config, message, manifest)
-            if prior := self.index.receipts.find(db, "channel", source.channel, message.id):
-                # A program still sends the whole multipart body.
-                if isinstance(source, SkillSource):
-                    return self._repeat(prior, content)
-            else:
+            if prior is None and message.edits is not None and item is not None:
+                previous = previous_version(db, source.channel, item.topic.id, item.epoch, message.edits, self.index.finished_cutoff()) if not manifest.parts else None
+                digest = prepared.digest if choice.manifest is manifest else PackManifest.prepare(choice.manifest).digest
+                quoted = self._quoted(db, source.channel, message) if previous is not None else None
+                quote_id = quoted["message_id"] if quoted is not None and quoted["kind"] != "answer" else None
+                if (
+                    previous is not None
+                    and previous["authority"] != "edited"
+                    and previous["manifest_digest"] == digest
+                    and (quote_id is None or previous["quoted_message_id"] in (None, quote_id))
+                    and (message.own_word or previous["authority"] not in {"order", "owner_word"})
+                ):
+                    self._end_earlier_orders(db, item, message.edits, previous["message_id"])
+                    receipt = OutsideReceipt(status="dropped")
+                    with suppress(PostError):
+                        self._check_message(db, config, message, manifest, self.clock(), choice)
+                        self.index.receipts.save(db, "channel", source.channel, message.id, content, receipt.model_dump_json())
+                    return receipt
+                self._end_earlier_orders(db, item, message.edits, message.id)
+                # Keep the withdrawal even if Post refuses the edit or its upload fails.
+                db.commit()
+            if prior is None:
                 self._check_message(db, config, message, manifest, self.clock(), choice)
                 if message.edits is None:
                     self._check_waiting(db, item, choice)
@@ -156,7 +178,6 @@ class ChannelMailbox:
     ) -> OutsideReceipt:
         channel = source.channel
         addresses = self.topics.addresses(channel)
-        cutoff = self.index.finished_cutoff() if message.edits is not None else float("-inf")
         with self.index.transaction() as db:
             config = self._checked(db, source, message.writer, message.place)
             if config is None:
@@ -183,10 +204,7 @@ class ChannelMailbox:
             elif (starting.epoch if starting is not None else None) != epoch or moved:
                 receipt = _CHANGED
             else:
-                previous = previous_version(db, channel, message.topic, epoch, message.edits, cutoff) if epoch is not None and message.edits is not None else None
-                if previous is not None and previous["manifest_digest"] == pack.digest:
-                    receipt = OutsideReceipt(status="dropped")
-                elif current.report is not None:
+                if current.report is not None:
                     receipt = OutsideReceipt(status="accepted", action=current.report, epoch=epoch)
                 elif item is None:
                     receipt = _UNREAD
@@ -195,13 +213,8 @@ class ChannelMailbox:
                     missing = message.answers is not None and quoted is None
                     seen_right = starting.orders_id if starting is not None else None
                     receipt = self._deliver(db, channel, message, current, pack, at, addresses, item, seen_right=seen_right, answer=answer, answer_missing=missing)
-                if message.edits is not None and receipt.status == "accepted":
-                    db.execute(
-                        """UPDATE letters SET authority = 'edited', order_right = NULL
-                           WHERE source_channel = ? AND source_topic IS ? AND source_epoch = ?
-                             AND (message_id = ? OR reply_to = ?) AND state <> 'done' AND letter_id IS NOT ?""",
-                        [channel, message.topic, epoch, message.edits, message.edits, receipt.letter_id],
-                    )
+                if message.edits is not None and item is not None and receipt.status == "accepted":
+                    self._end_earlier_orders(db, item, message.edits, message.id)
             # A repeated menu choice returns its receipt without starting another answer.
             saved = receipt.model_dump_json(exclude={"action", "epoch"})
             self.index.receipts.save(db, "channel", channel, message.id, content, saved)
@@ -218,14 +231,23 @@ class ChannelMailbox:
                     logging.getLogger("legion.post").warning("Letter saved; wake failed.")
         return receipt
 
+    @staticmethod
+    def _end_earlier_orders(db: sqlite3.Connection, item: SavedTopic, original: str, edit: str) -> None:
+        db.execute(
+            """UPDATE letters SET authority = 'edited', order_right = NULL
+               WHERE source_channel = ? AND source_topic IS ? AND source_epoch = ?
+                 AND (message_id = ? OR reply_to = ?) AND state <> 'done' AND message_id <> ?""",
+            [item.channel.id, item.topic.id, item.epoch, original, original, edit],
+        )
+
     def _check_message(self, db: sqlite3.Connection, config: Channel, message: OutsideMessage, manifest: Manifest, at: float, choice: MenuChoice) -> None:
         if config.own_program and message.written_at > at + CLOCK_SECONDS:
             raise PostError("The message time or topic is invalid")
         if (
             not config.capabilities.incoming
-            or not carries(config.capabilities.incoming, manifest)
+            or not carries(config.capabilities.incoming, needs_text=bool(manifest.text), needs_files=bool(manifest.parts))
             # What goes on as a letter is checked like typed text.
-            or (choice.report is None and not choice.gone and not carries(config.capabilities.incoming, choice.manifest))
+            or (choice.report is None and not choice.gone and not carries(config.capabilities.incoming, needs_text=bool(choice.manifest.text), needs_files=bool(choice.manifest.parts)))
             or (config.mode == "simple" and message.topic is not None)
             or (message.menu is not None and not config.has_menu)
         ):
@@ -284,6 +306,15 @@ class ChannelMailbox:
         self.files.publish(pack.folder, pack.id)
         has_words = any(character.isalnum() for character in _EMOJI.sub("", manifest.text))
         owner_word = talk and message.own_word and (has_words or any(part.voice for part in manifest.parts))
+        order_right = item.order_right(seen_right, message.written_at, at, choice.changed_at) if owner_word else None
+        if (
+            order_right is not None
+            and db.execute(
+                "SELECT 1 FROM letters WHERE source_channel = ? AND source_topic IS ? AND source_epoch = ? AND reply_to = ? LIMIT 1",
+                [channel, item.topic.id, item.epoch, message.id],
+            ).fetchone()
+        ):
+            order_right = None
         insert_letter(
             db,
             letter_id=pack.id,
@@ -301,7 +332,7 @@ class ChannelMailbox:
             source_name=first_line_preview(message.sender or "") or first_line_preview(item.channel.name) or channel,
             source_topic=item,
             owner_word=owner_word,
-            order_right=item.order_right(seen_right, message.written_at, at, choice.changed_at) if owner_word else None,
+            order_right=order_right,
             answer_missing=answer_missing,
         )
         return OutsideReceipt(status="accepted", letter_id=pack.id)

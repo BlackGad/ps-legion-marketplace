@@ -14,6 +14,7 @@ from legion.core._home import (
 )
 from legion.core._run import run_command
 from legion.services.strategy import _activity
+from legion.services.strategy._places import files_under
 from legion.services.strategy._publishing import GIT_SECONDS
 from legion.services.strategy._read import StrategyError
 from legion.services.strategy._write_models import Change, Files, Snapshot
@@ -152,12 +153,6 @@ class SafeFiles:
     def _name(self, path: Path) -> str:
         return path.relative_to(self._state).as_posix()
 
-    def _walk(self, folder: Path) -> list[Path]:
-        def on_error(error: OSError) -> None:
-            raise StrategyError(f"could not read {self._name(Path(error.filename) if error.filename else folder)}")
-
-        return [Path(root) / name for root, _, names in os.walk(folder, followlinks=False, onerror=on_error) for name in names]
-
     def _change_files(self) -> Files:
         destination = self._change.move.destination if self._change.move else None
         created = {*self._change.companions, *self._change.created, *([destination] if destination else [])}
@@ -165,7 +160,8 @@ class SafeFiles:
         rewritten = {path for path in self._change.writes if path not in created and not (destination and path.is_relative_to(destination))}
         removed: set[Path] = set()
         for tree in self._change.trees:
-            removed.update(self._walk(tree) if tree.is_dir() else [tree])
+            # An absent file has nothing to delete; `check_saved` still asks Git about its name.
+            removed.update(files_under(self._state, tree) if tree.is_dir() else [tree] if os.path.lexists(tree) else [])
         return Files(*({path.relative_to(self._state) for path in paths} for paths in (created, rewritten, removed)))
 
     def _refuse_links(self, files: Files) -> None:
@@ -181,7 +177,7 @@ class SafeFiles:
 
     def _git(self, arguments: list[str], stdin: Optional[IO[bytes]] = None) -> str:
         try:
-            result = run_command("git", ["--literal-pathspecs", "-C", str(self._state), *arguments], timeout=GIT_SECONDS, stdin=stdin)
+            result = run_command("git", _activity.state_git_args(self._state, *arguments), timeout=GIT_SECONDS, stdin=stdin)
         except OSError:
             raise StrategyError("strategy files could not be checked in Git; retry after checking Git") from None
         if result.exit_code:
@@ -203,14 +199,15 @@ class SafeFiles:
         if tree_has_reparse(tree):
             raise _ChangedError(tree)
         expected = {path: digest for path, digest in self._hashes.items() if path.is_relative_to(tree)}
-        found = {path: _activity.file_digest(self._state, path) for path in self._walk(tree)}
+        found = {path: _activity.file_digest(self._state, path) for path in files_under(self._state, tree)}
         if found != expected:
             raise _ChangedError(min(path for path, _ in set(found.items()) ^ set(expected.items())))
 
     def _remove_tree(self, tree: Path) -> None:
         # Only verified files are deleted, one by one. A folder that still holds anything else stays, with that file.
         self._check_tree(tree)
-        for path in self._walk(tree):
+        # The item's own record goes first, so a half removed folder never passes for the whole item.
+        for path in sorted(files_under(self._state, tree), key=lambda path: (len(path.parts), path.suffix != ".json", path)):
             self._remove_path(path)
         for root, _, _ in os.walk(tree, topdown=False):
             try:
@@ -224,5 +221,6 @@ class SafeFiles:
             return
         if not self._digest_matches(path):
             raise _ChangedError(path)
-        path.unlink(missing_ok=True)
-        self._done.append(path)
+        if os.path.lexists(path):
+            path.unlink(missing_ok=True)
+            self._done.append(path)

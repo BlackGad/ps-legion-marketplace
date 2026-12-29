@@ -33,7 +33,18 @@ from legion.services.takeover.brief import takeover_brief
 from legion.services.takeover.repository import project_file_problems, repository_tag
 from mcp.shared.memory import create_connected_server_and_client_session
 from mcp.types import TextContent
-from strategy_fixtures import seed
+from strategy_fixtures import (
+    SMALL_FOLDER,
+    SMALL_GOAL,
+    SMALL_MILESTONE,
+    seed_small_request,
+    DOCS,
+    GOAL,
+    item,
+    seed,
+    write_json,
+    write_tasks,
+)
 
 pytest_plugins = ["status_parity"]
 
@@ -728,9 +739,45 @@ def test_takeover_brief_handles_invalid_settings(launched: tuple[Path, Path], ca
 
 
 @pytest.mark.integration
+def test_takeover_names_open_small_requests_on_their_own(launched: tuple[Path, Path], capsys: pytest.CaptureFixture[str]) -> None:
+    repo, _ = launched
+    state = seed_small_request(repo)
+    requests: list[tuple[str, str, str, str | None]] = [("1", "Fix the guide", "active", None), ("2", "Old guide", "done", None)]
+    requests += [(str(number), "Check a link", "planned", None) for number in range(3, 53)]
+    write_tasks(state / SMALL_FOLDER, SMALL_GOAL, SMALL_MILESTONE, requests)
+    strategy = read_brief(capsys)["strategy"]
+    assert strategy["goal"] is None
+    expected = ["Small request 1 · Fix the guide", *(f"Small request {number} · Check a link (planned)" for number in range(3, 53))]
+    assert strategy["onItsOwn"] == expected[:50]
+    assert strategy["partial"] is True
+    full = read_brief(capsys, "-p", "full", "true")["strategy"]
+    assert full["onItsOwn"] == expected
+    assert full["partial"] is False
+
+
+@pytest.mark.integration
+def test_takeover_brief_carries_what_comes_next(launched: tuple[Path, Path], capsys: pytest.CaptureFixture[str]) -> None:
+    repo, _ = launched
+    state = seed(repo)
+    write_json(state / f"goals/{GOAL}/goal.json", item(GOAL, "Build docs", "paused", pauseNote="The draft is ready. Review the examples."))
+    brief = read_brief(capsys)["strategy"]
+    proposal = brief["next"]
+    assert proposal["from"] == "started"
+    assert proposal["items"] == [{"key": GOAL, "kind": "goal", "title": "Build docs", "status": "paused", "pauseNote": "The draft is ready. Review the examples."}]
+    assert proposal["waiting"] == [{"key": f"{DOCS}/3", "title": "Ship", "waitingOn": "CI"}]
+    (state / f"goals/{GOAL}/goal.json").write_text("{", encoding="utf-8")
+    brief = read_brief(capsys)["strategy"]
+    assert brief["next"] is None
+    assert f"goals/{GOAL}/goal.json" in brief["nextProblem"]
+
+
+@pytest.mark.integration
 def test_brief_strategy_tags_are_union_of_lists(launched: tuple[Path, Path], capsys: pytest.CaptureFixture[str]) -> None:
     repo, _ = launched
-    seed(repo)
+    state = seed(repo)
+    folder = state / f"goals/{GOAL}/milestones/{DOCS}"
+    write_json(folder / "milestone.json", item(DOCS, "Publish guide", "done", goalId=GOAL))
+    write_tasks(folder, GOAL, DOCS, [("1", "Intro", "done", None), ("2", "Links", "dropped", None), ("2.1", "More links", "done", None), ("3", "Ship", "done", None)])
     git(repo, "add", "--", ".legion/state")
     commit(repo)
     capsys.readouterr()
@@ -739,6 +786,9 @@ def test_brief_strategy_tags_are_union_of_lists(launched: tuple[Path, Path], cap
     assert strategy["goal"] == "Build docs"
     assert strategy["backlog"] == 2
     assert strategy["interrupted"] is None
+    [finished] = strategy["finished_milestones"]
+    assert finished["tasks"] is None
+    assert finished["taskCounts"] == {"done": 3, "dropped": 1}
     assert strategy["tags"] == {**goals_list(repo).tags, **backlog_list(repo).tags}
     assert len({tag for tag in strategy["tags"].values() if tag != "none"}) == 1
 

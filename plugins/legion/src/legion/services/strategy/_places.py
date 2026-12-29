@@ -4,14 +4,17 @@
 import json
 import os
 import uuid
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Optional
 
 from pydantic import TypeAdapter, ValidationError
 
+from legion.core._home import tree_has_reparse
 from legion.core._strategy_models import (
+    NO_GOAL,
+    NO_MILESTONE,
     BacklogItem,
     Goal,
     Milestone,
@@ -21,7 +24,7 @@ from legion.core._strategy_models import (
 )
 from legion.services.strategy._read import StrategyError, is_order, task_key
 from legion.services.strategy._write_inputs import Target
-from legion.services.strategy._write_models import PlacedItem, Place
+from legion.services.strategy._write_models import Content, Place, PlacedItem
 
 STALE = "changed since you read it; read it again"
 MODELS: dict[str, type[Any]] = {"goal": Goal, "milestone": Milestone, "task": Task, "backlog": BacklogItem}
@@ -54,9 +57,17 @@ def new_id(collection: Path, suffix: str) -> str:
             return identifier
 
 
+def files_under(state: Path, folder: Path) -> list[Path]:
+    def unreadable(error: OSError) -> None:
+        raise StrategyError(f"could not read {Path(error.filename or folder).relative_to(state).as_posix()}")
+
+    return [Path(root) / name for root, _, names in os.walk(folder, followlinks=False, onerror=unreadable) for name in names]
+
+
 class Places:
-    def __init__(self, state: Path) -> None:
+    def __init__(self, state: Path, last_commit: Callable[[Path], str] | None = None) -> None:
         self.state = state
+        self._last_commit = last_commit or (lambda _path: "")
 
     def place(self, kind: str, ident: Optional[str], goal: Optional[str] = None, milestone: Optional[str] = None) -> Place:
         if kind == "task":
@@ -83,7 +94,7 @@ class Places:
         if not place.file.is_file():
             raise StrategyError(missing) if isinstance(missing, str) else missing
         try:
-            return MODELS[place.kind].model_validate_json(place.file.read_text(encoding="utf-8"))
+            return MODELS[place.kind].model_validate_json(place.file.read_text(encoding="utf-8"), context="stored")
         except ValidationError as error:
             raise StrategyError(f"{place.file.name}: {invalid_text(error)}") from None
         except (OSError, ValueError) as error:
@@ -116,20 +127,92 @@ class Places:
             place = self.place("task", number, milestone.goal, milestone.id)
             yield PlacedItem(place, self.stored(place))
 
-    def history_link(self, name: Optional[str]) -> str:
-        folder = self.state / "history"
-        path = Path(os.path.normpath(folder / (name or "")))
-        if not name or not path.is_relative_to(folder) or path.is_symlink() or folder.is_symlink() or not path.is_file():
-            raise StrategyError("historyFile must name an existing history file")
-        return path.relative_to(folder).as_posix()
+    # The item with everything inside it, parents first, in stored order and then by ID; and the files in its folder
+    # that this walk did not read.
+    def contents(self, place: Place, item: Any) -> tuple[list[Content], set[Path], list[Path]]:
+        if place.children is None:
+            return list(self._walk(place, item)), set(), []
 
-    def check_parents(self, kind: str, goal: Optional[str], milestone: Optional[str]) -> None:
-        if kind in ("milestone", "task"):
-            self.stored(self.place("goal", goal), missing=f"item {goal} not found")
-        if kind == "task":
-            found = self.stored(self.place("milestone", milestone, goal), missing=f"item {milestone} not found")
+        # Unreadable folders are named first: the link check can only refuse them.
+        files = set(files_under(self.state, place.folder))
+        if place.folder.is_symlink() or tree_has_reparse(place.folder):
+            raise StrategyError("links are not followed")
+        found = list(self._walk(place, item))
+        known = {path for entry in found for path in (entry.place.file, entry.place.companion)}
+        known.update(inside.order for entry in found if (inside := entry.place.children))
+        return found, files, sorted(files - known)
+
+    def _walk(self, place: Place, item: Any) -> Iterator[Content]:
+        yield Content(place, item, self.companion(place))
+        inside = place.children
+        if inside is None:
+            return
+        folder = inside.collection
+        self.refuse_links(folder)
+        if folder.exists() and not folder.is_dir():
+            raise StrategyError(f"{place.kind} {place.id}: {folder.name} is not a folder")
+        folders = [child.name for child in folder.iterdir() if child.is_dir()] if inside.kind != "task" and folder.is_dir() else []
+        names = self.open_ids(inside) if inside.kind == "task" else folders
+        order = self.order(inside)
+        children = [self.place(inside.kind, name, inside.goal, inside.milestone) for name in names]
+        key = task_key if inside.kind == "task" else str
+        for child in sorted(children, key=lambda child: (order.index(child.id) if child.id in order else len(order), key(child.id))):
+            name = child.id
+            found = self.stored(child, missing=f"milestone {name} has no milestone.json" if child.kind == "milestone" else STALE)
+            if found.id != name or found.goal_id != child.goal or (child.kind == "task" and found.milestone_id != child.milestone):
+                raise StrategyError(f"{child.kind} {name} does not belong in {place.kind} {place.id}")
+            yield from self._walk(child, found)
+
+    # The one reader of a companion: its bytes as they are, refused when they are not UTF-8 text.
+    def companion(self, place: Place) -> Optional[bytes]:
+        path = place.companion
+        self.refuse_links(path)
+        if not os.path.lexists(path):
+            return None
+        name = path.relative_to(self.state).as_posix()
+        try:
+            data = path.read_bytes()
+            data.decode("utf-8")
+        except OSError as error:
+            raise StrategyError(f"could not read {name}: {error.strerror}") from None
+        except UnicodeDecodeError:
+            raise StrategyError(f"{name} is not UTF-8 text; save it as UTF-8, commit, then retry") from None
+        return data
+
+    # The stored record of a fixed parent, or None when this project never had one.
+    def fixed_parent(self, place: Place) -> Any:
+        self.refuse_links(place.file)
+        name = place.file.relative_to(self.state).as_posix()
+        if not place.file.is_file():
+            if commit := self._last_commit(place.file):
+                raise StrategyError(f"restore {name} from state commit {commit}; restore other missing files too, except work the history already holds")
+            folder = place.folder
+            if not folder.exists() or (folder.is_dir() and not tree_has_reparse(folder) and not files_under(self.state, folder)):
+                return None
+        else:
+            try:
+                found = self.stored(place)
+                if found.id == place.id and found.status == "planned" and (place.kind == "goal" or found.goal_id == place.goal):
+                    return found
+            except StrategyError:
+                pass
+        raise StrategyError(f"restore {name} from the state's Git history")
+
+    # The fixed parents come from `fixed_parent`; the others must be there.
+    def check_parents(self, kind: str, goal: Optional[str], milestone: Optional[str], *, require_open: bool = False) -> None:
+        if kind in ("milestone", "task") and goal != NO_GOAL:
+            found = self.stored(self.place("goal", goal), missing=f"item {goal} not found")
+            if require_open and found.status in ("done", "dropped"):
+                raise StrategyError(f"goal {found.title} is finished; choose an open one")
+        if kind == "task" and (goal, milestone) != (NO_GOAL, NO_MILESTONE):
+            missing = f"item {milestone} not found"
+            if goal == NO_GOAL:
+                missing += " on its own; send target.goalId if it belongs to a goal"
+            found = self.stored(self.place("milestone", milestone, goal), missing=missing)
             if found.goal_id != goal:
                 raise StrategyError("milestoneId: the milestone belongs to another goal")
+            if require_open and found.status in ("done", "dropped"):
+                raise StrategyError(f"milestone {found.title} is finished; choose an open one")
 
     # The existing item a request names: its parents come from the item, the target or a search for the one match.
     def find(self, kind: str | None, raw: dict[str, object], target: Target, action: str) -> Place:
