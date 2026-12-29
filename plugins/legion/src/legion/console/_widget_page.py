@@ -131,6 +131,11 @@ class WidgetPage:
     def _clear_notice(self) -> None:
         self.notice = ""
 
+    def _close_details(self) -> None:
+        self.opened = False
+        self.panel_path.clear()
+        self.panel_row = ""
+
     def _boxes(self) -> list[Box]:
         return [box for piece in self.view.pieces if isinstance(piece, BoxGrid) for column in piece.columns for box in column]
 
@@ -144,19 +149,17 @@ class WidgetPage:
     def _row(self) -> BoxRow | None:
         return next((row for row in self._rows() if row.id == self.row), None)
 
-    def _panel(self) -> tuple[View | None, str, int]:
+    def _panel(self) -> tuple[View | None, str]:
         box, row = self._box(), self._row()
         detail = (row.detail if row else None) or (box.detail if box else None)
         context = (row.context if row else "") or (box.context if box else "")
-        depth = 0
         for key in self.panel_path:
             child = next((child for child in _panel_rows(detail) if child.id == key), None)
             if child is None:
-                break
+                return None, ""
             detail = child.detail
             context = child.context or context
-            depth += 1
-        return detail, context, depth
+        return detail, context
 
     def _details(self) -> View | None:
         return self._panel()[0]
@@ -192,15 +195,16 @@ class WidgetPage:
         if context != self.book.context:
             self.reading.request()
 
-    def _follow_opener(self, *identities: str) -> None:
-        boxes = self._boxes()
-        for identity in filter(None, identities):
-            for box in boxes:
-                if box.id == identity and box.detail:
+    def _follow_opener(self, identity: str) -> None:
+        for box in self._boxes():
+            for opener in (box, *box.rows):
+                nested = opener.id != identity
+                if opener.detail and (not nested or any(row.id == identity for row in _panel_rows(opener.detail))):
                     self._focus_box(box.id)
-                    return
-                if any(row.id == identity and row.detail for row in box.rows):
-                    self.box, self.row, self.focus = box.id, identity, "row"
+                    if isinstance(opener, BoxRow):
+                        self.row, self.focus = opener.id, "row"
+                    if nested:
+                        self.panel_path.insert(0, identity)
                     return
 
     def _publish(self, book: WidgetBook) -> None:
@@ -223,18 +227,14 @@ class WidgetPage:
             self.row = row.fallback
         if self.opened and had_details and (self._box() is None or (row and self._row() is None)):
             self._follow_opener(row.id if row and row.detail else self.box)
-        if self.panel_path and self._panel()[2] < len(self.panel_path):
-            self.opened = False
-            self.panel_path.clear()
-            self.panel_row = ""
+        if self.panel_path and self._details() is None:
+            self._close_details()
             self.notice = "The item is no longer shown."
         if (self.box and self._box() is None) or (self.row and self._row() is None):
             if not (self.opened and row and row.detail is None and self._details() is not None):
                 if row or had_details:
                     self.notice = "The item is no longer shown."
-                self.opened = False
-                self.panel_path.clear()
-                self.panel_row = ""
+                self._close_details()
             if self._box() is None:
                 self.box = next((box.id for box in self._boxes()), "")
             self.row = ""
@@ -248,9 +248,7 @@ class WidgetPage:
         self.view = self.book.view(identity)
         self.box = next((box.id for box in self._boxes()), "")
         self.row = self.notice = ""
-        self.opened = False
-        self.panel_path.clear()
-        self.panel_row = ""
+        self._close_details()
         self.offset = self.panel_offset = 0
         self.focus = "box" if self.box else "list"
         self.follow = True
@@ -374,8 +372,7 @@ class WidgetPage:
                 self.panel_row = self.panel_path.pop()
                 self.panel_offset = 0
             else:
-                self.opened = False
-                self.panel_row = ""
+                self._close_details()
             self._refresh()
         elif self.entry != self.book.entries[0].id:
             entry = self._entry()

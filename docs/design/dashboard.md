@@ -119,6 +119,8 @@ The first three goals in work each span the page with their own timeline. Every 
 
 The timeline shows archived and recorded milestones from done through now, next and later. Waiting and paused milestones keep their state. When earlier milestones are uncertain, the goal says so in place of the count. The browser wraps the timeline. The terminal turns it into a list when space is tight.
 
+Open details follow their work item between its goal box and Also in work. If the item or its parent leaves the dashboard, the details close and a notice says the item is gone. A dropped milestone's outcome stays visible in its goal details.
+
 Needs you, Now and Inbox stand on the left. Now has [three blocks](#each-window). The current milestone stands on the right. It groups finished tasks into one row, then shows each active, waiting or paused task with its description and any pause line and up to three planned tasks. Dropped tasks appear in details and are outside the progress count. A “more” row opens the full list. Cards stack at narrow widths. Goal, milestone and task descriptions are optional. Where shown on the page, they take up to two lines.
 
 ### The details of a widget

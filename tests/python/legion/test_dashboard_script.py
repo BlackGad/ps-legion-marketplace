@@ -141,10 +141,27 @@ def test_a_reloaded_tab_reads_again_with_its_own_key_and_choice(tmp_path: Path) 
 
 
 @pytest.mark.integration
-def test_an_open_goal_follows_its_place_on_the_browser_page(tmp_path: Path) -> None:
+@pytest.mark.parametrize("nested", ["", "goal", "milestone"])
+def test_an_open_goal_follows_its_place_on_the_browser_page(tmp_path: Path, nested: str) -> None:
     place = DashboardHome(tmp_path)
     shop, goal = moving_goals(place)
     key = repo_key(shop)
+    root = f"goal:{goal}"
+    click = (root,)
+    detail = root
+    titles = ["Third goal"] * 3
+    if nested:
+        milestone_id = "20260501-100200-b002"
+        folder = shop / f".legion/state/goals/{goal}/milestones/{milestone_id}"
+        write_json(folder / "milestone.json", item(milestone_id, "Payment", "active", goalId=goal))
+        write_tasks(folder, goal, milestone_id, [("1", "Refund form", "active", None)])
+        detail = f"task:{goal}/{milestone_id}/1"
+        title = "Third goal"
+        if nested == "milestone":
+            root += f":milestone:{goal}/{milestone_id}"
+            title = "Payment"
+        click = (root, f"detail:{detail}")
+        titles = [title, "Refund form", "Refund form", "Refund form"]
     overview = browser_read(place, key)
     place.run("form", "river", shop, "Build form", task_key=f"{MILESTONE}/1")
     with_run = browser_read(place, key)
@@ -154,12 +171,12 @@ def test_an_open_goal_follows_its_place_on_the_browser_page(tmp_path: Path) -> N
         answer=overview,
         then=with_run,
         after=overview,
-        click=(f"goal:{goal}",),
+        click=click,
     )
     assert result["opened"] == f"goal:{goal}"
-    assert result["panelTitles"] == ["Third goal"] * 3
-    assert result["detailTitle"] == "Third goal"
-    assert result["requests"].count([f"/dashboard/view?place={quote_plus(f'{key}/goals/goal:{goal}')}", "Bearer k"]) == 3
+    assert result["panelTitles"] == titles
+    assert result["detailTitle"] == titles[-1]
+    assert result["requests"].count([f"/dashboard/view?place={quote_plus(f'{key}/goals/{detail}')}", "Bearer k"]) == (2 if nested else 3)
     assert result["notice"] == ""
 
 
@@ -335,30 +352,32 @@ def test_milestones_with_the_same_id_open_under_their_own_goal(tmp_path: Path) -
 
 
 @pytest.mark.integration
-def test_the_browser_opens_a_nested_task_in_the_same_panel(tmp_path: Path) -> None:
+@pytest.mark.parametrize("nested", [False, True])
+def test_the_browser_opens_a_nested_task_in_the_same_panel(tmp_path: Path, nested: bool) -> None:
     place = DashboardHome(tmp_path)
     shop = place.project("shop", "Spring shop", "Payment")
     folder = shop / f".legion/state/goals/{GOAL}/milestones/{MILESTONE}"
-    write_tasks(folder, GOAL, MILESTONE, [("1", "Refund form", "done", None)])
+    write_tasks(folder, GOAL, MILESTONE, [("1", "Refund form", "done" if nested else "active", None)])
     write_json(folder / "milestone.json", item(MILESTONE, "Payment", "active", goalId=GOAL, stage="Simplify"))
     words = "**Keep** <this>\n\n  as written."
     (folder / "tasks/1.md").write_bytes(words.encode("utf-8"))
     address = f"{repo_key(shop)}/goals"
     task = f"task:{GOAL}/{MILESTONE}/1"
     detail = f"{address}/{task}"
-    before = browser_read(place, address)
-    # Opening the goal starts its read. Hold it to exercise navigating on to a task during that read.
+    selection = address if nested else repo_key(shop)
+    before = browser_read(place, selection)
     result = opened(
         tmp_path,
-        stored=json.dumps({"key": "k", "by": "project", "selection": f"project:{address}"}),
+        stored=json.dumps({"key": "k", "by": "project", "selection": f"project:{selection}"}),
         answer=before,
-        click=(f"goals:goal:{GOAL}", f"detail:{task}"),
+        click=(f"goals:goal:{GOAL}", f"detail:{task}") if nested else (f"milestone:{GOAL}/{MILESTONE}:{task}",),
         detailAnswer=browser_read(place, detail),
         flush=True,
     )
     assert result["panelTitle"] == "Refund form"
     assert words in result["texts"]
-    assert "closing · Simplify" in result["texts"]
+    if nested:
+        assert "closing · Simplify" in result["texts"]
     assert any(request == f"/dashboard/view?place={quote_plus(detail)}" for request, _ in result["requests"])
 
 

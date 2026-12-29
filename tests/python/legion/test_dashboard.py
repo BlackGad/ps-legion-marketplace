@@ -496,8 +496,14 @@ def moving_goals(place: DashboardHome) -> tuple[Path, str]:
     return shop, "20260501-110000-0003"
 
 
-def test_an_open_goal_follows_its_place_on_the_terminal_page(place: DashboardHome, monkeypatch: pytest.MonkeyPatch) -> None:
-    shop, _ = moving_goals(place)
+@pytest.mark.parametrize("nested", ["", "goal", "milestone"])
+def test_an_open_goal_follows_its_place_on_the_terminal_page(place: DashboardHome, monkeypatch: pytest.MonkeyPatch, nested: str) -> None:
+    shop, goal = moving_goals(place)
+    if nested:
+        identifier = "20260501-100200-b002"
+        folder = shop / f".legion/state/goals/{goal}/milestones/{identifier}"
+        write_json(folder / "milestone.json", item(identifier, "Payment", "active", goalId=goal))
+        write_tasks(folder, goal, identifier, [("1", "Refund form", "active", None)])
     page = DashboardPage(report(place), color=False, interval=0.05)
     with terminal(monkeypatch, None, columns=116, rows=36) as screen, ThreadPoolExecutor(max_workers=1) as driver:
         pipe = cast(PipeInput, get_app_session().input)
@@ -513,17 +519,28 @@ def test_an_open_goal_follows_its_place_on_the_terminal_page(place: DashboardHom
                 see("Quiet  shop")
                 pipe.send_text("\x1b[B\r")
                 see("Also in work")
-                pipe.send_text("\x1b[B\x1b[B\r")
-                see("┃ Third goal")
+                pipe.send_text("\x1b[B\x1b[B")
+                if nested == "milestone":
+                    pipe.send_text("\x1b[C\r")
+                    see("┃ Milestone")
+                    pipe.send_text("\x1b[B\r")
+                else:
+                    pipe.send_text("\r")
+                    see("┃ Third goal")
+                    if nested:
+                        pipe.send_text("\x1b[B\x1b[B\r")
+                title = "┃ Refund form" if nested else "┃ Third goal"
+                see(title)
                 place.run("form", "river", shop, "Build form", task_key=f"{MILESTONE}/1")
                 eventually(lambda: re.search(r"│ +Third goal", current()) is not None, "Third goal moves to its row", timeout=5)
-                assert "┃ Third goal" in current()
+                assert title in current()
                 place.change("DELETE FROM dispatches WHERE id = ?", "form")
                 eventually(lambda: re.search(r"╭─ +Third goal", current()) is not None, "Third goal returns to its box", timeout=5)
-                assert "┃ Third goal" in current()
+                assert title in current()
                 assert "no longer shown" not in current()
-                pipe.send_text("\x1b")
-                see("❯ Third goal")
+                if not nested:
+                    pipe.send_text("\x1b")
+                    see("❯ Third goal")
             finally:
                 pipe.send_text("\x03")
 

@@ -20,15 +20,15 @@ def work_key(item: Goal | Milestone | Task) -> str:
 
 
 def opened_words(repo: Path, roadmap: GoalList, key: str) -> dict[str, str]:
-    if not key:
-        return {}
-    milestones = [*roadmap.milestones, *(milestone for goal in roadmap.goals for milestone in goal.milestones or [])]
+    goals = [goal for goal in roadmap.goals if goal.status not in ("done", "dropped")]
+    milestones = [*roadmap.milestones, *(milestone for goal in goals for milestone in goal.milestones or [])]
+    milestones = [milestone for milestone in milestones if milestone.status != "dropped"]
     tasks = [*roadmap.tasks, *(task for milestone in milestones for task in milestone.tasks or [])]
-    item = next((item for item in [*roadmap.goals, *milestones, *tasks] if work_key(item) == key), None)
+    item = next((item for item in [*goals, *milestones, *tasks] if work_key(item) == key), None)
     if item is None:
         return {}
     places = Places(state_folder(repo))
-    kind = work_key(item).partition(":")[0]
+    kind = key.partition(":")[0]
     goal = item.goal_id if isinstance(item, (Milestone, Task)) else None
     milestone = item.milestone_id if isinstance(item, Task) else None
     place = places.place(kind, item.id, goal, milestone)

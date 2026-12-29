@@ -108,26 +108,24 @@ def _milestone_state(milestone: Milestone, rows: list[BoxRow], state: str, tally
     return f"{state} · {tally}" if tally else state
 
 
-def _task_row(task: Task, *, preview: bool = False) -> BoxRow:
-    indent = "  "
-    notes = _description(task.description, preview=preview, indent=indent) if not preview or task.status != "planned" else []
+def _task_row(details: ProjectDetails, task: Task, *, terminal: bool = True) -> BoxRow:
+    notes = _description(task.description, indent="  ")
     if task.status == "waiting" and task.waiting_on:
-        notes.append(Cell(indent + task.waiting_on, role="owner", line_limit=2 if preview else None))
-    notes.extend(_description(task.pause_note, preview=preview, indent=indent))
-    return BoxRow(Cell(f"{task.id} {task.title}"), Cell(task.status, role=ROLES[task.status]), notes, id=work_key(task))
-
-
-def _task_entry(details: ProjectDetails, task: Task, *, preview: bool = False) -> BoxRow:
-    row = _task_row(task, preview=preview)
-    detail = View(
-        [
-            Lines([Cell("Task", role="muted"), Cell(task.title, role="strong")]),
-            *_detail_rows([replace(_task_row(task), label=Cell(task.id))]),
-            *_detail_rows([BoxRow(Cell(task.result))] if task.result else []),
-            _words(details, row.id),
-        ]
-    )
-    return replace(row, detail=detail, context=_context(details, row.id))
+        notes.append(Cell("  " + task.waiting_on, role="owner"))
+    notes.extend(_description(task.pause_note, indent="  "))
+    key = work_key(task)
+    row = BoxRow(Cell(f"{task.id} {task.title}"), Cell(task.status, role=ROLES[task.status]), notes, id=key, context=_context(details, key))
+    if terminal:
+        detail = View(
+            [
+                Lines([Cell("Task", role="muted"), Cell(task.title, role="strong")]),
+                *_detail_rows([replace(row, label=Cell(task.id))]),
+                Lines([task.result] if task.result else []),
+                _words(details, key),
+            ]
+        )
+        row = replace(row, detail=detail)
+    return row
 
 
 def _detail_rows(rows: list[BoxRow]) -> list[ListPiece | Lines]:
@@ -152,7 +150,7 @@ def _milestone_detail(details: ProjectDetails, goal: Goal | None, step: Mileston
             Lines([progress(step.done, step.total)] if step.total else []),
             Lines([Cell(milestone.waiting_on, role="owner")] if milestone.status == "waiting" and milestone.waiting_on else [], compact=True),
             _words(details, step.id),
-            *_detail_rows([*(_task_entry(details, task) for task in milestone.tasks or []), *closing]),
+            *_detail_rows([*(_task_row(details, task) for task in milestone.tasks or []), *closing]),
         ]
     )
 
@@ -161,8 +159,8 @@ def _goal_detail(details: ProjectDetails, goal: Goal, steps: list[MilestoneStep]
     heading = ListPiece([], [[Cell("Goal", role="muted"), badge], [Cell(goal.title, role="strong"), Cell()]], right_state=True)
     pieces: list[Piece] = [heading, Lines([Cell(goal.status, role=ROLES[goal.status]), *_description(goal.description), *_description(goal.pause_note), *notes]), _words(details, work_key(goal))]
     for index, step in enumerate(steps):
-        tasks = (step.milestone.tasks or []) if step.milestone and step.milestone.status != "dropped" else []
-        rows = [step, *(_task_entry(details, task) for task in tasks), *closing.get(step.id, [])]
+        tasks = (step.milestone.tasks or []) if step.milestone else []
+        rows = [step, *(_task_row(details, task) for task in tasks), *closing.get(step.id, [])]
         body = _detail_rows(rows)
         continues = index < len(steps) - 1
         if continues:
@@ -172,12 +170,15 @@ def _goal_detail(details: ProjectDetails, goal: Goal, steps: list[MilestoneStep]
     return pieces
 
 
-def _milestone_box(details: ProjectDetails, goal: Goal, current: Milestone, step: MilestoneStep, closing: list[BoxRow], *, terminal: bool) -> Box:
+def _milestone_box(details: ProjectDetails, goal: Goal, current: Milestone, step: MilestoneStep, closing: list[BoxRow]) -> Box:
     tasks = current.tasks or []
     active = [task for task in tasks if task.status in ("active", "waiting", "paused")]
     planned = [task for task in tasks if task.status == "planned"]
     rows = [BoxRow(Cell(count(step.done, "task")), Cell("done", role="done"), id="done")] if step.done else []
-    rows.extend(_task_entry(details, task, preview=True) if terminal else _task_row(task, preview=True) for task in [*active, *planned[:3]])
+    for task in [*active, *planned[:3]]:
+        row = _task_row(details, task, terminal=step.detail is not None)
+        notes = [replace(note, line_limit=2) for note in row.notes] if task.status != "planned" else []
+        rows.append(replace(row, notes=notes))
     if len(planned) > 3:
         rows.append(BoxRow(Cell(f"{len(planned) - 3} more", role="muted"), id="more"))
     intro = [Cell(current.title, role="strong", line_limit=1), *_description(current.description, preview=True), *_description(current.pause_note, preview=True)]
@@ -188,7 +189,39 @@ def _milestone_box(details: ProjectDetails, goal: Goal, current: Milestone, step
         intro.append(progress(step.done, step.total))
     rows.extend(closing)
     badge = step.value if any(row.value.text == "now" for row in closing) or not step.total else step.tally
-    return Box(work_key(current), Cell("Current milestone"), rows, badge, step.detail, intro=intro, context=step.context)
+    return Box(step.id, Cell("Current milestone"), rows, badge, step.detail, intro=intro, context=step.context)
+
+
+def _milestone_step(details: ProjectDetails, goal: Goal | None, milestone: Milestone, state: str, stage: str, closing: list[BoxRow], *, terminal: bool) -> MilestoneStep:
+    tasks = [task for task in milestone.tasks or [] if task.status != "dropped"]
+    done = sum(task.status == "done" for task in tasks)
+    color = ROLES.get(state, "muted")
+    tally = Cell(f"{done} of {len(tasks)}" if tasks else "", role=color)
+    mark, name_role = STAGES[stage]
+    key = work_key(milestone)
+    notes = (
+        _description(milestone.result)
+        if state == "dropped"
+        else [
+            *_description(milestone.description),
+            *_description(milestone.pause_note),
+            *([Cell(milestone.waiting_on, role="owner")] if milestone.waiting_on else []),
+        ]
+    )
+    step = MilestoneStep(
+        Cell(milestone.title, role=name_role if goal else None),
+        Cell(_milestone_state(milestone, closing, state, tally.text if not goal or stage == "current" else ""), role=color),
+        notes,
+        id=key,
+        context=_context(details, key),
+        mark=Cell(mark + "  ", role=color),
+        stage=stage,
+        milestone=milestone if terminal and state != "dropped" else None,
+        done=done,
+        total=len(tasks),
+        tally=tally,
+    )
+    return replace(step, detail=_milestone_detail(details, goal, step, closing)) if step.milestone else step
 
 
 def _goal(details: ProjectDetails, goal: Goal, current: Milestone | None, history: MilestoneHistory, closing: dict[str, list[BoxRow]], *, terminal: bool) -> GoalDisplay:
@@ -196,34 +229,12 @@ def _goal(details: ProjectDetails, goal: Goal, current: Milestone | None, histor
     next_state = "next"
     for milestone in goal.milestones or []:
         state: str = milestone.status
-        tasks = [task for task in milestone.tasks or [] if task.status != "dropped"]
-        done = sum(task.status == "done" for task in tasks)
         stage = "past" if state == "done" else "current" if milestone is current else ""
         if milestone is current and state in ("active", "planned"):
             state = "now"
         elif state == "planned":
             state, next_state = next_state, "later"
-        color = ROLES.get(state, "muted")
-        tally = Cell(f"{done} of {len(tasks)}" if tasks else "", role=color)
-        key = work_key(milestone)
-        value = _milestone_state(milestone, closing[key], state, tally.text if stage == "current" else "")
-        mark, name_role = STAGES[stage]
-        step = MilestoneStep(
-            Cell(milestone.title, role=name_role),
-            Cell(value, role=color),
-            _description(milestone.result)
-            if state == "dropped"
-            else [*_description(milestone.description), *_description(milestone.pause_note), *([Cell(milestone.waiting_on, role="owner")] if milestone.waiting_on else [])],
-            id=key,
-            context=_context(details, key),
-            mark=Cell(mark + "  ", role=color),
-            stage=stage,
-            milestone=milestone,
-            done=done,
-            total=len(tasks),
-            tally=tally,
-        )
-        steps.append(replace(step, detail=_milestone_detail(details, goal, step, closing[key])) if terminal and state != "dropped" else replace(step, milestone=None))
+        steps.append(_milestone_step(details, goal, milestone, state, stage, closing[work_key(milestone)], terminal=terminal))
     steps.sort(key=lambda step: ("past", "current", "").index(step.stage))
     timeline = [step for step in steps if step.value.text != "dropped"]
     done = sum(step.stage == "past" for step in timeline)
@@ -258,22 +269,15 @@ def _on_its_own(details: ProjectDetails, closing: dict[str, list[BoxRow]], *, te
     for milestone in details.roadmap.milestones:
         if milestone.status in ("done", "dropped"):
             continue
-        tasks = [task for task in milestone.tasks or [] if task.status != "dropped"]
-        done = sum(task.status == "done" for task in tasks)
-        tally = Cell(f"{done} of {len(tasks)}" if tasks else "", role="muted")
-        key = work_key(milestone)
-        value = _milestone_state(milestone, closing[key], milestone.status, tally.text)
-        state = Cell(value, role=ROLES[milestone.status])
-        step = MilestoneStep(Cell(milestone.title), state, id=key, milestone=milestone, done=done, total=len(tasks), tally=tally)
-        notes = [*_description(milestone.description, preview=True), *_description(milestone.pause_note, preview=True), *_description(milestone.waiting_on, preview=True)]
-        detail = _milestone_detail(details, None, step, closing[key]) if terminal else None
-        rows.append(BoxRow(Cell(f"milestone · {milestone.title}"), state, notes, id=key, detail=detail, context=_context(details, key)))
+        step = _milestone_step(details, None, milestone, milestone.status, "", closing[work_key(milestone)], terminal=terminal)
+        notes = [replace(note, line_limit=2) for note in step.notes]
+        rows.append(BoxRow(Cell(f"milestone · {milestone.title}"), step.value, notes, id=step.id, detail=step.detail, context=step.context))
     for task in details.roadmap.tasks:
         if task.status in ("done", "dropped"):
             continue
-        row = _task_entry(details, task) if terminal else _task_row(task)
-        notes = [*_description(task.description, preview=True), *_description(task.pause_note, preview=True), *_description(task.waiting_on, preview=True)]
-        rows.append(replace(row, label=Cell(f"task · {task.title}"), notes=notes, context=_context(details, row.id)))
+        row = _task_row(details, task, terminal=terminal)
+        notes = [replace(note, text=note.text.lstrip(), line_limit=2) for note in row.notes]
+        rows.append(replace(row, label=Cell(f"task · {task.title}"), notes=notes))
     return Box("on-its-own", Cell("On its own"), rows or [BoxRow(Cell("Not known" if details.roadmap.problems else "No open items", role="muted"))], list_badge(len(rows), details.roadmap.problems))
 
 
@@ -357,7 +361,7 @@ def project_display(details: ProjectDetails, *, terminal: bool = True, printed: 
     current = details.milestone
     step = next((step for step in lead.steps if step.stage == "current"), None) if lead else None
     milestone = (
-        _milestone_box(details, lead.goal, current, step, closing[step.id], terminal=terminal)
+        _milestone_box(details, lead.goal, current, step, closing[step.id])
         if lead and current and step
         else Box("milestone", Cell("Current milestone"), [BoxRow(Cell("Not known" if details.roadmap.problems else "None", role="muted"))])
     )
