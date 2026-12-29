@@ -77,9 +77,9 @@ def git(folder: Path, *args: str) -> str:
 
 def init_repo(folder: Path) -> None:
     folder.mkdir()
-    git(folder, "init", "--quiet", "--template=")
-    with (folder / ".git/config").open("a", encoding="utf-8") as config:
-        config.write("[user]\n\tname = Fixture Owner\n\temail = fixture@example.invalid\n")
+    git(folder, "init", "--quiet")
+    git(folder, "config", "user.name", "Fixture Owner")
+    git(folder, "config", "user.email", "fixture@example.invalid")
 
 
 def plain_repo(root: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
