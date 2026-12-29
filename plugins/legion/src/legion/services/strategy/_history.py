@@ -57,19 +57,14 @@ def _words(content: Content) -> str:
 # Hand-built, reason: the names depend on the item's kind and state.
 def _facts(content: Content, outcome: Optional[str] = None, why: Optional[str] = None, finished: Optional[str] = None) -> dict[str, Any]:
     place, item = content.place, content.item
-    outcome = outcome or (item.status if item.status in ("done", "dropped") else None)
+    outcome = outcome or item.status
     # Hand-built, reason: JSON values of several types.
     facts: dict[str, Any] = {"id": f"{place.milestone}/{item.id}" if place.kind == "task" else item.id, "title": item.title}
-    if outcome:
-        facts["outcome"] = outcome
-        facts["finished"] = finished or getattr(item, "finished_at", None)
-    else:
-        facts["status"] = item.status
+    facts["outcome"] = outcome
+    facts["finished"] = finished or getattr(item, "finished_at", None)
     facts["waitingOn"] = getattr(item, "waiting_on", None)
     facts["description"] = getattr(item, "description", None)
-    if outcome:
-        facts["result" if outcome == "done" else "reason"] = getattr(item, "result", None) or why or NOT_RECORDED
-    facts["stage"] = getattr(item, "stage", None)
+    facts["result" if outcome == "done" else "reason"] = why or getattr(item, "result", None) or NOT_RECORDED
     external = getattr(item, "external", None)
     facts["tracker"] = external.model_dump(mode="json", exclude_none=True) if external else None
     facts["fromBacklog"] = getattr(item, "from_backlog", None)
@@ -84,16 +79,11 @@ def _lines(facts: dict[str, Any], prefix: str = "") -> list[str]:
 
 
 # `contents` is the closed item, then everything inside it. `finished` replaces the stored time of the closed item.
-def text(contents: list[Content], outcome: str, why: str, closed: str, *, finished: Optional[str], parent: Optional[str], link: Optional[str]) -> bytes:
+def text(contents: list[Content], outcome: str, why: str, closed: str, *, finished: str | None) -> bytes:
     head, *inside = contents
     facts = _facts(head, outcome, why, finished)
-    header = {"kind": head.place.kind, **facts, "closed": closed, **({"parent": parent} if parent is not None else {})}
+    header = {"kind": head.place.kind, **facts, "closed": closed}
     parts = ["\n".join(["---", MARK, *_lines(header), "---"]), f"# {head.item.title}", "## Owner's words", _words(head)]
-    stored = getattr(head.item, "result", None)
-    if stored and why.strip() and why.strip() != stored.strip():
-        parts += ["## Closing note", quote(why.strip())]
-    if link:
-        parts += ["## Evidence", f"- [{link}](<{link}>)"]
     if inside:
         parts.append("## Inside")
     for content in inside:

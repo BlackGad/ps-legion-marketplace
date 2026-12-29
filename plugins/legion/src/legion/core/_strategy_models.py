@@ -97,16 +97,15 @@ class _Item(_Model):
     title: Title
     revision: Revision
 
-    # Position is kept in the status; the reason exists exactly while the item waits.
+    # A waiting item needs a reason. A finished item can keep its last reason for history.
     @model_validator(mode="after")
     def _waiting_reason(self) -> "_Item":
-        waiting = getattr(self, "status", None) == "waiting"
+        status = getattr(self, "status", None)
         reason = getattr(self, "waiting_on", None)
-        if waiting and not (reason and reason.strip()):
+        if status == "waiting" and not (reason and reason.strip()):
             raise ValueError("waitingOn is required while waiting")
-        # A dropped task keeps what it waited on until it is closed into its history file.
-        if not waiting and reason is not None and not (isinstance(self, Task) and self.status == "dropped"):
-            raise ValueError("waitingOn is only allowed while waiting")
+        if reason is not None and status not in ("waiting", "done", "dropped"):
+            raise ValueError("waitingOn is only allowed on waiting or finished work")
         return self
 
 
@@ -120,7 +119,7 @@ class _Work(_Item):
     def _stored_record(self, info: ValidationInfo) -> "_Work":
         if (self.result or self.finished_at) and getattr(self, "status", None) not in ("done", "dropped"):
             raise ValueError("result and finishedAt belong to finished work")
-        inside = [name for name in ("milestones", "milestone_order", "tasks", "task_order", "queue") if getattr(self, name, None) is not None]
+        inside = [name for name in ("milestones", "milestone_order", "tasks", "task_order", "task_counts", "queue") if getattr(self, name, None) is not None]
         if info.context == "stored" and inside:
             raise ValueError(f"a stored record cannot hold {', '.join(inside)}")
         return self
@@ -151,7 +150,8 @@ class Milestone(_ItemWithExternal, _Work):
     # Filled in on read. None: not loaded here. []: loaded and empty.
     tasks: Optional[list[Task]] = None
     task_order: Optional[list[TaskNumber]] = None
-    # Show only: done, current, 1, 2 for the order after the current one, or - when not ordered.
+    task_counts: Optional[dict[str, int]] = Field(default=None, exclude_if=lambda value: value is None)
+    # Show only: done, dropped, current, 1, 2 for the order after the current one, or - when not ordered.
     queue: Optional[str] = None
 
     @model_validator(mode="after")

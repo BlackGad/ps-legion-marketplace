@@ -393,6 +393,20 @@
           ],
           "default": null
         },
+        "taskCounts": {
+          "anyOf": [
+            {
+              "additionalProperties": {
+                "type": "integer"
+              },
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "queue": {
           "anyOf": [
             {

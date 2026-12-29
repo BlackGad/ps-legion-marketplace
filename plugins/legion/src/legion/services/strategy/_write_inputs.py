@@ -1,6 +1,5 @@
 from dataclasses import dataclass
 from typing import (
-    Annotated,
     Any,
     Literal,
     cast,
@@ -10,7 +9,6 @@ from typing import (
 from pydantic import (
     BaseModel,
     ConfigDict,
-    Field,
     ValidationError,
     field_validator,
 )
@@ -34,25 +32,24 @@ from legion.services.strategy._read import StrategyError
 Group = Literal["goals", "backlog"]
 Kind = Literal["goal", "milestone", "task"]
 ItemId = TimestampId | TaskNumber
-Nonblank = Annotated[str, Field(pattern=r"\S")]
 # Hand-built, reason: JSON Schema keywords and values depend on the field type.
 Schema = dict[str, Any]
 
-DERIVED = {"milestones", "milestoneOrder", "tasks", "taskOrder", "queue"}
+DERIVED = {"milestones", "milestoneOrder", "tasks", "taskOrder", "taskCounts", "queue"}
 FIXED = {"id", "status", "waitingOn", "fromBacklog", "goalId", "milestoneId", "origin", "result", "finishedAt"}
 WORK_MOVES = {
     "planned": ["active", "done", "dropped"],
     "active": ["waiting", "paused", "done", "dropped"],
-    "waiting": ["active", "dropped"],
-    "paused": ["active", "dropped"],
+    "waiting": ["active", "done", "dropped"],
+    "paused": ["active", "done", "dropped"],
 }
 MOVES = {
     "goal": WORK_MOVES,
     "milestone": WORK_MOVES,
-    "task": {"planned": ["active", "done", "dropped"], "active": ["waiting", "done", "dropped"], "waiting": ["active", "dropped"]},
-    "backlog": {"open": ["planned"], "planned": ["open"]},
+    "task": {"planned": ["active", "done", "dropped"], "active": ["waiting", "done", "dropped"], "waiting": ["active", "done", "dropped"]},
+    "backlog": {"open": ["planned", "done", "dropped"], "planned": ["open", "done", "dropped"]},
 }
-CLOSABLE = ["done", "dropped"]
+BacklogMoveStatus = Literal["open", "planned", "done", "dropped"]
 
 FIELDS = ConfigDict(strict=True, alias_generator=to_camel, populate_by_name=True)
 
@@ -92,7 +89,6 @@ class Target(BaseModel):
     title: Title | None = None
     description: Description | None = None
     order: list[ItemId] | None = None
-    history_file: Nonblank | None = None
 
 
 WORK = "title? description? external? fromBacklog? waitingOn? stage? goalId? milestoneId? result? finishedAt?"
@@ -111,10 +107,6 @@ _WRITE_FIELDS = {
             "": (f"id revision status {WORK}", "kind?", "why?"),
             "reparent": (f"id revision status? {WORK}", "kind? goalId", "why?"),
         },
-        "close": {
-            "": (f"id revision status? {WORK}", f"{SOURCE} historyFile", "why"),
-            "task": (f"id revision status? {WORK}", SOURCE, "why"),
-        },
         "reorder": {
             "goal": ("", "kind order", ""),
             "milestone": ("", "kind goalId order", ""),
@@ -124,8 +116,7 @@ _WRITE_FIELDS = {
     "backlog": {
         "add": {"": ("title origin reason external?", "", "intent")},
         "set": {"": (f"id revision status? {PARKED}", "", "")},
-        "move": {"": (f"id revision status {PARKED}", "", "why?")},
-        "close": {"": (f"id revision status? {PARKED}", "", "why")},
+        "move": {"": (f"id revision status {PARKED} result?", "", "why?")},
         "reorder": {"": ("", "order", "")},
         "pick_up": {
             "goal": (f"id revision status? {PARKED}", "kind description title?", "why?"),
@@ -207,11 +198,13 @@ def validate_write(group: Group, arguments: dict[str, object]) -> WriteInput:
             root = "action tags repo?" + (" item" if item_keys else "") + (" target?" if target_keys else "")
             _keys({key: value for key, value in arguments.items() if key != "target" or value != {}}, f"{root} {other}", problems)
             status = fields.get("status")
-            statuses = BacklogStatus if group == "backlog" else WorkStatus
+            statuses = (BacklogMoveStatus if action == "move" else BacklogStatus) if group == "backlog" else WorkStatus
             if item_keys and isinstance(status, str) and status not in get_args(statuses):
                 problems.append(f"item.status: send one of {', '.join(get_args(statuses))}")
             if action == "move" and status == "dropped" and not str(arguments.get("why") or "").strip():
                 problems.append("a reason is required; send nonblank why when dropping")
+            if action == "move" and status == "done" and arguments.get("why") is not None:
+                problems.append("why: not used with done; put it into item.result")
     else:
         problems.append(f"action: send one of {', '.join(actions)}")
     target = _model(Target, {} if raw_target is None else raw_target, "target", problems)
@@ -222,7 +215,7 @@ def validate_write(group: Group, arguments: dict[str, object]) -> WriteInput:
         value = arguments.get(name)
         if value is not None and not isinstance(value, str):
             problems.append(f"{name}: send a string")
-        elif isinstance(value, str) and not value.strip() and (name == "intent" or (name == "why" and action == "close")):
+        elif isinstance(value, str) and not value.strip() and name == "intent":
             problems.append(f"{name}: send nonblank text")
     if problems:
         raise StrategyError("Input validation error:\n" + "\n".join(problems))
@@ -256,7 +249,7 @@ def input_schema(group: Group) -> Schema:
             "additionalProperties": {"type": "string"},
             "description": "Copy whole tag maps (state-relative POSIX paths) from the latest reads. Extra entries are ignored. Include order tags (none if absent). Use {} if unneeded.",
         },
-        "why": {"type": "string", "description": "Nonblank for close or drop."},
+        "why": {"type": "string", "description": "Nonblank for a drop (at most 1000 characters)."},
         "intent": {"type": "string", "pattern": r"\S", "description": "Owner's shaped words for the companion."},
     }
     for name, model, index in (("item", Item, 0), ("target", Target, 1)):
@@ -278,7 +271,7 @@ def input_schema(group: Group) -> Schema:
     fields = item["properties"]
     editable = ", ".join(name for name in fields if name not in FIXED | {"revision"})
     item["description"] = f"Existing: id, revision. Set edits {editable}. Echo other read fields unchanged. Ignore read projections."
-    statuses = BacklogStatus if group == "backlog" else WorkStatus
+    statuses = BacklogMoveStatus if group == "backlog" else WorkStatus
     moves = MOVES["backlog" if group == "backlog" else "goal"]
     transitions = ". ".join(f"{status} to {', '.join(destinations)}" for status, destinations in moves.items())
     fields["status"] = {"type": "string", "enum": list(get_args(statuses)), "description": f"Required for move. {transitions}."}
@@ -300,13 +293,14 @@ def input_schema(group: Group) -> Schema:
         target["order"]["description"] += " Include every task number."
         for name in ("goalId", "milestoneId", "fromBacklog"):
             fields[name] = time_ref
-        fields["status"]["description"] += " Optional for reparent. Tasks cannot pause. Planned to done needs finished children. Waiting needs waitingOn unless kept. Close needs done or dropped."
+        fields["status"]["description"] += " Optional for reparent. Tasks cannot pause. Done and dropped require finished descendants. Waiting needs waitingOn unless kept."
         fields["result"]["description"] = "Move to done: what came out and how it was checked."
         fields["finishedAt"]["description"] = "Set by Legion."
         fields["stage"]["description"] = "Active, waiting or paused milestones. Null clears."
         fields["external"]["description"] = "Goals and milestones. Null clears in set."
         target["goalId"]["description"] = "Milestone destination for reparent. Move source parents go in item."
-        target["historyFile"]["description"] = "Existing file under state/history."
+    else:
+        fields["result"]["description"] = "Move to done: say where it was built, after the owner agrees."
     for name in ("external", "stage"):
         if name in fields:
             field = fields[name]

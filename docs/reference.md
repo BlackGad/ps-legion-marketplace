@@ -510,7 +510,7 @@ When a member hits a quota during a run, `wait` reports the hit and its reset in
 
 | Command | What it does |
 | --- | --- |
-| `legion goals list` / `legion goals show <id-or-title-part>` | Show the full open roadmap or look up one goal with its milestones and queue. To see a milestone still in the roadmap, use its goal ID or title. JSON puts the result in `data`. |
+| `legion goals list` / `legion goals show <id-or-title-part>` | Show the roadmap and milestone queue, or look up a goal by ID or unique title fragment. Use an exact milestone ID for its tasks. JSON puts the result in `data`. |
 | `legion backlog list` / `legion backlog show <id>` | List parked requests or show one item. JSON puts the result in `data`. |
 | `legion mcp <tool> [-p <path> <value>]... [--input <file-or-->]` | Call an MCP tool once from a shell. Successful `overseer` calls print text. Other calls print one JSON answer with the tool result in `data`. Without a tool it serves MCP. Use `--help` to list tools or `<tool> --help` to see a tool's description and input schema. Use `--input args.json` or `--input -` for one JSON object, or use `-p` to set individual values. Bad usage exits 2 with `usage`. Any member tool call exits 1 with `refused`. Other failures exit 1 with `failed`. [Details](../AI.md#cli) |
 | `legion mcp activity -p since <tag>` | List roadmap changes, dispatch activity and note saves from the given tag, oldest first. JSON puts the entries and interruption field in `data`. An empty `by` means no Guardian was recorded. A tag older than the log, or `none`, says `read fresh`. Run from the main checkout. Members cannot use it. |
@@ -521,7 +521,7 @@ When a member hits a quota during a run, `wait` reports the hit and its reset in
 
 Goal and backlog reads accept `--json` and `--all`. Owner-ordered items come first. The overseer follows the approved order. When the queue runs out, it records what is waiting and asks which item to take next.
 
-Task numbers stay fixed across reordering and parallel work. `goals list` and `goals show` mark open dropped tasks `(dropped)`. Goals, milestones and backlog items can show a tracker reference such as `github#142`.
+Task numbers stay fixed across reordering and parallel work. `goals list` and `goals show` mark retained dropped tasks `(dropped)`. Goals, milestones and backlog items can show a tracker reference such as `github#142`.
 
 Plain `goals list` labels each item with its status. In an active milestone the first planned task shows `(next)` instead of `(planned)`. Each active or waiting milestone shows its recorded stage and marks the closing steps from Rethink through Close-out as done, current or ahead for that pass. The listing flags multiple current milestones once and calls out missing stages and read problems. On clean reads, empty lists say what to ask the overseer to add.
 
@@ -531,19 +531,19 @@ Run `legion mcp activity -p since hp5ydxf1da` with a tag from a roadmap read to 
 
 The MCP read tools `goals` and `backlog` return the same result as `data` from the corresponding commands when the answer fits on one page. Native MCP defaults to 20,000 tokens per page for `goals`, `backlog`, `activity` and both `status` views. The shell bridge defaults to the whole answer, and either route accepts `max_tokens: 0` for the whole answer. For a split answer, follow `next` and join the page text before parsing the JSON. [Paging details](design/paged-answers.md)
 
-Pass `action` as `list` or `show`, `id` for `show`, and optional `all` and `repo`. `--all` adds closed items. Each entry's `file` names its history file under `.legion/state/`, which tells the whole story. Find a closed task in `goals list --all`. For a closed goal, milestone or backlog item, use `show <id> --all`.
+Pass `action` as `list` or `show`, `id` for `show`, and optional `all` and `repo`. `--all` adds closed items. Each entry's `file` names its history file under `.legion/state/`, which tells the whole story. Finished milestones show task counts in the list when all their tasks have ended. Use `goals show <milestone-id>` for its tasks. Use `show <id> --all` for a filed item.
 
 ##### Track or park a request
 
-The overseer tracks a small request as one task in **Side work → Small requests** and writes its history file when it closes the task. A request that needs several tasks gets its own Side work milestone. You can move a milestone and its tasks to another goal or give it a goal of its own. Questions answered in the session stay untracked.
+The overseer tracks a small request as one task in **Side work → Small requests**. Each finished task stays there with its outcome. A request that needs several tasks gets its own Side work milestone. You can move a milestone and its tasks to another goal or give it a goal of its own. Questions answered in the session stay untracked.
 
 Say "Park better slug examples for later." The overseer saves what you asked for and why it waits in the same commit as the backlog item, and at the next planning discussion explains where it fits. Say "Pick up Better slug examples as a milestone" to create linked work, which keeps the parked words and why you parked them.
 
-When planning or closing a goal or milestone, a read-only member checks every open backlog item against the code, strategy and closed-milestone records. The overseer verifies the findings and asks once before closing completed or obsolete items or linking ones already covered by a goal or milestone. History files keep the reason. See the [backlog sweep](../plugins/legion/skills/legion-overseer/references/roadmap.md#backlog-sweep).
+When planning or finishing a goal or milestone, a read-only member checks every open backlog item against the code, strategy and closed-milestone records. The overseer verifies the findings and asks before marking a completed item done or dropping an obsolete one or linking ones already covered by a goal or milestone. History files keep the reason. See the [backlog sweep](../plugins/legion/skills/legion-overseer/references/roadmap.md#backlog-sweep).
 
-##### Write, move or close work
+##### Write, move or finish work
 
-Strategy writes create, edit, move, reorder or close work. A title is 1 to 60 characters on one line. Picking up a parked request creates linked work and removes the original in one commit. Writes run only in the main checkout, need a Guardian session with current base and place reads (a plain shell is refused with `open this repository through Legion`), and a close, drop, move or pick-up refuses to delete a file that is not saved in the last commit (`commit or restore <path> first`). Copy the whole tag map from the latest MCP reads. Extra tags are ignored. A write is refused if a guarded file has changed (`{}` only when the write touches no existing file and no order file; a missing order file needs its `none`). Follow the refusal's log hint when it gives one, and reread the affected work before retrying. [MCP action guide](../plugins/legion/skills/legion-overseer/references/strategy-writes.md)
+Strategy writes create, edit, move, reorder or finish work. A title is 1 to 60 characters on one line. Picking up a parked request creates linked work and removes the original in one commit. Writes run only in the main checkout, need a Guardian session with current base and place reads (a plain shell is refused with `open this repository through Legion`), and a finish, move or pick-up refuses to delete a file that is not saved in the last commit (`commit or restore <path> first`). Copy the whole tag map from the latest MCP reads. Extra tags are ignored. A write is refused if a guarded file has changed (`{}` only when the write touches no existing file and no order file; a missing order file needs its `none`). Follow the refusal's log hint when it gives one, and reread the affected work before retrying. [MCP action guide](../plugins/legion/skills/legion-overseer/references/strategy-writes.md)
 
 **Create.** Supply the owner's shaped words as `intent`. The item and its editable Markdown companion commit together. The companion quotes the intent, followed by `item.reason` for a backlog item or `why` for a goal or milestone when supplied. A task takes `intent` if the owner's words should be kept. Omit the ID, status and revision from `item` and put parent IDs in `target`.
 
@@ -553,13 +553,9 @@ If a write stops partway or its commit fails, do not repeat it yet: follow the [
 
 **Milestone stage.** Read the stage in `data` from `legion goals list --json` or `legion goals show <id-or-title-part> --json`. On entering a stage, use `goals_write set` with the milestone ID, read revision and a `stage` from the [milestone flow](../plugins/legion/skills/legion-overseer/references/milestone-flow.md). Waiting and paused milestones retain their stage. Planned, done and dropped milestones have none.
 
-**Move.** Send the item's ID, revision and requested status. Put source parent IDs in `item` to identify ambiguous work. You can echo the rest of the read item unchanged. Planned work can move straight to `done` when all descendants are finished. This move requires the same parent. To reparent a milestone, send the destination in `target.goalId` and omit `item.status` to keep its status. The milestone leaves its old order and enters the destination unordered. It keeps its task order. Parent IDs and revisions update, while milestone and task IDs stay fixed. [Move payload](../AI.md#dispatch-and-strategy)
+**Move.** Send the item's ID, revision and requested status. Put source parent IDs in `item` to identify ambiguous work. You can echo the rest of the read item unchanged. Finish an item in its current place. To reparent a milestone, send the destination in `target.goalId` and omit `item.status` to keep its status. The milestone leaves its old order and enters the destination unordered. It keeps its task order. Parent IDs and revisions update, while milestone and task IDs stay fixed. [Move payload](../AI.md#dispatch-and-strategy)
 
-**Finish.** A move to `done` needs `item.result`: one or two sentences on what came out and how it was checked, up to 1000 characters. Dropping a task keeps `why` as its reason. Legion records the time.
-
-**Close.** `goals_write close` removes a `done` or `dropped` item, its files and its order entry, and writes one history file in the same commit. For a goal or milestone supply the existing `target.historyFile`; the history file links it. Dropping a goal or milestone, and closing a backlog item, write a history file too. The file holds the owner's words, everything inside, finished items with their date and result or reason and open ones with their status, and `why`. What was never stored reads `not recorded`. Move a file of your own out of the item's folder first; Legion refuses to remove it.
-
-Close delivered small requests individually in the standing **Small requests** milestone. [Side work](../plugins/legion/skills/legion-overseer/references/roadmap.md#side-work)
+**Finish.** Move to `done` with `item.result` (what came out and how it was checked), or to `dropped` with `why`. Each takes up to 1000 characters. Both refuse while work inside is open and name every open item. Tasks and milestones stay in order with their outcome. A goal moves to history with everything inside, in one commit. With the owner's approval, move a backlog item to `done` with where it was built or to `dropped` with the reason. The history file preserves why it was parked. Move any unexpected file out of a goal folder or keep its words in the named companion before retrying.
 
 #### Push check
 
@@ -943,7 +939,7 @@ Members use note text supplied with their task. They report missing excerpts to 
 
 - **Precedence.** Your notes and topics take priority within their stated scope. The baseline fills gaps. For conflicts the overseer cites both and identifies the applicable lesson.
 - **Dissent.** The overseer places one `LEGION WARNING GATE - Constructive Dissent` at the start of its reply. Work continues and the owner decides. Members report material discoveries with evidence and consequence in ordinary prose. [How Guardians set gates apart](../plugins/legion/skills/legion-overseer/references/communication.md#gate-format)
-- **Reflection.** At milestone close, the overseer proposes a lesson only when it would change work in any project. Most milestones yield none. It shows the knowledge gate separately and files the lesson only on approval. Skill rules and closing prompts also work with knowledge disabled.
+- **Reflection.** When a milestone ends, the overseer proposes a lesson only when it would change work in any project. Most milestones yield none. It shows the knowledge gate separately and files the lesson only on approval. Skill rules and closing prompts also work with knowledge disabled.
 - **Public contributions.** Review the public rewrite, exact diff and destination. With your approval, the overseer opens a pull request under `docs/knowledge-sources/legion-baseline/`. [Knowledge skill](../plugins/legion/skills/legion-knowledge/SKILL.md)
 
 ### Move knowledge

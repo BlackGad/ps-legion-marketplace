@@ -6,11 +6,12 @@
 import json
 import os
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any, Optional
 
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel, TypeAdapter, ValidationError
 
-from legion.core._strategy_models import TaskNumber
+from legion.core._strategy_models import Result, TaskNumber
 from legion.services.strategy import _history
 from legion.services.strategy._places import (
     MODELS,
@@ -21,9 +22,8 @@ from legion.services.strategy._places import (
     new_id,
     text_value,
 )
-from legion.services.strategy._read import StrategyError, task_key
+from legion.services.strategy._read import FinishRefusalError, StrategyError, task_key
 from legion.services.strategy._write_inputs import (
-    CLOSABLE,
     FIXED,
     MOVES,
     Group,
@@ -32,6 +32,7 @@ from legion.services.strategy._write_inputs import (
 )
 from legion.services.strategy._write_models import (
     Change,
+    Content,
     Move,
     Outcome,
     Place,
@@ -46,7 +47,7 @@ class RevisionChangedError(StrategyError):
 
 
 def _dict(model: BaseModel) -> dict[str, object]:
-    return model.model_dump(mode="json", by_alias=True, exclude_none=True, exclude={"milestones", "milestone_order", "tasks", "task_order", "queue"})
+    return model.model_dump(mode="json", by_alias=True, exclude_none=True, exclude={"milestones", "milestone_order", "tasks", "task_order", "queue", "task_counts"})
 
 
 def _bytes(data: dict[str, object]) -> bytes:
@@ -76,14 +77,8 @@ def _move_status_problem(kind: str, old_status: str, desired: object) -> str | N
     allowed = MOVES[kind].get(old_status, [])
     if desired in allowed:
         return None
-    hint = f"send item.status as {', '.join(allowed)}" if allowed else "close this item if it is ready to archive"
+    hint = f"send item.status as {', '.join(allowed)}" if allowed else "the outcome of finished work cannot change"
     return f"cannot move {kind} from {old_status} to {desired}; {hint}"
-
-
-def _check_children(place: Place, old: Any) -> None:
-    folder = place.folder / "milestones"
-    if place.kind == "goal" and folder.is_dir() and any(child.is_dir() for child in folder.iterdir()):
-        raise StrategyError(f"goal {old.title} has unclosed milestones; close or drop them first")
 
 
 class ChangePlanner:
@@ -111,16 +106,13 @@ class ChangePlanner:
         if action == "move":
             return self._move(place, group, raw, why, target, old)
         problems = _echo_problems(raw, _dict(old), set(raw), action)
-        if action == "close":
-            assert why is not None
-            return self._close(place, group, why, target.history_file, old, problems)
         if problems:
             raise StrategyError("\n".join(problems))
         return self._pick_up(place, why, target, old)
 
     # Builds a planned (or open) item, and for a task its place in the plan order.
     def _create(self, kind: str, fields: dict[str, object], target: Target, from_backlog: Optional[str] = None) -> PlacedItem[Any]:
-        self._places.check_parents(kind, target.goal_id, target.milestone_id)
+        self._places.check_parents(kind, target.goal_id, target.milestone_id, require_open=True)
         probe = self._places.siblings(kind, target.goal_id, target.milestone_id)
         if kind == "task":
             number = check_id(TaskNumber, target.number, "number")
@@ -179,64 +171,78 @@ class ChangePlanner:
         kind = place.kind
         desired = raw.get("status", old.status)
         update_waiting = desired == "waiting" and "waitingOn" in raw
-        finishing = kind != "backlog" and desired in ("done", "dropped") and desired != old.status
+        filing_done_goal = kind == "goal" and desired == old.status == "done"
+        finishing = desired in ("done", "dropped") and (desired != old.status or filing_done_goal)
         changing = {"status", "waitingOn"} if update_waiting else {"status"}
-        if finishing and desired == "done":
+        saved_result = getattr(old, "result", None)
+        if finishing and desired == "done" and not saved_result:
             changing.add("result")
         goal_id = target.goal_id if kind == "milestone" and target.goal_id != place.goal else None
-        keeping_status = desired == old.status and ((kind == "milestone" and target.goal_id is not None) or update_waiting)
+        keeping_status = desired == old.status and ((kind == "milestone" and target.goal_id is not None) or update_waiting or filing_done_goal)
         problems = _echo_problems(raw, _dict(old), raw.keys() - changing, "move")
         if not keeping_status and (problem := _move_status_problem(kind, old.status, desired)):
             problems.append(problem)
         if desired == "waiting" and (desired != old.status or update_waiting) and not (text_value(raw.get("waitingOn")) or "").strip():
             problems.append("waitingOn is required while waiting; send the reason in item.waitingOn")
-        if finishing and desired == "done" and not (text_value(raw.get("result")) or "").strip():
+        result = (saved_result or text_value(raw.get("result"))) if desired == "done" else why
+        if finishing and desired == "done" and not (result or "").strip():
             problems.append("a result is required; say in one or two sentences what came out and how it was checked")
         if problems:
             raise StrategyError("\n".join(problems))
-        if kind != "backlog" and old.status == "planned" and desired == "done":
-            self._check_finished_children(place, old, goal_id)
+        if finishing:
+            assert desired in ("done", "dropped")
+            assert result is not None
+            if goal_id is not None:
+                raise StrategyError("a milestone cannot move to another goal and finish in the same write")
+            if desired == "dropped":
+                try:
+                    TypeAdapter(Result).validate_python(result)
+                except ValidationError as error:
+                    raise StrategyError(f"why: {invalid_text(error)}") from None
+            return self._finish(place, group, old, desired, result)
         if goal_id is None and desired == old.status and (not update_waiting or raw["waitingOn"] == old.waiting_on):
             return Outcome({"skip": "already done", "item": _dict(old)})
-        if desired == "dropped" and kind in ("goal", "milestone"):
-            if goal_id is not None:
-                raise StrategyError("a milestone cannot move to another goal and drop in the same write")
-            _check_children(place, old)
-            self._file_history(place, old, "dropped", why or "", dropped_now=True)
-            return Outcome({"id": old.id, "outcome": "dropped"}, f'{group}: drop "{old.title}"', change=self._change)
         data = {**_dict(old), "status": desired, "revision": old.revision + 1}
         if desired == "waiting" and (desired != old.status or update_waiting):
             data["waitingOn"] = raw.get("waitingOn")
-        elif desired != "waiting" and not (kind == "task" and desired == "dropped"):
+        elif desired != "waiting" and desired != old.status:
             data.pop("waitingOn", None)
-        if finishing:
-            data |= {"result": raw.get("result") if desired == "done" else why, "finishedAt": _utc_text(datetime.now(UTC))}
-        if kind == "milestone" and desired == "done":
-            data.pop("stage", None)
         updated = _dict(_parse(kind, data))
         if goal_id is not None:
             place = self._move_milestone(place, goal_id)
             updated["goalId"] = goal_id
         self._change.writes[place.file] = _bytes(updated)
-        verb = "drop" if desired == "dropped" else "move"
-        return Outcome({"item": updated}, f'{group}: {verb} "{old.title}"', why=why or "" if desired == "dropped" else "", change=self._change)
+        return Outcome({"item": updated}, f'{group}: move "{old.title}"', change=self._change)
 
-    def _close(self, place: Place, group: str, why: str, history_file: Optional[str], old: Any, problems: list[str]) -> Outcome:
-        kind = place.kind
-        if kind != "backlog" and old.status not in CLOSABLE:
-            problems.append(f"cannot move {kind} from {old.status} to closed; finish or drop it first")
-        link = None
-        if kind in ("goal", "milestone"):
-            try:
-                link = self._places.history_link(history_file)
-            except StrategyError as error:
-                problems.append(str(error))
-        if problems:
-            raise StrategyError("\n".join(problems))
-        _check_children(place, old)
-        outcome = "removed" if kind == "backlog" else old.status
-        self._file_history(place, old, outcome, why, link=link)
-        return Outcome({"id": old.id, "outcome": outcome}, f'{group}: close "{old.title}"', change=self._change)
+    def _finish(self, place: Place, group: str, old: Any, outcome: str, result: str) -> Outcome:
+        contents, unexpected = self._places.contents(place, old)
+        opened = [
+            {"key": f"{entry.place.milestone}/{entry.place.id}" if entry.place.kind == "task" else entry.place.id, "kind": entry.place.kind, "title": entry.item.title, "status": entry.item.status}
+            for entry in contents[1:]
+            if entry.item.status not in ("done", "dropped")
+        ]
+        if opened:
+            count = len(opened)
+            noun = "work item" if count == 1 else "work items"
+            raise FinishRefusalError(
+                json.dumps(
+                    {"refused": f'"{old.title}" still has {count} open {noun} inside. Nothing was changed.', "open": opened, "ask": "Finish or drop each one first."},
+                    indent=2,
+                    ensure_ascii=False,
+                )
+            )
+        now = datetime.now(UTC)
+        finished = old.finished_at if place.kind == "goal" and old.status == "done" else _utc_text(now)
+        verb = "finish" if outcome == "done" else "drop"
+        subject = f'{group}: {verb} "{old.title}"'
+        if place.kind in ("goal", "backlog"):
+            self._file_history(place, contents, unexpected, outcome, result, now, finished)
+            return Outcome({"id": old.id, "outcome": outcome}, subject, change=self._change)
+        data = {**_dict(old), "status": outcome, "result": result, "finishedAt": finished, "revision": old.revision + 1}
+        data.pop("stage", None)
+        updated = _dict(_parse(place.kind, data))
+        self._change.writes[place.file] = _bytes(updated)
+        return Outcome({"item": updated}, subject, why=result if outcome == "dropped" else "", change=self._change)
 
     def _reorder(self, group: str, kind: str, target: Target) -> Outcome:
         self._places.check_parents(kind, target.goal_id, target.milestone_id)
@@ -279,7 +285,7 @@ class ChangePlanner:
         return Outcome({"item": _dict(created.item), "taken": old.id}, f'backlog: pick up "{old.title}"', change=self._change)
 
     def _move_milestone(self, place: Place, goal_id: str) -> Place:
-        self._places.check_parents("milestone", goal_id, None)
+        self._places.check_parents("milestone", goal_id, None, require_open=True)
         destination = self._places.place("milestone", place.id, goal_id)
         self._places.refuse_links(destination.folder)
         if destination.folder.exists():
@@ -296,22 +302,13 @@ class ChangePlanner:
         if place.id in order:
             self._change.writes[place.order] = _order_bytes([entry for entry in order if entry != place.id])
 
-    def _file_history(self, place: Place, old: Any, outcome: str, why: str, *, link: Optional[str] = None, dropped_now: bool = False) -> None:
-        contents, unexpected = self._places.contents(place, old)
+    def _file_history(self, place: Place, contents: list[Content], unexpected: list[Path], outcome: str, result: str, now: datetime, finished: str | None) -> None:
         if unexpected:
             name, companion = (path.relative_to(place.state).as_posix() for path in (unexpected[0], place.companion))
             raise StrategyError(f"unexpected file {name}; move it out of the folder, or put its text into {companion}, commit, then retry")
-        parent = None
-        if place.kind == "task":
-            parent = self._places.stored(self._places.place("milestone", place.milestone, place.goal), missing=f"item {place.milestone} not found").title
-        elif place.kind == "milestone":
-            parent = self._places.stored(self._places.place("goal", place.goal), missing=f"item {place.goal} not found").title
-        now = datetime.now(UTC)
-        closed = _utc_text(now)
-        data = _history.text(contents, outcome, why, closed, finished=closed if dropped_now else None, parent=parent, link=link)
-        path = _history.new_path(place.state, place.kind, old.title, now)
+        path = _history.new_path(place.state, place.kind, contents[0].item.title, now)
         # The history file is the first write, and writes come before removals.
-        self._change.writes[path] = data
+        self._change.writes[path] = _history.text(contents, outcome, result, _utc_text(now), finished=finished)
         self._change.created.add(path)
         self._remove(place)
 
@@ -321,12 +318,3 @@ class ChangePlanner:
             self._places.refuse_links(path)
         self._change.removes.extend(place.owned)
         self._leave_order(place)
-
-    def _check_finished_children(self, place: Place, old: Any, goal_id: Optional[str]) -> None:
-        # Planned work goes straight to done only when nothing under it, at any depth, is unfinished.
-        if goal_id is not None:
-            raise StrategyError("a milestone cannot move to another goal and finish in the same write")
-        contents, _ = self._places.contents(place, old)
-        for content in contents[1:]:
-            if content.item.status not in ("done", "dropped"):
-                raise StrategyError(f"{content.place.kind} {content.item.title} is unfinished; finish or drop it first")

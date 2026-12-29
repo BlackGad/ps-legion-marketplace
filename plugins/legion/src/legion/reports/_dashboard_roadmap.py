@@ -73,7 +73,7 @@ def _milestone_detail(goal: Goal, step: MilestoneStep) -> View:
             Lines([Cell("Milestone", role="muted"), Cell(milestone.title, role="strong"), *_description(milestone.description)]),
             ListPiece([], [[Cell(f"Goal · {goal.title}", role="muted"), step.tally]], right_state=True),
             Lines([progress(step.done, step.total)] if step.total else []),
-            Lines([Cell(milestone.waiting_on, role="owner")] if milestone.waiting_on else [], compact=True),
+            Lines([Cell(milestone.waiting_on, role="owner")] if milestone.status == "waiting" and milestone.waiting_on else [], compact=True),
             *_detail_rows([_task_row(task) for task in milestone.tasks or []]),
         ]
     )

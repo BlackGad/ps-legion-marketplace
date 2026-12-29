@@ -334,10 +334,15 @@ def test_empty_and_damaged_state_reports_problems(repo: Path, capsys: pytest.Cap
 
 
 @pytest.mark.parametrize("flags", [(), ("--all",)])
-def test_goals_show_explains_milestone_ids(repo: Path, capsys: pytest.CaptureFixture[str], flags: tuple[str, ...]) -> None:
+def test_show_opens_one_milestone(repo: Path, capsys: pytest.CaptureFixture[str], flags: tuple[str, ...]) -> None:
     seed(repo)
-    code, _, err = command(capsys, "goals", "show", DOCS, *flags)
-    assert (code, err.strip()) == (1, f"Error: {DOCS} is a milestone ID. Use a goal ID or title.")
+    code, out, err = command(capsys, "goals", "show", DOCS, "--json", *flags)
+    assert (code, err) == (0, "")
+    goal = json.loads(out)["data"]["goal"]
+    assert goal["id"] == GOAL
+    [milestone] = goal["milestones"]
+    assert milestone["id"] == DOCS
+    assert [task["id"] for task in milestone["tasks"]] == ["1", "2", "2.1", "3"]
 
 
 def test_a_milestone_behind_a_link_is_not_read(repo: Path) -> None:

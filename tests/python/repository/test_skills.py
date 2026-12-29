@@ -655,7 +655,7 @@ def test_overseer_saves_shaped_owner_intent_in_the_add_call() -> None:
     assert "[backlog intake](roadmap.md#intake-and-planning-alignment)" in dissent
 
 
-def test_planning_and_close_out_use_the_shared_backlog_sweep() -> None:
+def test_planning_and_milestone_finish_use_the_shared_backlog_sweep() -> None:
     roadmap = read("legion-overseer/references/roadmap.md")
     point_a = next(line for line in roadmap.splitlines() if line.startswith("- **Point A,"))
     close_out = next(line for line in roadmap.splitlines() if line.startswith("At close-out,"))

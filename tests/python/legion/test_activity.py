@@ -41,6 +41,7 @@ from strategy_fixtures import (
     POLISH,
     REVIEW,
     SIDE,
+    item,
     seed,
     write_json,
     write_scaffold,
@@ -644,6 +645,49 @@ def tag_of(repo: Path) -> str:
     return store(repo, HEAD)["last"]
 
 
+def test_lists_count_the_tasks_of_finished_milestones(local: Path) -> None:
+    seeded(local)
+    folder = f"goals/{GOAL}/milestones/{DOCS}"
+    state = local / ".legion/state"
+    write_json(state / folder / "milestone.json", item(DOCS, "Publish guide", "dropped", goalId=GOAL))
+    for number, status in (("1", "done"), ("2", "done"), ("2.1", "dropped"), ("3", "done")):
+        write_json(state / folder / "tasks" / f"{number}.json", item(number, f"Task {number}", status, goalId=GOAL, milestoneId=DOCS))
+    (state / folder / "tasks/1.md").write_text("> Keep it.\n", encoding="utf-8")
+
+    report = goals_list(local)
+    milestone = next(entry for entry in report.goals[0].milestones or [] if entry.id == DOCS)
+    assert milestone.tasks is None
+    assert milestone.task_counts == {"done": 3, "dropped": 1}
+    assert not any(name.startswith(f"{folder}/tasks/") for name in report.tags)
+    exact = goals_show(local, DOCS)
+    assert exact.goal
+    assert exact.goal.milestones
+    [shown] = exact.goal.milestones
+    assert shown.queue == "dropped"
+    assert len(shown.tasks or []) == 4
+    assert set(exact.tags) == {f"goals/{GOAL}/goal.json", f"goals/{GOAL}/milestones/order.json", *[name for name in goals_show(local, GOAL).tags if name.startswith(f"{folder}/")]}
+    assert f"{folder}/tasks/1.md" in exact.tags
+
+
+def test_open_tasks_in_a_finished_milestone_remain_visible(local: Path) -> None:
+    seeded(local)
+    folder = f"goals/{GOAL}/milestones/{REVIEW}"
+    write_json(local / STATE / folder / "milestone.json", item(REVIEW, "Review", "done", goalId=GOAL))
+
+    listed = goals_list(local)
+    shown = goals_show(local, GOAL)
+    assert shown.goal
+    for goal in (listed.goals[0], shown.goal):
+        milestone = next(entry for entry in goal.milestones or [] if entry.id == REVIEW)
+        [task] = milestone.tasks or []
+        assert (task.id, task.status) == ("1", "planned")
+        assert milestone.task_counts is None
+    assert f"{folder}/tasks/1.json" in listed.tags
+    summary, _, tags, _ = activity.strategy_brief(local)
+    assert f"{folder}/tasks/1.json" in tags
+    assert summary.waiting == ["CI"]
+
+
 def test_goals_list_tags_cover_items_and_orders(local: Path) -> None:
     seeded(local)
     tag = tag_of(local)
@@ -748,8 +792,9 @@ def test_write_result_returns_changed_file_tags(local: Path) -> None:
 @pytest.mark.integration
 def test_write_result_omits_removed_files(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     repo = make_repo(tmp_path, "shared", monkeypatch)
-    item = backlog_show(repo, ITEM_ONE).items[0].model_dump(by_alias=True, exclude_none=True)
-    written = write_strategy(repo, "backlog", "close", item, why="done", tags=backlog_show(repo, ITEM_ONE).tags | backlog_list(repo).tags, home=tmp_path, caller=fixture_caller(tmp_path))
+    entry = backlog_show(repo, ITEM_ONE).items[0].model_dump(by_alias=True, exclude_none=True)
+    tags = backlog_show(repo, ITEM_ONE).tags | backlog_list(repo).tags
+    written = write_strategy(repo, "backlog", "move", {**entry, "status": "dropped"}, why="done", tags=tags, home=tmp_path, caller=fixture_caller(tmp_path))
     tags = written["tags"]
     assert isinstance(tags, dict)
     assert f"backlog/{ITEM_ONE}.json" not in tags
