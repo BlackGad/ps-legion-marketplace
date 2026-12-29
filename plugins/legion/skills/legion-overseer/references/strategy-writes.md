@@ -25,7 +25,7 @@ Use `goals_write` or `backlog_write` with `action: move`, the item's ID and read
 
 Use fresh [read tags](read-tools.md#strategy). For a task or milestone, use the tags you hold from the list or your last write. For a goal, use the whole map from its exact show. For a large goal, save the call in a file and use `legion mcp goals_write --input <file>`. Build the file with a script from the reads' `tags` maps instead of retyping them. For a backlog item, merge its show and list tags.
 
-If the refusal points to `goals show <ID>`, read all its pages before asking the owner. For a goal with hidden tasks, read those milestones by exact ID. Compare their folder tags with the goal read in both directions, ignoring `none` entries for absent orders. If they differ, start with a new goal read. Show the owner the open work from the matching readings. A complete show can also supply the list for a first confirmed finish.
+If the refusal points to `goals show <ID>`, read all its pages before asking the owner. For a goal show, read milestones with `tasks: null` by exact ID. Compare their folder tags with the goal read in both directions, ignoring `none` entries for absent orders. If they differ, start with a new goal read. Show the owner the open work from the matching readings.
 
 Follow the [owner decision](roadmap.md#finish-with-open-work). After the yes, send top-level `force: true` and `why` for the approved drops. Use the revision and whole tag map from the refusal or show used for that decision. Use that map unchanged. After any write inside the item, get a new list and ask again. Check the returned `dropped` keys and the marked milestone or goal history file.
 

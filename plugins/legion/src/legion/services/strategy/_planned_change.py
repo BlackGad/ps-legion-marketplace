@@ -182,10 +182,10 @@ class ChangePlanner:
         raw, target = item.fields, item.target
         kind = place.kind
         desired = raw.get("status", old.status)
-        if item.force and desired == old.status:
+        filing_done_goal = kind == "goal" and desired == old.status == "done"
+        if item.force and desired == old.status and not filing_done_goal:
             return Outcome({"skip": "already done", "item": _dict(old)})
         update_waiting = desired == "waiting" and "waitingOn" in raw
-        filing_done_goal = kind == "goal" and desired == old.status == "done"
         finishing = desired in ("done", "dropped") and (desired != old.status or filing_done_goal)
         changing = {"status", "waitingOn"} if update_waiting else {"status"}
         saved_result = getattr(old, "result", None)
