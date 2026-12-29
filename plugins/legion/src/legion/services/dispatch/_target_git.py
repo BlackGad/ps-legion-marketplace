@@ -125,7 +125,7 @@ def initialize_build(worktree: Path) -> None:
     _checked(worktree, "init", "--quiet", "--template=", failure=failure, isolated=True)
     for key, value in (("user.name", "Legion Member"), ("user.email", "member@example.invalid"), ("commit.gpgSign", "false")):
         _checked(worktree, "config", "--local", key, value, failure=failure, isolated=True)
-    _checked(worktree, "commit", "--allow-empty", "-qm", "Initial Legion build", failure=failure, isolated=True)
+    _checked(worktree, "-c", "maintenance.auto=false", "commit", "--allow-empty", "-qm", "Initial Legion build", failure=failure, isolated=True)
 
 
 def check_review_index(repo: Path, commit: str, scratch: Path) -> None:

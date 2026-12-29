@@ -1582,11 +1582,12 @@ def test_update_names_channels_when_the_delivered_format_differs(lifecycle: Life
     with open_test_post(lifecycle.home, session_exists=lambda _: True) as post:
         caps = Capabilities(incoming=frozenset({"text"}), modes=frozenset({"simple"}))
         binding = Binding(kind="fixture", title="Fixture", account="account", address="address", reference="a" * 32, revision="first", hidden_fields=frozenset()) if skill_channel else None
-        channel = Channel(id="chat", name="Example", mode="simple", capabilities=caps, binding=binding)
+        channel = Channel(id="chat", name="Example", mode="simple", capabilities=caps, own_program=not skill_channel, binding=binding)
         set_test_channel(post, channel)
 
     output = lifecycle.invoke("update", "--yes").output
-    ordered(output, WAITING, "Connect these again after updating (channel Example).", "Preparing dependencies", "Legion updated.")
+    kind = "channel" if skill_channel else "own program"
+    ordered(output, WAITING, f"Connect these again after updating ({kind} Example).", "Preparing dependencies", "Legion updated.")
     assert ("Stop their old keys at the provider." in output) == skill_channel
 
 
