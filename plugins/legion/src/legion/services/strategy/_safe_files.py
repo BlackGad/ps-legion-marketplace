@@ -17,7 +17,12 @@ from legion.services.strategy import _activity
 from legion.services.strategy._places import files_under
 from legion.services.strategy._publishing import GIT_SECONDS
 from legion.services.strategy._read import StrategyError
-from legion.services.strategy._write_models import Change, Files, Move, Snapshot
+from legion.services.strategy._write_models import (
+    Change,
+    Files,
+    Move,
+    Snapshot,
+)
 
 
 class _ChangedError(Exception):

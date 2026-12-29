@@ -1760,7 +1760,7 @@ def test_strategy_change_retries_a_file_held_by_a_reader(plain: Path, monkeypatc
             # Hold the real reader through the first system call, then release it before the retry.
             with task.open("rb"), pytest.raises(PermissionError) as busy:
                 change()
-            assert busy.value.winerror in (5, 32)
+            assert getattr(busy.value, "winerror", None) in (5, 32)
             raise busy.value
         return change()
 
@@ -1812,6 +1812,58 @@ def test_drop_preserves_a_task_that_stays_busy_or_changes_before_retry(plain: Pa
     assert attempts == (1 if edited else 5)
     assert task.exists()
     if edited:
+        assert task.read_bytes() == b"owner edit"
+
+
+def test_a_write_retries_a_file_held_by_a_reader(plain: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    order = plain / ".legion/state/goals/order.json"
+    goals = [SIDE, GOAL]
+    assert stored(plain, "goals/order.json") != goals
+    real_replace = Path.replace
+    attempts = 0
+
+    def replace(self: Path, target: Any) -> Path:
+        nonlocal attempts
+        if Path(target) == order:
+            attempts += 1
+            if attempts == 1:
+                raise PermissionError("file is being read")
+        return real_replace(self, target)
+
+    monkeypatch.setattr(Path, "replace", replace)
+    write(plain, "goals_write", action="reorder", target={"kind": "goal", "order": goals}, tags=goals_list(plain).tags)
+
+    assert attempts == 2
+    assert stored(plain, "goals/order.json") == goals
+
+
+@pytest.mark.parametrize("changed", ["task", "destination"])
+def test_a_move_checks_both_places_again_before_it_retries(plain: Path, monkeypatch: pytest.MonkeyPatch, changed: str) -> None:
+    folder = milestone_folder(plain)
+    task = folder / "tasks/1.json"
+    destination = folder.parents[2] / SIDE / "milestones" / REVIEW
+    request = review_move(plain, "planned", goalId=SIDE)
+    real_rename = Path.rename
+    attempts = 0
+
+    def rename(self: Path, target: Any) -> Path:
+        nonlocal attempts
+        if self != folder:
+            return real_rename(self, target)
+        attempts += 1
+        if changed == "task":
+            task.write_bytes(b"owner edit")
+        else:
+            destination.mkdir()
+        raise PermissionError("folder is being read")
+
+    monkeypatch.setattr(Path, "rename", rename)
+    with pytest.raises(StrategyError, match="changed while Legion was writing"):
+        write(plain, "goals_write", **request)
+
+    assert attempts == 1
+    assert task.is_file()
+    if changed == "task":
         assert task.read_bytes() == b"owner edit"
 
 
