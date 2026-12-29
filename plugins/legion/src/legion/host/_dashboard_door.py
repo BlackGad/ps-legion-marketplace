@@ -19,6 +19,7 @@ from pydantic import JsonValue
 from starlette.responses import HTMLResponse, JSONResponse, Response
 
 from legion.console._style import DASHBOARD_COLORS
+from legion.core._regular_file import NotRegularFileError
 from legion.core._text import decode_text
 from legion.host._text_parts import file_parts, markdown_parts
 from legion.reports._answer import Answer
@@ -50,6 +51,7 @@ from legion.services.artifacts._file_kinds import (
     file_kind,
     media_type,
 )
+from legion.services.artifacts._packs import PIN_FAILED, PackError, PackNotFoundError
 from legion.services.dashboard._reader import DashboardReader, UnknownDashboardPageError
 from legion.services.post.letters import InboxListing
 from legion.services.stores import Stores
@@ -94,7 +96,8 @@ PAGE = (
 
 NO_STORE = {"Cache-Control": "no-store"}
 FILE_HEADERS = NO_STORE | {"X-Content-Type-Options": "nosniff"}
-VIEW_ROUTES = frozenset({"/dashboard/view", "/dashboard/limits", "/dashboard/file"})
+PIN_ROUTE = "/dashboard/pin"
+VIEW_ROUTES = frozenset({"/dashboard/view", "/dashboard/limits", "/dashboard/file", PIN_ROUTE})
 BOX_ROUTE = "/dashboard/box"
 OPENING_LIMIT = 8
 OPENING_TTL = 30
@@ -132,6 +135,7 @@ class DashboardDoor:
         app.add_api_route("/dashboard/limits", self.limits, methods=["GET"], response_class=JSONResponse)
         app.add_api_route("/dashboard/file", self.file, methods=["GET"], response_class=JSONResponse)
         app.add_api_route(BOX_ROUTE, self.box, methods=["GET"], response_class=HTMLResponse)
+        app.add_api_route(PIN_ROUTE, self.pin, methods=["POST"])
 
     async def limits(self) -> Response:
         if not self.limits_stopping and not self.limits_pending and self.clock() >= self.limits_expires:
@@ -230,6 +234,30 @@ class DashboardDoor:
         page = f"dt-{token_hex(32)}"
         self.boxes[page] = self.clock() + OPENING_TTL, reading
         return JSONResponse({"box": page}, headers=FILE_HEADERS)
+
+    async def pin(self, request: Request) -> Response:
+        fields = request.query_params
+        if len(fields.multi_items()) != 2 or fields.keys() != {"place", "pinned"} or fields["pinned"] not in {"true", "false"}:
+            return Response(status_code=400, headers=NO_STORE)
+        address = artifact_address(fields["place"])
+        if not address or not address[1] or address[2]:
+            return Response(status_code=400, headers=NO_STORE)
+        async for chunk in request.stream():
+            if chunk:
+                return Response(status_code=400, headers=NO_STORE)
+        owner, pack, _ = address
+        return await asyncio.get_running_loop().run_in_executor(self.file_worker, self.save_pin, owner, pack, fields["pinned"] == "true")
+
+    def save_pin(self, owner: str, pack: str, pinned: bool) -> Response:
+        try:
+            DashboardReader(self.stores, self.letters).packs_of(owner).change(pack, pinned=pinned)
+        except (UnknownDashboardPageError, PackNotFoundError, FileNotFoundError):
+            return Response(status_code=404, headers=NO_STORE)
+        except (PackError, NotRegularFileError) as error:
+            return JSONResponse({"message": str(error)}, status_code=409, headers=NO_STORE)
+        except (OSError, ValueError):
+            return JSONResponse({"message": PIN_FAILED}, status_code=409, headers=NO_STORE)
+        return Response(status_code=204, headers=NO_STORE)
 
     def render_file(self, owner: str, pack: str, name: str) -> Response | bytes:
         kind = file_kind(name)

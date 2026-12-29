@@ -62,6 +62,7 @@ _INDEX_NAME = "This name belongs to the pack itself. Choose another one."
 _TAKEN = "The pack already has a file with this name. Replace that file or choose another name."
 _GUARDIAN_WORK = "A Guardian's own pack belongs to no project, so it has no work item."
 BUSY = "Another session is changing files here. Try again."
+PIN_FAILED = "The pin could not be saved. Try again."
 _INVALID_FIELDS = {
     "title": "Give the pack a title of 1 to 60 characters on one line.",
     "description": "Keep the description on one line, up to 200 characters. Put longer text in a file.",
@@ -92,15 +93,25 @@ def _key(name: str) -> str:
     return unicodedata.normalize("NFC", name).casefold()
 
 
-def _busy(name: str) -> ValueError:
-    return ValueError(f"{name} is open in another program. Close it and try again.")
+class PackError(ValueError):
+    # The message is safe to show to the owner.
+    pass
+
+
+class PackNotFoundError(PackError):
+    # The pack or its owner is gone.
+    pass
+
+
+def _busy(name: str) -> PackError:
+    return PackError(f"{name} is open in another program. Close it and try again.")
 
 
 def _write(target: Path, write: Callable[[IO[bytes]], object], *, verify: Callable[[], bool] | None = None) -> None:
     try:
         retry_busy(lambda: atomic_write(target, write, verify=verify))
     except FileChangedError:
-        raise ValueError(_TAKEN) from None
+        raise PackError(_TAKEN) from None
     except PermissionError:
         raise _busy(target.name) from None
 
@@ -172,7 +183,7 @@ class Packs:
 
     def _check_folder(self) -> None:
         if not owner_path_safe(self.folder, self.boundary):
-            raise ValueError(_LINK)
+            raise PackError(_LINK)
 
     @contextmanager
     def _changing(self) -> Iterator[None]:
@@ -180,7 +191,7 @@ class Packs:
             self._check_folder()
             exists = self.anchor.is_file() if self.guardian else self.anchor.is_dir()
             if not exists or not owner_path_safe(self.anchor, self.boundary):
-                raise ValueError(_GONE)
+                raise PackNotFoundError(_GONE)
 
         check_anchor()
         try:
@@ -188,7 +199,7 @@ class Packs:
                 check_anchor()
                 yield
         except GuardBusyError:
-            raise ValueError(BUSY) from None
+            raise PackError(BUSY) from None
 
     def _folders(self) -> Iterator[Path]:
         if owner_path_safe(self.folder, self.boundary) and self.folder.is_dir():
@@ -206,12 +217,12 @@ class Packs:
 
     def _path(self, identifier: str) -> Path:
         if not _id_ok(identifier):
-            raise ValueError(_NO_PACK)
+            raise PackNotFoundError(_NO_PACK)
         path = self.folder / identifier
         if not owner_path_safe(path, self.boundary):
-            raise ValueError(_LINK)
+            raise PackError(_LINK)
         if not path.is_dir():
-            raise ValueError(_NO_PACK)
+            raise PackNotFoundError(_NO_PACK)
         return path
 
     def _index(self, folder: Path, entries: dict[str, os.stat_result | None], *, changing: bool) -> _Index:
@@ -227,7 +238,7 @@ class Packs:
                 raise ValueError
         except (OSError, ValueError):
             note = " Look at the file before you change this pack." if changing else ""
-            raise ValueError(f"The index of pack {folder.name} is damaged.{note}") from None
+            raise PackError(f"The index of pack {folder.name} is damaged.{note}") from None
         if changing and None in entries.values():
             raise _entry_problem(folder)
         return index
@@ -341,6 +352,8 @@ class Packs:
             if not any(value is not None for value in fields.values()):
                 return {"pack": self._pack(folder, index, entries)}
             updated = self._updated(index.model_dump(), fields)
+            if fields.keys() == {"pinned"} and updated == index:
+                return {"pack": self._pack(folder, index, entries)}
             return self._save(folder, updated, entries, fields)
 
     def _updated(self, values: dict[str, object], fields: dict[str, object]) -> _Index:

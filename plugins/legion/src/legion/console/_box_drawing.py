@@ -78,7 +78,7 @@ def _body_rows(box: Box, inner: int, selected: str, draw: DrawCell, console: Con
         elif index and box.separate and row.above != "nothing":
             lines.append(Text())
         label = draw(row.label, inner)
-        if box.timeline:
+        if box.timeline or row.mark.text:
             label = draw(row.mark, inner).append(label)
         if box.attention:
             label.stylize("bold")

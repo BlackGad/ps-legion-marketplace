@@ -2646,6 +2646,39 @@ def test_a_removed_file_closes_only_its_panel(place: DashboardHome, monkeypatch:
         visiting.result()
 
 
+def test_p_switches_the_pin_of_the_chosen_pack(place: DashboardHome, monkeypatch: pytest.MonkeyPatch) -> None:
+    shop = place.project("shop")
+    other = artifact(shop, "Earlier", identifier="20260501-100200-b002") / "index.json"
+    chosen = artifact(shop, "Evidence") / "index.json"
+    page = DashboardPage(report(place), color=False, interval=0.1)
+    with terminal(monkeypatch, None, columns=116, rows=36) as screen, ThreadPoolExecutor(max_workers=1) as driver:
+        pipe = cast(PipeInput, get_app_session().input)
+
+        def see(words: str) -> None:
+            eventually(lambda: words in "\n".join(shown(screen.getvalue(), 116, 36)), words, timeout=5)
+
+        def visit() -> None:
+            try:
+                see("Quiet  shop")
+                pipe.send_text("\x1b[B\r")
+                see("History")
+                pipe.send_text("\x1b[D" + "\x1b[B" * 3 + "\r")
+                see("shop › Artifacts")
+                pipe.send_text("\x1b[C\x1b[C\x1b[Bp")
+                eventually(lambda: b'"pinned":true' in chosen.read_bytes(), "The chosen pack was pinned", timeout=5)
+                see("★")
+                pipe.send_text("P")
+                eventually(lambda: b'"pinned":false' in chosen.read_bytes(), "The chosen pack was unpinned", timeout=5)
+                assert json.loads(other.read_bytes()) == {"title": "Earlier"}
+            finally:
+                pipe.send_text("\x03")
+
+        visiting = driver.submit(visit)
+        with suppress(KeyboardInterrupt):
+            page.show()
+        visiting.result()
+
+
 @pytest.mark.integration
 @pytest.mark.parametrize("running", [True, False])
 def test_enter_on_a_video_opens_the_browser_at_the_file(place: DashboardHome, monkeypatch: pytest.MonkeyPatch, running: bool) -> None:

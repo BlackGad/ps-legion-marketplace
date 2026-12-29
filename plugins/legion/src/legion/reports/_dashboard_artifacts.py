@@ -52,7 +52,8 @@ def artifacts_view(data: Dashboard, reading: ArtifactRows) -> list[Piece]:
     rows = []
     for pack in reading.packs:
         notes = [Cell(pack.get("description", ""), role="muted"), Cell(" ".join("#" + tag for tag in pack["tags"]), role="muted")]
-        title = Cell(pack["title"], role="title", mark="current" if pack["pinned"] else None)
+        title = Cell(pack["title"], role="title")
+        mark = Cell("★ ", role="owner") if pack["pinned"] else Cell()
         lines: list[str | Cell] = [title, pack["date"], *(note for note in notes if note.text)]
         if work := pack["workTitle"]:
             lines.append(Cell(f"Belongs to · {work}", role="muted"))
@@ -67,7 +68,7 @@ def artifacts_view(data: Dashboard, reading: ArtifactRows) -> list[Piece]:
                 file_detail = View([Lines([label, size, content])])
             row = BoxRow(label, size, id=address, detail=file_detail, context=address)
             detail.append(ListPiece([], [[label, size]], right_state=True, opener=row))
-        rows.append(BoxRow(title, Cell(pack["date"], role="muted"), id=pack["address"], notes=[note for note in notes if note.text], detail=View(detail)))
+        rows.append(BoxRow(title, Cell(pack["date"], role="muted"), id=pack["address"], notes=[note for note in notes if note.text], detail=View(detail), mark=mark))
     pieces: list[Piece] = [Lines([Cell(problem["message"], role="low")]) for problem in reading.problems]
     if rows:
         pieces.append(BoxGrid([[Box("artifacts", Cell("All"), rows)]]))

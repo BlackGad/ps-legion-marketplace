@@ -13,7 +13,12 @@ from starlette.types import (
 )
 
 from legion.host._post_refusal import post_refusal
-from legion.host._dashboard_door import BOX_ROUTE, NO_STORE, VIEW_ROUTES
+from legion.host._dashboard_door import (
+    BOX_ROUTE,
+    NO_STORE,
+    PIN_ROUTE,
+    VIEW_ROUTES,
+)
 from legion.host._program_door import ProgramDoor, log_refusal
 from legion.host._service_state import ServiceState
 from legion.services.post.letters import PostError
@@ -36,7 +41,8 @@ class LocalGuard:
         program = path == "/channel" or path.startswith("/channel/")
         dashboard = path in VIEW_ROUTES or path in {"/dashboard", "/dashboard/code", "/dashboard/key", BOX_ROUTE}
         response_headers = NO_STORE if dashboard else None
-        if "origin" in headers or headers.getlist("host") != [self.state.address]:
+        origins = [f"http://{self.state.address}"] if path == PIN_ROUTE and scope["method"] == "POST" else []
+        if headers.getlist("origin") != origins or headers.getlist("host") != [self.state.address]:
             if program:
                 log_refusal(403)
             await Response(status_code=403, headers=response_headers)(scope, receive, send)

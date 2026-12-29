@@ -55,7 +55,10 @@ input { flex:1; min-width:0; background:var(--card); border:1px solid var(--line
 .tags button[aria-pressed=true] { border-color:var(--review); background:var(--selected) }
 .pack { display:grid; grid-template-columns:24px minmax(0,1fr); width:100%; padding:8px 6px; border-radius:7px }
 .pack.on, .file.on { background:var(--selected) }
-.pack > button:first-child { color:var(--line); font-size:15px } .pack > button.pinned:first-child { color:var(--owner) }
+.pack-pin { color:var(--line); font-size:15px; opacity:0 }
+.pack-pin[aria-pressed="true"] { color:var(--owner) }
+.pack-pin[aria-pressed="true"], .pack:hover .pack-pin, .pack:focus-within .pack-pin { opacity:1 }
+@media (hover: none) { .pack-pin { opacity:1 } }
 .pack .open { width:100% } .group { color:var(--muted); font-size:12.5px; padding:8px 6px 3px }
 .files { display:flex; flex-wrap:wrap; gap:6px; margin:12px 0 }
 .file { border:1px solid var(--border); border-radius:7px; padding:4px 10px } .file.on { border-color:var(--hint) }
@@ -447,15 +450,16 @@ function found() {
   return packs.filter(p => words.every(w => w[0] === "#" ? p.g.some(g => g.startsWith(w.slice(1))) : (p.t + " " + p.d).toLowerCase().includes(w)))
     .sort((a, b) => (b.p ? 1 : 0) - (a.p ? 1 : 0) || a.t.localeCompare(b.t));
 }
-function list() {
+function list(focusPin) {
   const items = found(), box = $("packs"); box.replaceChildren(); $("count").textContent = items.length + " of " + packs.length;
   $("tags").replaceChildren(...[...new Set(packs.flatMap(p => p.g))].sort().map(g => { const b = el("button", "", "#" + g); b.setAttribute("aria-pressed", $("find").value === "#" + g); b.onclick = () => { $("find").value = $("find").value === "#" + g ? "" : "#" + g; list(); }; return b; }));
   let group; for (const p of items) {
     const next = p.p ? "Pinned" : "All others"; if (next !== group) box.append(el("div", "group", group = next));
-    const row = el("div", "pack" + (p === chosen ? " on" : "")), pin = el("button", p.p ? "pinned" : "", p.p ? "★" : "☆"), open = el("button", "open"), top = el("span", "split");
-    pin.title = pin.ariaLabel = p.p ? "Unpin" : "Pin"; pin.onclick = () => { p.p = !p.p; list(); };
+    const row = el("div", "pack" + (p === chosen ? " on" : "")), pin = el("button", "pack-pin", p.p ? "★" : "☆"), open = el("button", "open"), top = el("span", "split");
+    pin.setAttribute("aria-label", "Pin " + p.t); pin.setAttribute("aria-pressed", String(p.p)); pin.onclick = () => { p.p = !p.p; list(p); };
     top.append(el("b", "", p.t), el("span", "meta", p.n)); const low = el("span", "split"); low.append(el("span", "meta", p.d), el("span", "tag", p.g.map(g => "#" + g).join(" ")));
     open.append(top, low); open.onclick = () => { chosen = p; file = 0; list(); }; row.append(pin, open); box.append(row);
+    if (p === focusPin) pin.focus({preventScroll:true});
   }
   if (!items.length) box.append(el("div", "meta", "Nothing found.")); pack();
 }

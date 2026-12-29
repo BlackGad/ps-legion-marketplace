@@ -105,6 +105,12 @@ section + section { margin-top:14px }
 .pill { border-radius:20px; border:1px solid; font-size:12px; padding:1px 9px }
 .row, .work { display:block; border-top:1px solid var(--border); padding:7px 0; margin-top:7px }
 .row + .row { margin-top:0 }
+.pack-row { display:grid; grid-template-columns:24px minmax(0,1fr); gap:4px }
+.pack-row > .row { border:0; margin:0; padding:0 }
+.pack-pin { align-self:start; text-align:center; opacity:0 }
+.pack-pin[aria-pressed="true"] { color:var(--owner) }
+.pack-pin[aria-pressed="true"], .pack-row:hover .pack-pin, .pack-row:focus-within .pack-pin { opacity:1 }
+@media (hover: none) { .pack-pin { opacity:1 } }
 .work { padding:10px 0 2px; margin-top:8px }
 .work > .meta, .work > .reason, button > .muted, .tile > .meta, .tile > .reason, .facts small { display:block }
 .meta i { font-style:normal }

@@ -694,11 +694,27 @@ function artifactsView() {
   const card = element("section", view, null, "project-box");
   element("h2", card, "All");
   for (const pack of artifacts?.packs || []) {
-    const node = opener(card, "pack:" + pack.address, null, () => packPanel(pack), "row");
+    const row = element("div", card, null, "row pack-row");
+    const star = button(row, "pin:" + pack.address, pack.pinned ? "★" : "☆", () => pinPack(pack), "pack-pin");
+    star.setAttribute("aria-label", "Pin " + pack.title);
+    star.setAttribute("aria-pressed", String(pack.pinned));
+    const node = opener(row, "pack:" + pack.address, null, () => packPanel(pack), "row");
     node.pack = pack;
-    split(node, (pack.pinned ? "◆ " : "") + pack.title, pack.date, "muted");
+    split(node, pack.title, pack.date, "muted");
     description(node, pack.description);
     description(node, tagsText(pack));
+  }
+}
+
+async function pinPack(pack) {
+  const query = new URLSearchParams({place:pack.address, pinned:String(!pack.pinned)});
+  try {
+    const reply = await request("/dashboard/pin?" + query, key, {method:"POST", referrerPolicy:"same-origin"});
+    if (reply.status !== 204) throw new Error();
+    setNotice("");
+    navigate();
+  } catch {
+    setNotice("The pin could not be saved. Try again.");
   }
 }
 
@@ -1096,21 +1112,23 @@ document.addEventListener("keydown", event => {
   }
   if (!key.startsWith("Arrow")) return;
   event.preventDefault();
-  const current = document.activeElement;
-  const buttons = [...document.querySelectorAll("nav button, main button")];
+  const active = document.activeElement;
+  const current = active.closest(".pack-row")?.querySelector(".row") || active;
+  const openButton = "button:not(.pack-pin)";
+  const buttons = [...document.querySelectorAll(`nav button, main ${openButton}`)];
   const index = buttons.indexOf(current);
   const column = current.closest(".grid > div");
   const row = current.closest(".counts, .goal-summary");
   let next;
   if (index < 0) next = find(selection);
-  else if (key === "ArrowRight") next = nav.contains(current) ? main.querySelector("button") : column?.nextElementSibling?.querySelector("button") || buttons[index+1];
-  else if (key === "ArrowLeft") next = column?.previousElementSibling?.querySelector("button") || (row?.contains(buttons[index-1]) && buttons[index-1]) || find(selection);
+  else if (key === "ArrowRight") next = nav.contains(current) ? main.querySelector(openButton) : column?.nextElementSibling?.querySelector(openButton) || buttons[index+1];
+  else if (key === "ArrowLeft") next = column?.previousElementSibling?.querySelector(openButton) || (row?.contains(buttons[index-1]) && buttons[index-1]) || find(selection);
   else next = buttons[index + (key === "ArrowDown" ? 1 : -1)];
   next?.focus();
 });
 
-function request(path, bearer) {
-  return fetch(path, {headers:{Authorization:"Bearer " + bearer}, mode:"same-origin", credentials:"omit", redirect:"error", signal:AbortSignal.timeout(15000)});
+function request(path, bearer, options = {}) {
+  return fetch(path, {headers:{Authorization:"Bearer " + bearer}, mode:"same-origin", credentials:"omit", redirect:"error", signal:AbortSignal.timeout(15000), ...options});
 }
 
 async function readLimits() {
