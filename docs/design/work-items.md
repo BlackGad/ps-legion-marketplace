@@ -145,7 +145,7 @@ The selected project opens its Goals, Backlog, Artifacts and History pages in th
 | Kind | Browser | Terminal |
 | --- | --- | --- |
 | Markdown | Formatted | As plain text |
-| Any other readable text: program code, JSON, YAML, XML, TOML, INI, scripts, diffs, logs, CSV | Coloured when Pygments knows the file name, otherwise plain. Logs and CSV are plain today | As plain text |
+| Any other readable text: program code, JSON, YAML, XML, TOML, INI, scripts, diffs, logs, CSV | Supported languages get colours within their [length and time limits](dashboard.md#formatted-text). Logs and CSV are plain | As plain text |
 | Pictures, SVG | Shown | Enter opens the browser at the file |
 | Sound, video | A player that waits for play | Enter opens the browser at the file |
 | HTML | Its HTML and CSS, in a closed box | Enter opens the browser at the file |

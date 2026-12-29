@@ -205,7 +205,7 @@ function opener(parent, id, text, render, style, address) {
 
 function showPanel(node) {
   if (node.file && activeFile?.address === node.file.address) {
-    if (activeFile.version !== node.file.version) {
+    if (activeFile.retry || activeFile.version !== node.file.version) {
       activeFile = {...activeFile, ...node.file};
       readFile(activeFile);
     }
@@ -738,6 +738,7 @@ function filePanel(file) {
 }
 
 async function readFile(file) {
+  file.retry = false;
   try {
     const reply = await request("/dashboard/file?" + new URLSearchParams({place:file.address}), key);
     if (activeFile !== file) return;
@@ -758,11 +759,13 @@ async function readFile(file) {
         media.preload = "none";
       }
       media.onerror = () => {
+        file.shown = false;
         if (activeFile === file) replaceFile(file, {problem:tag === "img" ? "This file could not be read. Try again." : "Your browser cannot play this file."});
       };
       replaceFile(file, {}, media);
       file.objectUrl = URL.createObjectURL(copy);
       media.src = file.objectUrl;
+      file.shown = true;
       return;
     }
     const answer = await reply.json();
@@ -773,9 +776,15 @@ async function readFile(file) {
       frame.setAttribute("sandbox", "");
       frame.src = "/dashboard/box?" + new URLSearchParams({page:answer.box});
       replaceFile(file, {}, frame);
-    } else replaceFile(file, answer);
+      file.shown = true;
+    } else {
+      replaceFile(file, answer);
+      file.shown = Array.isArray(answer.parts);
+    }
   } catch {
-    if (activeFile === file) replaceFile(file, {problem:"This file could not be read. Try again."});
+    if (activeFile !== file) return;
+    if (file.shown) file.retry = true;
+    else replaceFile(file, {problem:"This file could not be read. Try again."});
   }
 }
 
@@ -1236,7 +1245,10 @@ async function read() {
     if (!current()) return;
     setStatus("");
     const snapshot = JSON.stringify({...answer.data, read_at:answer.data.read_at.slice(0, 16), display:answer.display});
-    if (previous === snapshot) return;
+    if (previous === snapshot) {
+      if (activeFile?.retry) readFile(activeFile);
+      return;
+    }
     data = answer.data;
     ({known, work:display = {}, project:projectView, history:historyPage, artifacts, roles, guardian_repairs:guardianRepairs, quiet:quietIds = []} = answer.display);
     work = (data.runs || []).map(run => ({...run, uid:"run:" + run.id, projects:run.project ? [run.project] : []}));
