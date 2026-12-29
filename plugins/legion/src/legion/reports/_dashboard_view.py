@@ -17,7 +17,7 @@ from legion.console._page_entry import PageEntry
 from legion.console._widget_book import WidgetBook
 from legion.reports._dashboard_history import history_boxes, history_detail
 from legion.reports._dashboard_needs import needs_box, needs_text, total
-from legion.reports._dashboard_roadmap import project_display
+from legion.reports._dashboard_roadmap import ProjectDisplay, list_badge, project_display
 from legion.reports._dashboard_work import (
     NO_PROJECT,
     Work,
@@ -372,12 +372,15 @@ def dashboard_book(data: Dashboard) -> WidgetBook:
                 name = Cell(parts=[name, Cell(" " + GUARDIAN_REPAIR_MARK, role="low")])
             entries.append(PageEntry(key, name, badge, context=group.id if project else "", compact_label=compact))
             if isinstance(group, DashboardProject) and details and details.id == group.id:
-                amounts = (len(details.milestone_history), details.backlog, details.history_count)
-                for page, amount in zip(PROJECT_PAGES, amounts, strict=True):
+                badges = (
+                    list_badge(len(details.milestone_history), details.roadmap.problems),
+                    list_badge(details.backlog, details.backlog_problems),
+                    Cell(str(details.history_count or ""), role="muted"),
+                )
+                for page, badge in zip(PROJECT_PAGES, badges, strict=True):
                     address = f"{group.id}/{page}"
                     identity = f"project:{address}"
                     pages[identity] = group, page
-                    badge = Cell(str(amount), role="muted") if amount is not None else Cell()
                     entries.append(PageEntry(identity, Cell(f"  {page.title()}"), badge, context=address, parent=key))
 
     def view(selected: str) -> View:

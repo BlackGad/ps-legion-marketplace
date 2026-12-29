@@ -39,7 +39,7 @@ The folders of goals, milestones and tasks stay as they are. Legion gets one fix
 - Numbers of small requests are not used twice. The fixed milestone keeps the last number given.
 - The two are ordinary files like every other goal and milestone, made when the first child needs them. So runs, links and Git work with them as they do today.
 
-The dashboard shows this work and its open count under **On its own** in the Goal panel. Takeover lists open small requests, with planned ones marked, alongside started milestones without a goal. The two fixed parents are omitted from goal and milestone counts.
+The dashboard shows this work and its open count under **On its own** on the Goals page. Takeover lists open small requests, with planned ones marked, alongside started milestones without a goal. The two fixed parents are omitted from goal and milestone counts.
 
 ## Done
 
@@ -134,53 +134,55 @@ The clickable drawing is [demo/work-items.html](demo/work-items.html). Open it i
 
 ### The menu
 
-The chosen project unfolds **Goals** and **Backlog** in the list on the left, with a count on each. The other projects stay one line each, so the list stays short.
+The chosen project unfolds **Goals** and **Backlog** in the list on the left, with a count on each readable list. The other projects stay one line each, so the list stays short.
 
 ### A project
 
-The project's own page shows the first three active or waiting goals as timelines. Every further goal in work has a row in **Also in work**. The first goal supplies **Current milestone**. The last line under the goals opens the full Goals page. **Needs you** and **Now** follow the goals. **Needs you** holds only what a Guardian asks the owner, one short question each, such as what comes next or whether to finish with open work. Its choices, such as the paused goals, stand in the details that open from the row. The owner answers the Guardian in its window or on the phone; the dashboard has no buttons for it.
+The project's own page shows the first three active or waiting goals as timelines. Every further goal in work has a row in **Also in work**. The first goal supplies **Current milestone**. The last line under the goals shows the backlog count when there are items and opens the full Goals page. When the backlog is the only planned work it opens Backlog. **Needs you**, **Now** and **Inbox** follow the goals. Letters appear in **Inbox**. **Needs you** holds only what a Guardian asks the owner, one short question each, such as what comes next or whether to finish with open work. Its choices, such as the paused goals, stand in the details that open from the row. The owner answers the Guardian in its window or on the phone; the dashboard has no buttons for it.
 
 ```text
- Legion            │ shop                                                                                 2 need you
+ Legion            │ shop                                                                                1 needs you
                    │
-  All work       4 │ ╭─ ❯ Open the spring shop ─────────────────────────────────────────── 0 of 2 milestones done ─╮
+  All work       2 │ ╭─ ❯ Open the spring shop ─────────────────────────────────────────── 0 of 2 milestones done ─╮
                    │ │ ◉ ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ ○                                              │
   Projects         │ │ Payment                                      Shipping                                       │
-  shop           3 │ │ now · 1 of 3                                 next                                           │
+  shop           2 │ │ now · 1 of 3                                 next                                           │
     Goals        4 │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
     Backlog      3 │
   blog             │ ╭─ Release for Poland ─────────────────────────────────────────────── 0 of 2 milestones done ─╮
-  garden           │ │ ◉ ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ ○                                              │
-                   │ │ Translate the pages                          Polish payment                                 │
-  Guardians        │ │ now · 1 of 3                                 next                                           │
-  River          4 │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
-  Stone          1 │
-  Fern             │ ╭─ Faster pages ───────────────────────────────────────────────────── 0 of 2 milestones done ─╮
-  Moss             │ │ ◉ ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ ○                                              │
+                   │ │ ◉ ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ ○                                              │
+  Guardians        │ │ Translate the pages                          Polish payment                                 │
+  River          2 │ │ now · 1 of 3                                 next                                           │
+  Stone            │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
+                   │
+                   │ ╭─ Faster pages ───────────────────────────────────────────────────── 0 of 2 milestones done ─╮
+                   │ │ ◉ ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ ○                                              │
                    │ │ Smaller pictures                             Measure again                                  │
                    │ │ now · 1 of 3                                 next                                           │
-                   │ │ Also paused: Old shop · On its own · 1 open                                                 │
+                   │ │ 3 backlog items · Also paused: Old shop · On its own · 1 open                               │
                    │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
                    │
-                   │ ╭─ Needs you ──────────────────────────────────── 2 ─╮  ╭─ Current milestone ──────── 1 of 3 ─╮
-                   │ │ • Merge pull request 612                  just now │  │ Payment                             │
+                   │ ╭─ Needs you ──────────────────────────────────── 1 ─╮  ╭─ Current milestone ──────── 1 of 3 ─╮
+                   │ │ • Check the payment terms.                just now │  │ Payment                             │
                    │ │   River                                            │  │ Goal · Open the spring shop         │
-                   │ │ • Letter in shop                    Waiting 2 days │  │ ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ │
-                   │ ╰────────────────────────────────────────────────────╯  │                                     │
-                   │                                                         │ 1 task                         done │
-                   │ ╭─ Now ────────────────────────────────────────── 3 ─╮  │ 2 Try with customers         active │
-                   │ │ • Payment page · River             active just now │  │ 3 Prepare the release       planned │
-                   │ │ ────────────────────────────────────────────────── │  ╰─────────────────────────────────────╯
+                   │ ╰────────────────────────────────────────────────────╯  │ ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ │
+                   │                                                         │                                     │
+                   │ ╭─ Now ────────────────────────────────────────── 2 ─╮  │ 1 task                         done │
+                   │ │ Story · River                             just now │  │ 2 Try with customers         active │
+                   │ │ Customers can enter their card details. We are     │  │ 3 Prepare the release       planned │
+                   │ │ testing receipts next.                             │  ╰─────────────────────────────────────╯
+                   │ │ ────────────────────────────────────────────────── │
+                   │ │ • Payment page · River                    Stand by │
+                   │ │   Your decision                                    │
+                   │ │ ────────────────────────────────────────────────── │
                    │ │ ■ Build the card form               Running 12 min │
-                   │ │   Customers cannot pay by card. This adds the for… │
+                   │ │   Customers can pay by card.                       │
                    │ │   River · Codex codex-a                            │
-                   │ │                                                    │
-                   │ │ ⬡ Check the login fix            In progress 4 min │
-                   │ │   Confirms that the login fix can be merged.       │
-                   │ │   River · Claude Code claude-a                     │
                    │ ╰────────────────────────────────────────────────────╯
                    │
-                   │
+                   │ ╭─ Inbox ──────────────────────────────────────── 1 ─╮
+                   │ │ • Letter in shop                         needs you │
+                   │ ╰────────────────────────────────────────────────────╯
 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 [↑↓←→] Move  [Enter] Open  [Esc] Back
 ```
