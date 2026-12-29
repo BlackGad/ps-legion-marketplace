@@ -198,9 +198,10 @@ An interactive page needs terminal input and output. Without them, use `legion -
 
 | Page | Shows | Keys and actions |
 | --- | --- | --- |
-| Start | **Built.** The Legion header, New session, recent sessions from any folder, and links to Guardians, Limits, Status, Dashboard, Inbox, Channels and Options. Guardian names and any problem count appear after background reads. Returning keeps the previous values and any reads still in progress. Limits reads quota when opened. Inbox shows the number of letters that need the owner. Channels shows how many are connected and how many failures need the owner | Enter opens the most recent conversation. Session rows offer `A` Account, `R` Rename, `P` Pin or Unpin, and `X` Delete |
+| Start | **Built.** The Legion header, New session, Continue on another account when sessions exist, recent sessions from any folder, and links to Guardians, Limits, Status, Dashboard, Inbox, Channels and Options. Guardian names and any problem count appear after background reads. Returning keeps the previous values and any reads still in progress. Limits reads quota when opened. Inbox shows the number of letters that need the owner. Channels shows how many are connected and how many failures need the owner | Enter on a session opens its most recent conversation. Session rows offer `A` Continue on another account, `R` Rename, `P` Pin or Unpin, and `X` Delete |
 | All sessions | **Built.** Every session, with the same columns and order as Start. **Not built.** [Pinned sessions as a group](visual-identity.md#sessions) | The same session actions as Start. Back or Esc returns to Start |
-| Continue on another account | **Built.** The session and the eligible accounts, with earlier accounts first. Quota appears as it is read. [The page](visual-identity.md#sessions) | `A` on a session opens it. Enter continues the same session on that account. Esc returns to the session row |
+| Continue on another account | **Built.** Every session, newest first, with the same columns as All sessions. [The pages](visual-identity.md#sessions) | Enter (Choose account) or `A` on a session opens the account picker. Back or Esc returns to the Continue on another account entry on Start |
+| Account picker | **Built.** The session and the eligible accounts, with earlier accounts first. Quota appears as it is read | Enter continues the same session on that account. Back or Esc returns to the selected session row |
 | New session | First the Guardian, then the account when a choice is needed | **Built.** A Guardian can be created here. Without any accounts, the page shows the command that adds one. The command stays in the terminal after the page closes |
 | Guardians | **Built.** Names, duties and newest session activity from the Guardian report | Enter opens the selected Guardian or asks for its duty if its identity record is missing. `R` renames it and `X` asks to delete it. **+ New Guardian** asks the same identity questions as New session and returns to the list |
 | Limits | **Built.** The quota table, with a fixed title while loading and scrolling | Up and Down scroll. Enter or Esc goes back, including while the page is loading |
@@ -220,8 +221,10 @@ An interactive page needs terminal input and output. Without them, use `legion -
 
 ```mermaid
 flowchart LR
-    Start --> All[All sessions]
     Start --> New[New session]
+    Start --> Switch[Continue on another account]
+    Switch -->|Back| Start
+    Start --> All[All sessions]
     Start --> Reports["Limits, Status, Dashboard, Inbox"]
     Start --> Options
     Start --> Guardians
@@ -240,6 +243,8 @@ flowchart LR
     Start & All --> Rename[Rename session]
     Start & All --> Delete[Delete confirmation]
     Start & All -->|A| Account[Choose another account]
+    Switch -->|Choose account| Account
+    Account -->|Back to session list| Switch
     Start & All -->|Saved account unavailable| Account
 ```
 
@@ -287,6 +292,8 @@ The Guardian does not redraw a table by hand. A copy of the drawing cannot conta
 **Built.** The engine uses Rich to measure terminal columns, format colour and wrap lines. The rest of Legion uses the engine's view pieces and renderer.
 
 **Built.** Interactive pages use prompt_toolkit for keys, text entry and the alternate screen. The shared renderer draws the page content.
+
+When a page or text editor closes normally, it passes keys already read to the next page. This includes a quick second Escape still held by the input parser. A page interrupted by Ctrl-C or closed by an error discards its buffered keys.
 
 ## Adding a view
 

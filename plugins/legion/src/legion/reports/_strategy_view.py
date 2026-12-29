@@ -18,12 +18,15 @@ from legion.core._strategy_models import (
     GoalShow,
     Milestone,
     MilestoneStage,
+    NO_GOAL_TITLE,
     Task,
 )
+from legion.services.strategy._read import small_request_label
 
 
 def _status(item: Union[Goal, Milestone, Task]) -> str:
-    return f"waiting: {item.waiting_on}" if item.status == "waiting" else item.status
+    note = item.waiting_on if item.status == "waiting" else item.pause_note
+    return f"{item.status}: {note}" if note else item.status
 
 
 def _label(item: Union[Goal, Milestone, Task], name: str, *, indent: int = 0, state: str = "") -> Cell:
@@ -39,6 +42,8 @@ def _label(item: Union[Goal, Milestone, Task], name: str, *, indent: int = 0, st
         parts.append(Cell(f" (waiting: {item.waiting_on})", role="low"))
     elif state or item.status in ("paused", "dropped"):
         parts.append(Cell(f" ({state or item.status})", role="muted"))
+    if item.pause_note:
+        parts.append(Cell(f" · {item.pause_note}", role="muted"))
     return Cell(parts=parts)
 
 
@@ -66,12 +71,31 @@ def _closing_lines(milestone: Milestone) -> list[str]:
     return lines
 
 
+def _milestone_lines(milestone: Milestone, clean: bool, below: Mapping[str, Sequence[Cell]]) -> list[str | Cell]:
+    lines: list[str | Cell] = [_label(milestone, milestone.title, indent=2, state="planned" if milestone.status == "planned" else "")]
+    if counts := milestone.task_counts:
+        lines.append(f"    Tasks: {counts['done']} done, {counts['dropped']} dropped")
+    tasks = milestone.tasks or []
+    next_task = next((task for task in tasks if task.status == "planned"), None) if milestone.status == "active" else None
+    for task in tasks:
+        state = "next" if task is next_task else "planned" if task.status == "planned" else ""
+        lines.append(_label(task, _task_name(task), indent=4, state=state))
+        lines.extend(below.get(f"{milestone.id}/{task.id}", []))
+    if milestone.status in ("active", "waiting"):
+        if not tasks and clean:
+            lines.append("    No tasks recorded. Ask the overseer to add one.")
+        lines.extend(_closing_lines(milestone))
+    elif milestone.stage is not None:
+        lines.append(f"    Stage: {milestone.stage}")
+    return lines
+
+
 # `below` adds lines under a task, by its key.
 def goal_list_view(report: GoalList, *, title: str = "Goals", below: Mapping[str, Sequence[Cell]] | None = None) -> View:
     pieces: list[Piece] = [Section(title)] if report.goals else []
     lines: list[str | Cell] = []
     ordered = set(report.goal_order)
-    current_milestones = 0
+    attached = below or {}
     undecided_started = False
     clean = not report.problems and not report.interrupted
     for goal in report.goals:
@@ -83,24 +107,17 @@ def goal_list_view(report: GoalList, *, title: str = "Goals", below: Mapping[str
             undecided_started = True
         lines.append(_label(goal, goal.title, state="planned" if goal.status == "planned" else ""))
         for milestone in goal.milestones or []:
-            lines.append(_label(milestone, milestone.title, indent=2, state="planned" if milestone.status == "planned" else ""))
-            tasks = milestone.tasks or []
-            next_task = next((task for task in tasks if task.status == "planned"), None) if milestone.status == "active" else None
-            for task in tasks:
-                state = "next" if task is next_task else "planned" if task.status == "planned" else ""
-                lines.append(_label(task, _task_name(task), indent=4, state=state))
-                lines.extend((below or {}).get(f"{milestone.id}/{task.id}", []))
-            if milestone.status in ("active", "waiting"):
-                current_milestones += 1
-                if not tasks and clean:
-                    lines.append("    No tasks recorded. Ask the overseer to add one.")
-                lines.extend(_closing_lines(milestone))
-            elif milestone.stage is not None:
-                lines.append(f"    Stage: {milestone.stage}")
-    if current_milestones > 1:
-        pieces.insert(1, Lines(["Multiple current milestones"]))
-    empty = "No open goals. Ask the overseer to add one." if not report.goals and clean else ""
-    return View([*pieces, Lines(lines, empty=empty), *_closed_pieces(report.closed)])
+            lines.extend(_milestone_lines(milestone, clean, attached))
+    standalone = report.milestones or report.tasks
+    empty = "No open goals. Ask the overseer to add one." if not report.goals and not standalone and clean else ""
+    pieces.append(Lines(lines, empty=empty))
+    if standalone:
+        lines = [line for milestone in report.milestones for line in _milestone_lines(milestone, clean, attached)]
+        for task in report.tasks:
+            lines.append(_label(task, small_request_label(task.id, task.title), indent=2, state="planned" if task.status == "planned" else ""))
+            lines.extend(attached.get(f"{task.milestone_id}/{task.id}", []))
+        pieces.extend([Section(NO_GOAL_TITLE), Lines(lines)])
+    return View([*pieces, *_closed_pieces(report.closed)])
 
 
 def goal_show_view(report: GoalShow) -> View:

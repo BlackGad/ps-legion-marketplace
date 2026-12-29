@@ -18,9 +18,11 @@ from legion.console._page import Page
 from legion.core import _settings_io
 from legion.core._member_mode import (
     FULL_ACCESS,
+    LIMITED,
     MEMBER_MODES,
-    MODE_HELP,
     MODE_OPTION,
+    limited_warning,
+    mode_help,
 )
 from legion.core._service_contract import BROWSER_BLOCKED_PORTS, MAX_SERVICE_PORT, MIN_SERVICE_PORT
 from legion.core._settings_models import PersonalisationSettings, ToolDescriptor
@@ -31,7 +33,6 @@ from legion.host._service_folder import ServiceFolder
 
 _ROLES: list[Literal["overseer", "member"]] = ["member", "overseer"]
 _CUSTOM = "Custom"
-_ACCESS_HELP = {**MODE_HELP, _CUSTOM: f"Each tool has its own mode. It starts with {FULL_ACCESS}."}
 _PORT_INPUT = f"Enter a port from {MIN_SERVICE_PORT} to {MAX_SERVICE_PORT}, or leave it empty for automatic."
 _PORT_TIMING = "Counts from the next service start."
 _STORY_HELP = "In new sessions, Guardians use some tokens to explain their work on the dashboard."
@@ -86,13 +87,14 @@ class OptionsPage:
         width = max(map(len, [self.finished_letters.label, *(f"  {option.title}" for by_tool in found.values() for options in by_tool.values() for option in options)])) + 1
 
         access = settings.member_mode or _CUSTOM
+        help_line = f"Each tool has its own mode. It starts with {FULL_ACCESS}." if access == _CUSTOM else mode_help(access)
         access_row = Action(
             "access",
             Cell("Access".ljust(width), role="hint"),
             partial(self.run_row, "access", partial(self.change_access, access)),
             [Cell(access if readable else "unknown", role="side")],
             enter="Change",
-            help=f"    {_ACCESS_HELP[access]}" if readable else "",
+            help=f"    {help_line}" if readable else "",
         )
         groups = [ActionGroup([access_row], "Local members")]
         for role in _ROLES:
@@ -164,7 +166,7 @@ class OptionsPage:
             _settings_io.load_or_empty(self.home)
             labels = {mode: mode for mode in MEMBER_MODES}
             labels[_CUSTOM] = f"{_CUSTOM} (default)"
-            chosen = choose_option("Options / Local members / Access", labels, color=self.color, selected=access)
+            chosen = choose_option("Options / Local members / Access", labels, color=self.color, selected=access, help_lines={LIMITED: limited_warning()})
             if chosen is None or chosen == access:
                 return ""
             with _settings_io.writer(self.home, require_existing=False):

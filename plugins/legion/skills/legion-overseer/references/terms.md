@@ -25,6 +25,7 @@ See [model tiers](task-loop.md#model-tiers) for the task-to-model rule and the o
 ## Work sizes
 
 - **Goal.** A larger outcome the owner wants, with a roadmap of milestones.
-- **Milestone.** One deliverable step under a goal. It gets a plan and a spec when the design change needs one.
+- **Milestone.** One deliverable step, with or without a goal. It gets a plan and a spec when the design change needs one.
 - **Task.** One scoped step. One legion member does it in one run, with tests and a commit. The overseer reviews it.
+- **Small request.** A small change or research tracked as a task without a milestone. Legion assigns its number.
 - **Ad hoc work.** A request outside the scope of an existing milestone.

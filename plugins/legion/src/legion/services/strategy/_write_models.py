@@ -2,7 +2,9 @@
 
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Optional
+from typing import Any, Optional
+
+from legion.core._strategy_models import NO_GOAL, NO_MILESTONE
 
 
 @dataclass(frozen=True)
@@ -35,10 +37,26 @@ class Place:
         return self.collection / f"{self.id}.json"
 
     @property
-    def companion(self) -> Optional[Path]:
+    def companion(self) -> Path:
         if self.kind in ("goal", "milestone"):
             return self.folder / f"{self.kind}.md"
-        return self.collection / f"{self.id}.md" if self.kind == "backlog" else None
+        return self.collection / f"{self.id}.md"
+
+    @property
+    def on_its_own(self) -> bool:
+        return self.goal == NO_GOAL and (self.kind == "milestone" or self.milestone == NO_MILESTONE)
+
+    # Work without a parent leaves for the history when it ends.
+    @property
+    def leaves(self) -> bool:
+        return self.kind in ("goal", "backlog") or self.on_its_own
+
+    # The place of what lies inside: only its folder and order count.
+    @property
+    def children(self) -> Optional["Place"]:
+        if self.kind == "goal":
+            return Place(self.state, "milestone", self.id)
+        return Place(self.state, "task", self.goal, self.id) if self.kind == "milestone" else None
 
     @property
     def order(self) -> Path:
@@ -48,13 +66,21 @@ class Place:
     def owned(self) -> list[Path]:
         if self.kind in ("goal", "milestone"):
             return [self.folder]
-        return [self.file, *([self.companion] if self.companion else [])]
+        return [self.file, self.companion]
 
 
 @dataclass(frozen=True)
 class PlacedItem[Model]:
     place: Place
     item: Model
+
+
+# One item with the bytes of its companion file, if it has one.
+@dataclass(frozen=True)
+class Content:
+    place: Place
+    item: Any
+    words: Optional[bytes]
 
 
 @dataclass(frozen=True)
@@ -87,6 +113,7 @@ class Outcome:
     subject: str = ""
     why: str = ""
     change: Change = field(default_factory=Change)
+    finished: Place | None = None
 
 
 @dataclass

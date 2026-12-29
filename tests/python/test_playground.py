@@ -331,7 +331,7 @@ def test_usage_run_requires_evidence_of_reflection_and_owner_consent() -> None:
         "`hub-after-reflect.sha256`",
         "only after the owner said yes",
         "llm-wiki log or compile records",
-        "milestone history",
+        "milestone companion",
     ):
         assert requirement in evidence
 

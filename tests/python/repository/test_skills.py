@@ -199,6 +199,13 @@ def test_strategy_handoff_has_one_position_source() -> None:
     roadmap = read("legion-overseer/references/roadmap.md")
     assert "item statuses" in roadmap.lower()
     assert "waitingOn" in roadmap
+    assert "pause lines and waiting reasons" in takeover
+    assert "Wait for their choice before starting" in roadmap
+    assert "Inside a milestone the owner already started, continue in its order." in roadmap
+    assert "After a backlog sweep, ask once." in roadmap
+    assert "the highest active item you are leaving, once" in roadmap
+    assert "Resume that same item" in roadmap
+    assert "references/roadmap.md#what-comes-next" in read("legion-overseer/SKILL.md")
     for guidance in (takeover, roadmap, read("legion-overseer/references/setup.md"), (REPO / "docs/reference.md").read_text(encoding="utf-8")):
         assert all(stale not in guidance for stale in ("Goal and milestone;", "Current task;", "Postponed", ".legion/state/roadmap/"))
 
@@ -655,7 +662,7 @@ def test_overseer_saves_shaped_owner_intent_in_the_add_call() -> None:
     assert "[backlog intake](roadmap.md#intake-and-planning-alignment)" in dissent
 
 
-def test_planning_and_close_out_use_the_shared_backlog_sweep() -> None:
+def test_planning_and_milestone_finish_use_the_shared_backlog_sweep() -> None:
     roadmap = read("legion-overseer/references/roadmap.md")
     point_a = next(line for line in roadmap.splitlines() if line.startswith("- **Point A,"))
     close_out = next(line for line in roadmap.splitlines() if line.startswith("At close-out,"))

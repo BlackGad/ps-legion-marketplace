@@ -136,8 +136,8 @@ def fence(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPa
             monkeypatch.setenv(spelling, "http://127.0.0.1:1")
     for name in ("NO_PROXY", "no_proxy"):
         monkeypatch.setenv(name, "")
-    # A child interpreter would otherwise write its bytecode cache wherever the developer's setting points.
-    monkeypatch.setenv("PYTHONPYCACHEPREFIX", str(fence.home / "pycache"))
+    # Reuse compiled imports in this worker's scratch folder. Each test still has its own home.
+    monkeypatch.setenv("PYTHONPYCACHEPREFIX", str(base / "pycache"))
     for name in fence.config_environments:
         monkeypatch.setenv(name, str(fence.home / name))
     for name in CLEARED_ENVIRONMENT:

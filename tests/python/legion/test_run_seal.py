@@ -1,8 +1,10 @@
 # The member's exit code in a sealed result when its commits cannot be packaged.
 import json
 import os
+import subprocess
 import sys
 from pathlib import Path
+from typing import Any
 
 import pytest
 from test_dispatch import git
@@ -32,6 +34,42 @@ def test_supervisor_seals_the_admitted_session_instead_of_the_streams(tmp_path: 
     assert manifest["session"] == admitted
     assert quoted in (result / "stdout.tail").read_text(encoding="utf-8")
     assert quoted in (result / "stderr.tail").read_text(encoding="utf-8")
+
+
+@pytest.mark.integration
+def test_supervisor_keeps_limited_files_when_its_bundle_fails(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    root = tmp_path / "run"
+    repo = root / "repo"
+    repo.mkdir(parents=True)
+    git(repo, "init", "--quiet", "--template=")
+    git(repo, "config", "user.name", "Fixture")
+    git(repo, "config", "user.email", "fixture@example.invalid")
+    git(repo, "commit", "--quiet", "--allow-empty", "-m", "Initial")
+    (root / "brief.md").write_text("test brief", encoding="utf-8")
+    (root / "staged").write_text(git(repo, "rev-parse", "HEAD"), encoding="ascii")
+    (root / "launch.json").write_text(
+        json.dumps({"args": [], "stdin": False, "mode": "build", "author": ["Fixture", "fixture@example.invalid"], "commit_title": "Fixture work"}),
+        encoding="utf-8",
+    )
+    run = subprocess.run
+
+    def fail_bundle(command: list[str], **kwargs: Any) -> subprocess.CompletedProcess[Any]:
+        if "bundle" in command and "create" in command:
+            (private,) = root.parent.glob(f"commit-{root.name}-*")
+            assert command[1:3] == ["-C", str(private)]
+            assert f"--git-dir={private / '.git'}" in command
+            raise subprocess.CalledProcessError(1, command)
+        return run(command, **kwargs)
+
+    command = [sys.executable, "-I", "-c", "from pathlib import Path; Path('result.txt').touch()"]
+    monkeypatch.setattr(subprocess, "run", fail_bundle)
+    NamedRun(root, within=tmp_path).supervise(lambda _launch: MemberCommand("codex", command, os.environ.copy()))
+    assert (repo / "result.txt").is_file()
+    assert (root / "keep-checkout").is_file()
+    assert not list(tmp_path.glob(f"commit-{root.name}-*"))
+    result = root / "result"
+    assert json.loads((result / "result.json").read_text(encoding="utf-8"))["exit"] == 1
+    assert f"Copy the files out of {repo} without running Git there." in (result / "supervisor-error.txt").read_text(encoding="utf-8")
 
 
 def sealed_result(tmp_path: Path, *, code: int, hit: str | None = None, stopped: bool = False) -> dict[str, object]:

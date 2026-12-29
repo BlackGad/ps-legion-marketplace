@@ -90,6 +90,10 @@ codex <settings without Legion's server> exec resume [-m <model>]
 
 **Built.** The choice [Limited](safety.md) for local members on Windows, macOS and Linux. It applies to new and continued sessions.
 
+The write restrictions below apply to the member's checkout. See [how Legion commits a Limited build](safety.md#how-it-works).
+
+Legion leaves reads and network access available.
+
 ```text
 codex <settings without Legion's server> -c sandbox_mode="workspace-write"
       -c approval_policy="never" -c windows.sandbox="mxc"
@@ -111,7 +115,7 @@ Before starting the member, Legion runs `codex` with the same `-c` settings and 
 
 On macOS and Linux the launch uses `sandbox_workspace_write.exclude_slash_tmp=true` in place of `windows.sandbox` and checks with `sandbox -- /usr/bin/true`. Legion sets the run temp and selected cache paths in the environment on each system.
 
-Real Limited runs also work on Ubuntu 24.04. See the [Linux requirements](../reference.md#limited-on-linux). Codex marks this Windows mode as under development. It needs a recent Windows 11. **Not tried:** macOS and Windows without this mode.
+Real Limited runs also work on Ubuntu 24.04 without additional system tools. Codex marks this Windows mode as under development. It needs a recent Windows 11. **Not tried:** macOS and Windows without this mode.
 
 ## In the desktop app
 

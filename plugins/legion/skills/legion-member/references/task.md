@@ -14,6 +14,8 @@ When the staged brief leaves committing to you, commit a changed build on the ch
 
 For a Limited build, Legion makes the commit after the run. Leave the Git index and history alone. If the build changed files, write the commit message to `../out/commit.md`. If the limits refuse a write, leave it alone, name the path and the reason in the report and continue where you can.
 
+On a case-insensitive disk, Legion leaves case-only renames out of the result, so rename through an intermediate name in two runs or have the overseer do it.
+
 A review starts at the requested commit. Write its findings or evidence into the report, which Legion collects with any report fallback.
 
 ## Machine and folder safeguards

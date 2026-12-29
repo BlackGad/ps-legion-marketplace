@@ -9,11 +9,16 @@ from legion.services.guardians._guardian_store import GuardianStore
 from legion.services.sessions._session_store import SessionStore
 from legion.services.status._models import ServiceReading, ServiceStatus
 from older_home import GUARDIAN, make_older_home
-from test_lifecycle import Lifecycle, lifecycle, recorded_tool_commands
+from test_lifecycle import (
+    Lifecycle,
+    launcher_parents,
+    lifecycle,
+    recorded_tool_commands,
+)
 from test_proofs_process import WORKING, proof_env, status_test
 from test_service_host_process import running_host, service_env
 
-__all__ = ["lifecycle", "recorded_tool_commands", "service_env"]
+__all__ = ["launcher_parents", "lifecycle", "recorded_tool_commands", "service_env"]
 
 # Both tests start processes.
 pytestmark = pytest.mark.integration

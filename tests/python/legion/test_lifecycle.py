@@ -54,6 +54,7 @@ from legion.cli import main
 from legion.core import (
     _http,
     _lifetime,
+    _member_mode,
     _process,
     _stop_event,
     _validate,
@@ -299,9 +300,11 @@ def test_update_process_preserves_open_letters(lifecycle: Lifecycle) -> None:
 
 
 @pytest.fixture
-def recorded_tool_commands(monkeypatch: pytest.MonkeyPatch) -> None:
+def recorded_tool_commands(monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest, launcher_parents: list[_process.ProcessInfo]) -> None:
     # Feed the CLI and uv responses through the process adapter. Use the same fake
     # programs as the integration cases so the listing formats and fixture files agree.
+    launchers: set[Path] = set()
+
     def invoke(
         command: str,
         arguments: Sequence[str],
@@ -328,6 +331,9 @@ def recorded_tool_commands(monkeypatch: pytest.MonkeyPatch) -> None:
                 invocation.setattr(os, "environ", dict(env))
             if tool == "uv":
                 code = fake_uv.main(list(arguments))
+                if arguments[:2] == ["tool", "install"] and code == 0:
+                    launcher = Path(os.environ["UV_TOOL_BIN_DIR"]) / ("legion.exe" if sys.platform == "win32" else "legion")
+                    launchers.add(launcher)
             else:
                 assert tool in CONFIG, command
                 code = fake_cli.main(tool, list(arguments))
@@ -337,10 +343,35 @@ def recorded_tool_commands(monkeypatch: pytest.MonkeyPatch) -> None:
                 progress(line)
         return RunResult(exit_code=code, output=output, error=err.getvalue(), timed_out=False)
 
+    run = subprocess.run
+
+    def smoke_test(command: list[str], **options: Any) -> subprocess.CompletedProcess[Any]:
+        launcher = Path(command[0])
+        if command[1:] == ["--version"] and launcher in launchers:
+            return subprocess.CompletedProcess(command, 0 if launcher.is_file() else 1)
+        return run(command, **options)
+
+    # These cases run in one pytest process with a fixture home and a fixed parent chain.
+    ancestors = _process.ancestors
+
+    def process_parents(pid: int, lookup: _process.Lookup | None = None) -> list[_process.ProcessInfo]:
+        if pid == os.getpid() and lookup is None:
+            return launcher_parents.copy()
+        return ancestors(pid, lookup)
+
+    if request.node.get_closest_marker("integration") is None:
+        monkeypatch.setattr(subprocess, "run", smoke_test)
+        monkeypatch.setattr(_process, "ancestors", process_parents)
+        monkeypatch.setattr(_user_path, "persistent_folders", lambda: [folder for folder in _user_path.user_path().split(";") if folder])
     monkeypatch.setattr(_tool_version, "run_command", invoke)
     monkeypatch.setattr(_plugins, "run_command", invoke)
     monkeypatch.setattr(_uv_tool, "run_command", invoke)
     monkeypatch.setattr(_constraints, "run_command", invoke)
+
+
+@pytest.fixture(scope="module")
+def launcher_parents() -> list[_process.ProcessInfo]:
+    return _process.ancestors(os.getpid())
 
 
 @pytest.mark.usefixtures("recorded_tool_commands")
@@ -696,7 +727,6 @@ def test_worker_apply_installs_missing_git_only_on_windows(lifecycle: Lifecycle,
     monkeypatch.setattr(_lifetime, "administrator", lambda: False)
     monkeypatch.chdir(lifecycle.home)
     monkeypatch.setenv("UV_TOOL_BIN_DIR", str(lifecycle.home / ".local/bin"))
-    monkeypatch.setattr(_user_path, "persistent_folders", lambda: [folder for folder in _user_path.user_path().split(";") if folder])
 
     requests: list[str] = []
     archive = lifecycle.home / "MinGit.zip"
@@ -1581,11 +1611,12 @@ def test_update_names_channels_when_the_delivered_format_differs(lifecycle: Life
     with open_test_post(lifecycle.home, session_exists=lambda _: True) as post:
         caps = Capabilities(incoming=frozenset({"text"}), modes=frozenset({"simple"}))
         binding = Binding(kind="fixture", title="Fixture", account="account", address="address", reference="a" * 32, revision="first", hidden_fields=frozenset()) if skill_channel else None
-        channel = Channel(id="chat", name="Example", mode="simple", capabilities=caps, binding=binding)
+        channel = Channel(id="chat", name="Example", mode="simple", capabilities=caps, own_program=not skill_channel, binding=binding)
         set_test_channel(post, channel)
 
     output = lifecycle.invoke("update", "--yes").output
-    ordered(output, WAITING, "Connect these again after updating (channel Example).", "Preparing dependencies", "Legion updated.")
+    kind = "channel" if skill_channel else "own program"
+    ordered(output, WAITING, f"Connect these again after updating ({kind} Example).", "Preparing dependencies", "Legion updated.")
     assert ("Stop their old keys at the provider." in output) == skill_channel
 
 
@@ -2893,6 +2924,7 @@ def test_first_install_without_a_terminal_explains_member_access(lifecycle: Life
 @pytest.mark.parametrize(("answer", "mode"), [("Limited\n", "Limited"), ("\n", "Full access")])
 @pytest.mark.usefixtures("recorded_tool_commands")
 def test_first_terminal_install_saves_member_access_once(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch, answer: str, mode: str) -> None:
+    monkeypatch.setattr(_member_mode, "sys", SimpleNamespace(platform="win32"))
     tty = SimpleNamespace(isatty=lambda: True)
     monkeypatch.setattr(_home_files, "sys", SimpleNamespace(stdin=tty, stdout=tty))
     result = lifecycle.install(answer=f"y\n{answer}")
@@ -2902,6 +2934,7 @@ def test_first_terminal_install_saves_member_access_once(lifecycle: Lifecycle, m
         QUESTION,
         "Full access: Everything works. An agent can change all that you can.",
         "Limited: Agents write only in their own places, as far as their tool can keep this. Some work may fail.",
+        "On Windows, Claude Code restricts file edits. Its shell commands keep full access.",
         question,
         INSTALL_DONE,
     )

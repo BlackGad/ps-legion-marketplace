@@ -444,12 +444,13 @@ function taskRow(parent, task, selected) {
   const line = split(row, task.id + " " + task.title, task.status, roles[task.status]);
   if (selected === task.id) line.firstChild.className = "selected";
   description(row, task.description);
-  if (task.waitingOn) element("div", row, task.waitingOn, "owner");
+  description(row, task.pauseNote);
+  if (task.status === "waiting") element("div", row, task.waitingOn, "owner");
 }
 
 function goalPanel({goal, steps, goal_notes, others}) {
   title(goal.badge.text ? "Goal · " + goal.badge.text : "Goal", goal.intro[0].text);
-  description(details, goal.intro[1]?.text);
+  for (const cell of goal.intro.slice(1)) description(details, cell.text);
   for (const cell of goal_notes) {
     if (cell.progress != null) progress(details, cell.progress, 1, cell.role);
     else element("div", details, cell.text, cell.role === "muted" ? "meta" : cell.role);
@@ -458,7 +459,7 @@ function goalPanel({goal, steps, goal_notes, others}) {
     const line = element("ol", details);
     for (const {label, value, notes, stage, goal_tasks} of steps) {
       const row = timeline(line, label.text, value.text, stage, value.role);
-      description(row, notes[0]?.text);
+      for (const note of notes) description(row, note.text);
       for (const task of goal_tasks) taskRow(row, task);
     }
   }
@@ -468,11 +469,13 @@ function goalPanel({goal, steps, goal_notes, others}) {
     const summary = element("summary", fold);
     split(summary, other.title, other.status, "muted").classList.add("fold-heading");
     description(fold, other.description);
+    description(fold, other.pauseNote);
     if (notice) element("div", fold, notice, "muted");
     for (const name of done) split(fold, name, "done", "done");
     for (const m of other.milestones || []) {
       split(fold, m.title, m.status, "muted");
       description(fold, m.description);
+      description(fold, m.pauseNote);
       for (const task of m.tasks || []) taskRow(fold, task);
     }
   }
@@ -481,9 +484,10 @@ function goalPanel({goal, steps, goal_notes, others}) {
 function milestonePanel(goal, {milestone, done, total, tally}) {
   title("Milestone", milestone.title);
   description(details, milestone.description);
+  description(details, milestone.pauseNote);
   split(element("div", details, null, "label"), "Goal · " + goal.intro[0].text, tally.text, tally.role);
   progress(details, done, total);
-  if (milestone.waitingOn) element("div", details, milestone.waitingOn, "owner");
+  if (milestone.status === "waiting" && milestone.waitingOn) element("div", details, milestone.waitingOn, "owner");
   for (const task of milestone.tasks || []) taskRow(details, task);
 }
 
@@ -520,7 +524,7 @@ function projectCard(parent, id, box, render, steps = []) {
     } else if (row.id) {
       const node = button(card, id + ":" + row.id, null, () => { heading.click(); returnTo = node.dataset.id; }, "row " + (row.label.role || ""));
       split(node, row.label.text, row.value.text, row.value.role);
-      description(node, row.notes[0]?.text.trimStart());
+      for (const note of row.notes) description(node, note.text.trimStart());
     } else element("div", card, row.label.text, row.label.role);
   }
   if (box.footer) {

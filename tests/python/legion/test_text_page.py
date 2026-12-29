@@ -1,13 +1,85 @@
 from concurrent.futures import ThreadPoolExecutor
+from functools import partialmethod
+from threading import Event
 from typing import cast
 
 import pytest
 from cli_runner import terminal
 from legion.console._cell import Cell
+from legion.console._page import Page
 from legion.console._text_page import TextPage
-from prompt_toolkit.application import get_app_session
+from legion.console._view import View
+from prompt_toolkit.application import Application, get_app_session
 from prompt_toolkit.input import PipeInput
-from waiting import eventually
+from waiting import WaitTimeoutError, eventually
+
+
+@pytest.mark.parametrize("editor", [False, True], ids=["two-escapes", "save-and-escape"])
+def test_one_input_batch_closes_two_pages(monkeypatch: pytest.MonkeyPatch, editor: bool) -> None:
+    with terminal(monkeypatch, None), ThreadPoolExecutor(max_workers=1) as driver:
+        pipe = cast(PipeInput, get_app_session().input)
+        closed = Event()
+
+        def check_closed() -> None:
+            try:
+                eventually(closed.is_set, "both pages to close from the same input batch", timeout=30)
+            except WaitTimeoutError:
+                pipe.close()
+                raise
+
+        pipe.send_text("x\x03\r\x1b" if editor else "\x1b\x1b")
+        checking = driver.submit(check_closed)
+        try:
+            if editor:
+                assert TextPage("Notes", "Applies everywhere.", "old").edit() == "oldx"
+            else:
+                assert Page(View([])).read(prompt="First page: ") is None
+            assert Page(View([])).read(prompt="Second page: ") is None
+        finally:
+            closed.set()
+            checking.result()
+
+
+def test_editor_passes_the_second_escape_before_later_keys(monkeypatch: pytest.MonkeyPatch) -> None:
+    with terminal(monkeypatch, None):
+        pipe = cast(PipeInput, get_app_session().input)
+        pipe.send_text("\x1b\x1bfresh\r")
+        assert TextPage("Notes", "Applies everywhere.", "old").edit() is None
+        assert Page(View([])).read(prompt="Second page: ") is None
+        assert Page(View([])).read(prompt="Third page: ") == "fresh"
+
+
+def test_escape_then_ctrl_c_in_one_read_dismisses_the_editor(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+    # Log loop errors instead of opening Prompt Toolkit's interactive error prompt.
+    monkeypatch.setattr(Application, "run", partialmethod(Application.run, set_exception_handler=False))
+    with terminal(monkeypatch, None):
+        pipe = cast(PipeInput, get_app_session().input)
+        pipe.send_text("\x1b\x03")
+        assert TextPage("Notes", "Applies everywhere.", "old").edit() is None
+    assert "Return value already set" not in caplog.text
+
+
+@pytest.mark.parametrize(("key", "error"), [("\r", RuntimeError), ("\x03", KeyboardInterrupt)], ids=["error", "ctrl-c"])
+def test_a_failed_page_drops_its_buffered_keys(monkeypatch: pytest.MonkeyPatch, key: str, error: type[BaseException]) -> None:
+    def fail(_value: str) -> None:
+        raise RuntimeError("Could not read the value")
+
+    with terminal(monkeypatch, None):
+        pipe = cast(PipeInput, get_app_session().input)
+        pipe.send_text(key + "leftover\x1b")
+        with pytest.raises(error):
+            Page(View([])).read(validate=fail, prompt="First page: ")
+        pipe.send_text("fresh\r")
+        assert Page(View([])).read(prompt="Second page: ") == "fresh"
+
+
+def test_ctrl_c_leaving_an_unedited_text_page_drops_buffered_keys(monkeypatch: pytest.MonkeyPatch) -> None:
+    with terminal(monkeypatch, None):
+        pipe = cast(PipeInput, get_app_session().input)
+        pipe.send_text("\x03leftover\x1b")
+        assert TextPage("Notes", "Applies everywhere.", "old").edit() is None
+        pipe.send_text("fresh\r")
+        assert Page(View([])).read(prompt="Second page: ") == "fresh"
 
 
 @pytest.mark.parametrize(

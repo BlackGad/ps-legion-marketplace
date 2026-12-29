@@ -119,6 +119,7 @@ There are no rounded frames, circuit boards, chrome, strong gradients or realist
 ◆ L E G I O N ═════════════════════════════════════════════════════════
 
 ❯ + New session
+  Continue on another account
 
 Sessions ──────────────────────────────────────────────────────────────
   ID     Guardian   Title                     Account    Last activity
@@ -140,7 +141,7 @@ Legion views ──────────────────────�
 ───────────────────────────────────────────────────────────────────────
   Exit
 ───────────────────────────────────────────────────────────────────────
-↑/↓ Move · [Enter] Open · [A] Account · [R] Rename · [P] Pin · [X] Delete · [Esc] Leave
+↑/↓ Move · [Enter] Open · [Esc] Leave
 ```
 
 | Part | How it looks |
@@ -352,14 +353,33 @@ All sessions ──────────────────────�
 ───────────────────────────────────────────────────────────────────────
   Back
 ───────────────────────────────────────────────────────────────────────
-↑/↓ Move · [Enter] Continue · [A] Account · [R] Rename · [P] Pin · [X] Delete · [Esc] Back
+↑/↓ Move · [Enter] Continue · [A] Continue on another account · [R]
+Rename · [P] Pin · [X] Delete · [Esc] Back
 ```
 
 - One session is [one piece of work](guardians.md#one-session-several-accounts), whatever account it is on. The account used last stands in the row. The earlier ones stand below it with `↳`, muted, as in the limits. The compact list leaves out the account details.
 - The session with all its accounts is one choice.
 - Without pinned sessions the group is left out.
 
-`A` on a session opens this page.
+When there are saved sessions, **Continue on another account** on Start lists them newest first. The list uses the same columns as All sessions.
+
+```text
+Continue on another account ────────────────────────────────────────────
+
+Sessions ────────────────────────────────────────────────────────────────
+  ID    Guardian  Title                       Account      Last activity
+❯ 7c1e  River     Fix the login page          ● claude-b   active just now
+                                              ↳ codex-a         2 hours ago
+                                              ↳ claude-a        yesterday
+  a2f0  Stone     Write the release notes     ● claude-a   active 2 min ago
+────────────────────────────────────────────────────────────────────────
+  Back
+────────────────────────────────────────────────────────────────────────
+↑/↓ Move · [Enter] Choose account · [A] Continue on another account
+· [Esc] Back
+```
+
+Choose a session to open the account picker. `A` on a session also opens it. Esc returns to the selected session, then to the selected entry on Start.
 
 ```text
 7c1e / Continue on another account ────────────────────────────────────

@@ -12,9 +12,9 @@ from legion.core._home import settings_path
 from legion.core._member_mode import (
     FULL_ACCESS,
     MEMBER_MODES,
-    MODE_HELP,
     MODE_OPTION,
     MemberMode,
+    mode_help,
 )
 from legion.core._plugin import PLUGIN_ROOT
 
@@ -87,8 +87,8 @@ def _ask_member_mode(yes: bool) -> MemberMode | None:
     if yes or not all(stream is not None and stream.isatty() for stream in [sys.stdin, sys.stdout]):
         click.echo(f"Local members have {FULL_ACCESS}. Change it in Options.")
         return None
-    for mode, help_line in MODE_HELP.items():
-        click.echo(f"{mode}: {help_line}")
+    for mode in MEMBER_MODES:
+        click.echo(f"{mode}: {mode_help(mode)}")
     return click.prompt("Access for local members", type=click.Choice(MEMBER_MODES, case_sensitive=False), default=FULL_ACCESS)
 
 

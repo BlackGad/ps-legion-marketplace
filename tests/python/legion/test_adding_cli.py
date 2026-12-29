@@ -140,19 +140,28 @@ def client_environment(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(shutil, "which", lambda name, **_options: str(bin_dir / name) if name in commands else None)
 
 
-@pytest.fixture
-def packaged_fixture(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, generator: ModuleType) -> Path:
-    root = tmp_path / "source"
+@pytest.fixture(scope="module")
+def packaged_template(tmp_path_factory: pytest.TempPathFactory, generator: ModuleType) -> Path:
+    root = tmp_path_factory.mktemp("sample-plugin")
     plugin = root / "plugins/legion"
-    shutil.copytree(PLUGIN, plugin, ignore=shutil.ignore_patterns("__pycache__", ".venv", "dist"))
+    shutil.copytree(PLUGIN, plugin, ignore=shutil.ignore_patterns("__pycache__", ".venv", "dist", "src"))
     for name in ("install.sh", "install.ps1"):
         shutil.copyfile(REPO / name, root / name)
     (root / "tools").mkdir()
-    monkeypatch.setattr(generator, "PLUGIN_ROOT", plugin)
     skill = plugin / "skills/legion-fixture"
     shutil.copytree(FIXTURES / skill.name, skill)
-    result = CliRunner().invoke(generator.main)
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(generator, "PLUGIN_ROOT", plugin)
+        result = CliRunner().invoke(generator.main)
     assert result.exit_code == 0, result.output
+    return root
+
+
+@pytest.fixture
+def packaged_fixture(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, generator: ModuleType, packaged_template: Path) -> Path:
+    root = tmp_path / "source"
+    shutil.copytree(packaged_template, root)
+    monkeypatch.setattr(generator, "PLUGIN_ROOT", root / "plugins/legion")
     return root
 
 
@@ -162,6 +171,7 @@ def tree(root: Path) -> dict[str, bytes]:
 
 def test_fixture_generation_round_trip(packaged_fixture: Path, generator: ModuleType) -> None:
     plugin = packaged_fixture / "plugins/legion"
+    shutil.copytree(PLUGIN / "src", plugin / "src", ignore=shutil.ignore_patterns("__pycache__"))
     generated = tree(plugin)
     baseline = tree(PLUGIN)
     changed = {name for name in generated.keys() | baseline.keys() if generated.get(name) != baseline.get(name)}

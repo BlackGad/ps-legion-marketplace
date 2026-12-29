@@ -199,12 +199,12 @@ status report and `action` selects what to do. `context`, `limits` and
 | `context` | Takes paging inputs only and returns the calling Guardian's merged context. |
 | `context_write` | `add` saves one durable line of `text` in one `scope` (`repo` by default, `global`, `team` or `knowledge`), with optional `repo` and `override`. |
 | `goals`, `backlog` | `list` accepts `all`, `show` takes `id`. Both accept `repo`. |
-| `goals_write`, `backlog_write` | `add`, `set`, `move`, `reorder`, `close` and, for backlog, `pick_up` take `tags` plus `item`, `repo`, `why`, `target` and `intent` as needed. |
+| `goals_write`, `backlog_write` | `add`, `set`, `move`, `reorder` and, for backlog, `pick_up` take `tags` plus `item`, `repo`, `why`, `target` and `intent` as needed. Move to `done` or `dropped` to finish work. |
 | `activity` | `since` gives the starting tag, with optional `repo`. |
 | `dispatch` | `start` takes `request`. `progress`, `collect` and `close` take `id`. Only `collect` accepts optional `abandon`. |
 | `inbox` | List waiting, your taken or others’ taken letters, read one letter or save a file. Read what the owner’s topics want. |
 | `inbox_write` | Send to a Guardian or repository, answer, take, finish or put back. Tell the owner’s topics. |
-| `inbox_owner` | On the owner’s word, list, open, give, put back or delete a letter across Guardians. |
+| `inbox_owner` | List, open, give, put back or delete a letter across Guardians, [as the owner asks](../../plugins/legion/skills/legion-overseer/references/inbox.md#owner-inbox-actions). |
 
 `goals_write add` requires `item.description` for every work kind.
 `backlog_write pick_up` requires `target.description` for the new work.
