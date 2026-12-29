@@ -20,9 +20,10 @@ from pygments.util import ClassNotFound
 _MARKDOWN = MarkdownIt("commonmark", {"html": False, "breaks": True}).enable(["table", "strikethrough"])
 _COLOR_SECONDS = 0.3
 # A time check between tokens cannot interrupt a slow lexer call.
-_SHORT_CODE_LIMIT = 4_000
-_LONG_CODE_LIMIT = 256 * 1024
-_LONG_CODE_LEXERS = frozenset({"Diff", "INI", "JSON", "SQL", "TOML"})
+_CODE_LIMITS = {
+    **dict.fromkeys(("Diff", "INI", "JSON", "SQL", "TOML"), 256 * 1024),
+    **dict.fromkeys(("YAML", "Bash", "PowerShell", "Python"), 32 * 1024),
+}
 _COLORS = {
     Name.Tag: "key",
     Name.Attribute: "key",
@@ -37,8 +38,7 @@ _COLORS = {
 
 def code_parts(text: str, lexer: Lexer | None) -> list[JsonValue]:
     parts: list[JsonValue] = []
-    limit = _LONG_CODE_LIMIT if lexer and lexer.name in _LONG_CODE_LEXERS else _SHORT_CODE_LIMIT
-    if lexer is None or len(text) > limit:
+    if lexer is None or len(text) > _CODE_LIMITS.get(lexer.name, 4_000):
         parts.append(text)
     else:
         deadline = monotonic() + _COLOR_SECONDS
