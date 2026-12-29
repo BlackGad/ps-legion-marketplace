@@ -3,6 +3,7 @@ import os
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -937,9 +938,10 @@ def test_activity_tool_returns_the_log_through_mcp(tmp_path: Path, monkeypatch: 
 
 
 @pytest.fixture
-def busy(local: Path) -> Iterator[Path]:
-    # Another process holds the repository guard; this call gives up quickly.
+def busy(local: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
+    # Keep the real lock contention, but report it on the first acquire attempt.
     with _guard.guard(local):
+        monkeypatch.setattr(_guard, "guard", partial(_guard.guard, timeout=0))
         yield local
 
 

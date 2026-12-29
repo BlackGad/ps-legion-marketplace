@@ -4,6 +4,7 @@ from prompt_toolkit.application import Application, get_app
 from prompt_toolkit.filters import Always, Condition
 from prompt_toolkit.formatted_text import ANSI, StyleAndTextTuples
 from prompt_toolkit.formatted_text.utils import fragment_list_width
+from prompt_toolkit.input.typeahead import clear_typeahead
 from prompt_toolkit.key_binding import KeyPressEvent
 from prompt_toolkit.layout import (
     ConditionalContainer,
@@ -20,7 +21,12 @@ from prompt_toolkit.widgets import Box, Frame, TextArea
 
 from legion.console import _style
 from legion.console._cell import Cell
-from legion.console._page_keys import PageKeys, caption, page_renderer
+from legion.console._page_keys import (
+    PageKeys,
+    caption,
+    page_renderer,
+    run_application,
+)
 
 _CHOICES = [Cell("Save", role="hint"), Cell("Discard", role="danger"), Cell("Continue editing", role="hint")]
 
@@ -41,10 +47,14 @@ class TextPage:
         selected = 0
         limit_message = ""
         save_message = ""
+        interrupted = False
 
         def finish(event: KeyPressEvent) -> None:
-            nonlocal selected
+            nonlocal selected, interrupted
+            if event.app.is_done:
+                return
             if area.text == self.text and not save_message:
+                interrupted = event.key_sequence[0].key == "c-c"
                 event.app.exit()
                 return
             selected = 0
@@ -105,7 +115,10 @@ class TextPage:
         )
         app.ttimeoutlen = 0.1
         app.timeoutlen = 0.1
-        return app.run()
+        result = run_application(app)
+        if interrupted:
+            clear_typeahead(app.input)
+        return result
 
     def _layout(self, area: TextArea, choices: Window, status: Window, editor_keys: PageKeys, choice_keys: PageKeys) -> Layout:
         choosing = Condition(lambda: get_app().layout.has_focus(choices))
