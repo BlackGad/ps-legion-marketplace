@@ -415,9 +415,7 @@ def _milestone_history(roadmap: GoalList, rows: list[ClosedItem], problems: list
         if row.kind == "milestone" and row.outcome == "done":
             done[row.parent].append(row.title)
     return {
-        goal.id: MilestoneHistory(done[goal.title] if not problems else [], problems)
-        if titles[goal.title] == 1
-        else MilestoneHistory([], ["More than one goal has this title. Earlier milestones are not known.", *problems])
+        goal.id: MilestoneHistory(done[goal.title], problems) if titles[goal.title] == 1 else MilestoneHistory([], ["More than one goal has this title. Earlier milestones are not known.", *problems])
         for goal in roadmap.goals
         if goal.status not in ("done", "dropped")
     }
@@ -429,7 +427,8 @@ def closed_list(repo: Path, roadmap: GoalList | None = None, *, name: str | None
     items = [*reader.table_rows("goals"), *reader.table_rows("backlog"), *reader.file_items(reader.history_files())]
     milestones = _milestone_history(roadmap, items, reader.problems) if roadmap is not None else {}
     # Reversed first: of two rows of one day, the later line is the newer.
-    items = sorted(reversed(items), key=_age, reverse=True)
+    items.reverse()
+    items.sort(key=_age, reverse=True)
     opened = _open_history(reader, items, name) if name is not None else None
     return ClosedList(items, reader.problems, milestones, opened)
 

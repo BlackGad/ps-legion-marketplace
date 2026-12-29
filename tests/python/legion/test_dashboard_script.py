@@ -6,6 +6,7 @@ import subprocess
 import time
 from dataclasses import replace
 from pathlib import Path
+from urllib.parse import urlencode
 
 import pytest
 from dashboard_home import (
@@ -157,6 +158,52 @@ def test_project_pages_list_every_item_and_survive_a_reload(tmp_path: Path, page
     assert result["panelTitle"] == names[-1]
     if page == "goals":
         assert "No milestones yet" in result["texts"]
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("change", ["show", "damaged", "close", "other"])
+def test_history_file_opens_as_text_and_late_reads_leave_the_chosen_panel(tmp_path: Path, change: str) -> None:
+    place = DashboardHome(tmp_path)
+    shop = place.project("shop")
+    folder = shop / ".legion/state/history"
+    (folder / "first").mkdir(parents=True)
+    (folder / "second").mkdir()
+    (folder / "first/d001.md").write_text("## First\n\n<img> https://example.invalid\n", encoding="utf-8")
+    (folder / "second/d001.md").write_text("The second file\n", encoding="utf-8")
+    (folder / "goals-2026.md").write_text(
+        "| one | goal | First | - | 2026-02-04 | done | result | first/d001.md |\n| two | goal | Second | - | 2026-02-03 | done | result | second/d001.md |\n",
+        encoding="utf-8",
+    )
+    address = f"{repo_key(shop)}/history"
+    selection = f"project:{address}"
+    listing = browser_read(place, address)
+    file = f"{address}/first/d001.md"
+    first = "history:February 2026:history/first/d001.md"
+    second = "history:February 2026:history/second/d001.md"
+    if change == "damaged":
+        (folder / "first/d001.md").unlink()
+    result = opened(
+        tmp_path,
+        stored=json.dumps({"key": "k", "by": "project", "selection": selection}),
+        answer=listing,
+        detailAnswer=browser_read(place, file),
+        click=(first, second) if change == "other" else (first,),
+        close=change == "close",
+    )
+    assert ["/dashboard/view?" + urlencode({"place": file}), "Bearer k"] in result["requests"]
+    assert result["status"] == ""
+    assert json.loads(result["stored"][TAB])["selection"] == selection
+    if change == "show":
+        assert result["opened"] == first
+        assert result["panelTitle"] == "First"
+        assert "## First" in result["texts"]
+        assert "<img> https://example.invalid" in result["texts"]
+        assert "https://example.invalid" not in result["links"]
+    else:
+        assert "<img> https://example.invalid" not in result["texts"]
+        assert result["opened"] == {"close": None, "other": second, "damaged": first}[change]
+        if change == "damaged":
+            assert any("the file is missing" in line for line in result["texts"])
 
 
 @pytest.mark.integration

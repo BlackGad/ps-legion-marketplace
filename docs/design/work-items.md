@@ -278,7 +278,7 @@ The packs stand on the left. The files of the chosen pack stand on the right, ab
 
 ### History
 
-What is finished or dropped, the newest first. An entry opens the whole file of that work item.
+What is finished or dropped, the newest first, in one box per month. Rows give the kind, title, dropped state and what was inside. An entry opens the whole file as text. Older rows without a file show the result saved in the table. History shows the exact count of the rows it could read.
 
 ```text
  Legion            │ shop › History                                   ┃ Milestone

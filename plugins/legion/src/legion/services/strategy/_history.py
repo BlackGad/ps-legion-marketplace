@@ -122,14 +122,25 @@ def closed_kind(name: str) -> Optional[Kind]:
 
 # What lay inside, by the headings `text` wrote. The owner's words stand behind `>`, so none of them count.
 def _inside(body: list[bytes]) -> str:
-    if b"## Inside" not in body:
-        return ""
+    inside = False
+    fence = b""
     milestones = tasks = 0
-    for line in body[body.index(b"## Inside") + 1 :]:
-        if line.startswith((b"## ", b"# ")):
+    for line in body:
+        marker = re.match(rb"^ {0,3}(`{3,}|~{3,})(.*)$", line)
+        if fence:
+            if marker and marker[1].startswith(fence) and not marker[2].strip():
+                fence = b""
+            continue
+        if marker:
+            fence = marker[1]
+            continue
+        if inside and line.startswith((b"## ", b"# ")):
             break
-        milestones += bool(re.fullmatch(rb"### Milestone: .+", line))
-        tasks += bool(re.fullmatch(rb"#### Task [1-9][0-9]*(?:\.[1-9][0-9]*)*: .+", line))
+        if line == b"## Inside":
+            inside = True
+        if inside:
+            milestones += bool(re.fullmatch(rb"### Milestone: .+", line))
+            tasks += bool(re.fullmatch(rb"#### Task [1-9][0-9]*(?:\.[1-9][0-9]*)*: .+", line))
     found = [("milestone", milestones), ("task", tasks)]
     return " · ".join(f"{number} {word}{'' if number == 1 else 's'}" for word, number in found if number)
 

@@ -341,24 +341,26 @@ def opened(monkeypatch: pytest.MonkeyPatch) -> list[str]:
 
 def test_the_closed_list_holds_rows_and_files_newest_first(plain: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     folder = plain / ".legion/state/history"
-    inside = "\n## Inside\n\n### Milestone: One\n\n> #### Task 9: quoted\n\n#### Task 1: a\n\n#### Task 2: b\n"
+    inside = "\n## Inside\n\n### Milestone: One\n\n> #### Task 9: quoted\n\n#### Task 1: a\n\n#### Task 2: b\n\n~~~\n#### Task 3: code\n~~~\n\n## Notes\n#### Task 4: unrelated\n"
     (folder / "20260314-1553-goal-a.md").write_text(marked() + inside, encoding="utf-8")
     (folder / "20260314-1553-milestone-b.md").write_text(marked("milestone").replace("15:53", "15:52") + "\n#### Task 1: a\n", encoding="utf-8")
     (folder / "20260314-1553-goal-damaged.md").write_text(marked(extra="result: broken\n"), encoding="utf-8")
     (folder / "odd.md").write_text(marked(), encoding="utf-8")
     (folder / "20260314-1553-goal-own.md").write_text("my note\n", encoding="utf-8")
-    (folder / "goals-2025.md").write_text(row("first", "goal", "Same day") + row("second", "goal", "Same day"), encoding="utf-8")
+    (folder / "goals-2025.md").write_text(row("first", "goal", "Same day") + row("second", "goal", "Same day") + row("legacy", "goal", "Same day as file", date="2026-03-14"), encoding="utf-8")
     names = opened(monkeypatch)
 
     closed = closed_list(plain, goals_list(plain), name="20260314-1553-goal-a.md")
 
-    assert closed.opened is not None and closed.opened.text is not None
+    assert closed.opened is not None
+    assert closed.opened.text is not None
     assert closed.milestones[GOAL].problems
     assert [(entry.id, entry.kind, entry.date, entry.inside) for entry in closed.items] == [
         (ITEM_THREE, "backlog", "2026-11-04", ""),
         (CLOSED_GOAL, "goal", "2026-11-01", ""),
         (GOAL, "goal", "2026-03-14", "1 milestone · 2 tasks"),
         (GOAL, "milestone", "2026-03-14", ""),
+        ("legacy", "goal", "2026-03-14", ""),
         ("second", "goal", "2026-01-01", ""),
         ("first", "goal", "2026-01-01", ""),
     ]

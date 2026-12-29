@@ -134,6 +134,117 @@ def browser_read(place: DashboardHome, address: str = "", *, status: int = 200) 
     return json.loads(bytes(response.body)) if status == 200 else {}
 
 
+def test_history_page_reads_one_list_and_shows_only_the_opened_text(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    place = drawn_home(tmp_path)
+    shop = tmp_path / "shop"
+    folder = shop / ".legion/state/history"
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "goals-2026").mkdir()
+    (folder / "goals-2026/d001.md").write_bytes(b"## Old note\n\n<img> https://example.invalid\n")
+    modern = "20260314-1553-goal-a.md"
+    (folder / modern).write_text(
+        '---\nlegion-history: 1\nkind: "goal"\nid: "' + GOAL + '"\ntitle: "Spring shop"\noutcome: "dropped"\nclosed: "2026-03-14T15:53:00Z"\n---\n## Inside\n### Milestone: Shop\n> Private words\n',
+        encoding="utf-8",
+    )
+    (folder / "goals-2026.md").write_text("| old | goal | Winter shop | - | 2026-01-04 | done | Old result | goals-2026/d001.md |\n", encoding="utf-8")
+    real = Path.read_bytes
+    opened: list[str] = []
+
+    def read_bytes(path: Path) -> bytes:
+        if path.is_relative_to(folder):
+            opened.append(path.relative_to(folder).as_posix())
+        return real(path)
+
+    monkeypatch.setattr(Path, "read_bytes", read_bytes)
+    key = repo_key(shop)
+    for address in (key, f"{key}/goals", f"{key}/backlog"):
+        overview = browser_read(place, address)
+        assert "history_count" not in overview["data"]["project"]
+    assert modern not in opened
+    opened.clear()
+
+    address = f"{key}/history"
+    listing = browser_read(place, address)
+    assert sorted(opened) == [modern, "goals-2026.md"]
+    assert listing["data"]["project"]["history_count"] == 2
+    assert "Private words" not in json.dumps(listing)
+    assert "history" not in listing["data"]["project"]
+
+    book = DashboardPage(report(place), color=False).read(address)
+    assert any(entry.id == f"project:{address}" and entry.badge.text == "2" for entry in book.entries)
+    page = book.view(f"project:{address}")
+    drawing = drawn_view(page)
+    for text in ("March 2026", "January 2026", "Spring shop", "Winter shop", "dropped", "1 milestone"):
+        assert text in drawing
+    assert drawing.index("Spring shop") < drawing.index("Winter shop")
+    assert "Private words" not in drawing
+    source = report(place)
+    assert "Spring shop" not in drawn_view(source.view(source.read(place=key)))
+
+    entry = f"{address}/goals-2026/d001.md"
+    detail = browser_read(place, entry)
+    assert "<img>" in json.dumps(detail)
+    assert "Private words" not in json.dumps(detail)
+    detail_book = DashboardPage(source, color=False).read(entry)
+    assert detail_book.open_detail is not None
+    assert "## Old note\n\n<img> https://example.invalid" in drawn_view(detail_book.open_detail)
+    assert "no closed item names this file" in json.dumps(browser_read(place, f"{address}/invented.md"))
+    (folder / modern).write_text("---\nlegion-history: bad\n", encoding="utf-8")
+    damaged = browser_read(place, f"{address}/{modern}")
+    assert "not a history header" in json.dumps(damaged)
+    assert "Winter shop" in json.dumps(damaged)
+    (folder / "goals-2026/d001.md").unlink()
+    missing = browser_read(place, entry)
+    assert "the file is missing" in json.dumps(missing)
+    assert "Winter shop" in json.dumps(missing)
+
+
+@pytest.mark.integration
+def test_live_history_keeps_an_open_panel_when_its_file_is_damaged(place: DashboardHome, monkeypatch: pytest.MonkeyPatch) -> None:
+    shop = place.project("shop")
+    folder = shop / ".legion/state/history"
+    folder.mkdir(parents=True)
+    file = folder / "20260314-1553-goal-a.md"
+    file.write_text(
+        '---\nlegion-history: 1\nkind: "goal"\nid: "' + GOAL + '"\ntitle: "Catalogue"\noutcome: "done"\nclosed: "2026-03-14T15:53:00Z"\n---\n> Prices are up to date.\n',
+        encoding="utf-8",
+    )
+    (folder / "goals-2026.md").write_text("| old | goal | Receipts | - | 2026-01-04 | done | Signed | - |\n", encoding="utf-8")
+    page = DashboardPage(report(place), color=False, interval=0.05)
+    with terminal(monkeypatch, None, columns=96, rows=30) as screen, ThreadPoolExecutor(max_workers=1) as driver:
+        pipe = cast(PipeInput, get_app_session().input)
+
+        def see(words: str) -> None:
+            def current() -> str:
+                return "\n".join(shown(screen.getvalue(), 96, 30))
+
+            try:
+                eventually(lambda: words in " ".join(current().split()), words, timeout=10)
+            except AssertionError as error:
+                raise AssertionError(current()) from error
+
+        def visit() -> None:
+            try:
+                see("Quiet shop")
+                pipe.send_text("\x1b[B\r")
+                see("History")
+                pipe.send_text("\x1b[D\x1b[B\x1b[B\x1b[B\r")
+                see("March 2026")
+                pipe.send_text("\x1b[C\x1b[C\r")
+                see("Prices are up to date.")
+                file.write_text("---\nlegion-history: broken\n", encoding="utf-8")
+                see("not a history header")
+                pipe.send_text("\x1b")
+                see("Receipts")
+            finally:
+                pipe.send_text("\x03")
+
+        visiting = driver.submit(visit)
+        with suppress(KeyboardInterrupt):
+            page.show()
+        visiting.result()
+
+
 def goal_panel(place: DashboardHome, shop: Path, goal: str = GOAL) -> View:
     book = DashboardPage(report(place), color=True).read(repo_key(shop))
     for piece in book.view(f"project:{repo_key(shop)}").pieces:
@@ -880,7 +991,7 @@ def test_live_dashboard_reopens_a_quiet_project_during_an_overview_read(place: D
                 see("◉  Sensors")
                 pipe.send_text("\x1b")
                 see("❯ Goal")
-                pipe.send_text("\x1b[D\x1b[B\x1b[B\x1b[B\r")
+                pipe.send_text("\x1b[D" + "\x1b[B" * 4 + "\r")  # Goals, Backlog, History, then River.
                 see("Accounts at work")
                 # Block the overview read after the project has loaded, then reopen the same project.
                 pipe.send_text("\x1b")
