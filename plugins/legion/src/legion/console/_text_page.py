@@ -20,9 +20,13 @@ from prompt_toolkit.widgets import Box, Frame, TextArea
 
 from legion.console import _style
 from legion.console._cell import Cell
-from legion.console._page_keys import PageKeys, caption, page_renderer
+from legion.console._page_keys import PageKeys, caption, page_renderer, run_application
 
 _CHOICES = [Cell("Save", role="hint"), Cell("Discard", role="danger"), Cell("Continue editing", role="hint")]
+
+
+class _EditCancelled(Exception):
+    pass
 
 
 class TextPage:
@@ -45,7 +49,8 @@ class TextPage:
         def finish(event: KeyPressEvent) -> None:
             nonlocal selected
             if area.text == self.text and not save_message:
-                event.app.exit()
+                cancelled = _EditCancelled() if event.key_sequence[0].key == "c-c" else None
+                event.app.exit(exception=cancelled)
                 return
             selected = 0
             event.app.layout.focus(choices)
@@ -105,7 +110,10 @@ class TextPage:
         )
         app.ttimeoutlen = 0.1
         app.timeoutlen = 0.1
-        return app.run()
+        try:
+            return run_application(app)
+        except _EditCancelled:
+            return None
 
     def _layout(self, area: TextArea, choices: Window, status: Window, editor_keys: PageKeys, choice_keys: PageKeys) -> Layout:
         choosing = Condition(lambda: get_app().layout.has_focus(choices))

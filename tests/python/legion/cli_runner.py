@@ -7,7 +7,6 @@ import pytest
 from prompt_toolkit.application import create_app_session
 from prompt_toolkit.data_structures import Size
 from prompt_toolkit.input import create_pipe_input
-from prompt_toolkit.key_binding import KeyPress
 from prompt_toolkit.output import ColorDepth
 from prompt_toolkit.output.vt100 import Vt100_Output
 
@@ -33,14 +32,6 @@ def terminal(
     size = size or [columns, rows]
     # Keep the page's keystrokes separate from answers to plain prompts.
     with monkeypatch.context() as patch, create_pipe_input() as keys:
-        read_keys = keys.read_keys
-
-        def read_complete_keys() -> list[KeyPress]:
-            # The driver writes complete key sequences. A trailing Escape must
-            # reach typeahead before an earlier key closes the current page.
-            return [*read_keys(), *keys.flush_keys()]
-
-        patch.setattr(keys, "read_keys", read_complete_keys)
         stdin = io.StringIO(answers)
         patch.setattr(stdin, "isatty", lambda: True)
         patch.setattr(sys, "stdin", stdin)

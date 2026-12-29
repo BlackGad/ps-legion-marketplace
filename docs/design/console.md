@@ -293,6 +293,8 @@ The Guardian does not redraw a table by hand. A copy of the drawing cannot conta
 
 **Built.** Interactive pages use prompt_toolkit for keys, text entry and the alternate screen. The shared renderer draws the page content.
 
+When a page or text editor closes normally, it passes keys already read to the next page. This includes a quick second Escape still held by the input parser. A page interrupted by Ctrl-C or closed by an error discards its buffered keys.
+
 ## Adding a view
 
 1. Return typed data from the service. Add a report with `read()` and `view(reading)` in `reports/`.
