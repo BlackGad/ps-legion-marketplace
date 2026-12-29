@@ -6,6 +6,7 @@ import subprocess
 import time
 from dataclasses import replace
 from pathlib import Path
+from urllib.parse import urlencode
 
 import pytest
 from dashboard_home import (
@@ -184,6 +185,88 @@ def test_project_pages_list_every_item_and_survive_a_reload(tmp_path: Path, page
     assert result["panelTitle"] == names[-1]
     if page == "goals":
         assert "No milestones yet" in result["texts"]
+
+
+@pytest.mark.integration
+def test_history_rows_sharing_a_note_keep_their_own_identity_on_redraw(tmp_path: Path) -> None:
+    place = DashboardHome(tmp_path)
+    shop = place.project("shop")
+    folder = shop / ".legion/state/history"
+    (folder / "notes").mkdir(parents=True)
+    (folder / "notes/d001.md").write_bytes(b"Old note\n")
+    rows = (
+        "| a | milestone | First | - | 2026-07-19 | done | First result | notes/d001.md |\n"
+        "| b | milestone | Second | - | 2026-07-19 | done | Second result | notes/d001.md |\n"
+        "| 1 | task | Old task | - | 2026-07-19 | done | Done once | - |\n"
+        "| 1 | task | Reused task | - | 2026-07-19 | done | Done twice | - |\n"
+    )
+    (folder / "goals-2026.md").write_text(rows, encoding="utf-8")
+    (folder / "backlog-2026.md").write_text("| idea | Old idea | 2026-07-19 | removed | Moved away |\n", encoding="utf-8")
+    address = f"{repo_key(shop)}/history"
+    listing = browser_read(place, address)
+    month = listing["display"]["history"]["months"]["July 2026"]
+    assert len({row["id"] for row in month}) == len(month)
+    first = next(row for row in month if row["title"] == "First")
+    result = opened(
+        tmp_path,
+        stored=json.dumps({"key": "k", "by": "project", "selection": f"project:{address}"}),
+        answer=listing,
+        detailAnswer=browser_read(place, first["address"]),
+        click=(f"history:July 2026:{first['id']}",),
+    )
+    assert result["panelTitles"] == ["First", "First"]
+    assert result["texts"].count("First result") == 2
+    assert "Loading…" in result["texts"]
+    assert "Old note" in result["texts"]
+    assert "removed" in result["texts"]
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("change", ["show", "damaged", "close", "other"])
+def test_history_file_opens_as_text_and_late_reads_leave_the_chosen_panel(tmp_path: Path, change: str) -> None:
+    place = DashboardHome(tmp_path)
+    shop = place.project("shop")
+    folder = shop / ".legion/state/history"
+    (folder / "first").mkdir(parents=True)
+    (folder / "second").mkdir()
+    (folder / "first/d001.md").write_text("## First\n\n<img> https://example.invalid\n", encoding="utf-8")
+    (folder / "second/d001.md").write_text("The second file\n", encoding="utf-8")
+    (folder / "goals-2026.md").write_text(
+        "| one | goal | First | - | 2026-02-04 | done | result | first/d001.md |\n| two | goal | Second | - | 2026-02-03 | done | result | second/d001.md |\n",
+        encoding="utf-8",
+    )
+    address = f"{repo_key(shop)}/history"
+    selection = f"project:{address}"
+    listing = browser_read(place, address)
+    file = f"{address}/first/d001.md"
+    by_title = {row["title"]: f"history:February 2026:{row['id']}" for row in listing["display"]["history"]["months"]["February 2026"]}
+    first, second = by_title["First"], by_title["Second"]
+    if change == "damaged":
+        (folder / "first/d001.md").unlink()
+    result = opened(
+        tmp_path,
+        stored=json.dumps({"key": "k", "by": "project", "selection": selection}),
+        answer=listing,
+        detailAnswer=browser_read(place, file),
+        click=(first, second) if change == "other" else (first,),
+        close=change == "close",
+    )
+    assert ["/dashboard/view?" + urlencode({"place": file}), "Bearer k"] in result["requests"]
+    assert result["status"] == ""
+    assert json.loads(result["stored"][TAB])["selection"] == selection
+    if change == "show":
+        assert result["opened"] == first
+        assert result["panelTitle"] == "First"
+        assert "## First" in result["texts"]
+        assert "<img> https://example.invalid" in result["texts"]
+        assert "https://example.invalid" not in result["links"]
+    else:
+        assert "<img> https://example.invalid" not in result["texts"]
+        assert result["opened"] == {"close": None, "other": second, "damaged": first}[change]
+        if change == "damaged":
+            assert any("the file is missing" in line for line in result["texts"])
+            assert any("This old note cannot be opened here." in line for line in result["texts"])
+            assert result["texts"].count("result") == 2
 
 
 @pytest.mark.integration

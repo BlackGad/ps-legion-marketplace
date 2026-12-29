@@ -10,3 +10,4 @@ class WidgetBook:
     entries: list[PageEntry]
     view: Callable[[str], View]
     context: str = ""
+    open_detail: View | None = None  # The open row can disappear while its read reports why.

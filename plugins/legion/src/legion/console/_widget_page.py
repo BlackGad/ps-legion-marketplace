@@ -127,7 +127,11 @@ class WidgetPage:
 
     def _details(self) -> View | None:
         box, row = self._box(), self._row()
-        return (row.detail if row else None) or (box.detail if box else None)
+        if row and row.detail is not None:
+            return row.detail
+        if row is None and self.opened and self.book.open_detail is not None:
+            return self.book.open_detail
+        return box.detail if box else None
 
     def _link(self) -> str:
         row = self._row()
@@ -152,7 +156,11 @@ class WidgetPage:
     def _context(self) -> str:
         entry = self._entry()
         row = self._row() if self.opened else None
-        return (row.context if row else "") or (entry.context if entry else "")
+        if row:
+            return row.context or (entry.context if entry else "")
+        if self.opened and self.book.open_detail is not None:
+            return self.book.context
+        return entry.context if entry else ""
 
     def _refresh(self) -> None:
         context = self._context()
@@ -192,7 +200,8 @@ class WidgetPage:
         if self.opened and had_details and (self._box() is None or (row and self._row() is None)):
             self._follow_opener(row.id if row and row.detail else "", self.box if self._box() is None else "")
         if (self.box and self._box() is None) or (self.row and self._row() is None):
-            if not (self.opened and row and row.detail is None and self._details() is not None):
+            detached = self.opened and book.open_detail is not None
+            if not detached and not (self.opened and row and row.detail is None and self._details() is not None):
                 if row or had_details:
                     self.notice = "The item is no longer shown."
                 self.opened = False

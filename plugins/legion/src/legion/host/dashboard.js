@@ -8,7 +8,7 @@ const silent = "If Legion was restarted, open Dashboard in Legion or run legion 
 // The browser gives each tab its own store, so a reload finds the view key and the choice again.
 const tabKey = "legion-dashboard-tab";
 let key, timer, reading = false, changed = false, attempt = 0;
-let by, selection, opened, openedProject, returnTo, data, work, known, display, projectView, roles, guardianRepairs, quietIds, previous;
+let by, selection, opened, openedProject, returnTo, data, work, known, display, projectView, historyPage, roles, guardianRepairs, quietIds, previous;
 const limitsInterval = "{limitsInterval}";
 const resetCountdown = "{resetCountdown}";
 const resetUnits = ["{resetUnits}"];
@@ -137,6 +137,7 @@ function groupId(group) {
 }
 
 function choose(id) {
+  if (opened) closePanel();
   selection = id;
   $("#notice").textContent = "";
   main.scrollTop = 0;
@@ -155,11 +156,11 @@ function navigation(group) {
 }
 
 // A panel follows its opener across readings, including when rows change order.
-function opener(parent, id, text, render, style, projectId) {
+function opener(parent, id, text, render, style, address) {
   const node = button(parent, id, text, () => {
     const before = readPlace();
     opened = id;
-    openedProject = projectId;
+    openedProject = address;
     showPanel(node);
     if (readPlace() !== before) navigate();
   }, style);
@@ -524,11 +525,52 @@ function projectCard(parent, box, rowPanel, headingPanel) {
   }
 }
 
+const pageNames = {goals:"Goals", backlog:"Backlog", history:"History"};
+
+function historyPanel(row) {
+  const openedFile = historyPage?.opened;
+  const loaded = openedFile && openedFile.address === openedProject;
+  title(row ? row.kind[0].toUpperCase() + row.kind.slice(1) : "History", row?.title ?? openedFile?.name);
+  if (row) element("div", details, row.outcome + " · " + row.when, "muted");
+  if (row?.why && (row.legacy || !loaded)) element("div", details, row.why, "reason");
+  if (!loaded) {
+    if (row?.address) element("div", details, "Loading…", "muted");
+    return;
+  }
+  const block = element("pre", details, null, "history-text");
+  openedFile.lines.forEach(({text, role}, index) => {
+    if (index) block.append("\n");
+    element("span", block, text, role);
+  });
+}
+
+function historyView() {
+  if (!historyPage) {
+    element("p", view, "Loading…", "muted");
+    return;
+  }
+  const months = Object.entries(historyPage.months);
+  if (!months.length) element("p", view, "No closed items.", "muted");
+  for (const [month, rows] of months) {
+    const card = element("section", view, null, "project-box");
+    element("h2", card, month);
+    for (const row of rows) {
+      const node = opener(card, "history:" + month + ":" + row.id, null, () => historyPanel(row), "row", row.address);
+      split(node, row.day + "  " + row.kind + "  " + row.title, row.outcome === "done" ? "" : row.outcome, "low");
+      if (row.inside) element("div", node, row.inside, "description muted");
+    }
+  }
+}
+
 function pageView(group, page) {
-  element("b", element("header", view), group.name + " › " + (page === "goals" ? "Goals" : "Backlog"), "project");
+  element("b", element("header", view), group.name + " › " + pageNames[page], "project");
   if (data.project?.id !== group.id || !projectView) return;
   const {goals, goals_box, on_its_own, backlog} = projectView;
   const {roadmap, backlog_items} = data.project;
+  if (page === "history") {
+    historyView();
+    return;
+  }
   if (page === "backlog") {
     projectCard(view, backlog, row => {
       const item = backlog_items.find(item => "backlog:" + item.id === row.id);
@@ -774,11 +816,11 @@ function draw() {
     navigation(project);
     const id = groupId(project);
     if (id !== groupKey || data.project?.id !== project.id || !projectView) continue;
-    for (const [name, box] of [["goals", projectView.goals_box], ["backlog", projectView.backlog]]) {
+    for (const [name, amount] of [["goals", projectView.goals_box.badge.text], ["backlog", projectView.backlog.badge.text], ["history", data.project.history_count]]) {
       const target = id + "/" + name;
-      const node = button(nav, target, name === "goals" ? "Goals" : "Backlog", () => choose(target), "split child-page");
+      const node = button(nav, target, pageNames[name], () => choose(target), "split child-page");
       if (target === selection) node.setAttribute("aria-current", "page");
-      if (box.badge.text) element("small", node, box.badge.text, "muted");
+      if (amount) element("small", node, amount, "muted");
     }
   }
   element("h2", nav, "Guardians");
@@ -806,6 +848,7 @@ function draw() {
   if (opened) {
     const node = find(opened);
     if (node) showPanel(node);
+    else if (page === "history" && openedProject && historyPage?.opened?.address === openedProject) showPanel({render: () => historyPanel()});
     else {
       closePanel();
       $("#notice").textContent = "That item is no longer available.";
@@ -945,7 +988,7 @@ async function read() {
     const snapshot = JSON.stringify({...answer.data, read_at:answer.data.read_at.slice(0, 16), display:answer.display});
     if (previous === snapshot) return;
     data = answer.data;
-    ({known, work:display, project:projectView, roles, guardian_repairs:guardianRepairs, quiet:quietIds} = answer.display);
+    ({known, work:display, project:projectView, history:historyPage, roles, guardian_repairs:guardianRepairs, quiet:quietIds} = answer.display);
     work = (data.runs || []).map(run => ({...run, uid:"run:" + run.id, projects:run.project ? [run.project] : []}));
     for (const g of data.guardians) {
       for (const chat of g.conversations) work.push({...chat, uid:"chat:" + chat.session + ":" + chat.id, guardian:g.id});

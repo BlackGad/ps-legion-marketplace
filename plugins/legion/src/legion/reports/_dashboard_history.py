@@ -1,0 +1,192 @@
+import json
+from calendar import month_name
+from collections import Counter
+from dataclasses import dataclass
+from datetime import datetime
+from itertools import groupby
+
+from legion.console import Cell, Lines, View
+from legion.console._box import Box
+from legion.console._box_row import BoxRow
+from legion.services.dashboard._models import ProjectDetails
+from legion.services.strategy import _history
+
+
+@dataclass(frozen=True)
+class HistoryRow:
+    id: str
+    day: str
+    kind: str
+    title: str
+    outcome: str
+    when: str
+    inside: str
+    why: str
+    address: str
+    legacy: bool
+
+
+def history_months(details: ProjectDetails) -> dict[str, list[HistoryRow]]:
+    months: dict[str, list[HistoryRow]] = {}
+    if details.history is None:
+        return months
+    for month, items in groupby(details.history.items, key=lambda item: item.date[:7]):
+        year, number = month.split("-")
+        label = f"{month_name[int(number)]} {year}" if 1 <= int(number) <= 12 else month
+        seen: Counter[str] = Counter()
+        rows = []
+        for item in items:
+            identity = json.dumps([item.kind, item.id, item.date, item.file, item.title, item.closed, item.parent])
+            seen[identity] += 1
+            rows.append(
+                HistoryRow(
+                    id=f"{identity}:{seen[identity]}",
+                    day=item.date[8:],
+                    kind=item.kind,
+                    title=item.title,
+                    outcome=item.outcome,
+                    when=f"{int(item.date[8:])} {label}",
+                    inside=item.inside,
+                    why=item.why,
+                    address=f"{details.id}/history/{item.file.removeprefix('history/')}" if item.file else "",
+                    legacy=item.closed is None,
+                )
+            )
+        months[label] = rows
+    return months
+
+
+_FACT_LABELS = {
+    "result": "What came out",
+    "reason": "Why it was dropped",
+    "description": "Description",
+    "finished": "Finished",
+    "waitingOn": "Waiting on",
+    "origin": "Origin",
+    "parkedBecause": "Why it was parked",
+}
+_PRESENTED_FACTS = {*_FACT_LABELS, "id", "kind", "title", "outcome", "closed", "tracker", "fromBacklog"}
+
+
+def _fact_lines(facts: dict[str, object]) -> list[Cell]:
+    shown = []
+    for key, label in _FACT_LABELS.items():
+        value = facts.get(key)
+        if not isinstance(value, str) or value == _history.NOT_RECORDED:
+            continue
+        if key == "finished":
+            if value == facts.get("closed"):
+                continue
+            try:
+                at = datetime.fromisoformat(value)
+            except ValueError:
+                pass
+            else:
+                value = f"{at.day} {month_name[at.month]} {at.year} at {at:%H:%M:%S} UTC"
+        shown.extend([Cell(label, role="strong"), *(Cell(line) for line in value.split("\n"))])
+    tracker = facts.get("tracker")
+    if isinstance(tracker, dict):
+        provider = tracker.get("provider", "")
+        provider = "GitHub" if provider == "github" else provider
+        shown.append(Cell(f"{provider} {tracker.get('id', '')}".strip()))
+        if url := tracker.get("url"):
+            shown.append(Cell(str(url)))
+    if facts.get("fromBacklog"):
+        shown.append(Cell("Came from the backlog"))
+    return shown
+
+
+def _story(heading: str, header: list[str], body: list[str]) -> list[Cell]:
+    facts: dict[str, object] = {}
+    extra = []
+    words = []
+    for line in header:
+        try:
+            key, value = _history.read_fact(line.removeprefix("- "))
+        except ValueError:
+            extra.append(Cell(line))
+            continue
+        if key in _PRESENTED_FACTS and isinstance(value, dict if key == "tracker" else str):
+            facts[key] = value
+        else:
+            extra.append(Cell(line))
+    for line in body:
+        if line.startswith(">"):
+            words.append(line[1:].removeprefix(" "))
+        elif line and line not in (_history.OWNER_HEADING, f"# {facts.get('title')}"):
+            extra.append(Cell(line))
+
+    shown = []
+    if heading:
+        outcome = facts.get("outcome")
+        shown.append(Cell(f"{heading} · {outcome}" if outcome else heading, role="strong"))
+    shown.extend(_fact_lines(facts))
+    if words and words != [_history.NOT_RECORDED]:
+        shown.extend([Cell("Your words", role="strong"), *(Cell(word, role="owner") for word in words)])
+    return [*shown, *extra]
+
+
+def history_lines(text: str) -> list[Cell]:
+    lines = [line.removesuffix("\r") for line in text.split("\n")]
+    if lines[:2] != ["---", _history.MARK]:
+        return [Cell(line) for line in lines]
+    closing = lines.index("---", 2)
+    body = lines[closing + 1 :]
+    if _history.INSIDE_HEADING not in body:
+        return _story("", lines[2:closing], body)
+
+    inside = body.index(_history.INSIDE_HEADING)
+    shown = _story("", lines[2:closing], body[:inside])
+    shown.extend([Cell(), Cell("Inside", role="strong")])
+    heading = ""
+    facts: list[str] = []
+    words: list[str] = []
+    for index, line in enumerate(body[inside + 1 :], inside + 1):
+        if line.startswith(("# ", "## ")):
+            shown.extend(_story(heading, facts, words))
+            return [*shown, *(Cell(line) for line in body[index:])]
+        if match := _history.INSIDE_ITEM.fullmatch(line):
+            shown.extend(_story(heading, facts, words))
+            heading = f"{match[1]} {match[2]}" if match[1] else match[2]
+            facts, words = [], []
+        elif heading and line.startswith("- "):
+            facts.append(line)
+        else:
+            words.append(line)
+    shown.extend(_story(heading, facts, words))
+    return shown
+
+
+def history_detail(details: ProjectDetails) -> list[Cell] | None:
+    opened = details.history.opened if details.history else None
+    if opened is None:
+        return None
+    if opened.problem is not None:
+        return [Cell(opened.problem, role="low")]
+    return history_lines(opened.text or "")
+
+
+def history_boxes(details: ProjectDetails, content: list[Cell] | None) -> list[Box]:
+    opened = details.history.opened if details.history else None
+    boxes = []
+    for month, rows in history_months(details).items():
+        entries = []
+        for item in rows:
+            title = f"{item.day}  {item.kind}  {item.title}"
+            state = Cell(item.outcome, role="low") if item.outcome != "done" else Cell()
+            notes = [Cell(item.inside, role="muted")] if item.inside else []
+            loaded = opened is not None and item.address == f"{details.id}/history/{opened.name}"
+            body = [Cell(item.why)] if item.why and (item.legacy or not loaded) else []
+            if loaded:
+                body.extend(content or [])
+            elif item.address:
+                body.append(Cell("Loading…"))
+            panel = View(
+                [
+                    Lines([Cell(item.kind.title(), role="muted"), Cell(item.title, role="strong"), Cell(f"{item.outcome} · {item.when}", role="muted")]),
+                    Lines(body),
+                ]
+            )
+            entries.append(BoxRow(Cell(title), state, notes, id=item.id, detail=panel, context=item.address))
+        boxes.append(Box(f"history:{month}", Cell(month), entries))
+    return boxes

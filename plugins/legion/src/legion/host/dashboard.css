@@ -36,6 +36,8 @@ h2 button { font-weight:inherit }
 .meta { font-size:12.5px }
 .reason { color:var(--detail) }
 #details .reason { white-space:pre-wrap }
+.history-text { white-space:pre-wrap; overflow-wrap:anywhere; font:inherit }
+.history-text .strong { font-weight:700 }
 .description { margin-top:3px }
 #view .description { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden }
 .goal-summary, #view > .project-box { margin-bottom:14px }

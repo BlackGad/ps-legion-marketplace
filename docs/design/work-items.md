@@ -70,6 +70,8 @@ A backlog item that is dropped gets its own file too, with the owner's words and
 
 No new lines go into the yearly history tables. The old tables and files stay as they are, and Legion reads both.
 
+A project read opens history files only when an old row names an open goal as parent. Files named as goals can show whether another goal had that title. Legion also checks files with no recognizable kind in their name and reports any damaged history files it finds there. A full history read counts the closed items it can verify, names damaged files and finds earlier milestones in the same pass. A file opens only when the project's current list names its full path inside the history folder. Links are refused.
+
 ## What comes next
 
 Inside a milestone the owner already started, the Guardian goes on in its order. When a milestone, goal or request ends, the Guardian proposes the next step and the owner chooses. After a backlog sweep the Guardian asks once. Legion orders the choices this way:
@@ -109,9 +111,9 @@ A pack is a folder with an `index.json`:
 
 ## On the dashboard
 
-**Built.** The selected project opens its Goals and Backlog pages in the terminal and browser. History, closing steps in the dashboard, and the pack and document views below are planned.
+**Built.** The selected project opens its Goals, Backlog and History pages in the terminal and browser. Closing steps in the dashboard and the pack and document views below are planned.
 
-- Goals and Backlog are entries below the selected project in the list on the left. Artifacts and History will join them.
+- Goals, Backlog and History are entries below the selected project in the list on the left. Artifacts will join them.
 - Small requests and milestones without a goal stand in the open, beside the goals.
 - A work item shows its packs. A pack opens as a simple list of its files.
 - All packs stand in one list: pinned by name, then the others by name, with their date.
@@ -132,7 +134,7 @@ The clickable drawing is [demo/work-items.html](demo/work-items.html). Open it i
 
 ### The menu
 
-The chosen project unfolds **Goals** and **Backlog** in the list on the left, with a count on each readable list. The other projects stay one line each, so the list stays short.
+The chosen project unfolds **Goals**, **Backlog** and **History** in the list on the left. History shows its count once the page loads. The other projects stay one line each, so the list stays short.
 
 ### A project
 
@@ -278,7 +280,7 @@ The packs stand on the left. The files of the chosen pack stand on the right, ab
 
 ### History
 
-What is finished or dropped, the newest first. An entry opens the whole file of that work item.
+What is finished or dropped, the newest first, in one box per month. Rows give the kind, title, any outcome other than done and what was inside. An entry shows the closed work's outcome, result, words and contents in plain text. A legacy row keeps its stored result above its note, even if the note cannot open. Old notes keep their original text. History shows the exact count of the rows it could read.
 
 ```text
  Legion            │ shop › History                                   ┃ Milestone
@@ -323,6 +325,6 @@ What is finished or dropped, the newest first. An entry opens the whole file of 
 2. Finish in one step, with confirmed drops of open descendants.
 3. Work items without a parent.
 4. What comes next, and several started goals.
-5. The dashboard menu below a project opens Goals and Backlog. History and closing steps in the dashboard are still planned.
+5. The dashboard menu below a project opens Goals, Backlog and History. Closing steps in the dashboard are still planned.
 6. Packs and their tool.
 7. Packs, search, pins and previews on the dashboard.

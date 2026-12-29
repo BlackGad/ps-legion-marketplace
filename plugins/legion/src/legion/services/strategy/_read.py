@@ -11,7 +11,12 @@ import json
 import os
 import re
 from collections import Counter, defaultdict
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import (
+    Callable,
+    Iterable,
+    Iterator,
+    Sequence,
+)
 from dataclasses import dataclass
 from pathlib import Path
 from typing import (
@@ -149,6 +154,7 @@ class _Reader:
         self.problems: list[str] = []
         self.snapshot = state is not None
         self.children: dict[str, set[str]] = {}  # A folder to the names directly inside it.
+        self.read: dict[Path, bytes] = {}  # History files already read.
         state = state or StateFiles({}, set())
         self.data = {os.path.normcase(name): data for name, data in state.files.items()}
         self.dirs = {os.path.normcase(name) for name in state.folders}
@@ -186,7 +192,17 @@ class _Reader:
         return self.data[self._key(path)].decode("utf-8") if self.snapshot else path.read_text(encoding="utf-8")
 
     def _bytes(self, path: Path) -> bytes:
-        return self.data[self._key(path)] if self.snapshot else path.read_bytes()
+        if path not in self.read:
+            if not self.snapshot:
+                self.check_history_file(path)
+            self.read[path] = self.data[self._key(path)] if self.snapshot else path.read_bytes()
+        return self.read[path]
+
+    def check_history_file(self, path: Path) -> None:
+        if self._linked(path):
+            raise ValueError("links are not followed")
+        if not path.is_file():
+            raise ValueError("the file is missing or is not a regular file")
 
     def _problem(self, path: Path, text: str) -> None:
         problem = f"{path.relative_to(self.root).as_posix()}: {text}"
@@ -309,14 +325,11 @@ class _Reader:
                 found[item.id] = item
         return self._arrange(found, folder / "order.json", str)
 
-    def closed(self, prefix: str) -> list[ClosedItem]:
+    def table_rows(self, prefix: str) -> list[ClosedItem]:
         rows: list[ClosedItem] = []
-        read: dict[Path, bytes] = {}  # Each file is read once.
-        folder = self.root / "history"
-        for path in self._files(folder, f"{prefix}-", ".md"):
+        for path in self._files(self.root / "history", f"{prefix}-", ".md"):
             try:
-                read[path] = self._bytes(path)
-                lines = read[path].decode("utf-8").splitlines()
+                lines = self._bytes(path).decode("utf-8").splitlines()
             except (OSError, ValueError) as error:
                 self._problem(path, _first_line(error))
                 continue
@@ -336,15 +349,26 @@ class _Reader:
                         rows.append(ClosedItem.model_validate({**row, "file": None if cells[7] == "-" else f"history/{cells[7]}"}))
                 except ValueError as error:
                     self._problem(path, f"line {number}: {_first_line(error)}")
-        for path in self._files(folder, "", ".md"):
+        return rows
+
+    def history_files(self) -> list[Path]:
+        return self._files(self.root / "history", "", ".md")
+
+    def file_items(self, paths: Iterable[Path]) -> list[ClosedItem]:
+        items: list[ClosedItem] = []
+        for path in paths:
             try:
-                item = _history.read(path.name, read[path] if path in read else self._bytes(path))
+                item = _history.read(path.name, self._bytes(path))
             except (OSError, ValueError) as error:
                 self._problem(path, _first_line(error))
                 continue
-            if item is not None and (item.kind == "backlog") == (prefix == "backlog"):
-                rows.append(item)
-        return rows
+            if item is not None:
+                items.append(item)
+        return items
+
+    def closed(self, prefix: str) -> list[ClosedItem]:
+        files = [item for item in self.file_items(self.history_files()) if (item.kind == "backlog") == (prefix == "backlog")]
+        return [*self.table_rows(prefix), *files]
 
 
 @dataclass(frozen=True)
@@ -353,25 +377,86 @@ class MilestoneHistory:
     problems: list[str]
 
 
-def milestone_history(repo: Path, roadmap: GoalList) -> dict[str, MilestoneHistory]:
-    goals = [goal for goal in roadmap.goals if goal.status not in ("done", "dropped")]
-    if not goals:
-        return {}
-    # History keeps the parent title, without its ID.
+@dataclass(frozen=True)
+class HistoryFile:
+    name: str
+    text: str | None = None
+    problem: str | None = None
+
+
+@dataclass(frozen=True)
+class ClosedList:
+    items: list[ClosedItem]
+    problems: list[str]
+    milestones: dict[str, MilestoneHistory]
+    opened: HistoryFile | None
+
+
+def _age(row: ClosedItem) -> tuple[str, str]:
+    # A history file is newer than a table row of its day.
+    return row.date, row.closed or ""
+
+
+def history_outline(repo: Path, roadmap: GoalList) -> dict[str, MilestoneHistory]:
     reader = _Reader(repo)
-    closed = reader.closed("goals")
+    rows = reader.table_rows("goals")
+    # Only legacy rows name parents. Read closed goals when their titles could make those rows ambiguous.
+    parents = {row.parent for row in rows if row.kind == "milestone"}
+    if any(goal.title in parents and goal.status not in ("done", "dropped") for goal in roadmap.goals):
+        rows += reader.file_items(path for path in reader.history_files() if _history.closed_kind(path.name) in ("goal", None))
+    return _milestone_history(roadmap, rows, reader.problems)
+
+
+def _milestone_history(roadmap: GoalList, rows: list[ClosedItem], problems: list[str]) -> dict[str, MilestoneHistory]:
     titles = Counter(goal.title for goal in roadmap.goals)
-    titles.update(row.title for row in closed if row.kind == "goal")
+    titles.update(row.title for row in rows if row.kind == "goal")
     done: dict[str, list[str]] = defaultdict(list)
-    for row in closed:
+    for row in rows:
         if row.kind == "milestone" and row.outcome == "done":
             done[row.parent].append(row.title)
     return {
-        goal.id: MilestoneHistory(done[goal.title], reader.problems)
-        if titles[goal.title] == 1
-        else MilestoneHistory([], ["More than one goal has this title. Earlier milestones are not known.", *reader.problems])
-        for goal in goals
+        goal.id: MilestoneHistory(done[goal.title], problems) if titles[goal.title] == 1 else MilestoneHistory([], ["More than one goal has this title. Earlier milestones are not known.", *problems])
+        for goal in roadmap.goals
+        if goal.status not in ("done", "dropped")
     }
+
+
+# Every closed item, the newest first.
+def closed_list(repo: Path, roadmap: GoalList | None = None, *, name: str | None = None) -> ClosedList:
+    reader = _Reader(repo)
+    items = [*reader.table_rows("goals"), *reader.table_rows("backlog"), *reader.file_items(reader.history_files())]
+    milestones = _milestone_history(roadmap, items, reader.problems) if roadmap is not None else {}
+    # Reversed first: of two rows of one day, the later line is the newer.
+    items.reverse()
+    items.sort(key=_age, reverse=True)
+    opened = _open_history(reader, items, name) if name is not None else None
+    return ClosedList(items, reader.problems, milestones, opened)
+
+
+def _open_history(reader: _Reader, items: list[ClosedItem], name: str) -> HistoryFile:
+    file = f"history/{name}"
+    missing = "This file is no longer in the history."
+    old_note = "This old note cannot be opened here."
+    matches = [item for item in items if item.file == file]
+    legacy = any(item.closed is None for item in matches)
+    if not name.endswith(".md") or re.search(r"[:\\\x00-\x1f]", name) or any(not part or part.endswith((".", " ")) for part in name.split("/")):
+        return HistoryFile(name, problem=old_note if legacy else missing)
+    problem = next((problem for problem in reader.problems if problem.startswith(file + ": ")), None)
+    if not matches or problem is not None:
+        if legacy and problem is not None:
+            problem = f"{old_note} {problem.removeprefix(file + ': ')}"
+        return HistoryFile(name, problem=problem or missing)
+    path = reader.root / file
+    try:
+        if path in reader.read:
+            reader.check_history_file(path)
+        data = reader._bytes(path)
+        if "/" in name:
+            _history.read(path.name, data)
+        return HistoryFile(name, text=data.decode("utf-8"))
+    except (OSError, ValueError) as error:
+        message = f"{old_note} {_first_line(error)}" if legacy else f"{file}: {_first_line(error)}"
+        return HistoryFile(name, problem=message)
 
 
 def goals_list(repo: Path, all_items: bool = False, state: StateFiles | None = None) -> GoalList:
@@ -458,7 +543,7 @@ def _closed_match(reader: _Reader, prefix: str, reference: str, all_items: bool)
     rows = [row for row in reader.closed(prefix) if row.id == reference] if all_items else []
     if rows:
         # The newest of them: a task number can be used again. A history file is newer than a table row of its day.
-        newest = max(reversed(rows), key=lambda row: (row.date, row.closed or ""))
+        newest = max(reversed(rows), key=_age)
         tied = [str(row.file) for row in rows if newest.closed and row.closed == newest.closed]
         if len(tied) > 1:
             raise StrategyError(f"item {reference} is in several history files of the same time: {', '.join(tied)}; read them")
