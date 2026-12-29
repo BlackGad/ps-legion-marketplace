@@ -312,11 +312,12 @@ class DashboardReader:
             roadmap = goals_list(path) if key == selected or linked else None
             reading = roadmap or headings(path)
             work = self._goals_in_work(reading.goals, linked, roadmap.milestones if roadmap else [])
-            goal, milestone = work[0] if work else current_roadmap(reading.goals)
+            lead = work[0] if work else current_roadmap(reading.goals)
+            goal, milestone = lead
             for problem in reading.problems:
                 self._problem("project", problem, key)
             if key == selected and roadmap is not None:
-                details = self._details(key, roadmap, work, letters)
+                details = self._details(key, roadmap, lead, work, letters)
             projects.append(
                 DashboardProject(
                     id=key,
@@ -364,7 +365,9 @@ class DashboardReader:
         key, *page = place.split("/", 2)
         path = self.paths.get(key)
         detail = len(page) == 2 and page[0] == "goals" and page[1].startswith(("goal:", "milestone:", "task:"))
-        if path is not None and (not page or (len(page) == 1 and page[0] in PROJECT_PAGES) or detail):
+        if page and not detail and (len(page) != 1 or page[0] not in PROJECT_PAGES):
+            raise UnknownDashboardPageError("This page is no longer available.")
+        if path is not None:
             if self._sealed(path):
                 return key
             if not page:
@@ -385,13 +388,13 @@ class DashboardReader:
             raise ValueError("No Guardian has read this project yet.")
         return key
 
-    def _details(self, key: str, roadmap: GoalList, work: list[tuple[Goal, Milestone | None]], letters: dict[str, list[InboxRow]] | None) -> ProjectDetails:
+    def _details(self, key: str, roadmap: GoalList, lead: tuple[Goal | None, Milestone | None], work: list[tuple[Goal, Milestone | None]], letters: dict[str, list[InboxRow]] | None) -> ProjectDetails:
         path = self.paths[key]
         backlog = backlog_list(path)
         for problem in backlog.problems:
             self._problem("project", problem, key)
         history = milestone_history(path, roadmap)
-        goal, milestone = work[0] if work else current_roadmap(roadmap.goals)
+        goal, milestone = lead
         return ProjectDetails(
             id=key,
             roadmap=roadmap,

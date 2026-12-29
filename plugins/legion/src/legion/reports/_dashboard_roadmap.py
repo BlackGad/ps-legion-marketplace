@@ -251,6 +251,10 @@ def _goal(details: ProjectDetails, goal: Goal, current: Milestone | None, histor
     return GoalDisplay(goal, steps, notes, badge, row)
 
 
+def list_badge(amount: int, problems: list[str]) -> Cell:
+    return Cell(str(amount), role="muted") if amount or not problems else Cell()
+
+
 def _on_its_own(details: ProjectDetails, closing: dict[str, list[BoxRow]], *, terminal: bool) -> Box:
     rows = []
     for milestone in details.roadmap.milestones:
@@ -272,7 +276,7 @@ def _on_its_own(details: ProjectDetails, closing: dict[str, list[BoxRow]], *, te
         row = _task_entry(details, task) if terminal else _task_row(task)
         notes = [*_description(task.description, preview=True), *_description(task.pause_note, preview=True), *_description(task.waiting_on, preview=True)]
         rows.append(replace(row, label=Cell(f"task · {task.title}"), notes=notes, context=_context(details, row.id)))
-    return Box("on-its-own", Cell("On its own"), rows or [BoxRow(Cell("Not known" if details.roadmap.problems else "No open items", role="muted"))], Cell(str(len(rows))))
+    return Box("on-its-own", Cell("On its own"), rows or [BoxRow(Cell("Not known" if details.roadmap.problems else "No open items", role="muted"))], list_badge(len(rows), details.roadmap.problems))
 
 
 def _backlog_box(details: ProjectDetails, *, terminal: bool, preview: bool) -> Box:
@@ -286,7 +290,7 @@ def _backlog_box(details: ProjectDetails, *, terminal: bool, preview: bool) -> B
     if preview and details.backlog > len(rows):
         rows.append(BoxRow(Cell(f"{details.backlog - len(rows)} more", role="muted")))
     empty = "Not known" if details.backlog_problems else "No open items"
-    badge = Cell(str(details.backlog)) if details.backlog or not details.backlog_problems else Cell()
+    badge = list_badge(details.backlog, details.backlog_problems)
     return Box("backlog", Cell("Backlog"), rows or [BoxRow(Cell(empty, role="muted"))], badge)
 
 
@@ -305,16 +309,20 @@ def project_display(details: ProjectDetails, *, terminal: bool = True, printed: 
     shown_ids = {display.goal.id for display in shown}
     hidden = [display.goal for display in goals if display.goal.id not in shown_ids]
     footer = None
-    if goals or standalone.badge.text != "0":
+    own_open = standalone.badge.text not in ("", "0")
+    has_goals_page = bool(goals) or own_open
+    backlog_count = count(details.backlog, "backlog item") if details.backlog and not printed else ""
+    if has_goals_page or backlog_count:
         paused_hidden = [goal for goal in hidden if goal.status == "paused"]
         paused_name = f"Also paused: {paused_hidden[0].title}" if paused_hidden else ""
         if len(paused_hidden) > 1:
             paused_name += f" +{len(paused_hidden) - 1}"
         more = len(hidden) - len(paused_hidden)
-        own = f"On its own · {standalone.badge.text} open" if standalone.badge.text != "0" else ""
-        words = " · ".join(filter(None, [paused_name, count(more, "more goal") if more else "", own]))
+        own = f"On its own · {standalone.badge.text} open" if own_open else ""
+        words = " · ".join(filter(None, [backlog_count, paused_name, count(more, "more goal") if more else "", own]))
         if words or not printed:
-            footer = BoxRow(Cell(words or "All goals", role="muted"), id="more-goals", target=f"project:{details.id}/goals" if not printed else "")
+            page = "goals" if has_goals_page else "backlog"
+            footer = BoxRow(Cell(words or "All goals", role="muted"), id="more-goals", target=f"project:{details.id}/{page}" if not printed else "")
 
     top = []
     single = len(shown) == 1
@@ -357,5 +365,5 @@ def project_display(details: ProjectDetails, *, terminal: bool = True, printed: 
     )
     rows = [goal.row for goal in goals]
     empty = "Not known" if details.roadmap.problems else "No open goals"
-    goals_box = Box("goals", Cell("Goals"), rows or [BoxRow(Cell(empty, role="muted"))], Cell(str(len(rows))))
+    goals_box = Box("goals", Cell("Goals"), rows or [BoxRow(Cell(empty, role="muted"))], list_badge(len(rows), details.roadmap.problems))
     return ProjectDisplay(goals, goals_box, top, milestone, standalone, _backlog_box(details, terminal=terminal, preview=printed), closing if not terminal else {}, details.opened_words)

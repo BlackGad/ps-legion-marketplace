@@ -314,9 +314,10 @@ def test_the_page_of_one_project_shows_its_parts_in_order(tmp_path: Path, monkey
     assert "The end of the description." not in text
     assert "Compare three hosts" not in text
     assert "1 more goal" in text
-    assert browser_read(place, repo_key(shop))["display"]["project"]["top"][-1]["footer"]["label"]["text"] == "1 more goal"
+    assert browser_read(place, repo_key(shop))["display"]["project"]["top"][-1]["footer"]["label"]["text"] == "7 backlog items · 1 more goal"
     reading = source.read()
     book = DashboardPage(report(place), color=False).read(repo_key(shop))
+    assert "7 backlog items · 1 more goal" in drawn_view(book.view(f"project:{repo_key(shop)}"), 72)
     panels = {
         box.title.text: drawn_view(box.detail, 46) for piece in book.view(f"project:{repo_key(shop)}").pieces if isinstance(piece, BoxGrid) for column in piece.columns for box in column if box.detail
     }
@@ -480,14 +481,64 @@ def test_live_dashboard_reaches_goal_and_milestone_panels(tmp_path: Path, monkey
         visiting.result()
 
 
+def moving_goals(place: DashboardHome) -> tuple[Path, str]:
+    shop = place.project("shop", "First goal")
+    first = "20260501-110100-0001"
+    write_json(shop / f".legion/state/goals/{GOAL}/milestones/{first}/milestone.json", item(first, "Catalogue", "active", goalId=GOAL))
+    for number, title in enumerate(("Second goal", "Third goal", "Fourth goal"), 2):
+        identifier = f"20260501-110000-{number:04x}"
+        folder = shop / ".legion/state/goals" / identifier
+        write_json(folder / "goal.json", item(identifier, title, "active"))
+        if number == 4:
+            milestone = folder / "milestones" / MILESTONE
+            write_json(milestone / "milestone.json", item(MILESTONE, "Payment", "active", goalId=identifier))
+            write_tasks(milestone, identifier, MILESTONE, [("1", "Card form", "active", None)])
+    return shop, "20260501-110000-0003"
+
+
+def test_an_open_goal_follows_its_place_on_the_terminal_page(place: DashboardHome, monkeypatch: pytest.MonkeyPatch) -> None:
+    shop, _ = moving_goals(place)
+    page = DashboardPage(report(place), color=False, interval=0.05)
+    with terminal(monkeypatch, None, columns=116, rows=36) as screen, ThreadPoolExecutor(max_workers=1) as driver:
+        pipe = cast(PipeInput, get_app_session().input)
+
+        def current() -> str:
+            return "\n".join(shown(screen.getvalue(), 116, 36))
+
+        def see(word: str) -> None:
+            eventually(lambda: word in current(), word, timeout=5)
+
+        def visit() -> None:
+            try:
+                see("Quiet  shop")
+                pipe.send_text("\x1b[B\r")
+                see("Also in work")
+                pipe.send_text("\x1b[B\x1b[B\r")
+                see("┃ Third goal")
+                place.run("form", "river", shop, "Build form", task_key=f"{MILESTONE}/1")
+                eventually(lambda: re.search(r"│ +Third goal", current()) is not None, "Third goal moves to its row", timeout=5)
+                assert "┃ Third goal" in current()
+                place.change("DELETE FROM dispatches WHERE id = ?", "form")
+                eventually(lambda: re.search(r"╭─ +Third goal", current()) is not None, "Third goal returns to its box", timeout=5)
+                assert "┃ Third goal" in current()
+                assert "no longer shown" not in current()
+                pipe.send_text("\x1b")
+                see("❯ Third goal")
+            finally:
+                pipe.send_text("\x03")
+
+        visiting = driver.submit(visit)
+        with suppress(KeyboardInterrupt):
+            page.show()
+        visiting.result()
+
+
 def test_the_goal_footer_opens_the_goals_page(place: DashboardHome, monkeypatch: pytest.MonkeyPatch) -> None:
     shop = place.project("shop", "Open the spring shop", "Payment")
     assert "more goal" not in drawn(report(place, project=shop))
     assert browser_read(place, repo_key(shop))["display"]["project"]["top"][-1]["footer"]["target"] == f"project:{repo_key(shop)}/goals"
     other = "20260601-100200-a001"
     write_json(shop / f".legion/state/goals/{other}/goal.json", item(other, "Second goal", "planned"))
-    # Enough tasks to push the other goals below the first screen of the panel.
-    write_tasks(shop / f".legion/state/goals/{GOAL}/milestones/{MILESTONE}", GOAL, MILESTONE, [(str(n), f"Task {n}", "planned", None) for n in range(1, 41)])
     page = DashboardPage(report(place), color=False, interval=0.1)
     with terminal(monkeypatch, None, columns=104, rows=34) as screen, ThreadPoolExecutor(max_workers=1) as driver:
         pipe = cast(PipeInput, get_app_session().input)
@@ -1692,6 +1743,22 @@ def test_a_damaged_entry_of_the_list_is_named_inside_the_home(place: DashboardHo
     assert problem.fix == "Look at it"
     assert str(place.home) not in problem.message
     assert [item.name for item in data.projects] == ([] if damage == "list link" else ["blog"])
+    browser_read(place, f"{repo_key(shop)}/goals", status=404)
+
+
+@pytest.mark.parametrize("page", ["goals", "backlog"])
+def test_an_unreadable_project_list_has_no_count(place: DashboardHome, page: str) -> None:
+    shop = place.project("shop")
+    folder = shop / ".legion/state"
+    damaged = folder / f"goals/{GOAL}/goal.json" if page == "goals" else folder / f"backlog/{GOAL}.json"
+    write_json(damaged, {})
+    address = f"{repo_key(shop)}/{page}"
+    book = DashboardPage(report(place), color=False).read(address)
+    identity = f"project:{address}"
+    assert next(entry.badge.text for entry in book.entries if entry.id == identity) == ""
+    assert "Not known" in drawn_view(book.view(identity))
+    display = browser_read(place, address)["display"]["project"]
+    assert display["goals_box" if page == "goals" else "backlog"]["badge"]["text"] == ""
 
 
 def test_a_run_outlives_its_guardian_and_the_seal_of_its_project(place: DashboardHome) -> None:

@@ -192,6 +192,17 @@ class WidgetPage:
         if context != self.book.context:
             self.reading.request()
 
+    def _follow_opener(self, *identities: str) -> None:
+        boxes = self._boxes()
+        for identity in filter(None, identities):
+            for box in boxes:
+                if box.id == identity and box.detail:
+                    self._focus_box(box.id)
+                    return
+                if any(row.id == identity and row.detail for row in box.rows):
+                    self.box, self.row, self.focus = box.id, identity, "row"
+                    return
+
     def _publish(self, book: WidgetBook) -> None:
         wanted = self._context()
         if book.context != wanted:
@@ -215,6 +226,8 @@ class WidgetPage:
             self.notice = "The item is no longer shown."
         if row and row.fallback and self._row() is None:
             self.row = row.fallback
+        if self.opened and had_details and (self._box() is None or (row and self._row() is None)):
+            self._follow_opener(row.id if row and row.detail else "", self.box if self._box() is None else "")
         if (self.box and self._box() is None) or (self.row and self._row() is None):
             if not (self.opened and row and row.detail is None and self._details() is not None):
                 if row or had_details:
