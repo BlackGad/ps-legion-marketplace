@@ -11,7 +11,13 @@ from legion.console import (
 from legion.console._box import Box
 from legion.console._box_row import BoxRow
 from legion.console._view import Gutter, Piece
-from legion.core._strategy_models import Goal, Milestone, Task
+from legion.core._strategy_models import (
+    NO_GOAL_TITLE,
+    NO_MILESTONE_TITLE,
+    Goal,
+    Milestone,
+    Task,
+)
 from legion.reports._dashboard_work import count, progress
 from legion.services.dashboard._models import DashboardProject, ProjectDetails
 
@@ -21,9 +27,20 @@ NO_MILESTONES = "No milestones yet"
 UNKNOWN_HISTORY = "Earlier milestones · Not known"
 
 
+# A heading for work without a parent. The views read it like a goal or a milestone.
+@dataclass(frozen=True)
+class OnItsOwn:
+    title: str
+    milestones: "list[Milestone | OnItsOwn]" = field(default_factory=list)
+    tasks: list[Task] = field(default_factory=list)
+    id: str = "on-its-own"
+    status: str = ""
+    description: str | None = None
+
+
 @dataclass(frozen=True)
 class OtherGoal:
-    goal: Goal
+    goal: Goal | OnItsOwn
     done: list[str]
     notice: str
 
@@ -125,9 +142,6 @@ def project_display(project: DashboardProject, details: ProjectDetails, *, termi
     goal, current = details.goal, details.milestone
     backlog = _backlog_box(project, details)
     empty = Box("milestone", Cell("Current milestone"), [BoxRow(Cell("Not known" if details.roadmap.problems else "None", role="muted"))])
-    if not goal:
-        label = "Roadmap not available" if details.roadmap.problems else "None planned"
-        return ProjectDisplay(Box("goal", Cell("Goal"), [BoxRow(Cell(label, role="muted"))]), empty, backlog, [], [], [])
     others: list[OtherGoal] = []
     for other in details.roadmap.goals:
         if other is goal or other.id not in details.milestone_history:
@@ -136,6 +150,21 @@ def project_display(project: DashboardProject, details: ProjectDetails, *, termi
         milestones = [item for item in other.milestones or [] if item.status != "dropped"]
         notice = UNKNOWN_HISTORY if history.problems else NO_MILESTONES if not history.done and not milestones else ""
         others.append(OtherGoal(other.model_copy(update={"milestones": milestones}), history.done, notice))
+    other_count = len(others)
+    standalone: list[Milestone | OnItsOwn] = [*details.roadmap.milestones]
+    if details.roadmap.tasks:
+        standalone.append(OnItsOwn(NO_MILESTONE_TITLE, tasks=details.roadmap.tasks))
+    if standalone:
+        others.append(OtherGoal(OnItsOwn(NO_GOAL_TITLE, standalone), [], ""))
+    open_count = sum(item.status not in ("done", "dropped") for item in [*details.roadmap.milestones, *details.roadmap.tasks])
+    footer = " · ".join([*([count(other_count, "more goal")] if other_count else []), *([f"{NO_GOAL_TITLE} · {open_count} open"] if standalone else [])])
+    if not goal:
+        label = "Roadmap not available" if details.roadmap.problems else "None planned"
+        box = Box("goal", Cell("Goal"), [BoxRow(Cell(label, role="muted"))])
+        if others:
+            detail = View(_other_goals(others)) if terminal else None
+            box = Box("goal", Cell("Goal"), [], detail=detail, intro=[Cell(label, role="strong")], footer=BoxRow(Cell(footer, role="muted"), id="more-goals", detail=detail))
+        return ProjectDisplay(box, empty, backlog, [], [], others)
     steps = [MilestoneStep(Cell(name), Cell("done", role="done"), mark=Cell("●  ", role="done"), stage="past") for name in details.done_milestones]
     next_state = "next"
     for milestone in goal.milestones or []:
@@ -180,7 +209,7 @@ def project_display(project: DashboardProject, details: ProjectDetails, *, termi
     notes.extend(Cell(problem, role="low") for problem in details.history_problems)
     own = _goal_detail(goal, steps, badge, notes) if terminal else []
     detail = View([*own, *_other_goals(others)]) if terminal else None
-    more = BoxRow(Cell(count(len(others), "more goal"), role="muted"), id="more-goals", detail=detail, anchor=len(own)) if others else None
+    more = BoxRow(Cell(footer, role="muted"), id="more-goals", detail=detail, anchor=len(own)) if others else None
     goal_box = Box("goal", Cell("Goal"), [*steps] if terminal else [], badge, detail, intro=intro, timeline=True, footer=more)
     return ProjectDisplay(goal_box, _milestone_box(current, steps[done]) if current else empty, backlog, steps, notes, others, done if current else None)
 

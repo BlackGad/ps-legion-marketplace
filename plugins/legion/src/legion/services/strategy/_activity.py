@@ -20,6 +20,8 @@ from legion.core._home import (
 from legion.core._launch_record import GuardianLaunch, is_member
 from legion.core._run import RunResult
 from legion.core._strategy_models import (
+    NO_GOAL,
+    NO_MILESTONE,
     TAG_REGEX,
     ActivityEntry,
     ActivityLog,
@@ -249,6 +251,19 @@ class StrategySession:
         trailer = max(_trailer_tags(self.state, latest=True), default="")
         logged = self.activity.newest() if self.activity is not None else ""
         return issue_tag(max(self.head.last, trailer, logged))
+
+    # The last commit that holds this file, or nothing when the state never had it.
+    def last_commit(self, path: Path) -> str:
+        failure = "could not read the state's Git history"
+        try:
+            if git(self.state, "ls-tree", "HEAD", "--", str(path), failure=failure):
+                return "HEAD"
+            parents = git(self.state, "log", "-1", "--first-parent", "--format=%P", "--diff-filter=D", "--", str(path), failure=failure)
+            return parents.strip().partition(" ")[0]
+        except RepositoryError as error:
+            if _unborn(self.state):
+                return ""
+            raise StrategyError(str(error)) from None
 
     def tags_for(self, names: Iterable[str]) -> dict[str, str]:
         # An interrupted write blocks every tag; a file the table does not know has no tag yet.
@@ -512,11 +527,15 @@ def _repo_of(repo: Path, current: StrategySession | None) -> Path:
 
 
 def goals_list_files(report: GoalList) -> list[str]:
-    files = ["goals/order.json"]
-    for goal in report.goals:
-        base = f"goals/{goal.id}"
+    # Adding a small request needs the counter and the order; finishing one also needs its two files.
+    small = f"goals/{NO_GOAL}/milestones/{NO_MILESTONE}"
+    files = ["goals/order.json", f"{small}/milestone.json", f"{small}/tasks/order.json"]
+    files += [f"{small}/tasks/{task.id}{suffix}" for task in report.tasks for suffix in (".json", ".md")]
+    parents = [(goal.id, goal.milestones or []) for goal in report.goals]
+    for goal_id, milestones in [*parents, *([(NO_GOAL, report.milestones)] if report.milestones else [])]:
+        base = f"goals/{goal_id}"
         files += [f"{base}/goal.json", f"{base}/milestones/order.json"]
-        for milestone in goal.milestones or []:
+        for milestone in milestones:
             folder = f"{base}/milestones/{milestone.id}"
             files.append(f"{folder}/milestone.json")
             if milestone.task_counts is None:
@@ -549,7 +568,7 @@ def goal_show_files(current: StrategySession, report: GoalShow, reference: str) 
 
 def _compact_goals(report: GoalList) -> GoalList:
     goals = [goal.model_copy(update={"milestones": [_read.count_finished_tasks(milestone) for milestone in goal.milestones or []]}) for goal in report.goals]
-    return report.model_copy(update={"goals": goals})
+    return report.model_copy(update={"goals": goals, "milestones": [_read.count_finished_tasks(item) for item in report.milestones]})
 
 
 def goals_list(repo: Path, all_items: bool = False) -> GoalList:
@@ -586,7 +605,7 @@ def strategy_brief(root: Path) -> tuple[StrategySummary, list[Milestone], dict[s
         with _read_session(root, resolved=True) as current:
             state = _state_of(current)
             goals, backlog = _read.goals_list(root, state=state), _read.backlog_list(root, state=state)
-            summary = _read.summarize(goals.goals, len(backlog.items))
+            summary = _read.summarize(goals, len(backlog.items))
             compact = _compact_goals(goals)
             finished = [milestone for goal in compact.goals for milestone in goal.milestones or [] if milestone.task_counts is not None]
             if current is None:

@@ -119,13 +119,14 @@ def _collection[T](items: list[T], command: str, *, full: bool = False, read_fai
 
 def _strategy(repo: Path, *, full: bool) -> BriefStrategy:
     current, finished, tags, interrupted = _activity.strategy_brief(repo)
-    partial = not full and max(len(current.tasks), len(current.waiting), len(finished)) > MAX_ITEMS
+    partial = not full and max(len(current.tasks), len(current.waiting), len(current.on_its_own), len(finished)) > MAX_ITEMS
     return BriefStrategy(
         goal=current.goal,
         finished_milestones=finished if full else finished[:MAX_ITEMS],
         milestone=current.milestone,
         tasks=current.tasks if full else current.tasks[:MAX_ITEMS],
         waiting=current.waiting if full else current.waiting[:MAX_ITEMS],
+        on_its_own=current.on_its_own if full else current.on_its_own[:MAX_ITEMS],
         backlog=current.backlog,
         partial=partial,
         full_read=FULL_TAKEOVER if partial else None,

@@ -24,7 +24,7 @@ def write_request(group: Group, arguments: dict[str, object], stores: Stores, ca
     with _activity.session(repo, stores, operation="write", caller=caller) as current:
         state = current.state
         try:
-            outcome = ChangePlanner(Places(state), current.tags_for, tags).plan(group, action, item, why, intent)
+            outcome = ChangePlanner(Places(state, current.last_commit), current.tags_for, tags).plan(group, action, item, why, intent)
         except RevisionChangedError as error:
             seen = tags.get(error.file)
             if seen and _activity.TAG_PATTERN.fullmatch(seen) and seen != current.tags_for([error.file])[error.file]:

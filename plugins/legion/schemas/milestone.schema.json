@@ -279,6 +279,18 @@
       "pattern": "^\\d{8}-\\d{6}-[0-9a-f]{4}$",
       "type": "string"
     },
+    "lastNumber": {
+      "anyOf": [
+        {
+          "minimum": 0,
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
     "tasks": {
       "anyOf": [
         {

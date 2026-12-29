@@ -4,6 +4,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Optional
 
+from legion.core._strategy_models import NO_GOAL, NO_MILESTONE
+
 
 @dataclass(frozen=True)
 class Place:
@@ -39,6 +41,15 @@ class Place:
         if self.kind in ("goal", "milestone"):
             return self.folder / f"{self.kind}.md"
         return self.collection / f"{self.id}.md"
+
+    @property
+    def on_its_own(self) -> bool:
+        return self.goal == NO_GOAL and (self.kind == "milestone" or self.milestone == NO_MILESTONE)
+
+    # Work without a parent leaves for the history when it ends.
+    @property
+    def leaves(self) -> bool:
+        return self.kind in ("goal", "backlog") or self.on_its_own
 
     # The place of what lies inside: only its folder and order count.
     @property

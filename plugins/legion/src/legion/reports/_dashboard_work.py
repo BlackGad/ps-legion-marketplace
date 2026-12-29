@@ -11,7 +11,7 @@ from legion.console import (
 )
 from legion.console._box_row import BoxRow
 from legion.console._cell import CellRole
-from legion.core._strategy_models import Milestone
+from legion.core._strategy_models import NO_MILESTONE, Milestone
 from legion.reports._name_cells import account_cell, account_tools, activity_cell
 from legion.services.dashboard._models import (
     Dashboard,
@@ -22,6 +22,7 @@ from legion.services.dashboard._models import (
 from legion.services.dispatch._run_state import UNDER_WORK
 from legion.services.dispatch._wait import elapsed_minutes
 from legion.services.sessions._session import activity_text
+from legion.services.strategy._read import small_request_label
 
 type Work = DashboardRun | DashboardConversation
 
@@ -130,7 +131,11 @@ def roadmap_status(data: Dashboard, project_id: str) -> str:
 def _task_detail(data: Dashboard, task_key: str, project: DashboardProject | None) -> tuple[Cell, Milestone | None]:
     milestone_id, _, task_id = task_key.partition("/")
     details = data.project if project and data.project and data.project.id == project.id else None
-    milestone = next((milestone for goal in details.roadmap.goals for milestone in goal.milestones or [] if milestone.id == milestone_id), None) if details else None
+    if milestone_id == NO_MILESTONE:
+        task = next((task for task in details.roadmap.tasks if task.id == task_id), None) if details else None
+        return Cell(small_request_label(task_id, task.title if task else None), role="id"), None
+    milestones = [*details.roadmap.milestones, *(item for goal in details.roadmap.goals for item in goal.milestones or [])] if details else []
+    milestone = next((item for item in milestones if item.id == milestone_id), None)
     if milestone is None:
         word = roadmap_status(data, project.id) if project and (details is None or details.roadmap.problems) else "Not known"
         return Cell(f"Task {task_id} · {word}", role="muted"), None

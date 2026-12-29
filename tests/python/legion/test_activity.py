@@ -34,6 +34,8 @@ from legion.services.strategy import (
     activity as read_log,
 )
 from strategy_fixtures import (
+    SMALL_COUNTER,
+    SMALL_ORDER,
     DOCS,
     GOAL,
     ITEM_ONE,
@@ -695,6 +697,8 @@ def test_goals_list_tags_cover_items_and_orders(local: Path) -> None:
     milestones = f"goals/{GOAL}/milestones"
     expected = {
         "goals/order.json": tag,
+        SMALL_COUNTER: "none",
+        SMALL_ORDER: "none",
         f"goals/{GOAL}/goal.json": tag,
         f"goals/{SIDE}/goal.json": tag,
         f"{milestones}/order.json": tag,
@@ -987,7 +991,7 @@ def test_unborn_branch_is_not_a_failure(tmp_path: Path) -> None:
     (repo / STATE).mkdir(parents=True, exist_ok=True)
     git(repo, "add", "--", ".legion/configuration", ".legion/scripts")
     report = goals_list(repo)
-    assert (report.tags, report.interrupted) == ({"goals/order.json": "none"}, None)
+    assert (report.tags, report.interrupted) == ({"goals/order.json": "none", SMALL_COUNTER: "none", SMALL_ORDER: "none"}, None)
     assert store(repo, HEAD) == {"last": entries(repo)[0]["tag"], "pending": None}
     # Unsaved state files keep a lost head from being rebuilt, but the read still answers.
     seed(repo)
@@ -1010,7 +1014,7 @@ def test_only_a_confirmed_missing_branch_ref_means_no_trailers(local: Path, monk
         with pytest.raises(StrategyError, match="could not read strategy tags from Git"):
             goals_list(local)
     else:
-        assert goals_list(local).tags == {"goals/order.json": "none"}
+        assert goals_list(local).tags == {"goals/order.json": "none", SMALL_COUNTER: "none", SMALL_ORDER: "none"}
 
 
 def test_scaffold_files_that_git_does_not_track_never_enter_the_guard(busy: Path, monkeypatch: pytest.MonkeyPatch) -> None:
