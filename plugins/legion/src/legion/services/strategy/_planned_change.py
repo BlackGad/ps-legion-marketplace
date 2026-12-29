@@ -80,7 +80,7 @@ def _utc_text(moment: datetime) -> str:
 
 
 def _finished(item: Any, outcome: str, result: str, finished: str | None) -> Any:
-    updated = {"status": outcome, "result": result, "finished_at": finished, "revision": item.revision + 1}
+    updated = {"status": outcome, "result": result, "finished_at": finished, "revision": item.revision + 1, "pause_note": None, "paused_at": None}
     if hasattr(item, "stage"):
         updated["stage"] = None
     return item.model_copy(update=updated)
@@ -224,7 +224,12 @@ class ChangePlanner:
             return Outcome({"skip": "already done", "item": _dict(old)})
         update_waiting = desired == "waiting" and "waitingOn" in raw
         finishing = desired in ("done", "dropped") and (desired != old.status or filing_done_goal)
-        changing = {"status", "waitingOn"} if update_waiting else {"status"}
+        pausing = desired == "paused" and desired != old.status
+        changing = {"status"}
+        if update_waiting:
+            changing.add("waitingOn")
+        if pausing:
+            changing.add("pauseNote")
         saved_result = getattr(old, "result", None)
         if finishing and desired == "done" and not saved_result:
             changing.add("result")
@@ -235,6 +240,8 @@ class ChangePlanner:
             problems.append(problem)
         if desired == "waiting" and (desired != old.status or update_waiting) and not (text_value(raw.get("waitingOn")) or "").strip():
             problems.append("waitingOn is required while waiting; send the reason in item.waitingOn")
+        if pausing and raw.get("pauseNote") is None:
+            problems.append("item.pauseNote: say in one line where it stopped and what comes next")
         result = (saved_result or text_value(raw.get("result"))) if desired == "done" else why
         if finishing and desired == "done" and not (result or "").strip():
             problems.append("a result is required; say in one or two sentences what came out and how it was checked")
@@ -248,12 +255,19 @@ class ChangePlanner:
             return self._finish(place, group, old, desired, result, item, why)
         if goal_id is None and desired == old.status and (not update_waiting or raw["waitingOn"] == old.waiting_on):
             return Outcome({"skip": "already done", "item": _dict(old)})
+        return self._move_open(place, group, old, desired, raw, goal_id)
+
+    def _move_open(self, place: Place, group: str, old: Any, desired: object, raw: dict[str, object], goal_id: str | None) -> Outcome:
         data = {**_dict(old), "status": desired, "revision": old.revision + 1}
-        if desired == "waiting" and (desired != old.status or update_waiting):
-            data["waitingOn"] = raw.get("waitingOn")
-        elif desired != "waiting" and desired != old.status:
+        if desired == "waiting":
+            data.update(waitingOn=raw.get("waitingOn", data.get("waitingOn")))
+        elif desired != old.status:
             data.pop("waitingOn", None)
-        updated = _dict(_parse(kind, data))
+        if desired == "paused" and desired != old.status:
+            data.update(pauseNote=raw["pauseNote"], pausedAt=_utc_text(datetime.now(UTC)))
+        elif old.status == "paused" and desired != "paused":
+            data.update(pauseNote=None, pausedAt=None)
+        updated = _dict(_parse(place.kind, data))
         if goal_id is not None:
             place = self._move_milestone(place, goal_id)
             updated["goalId"] = goal_id
@@ -292,10 +306,10 @@ class ChangePlanner:
             path = self._file_history(place, contents, unexpected, outcome, result, now, finished)
             if keys:
                 answer["history"] = path.relative_to(place.state).as_posix()
-            return Outcome({**answer, "id": old.id, "outcome": outcome}, subject, change=self._change)
+            return Outcome({**answer, "id": old.id, "outcome": outcome}, subject, change=self._change, finished=place)
         updated = _dict(_finished(old, outcome, result, finished))
         self._change.writes[place.file] = _bytes(updated)
-        return Outcome({**answer, "item": updated}, subject, why=result if outcome == "dropped" else "", change=self._change)
+        return Outcome({**answer, "item": updated}, subject, why=result if outcome == "dropped" else "", change=self._change, finished=place)
 
     def _confirm_finish(self, place: Place, old: Any, force: bool, opened: Iterable[Content], paths: set[Path]) -> list[str]:
         listed = []

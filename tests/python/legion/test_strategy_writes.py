@@ -23,6 +23,7 @@ from legion.services.stores import Stores
 from legion.services.strategy import (
     StrategyError,
     _publishing,
+    _read,
     _safe_files,
     backlog_list,
     backlog_show,
@@ -750,11 +751,15 @@ LEGAL = [
     ("task", "planned", "done"),
     ("task", "planned", "dropped"),
     ("task", "active", "waiting"),
+    ("task", "active", "paused"),
     ("task", "active", "done"),
     ("task", "active", "dropped"),
     ("task", "waiting", "active"),
     ("task", "waiting", "done"),
     ("task", "waiting", "dropped"),
+    ("task", "paused", "active"),
+    ("task", "paused", "done"),
+    ("task", "paused", "dropped"),
     ("backlog", "open", "planned"),
     ("backlog", "planned", "open"),
     ("backlog", "planned", "done"),
@@ -772,17 +777,19 @@ NEW_MILESTONE = "20261105-100100-e002"
 
 def prepare(repo: Path, kind: str, status: str) -> tuple[str, dict[str, Any], dict[str, Any]]:
     # Returns the tool, the item as stored and the target describing it.
-    waiting = {"waitingOn": "CI"} if status == "waiting" else {}
+    notes = {"waitingOn": "CI"} if status == "waiting" else {}
+    if status == "paused":
+        notes = {"pauseNote": "Take up the draft.", "pausedAt": "2026-11-04T10:10:00Z"}
     state = repo / ".legion/state"
     if kind == "goal":
-        write_json(state / "goals" / NEW_GOAL / "goal.json", item(NEW_GOAL, "Moves", status, **waiting))
-        stored_item = item(NEW_GOAL, "Moves", status, **waiting)
+        stored_item = item(NEW_GOAL, "Moves", status, **notes)
+        write_json(state / "goals" / NEW_GOAL / "goal.json", stored_item)
     elif kind == "milestone":
-        write_json(state / "goals" / GOAL / "milestones" / NEW_MILESTONE / "milestone.json", item(NEW_MILESTONE, "Moves", status, goalId=GOAL, **waiting))
-        stored_item = item(NEW_MILESTONE, "Moves", status, goalId=GOAL, **waiting)
+        stored_item = item(NEW_MILESTONE, "Moves", status, goalId=GOAL, **notes)
+        write_json(state / "goals" / GOAL / "milestones" / NEW_MILESTONE / "milestone.json", stored_item)
     elif kind == "task":
-        write_json(state / "goals" / GOAL / "milestones" / REVIEW / "tasks" / "9.json", item("9", "Moves", status, goalId=GOAL, milestoneId=REVIEW, **waiting))
-        stored_item = item("9", "Moves", status, goalId=GOAL, milestoneId=REVIEW, **waiting)
+        stored_item = item("9", "Moves", status, goalId=GOAL, milestoneId=REVIEW, **notes)
+        write_json(state / "goals" / GOAL / "milestones" / REVIEW / "tasks" / "9.json", stored_item)
     else:
         write_json(state / "backlog" / "20261105-100200-e003.json", item("20261105-100200-e003", "Moves", status, origin="owner", reason="asked"))
         stored_item = item("20261105-100200-e003", "Moves", status, origin="owner", reason="asked")
@@ -820,6 +827,8 @@ def test_milestone_stage_on_move(plain: Path, status: str) -> None:
     moving = move_item(staged, status)
     if status == "waiting":
         moving["waitingOn"] = "Owner approval"
+    if status == "paused":
+        moving["pauseNote"] = "Continue the spec review."
     receipt = write(plain, tool, action="move", item=moving, why="Scope settled" if status == "dropped" else None, target=target)
     report = goals_list(plain, all_items=True)
     assert report.problems == []
@@ -839,6 +848,8 @@ def test_move_table(plain: Path, kind: str, source: str, destination: str) -> No
     desired = move_item(current, destination)
     if destination == "waiting":
         desired["waitingOn"] = "the owner"
+    if destination == "paused":
+        desired["pauseNote"] = "Continue the review."
     arguments: dict[str, Any] = {"action": "move", "item": desired}
     if target:
         arguments["target"] = target
@@ -856,14 +867,60 @@ def test_move_table(plain: Path, kind: str, source: str, destination: str) -> No
         assert not (folder / (NEW_GOAL if kind == "goal" else f"{current['id']}.json")).exists()
     else:
         expected = {**current, "status": destination, "revision": 2}
+        if source == "paused":
+            expected.pop("pauseNote")
+            expected.pop("pausedAt")
         if destination not in ("done", "dropped"):
             expected.pop("waitingOn", None)
         if destination == "waiting":
             expected["waitingOn"] = "the owner"
+        if destination == "paused":
+            expected.update(pauseNote=desired["pauseNote"], pausedAt=result["item"]["pausedAt"])
         if destination in ("done", "dropped"):
             expected["result"] = "Checked." if destination == "done" else "not needed"
             expected["finishedAt"] = result["item"]["finishedAt"]
         assert result["item"] == expected
+
+
+@pytest.mark.parametrize("kind", ["goal", "milestone", "task"])
+def test_pause_needs_a_line_and_resume_clears_it(plain: Path, kind: str) -> None:
+    tool, current, target = prepare(plain, kind, "active")
+    pause = move_item(current, "paused")
+    for extra in ({}, {"pauseNote": " "}, {"pauseNote": "First\u2028Second"}, {"pauseNote": "x" * 201}):
+        refuse(plain, tool, "item.pauseNote", action="move", item={**pause, **extra}, target=target)
+    paused = write(plain, tool, action="move", item={**pause, "pauseNote": "Draft ready for review."}, target=target)["item"]
+    assert re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", paused["pausedAt"])
+    refuse(plain, tool, "item.pauseNote cannot be changed by set", action="set", item={**paused, "pauseNote": "Change."}, target=target)
+    resumed = write(plain, tool, action="move", item={**paused, "status": "active"}, target=target)["item"]
+    assert not {"pauseNote", "pausedAt"} & resumed.keys()
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("failure", [None, "backlog", "selector"])
+def test_finish_proposal_does_not_change_the_finish(shared_repo: Path, monkeypatch: pytest.MonkeyPatch, failure: str | None) -> None:
+    folder = shared_repo / f".legion/state/goals/{GOAL}/milestones/{DOCS}"
+    task = stored(shared_repo, f"goals/{GOAL}/milestones/{DOCS}/tasks/3.json")
+    if failure == "backlog":
+        (shared_repo / f".legion/state/backlog/{ITEM_ONE}.json").write_text("{", encoding="utf-8")
+        git(shared_repo, "add", ".legion/state/backlog")
+        git(shared_repo, "commit", "-m", "Fixture with damaged backlog")
+    if failure == "selector":
+
+        def broken(*_args: object) -> None:
+            raise RuntimeError("selector failed")
+
+        monkeypatch.setattr(_read, "what_next", broken, raising=False)
+    seen = goals_show(shared_repo, GOAL)
+    failed, answer = call(shared_repo, "goals_write", {"action": "move", "item": {**move_item(task, "done"), "goalId": GOAL, "milestoneId": DOCS}, "tags": seen.tags})
+    assert not failed, answer
+    assert answer["item"]["waitingOn"] == "CI"
+    assert json.loads((folder / "tasks/3.json").read_text(encoding="utf-8"))["status"] == "done"
+    if failure:
+        assert answer["next"] is None
+        assert answer["nextProblem"]
+    else:
+        assert answer["next"]["from"] == "parent"
+        assert [item["key"] for item in answer["next"]["items"]] == [f"{DOCS}/2", f"{DOCS}/2.1"]
 
 
 @pytest.mark.parametrize(("kind", "source", "destination"), ILLEGAL)
@@ -1320,6 +1377,8 @@ def test_an_item_with_a_parent_stays_marked(plain: Path, status: str) -> None:
 def test_a_goal_goes_to_the_history_in_one_commit(repo: Path, mode: Mode, status: str) -> None:
     state = repo / ".legion/state"
     mark_goal_children_finished(repo, saved=True)
+    goal_path = f"goals/{GOAL}/goal.json"
+    write_json(state / goal_path, {**stored(repo, goal_path), "status": "waiting", "waitingOn": "Sign-off"})
     note = state / f"goals/{GOAL}/milestones/{REVIEW}/tasks/1.md"
     note.write_text("> Check all pages.\n", encoding="utf-8")
     git(state, "add", "-A")
@@ -1339,6 +1398,7 @@ def test_a_goal_goes_to_the_history_in_one_commit(repo: Path, mode: Mode, status
     text = path.read_text(encoding="utf-8")
     assert "> Check all pages." in text
     assert f'outcome: "{status}"' in text
+    assert 'waitingOn: "Sign-off"' in text
     assert f'- id: "{REVIEW}/1"' in text
 
 
@@ -2483,6 +2543,7 @@ SMALL_INPUT = {
         ({"goalId": GOAL}, "Please fix it.", "target.milestoneId: required; name the milestone, or omit both for a small request"),
         ({"milestoneId": DOCS, "number": "4"}, "Please fix it.", "not found on its own; send target.goalId if it belongs to a goal"),
         ({"milestoneId": SMALL_MILESTONE, "number": "1"}, "Please fix it.", "target.number: Legion numbers small requests"),
+        ({"goalId": GOAL, "milestoneId": SMALL_MILESTONE}, "Please fix it.", f"item {SMALL_MILESTONE} not found"),
         ({}, None, "intent: required"),
     ],
 )
@@ -2562,6 +2623,8 @@ def test_a_damaged_fixed_parent_does_not_start_again(shared_repo: Path, damage: 
     assert SMALL_COUNTER in answer
     if damage == "no-number":
         assert any(SMALL_COUNTER in problem and "lastNumber" in problem for problem in goals_list(shared_repo).problems)
+    else:
+        assert "except work the history already holds" in answer
     assert snapshot(shared_repo) == before
 
 

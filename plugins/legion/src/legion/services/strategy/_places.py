@@ -185,7 +185,7 @@ class Places:
         name = place.file.relative_to(self.state).as_posix()
         if not place.file.is_file():
             if commit := self._last_commit(place.file):
-                raise StrategyError(f"restore {name} and what else is missing beside it from state commit {commit}")
+                raise StrategyError(f"restore {name} from state commit {commit}; restore other missing files too, except work the history already holds")
             folder = place.folder
             if not folder.exists() or (folder.is_dir() and not tree_has_reparse(folder) and not files_under(self.state, folder)):
                 return None

@@ -5,9 +5,10 @@ import subprocess
 from pathlib import Path
 
 import pytest
-from dashboard_home import DashboardHome
+from dashboard_home import GOAL, MILESTONE, DashboardHome
 from legion.core._home import repo_key
 from legion.host._dashboard_door import PAGE
+from strategy_fixtures import item, write_json
 from test_dashboard import browser_read
 
 # Every unknown part of the page accepts anything, so only the status line, the tab storage and the requests are real.
@@ -42,7 +43,8 @@ globalThis.fetch = async (path, options) => {
   return {ok: false, status: scenario.service, headers: {get: () => "1"}};
 };
 const projects = () => made.filter(node => node.className === "project").map(node => node.textContent);
-process.on("exit", () => console.log(JSON.stringify({projects: projects(), status: status.textContent, stored: Object.fromEntries(stored), requests})));
+const descriptions = () => made.filter(node => node.className === "description muted").map(node => node.textContent);
+process.on("exit", () => console.log(JSON.stringify({projects: projects(), descriptions: descriptions(), status: status.textContent, stored: Object.fromEntries(stored), requests})));
 """
 TAB = "legion-dashboard-tab"
 RESTARTED = "Legion was probably restarted. Open Dashboard in Legion or run legion dashboard."
@@ -92,10 +94,13 @@ def test_a_silent_service_keeps_the_key_and_says_what_to_do(tmp_path: Path) -> N
 @pytest.mark.integration
 def test_a_reload_draws_the_chosen_project(tmp_path: Path) -> None:
     place = DashboardHome(tmp_path)
-    shop = place.project("shop", "Open the spring shop")
+    shop = place.project("shop", "Open the spring shop", "Payment")
+    folder = shop / f".legion/state/goals/{GOAL}/milestones/{MILESTONE}"
+    write_json(folder / "tasks/1.json", item("1", "Check refunds", "paused", goalId=GOAL, milestoneId=MILESTONE, description="Check the total.", pauseNote="Review the receipt."))
     chosen = f"project:{repo_key(shop)}"
     result = opened(tmp_path, stored=json.dumps({"key": "old-key", "by": "project", "selection": chosen}), answer=browser_read(place, repo_key(shop)))
     assert (result["status"], result["projects"]) == ("", ["shop"])
+    assert all(line in result["descriptions"] for line in ("Check the total.", "Review the receipt."))
 
 
 @pytest.mark.integration

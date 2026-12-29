@@ -2,11 +2,11 @@
 
 How Legion keeps what the owner asks for, from a short question to a goal that interrupts another goal, and where the reports and evidence of that work live. This document is for people who build or change it.
 
-**Built:** steps 1 through 3 of [Order of building](#order-of-building). Finishing saves the result and date in one step. Work with a parent keeps its place. Goals, backlog items, small requests and milestones on their own go to history. Open descendants block the finish until settled or dropped with the owner’s approval. The owner approved this design. [Coordination](coordination.md) describes the current work tools, and [Dashboard](dashboard.md) describes the current page.
+**Built:** steps 1 through 4 of [Order of building](#order-of-building). Finishing saves the result and date in one step and proposes what comes next. Work with a parent keeps its place. Goals, backlog items, small requests and milestones on their own go to history. Open descendants block the finish until settled or dropped with the owner’s approval. Several goals can be started and a pause records where work stopped. The owner approved this design. [Coordination](coordination.md) describes the current work tools, and [Dashboard](dashboard.md) describes the current page.
 
 ## Why
 
-Most work follows one goal and one milestone in it. But random ideas come all the time: a small change, research, or something as big as a milestone. They interrupt the goal or run beside it. Today a small request goes to a standing milestone that somebody has to know about, and it leaves the list only when a Guardian remembers to remove it. So people do not find it where they expect it, and finished ones pile up.
+Most work follows one goal and one milestone in it. But random ideas come all the time: a small change, research, or something as big as a milestone. They interrupt the goal or run beside it. Small requests have their own list beside the larger work, and finished requests go to history.
 
 ## Words
 
@@ -72,14 +72,16 @@ No new lines go into the yearly history tables. The old tables and files stay as
 
 ## What comes next
 
-When a work item is finished, the Guardian proposes the next step and the owner chooses:
+Inside a milestone the owner already started, the Guardian goes on in its order. When a milestone, goal or request ends, the Guardian proposes the next step and the owner chooses. After a backlog sweep the Guardian asks once. Legion orders the choices this way:
 
-1. It has a parent: the next open work item in that parent.
+1. It has a parent: open work in that parent, in order. When nothing inside is open, propose closing the parent, including the milestone closing steps when applicable.
 2. No parent: what was started and not finished, the newest pause first.
 3. Nothing started: what is planned but untouched.
 4. Nothing planned: the backlog.
 
-Each paused work item holds one line: where it stopped and what comes next. Any Guardian can continue from it. Something that waits is shown with its reason, but is not proposed. The rule "one current goal and one current milestone" goes away.
+Several goals and milestones can be started at once. Pause the highest item you leave, once, and resume that same item. Each pause records when it happened and one line on where work stopped and what comes next. A goal or standalone milestone with started work inside appears once, with its newest pause line. Pauses with no recorded time follow dated pauses. Ties keep the owner's order, with goals before standalone milestones and small requests.
+
+A proposal shows up to five choices and five waiting items with their reasons, with a count of the rest of each list. A choice must have work that can move in its branch. Waiting work and its descendants stay out of the choices. Finished work keeps its waiting reason in the record or history file. If a proposal cannot be read after a finish, the finish still succeeds. The takeover brief carries the same proposal for the whole project.
 
 ## Artifacts
 
@@ -106,6 +108,8 @@ A pack is a folder with an `index.json`:
 **One new tool for agents:** create, rename, delete and list packs; add, rename and remove files. Secrets and private data do not belong in a pack.
 
 ## On the dashboard
+
+The project menu, dedicated pages, packs, search, pins and file previews below are planned for steps 5 to 7.
 
 - Goals, backlog, artifacts and history are entries below their project in the list on the left.
 - Small requests and milestones without a goal stand in the open, beside the goals.
@@ -143,7 +147,7 @@ The project's own page keeps what matters now: **Needs you**, **Now** and the cu
 ❯ shop           2 │ │                                                                                             │
     Goals        5 │ │ ● ━━━━━━━━━━━━━━━ ● ━━━━━━━━━━━━━━━ ◉ ━━━━━━━━━━━━━━━ ○ ━━━━━━━━━━━━━━━ ○                   │
     Backlog      7 │ │ Catalogue         Cart              Payment           Shipping          Spring look         │
-    Artifacts    7 │ │ done              done              paused · 5 of 10  next              later               │
+    Artifacts    7 │ │ done              done              5 of 10 saved     next              later               │
     History     24 │ │ Also paused: Release for Poland · 1 more                                                    │
   blog             │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
                    │

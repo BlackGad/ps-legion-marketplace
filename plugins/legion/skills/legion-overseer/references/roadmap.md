@@ -16,8 +16,8 @@ Use the [work sizes](terms.md#work-sizes) and [strategy tools](read-tools.md#str
 
 ## On its own
 
-- **Small request.** Use the [write recipe](strategy-writes.md#add) with the owner's words, a one-line description, a scoped brief and review. Follow [design approval](#ad-hoc-approval) for design changes. Start it when work begins and [finish it](strategy-writes.md#finish) when accepted. Leave research reports where reports are kept. If the request interrupts a milestone, keep the milestone's stage and update the handoff.
-- **Milestone without a goal.** Follow [the full milestone flow](milestone-flow.md), including its closing steps and [design approval](#ad-hoc-approval). If it interrupts another milestone, [pause the work in hand](#resume-order-and-switch) and keep its stage. With the owner's approval, move an open milestone and its tasks to an existing or new goal.
+- **Small request.** Use the [write recipe](strategy-writes.md#add) with the owner's words, a one-line description, a scoped brief and review. Follow [design approval](#ad-hoc-approval) for design changes. [Start it](read-tools.md#strategy) when work begins and [finish it](strategy-writes.md#finish) when accepted. Leave research reports where reports are kept. If the request interrupts work, [follow the pause rule](#resume-order-and-switch).
+- **Milestone without a goal.** Follow [the full milestone flow](milestone-flow.md), including its closing steps and [design approval](#ad-hoc-approval). If it interrupts work, [follow the pause rule](#resume-order-and-switch). With the owner's approval, move an open milestone and its tasks to an existing or new goal.
 
 ## Finish with open work
 
@@ -43,11 +43,15 @@ Apply only the changes the owner approves. For **inside** items, include `relate
 
 ## Resume, order and switch
 
-Work from the owner-approved order. New goals, milestones and backlog items stay in the unordered tail until the owner orders them. Tasks are always in plan order and keep their numbers. Before activating a goal or milestone, check item statuses for another current one, including waiting work. Keep at most one current goal and one current milestone in the repository. Parallel tasks stay inside that milestone.
+Work from the owner-approved order. New goals, milestones and backlog items stay in the unordered tail until the owner orders them. Tasks keep their plan numbers. Several goals and milestones can be started at once.
 
-“Continue” resumes the current items. When a blocker clears, move the waiting item back to `active`. If the ordered queue is exhausted and a goal or milestone is still current, move that item to `waiting` with `waitingOn` naming the owner's choice. Record the exact next action and [save the handoff](takeover.md#save-the-handoff). With no current work, report that you're between requests. Ask what to take next when work is waiting on a choice or there are undecided items, and recommend one if you have a reason. Wait for the owner's choice before [ordering](strategy-writes.md#reorder) or starting another item.
+“Continue” resumes the work the owner names. When several items could fit, show the choices and ask. When a blocker clears, move the waiting item back to active if the owner chooses to resume it. Record the exact next action in the [handoff](takeover.md#save-the-handoff).
 
-Before switching, settle running legion rows and save the task context, evidence and exact next action from the handoff in `state/history/`. Link that resume detail from the paused item's Markdown. Move active items to `paused` as needed. When leaving a waiting item, preserve its reason and follow the legal moves through `active` to `paused`. When the owner resumes an item, move it to `active`, continue from its stored stage and restore the next action in the handoff.
+Before switching, settle running Legion rows and link any longer context or evidence from the item's Markdown. [Pause](strategy-writes.md#pause) the highest active item you are leaving, once, with one line on where it stopped and what comes next. Leave blocked work waiting with its reason. Resume that same item and continue from its saved line and stage.
+
+### What comes next
+
+Inside a milestone the owner already started, continue in its order. When a milestone, goal or request ends, use the [proposal](strategy-writes.md#finish) and ask the owner what comes next. After a backlog sweep, ask once. Tell the owner what finished, name waiting work with its reason, and explain any closing steps. Wait for their choice before starting or ordering new work.
 
 ## Report status
 
@@ -55,4 +59,4 @@ For “where are we,” roadmap status or `/where`, use the [recorded roadmap](r
 
 ### Takeover status
 
-After [takeover reconciliation](takeover.md), use item statuses for the current goal, milestone and task numbers (including parallel tasks in plan order) and `waitingOn` for the reasons. Include all open small requests and any started standalone milestones from the brief’s `onItsOwn`, even when there is no current goal. Say which requests are planned. Read the stage from the milestone. Use the handoff for current activity, running-member evidence and the exact next action. Report undecided work and the backlog count when relevant. If there is no current work and no planned small request, report that you're between requests.
+After [takeover reconciliation](takeover.md), use item statuses for the started work and `waitingOn` for the reasons. Use the brief's next proposal to show the choices and where paused work stopped. Include open small requests and started standalone milestones even when there is no goal. Say which requests are planned. Read the stage from the milestone. Use the handoff for current activity, running-member evidence and the exact next action. Report undecided work and the backlog count when relevant. Ask the owner to choose when the next item is undecided.

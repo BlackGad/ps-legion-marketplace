@@ -27,7 +27,8 @@ from legion.services.strategy._read import small_request_label
 
 
 def _status(item: Union[Goal, Milestone, Task]) -> str:
-    return f"waiting: {item.waiting_on}" if item.status == "waiting" else item.status
+    note = item.waiting_on if item.status == "waiting" else item.pause_note
+    return f"{item.status}: {note}" if note else item.status
 
 
 def _label(item: Union[Goal, Milestone, Task], name: str, *, indent: int = 0, state: str = "") -> Cell:
@@ -43,6 +44,8 @@ def _label(item: Union[Goal, Milestone, Task], name: str, *, indent: int = 0, st
         parts.append(Cell(f" (waiting: {item.waiting_on})", role="low"))
     elif state or item.status in ("paused", "dropped"):
         parts.append(Cell(f" ({state or item.status})", role="muted"))
+    if item.pause_note:
+        parts.append(Cell(f" · {item.pause_note}", role="muted"))
     return Cell(parts=parts)
 
 
@@ -96,7 +99,6 @@ def goal_list_view(report: GoalList, *, title: str = "Goals", below: Mapping[str
     lines: list[str | Cell] = []
     ordered = set(report.goal_order)
     attached = below or {}
-    current_milestones = sum(milestone.status in ("active", "waiting") for milestone in report.milestones)
     undecided_started = False
     clean = not report.problems and not report.interrupted
     for goal in report.goals:
@@ -109,9 +111,6 @@ def goal_list_view(report: GoalList, *, title: str = "Goals", below: Mapping[str
         lines.append(_label(goal, goal.title, state="planned" if goal.status == "planned" else ""))
         for milestone in goal.milestones or []:
             lines.extend(_milestone_lines(milestone, clean, attached))
-            current_milestones += milestone.status in ("active", "waiting")
-    if current_milestones > 1:
-        pieces.insert(1, Lines(["Multiple current milestones"]))
     standalone = report.milestones or report.tasks
     empty = "No open goals. Ask the overseer to add one." if not report.goals and not standalone and clean else ""
     pieces.append(Lines(lines, empty=empty))
