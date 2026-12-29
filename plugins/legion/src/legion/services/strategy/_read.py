@@ -361,17 +361,11 @@ def milestone_history(repo: Path, roadmap: GoalList) -> dict[str, MilestoneHisto
 def goals_list(repo: Path, all_items: bool = False, state: StateFiles | None = None) -> GoalList:
     reader = _Reader(repo, state)
     heads, order = reader.goals()
-    goals, standalone, tasks = [], [], []
-    for head in heads:
-        goal = reader.with_children(head)
-        if goal.id != NO_GOAL:
-            goals.append(goal)
-            continue
-        for milestone in goal.milestones or []:
-            if milestone.id == NO_MILESTONE:
-                tasks = milestone.tasks or []
-            else:
-                standalone.append(milestone)
+    loaded = [reader.with_children(goal) for goal in heads]
+    goals = [goal for goal in loaded if goal.id != NO_GOAL]
+    own = [milestone for goal in loaded if goal.id == NO_GOAL for milestone in goal.milestones or []]
+    standalone = [milestone for milestone in own if milestone.id != NO_MILESTONE]
+    tasks = [task for milestone in own if milestone.id == NO_MILESTONE for task in milestone.tasks or []]
     milestones = [*standalone, *(milestone for goal in goals for milestone in goal.milestones or [])]
     counts = {"goal": len(goals), "milestone": len(milestones), "task": len(tasks) + sum(len(milestone.tasks or []) for milestone in milestones)}
     closed = reader.closed("goals") if all_items else []
@@ -435,8 +429,6 @@ def goals_show(repo: Path, reference: str, all_items: bool = False, state: State
         if not exact_milestone and milestone is not now:
             detail = count_finished_tasks(milestone) if milestone.status in ("done", "dropped") else milestone.model_copy(update={"tasks": None, "task_order": None})
         shown.append(detail.model_copy(update={"queue": queues[milestone.id]}))
-    if goal.id == NO_GOAL:
-        goal = goal.model_copy(update={"milestone_order": [key for key in goal.milestone_order or [] if key != NO_MILESTONE]})
     counts = {"milestone": len(shown), "task": sum(len(milestone.tasks or []) for milestone in shown)}
     return GoalShow(tags={}, interrupted=None, goal=goal.model_copy(update={"milestones": shown}), closed=None, counts=counts, problems=reader.problems)
 
@@ -477,10 +469,14 @@ def backlog_show(repo: Path, identifier: str, all_items: bool = False, state: St
 
 def summarize(roadmap: GoalList, backlog: int) -> StrategySummary:
     head, milestone = current_roadmap(roadmap.goals)
-    started = [item for item in [*roadmap.milestones, *roadmap.tasks] if item.status in ("active", "waiting", "paused")]
-    on_its_own = [small_request_label(item.id, item.title) if isinstance(item, Task) else item.title for item in started]
+    started = [item for item in roadmap.milestones if item.status in ("active", "waiting", "paused")]
+    small = [item for item in roadmap.tasks if item.status not in ("done", "dropped")]
+    on_its_own = [
+        *(item.title for item in started),
+        *(small_request_label(item.id, item.title) + (" (planned)" if item.status == "planned" else "") for item in small),
+    ]
     tasks = [task for task in (milestone.tasks or []) if task.status in ("active", "waiting")] if milestone else []
-    waiting = [item.waiting_on for item in [head, milestone, *tasks, *started] if item is not None and item.status == "waiting" and item.waiting_on]
+    waiting = [item.waiting_on for item in [head, milestone, *tasks, *started, *small] if item is not None and item.status == "waiting" and item.waiting_on]
     return StrategySummary(
         goal=head.title if head else None,
         milestone=milestone.title if milestone else None,

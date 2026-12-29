@@ -162,8 +162,8 @@ class Milestone(_ItemWithExternal, _Work):
 
     @model_validator(mode="after")
     def _stage_status(self) -> "Milestone":
-        if self.last_number is not None and (self.id, self.goal_id) != (NO_MILESTONE, NO_GOAL):
-            raise ValueError("lastNumber belongs to the fixed milestone")
+        if (self.last_number is not None) != ((self.id, self.goal_id) == (NO_MILESTONE, NO_GOAL)):
+            raise ValueError("lastNumber is stored in the fixed milestone and nowhere else")
         if self.stage is not None and self.status in ("planned", "done", "dropped"):
             raise ValueError("stage is only allowed on active, waiting or paused milestones")
         return self

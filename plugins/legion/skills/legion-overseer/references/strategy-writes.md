@@ -6,14 +6,19 @@ Use the [strategy tag and recovery rules](read-tools.md#strategy) before writing
 
 Send `item.title` and `item.description` for a goal, milestone or task. Write one nonblank line of 1 to 200 characters on what the item brings for someone reading the dashboard. For backlog, send `item.title`, `item.origin` and `item.reason`. For a backlog item, goal or milestone, send the [owner's shaped words](read-tools.md#owner-intent) in `intent`. Omit the ID, status, revision and parent IDs from `item`. Check the returned item and its `markdown` companion. For a task in a milestone, `intent` is optional and keeps the owner's words in `tasks/<n>.md`; send it when the owner asked for the task. Legion places a new task in the order by its number. Use top-level `why` for an operation such as a drop.
 
-For example, to create task 2.2, save the following as `.legion/temp/task.json`. Substitute the parent IDs and milestone task-order tag from `goals list` (`none` when the order file does not exist). From the main checkout in the Guardian session, call `legion mcp goals_write --input .legion/temp/task.json`.
+To add a small request, save the following as `.legion/temp/task.json`. Replace the example tags with the whole tag map from a fresh `goals list`. From the main checkout in the Guardian session, call `legion mcp goals_write --input .legion/temp/task.json`.
 
 ```json
 {
   "action": "add",
   "item": {"title": "Fix links", "description": "Help readers reach the setup guides."},
-  "target": {"kind": "task", "goalId": "20261101-100000-a001", "milestoneId": "20261101-100200-b001", "number": "2.2"},
-  "tags": {"goals/20261101-100000-a001/milestones/20261101-100200-b001/tasks/order.json": "none"}
+  "target": {"kind": "task"},
+  "intent": "Please fix the broken links to the setup guides.",
+  "tags": {
+    "goals/order.json": "none",
+    "goals/20000101-000000-0000/milestones/20000101-000001-0000/milestone.json": "none",
+    "goals/20000101-000000-0000/milestones/20000101-000001-0000/tasks/order.json": "none"
+  }
 }
 ```
 

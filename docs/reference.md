@@ -535,7 +535,7 @@ Pass `action` as `list` or `show`, `id` for `show`, and optional `all` and `repo
 
 ##### Track or park a request
 
-Questions and reversible actions that change no code stay untracked. The Guardian tracks small changes and research as small requests. Legion gives each one its own number. A request that needs several tasks gets a milestone without a goal and follows the regular closing steps. Find both under **On its own** in `goals list` and the dashboard’s Goal panel. The takeover brief names started work there even when there is no current goal.
+Questions and reversible actions that change no code stay untracked. The Guardian tracks small changes and research as small requests. Legion gives each one its own number. A request that needs several tasks gets a milestone without a goal and follows the regular closing steps. Find both under **On its own** in `goals list` and the dashboard’s Goal panel. The Goal panel shows how many are open. The takeover brief names every open small request and any started standalone milestones, even when there is no current goal. It marks planned requests and shows up to 50 entries by default.
 
 Say "Park better slug examples for later." The overseer saves what you asked for and why it waits in the same commit as the backlog item, and at the next planning discussion explains where it fits. Say "Pick up Better slug examples as a milestone" to create linked work, which keeps the parked words and why you parked them.
 

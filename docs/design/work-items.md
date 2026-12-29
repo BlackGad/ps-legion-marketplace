@@ -39,7 +39,7 @@ The folders of goals, milestones and tasks stay as they are. Legion gets one fix
 - Numbers of small requests are not used twice. The fixed milestone keeps the last number given.
 - The two are ordinary files like every other goal and milestone, made when the first child needs them. So runs, links and Git work with them as they do today.
 
-The dashboard shows this work under **On its own** in the Goal panel. The two fixed parents are omitted from goal and milestone counts.
+The dashboard shows this work and its open count under **On its own** in the Goal panel. Takeover lists open small requests, with planned ones marked, alongside started milestones without a goal. The two fixed parents are omitted from goal and milestone counts.
 
 ## Done
 

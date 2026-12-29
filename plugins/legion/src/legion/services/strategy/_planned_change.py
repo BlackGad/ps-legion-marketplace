@@ -18,8 +18,6 @@ from legion.core._strategy_models import (
     NO_GOAL_TITLE,
     NO_MILESTONE,
     NO_MILESTONE_TITLE,
-    Goal,
-    Milestone,
     Result,
     TaskNumber,
 )
@@ -60,10 +58,8 @@ class RevisionChangedError(StrategyError):
 def _created_item(created: PlacedItem[Any]) -> dict[str, object]:
     place = created.place
     answer: dict[str, object] = {"item": _dict(created.item)}
-    if place.kind == "task" and place.milestone == NO_MILESTONE:
-        answer["note"] = "Added as a small request, without a milestone."
-    elif place.kind == "milestone" and place.goal == NO_GOAL:
-        answer["note"] = "Added without a goal."
+    if place.on_its_own:
+        answer["note"] = "Added as a small request, without a milestone." if place.kind == "task" else "Added without a goal."
     return answer
 
 
@@ -140,30 +136,32 @@ class ChangePlanner:
             raise StrategyError("\n".join(problems))
         return self._pick_up(place, why, target, old, (intent or "").strip())
 
-    def _fixed_parent(self, place: Place) -> Goal | Milestone:
-        found = self._places.fixed_parent(place)
-        if found is not None:
-            return found
-        data = {"id": place.id, "status": "planned", "revision": 1}
-        parent = Goal.model_validate({**data, "title": NO_GOAL_TITLE}) if place.kind == "goal" else Milestone.model_validate({**data, "title": NO_MILESTONE_TITLE, "goalId": NO_GOAL, "lastNumber": 0})
-        self._change.writes[place.file] = _bytes(_dict(parent))
-        self._change.created.add(place.file)
-        return parent
+    # A missing fixed parent goes out with its first child.
+    def _need_fixed_goal(self) -> None:
+        place = self._places.place("goal", NO_GOAL)
+        if self._places.fixed_parent(place) is None:
+            self._change.writes[place.file] = _bytes({"id": NO_GOAL, "title": NO_GOAL_TITLE, "status": "planned", "revision": 1})
+            self._change.created.add(place.file)
+
+    def _next_number(self) -> str:
+        place = self._places.place("milestone", NO_MILESTONE, NO_GOAL)
+        record = {"id": NO_MILESTONE, "goalId": NO_GOAL, "title": NO_MILESTONE_TITLE, "status": "planned"}
+        number = revision = 1
+        if found := self._places.fixed_parent(place):
+            record, number, revision = _dict(found), found.last_number + 1, found.revision + 1
+        else:
+            self._change.created.add(place.file)
+        self._change.writes[place.file] = _bytes({**record, "lastNumber": number, "revision": revision})
+        return str(number)
 
     # Builds a planned (or open) item, and for a task its place in the plan order.
     def _create(self, kind: str, fields: dict[str, object], target: Target, from_backlog: Optional[str] = None) -> PlacedItem[Any]:
-        parent = self._places.check_parents(kind, target.goal_id, target.milestone_id, require_open=True, fixed=self._fixed_parent)
+        if target.goal_id == NO_GOAL:
+            self._need_fixed_goal()
+        self._places.check_parents(kind, target.goal_id, target.milestone_id, require_open=True)
         probe = self._places.siblings(kind, target.goal_id, target.milestone_id)
         if kind == "task":
-            if target.milestone_id == NO_MILESTONE:
-                assert isinstance(parent, Milestone)
-                assert parent.last_number is not None
-                number = str(parent.last_number + 1)
-                fixed = self._places.place("milestone", NO_MILESTONE, NO_GOAL)
-                revision = parent.revision + (fixed.file not in self._change.created)
-                self._change.writes[fixed.file] = _bytes({**_dict(parent), "lastNumber": int(number), "revision": revision})
-            else:
-                number = check_id(TaskNumber, target.number, "number")
+            number = self._next_number() if target.milestone_id == NO_MILESTONE else check_id(TaskNumber, target.number, "number")
             place = self._places.place(kind, number, target.goal_id, target.milestone_id)
             if place.file.exists():
                 raise StrategyError(f"task {number} already exists")
@@ -219,7 +217,7 @@ class ChangePlanner:
         raw, target = item.fields, item.target
         kind = place.kind
         desired = raw.get("status", old.status)
-        if kind == "milestone" and place.goal != NO_GOAL and target.goal_id == NO_GOAL and (old.status in ("done", "dropped") or desired in ("done", "dropped")):
+        if kind == "milestone" and target.goal_id == NO_GOAL and place.goal != NO_GOAL and {old.status, desired} & {"done", "dropped"}:
             raise StrategyError("finish it where it is")
         filing_done_goal = kind == "goal" and desired == old.status == "done"
         if item.force and desired == old.status and not filing_done_goal:
@@ -268,13 +266,9 @@ class ChangePlanner:
                 TypeAdapter(Result).validate_python(why)
             except ValidationError as error:
                 raise StrategyError(f"why: {invalid_text(error)}") from None
-        standalone = (place.kind == "task" and place.milestone == NO_MILESTONE) or (place.kind == "milestone" and place.goal == NO_GOAL)
-        files_history = standalone or place.kind in ("goal", "backlog")
-        if standalone:
-            self._places.check_parents(place.kind, place.goal, place.milestone, fixed=self._fixed_parent)
         contents, paths, unexpected = self._places.contents(place, old)
         opened = {index: entry for index, entry in enumerate(contents[1:], 1) if entry.item.status not in ("done", "dropped")}
-        keys = self._confirm_finish(place, old, item.force, opened.values(), paths, files_history) if opened else []
+        keys = self._confirm_finish(place, old, item.force, opened.values(), paths) if opened else []
         if item.fields["revision"] != old.revision:
             raise RevisionChangedError(place)
         if item.force and not opened:
@@ -292,9 +286,9 @@ class ChangePlanner:
             for index, entry in opened.items():
                 dropped = _finished(entry.item, "dropped", why, stamp)
                 contents[index] = replace(entry, item=dropped)
-                if not files_history:
+                if not place.leaves:
                     self._change.writes[entry.place.file] = _bytes(_dict(dropped))
-        if files_history:
+        if place.leaves:
             path = self._file_history(place, contents, unexpected, outcome, result, now, finished)
             if keys:
                 answer["history"] = path.relative_to(place.state).as_posix()
@@ -303,7 +297,7 @@ class ChangePlanner:
         self._change.writes[place.file] = _bytes(updated)
         return Outcome({**answer, "item": updated}, subject, why=result if outcome == "dropped" else "", change=self._change)
 
-    def _confirm_finish(self, place: Place, old: Any, force: bool, opened: Iterable[Content], paths: set[Path], files_history: bool) -> list[str]:
+    def _confirm_finish(self, place: Place, old: Any, force: bool, opened: Iterable[Content], paths: set[Path]) -> list[str]:
         listed = []
         for entry in opened:
             child = entry.place
@@ -313,7 +307,7 @@ class ChangePlanner:
         tags = self._tags_for(sorted(path.relative_to(place.state).as_posix() for path in paths)) if self._tags_for else {}
         if force and self._tags_for and tags == {name: tag for name, tag in self._tags.items() if name.startswith(folder) and tag != "none"}:
             return [entry["key"] for entry in listed]
-        if self._tags_for and files_history and place.id in self._places.order(place):
+        if self._tags_for and place.leaves and place.id in self._places.order(place):
             tags.update(self._tags_for([place.order.relative_to(place.state).as_posix()]))
         count = len(listed)
         noun = "work item" if count == 1 else "work items"
@@ -331,7 +325,7 @@ class ChangePlanner:
         raise FinishRefusalError(json.dumps({**details, "ask": ask}, indent=2, ensure_ascii=False))
 
     def _reorder(self, group: str, kind: str, target: Target) -> Outcome:
-        parent = self._places.check_parents(kind, target.goal_id, target.milestone_id, fixed=self._fixed_parent)
+        self._places.check_parents(kind, target.goal_id, target.milestone_id)
         place = self._places.siblings(kind, target.goal_id, target.milestone_id)
         order = target.order or []
         names = {"goal": "goals", "milestone": "milestones", "task": "tasks", "backlog": "backlog"}
@@ -340,7 +334,13 @@ class ChangePlanner:
             raise StrategyError(f"invalid order for {names[kind]}")
         if order == self._places.order(place):
             return Outcome({"skip": "already done", "order": order})
-        title = parent.title if parent is not None else names[kind].capitalize()
+        if kind == "goal":
+            title = "Goals"
+        elif kind == "backlog":
+            title = "Backlog"
+        else:
+            parent = self._places.place("goal" if kind == "milestone" else "milestone", target.goal_id if kind == "milestone" else target.milestone_id, target.goal_id)
+            title = self._places.stored(parent).title
         if not place.order.is_file():
             self._change.created.add(place.order)
         self._change.writes[place.order] = _order_bytes(order)
@@ -365,7 +365,9 @@ class ChangePlanner:
         return Outcome({**_created_item(created), "taken": old.id}, f'backlog: pick up "{old.title}"', change=self._change)
 
     def _move_milestone(self, place: Place, goal_id: str) -> Place:
-        self._places.check_parents("milestone", goal_id, None, require_open=True, fixed=self._fixed_parent)
+        if goal_id == NO_GOAL:
+            self._need_fixed_goal()
+        self._places.check_parents("milestone", goal_id, None, require_open=True)
         destination = self._places.place("milestone", place.id, goal_id)
         self._places.refuse_links(destination.folder)
         if destination.folder.exists():

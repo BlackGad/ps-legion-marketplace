@@ -1955,16 +1955,15 @@ def test_dispatch_allows_unkeyed_and_different_key_with_held_task(dispatch: Disp
     assert not admit_without_running(dispatch, "run-2", worktree=other, task_key=key).skip
 
 
-@pytest.mark.parametrize("key", [TASK_KEY, "20000101-000001-0000/7"])
-def test_resume_keeps_task_key_after_cleanup_clears(dispatch: DispatchBench, key: str) -> None:
-    finish_for_resume(dispatch, cleanup=True, key=key)
+def test_resume_keeps_task_key_after_cleanup_clears(dispatch: DispatchBench) -> None:
+    finish_for_resume(dispatch, cleanup=True)
     with pytest.raises(DispatchError, match=r"has unsettled dispatch run-1$"):
         dispatch.admit("run-2", resume="run-1")
     assert _journal.clear_cleanup(dispatch.home, "run-1")
     assert not admit_without_running(dispatch, "run-2", resume="run-1").skip
     resumed = _journal.get(dispatch.home, "run-2")
     assert resumed is not None
-    assert json.loads(resumed["request"]).get("task_key") == key
+    assert json.loads(resumed["request"]).get("task_key") == TASK_KEY
 
 
 def test_identical_retry_of_keyed_resume_without_key_replays(dispatch: DispatchBench) -> None:

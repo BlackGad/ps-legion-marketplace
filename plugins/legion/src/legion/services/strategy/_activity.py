@@ -252,13 +252,14 @@ class StrategySession:
         logged = self.activity.newest() if self.activity is not None else ""
         return issue_tag(max(self.head.last, trailer, logged))
 
-    def restore_commit(self, path: Path) -> str:
-        failure = "could not check the state's Git history"
+    # The last commit that holds this file, or nothing when the state never had it.
+    def last_commit(self, path: Path) -> str:
+        failure = "could not read the state's Git history"
         try:
-            # Use HEAD when it has the whole path, even if its last change only removed children.
             if git(self.state, "ls-tree", "HEAD", "--", str(path), failure=failure):
-                return git(self.state, "rev-parse", "HEAD", failure=failure).strip()
-            return git(self.state, "log", "-1", "--format=%H", "--diff-filter=AM", "--", str(path), failure=failure).strip()
+                return "HEAD"
+            parents = git(self.state, "log", "-1", "--first-parent", "--format=%P", "--diff-filter=D", "--", str(path), failure=failure)
+            return parents.strip().partition(" ")[0]
         except RepositoryError as error:
             if _unborn(self.state):
                 return ""
@@ -525,29 +526,22 @@ def _repo_of(repo: Path, current: StrategySession | None) -> Path:
     return current.state.parents[1] if current is not None else repo
 
 
-def goals_list_files(report: GoalList, state: _read.StateFiles | None) -> list[str]:
-    fixed = f"goals/{NO_GOAL}"
-    small = f"{fixed}/milestones/{NO_MILESTONE}/tasks"
-    files = {"goals/order.json", f"{small}/order.json"}
-    folders = {f"goals/{goal.id}": goal.milestones or [] for goal in report.goals}
-    if state:
-        files.update(
-            name
-            for name in state.files
-            if name in {f"{fixed}/goal.json", f"{fixed}/milestones/{NO_MILESTONE}/milestone.json", f"{fixed}/milestones/order.json"}
-            or (name.startswith(small + "/") and name.endswith((".json", ".md")))
-        )
-    if report.milestones:
-        folders[fixed] = report.milestones
-    for base, milestones in folders.items():
-        files.update([f"{base}/goal.json", f"{base}/milestones/order.json"])
+def goals_list_files(report: GoalList) -> list[str]:
+    # Adding a small request needs the counter and the order; finishing one also needs its two files.
+    small = f"goals/{NO_GOAL}/milestones/{NO_MILESTONE}"
+    files = ["goals/order.json", f"{small}/milestone.json", f"{small}/tasks/order.json"]
+    files += [f"{small}/tasks/{task.id}{suffix}" for task in report.tasks for suffix in (".json", ".md")]
+    parents = [(goal.id, goal.milestones or []) for goal in report.goals]
+    for goal_id, milestones in [*parents, *([(NO_GOAL, report.milestones)] if report.milestones else [])]:
+        base = f"goals/{goal_id}"
+        files += [f"{base}/goal.json", f"{base}/milestones/order.json"]
         for milestone in milestones:
             folder = f"{base}/milestones/{milestone.id}"
-            files.add(f"{folder}/milestone.json")
+            files.append(f"{folder}/milestone.json")
             if milestone.task_counts is None:
-                files.add(f"{folder}/tasks/order.json")
-            files.update(f"{folder}/tasks/{task.id}.json" for task in milestone.tasks or [])
-    return sorted(files)
+                files.append(f"{folder}/tasks/order.json")
+            files += [f"{folder}/tasks/{task.id}.json" for task in milestone.tasks or []]
+    return files
 
 
 def backlog_list_files(report: BacklogList) -> list[str]:
@@ -581,7 +575,7 @@ def goals_list(repo: Path, all_items: bool = False) -> GoalList:
     with _read_session(repo) as current:
         report = _read.goals_list(_repo_of(repo, current), all_items, _state_of(current))
         report = _compact_goals(report)
-        return _tagged(report, current, goals_list_files(report, _state_of(current)))
+        return _tagged(report, current, goals_list_files(report))
 
 
 def goals_show(repo: Path, reference: str, all_items: bool = False) -> GoalShow:
@@ -616,7 +610,7 @@ def strategy_brief(root: Path) -> tuple[StrategySummary, list[Milestone], dict[s
             finished = [milestone for goal in compact.goals for milestone in goal.milestones or [] if milestone.task_counts is not None]
             if current is None:
                 return summary, finished, {}, None
-            return summary, finished, current.tags_for([*goals_list_files(compact, state), *backlog_list_files(backlog)]), current.interrupted or None
+            return summary, finished, current.tags_for([*goals_list_files(compact), *backlog_list_files(backlog)]), current.interrupted or None
     except (OSError, StrategyError) as error:
         try:
             return _read.summary(root), [], {}, str(error)

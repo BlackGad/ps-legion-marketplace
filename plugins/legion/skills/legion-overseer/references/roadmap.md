@@ -16,10 +16,8 @@ Use the [work sizes](terms.md#work-sizes) and [strategy tools](read-tools.md#str
 
 ## On its own
 
-Answer questions and status requests in the session. Do a quick action without tracking it if it is reversible and changes no code. Tell the story of the action and save any decision in the notes.
-
-- **Small request.** Track a small change or research as one task without a milestone. Anything that needs review or merge is at least this size. Use the [write recipe](strategy-writes.md#add) with the owner's words, a one-line description, a scoped brief and review. Follow [design approval](#ad-hoc-approval) for design changes. Start it when work begins and [finish it](strategy-writes.md#finish) when accepted. Leave research reports where reports are kept. If the request interrupts a milestone, keep the milestone's stage and update the handoff.
-- **Milestone without a goal.** Use this for a larger request with several tasks. Follow [the full milestone flow](milestone-flow.md), including its closing steps and [design approval](#ad-hoc-approval). If it interrupts another milestone, [pause the work in hand](#resume-order-and-switch) and keep its stage. With the owner's approval, move an open milestone and its tasks to an existing or new goal.
+- **Small request.** Use the [write recipe](strategy-writes.md#add) with the owner's words, a one-line description, a scoped brief and review. Follow [design approval](#ad-hoc-approval) for design changes. Start it when work begins and [finish it](strategy-writes.md#finish) when accepted. Leave research reports where reports are kept. If the request interrupts a milestone, keep the milestone's stage and update the handoff.
+- **Milestone without a goal.** Follow [the full milestone flow](milestone-flow.md), including its closing steps and [design approval](#ad-hoc-approval). If it interrupts another milestone, [pause the work in hand](#resume-order-and-switch) and keep its stage. With the owner's approval, move an open milestone and its tasks to an existing or new goal.
 
 ## Finish with open work
 
@@ -57,4 +55,4 @@ For “where are we,” roadmap status or `/where`, use the [recorded roadmap](r
 
 ### Takeover status
 
-After [takeover reconciliation](takeover.md), use item statuses for the current goal, milestone and task numbers (including parallel tasks in plan order) and `waitingOn` for the reasons. Include started milestones and small requests from the brief's `onItsOwn`, even when there is no current goal. Read the stage from the milestone. Use the handoff for current activity, running-member evidence and the exact next action. Report undecided work and the backlog count when relevant. If there is no current work, report that you're between requests.
+After [takeover reconciliation](takeover.md), use item statuses for the current goal, milestone and task numbers (including parallel tasks in plan order) and `waitingOn` for the reasons. Include all open small requests and any started standalone milestones from the brief’s `onItsOwn`, even when there is no current goal. Say which requests are planned. Read the stage from the milestone. Use the handoff for current activity, running-member evidence and the exact next action. Report undecided work and the backlog count when relevant. If there is no current work and no planned small request, report that you're between requests.

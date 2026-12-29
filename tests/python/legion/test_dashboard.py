@@ -71,6 +71,7 @@ from pydantic import SecretStr
 from rich.cells import cell_len
 from strategy_fixtures import (
     SMALL_FOLDER,
+    SMALL_GOAL,
     SMALL_MILESTONE,
     item,
     seed_small_request,
@@ -1107,20 +1108,24 @@ def test_current_work_agrees_across_dashboard_forms(place: DashboardHome, newest
 @pytest.mark.parametrize("has_goal", [False, True])
 def test_dashboard_shows_small_requests(place: DashboardHome, has_goal: bool) -> None:
     shop = place.project("shop", "Shop goal" if has_goal else "")
-    seed_small_request(shop)
+    state = seed_small_request(shop)
+    if has_goal:
+        folder = (state / SMALL_FOLDER).parent / MILESTONE
+        write_json(folder / "milestone.json", item(MILESTONE, "Publish the guide", "planned", goalId=SMALL_GOAL))
+    footer = f"On its own · {2 if has_goal else 1} open"
     source = report(place)
     book = DashboardPage(source, color=False).read(repo_key(shop))
     view = book.view(f"project:{repo_key(shop)}")
-    assert "On its own" in drawn_view(view)
+    assert footer in drawn_view(view)
     panel = drawn_view(goal_panel(place, shop))
     assert "Small requests" in panel
     assert "7 Fix the links" in panel
     display = browser_read(place, repo_key(shop))["display"]["project"]
     assert display["goal"]["intro"][0]["text"] == ("Shop goal" if has_goal else "None planned")
-    assert display["goal"]["footer"]["label"]["text"] == "On its own"
+    assert display["goal"]["footer"]["label"]["text"] == footer
     [group] = display["others"]
     assert group["goal"]["title"] == "On its own"
-    [requests] = group["goal"]["milestones"]
+    requests = group["goal"]["milestones"][-1]
     assert requests["title"] == "Small requests"
     assert [(task["id"], task["title"]) for task in requests["tasks"]] == [("7", "Fix the links")]
 

@@ -251,9 +251,7 @@ def validate_write(group: Group, arguments: dict[str, object]) -> WriteInput:
     target = _model(Target, {} if raw_target is None else raw_target, "target", problems)
     if action in ("add", "pick_up", "reorder"):
         target = _parent_target(cast(str, action), target, scope, arguments.get("intent"), problems)
-    if group == "goals" and (
-        (action in ("set", "move") and fields.get("id") in (NO_GOAL, NO_MILESTONE)) or (action == "reorder" and any(entry in (NO_GOAL, NO_MILESTONE) for entry in target.order or []))
-    ):
+    if group == "goals" and action != "add" and any(entry in (NO_GOAL, NO_MILESTONE) for entry in (fields.get("id"), *(target.order or []))):
         problems.append(FIXED_PARENT)
     tags = arguments.get("tags")
     if tags is not None and (not isinstance(tags, dict) or any(not isinstance(key, str) or not isinstance(value, str) for key, value in tags.items())):

@@ -27,19 +27,13 @@ NO_MILESTONES = "No milestones yet"
 UNKNOWN_HISTORY = "Earlier milestones · Not known"
 
 
-@dataclass(frozen=True)
-class SmallRequests:
-    tasks: list[Task]
-    title: str = NO_MILESTONE_TITLE
-    status: str = ""
-    description: str | None = None
-
-
+# A heading for work without a parent. The views read it like a goal or a milestone.
 @dataclass(frozen=True)
 class OnItsOwn:
-    milestones: list[Milestone | SmallRequests]
+    title: str
+    milestones: "list[Milestone | OnItsOwn]" = field(default_factory=list)
+    tasks: list[Task] = field(default_factory=list)
     id: str = "on-its-own"
-    title: str = NO_GOAL_TITLE
     status: str = ""
     description: str | None = None
 
@@ -157,12 +151,13 @@ def project_display(project: DashboardProject, details: ProjectDetails, *, termi
         notice = UNKNOWN_HISTORY if history.problems else NO_MILESTONES if not history.done and not milestones else ""
         others.append(OtherGoal(other.model_copy(update={"milestones": milestones}), history.done, notice))
     other_count = len(others)
-    standalone: list[Milestone | SmallRequests] = list(details.roadmap.milestones)
+    standalone: list[Milestone | OnItsOwn] = [*details.roadmap.milestones]
     if details.roadmap.tasks:
-        standalone.append(SmallRequests(details.roadmap.tasks))
+        standalone.append(OnItsOwn(NO_MILESTONE_TITLE, tasks=details.roadmap.tasks))
     if standalone:
-        others.append(OtherGoal(OnItsOwn(standalone), [], ""))
-    footer = " · ".join([*([count(other_count, "more goal")] if other_count else []), *([NO_GOAL_TITLE] if standalone else [])])
+        others.append(OtherGoal(OnItsOwn(NO_GOAL_TITLE, standalone), [], ""))
+    open_count = sum(item.status not in ("done", "dropped") for item in [*details.roadmap.milestones, *details.roadmap.tasks])
+    footer = " · ".join([*([count(other_count, "more goal")] if other_count else []), *([f"{NO_GOAL_TITLE} · {open_count} open"] if standalone else [])])
     if not goal:
         label = "Roadmap not available" if details.roadmap.problems else "None planned"
         box = Box("goal", Cell("Goal"), [BoxRow(Cell(label, role="muted"))])

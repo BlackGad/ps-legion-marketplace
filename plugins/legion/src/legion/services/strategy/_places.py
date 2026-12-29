@@ -11,7 +11,7 @@ from typing import Any, Optional
 
 from pydantic import TypeAdapter, ValidationError
 
-from legion.core._home import is_reparse, tree_has_reparse
+from legion.core._home import tree_has_reparse
 from legion.core._strategy_models import (
     NO_GOAL,
     NO_MILESTONE,
@@ -65,9 +65,9 @@ def files_under(state: Path, folder: Path) -> list[Path]:
 
 
 class Places:
-    def __init__(self, state: Path, restore_commit: Callable[[Path], str] | None = None) -> None:
+    def __init__(self, state: Path, last_commit: Callable[[Path], str] | None = None) -> None:
         self.state = state
-        self.restore_commit = restore_commit or (lambda _path: "")
+        self._last_commit = last_commit or (lambda _path: "")
 
     def place(self, kind: str, ident: Optional[str], goal: Optional[str] = None, milestone: Optional[str] = None) -> Place:
         if kind == "task":
@@ -85,7 +85,7 @@ class Places:
     def refuse_links(self, path: Path) -> None:
         current = path
         while current != self.state.parent:
-            if is_reparse(current):
+            if current.is_symlink():
                 raise StrategyError("links are not followed")
             current = current.parent
 
@@ -179,59 +179,40 @@ class Places:
             raise StrategyError(f"{name} is not UTF-8 text; save it as UTF-8, commit, then retry") from None
         return data
 
-    def fixed_parent(self, place: Place) -> Goal | Milestone | None:
+    # The stored record of a fixed parent, or None when this project never had one.
+    def fixed_parent(self, place: Place) -> Any:
         self.refuse_links(place.file)
         name = place.file.relative_to(self.state).as_posix()
         if not place.file.is_file():
-            folder = place.folder.is_dir()
-            commit = self.restore_commit(place.file if folder else place.folder)
-            if commit:
-                scope = name if folder else f"{place.folder.relative_to(self.state).as_posix()} (including {name})"
-                raise StrategyError(f"restore {scope} from state commit {commit}")
-            if not place.folder.exists() or (folder and not tree_has_reparse(place.folder) and not files_under(self.state, place.folder)):
+            if commit := self._last_commit(place.file):
+                raise StrategyError(f"restore {name} and what else is missing beside it from state commit {commit}")
+            folder = place.folder
+            if not folder.exists() or (folder.is_dir() and not tree_has_reparse(folder) and not files_under(self.state, folder)):
                 return None
         else:
             try:
                 found = self.stored(place)
-            except StrategyError:
-                found = None
-            if found and found.id == place.id and found.status == "planned":
-                if place.kind == "goal":
+                if found.id == place.id and found.status == "planned" and (place.kind == "goal" or found.goal_id == place.goal):
                     return found
-                if found.goal_id == NO_GOAL and found.last_number is not None:
-                    order = Place(self.state, "task", NO_GOAL, NO_MILESTONE).order
-                    self.refuse_links(order)
-                    if not found.last_number or order.is_file():
-                        return found
-                    name = order.relative_to(self.state).as_posix()
+            except StrategyError:
+                pass
         raise StrategyError(f"restore {name} from the state's Git history")
 
-    def check_parents(
-        self,
-        kind: str,
-        goal: Optional[str],
-        milestone: Optional[str],
-        *,
-        require_open: bool = False,
-        fixed: Callable[[Place], Goal | Milestone] | None = None,
-    ) -> Goal | Milestone | None:
-        def parent(place: Place) -> Any:
-            if fixed and place.id in (NO_GOAL, NO_MILESTONE):
-                return fixed(place)
-            return self.stored(place, missing=f"item {place.id} not found")
-
-        found = None
-        if kind in ("milestone", "task"):
-            found = parent(self.place("goal", goal))
+    # The fixed parents come from `fixed_parent`; the others must be there.
+    def check_parents(self, kind: str, goal: Optional[str], milestone: Optional[str], *, require_open: bool = False) -> None:
+        if kind in ("milestone", "task") and goal != NO_GOAL:
+            found = self.stored(self.place("goal", goal), missing=f"item {goal} not found")
             if require_open and found.status in ("done", "dropped"):
                 raise StrategyError(f"goal {found.title} is finished; choose an open one")
-        if kind == "task":
-            found = parent(self.place("milestone", milestone, goal))
+        if kind == "task" and (goal, milestone) != (NO_GOAL, NO_MILESTONE):
+            missing = f"item {milestone} not found"
+            if goal == NO_GOAL:
+                missing += " on its own; send target.goalId if it belongs to a goal"
+            found = self.stored(self.place("milestone", milestone, goal), missing=missing)
             if found.goal_id != goal:
                 raise StrategyError("milestoneId: the milestone belongs to another goal")
             if require_open and found.status in ("done", "dropped"):
                 raise StrategyError(f"milestone {found.title} is finished; choose an open one")
-        return found
 
     # The existing item a request names: its parents come from the item, the target or a search for the one match.
     def find(self, kind: str | None, raw: dict[str, object], target: Target, action: str) -> Place:
