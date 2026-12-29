@@ -9,6 +9,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
+import psutil
 from fake_log import append_json_line
 
 CONFIG = {"claude": "CLAUDE_CONFIG_DIR", "codex": "CODEX_HOME", "copilot": "COPILOT_HOME"}
@@ -33,8 +34,6 @@ def log_call(path: Path, args: list[str]) -> None:
 
 
 def stall(path: Path) -> None:
-    import psutil  # noqa: PLC0415 - ordinary fake CLI commands do not inspect processes
-
     with subprocess.Popen([sys.executable, "-c", "import sys; sys.stdin.buffer.read(1)"], stdin=subprocess.PIPE) as child:
         pending = path.with_suffix(".tmp")
         pending.write_text(json.dumps([child.pid, psutil.Process(child.pid).create_time()]), encoding="ascii")

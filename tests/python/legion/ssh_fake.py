@@ -18,6 +18,12 @@ from fake_log import append_json_line
 if TYPE_CHECKING:
     import pytest
 
+# Only the imported fixture builders need these dependencies.
+if __name__ != "__main__":
+    from fake_cli import write_shim
+
+    from legion.core import _validate
+
 if sys.platform == "win32":
     from distlib.scripts import ScriptMaker
 
@@ -106,8 +112,6 @@ CONTACT_OPTIONS = [
 
 
 def proven_copilot_plugin(home: Path, monkeypatch: "pytest.MonkeyPatch", *, systems: tuple[str, ...] = (SYSTEM,)) -> None:
-    from legion.core import _validate  # noqa: PLC0415 - the fake SSH executable does not build a plugin fixture
-
     source = _validate.PLUGIN_ROOT
     plugin = home / "proven-plugin"
     shutil.copytree(source / "skills", plugin / "skills")
@@ -120,8 +124,6 @@ def proven_copilot_plugin(home: Path, monkeypatch: "pytest.MonkeyPatch", *, syst
 
 
 def write_copilot_shim(folder: Path) -> None:
-    from fake_cli import write_shim  # noqa: PLC0415 - needed only to build the Copilot fixture
-
     script = folder / "copilot.py"
     script.write_text(_COPILOT, encoding="utf-8")
     write_shim(folder / "bin", "copilot", script)
