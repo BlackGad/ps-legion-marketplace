@@ -74,7 +74,7 @@ function guardian(id) {
 }
 
 function groupName(group) {
-  const repair = !group.path && guardianRepairs.ids.includes(group.id);
+  const repair = !group.path && guardianRepairs.ids?.includes(group.id);
   return repair ? group.name + " (" + guardianRepairs.mark + ")" : group.name;
 }
 
@@ -291,18 +291,18 @@ function windowCard(parent, item) {
 }
 
 function storyCard(parent, item) {
-  const {story, storyAge} = display[item.uid];
+  const {storyAge} = display[item.uid];
   const line = element("span", parent, null, "split");
   element("i", element("span", line, "Story · ", "muted"), guardian(item.guardian), "guardian");
   element("span", line, storyAge, "muted");
-  element("div", parent, story.join("\n"), "story");
+  element("div", parent, item.story, "story");
 }
 
 // A project's Now: the newest story, the windows and the runs, with a line between those that have rows.
 function nowBlocks(parent, items, box) {
   const windows = items.filter(item => item.session);
   // The times are UTC text to the microsecond. Without the Z they sort as text. Equal times keep their order, as in the terminal.
-  const told = windows.filter(item => display[item.uid].story.length).sort((a, b) => { const x = a.story_at.slice(0, -1), y = b.story_at.slice(0, -1); return x < y ? 1 : x > y ? -1 : 0; })[0];
+  const told = windows.filter(item => item.story).sort((a, b) => { const x = a.story_at.slice(0, -1), y = b.story_at.slice(0, -1); return x < y ? 1 : x > y ? -1 : 0; })[0];
   const blocks = [
     told ? [() => storyCard(box("story:" + told.uid, told, "work"), told)] : [],
     windows.map(item => () => windowCard(box(item.uid, item, "work window"), item)),
@@ -340,13 +340,15 @@ function workPanel(item) {
   title(item.session ? "Conversation" : "Work", item.title || (item.session ? "Untitled conversation" : item.id));
   if (item.intent) element("div", details, item.intent, "reason");
   if (item.session) {
-    const {label, color, story, storyAge, reasons} = display[item.uid];
+    const {label, color, storyAge, reasons = []} = display[item.uid];
     element("div", details, label, color);
-    if (story.length) element("div", details, "Story · " + storyAge, "label");
-    for (const line of story) element("div", details, line, "reason");
+    if (item.story) {
+      element("div", details, "Story · " + (storyAge || ""), "label");
+      for (const line of item.story.split("\n")) element("div", details, line, "reason");
+    }
     for (const reason of reasons) {
       element("div", details, reason.title, reason.color);
-      for (const text of reason.items) element("div", details, text, "reason");
+      for (const text of reason.items || []) element("div", details, text, "reason");
     }
   }
   if (!item.session) {
@@ -379,8 +381,14 @@ function workPanel(item) {
   const {taskLabel, taskMilestone} = display[item.uid];
   if (!taskLabel) return;
   element("div", details, taskLabel, "label");
-  description(details, taskMilestone?.description);
-  for (const task of taskMilestone?.tasks || []) taskRow(details, task, item.task_key.split("/")[1]);
+  if (taskMilestone) {
+    const roadmap = data.project.roadmap;
+    const [goalId] = taskMilestone.slice("milestone:".length).split("/");
+    const goal = roadmap.goals.find(item => item.id === goalId);
+    const milestone = (goal ? goal.milestones : roadmap.milestones)?.find(item => milestoneKey(item) === taskMilestone);
+    description(details, milestone?.description);
+    for (const task of milestone?.tasks || []) taskRow(details, task, item.task_key.split("/")[1]);
+  }
   const others = work.filter(other => other !== item && other.project === item.project && other.task_key === item.task_key);
   if (others.length) element("div", details, "Other runs for this task", "label");
   for (const other of others) workCard(element("div", details, null, "tile"), other);
@@ -496,9 +504,9 @@ function workDetail(id) {
   const [kind, key] = id.split(":");
   if (!key || !["goal", "milestone", "task"].includes(kind)) return;
   const [goalId, milestoneId] = key.split("/");
-  const entry = projectView.goals.find(item => item.goal.id === goalId);
-  if (kind === "goal") return entry && (() => goalPanel(entry));
-  const goal = entry?.goal, roadmap = data.project.roadmap;
+  const entry = projectView.goals?.[goalId], roadmap = data.project.roadmap;
+  const goal = entry && roadmap.goals.find(item => item.id === goalId);
+  if (kind === "goal") return goal && (() => goalPanel(goal, entry));
   const milestone = (goal ? goal.milestones : roadmap.milestones)?.find(item =>
     item.goalId === goalId && item.id === milestoneId && item.status !== "dropped");
   if (kind === "milestone") return milestone && (() => milestonePanel(goal, milestone));
@@ -532,7 +540,7 @@ function closingRows(parent, milestone) {
   for (const row of projectView?.closing?.[milestoneKey(milestone)] || []) {
     const block = element("div", parent, null, "row");
     split(block, row.label.text, row.value.text, row.value.role);
-    for (const note of row.notes) description(block, note.text);
+    for (const note of row.notes || []) description(block, note.text);
   }
 }
 
@@ -544,8 +552,8 @@ function taskPanel(task) {
   ownerWords(taskKey(task));
 }
 
-function goalPanel({goal, steps, notes, badge}) {
-  title(badge.text ? "Goal · " + badge.text : "Goal", goal.title);
+function goalPanel(goal, {steps = [], notes = [], badge}) {
+  title(badge?.text ? "Goal · " + badge.text : "Goal", goal.title);
   element("div", details, goal.status, roles[goal.status]);
   description(details, goal.description);
   description(details, goal.pauseNote);
@@ -556,7 +564,7 @@ function goalPanel({goal, steps, notes, badge}) {
   ownerWords("goal:" + goal.id);
   if (!steps.length) return;
   const line = element("ol", details);
-  for (const {id, label, value, notes, stage} of steps) {
+  for (const {id, label, value, notes = [], stage = ""} of steps) {
     const milestone = goal.milestones?.find(item => milestoneKey(item) === id);
     const row = milestone ? element("li", line, null, stage) : timeline(line, label.text, value.text, stage, value.role);
     if (milestone) split(milestone.status === "dropped" ? row : childOpener(row, id, null), label.text, value.text, value.role);
@@ -587,8 +595,8 @@ function projectCard(parent, box, rowPanel = row => workDetail(row.id)) {
   const card = headingPanel ? widget(parent, box.id, box.title.text, headingPanel, box.context) : element("section", parent);
   card.className = box.timeline ? "goal-summary" : "project-box";
   const heading = card.querySelector("h2") || element("h2", card, box.title.text);
-  if (box.badge.text) element("span", heading, box.badge.text, box.badge.role || "muted");
-  for (const cell of box.intro) {
+  if (box.badge?.text) element("span", heading, box.badge.text, box.badge.role || "muted");
+  for (const cell of box.intro || []) {
     if (cell.progress != null) progress(card, cell.progress, 1, cell.role);
     else if (cell.role === "strong") element("h3", card, cell.text);
     else description(card, cell.text);
@@ -605,15 +613,15 @@ function projectCard(parent, box, rowPanel = row => workDetail(row.id)) {
     }
   }
   for (const row of [...(box.timeline ? [] : box.rows), ...(box.footer ? [box.footer] : [])]) {
-    const id = box.id === "also-in-work" ? row.id : box.id + ":" + row.id;
+    const id = box.id === "also-in-work" ? row.id : box.id + ":" + (row.id || "");
     const style = "row " + (row.label.role || "");
     const render = rowPanel?.(row);
     const node = row.target ? button(card, id, null, () => choose(row.target), style)
       : render ? opener(card, id, null, render, style, row.context)
       : headingPanel && row.id ? button(card, id, null, () => { heading.querySelector("button").click(); returnTo = id; }, style)
       : element("div", card, null, style);
-    split(node, row.label.text, row.value.text, row.value.role);
-    for (const note of row.notes) element("div", node, note.text.trimStart(), "description " + (note.role || "muted"));
+    split(node, row.label.text, row.value?.text, row.value?.role);
+    for (const note of row.notes || []) element("div", node, note.text.trimStart(), "description " + (note.role || "muted"));
   }
 }
 
@@ -630,18 +638,18 @@ function historyPanel(row) {
     return;
   }
   const block = element("pre", details, null, "history-text");
-  openedFile.lines.forEach(({text, role}, index) => {
+  (openedFile.lines || []).forEach(({text, role}, index) => {
     if (index) block.append("\n");
     element("span", block, text, role);
   });
 }
 
 function historyView() {
-  if (!historyPage) {
+  if (data.project.history_count == null) {
     element("p", view, "Loading…", "muted");
     return;
   }
-  const months = Object.entries(historyPage.months);
+  const months = Object.entries(historyPage?.months || {});
   if (!months.length) element("p", view, "No closed items.", "muted");
   for (const [month, rows] of months) {
     const card = element("section", view, null, "project-box");
@@ -721,7 +729,7 @@ function focusView(group) {
     if (!projectDetails) return void element("div", right, roadmapStatus(group.id), "muted");
     projectCard(right, projectDetails.milestone);
   } else {
-    if (guardianRepairs.ids.includes(group.id)) element("div", head, guardianRepairs.detail, "muted");
+    if (guardianRepairs.ids?.includes(group.id)) element("div", head, guardianRepairs.detail, "muted");
     const {left, right} = columns();
     const projects = [...data.projects, null].filter(p => items.some(item => inProject(item, p)));
     const closing = items.filter(toClose).length;
@@ -881,7 +889,7 @@ function draw() {
     navigation(project);
     const id = groupId(project);
     if (id !== groupKey || data.project?.id !== project.id || !projectView) continue;
-    for (const [name, amount] of [["goals", projectView.goals_box.badge.text], ["backlog", projectView.backlog.badge.text], ["history", data.project.history_count]]) {
+    for (const [name, amount] of [["goals", projectView.goals_box.badge?.text], ["backlog", projectView.backlog.badge?.text], ["history", data.project.history_count]]) {
       const target = id + "/" + name;
       const node = button(nav, target, pageNames[name], () => choose(target), "split child-page");
       if (target === selection) node.setAttribute("aria-current", "page");
@@ -1042,7 +1050,7 @@ async function read() {
     const snapshot = JSON.stringify({...answer.data, read_at:answer.data.read_at.slice(0, 16), display:answer.display});
     if (previous === snapshot) return;
     data = answer.data;
-    ({known, work:display, project:projectView, history:historyPage, roles, guardian_repairs:guardianRepairs, quiet:quietIds} = answer.display);
+    ({known, work:display = {}, project:projectView, history:historyPage, roles, guardian_repairs:guardianRepairs, quiet:quietIds = []} = answer.display);
     work = (data.runs || []).map(run => ({...run, uid:"run:" + run.id, projects:run.project ? [run.project] : []}));
     for (const g of data.guardians) {
       for (const chat of g.conversations) work.push({...chat, uid:"chat:" + chat.session + ":" + chat.id, guardian:g.id});

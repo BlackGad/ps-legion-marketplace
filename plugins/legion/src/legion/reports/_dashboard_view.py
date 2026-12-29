@@ -316,7 +316,6 @@ def _focus(cells: WorkCells, group: Group, *, printed: bool = False) -> View:
 
 
 def dashboard_view(data: Dashboard, *, by: str) -> View:
-    # The printed forms, which have no details to open.
     cells = WorkCells(data, story_below=True)
     project = next((item for item in data.projects if data.project and item.id == data.project.id), None)
     view = _focus(cells, project, printed=True) if project else _all(cells, by, printed=True)

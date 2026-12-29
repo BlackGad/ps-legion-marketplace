@@ -295,7 +295,6 @@ def test_the_list_and_details_show_the_story_or_what_legion_knows(monkeypatch: p
         assert out.getvalue().count("claude-a · just now") == (0 if project_id else 1), (by, project_id)
     web = cast(dict, browser_work(data)[f"chat:{chat.session}:{chat.id}"])
     assert web["label"] == "Stand by"
-    assert web["story"] == STORY.split("\n")
     assert '"launch"' not in data.model_dump_json()
 
 
@@ -397,7 +396,9 @@ def test_the_browser_gets_the_story_and_what_a_window_waits_for(monkeypatch: pyt
     data = read(place)
     chat = next(chat for chat in data.guardians[0].conversations if chat.title == "Receipts")
     web = cast(dict, browser_work(data)[f"chat:{chat.session}:{chat.id}"])
-    assert (web["story"], web["storyAge"]) == (STORY.split("\n"), "just now")
+    assert chat.story == STORY
+    assert "story" not in web
+    assert web["storyAge"] == "just now"
     assert (web["waits"], web["waitsColor"]) == ("Free", "muted")
     assert web["note"] == "We are making Legion easier to follow."
 

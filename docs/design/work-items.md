@@ -2,7 +2,7 @@
 
 How Legion keeps what the owner asks for, from a short question to a goal that interrupts another goal, and where the reports and evidence of that work live. This document is for people who build or change it.
 
-**Built:** steps 1 through 4 of [Order of building](#order-of-building). Finishing saves the result and date in one step and proposes what comes next. Work with a parent keeps its place. Goals, backlog items, small requests and milestones on their own go to history. Open descendants block the finish until settled or dropped with the owner’s approval. Several goals can be started and a pause records where work stopped. The owner approved this design. [Coordination](coordination.md) describes the current work tools, and [Dashboard](dashboard.md) describes the current page.
+Finishing saves the result and date in one step and proposes what comes next. Work with a parent keeps its place. Goals, backlog items, small requests and milestones on their own go to history. Open descendants block the finish until settled or dropped with the owner’s approval. Several goals can be started and a pause records where work stopped. [Coordination](coordination.md) describes the current work tools, and [Dashboard](dashboard.md) describes the current page.
 
 ## Why
 
@@ -19,7 +19,7 @@ Most work follows one goal and one milestone in it. But random ideas come all th
 
 1. **Question**: the Guardian answers. Nothing is recorded.
 2. **Quick action**: the Guardian does it. Only the result stays. A decision goes into the notes. A quick action can be undone and changes no code: anything that needs a review or a merge is at least a small change.
-3. **Thought for later**: a backlog item. This works today and does not change.
+3. **Thought for later**: a backlog item.
 4. **Small change**: a task without a milestone.
 5. **Research**: a task without a milestone, plus a pack with the report and evidence.
 6. **Big idea**: a milestone without a goal. It has the same closing steps as every milestone.
@@ -69,6 +69,8 @@ The name is date and time, kind and a short form of the title that is safe as a 
 A backlog item that is dropped gets its own file too, with the owner's words and the reason. When it turns out that a backlog item is already built, it is `done`, and its file says where it was built. An item that becomes work gets none, because the work tells its story.
 
 No new lines go into the yearly history tables. The old tables and files stay as they are, and Legion reads both.
+
+Computers that share a project's state need compatible versions of Legion.
 
 A project read opens history files only when an old row names an open goal as parent. Files named as goals can show whether another goal had that title. Legion also checks files with no recognizable kind in their name and reports any damaged history files it finds there. A full history read counts the closed items it can verify, names damaged files and finds earlier milestones in the same pass. A file opens only when the project's current list names its full path inside the history folder. Links are refused.
 
@@ -189,7 +191,7 @@ The project's own page shows the first three active or waiting goals as timeline
 
 **Now** has three blocks with a line between them:
 
-1. **The story**, whole and without a click, from the Guardian that told one last. Without the story option this block is missing.
+1. **The story**, shown in full, from the Guardian that told one last. It opens the window’s details. This block appears when a window has a story.
 2. **The state** of each open window: Working or Stand by, and what it waits for.
 3. **The tasks** that members work on.
 
@@ -311,20 +313,3 @@ What is finished or dropped, the newest first, in one box per month. Rows give t
 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 [↑↓] Move  [Esc] Close
 ```
-
-## What it costs
-
-- The new tool adds some text to every Guardian's session. It has to stay short.
-- Tools, history, dashboard and the Guardians' instructions change together.
-- An older Legion cannot read the new fields. All computers that share a project's state update together.
-- The owner sorts open side work once, before the update. Finished requests go to the history.
-
-## Order of building
-
-1. Keep results and dates, and write a history file for each removal.
-2. Finish in one step, with confirmed drops of open descendants.
-3. Work items without a parent.
-4. What comes next, and several started goals.
-5. The dashboard menu below a project opens Goals, Backlog and History. Milestones show their closing steps, and work item details show the owner's words.
-6. Packs and their tool.
-7. Packs, search, pins and previews on the dashboard.

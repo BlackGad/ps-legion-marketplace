@@ -67,7 +67,6 @@ class ProjectDisplay:
     backlog: Box
     closing: dict[str, list[BoxRow]]
     milestone_states: dict[str, str]
-    opened_words: dict[str, str]
 
 
 def _description(text: str | None, *, preview: bool = False, indent: str = "") -> list[Cell]:
@@ -249,8 +248,6 @@ def _goal(details: ProjectDetails, goal: Goal, current: Milestone | None, histor
     notes = [progress(done, len(timeline))] if timeline and not history.problems else []
     if not steps and not history.problems:
         notes.append(Cell(NO_MILESTONES, role="muted"))
-    if history.done or history.problems:
-        notes.append(Cell("Earlier milestones are found by the goal’s title.", role="muted"))
     notes.extend(Cell(problem, role="low") for problem in history.problems)
     if goal.waiting_on:
         notes.insert(0, Cell(goal.waiting_on, role="owner"))
@@ -345,7 +342,6 @@ def project_display(details: ProjectDetails, *, terminal: bool = True, printed: 
                 *_description(goal.pause_note, preview=True),
                 *_description(goal.waiting_on, preview=True),
             ]
-        # A compact timeline keeps the description in the goal's details.
         timeline = display.timeline
         rows: list[BoxRow] = [*timeline] if timeline else [BoxRow(Cell(NO_MILESTONES, role="muted"))]
         top.append(Box(work_key(goal), Cell("Goal" if single else label), rows, display.badge, display.row.detail, intro=intro, timeline=bool(timeline), context=display.row.context))
@@ -375,6 +371,4 @@ def project_display(details: ProjectDetails, *, terminal: bool = True, printed: 
     empty = "Not known" if details.roadmap.problems else "No open goals"
     goals_box = Box("goals", Cell("Goals"), rows or [BoxRow(Cell(empty, role="muted"))], list_badge(len(rows), details.roadmap.problems))
     states = {key: _milestone_state(milestone, closing[key], milestone.status) for key, milestone in milestones.items()} if not terminal else {}
-    if not terminal:
-        goals = [replace(goal, timeline=[]) for goal in goals]  # The top boxes already carry the browser's timelines.
-    return ProjectDisplay(goals, goals_box, top, milestone, standalone, _backlog_box(details, terminal=terminal, preview=printed), closing if not terminal else {}, states, details.opened_words)
+    return ProjectDisplay(goals, goals_box, top, milestone, standalone, _backlog_box(details, terminal=terminal, preview=printed), closing if not terminal else {}, states)

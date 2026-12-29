@@ -2,13 +2,14 @@ import asyncio
 import json
 from collections.abc import Callable
 from concurrent.futures import CancelledError, Executor, ThreadPoolExecutor
-from dataclasses import asdict
+from dataclasses import asdict, fields, is_dataclass
 from datetime import UTC, datetime
 from importlib.resources import files
 from secrets import token_hex
+from typing import cast
 
 from fastapi import FastAPI, Request
-from fastapi.encoders import jsonable_encoder
+from pydantic import JsonValue
 from starlette.responses import HTMLResponse, JSONResponse, Response
 
 from legion.console._style import DASHBOARD_COLORS
@@ -38,6 +39,18 @@ from legion.services.stores import Stores
 ASSETS = files("legion.host")
 PALETTE = "".join(f"--{role}:{color};" for role, color in DASHBOARD_COLORS.items())
 LIMITS_TTL = 300
+
+
+def _display_json(value: object) -> JsonValue:
+    if is_dataclass(value) and not isinstance(value, type):
+        value = {field.name: item for field in fields(value) if (item := getattr(value, field.name)) != field.default}
+    if isinstance(value, dict):
+        return {key: item for key, raw in value.items() if (item := _display_json(raw)) not in (None, "", [], {})}
+    if isinstance(value, list):
+        return [_display_json(item) for item in value]
+    return cast(JsonValue, value)
+
+
 PAGE = (
     ASSETS.joinpath("dashboard.html")
     .read_text("utf-8")
@@ -152,18 +165,29 @@ class DashboardDoor:
         except ReportError as error:
             status = 404 if isinstance(error.__cause__, UnknownDashboardPageError) else 500
             return Response(status_code=status, headers=NO_STORE)
-        data = reading.data.model_dump(mode="json", by_alias=True, exclude={"project": {"letters"}})
-        data["problems"] = [problem.model_dump(mode="json") for problem in reading.data.work_problems]
+        data = reading.data.model_dump(mode="json", by_alias=True, exclude_none=True, exclude={"project": {"letters"}, "problems": True})
+        data["problems"] = [problem.model_dump(mode="json", exclude_none=True) for problem in reading.data.work_problems]
         answer = Answer(ok=True, data=data, warnings=reading.warnings)
         repairs = {"ids": sorted(guardian_repair_ids(reading.data)), "mark": GUARDIAN_REPAIR_MARK, "detail": GUARDIAN_REPAIR_DETAIL}
         display = {"known": reading.data.known, "work": browser_work(reading.data), "roles": ROLES, "guardian_repairs": repairs, "quiet": sorted(quiet_ids(reading.data))}
         if (details := reading.data.project) is not None:
-            display["project"] = jsonable_encoder(project_display(details, terminal=False))
+            project = project_display(details, terminal=False)
+            display["project"] = {
+                "goals": {entry.goal.id: {"steps": entry.steps, "notes": entry.notes, "badge": entry.badge} for entry in project.goals},
+                "goals_box": project.goals_box,
+                "top": project.top,
+                "milestone": project.milestone,
+                "on_its_own": project.on_its_own,
+                "backlog": project.backlog,
+                "closing": project.closing,
+                "milestone_states": project.milestone_states,
+                "opened_words": details.opened_words,
+            }
             if details.history is not None:
                 opened = details.history.opened
                 content = history_detail(details)
                 display["history"] = {
-                    "months": jsonable_encoder(history_months(details)),
+                    "months": history_months(details),
                     "opened": {
                         "address": place,
                         "name": opened.name,
@@ -172,4 +196,7 @@ class DashboardDoor:
                     if opened
                     else None,
                 }
-        return JSONResponse({**answer.model_dump(), "display": display}, headers=NO_STORE | {"X-Content-Type-Options": "nosniff"})
+        return JSONResponse(
+            {**answer.model_dump(exclude_defaults=True, exclude_none=True), "display": _display_json(display)},
+            headers=NO_STORE | {"X-Content-Type-Options": "nosniff"},
+        )

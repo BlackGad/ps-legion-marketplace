@@ -399,27 +399,36 @@ def test_a_finished_goal_closes_only_its_panel(tmp_path: Path, keep_project: boo
 
 
 @pytest.mark.integration
-def test_closing_a_project_run_panel_ignores_its_late_read(tmp_path: Path) -> None:
+@pytest.mark.parametrize("close", [False, True])
+def test_a_project_run_panel_reads_its_milestone_while_open(tmp_path: Path, close: bool) -> None:
     place = DashboardHome(tmp_path)
     shop = place.project("shop", "Spring shop", "Payment")
     folder = shop / f".legion/state/goals/{GOAL}/milestones/{MILESTONE}"
+    description = "Customers can pay by card."
+    write_json(folder / "milestone.json", item(MILESTONE, "Payment", "active", goalId=GOAL, description=description))
     write_tasks(folder, GOAL, MILESTONE, [("1", "Card form", "active", None)])
     place.run("form", "river", shop, "Build the form", task_key=f"{MILESTONE}/1")
     key = repo_key(shop)
     before = browser_read(place)
     late = browser_read(place, key)
-    late["data"]["projects"][0]["name"] = "Stale name"
+    if close:
+        late["data"]["projects"][0]["name"] = "Stale name"
     result = opened(
         tmp_path,
         stored=json.dumps({"key": "k", "by": "project", "selection": "all"}),
         answer=before,
         detailAnswer=late,
         click=(f"project:{key}/run:form",),
-        close=True,
+        close=close,
     )
     assert ["/dashboard/view?place=" + key, "Bearer k"] in result["requests"]
-    assert "Stale name" not in result["texts"]
-    assert result["opened"] is None
+    if close:
+        assert "Stale name" not in result["texts"]
+        assert result["opened"] is None
+    else:
+        assert late["display"]["work"]["run:form"]["taskMilestone"] == f"milestone:{GOAL}/{MILESTONE}"
+        assert description in result["texts"]
+        assert result["detailTitle"] == "Build the form"
 
 
 @pytest.mark.integration

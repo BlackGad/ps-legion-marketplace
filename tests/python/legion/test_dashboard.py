@@ -541,18 +541,6 @@ def test_dashboard_html_keeps_work_titles_bright_inside_borders(tmp_path: Path, 
     assert "font-weight: bold" in style[1]
 
 
-def test_dashboard_still_shows_tasks_of_a_finished_milestone(place: DashboardHome) -> None:
-    shop = place.project("shop", "Shop goal", "Payment")
-    folder = shop / f".legion/state/goals/{GOAL}/milestones/{MILESTONE}"
-    write_json(folder / "milestone.json", item(MILESTONE, "Payment", "done", goalId=GOAL))
-    write_tasks(folder, GOAL, MILESTONE, [("1", "Prices", "done", None), ("2", "Old form", "dropped", None)])
-    details = report(place, project=shop).read().data.project
-    assert details is not None
-    [goal] = details.roadmap.goals
-    [milestone] = goal.milestones or []
-    assert [(task.title, task.status) for task in milestone.tasks or []] == [("Prices", "done"), ("Old form", "dropped")]
-
-
 def test_live_dashboard_reaches_goal_and_milestone_panels(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("PATH", str(tmp_path))
     place = drawn_home(tmp_path)
@@ -639,10 +627,9 @@ def test_live_dashboard_reaches_goal_and_milestone_panels(tmp_path: Path, monkey
                 see("┃ Task")
                 # Saved in one step, as Legion does. A reading of a half-written file would close the details.
                 atomic_write_bytes(milestone / "tasks/2.json", json.dumps(item("2", "Card form", "done", goalId=GOAL, milestoneId=MILESTONE)).encode())
-                # The row folds away when its task is done, so the open task goes on inside its goal.
                 eventually(lambda: any("done" in line.split("┃")[-1] for line in current() if "┃" in line), "the finished task", timeout=5)
                 pipe.send_text("\x1b")
-                see("❯ Goal")
+                see("❯ Current milestone")
                 pipe.send_text("\r")
                 see("2 of 2")
             finally:
@@ -885,12 +872,14 @@ def test_goal_panel_reads_history_for_archived_and_empty_goals(place: DashboardH
     assert all(name in panel for name in ("Simplify the shop", "Simplify checkout", "One order form"))
     assert notice in drawn_view(goal_panel(place, shop, empty), 70)
     browser = browser_read(place, repo_key(shop))
-    _, archived_view, empty_view = browser["display"]["project"]["goals"]
-    assert archived_view["row"]["id"] == f"goal:{archived}"
-    assert [step["label"]["text"] for step in archived_view["steps"]] == ["Simplify checkout", "One order form"]
-    assert empty_view["row"]["id"] == f"goal:{empty}"
-    assert notice in [empty_view["badge"]["text"], *(note["text"] for note in empty_view["notes"])]
-    assert all(goal["row"]["detail"] is None for goal in (archived_view, empty_view))
+    goals = browser["display"]["project"]["goals"]
+    assert [step["label"]["text"] for step in goals[archived]["steps"]] == ["Simplify checkout", "One order form"]
+    empty_view = goals[empty]
+    assert notice in [empty_view.get("badge", {}).get("text"), *(note["text"] for note in empty_view.get("notes", []))]
+    assert "Earlier milestones are found" not in panel
+    assert "Earlier milestones are found" not in json.dumps(goals)
+    assert "goal" not in goals[archived]
+    assert "detail" not in goals[archived]["steps"][0]
     cli = ["--home", str(place.home), "dashboard", "--json", "--project", str(shop)]
     assert run(cli) == 0
     found = answer(capsys.readouterr().out)["project"]["milestone_history"]
@@ -1534,8 +1523,8 @@ def test_each_goal_uses_its_newest_linked_run(place: DashboardHome) -> None:
     place.run("lead", "river", shop, "Leading task", minutes=1, task_key=f"{MILESTONE}/1")
 
     shown = browser_read(place, repo_key(shop))["display"]["project"]
-    assert [goal["goal"]["title"] for goal in shown["goals"]] == ["Lead goal", "Second goal"]
-    assert [step["label"]["text"] for step in shown["goals"][1]["steps"] if step["stage"] == "current"] == ["Newest task"]
+    assert list(shown["goals"]) == [GOAL, second]
+    assert [step["label"]["text"] for step in shown["goals"][second]["steps"] if step.get("stage") == "current"] == ["Newest task"]
 
 
 @pytest.mark.parametrize("newest", [None, "planned", "done", "missing", "missing task"])
@@ -1573,11 +1562,12 @@ def test_current_work_agrees_across_dashboard_forms(place: DashboardHome, newest
     card = browser["data"]["projects"][0]
     shown = browser["display"]["project"]
     assert (card["goal"], card["milestone"]) == expected
-    assert (shown["goals"][0]["goal"]["title"], shown["milestone"]["intro"][0]["text"]) == expected
+    shown_goal = next(goal for goal in browser["data"]["project"]["roadmap"]["goals"] if f"goal:{goal['id']}" == shown["top"][0]["id"])
+    assert (shown_goal["title"], shown["milestone"]["intro"][0]["text"]) == expected
     if newest == "planned":
-        assert [goal["goal"]["id"] for goal in shown["goals"]] == [run_goal, fallback_goal, GOAL]
-        assert shown["goals"][0]["steps"][0]["label"]["text"] == "Earlier repair"
-        assert shown["goals"][0]["steps"][1]["value"]["text"].startswith("now")
+        assert list(shown["goals"]) == [run_goal, fallback_goal, GOAL]
+        assert shown["goals"][run_goal]["steps"][0]["label"]["text"] == "Earlier repair"
+        assert shown["goals"][run_goal]["steps"][1]["value"]["text"].startswith("now")
 
     command = ["--home", str(place.home), "dashboard", "--project", str(shop)]
     assert run([*command, "--text"]) == 0
@@ -1608,7 +1598,7 @@ def test_dashboard_shows_small_requests(place: DashboardHome, has_goal: bool) ->
     assert "Confirm the examples." in goals
     display = browser_read(place, repo_key(shop))["display"]["project"]
     first = display["top"][0]
-    assert (first["intro"] or [first["rows"][0]["label"]])[0]["text"] == ("Shop goal" if has_goal else "None planned")
+    assert (first.get("intro") or [first["rows"][0]["label"]])[0]["text"] == ("Shop goal" if has_goal else "None planned")
     assert first["footer"]["label"]["text"] == footer
     assert any(row["label"]["text"] == "task · Fix the links" for row in display["on_its_own"]["rows"])
 
@@ -1631,13 +1621,15 @@ def test_dashboard_shows_a_paused_task(place: DashboardHome) -> None:
     detail = next(box.detail for group in view.pieces if isinstance(group, BoxGrid) for column in group.columns for box in column if box.title.text == "Current milestone")
     assert detail
     assert "Check the payment form." in drawn_view(detail)
-    project_view = browser_read(place, repo_key(shop))["display"]["project"]
+    browser = browser_read(place, repo_key(shop))
+    project_view = browser["display"]["project"]
     row, closing = project_view["milestone"]["rows"]
     assert closing["value"]["text"] == "after the tasks"
     assert (row["label"]["text"], row["value"]["text"]) == ("1 Check refunds", "paused")
     assert [note["text"].strip() for note in row["notes"]] == ["Check the total.", "Review the receipt."]
     assert "Return to rollout." in [cell["text"] for cell in project_view["top"][0]["intro"]]
-    assert project_view["goals"][1]["goal"]["pauseNote"] == "Resume the translation."
+    goals = browser["data"]["project"]["roadmap"]["goals"]
+    assert next(goal["pauseNote"] for goal in goals if goal["id"] == other.name) == "Resume the translation."
 
 
 @pytest.mark.parametrize("closed", [False, True])
@@ -1652,7 +1644,7 @@ def test_dashboard_names_a_small_request_run(place: DashboardHome, closed: bool)
     label = "Small request 7" if closed else "Small request 7 · Fix the links"
     work = browser_read(place, repo_key(shop))["display"]["work"]["run:links"]
     assert work["taskLabel"] == label
-    assert work["taskMilestone"] is None
+    assert "taskMilestone" not in work
 
 
 def test_nothing_runs_and_no_projects(place: DashboardHome) -> None:
@@ -1766,7 +1758,7 @@ def test_browser_keeps_run_damage_above_the_work(place: DashboardHome) -> None:
     place.change("UPDATE dispatches SET request = '{}' WHERE id = 'broken'")
 
     page = browser_read(place)
-    assert page["data"]["projects"][0]["under_work"] is None
+    assert "under_work" not in page["data"]["projects"][0]
     assert page["data"]["problems"][0]["message"] == "The record of run broken is damaged"
     assert page["display"]["known"] is False
 
@@ -1949,7 +1941,7 @@ def test_unreadable_guardian_list_leaves_work_visible(place: DashboardHome) -> N
     assert problem.message.split(": ", 1)[0] in text
     page = browser_read(place)
     assert page["display"]["known"]
-    assert page["data"]["problems"] == [problem.model_dump()]
+    assert page["data"]["problems"] == [problem.model_dump(exclude_none=True)]
 
 
 @pytest.mark.parametrize(
@@ -1997,7 +1989,7 @@ def test_an_unreadable_project_list_has_no_count(place: DashboardHome, page: str
     assert next(entry.badge.text for entry in book.entries if entry.id == identity) == ""
     assert "Not known" in drawn_view(book.view(identity))
     display = browser_read(place, address)["display"]["project"]
-    assert display["goals_box" if page == "goals" else "backlog"]["badge"]["text"] == ""
+    assert "badge" not in display["goals_box" if page == "goals" else "backlog"]
 
 
 def test_a_run_outlives_its_guardian_and_the_seal_of_its_project(place: DashboardHome) -> None:
@@ -2192,12 +2184,14 @@ def test_dashboard_closing_steps(place: DashboardHome, standalone: bool, status:
     waiting = "Waiting for a decision." if status == "waiting" else None
     pause = "Stop at the form. Next, check refunds." if status == "paused" else None
     write_json(folder / "milestone.json", item(MILESTONE, "Payment", status, goalId=parent, stage=stage, pauseNote=pause, waitingOn=waiting))
-    if task_state:
+    if status == "done":
+        write_tasks(folder, parent, MILESTONE, [("1", "Card form", "done", None), ("2", "Old form", "dropped", None)])
+    elif task_state:
         write_tasks(folder, parent, MILESTONE, [("1", "Card form", task_state, "Waiting for a decision." if task_state == "waiting" else None)])
     address = repo_key(shop) + "/goals"
     key = f"milestone:{parent}/{MILESTONE}"
-    answer = browser_read(place, address)["display"]["project"]
-    closing = answer["closing"][key]
+    reading = browser_read(place, address)
+    closing = reading["display"]["project"].get("closing", {}).get(key, [])
     assert [row["value"]["text"] for row in closing] == expected
     if standalone:
         book = DashboardPage(report(place), color=False).read(address)
@@ -2217,6 +2211,12 @@ def test_dashboard_closing_steps(place: DashboardHome, standalone: bool, status:
     if status == "dropped":
         assert "dropped" in screen
         assert "Card form" not in screen
+    if status == "done":
+        [goal] = reading["data"]["project"]["roadmap"]["goals"]
+        [milestone] = goal["milestones"]
+        assert [(task["title"], task["status"]) for task in milestone["tasks"]] == [("Card form", "done"), ("Old form", "dropped")]
+        assert re.search(r"1 Card form +done", screen)
+        assert re.search(r"2 Old form +dropped", screen)
 
 
 def test_closing_steps_match_the_last_milestone_stages() -> None:
@@ -2246,7 +2246,7 @@ def test_words_are_only_read_for_the_requested_item_and_parent(place: DashboardH
 
     monkeypatch.setattr(Path, "read_bytes", track)
     for suffix in ("", f"/task:{SMALL_GOAL}/{MILESTONE}/1", f"/task:{GOAL}/{MILESTONE}/2", "/task:../../anything"):
-        assert browser_read(place, address + suffix)["display"]["project"]["opened_words"] == {}
+        assert "opened_words" not in browser_read(place, address + suffix)["display"]["project"]
     assert reads == []
     for key, path in docs.items():
         answer = browser_read(place, f"{address}/{key}")
