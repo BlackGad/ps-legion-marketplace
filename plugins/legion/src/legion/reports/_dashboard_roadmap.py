@@ -84,7 +84,7 @@ def _words(details: ProjectDetails, key: str) -> Lines:
         return Lines([])
     if "error" in words:
         return Lines([Cell(words["error"], role="low")])
-    return Lines([Cell("Owner’s words", role="strong"), *words["text"].split("\n")])
+    return Lines([Cell("Your words", role="strong"), *words["text"].split("\n")])
 
 
 def closing_rows(milestone: Milestone) -> list[BoxRow]:

@@ -36,18 +36,19 @@ from legion.services.sessions._session_handoff import needs_you_lines
 from legion.services.stores import Stores
 from legion.services.strategy._read import (
     backlog_list,
+    closed_list,
     current_milestone,
     current_roadmap,
     goals_list,
     headings,
-    milestone_history,
+    history_outline,
 )
 
 
 _CONFIRMED_FOR = timedelta(days=7)
 
 
-PROJECT_PAGES = ("goals", "backlog")
+PROJECT_PAGES = ("goals", "backlog", "history")
 
 
 class UnknownDashboardPageError(ValueError):
@@ -94,7 +95,7 @@ class DashboardReader:
                 if row.attention and row.attention.kind == "taken" and row.taken_guardian:
                     reason = row.attention.text(names.get(row.taken_guardian, row.taken_guardian))
                 summaries.append(DashboardLetter(id=row.letter_id, project=project, guardian=row.destination.guardian or row.taken_guardian, sender=sender, saved_at=row.saved_at, reason=reason))
-        projects, details = self._projects(guardians, runs or [], letters, key, known=known)
+        projects, details = self._projects(guardians, runs or [], letters, key, known=known, place=place if selected is None else "")
         if details and len(parts := place.split("/", 2)) == 3 and parts[:2] == [details.id, "goals"]:
             details.opened_words = opened_words(self.paths[details.id], details.roadmap, parts[2])
         self._name_projects(needs, projects)
@@ -292,7 +293,7 @@ class DashboardReader:
             return None
 
     def _projects(
-        self, guardians: list[DashboardGuardian], runs: list[DashboardRun], letters: dict[str, list[InboxRow]] | None, selected: str | None, *, known: bool
+        self, guardians: list[DashboardGuardian], runs: list[DashboardRun], letters: dict[str, list[InboxRow]] | None, selected: str | None, *, known: bool, place: str
     ) -> tuple[list[DashboardProject], ProjectDetails | None]:
         # The projects under work and their newest activity.
         busy: dict[Path, datetime] = {}
@@ -317,7 +318,7 @@ class DashboardReader:
             for problem in reading.problems:
                 self._problem("project", problem, key)
             if key == selected and roadmap is not None:
-                details = self._details(key, roadmap, lead, work, letters)
+                details = self._details(key, roadmap, lead, work, letters, place)
             projects.append(
                 DashboardProject(
                     id=key,
@@ -364,8 +365,8 @@ class DashboardReader:
             return None
         key, *page = place.split("/", 2)
         path = self.paths.get(key)
-        detail = len(page) == 2 and page[0] == "goals" and page[1].startswith(("goal:", "milestone:", "task:"))
-        if page and not detail and (len(page) != 1 or page[0] not in PROJECT_PAGES):
+        opened = len(page) == 2 and (page[0] == "history" or (page[0] == "goals" and page[1].startswith(("goal:", "milestone:", "task:"))))
+        if page and not opened and (len(page) != 1 or page[0] not in PROJECT_PAGES):
             raise UnknownDashboardPageError("This page is no longer available.")
         if path is not None:
             if self._sealed(path):
@@ -388,12 +389,19 @@ class DashboardReader:
             raise ValueError("No Guardian has read this project yet.")
         return key
 
-    def _details(self, key: str, roadmap: GoalList, lead: tuple[Goal | None, Milestone | None], work: list[tuple[Goal, Milestone | None]], letters: dict[str, list[InboxRow]] | None) -> ProjectDetails:
+    def _details(
+        self, key: str, roadmap: GoalList, lead: tuple[Goal | None, Milestone | None], work: list[tuple[Goal, Milestone | None]], letters: dict[str, list[InboxRow]] | None, place: str
+    ) -> ProjectDetails:
         path = self.paths[key]
         backlog = backlog_list(path)
         for problem in backlog.problems:
             self._problem("project", problem, key)
-        history = milestone_history(path, roadmap)
+        _, _, page = place.partition("/")
+        page, separator, name = page.partition("/")
+        history = closed_list(path, roadmap, name=name if separator else None) if page == "history" else None
+        if history:
+            for problem in history.problems:
+                self._problem("project", problem, key)
         goal, milestone = lead
         return ProjectDetails(
             id=key,
@@ -405,6 +413,8 @@ class DashboardReader:
             backlog_items=[DashboardBacklogItem(id=item.id, title=item.title, reason=item.reason, status=item.status) for item in backlog.items],
             goals_in_work=[goal.id for goal, _ in work],
             current_milestones={goal.id: milestone for goal, milestone in work if milestone is not None},
-            milestone_history=history,
+            milestone_history=history.milestones if history else history_outline(path, roadmap),
+            history_count=len(history.items) if history else None,
+            history=history,
             backlog_problems=backlog.problems,
         )

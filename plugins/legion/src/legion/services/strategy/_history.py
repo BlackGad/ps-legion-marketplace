@@ -1,14 +1,19 @@
 # One history file for each closed work item: its name, its text and reading it back.
 #
 # history/<YYYYMMDD-HHMM>-<kind>[-<slug>].md starts with a header between two `---` lines: the mark first, then one
-# `name: <JSON on one line>` per fact, so no value can end the header. Only the header is read back; the body is for people.
+# `name: <JSON on one line>` per fact, so no value can end the header. The header holds facts for the list; the body tells the story.
 
 import json
 import os
 import re
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Literal, Optional
+from typing import (
+    Any,
+    Literal,
+    Optional,
+    cast,
+)
 
 from pydantic import BaseModel, TypeAdapter, model_validator
 
@@ -23,6 +28,10 @@ from legion.services.strategy._write_models import Content
 Kind = Literal["goal", "milestone", "task", "backlog"]
 MARK = "legion-history: 1"
 NOT_RECORDED = "not recorded"
+OWNER_HEADING = "## Owner's words"
+INSIDE_HEADING = "## Inside"
+INSIDE_ITEM = re.compile(r"(?:### Milestone: |#### Task ([1-9][0-9]*(?:\.[1-9][0-9]*)*): )(.+)")
+_INSIDE_ITEM_BYTES = re.compile(INSIDE_ITEM.pattern.encode())
 _NAME = re.compile(r"\d{8}-\d{4}-(goal|milestone|task|backlog)(-[a-z0-9-]+)?\.md")
 
 
@@ -83,9 +92,9 @@ def text(contents: list[Content], outcome: str, why: str, closed: str, *, finish
     head, *inside = contents
     facts = _facts(head, outcome, why, finished)
     header = {"kind": head.place.kind, **facts, "closed": closed}
-    parts = ["\n".join(["---", MARK, *_lines(header), "---"]), f"# {head.item.title}", "## Owner's words", _words(head)]
+    parts = ["\n".join(["---", MARK, *_lines(header), "---"]), f"# {head.item.title}", OWNER_HEADING, _words(head)]
     if inside:
-        parts.append("## Inside")
+        parts.append(INSIDE_HEADING)
     for content in inside:
         entry = _facts(content)
         title = entry.pop("title")
@@ -109,6 +118,35 @@ class _Header(BaseModel):  # Unknown names are ignored.
         return self
 
 
+# The kind a file's name says it records, or None for a name no history file has.
+def closed_kind(name: str) -> Optional[Kind]:
+    matched = _NAME.fullmatch(name)
+    return cast(Kind, matched[1]) if matched else None
+
+
+# What lay inside, by the headings `text` wrote. The owner's words stand behind `>`, so none of them count.
+def _inside(body: list[bytes]) -> str:
+    inside = False
+    milestones = tasks = 0
+    for line in body:
+        if inside and line.startswith((b"## ", b"# ")):
+            break
+        if line == INSIDE_HEADING.encode():
+            inside = True
+        if inside and (item := _INSIDE_ITEM_BYTES.fullmatch(line)):
+            if item[1]:
+                tasks += 1
+            else:
+                milestones += 1
+    found = [("milestone", milestones), ("task", tasks)]
+    return " · ".join(f"{number} {word}{'' if number == 1 else 's'}" for word, number in found if number)
+
+
+def read_fact(line: str) -> tuple[str, Any]:
+    key, _, value = line.partition(": ")
+    return key, json.loads(value)
+
+
 # The closed item a file records, or None for a file without the mark: somebody's own note.
 def read(name: str, data: bytes) -> Optional[ClosedItem]:
     lines = [line.removesuffix(b"\r") for line in data.split(b"\n")]
@@ -117,12 +155,13 @@ def read(name: str, data: bytes) -> Optional[ClosedItem]:
     if lines[1] != MARK.encode() or b"---" not in lines[2:]:
         raise ValueError("not a history header this version reads")
     values = {}
-    for line in lines[2 : lines.index(b"---", 2)]:
-        key, _, value = line.decode("utf-8").partition(": ")
-        values[key] = json.loads(value)
+    end = lines.index(b"---", 2)
+    for line in lines[2:end]:
+        key, value = read_fact(line.decode("utf-8"))
+        values[key] = value
     header = _Header.model_validate(values)
-    matched = _NAME.fullmatch(name)
-    if matched is None or matched[1] != header.kind:
+    if closed_kind(name) != header.kind:
         raise ValueError(f"the file name does not fit a closed {header.kind}")
     why = " ".join((header.result or header.reason or NOT_RECORDED).split())
-    return ClosedItem(id=header.id, kind=header.kind, title=header.title, date=header.closed[:10], outcome=header.outcome, why=why, closed=header.closed, file=f"history/{name}")
+    inside = _inside(lines[end + 1 :])
+    return ClosedItem(id=header.id, kind=header.kind, title=header.title, date=header.closed[:10], outcome=header.outcome, why=why, closed=header.closed, file=f"history/{name}", inside=inside)

@@ -1,3 +1,4 @@
+import re
 from pathlib import Path
 
 from legion.core._home import owner_path_safe
@@ -37,5 +38,6 @@ def opened_words(repo: Path, roadmap: GoalList, key: str) -> dict[str, str]:
             raise StrategyError("links are not followed")
         data = places.companion(place)
     except (StrategyError, OSError):
-        return {"id": key, "error": "The owner’s words could not be read."}
-    return {"id": key, "text": data.decode("utf-8")} if data else {}
+        return {"id": key, "error": "Your words could not be read."}
+    # A note keeps the words behind `>` marks. The page already says whose words they are.
+    return {"id": key, "text": re.sub(r"(?m)^> ?", "", data.decode("utf-8"))} if data else {}

@@ -12,7 +12,7 @@ from legion.core._strategy_models import (
 )
 from legion.services.dispatch._run_state import RunState
 from legion.services.post.letters import InboxRow
-from legion.services.strategy._read import MilestoneHistory
+from legion.services.strategy._read import ClosedList, MilestoneHistory
 
 type ProblemPlace = Literal["runs", "sessions", "guardians", "projects", "letters", "guardian", "project"]
 
@@ -113,6 +113,8 @@ class ProjectDetails(BaseModel):
     goals_in_work: list[str]
     current_milestones: dict[str, Milestone] = Field(exclude=True)
     milestone_history: dict[str, MilestoneHistory]
+    history_count: int | None = Field(default=None, exclude_if=lambda value: value is None)
+    history: ClosedList | None = Field(default=None, exclude=True)
     backlog_problems: list[str] = Field(default_factory=list, exclude=True)
     opened_words: dict[str, str] = Field(default_factory=dict, exclude=True)
 

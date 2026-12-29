@@ -151,6 +151,8 @@ class WidgetPage:
 
     def _panel(self) -> tuple[View | None, str]:
         box, row = self._box(), self._row()
+        if row is None and self.opened and self.book.open_detail is not None:
+            return self.book.open_detail, self.book.context
         detail = (row.detail if row else None) or (box.detail if box else None)
         context = (row.context if row else "") or (box.context if box else "")
         for key in self.panel_path:
@@ -231,7 +233,8 @@ class WidgetPage:
             self._close_details()
             self.notice = "The item is no longer shown."
         if (self.box and self._box() is None) or (self.row and self._row() is None):
-            if not (self.opened and row and row.detail is None and self._details() is not None):
+            detached = self.opened and book.open_detail is not None
+            if not detached and not (self.opened and row and row.detail is None and self._details() is not None):
                 if row or had_details:
                     self.notice = "The item is no longer shown."
                 self._close_details()
