@@ -150,7 +150,7 @@ Every widget opens its details in the same place. The panel covers the widgets i
 | --- | --- |
 | Arrows | Up and Down move through the list or widgets. From a widget row they move through its rows and continue into the next widget. Right enters the widgets or rows. From a row, Left and Right move along the Goal timeline or to the neighbouring column when there is one |
 | Enter | On a list entry or a project card, show that project or Guardian. On All work in the list, move into its widgets. On a widget or a row, open its details. In the details of a line with a link, open the link |
-| Esc | Close the details, then go back from Goals or Backlog to the project, then to All work, then leave the page |
+| Esc | Close the details, then go back from Goals or Backlog to the project, then to All work, then leave the page. In the browser, after a click inside an HTML page, click outside it before pressing Esc |
 | Page Up, Page Down | Scroll what is longer than the window |
 | P | **Not built.** On a pack, switch its pin |
 | / | **Not built.** On Artifacts, start the search |
@@ -432,16 +432,16 @@ The browser fetches a file when the owner opens it. The file worker reads files 
 
 **Pictures, sound and video.** The script fetches the bytes with the view key and gives them to the page as a local copy. Closing or changing the file panel frees the copy. A player starts only when the owner presses play. The largest file is 100 MiB. The browser decides which codecs it can play.
 
-The closed box shows HTML up to 5 MiB. The script asks with the view key and gets an address that works once and for 30 seconds. The service keeps up to eight pending boxes in memory and drops the oldest first. An SVG is a picture in a small page that Legion writes, so its links and scripts do nothing.
+The closed box shows HTML up to 5 MiB. The script asks with the view key and gets an address that works once and for 30 seconds. The service drops expired boxes on dashboard readings and file requests. It keeps up to eight pending boxes in memory and drops the oldest first when it needs space. An SVG is a picture in a small page that Legion writes, so its links and scripts do nothing.
 
 | The box | How |
 | --- | --- |
-| Runs no scripts, sends no forms, opens no windows | The frame and the answer both say `sandbox` without permissions |
+| Runs no scripts, sends no forms | The frame and the answer both say `sandbox` without permissions |
 | Has no key and cannot read the dashboard | It has its own empty origin |
 | Loads no pictures, styles, fonts or media from elsewhere | The answer's policy allows only what is inside the page |
-| Cannot go to another site or another Legion page after a click on a link | The dashboard's policy allows the frame only one path, the box itself. A wrong or used address there gives an empty refusal |
+| A link cannot take the frame to another site or another Legion page | The dashboard's policy allows the frame only one path, the box itself. A wrong or used address there gives an empty refusal |
 
-What the box cannot stop: a page can carry a hint that makes the browser look up or contact a named computer. That tells this computer that the page was opened, and from which network address. The page's writer can choose the computer's name, but the hint carries nothing from Legion. The browser's own menu can still open a link in a new tab, as with any page.
+What the box cannot stop: a page can carry a hint that makes the browser look up or contact a named computer. That tells this computer that the page was opened, and from which network address. The page's writer can choose the computer's name, but the hint carries nothing from Legion. The owner can still open a link in a new tab, with the browser's menu, the middle button, or Ctrl or Shift and a click. That tab is an ordinary page of that site and gets nothing from Legion.
 
 `legion dashboard --json`, `--text` and `--html` do not list packs.
 

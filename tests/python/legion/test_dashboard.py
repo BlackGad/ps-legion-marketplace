@@ -2076,6 +2076,26 @@ def test_guardian_overview_survives_an_unavailable_guardian_list(place: Dashboar
     assert response.status_code == 404
 
 
+def test_a_dashboard_read_drops_expired_box_pages(place: DashboardHome) -> None:
+    shop = place.project("shop")
+    (artifact(shop) / "sample.html").write_text("<p>Fixture</p>", encoding="utf-8")
+    address = f"{repo_key(shop)}/artifacts"
+    file = Request({"type": "http", "query_string": f"place={address}/{PACK}/sample.html".encode()})
+    view = Request({"type": "http", "query_string": f"place={address}".encode()})
+    clock = Mock(return_value=10.0)
+    with ThreadPoolExecutor() as worker:
+        door = DashboardDoor(place.stores, place.inbox, worker, clock, limits_worker=worker, file_worker=worker)
+        assert asyncio.run(door.file(file)).status_code == 200
+        clock.return_value = 39.0
+        assert asyncio.run(door.file(file)).status_code == 200
+        pending = len(door.boxes)
+        assert pending == 2
+        clock.return_value = 40.0
+        assert asyncio.run(door.view(view)).status_code == 200
+        pending = len(door.boxes)
+        assert pending == 1
+
+
 @pytest.mark.parametrize(
     ("damage", "words"),
     [

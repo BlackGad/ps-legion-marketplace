@@ -55,7 +55,10 @@ const released = [];
 URL.revokeObjectURL = url => released.push(url);
 let detailsStart = 0;
 const detailsNode = anything();
-detailsNode.replaceChildren = () => { detailsStart = made.length; };
+let hasDetails = false;
+detailsNode.append = () => { hasDetails = true; };
+detailsNode.hasChildNodes = () => hasDetails;
+detailsNode.replaceChildren = () => { detailsStart = made.length; hasDetails = false; };
 const dialog = anything(), closeButton = anything(), actions = [];
 dialog.open = false;
 dialog.showModal = () => { dialog.open = true; };
@@ -97,12 +100,14 @@ page.createElement = tag => {
 };
 globalThis.document = page;
 globalThis.window = anything();
+let hashchange;
+window.addEventListener = (name, handler) => { if (name === "hashchange") hashchange = handler; };
 globalThis.history = anything();
 globalThis.localStorage = anything();
 globalThis.sessionStorage = {getItem: key => stored.get(key) ?? null, setItem: (key, value) => stored.set(key, value), removeItem: key => stored.delete(key)};
 globalThis.location = {hash: scenario.hash, pathname: "/dashboard"};
 globalThis.setTimeout = () => 0;
-let releaseFile;
+let releaseFile, releaseView;
 globalThis.fetch = async (path, options) => {
   requests.push([path, options.headers.Authorization]);
   if (scenario.service === "gone") throw new TypeError("gone");
@@ -115,7 +120,12 @@ globalThis.fetch = async (path, options) => {
     return {ok: true, status: 200, json: async () => ({parts: [["p", null, refresh ? "Updated fixture" : "Opened fixture"]]})};
   }
   const answer = scenario.answer;
-  if (answer && path.startsWith("/dashboard/view")) return {ok: true, status: 200, headers: {get: () => "1"}, json: async () => answer};
+  if (answer && path.startsWith("/dashboard/view")) {
+    if (scenario.reopen && options.headers.Authorization === "Bearer new-key" && !releaseView) {
+      await new Promise(resolve => { releaseView = resolve; });
+    }
+    return {ok: true, status: 200, headers: {get: () => "1"}, json: async () => answer};
+  }
   return {ok: false, status: scenario.service, headers: {get: () => "1"}};
 };
 const projects = () => made.filter(node => node.className === "project").map(node => node.textContent);
@@ -163,6 +173,21 @@ process.once("beforeExit", async () => {
   }
   releaseFile?.();
   if (scenario.flush) setImmediate(() => read());
+  if (scenario.reopen) {
+    await new Promise(resolve => setImmediate(resolve));
+    if (!dialog.open) throw new Error("The first file did not open");
+    location.hash = scenario.reopen;
+    await hashchange();
+    if (!releaseView || dialog.open) throw new Error("The next reading is not waiting on its reply");
+    dialog.onclose();
+    releaseView();
+    await new Promise(resolve => setImmediate(resolve));
+    scenario.reopened = dialog.open;
+    if (dialog.open) {
+      dialog.close();
+      dialog.onclose();
+    }
+  }
   if (scenario.closeMedia) {
     await new Promise(resolve => setImmediate(resolve));
     closePanel();
@@ -183,7 +208,8 @@ process.on("exit", () => {
   const left = {opened: typeof opened === "string" ? opened : null, panelTitle: titles.at(-1), panelTitles: titles,
     detailTitle: made.slice(detailsStart).findLast(node => node.id === "title")?.textContent ?? null,
     notice: notice.textContent, panelStatus: panelStatus.textContent, detailsKept: scenario.detailsKept, loadingAgain: scenario.loadingAgain, scroll: dialog.scrollTop,
-    fileRows: made.filter(node => String(node.dataset.id).startsWith("detail:file:")).map(node => node.className), clicked, actions, focused: focused.at(-1) ?? null};
+    fileRows: made.filter(node => String(node.dataset.id).startsWith("detail:file:")).map(node => node.className), clicked, actions, focused: focused.at(-1) ?? null,
+    reopened: scenario.reopened};
   console.log(JSON.stringify({...drawn, ...left, status: status.textContent, stored: Object.fromEntries(stored), requests}));
 });
 """
@@ -1126,6 +1152,21 @@ def test_both_views_read_the_same_file(tmp_path: Path) -> None:
     (row,) = (piece.opener for piece in pack.pieces if isinstance(piece, ListPiece) and piece.opener is not None)
     assert row.detail is not None
     assert "# Opened fixture" in drawn_view(row.detail)
+
+
+@pytest.mark.integration
+def test_a_late_close_leaves_the_next_file_open_until_the_owner_closes_it(tmp_path: Path) -> None:
+    place, source, address, _, steps = artifact_page(tmp_path)
+    name = "next.txt"
+    source.with_name(name).write_text("Next fixture", encoding="utf-8")
+    file = f"{address}/{PACK}/{name}"
+    reopen = "#" + urlencode({"code": "fresh", "place": file})
+    result = opened(tmp_path, answer=browser_read(place, address), reopen=reopen, **steps)
+    assert result["reopened"]
+    assert result["panelTitle"] == name
+    assert ["/dashboard/file?" + urlencode({"place": file}), "Bearer new-key"] in result["requests"]
+    assert result["opened"] is None
+    assert result["detailTitle"] is None
 
 
 @pytest.mark.integration
