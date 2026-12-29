@@ -77,24 +77,32 @@ Legion checks the item's `revision` as well as file tags. If the revision is sta
 | Write | Tags needed |
 | --- | --- |
 | Add goal, milestone or backlog item | None. A new item does not rewrite an order file |
-| Add task | The milestone's `tasks/order.json` (or `none`) |
+| Add task | The milestone's `tasks/order.json` (or `none`). Also the fixed milestone record if it already exists and the task is a small request |
 | Set, or move to another status | The item file |
 | Reorder | The order file (or `none`) |
 | Finish a goal | Every file under its folder, and `goals/order.json` if it lists the goal |
-| Finish a task or milestone | The item file |
+| Finish a task or milestone with a parent | The item file |
+| Finish a small request or a milestone on its own | The files being filed and the order if it names the item. Use the exact milestone show for the whole milestone folder |
+| Confirm a finish with open work | Every existing file under the goal or milestone, plus the parent order tag if that order is rewritten |
 | Finish a backlog item | The item file, its companion if one exists, and `backlog/order.json` if it lists the item |
 | Move a milestone to another goal | Every file under its folder, and the old goal's `milestones/order.json` if it lists the milestone. The new goal's order file is not rewritten |
 | Pick up a backlog item | The item file, its companion if one exists, `backlog/order.json` if it lists the item, and for a new task the milestone's `tasks/order.json` (or `none`) |
 
-A companion's tag is needed only where the companion exists, and an order file's tag only where the write changes that order file.
+For a normal write the order tag is needed when the write changes that order file. A confirmed finish checks the entire folder in both directions before the revision, including companions and orders. A file missing from either the current folder or the confirmed map, or a file with a changed tag, invalidates the confirmation. Extra tags outside the folder and `none` for still-absent files are ignored.
 
 Pickup copies the source Markdown into the new item's companion and adds the backlog item's title, origin, reason and tracker, and `why` when given. It writes no history file: the work tells the story.
+
+## Work without a parent
+
+The fixed goal `20000101-000000-0000` holds standalone milestones. Its fixed milestone `20000101-000001-0000` holds small requests. The parents are planned records and the first child creates any missing parents in the same commit. A small request add or pick-up uses the shared task order tag and rewrites the fixed milestone with the next `lastNumber` and revision. The order file stays when empty. A missing or damaged fixed record blocks allocation. When Git has the missing record, Legion names the commit to restore it from. That is HEAD if it holds the record, or the first parent of the deletion. A missing order can be rebuilt through reorder. A small request already read can still be filed when its counter or order is missing. Keep one writer across computers that share state and sync before adding requests.
+
+List reads hide the fixed parents and include their children. Tags always include the small request counter and order, and include the records and companions of listed requests. An absent file has tag `none`. Takeover includes open small requests and started standalone milestones. Planned requests carry `(planned)`, and the default brief shows up to 50 entries. Standalone milestone finishes use the whole folder tags from exact show. A task key uses the fixed milestone ID for small requests and remains valid after filing.
 
 ## History files
 
 `move` to `done` needs `item.result`, what came out and how it was checked. `dropped` uses `why`. Retained tasks and milestones store the outcome and `finishedAt` and keep any waiting reason for history. Finishing clears the milestone stage. Roadmap and dashboard views display the reason as a blocker only while the item waits. `set` cannot change the result or time. A task keeps the owner's words in `tasks/<n>.md` when `add` carried `intent`.
 
-Finishing a goal or backlog item creates one file, `history/<YYYYMMDD-HHMM>-<kind>[-<slug>].md` in UTC, with `-2`, `-3` for a taken name. The yearly tables and existing history files remain readable.
+Finishing a goal, backlog item, standalone milestone or small request creates one file, `history/<YYYYMMDD-HHMM>-<kind>[-<slug>].md` in UTC, with `-2`, `-3` for a taken name. The yearly tables and existing history files remain readable.
 
 - The header holds `legion-history: 1` and then one JSON value per line. Readers take only marked files, read only the header and report a marked file they cannot read. Other notes in `history/` are ignored. A repeated header name takes its last value, and a companion line that already starts with `>` is not quoted again.
 - The body holds the owner's words and everything inside with its facts and words. A goal may carry evidence links from its companions.
@@ -125,6 +133,8 @@ Legion does not roll back. The overseer follows the [stopped write rule](../../p
 A clean state checkout can rebuild a missing head automatically from the log, file table and `Legion-Tag` commit trailers. With an intact or missing log, it also rebuilds a damaged head on the next guarded strategy call, using the head file's modification time plus one second as another lower bound. Each new tag is greater than the last tag in head and the newest trailer, including one pulled from another clone. If the checkout has changes, reconcile them before repairing the head. If both the head directory and temp log are lost after scan-only tags were issued, setting the clock back can let a future call reuse one of those tags.
 
 ## Refusals
+
+An open-work refusal gives the whole list and current revision. If the full JSON would exceed 40,000 characters, it omits the tags and names the exact `goals show` read to make before showing the owner the open work. The retry uses the revision and unchanged tags of the approved list. When the confirmed folder changed and still contains open work, Legion returns this refusal again. When nothing inside remains open, Legion directs the caller to retry without force.
 
 ```text
 changed since you read it:

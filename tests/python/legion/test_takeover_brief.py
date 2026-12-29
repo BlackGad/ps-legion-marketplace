@@ -34,6 +34,10 @@ from legion.services.takeover.repository import project_file_problems, repositor
 from mcp.shared.memory import create_connected_server_and_client_session
 from mcp.types import TextContent
 from strategy_fixtures import (
+    SMALL_FOLDER,
+    SMALL_GOAL,
+    SMALL_MILESTONE,
+    seed_small_request,
     DOCS,
     GOAL,
     item,
@@ -732,6 +736,23 @@ def test_takeover_brief_handles_invalid_settings(launched: tuple[Path, Path], ca
     assert "Your settings are damaged. Run legion install to put them back." in brief["warnings"]
     assert brief["accounts"]["items"] == []
     assert brief["limits"] == []
+
+
+@pytest.mark.integration
+def test_takeover_names_open_small_requests_on_their_own(launched: tuple[Path, Path], capsys: pytest.CaptureFixture[str]) -> None:
+    repo, _ = launched
+    state = seed_small_request(repo)
+    requests: list[tuple[str, str, str, str | None]] = [("1", "Fix the guide", "active", None), ("2", "Old guide", "done", None)]
+    requests += [(str(number), "Check a link", "planned", None) for number in range(3, 53)]
+    write_tasks(state / SMALL_FOLDER, SMALL_GOAL, SMALL_MILESTONE, requests)
+    strategy = read_brief(capsys)["strategy"]
+    assert strategy["goal"] is None
+    expected = ["Small request 1 · Fix the guide", *(f"Small request {number} · Check a link (planned)" for number in range(3, 53))]
+    assert strategy["onItsOwn"] == expected[:50]
+    assert strategy["partial"] is True
+    full = read_brief(capsys, "-p", "full", "true")["strategy"]
+    assert full["onItsOwn"] == expected
+    assert full["partial"] is False
 
 
 @pytest.mark.integration

@@ -2,7 +2,7 @@
 
 How Legion keeps what the owner asks for, from a short question to a goal that interrupts another goal, and where the reports and evidence of that work live. This document is for people who build or change it.
 
-**Built:** steps 1 and 2 of [Order of building](#order-of-building). Finishing saves the result and date in one step. Tasks and milestones keep their place. Goals and backlog items go to history. Open descendants block the finish. The owner approved this design. [Coordination](coordination.md) describes the current work tools, and [Dashboard](dashboard.md) describes the current page.
+**Built:** steps 1 through 3 of [Order of building](#order-of-building). Finishing saves the result and date in one step. Work with a parent keeps its place. Goals, backlog items, small requests and milestones on their own go to history. Open descendants block the finish until settled or dropped with the owner’s approval. The owner approved this design. [Coordination](coordination.md) describes the current work tools, and [Dashboard](dashboard.md) describes the current page.
 
 ## Why
 
@@ -37,9 +37,9 @@ The folders of goals, milestones and tasks stay as they are. Legion gets one fix
 - The two fixed ones cannot be renamed, finished or deleted. No list shows them, but what is in them is shown openly.
 - The answer of the tool says it plainly: "added as a small request, without a milestone".
 - Numbers of small requests are not used twice. The fixed milestone keeps the last number given.
-- The two are ordinary files like every other goal and milestone, made when the first small request needs them. So runs, links and Git work with them as they do today.
+- The two are ordinary files like every other goal and milestone, made when the first child needs them. So runs, links and Git work with them as they do today.
 
-The standing Side work milestones are then not needed.
+The dashboard shows this work and its open count under **On its own** in the Goal panel. Takeover lists open small requests, with planned ones marked, alongside started milestones without a goal. The two fixed parents are omitted from goal and milestone counts.
 
 ## Done
 
@@ -53,10 +53,10 @@ There is one step, `done` or `dropped`, and no separate `close`. Only the direct
 **When something inside is still open:**
 
 1. The Guardian calls `done`. Legion refuses and names what is open.
-2. The Guardian asks the owner: drop them, keep them for later, or leave the parent open.
-3. Drop: it calls again with `force`. Keep for later: it moves them to the backlog first and needs no force.
+2. The Guardian settles running members. If the refusal lacks tags, the Guardian completes the named read first. It shows the open work from the refusal or read and asks whether to drop it, keep it for later, or leave the parent open.
+3. With an explicit yes to dropping, the Guardian calls again with `force: true`, the reason in `why`, and the revision and unchanged file tags of the list the owner saw. To keep an item for later, it records it in the backlog first, then drops it here.
 
-The refusal names every open work item inside, at every depth. `force` covers exactly that list. If anything in it changed in between, Legion refuses again and shows the new list. Work that a member still runs is settled first. `dropped` works the same way. Open work inside is saved as dropped, finished work as done. Legion cannot check that the owner said yes. Its answer tells the Guardian to ask.
+The refusal names every open work item inside, at every depth. `force` covers exactly that list. If anything in it changed in between, Legion refuses again and shows the new list. Work that a member still runs is settled first. `dropped` works the same way. Open work inside is saved as dropped. Finished work keeps its outcome and any waiting reason. Legion cannot check that the owner said yes. Its answer tells the Guardian to ask.
 
 ## History
 

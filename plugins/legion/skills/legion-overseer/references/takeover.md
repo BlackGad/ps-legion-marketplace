@@ -28,7 +28,7 @@ Read only the follow-ups the takeover needs:
 
 - Check [Inbox](inbox.md) for waiting owner letters.
 - Check code Git status and recent commits. In Private mode, check the inner Git status and log too.
-- Open the relevant history, spec and plan when present. Use the [strategy reads](read-tools.md) for IDs, order and detail when the brief's summary is insufficient. The brief counts the tasks of finished milestones. Show a milestone by its exact ID to read its tasks. Follow [roadmap.md](roadmap.md#takeover-status) for the work position.
+- Open the relevant history, spec and plan when present. Use the [strategy reads](read-tools.md) for IDs, order and detail when the brief's summary is insufficient. The brief counts the tasks of finished milestones and lists every open small request and any started standalone milestones in `strategy.onItsOwn`. It marks planned small requests and shows up to 50 entries in the default brief. Show a milestone by its exact ID to read its tasks. Follow [roadmap.md](roadmap.md#takeover-status) for the work position.
 - Read the limits lines in this brief. Watch `low` windows and prefer `expiring unused` quota when the owner's routing allows it. Use [Account limits](read-tools.md#account-limits) for live checks and [Overseer account warnings](read-tools.md#overseer-account-warnings) for thresholds and repeat warnings.
 
 Commit history detail and item notes in the Git repository that owns `.legion/state`. Private uses `git -C <repo>/.legion` with paths such as `state/history/<file>`. Shared uses `git -C <repo>` with `.legion/state/...` paths. Keep code commits in the outer repo. Stage only the intended files. The strategy tools commit structured changes themselves.
@@ -45,7 +45,7 @@ For a failed context read or brief, including any refusal, stop overseer work an
 
 Save at the end of each piece of work and before you end or hand over, before asking the owner a question after the context read, and before the tool shortens the conversation when it gives you notice.
 
-Use the [template](handoff-template.md). Start with `## Now` on the first line, close any code fences in that section, and keep it within 1 KiB (1,024 UTF-8 bytes including the heading). The whole handoff can use up to 1 MiB. Keep branch and base together. Record pending work, decisions and the exact next action. Put finished milestone evidence in its companion or link it there. The goal finish files that companion with the goal.
+Use the [template](handoff-template.md). Start with `## Now` on the first line, close any code fences in that section, and keep it within 1 KiB (1,024 UTF-8 bytes including the heading). The whole handoff can use up to 1 MiB. Keep branch and base together. Record pending work, decisions and the exact next action. Put finished milestone evidence in its companion or link it there. Finishing a milestone on its own files its companion with the milestone. Otherwise, finishing the goal files the companion with the goal.
 
 Each save replaces the whole part, so send everything still needed. If you no longer have the full text in view, read it first with `context({"handoff_session":"<short ID>"})` and follow its pages. Keep it short because every save and full read uses context for the entire text.
 

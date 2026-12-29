@@ -20,6 +20,11 @@ from pydantic import (
 from pydantic.alias_generators import to_camel
 from pydantic.json_schema import SkipJsonSchema
 
+NO_GOAL = "20000101-000000-0000"
+NO_MILESTONE = "20000101-000001-0000"
+NO_GOAL_TITLE = "On its own"
+NO_MILESTONE_TITLE = "Small requests"
+
 TITLE_LIMIT = 60
 TIMESTAMP_ID_PATTERN = r"\d{8}-\d{6}-[0-9a-f]{4}"
 TASK_NUMBER_PATTERN = r"[1-9][0-9]*(\.[1-9][0-9]*)*"
@@ -147,6 +152,7 @@ class Milestone(_ItemWithExternal, _Work):
     waiting_on: Optional[Words] = None
     from_backlog: Optional[TimestampId] = None
     goal_id: TimestampId
+    last_number: Annotated[int, Field(strict=True, ge=0)] | None = Field(default=None, exclude_if=lambda value: value is None)
     # Filled in on read. None: not loaded here. []: loaded and empty.
     tasks: Optional[list[Task]] = None
     task_order: Optional[list[TaskNumber]] = None
@@ -156,6 +162,8 @@ class Milestone(_ItemWithExternal, _Work):
 
     @model_validator(mode="after")
     def _stage_status(self) -> "Milestone":
+        if (self.last_number is not None) != ((self.id, self.goal_id) == (NO_MILESTONE, NO_GOAL)):
+            raise ValueError("lastNumber is stored in the fixed milestone and nowhere else")
         if self.stage is not None and self.status in ("planned", "done", "dropped"):
             raise ValueError("stage is only allowed on active, waiting or paused milestones")
         return self
@@ -203,6 +211,8 @@ class _Tagged(_Model):
 class GoalList(_Tagged):
     goals: list[Goal]
     goal_order: list[TimestampId]
+    milestones: list[Milestone]
+    tasks: list[Task]
     counts: dict[str, int]
     closed: list[ClosedItem]
     problems: list[str]

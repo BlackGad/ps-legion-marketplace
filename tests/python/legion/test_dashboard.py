@@ -69,7 +69,15 @@ from prompt_toolkit.application import get_app_session
 from prompt_toolkit.input import PipeInput
 from pydantic import SecretStr
 from rich.cells import cell_len
-from strategy_fixtures import item, write_json, write_tasks
+from strategy_fixtures import (
+    SMALL_FOLDER,
+    SMALL_GOAL,
+    SMALL_MILESTONE,
+    item,
+    seed_small_request,
+    write_json,
+    write_tasks,
+)
 from vt_screen import shown
 from waiting import eventually
 
@@ -1095,6 +1103,46 @@ def test_current_work_agrees_across_dashboard_forms(place: DashboardHome, newest
 
     brief = takeover_brief(shop, place.stores.sessions, place.launch("river", "Take over", shop))
     assert (brief.strategy.goal, brief.strategy.milestone, brief.strategy.tasks) == ("Shop goal", "Payment", ["1"])
+
+
+@pytest.mark.parametrize("has_goal", [False, True])
+def test_dashboard_shows_small_requests(place: DashboardHome, has_goal: bool) -> None:
+    shop = place.project("shop", "Shop goal" if has_goal else "")
+    state = seed_small_request(shop)
+    if has_goal:
+        folder = (state / SMALL_FOLDER).parent / MILESTONE
+        write_json(folder / "milestone.json", item(MILESTONE, "Publish the guide", "planned", goalId=SMALL_GOAL))
+    footer = f"On its own · {2 if has_goal else 1} open"
+    source = report(place)
+    book = DashboardPage(source, color=False).read(repo_key(shop))
+    view = book.view(f"project:{repo_key(shop)}")
+    assert footer in drawn_view(view)
+    panel = drawn_view(goal_panel(place, shop))
+    assert "Small requests" in panel
+    assert "7 Fix the links" in panel
+    display = browser_read(place, repo_key(shop))["display"]["project"]
+    assert display["goal"]["intro"][0]["text"] == ("Shop goal" if has_goal else "None planned")
+    assert display["goal"]["footer"]["label"]["text"] == footer
+    [group] = display["others"]
+    assert group["goal"]["title"] == "On its own"
+    requests = group["goal"]["milestones"][-1]
+    assert requests["title"] == "Small requests"
+    assert [(task["id"], task["title"]) for task in requests["tasks"]] == [("7", "Fix the links")]
+
+
+@pytest.mark.parametrize("closed", [False, True])
+def test_dashboard_names_a_small_request_run(place: DashboardHome, closed: bool) -> None:
+    shop = place.project("shop")
+    state = seed_small_request(shop)
+    if closed:
+        (state / SMALL_FOLDER / "tasks/7.json").unlink()
+        write_json(state / SMALL_FOLDER / "tasks/order.json", [])
+    place.guardian("River")
+    place.run("links", "river", shop, "Repair", task_key=f"{SMALL_MILESTONE}/7")
+    label = "Small request 7" if closed else "Small request 7 · Fix the links"
+    work = browser_read(place, repo_key(shop))["display"]["work"]["run:links"]
+    assert work["taskLabel"] == label
+    assert work["taskMilestone"] is None
 
 
 def test_nothing_runs_and_no_projects(place: DashboardHome) -> None:

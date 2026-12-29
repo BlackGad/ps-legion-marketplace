@@ -364,6 +364,18 @@
           "pattern": "^\\d{8}-\\d{6}-[0-9a-f]{4}$",
           "type": "string"
         },
+        "lastNumber": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "tasks": {
           "anyOf": [
             {
@@ -580,6 +592,18 @@
       },
       "type": "array"
     },
+    "milestones": {
+      "items": {
+        "$ref": "#/$defs/Milestone"
+      },
+      "type": "array"
+    },
+    "tasks": {
+      "items": {
+        "$ref": "#/$defs/Task"
+      },
+      "type": "array"
+    },
     "counts": {
       "additionalProperties": {
         "type": "integer"
@@ -604,6 +628,8 @@
     "interrupted",
     "goals",
     "goalOrder",
+    "milestones",
+    "tasks",
     "counts",
     "closed",
     "problems"

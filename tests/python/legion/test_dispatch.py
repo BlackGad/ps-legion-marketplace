@@ -432,11 +432,12 @@ def test_failed_spawn_logs_nothing(orchestrated_repo: DispatchBench) -> None:
     assert log.read_bytes() == before
 
 
-def test_start_entry_names_task_key(orchestrated_repo: DispatchBench) -> None:
+@pytest.mark.parametrize("key", [TASK_KEY, "20000101-000001-0000/7"])
+def test_start_entry_names_task_key(orchestrated_repo: DispatchBench, key: str) -> None:
     bench = orchestrated_repo
-    assert not bench.admit("run-1", task_key=TASK_KEY).skip
+    assert not bench.admit("run-1", task_key=key).skip
     log = json.loads((bench.repo / ".legion/temp/activity.json").read_bytes())
-    assert log["entries"][-1]["what"] == "dispatch: started run-1 for 20261217-094500-c3d4/2"
+    assert log["entries"][-1]["what"] == f"dispatch: started run-1 for {key}"
 
 
 @pytest.mark.parametrize("unreadable_log", [False, True], ids=["recorded", "warning"])

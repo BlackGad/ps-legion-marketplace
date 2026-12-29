@@ -6,6 +6,8 @@ import pytest
 from app_fakes import make_link
 from cli_runner import run
 from strategy_fixtures import (
+    SMALL_GOAL,
+    seed_small_request,
     CLOSED_GOAL,
     DOCS,
     GOAL,
@@ -75,6 +77,24 @@ def test_strategy_json_answers_preserve_each_payload(repo: Path, capsys: pytest.
         code, out, err = command(capsys, *words, "--json")
         assert (code, err) == (0, "")
         assert json.loads(out) == {"ok": True, "data": report.model_dump(mode="json", by_alias=True), "warnings": [], "error": None}
+
+
+def test_list_shows_work_without_a_parent(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    state = seed_small_request(repo)
+    milestones = state / "goals" / SMALL_GOAL / "milestones"
+    write_json(milestones / DOCS / "milestone.json", item(DOCS, "Publish the guide", "active", goalId=SMALL_GOAL, stage="Rethink"))
+    write_json(state / "goals/order.json", [SMALL_GOAL])
+    data = json.loads(command(capsys, "goals", "list", "--json")[1])["data"]
+    assert (data["goals"], data["goalOrder"]) == ([], [])
+    assert data["counts"] == {"goal": 0, "milestone": 1, "task": 1}
+    assert [milestone["id"] for milestone in data["milestones"]] == [DOCS]
+    assert [task["id"] for task in data["tasks"]] == ["7"]
+    text = command(capsys, "goals", "list")[1]
+    assert "On its own" in text
+    assert "Small request 7 · Fix the links" in text
+    assert "Publish the guide" in text
+    assert "Rethink (current)" in text
+    assert "Close-out (ahead)" in text
 
 
 def test_goals_preserve_multiline_waiting_and_wrap_long_titles(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
