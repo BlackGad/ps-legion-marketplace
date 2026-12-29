@@ -184,6 +184,7 @@ def drive(monkeypatch: pytest.MonkeyPatch, home: Path, act: Callable[["Screen"],
                 raise
             if not left.wait(10):  # wait-ok: keys that leave a page open must not hang the test
                 screen.press("\x03")
+                raise AssertionError("The last keys did not leave Channels")
 
         driving = driver.submit(drive_pages)
         try:
