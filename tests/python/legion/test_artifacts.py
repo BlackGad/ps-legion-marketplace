@@ -115,6 +115,16 @@ def test_set_changes_only_the_given_fields_and_clears_empty_ones(project: Projec
     project.call("set", id=identifier, title="", error="Give the pack a title of 1 to 60 characters on one line.")
 
 
+@pytest.mark.parametrize("description", ["   ", "one\u2028two", "one\x85two", "one\x0btwo"])
+def test_a_description_needs_one_nonblank_line(project: Project, description: str) -> None:
+    project.call("create", title="Notes", description=description, error="Keep the description on one line, up to 200 characters. Put longer text in a file.")
+
+
+def test_tags_keep_letters_with_combining_marks(project: Project) -> None:
+    pack = project.call("create", title="Notes", tags=["परीक्षण", "İzmir", "Cafe\u0301", "Café"])["pack"]
+    assert pack["tags"] == ["परीक्षण", "i\u0307zmir", "café"]
+
+
 def test_overlapping_changes_all_stay(project: Project) -> None:
     identifier = project.create()
     ready = Barrier(5)
@@ -136,13 +146,6 @@ def test_overlapping_changes_all_stay(project: Project) -> None:
             result.result(timeout=10)
     assert project.index(identifier) == {"title": "Updated", "tags": [], "pinned": True}
     assert {entry.name for entry in (project.folder / identifier).iterdir()} == {INDEX, "First.txt", "Second.txt"}
-
-
-def test_two_adds_of_one_name_keep_the_first(project: Project) -> None:
-    identifier = project.create()
-    project.call("add_file", id=identifier, name="Report.txt", text="first")
-    project.call("add_file", id=identifier, name="Report.txt", text="second", error=NAME_TAKEN)
-    assert (project.folder / identifier / "Report.txt").read_text(encoding="utf-8") == "first"
 
 
 def test_a_busy_guard_is_named(project: Project) -> None:
@@ -170,9 +173,10 @@ def test_the_index_is_never_a_file_of_the_pack(project: Project) -> None:
 def test_names_that_clash_are_refused(project: Project) -> None:
     identifier = project.create()
     project.call("add_file", id=identifier, name="Café.txt", text="one")
-    for twin in ("CAFÉ.TXT", "Cafe\u0301.txt"):
+    for twin in ("Café.txt", "CAFÉ.TXT", "Cafe\u0301.txt"):
         project.call("add_file", id=identifier, name=twin, text="two", error=NAME_TAKEN)
     folder = project.folder / identifier
+    assert (folder / "Café.txt").read_text(encoding="utf-8") == "one"
     if not (folder / "CAFÉ.TXT").exists():
         (folder / "CAFÉ.TXT").write_text("by hand", encoding="utf-8")
         project.call("rename_file", id=identifier, name="Café.txt", new_name="café.txt", error=NAME_TAKEN)
@@ -185,33 +189,65 @@ def test_rename_allows_new_capitals(project: Project) -> None:
     assert pack["files"] == [{"name": "Notes.txt", "size": 5}]
 
 
+def test_rename_leaves_a_taken_name_alone(project: Project, monkeypatch: pytest.MonkeyPatch) -> None:
+    identifier = project.create()
+    folder = project.folder / identifier
+    source = folder / "Notes.txt"
+    target = folder / "Report.txt"
+    source.write_text("notes", encoding="utf-8")
+    target.write_text("keep this", encoding="utf-8")
+    project.call("rename_file", id=identifier, name=source.name, new_name=target.name, error=NAME_TAKEN)
+    assert target.read_text(encoding="utf-8") == "keep this"
+    assert source.read_text(encoding="utf-8") == "notes"
+
+    target.unlink()
+
+    def rename_while_an_editor_saves(path: Path, destination: Path) -> Path:
+        assert path == source
+        destination.write_text("keep this too", encoding="utf-8")
+        raise FileExistsError
+
+    monkeypatch.setattr(Path, "rename", rename_while_an_editor_saves)
+    project.call("rename_file", id=identifier, name=source.name, new_name=target.name, error=NAME_TAKEN)
+    assert target.read_text(encoding="utf-8") == "keep this too"
+    assert source.is_file()
+
+
+def test_an_add_keeps_a_file_saved_during_the_copy(project: Project, monkeypatch: pytest.MonkeyPatch) -> None:
+    identifier = project.create()
+    folder = project.folder / identifier
+    target = folder / "Report.txt"
+    original = _packs.atomic_write
+
+    def add_during_write(path: Path, write: Any, **options: Any) -> None:
+        def write_both(stream: Any) -> None:
+            write(stream)
+            target.write_text("by hand", encoding="utf-8")
+
+        original(path, write_both, **options)
+
+    monkeypatch.setattr(_packs, "atomic_write", add_during_write)
+    project.call("add_file", id=identifier, name=target.name, text="from a pack", error=NAME_TAKEN)
+    assert target.read_text(encoding="utf-8") == "by hand"
+    assert {entry.name for entry in folder.iterdir()} == {INDEX, target.name}
+
+
 def test_a_failed_replacement_keeps_the_old_file(project: Project, monkeypatch: pytest.MonkeyPatch) -> None:
     identifier = project.create()
     project.call("add_file", id=identifier, name="Notes.txt", text="old")
     original = _packs.atomic_write
 
-    def interrupted(path: Path, write: Any) -> None:
+    def interrupted(path: Path, write: Any, **options: Any) -> None:
         def fail(stream: Any) -> None:
             write(stream)
             raise PermissionError("interrupted")
 
-        original(path, fail)
+        original(path, fail, **options)
 
     monkeypatch.setattr(_packs, "atomic_write", interrupted)
     project.call("replace_file", id=identifier, name="Notes.txt", text="new", error="Notes.txt is open in another program. Close it and try again.")
     assert (project.folder / identifier / "Notes.txt").read_bytes() == b"old"
     assert {entry.name for entry in (project.folder / identifier).iterdir()} == {INDEX, "Notes.txt"}
-
-
-def test_a_file_in_use_is_named(project: Project, monkeypatch: pytest.MonkeyPatch) -> None:
-    identifier = project.create()
-    project.call("add_file", id=identifier, name="Notes.txt", text="old")
-
-    def busy(*_args: Any, **_kwargs: Any) -> None:
-        raise PermissionError("busy")
-
-    monkeypatch.setattr(_packs, "atomic_write", busy)
-    project.call("replace_file", id=identifier, name="Notes.txt", text="new", error="Notes.txt is open in another program. Close it and try again.")
 
 
 def test_a_file_dropped_in_by_hand_is_listed(project: Project) -> None:
@@ -220,6 +256,28 @@ def test_a_file_dropped_in_by_hand_is_listed(project: Project) -> None:
     for name in ("Later.txt", ".hidden", ".Notes.md.ab12_cd3.tmp"):
         (folder / name).write_bytes(b"abc")
     assert project.call("list")["packs"][0]["files"] == [{"name": ".hidden", "size": 3}, {"name": "Later.txt", "size": 3}]
+
+
+def test_list_reads_again_before_reporting_a_problem(project: Project, monkeypatch: pytest.MonkeyPatch) -> None:
+    folder = project.folder / project.create()
+    file = folder / "Notes.txt"
+    file.touch()
+    original = Path.lstat
+    vanished = False
+
+    def read_during_replacement(path: Path) -> os.stat_result:
+        nonlocal vanished
+        if path == file and not vanished:
+            vanished = True
+            raise FileNotFoundError
+        return original(path)
+
+    monkeypatch.setattr(Path, "lstat", read_during_replacement)
+    monkeypatch.setattr(_packs, "sleep", lambda _: None, raising=False)
+    listing = project.call("list")
+    assert vanished
+    assert listing["problems"] == []
+    assert listing["packs"][0]["files"] == [{"name": file.name, "size": 0}]
 
 
 def make_link(destination: Path, source: Path) -> None:
@@ -256,17 +314,39 @@ def test_an_interrupted_delete_can_be_repeated(project: Project, index_remains: 
 def test_delete_leaves_a_file_added_after_the_listing(project: Project, monkeypatch: pytest.MonkeyPatch) -> None:
     identifier = project.create()
     folder = project.folder / identifier
-    original = _packs.clear_folder
+    original = _packs.delete_entry
 
-    def add_before_clearing(path: Path, **arguments: Any) -> bool:
+    def add_before_clearing(root: Path, path: Path, *, plain: bool = False) -> None:
         (folder / "Later.txt").write_text("keep this", encoding="utf-8")
-        return original(path, **arguments)
+        original(root, path, plain=plain)
 
-    monkeypatch.setattr(_packs, "clear_folder", add_before_clearing)
-    with pytest.raises(OSError):
+    monkeypatch.setattr(_packs, "delete_entry", add_before_clearing)
+    with pytest.raises(ValueError, match=r"^Another session is changing files here\. Try again\.$"):
         _packs.project_packs(project.repo).delete(identifier)
     assert (folder / "Later.txt").read_text(encoding="utf-8") == "keep this"
     assert project.call("list")["problems"] == [{"id": identifier, "message": f"The index of pack {identifier} is damaged."}]
+
+
+def test_delete_names_a_folder_in_use(project: Project, monkeypatch: pytest.MonkeyPatch) -> None:
+    identifier = project.create()
+    folder = project.folder / identifier
+    original = Path.rmdir
+
+    def busy(path: Path) -> None:
+        if path == folder:
+            raise PermissionError
+        original(path)
+
+    monkeypatch.setattr(Path, "rmdir", busy)
+    project.call("delete", id=identifier, error=f"{identifier} is open in another program. Close it and try again.")
+    assert list(folder.iterdir()) == []
+
+
+def test_empty_packs_are_ignored_in_the_count(project: Project) -> None:
+    good = project.create()
+    (project.folder / PACK_ID).mkdir()
+    seed_file(project.folder / "20260314-174456-ab12" / ".Notes.md.ab12_cd3.tmp", "")
+    assert _packs.project_packs(project.repo).ids() == {good}
 
 
 @pytest.mark.parametrize("damage", ["json", "unknown", "large", "link", "missing"])

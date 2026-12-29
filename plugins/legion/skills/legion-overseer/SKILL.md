@@ -57,7 +57,7 @@ Check [letters](references/inbox.md) in context, on notice, after tasks and betw
 
 Mention Inbox letters that need the owner once where you talk with the owner, then again when a new ID appears. Use the [owner Inbox actions](references/inbox.md#owner-inbox-actions) when the owner asks; a change takes their words in this window or an order.
 
-Keep related reports, notes and links together in [packs](references/artifacts.md).
+When a report, notes or links should be found again later, keep them in a [pack](references/artifacts.md).
 
 For an update request, let running members finish first. They keep their current plugin until they exit. Give the owner the [terminal update steps](references/setup.md#update-legion).
 

@@ -427,7 +427,7 @@ def test_dismiss_names_the_packs_and_stops_at_new_ones(repo: Path, monkeypatch: 
     monkeypatch.setattr(sys, "stdin", ConfirmWithPack("y\n"))
     code = run(["dismiss"])
     output = capsys.readouterr()
-    assert "Packs deleted with it: 1." in output.out
+    assert "Pack deleted with it: 1." in output.out
     assert output.err == f"New packs since the question: {late.name}. Start again to review them.\n"
     assert code == 1
     assert shown.is_dir()

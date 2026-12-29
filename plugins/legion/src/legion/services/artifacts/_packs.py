@@ -1,3 +1,4 @@
+import errno
 import os
 import re
 import stat
@@ -6,6 +7,7 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager, suppress
 from io import BytesIO
 from pathlib import Path
+from time import sleep
 from typing import Annotated, IO
 
 from pydantic import (
@@ -16,16 +18,21 @@ from pydantic import (
     ValidationError,
 )
 
-from legion.core._atomic_write import atomic_write, replace_path, retry_busy
+from legion.core._atomic_write import FileChangedError, atomic_write, retry_busy
 from legion.core._attachment_inbox import windows_device_name
-from legion.core._clear_folder import FolderEntryBusyError, clear_folder
+from legion.core._clear_folder import FolderEntryBusyError, delete_entry
 from legion.core._home import (
     is_reparse_stat,
     owner_path_safe,
     resolve_directory,
 )
 from legion.core._regular_file import NotRegularFileError, open_regular, plain_local_path
-from legion.core._strategy_models import TaskKey, TimestampId, Title
+from legion.core._strategy_models import (
+    Description,
+    TaskKey,
+    TimestampId,
+    Title,
+)
 from legion.services.repository._guard import GuardBusyError, guard
 from legion.services.strategy._places import new_id
 
@@ -42,6 +49,7 @@ _PLAIN_FILE = "This is not a plain file that Legion can read."
 _PRIVATE_SOURCE = "This file is in Legion's own folder. Only files from your own Guardian folder or from temp can be added."
 _LARGE_FILE = "This file is larger than 100 MiB. Keep it elsewhere and write in the pack where it is."
 _BAD_NAME = 'This name cannot be used for a file. Use up to 100 characters without / \\ : * ? " < > |, without a dot or space at the start or end.'
+_INDEX_NAME = "This name belongs to the pack itself. Choose another one."
 _TAKEN = "The pack already has a file with this name. Replace that file or choose another name."
 _GUARDIAN_WORK = "A Guardian's own pack belongs to no project, so it has no work item."
 BUSY = "Another session is changing files here. Try again."
@@ -57,9 +65,9 @@ class _Index(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, serialize_by_alias=True)
 
     title: Title
-    description: Annotated[str, Field(max_length=200, pattern=r"^[^\r\n]*$")] | None = None
+    description: Description | None = None
     work_item: TimestampId | TaskKey | None = Field(None, alias="workItem")
-    tags: Annotated[list[Annotated[str, Field(pattern=r"^[\p{Ll}\p{Lo}\p{Lm}\p{Nd}-]{1,30}$")]], Field(max_length=10)] = Field(default_factory=list)
+    tags: Annotated[list[Annotated[str, Field(pattern=r"^[\p{L}\p{M}\p{Nd}-]{1,30}$")]], Field(max_length=10)] = Field(default_factory=list)
     pinned: bool = False
 
 
@@ -79,9 +87,11 @@ def _busy(name: str) -> ValueError:
     return ValueError(f"{name} is open in another program. Close it and try again.")
 
 
-def _write(target: Path, write: Callable[[IO[bytes]], object]) -> None:
+def _write(target: Path, write: Callable[[IO[bytes]], object], *, verify: Callable[[], bool] | None = None) -> None:
     try:
-        retry_busy(lambda: atomic_write(target, write))
+        retry_busy(lambda: atomic_write(target, write, verify=verify))
+    except FileChangedError:
+        raise ValueError(_TAKEN) from None
     except PermissionError:
         raise _busy(target.name) from None
 
@@ -89,7 +99,7 @@ def _write(target: Path, write: Callable[[IO[bytes]], object]) -> None:
 def _new_name(folder: Path, name: str, previous: Path | None = None) -> Path:
     target = folder / name
     if _key(name.rstrip(" .")) == _INDEX:
-        raise ValueError("This name belongs to the pack itself. Choose another one.")
+        raise ValueError(_INDEX_NAME)
     if not (
         1 <= len(name) <= 100
         and not any(unicodedata.category(char) in {"Cc", "Cs"} for char in name)
@@ -101,8 +111,10 @@ def _new_name(folder: Path, name: str, previous: Path | None = None) -> Path:
     ):
         raise ValueError(_BAD_NAME)
     occupied = os.path.lexists(target)
-    if occupied and target.samefile(folder / _INDEX):
-        raise ValueError("This name belongs to the pack itself. Choose another one.")
+    if occupied:
+        with suppress(FileNotFoundError):
+            if target.samefile(folder / _INDEX):
+                raise ValueError(_INDEX_NAME)
     key = _key(name)
     previous_name = previous.name if previous is not None else None
     if any(entry.name != previous_name and _key(entry.name) == key for entry in folder.iterdir()):
@@ -112,25 +124,38 @@ def _new_name(folder: Path, name: str, previous: Path | None = None) -> Path:
     return target
 
 
-def _entries(folder: Path) -> dict[str, int]:
+def _entry_problem(folder: Path) -> NotRegularFileError:
+    return NotRegularFileError(f"Pack {folder.name} holds something that is not a plain file with a readable name.")
+
+
+def _entries(folder: Path) -> dict[str, int | None]:
     files = {}
     try:
-        for entry in folder.iterdir():
+        entries = list(folder.iterdir())
+    except FileNotFoundError:
+        return files
+    except OSError:
+        raise _entry_problem(folder) from None
+    try:
+        for entry in entries:
             info = entry.lstat()
             entry.name.encode()
-            if is_reparse_stat(info) or not stat.S_ISREG(info.st_mode):
-                raise NotRegularFileError
-            files[entry.name] = info.st_size
-    except (OSError, UnicodeError, NotRegularFileError):
-        raise NotRegularFileError(f"Pack {folder.name} holds something that is not a plain file with a readable name.") from None
+            files[entry.name] = None if is_reparse_stat(info) or not stat.S_ISREG(info.st_mode) else info.st_size
+    except (OSError, UnicodeError):
+        raise _entry_problem(folder) from None
     return files
 
 
+def _populated(entries: dict[str, int | None]) -> bool:
+    return any(size is None or not _UNFINISHED.fullmatch(name) for name, size in entries.items())
+
+
 class Packs:
-    def __init__(self, folder: Path, boundary: Path, anchor: Path) -> None:
+    def __init__(self, folder: Path, boundary: Path, anchor: Path, *, guardian: bool = False) -> None:
         self.folder = folder
         self.boundary = boundary
         self.anchor = anchor
+        self.guardian = guardian
 
     def _check_folder(self) -> None:
         if not owner_path_safe(self.folder, self.boundary):
@@ -140,7 +165,7 @@ class Packs:
     def _changing(self) -> Iterator[None]:
         def check_anchor() -> None:
             self._check_folder()
-            exists = self.anchor.is_file() if self.anchor.name == "profile.md" else self.anchor.is_dir()
+            exists = self.anchor.is_file() if self.guardian else self.anchor.is_dir()
             if not exists or not owner_path_safe(self.anchor, self.boundary):
                 raise ValueError(_GONE)
 
@@ -152,10 +177,19 @@ class Packs:
         except GuardBusyError:
             raise ValueError(BUSY) from None
 
+    def _folders(self) -> Iterator[Path]:
+        if owner_path_safe(self.folder, self.boundary) and self.folder.is_dir():
+            yield from (entry for entry in self.folder.iterdir() if _id_ok(entry.name) and entry.is_dir())
+
     def ids(self) -> set[str]:
-        if not owner_path_safe(self.folder, self.boundary) or not self.folder.is_dir():
-            return set()
-        return {entry.name for entry in self.folder.iterdir() if _id_ok(entry.name) and entry.is_dir()}
+        ids = set()
+        for folder in self._folders():
+            try:
+                if not owner_path_safe(folder, self.boundary) or _populated(_entries(folder)):
+                    ids.add(folder.name)
+            except NotRegularFileError:
+                ids.add(folder.name)
+        return ids
 
     def _path(self, identifier: str) -> Path:
         if not _id_ok(identifier):
@@ -167,26 +201,28 @@ class Packs:
             raise ValueError(_NO_PACK)
         return path
 
-    def _index(self, folder: Path, *, changing: bool) -> _Index:
+    def _index(self, folder: Path, entries: dict[str, int | None], *, changing: bool) -> _Index:
         try:
-            if not any(entry.name == _INDEX for entry in folder.iterdir()):
+            if _INDEX not in entries:
                 raise NotRegularFileError
-            with open_regular(folder / _INDEX, stop_root=self.boundary) as (source, size):
-                if size > _INDEX_LIMIT:
-                    raise ValueError
+            with open_regular(folder / _INDEX, stop_root=self.boundary) as (source, _size):
                 data = source.read(_INDEX_LIMIT + 1)
                 if len(data) > _INDEX_LIMIT:
                     raise ValueError
                 index = _Index.model_validate_json(data)
-            if self.anchor.name == "profile.md" and index.work_item is not None:
+            if self.guardian and index.work_item is not None:
                 raise ValueError
-            return index
         except (OSError, ValueError):
             note = " Look at the file before you change this pack." if changing else ""
             raise ValueError(f"The index of pack {folder.name} is damaged.{note}") from None
+        if changing and None in entries.values():
+            raise _entry_problem(folder)
+        return index
 
     @staticmethod
-    def _pack(folder: Path, index: _Index, entries: dict[str, int]) -> dict[str, object]:
+    def _pack(folder: Path, index: _Index, entries: dict[str, int | None]) -> dict[str, object]:
+        if None in entries.values():
+            raise _entry_problem(folder)
         files = [{"name": name, "size": size} for name, size in sorted(entries.items(), key=lambda entry: _key(entry[0])) if name != _INDEX and not _UNFINISHED.fullmatch(name)]
         return {"id": folder.name, **index.model_dump(exclude_none=True), "files": files}
 
@@ -198,23 +234,28 @@ class Packs:
         tags = set()
         problems = []
         found = False
-        for key in sorted(self.ids()):
-            try:
-                folder = self._path(key)
-                if all(_UNFINISHED.fullmatch(entry.name) for entry in folder.iterdir()):
-                    _entries(folder)
-                    continue
-                found = found or key == identifier
-                index = self._index(folder, changing=False)
-                tags.update(index.tags)
-                entries = _entries(folder)
-                if identifier is None or key == identifier:
-                    packs.append((not index.pinned, _key(index.title), key, self._pack(folder, index, entries)))
-            except FileNotFoundError:
-                continue
-            except ValueError as error:
-                found = found or key == identifier
-                problems.append({"id": key, "message": str(error)})
+        for folder in sorted(self._folders()):
+            for attempt in range(2):
+                index = None
+                try:
+                    if not owner_path_safe(folder, self.boundary):
+                        raise ValueError(_LINK)
+                    entries = _entries(folder)
+                    if not _populated(entries):
+                        break
+                    index = self._index(folder, entries, changing=False)
+                    pack = self._pack(folder, index, entries)
+                    if identifier is None or folder.name == identifier:
+                        packs.append((not index.pinned, _key(index.title), folder.name, pack))
+                except ValueError as error:
+                    if attempt == 0:
+                        sleep(0.025)  # wait-ok: retry a read that may have overlapped a file swap
+                        continue
+                    problems.append({"id": folder.name, "message": str(error)})
+                if index is not None:
+                    tags.update(index.tags)
+                found = found or folder.name == identifier
+                break
         if identifier is not None and not found:
             raise ValueError(_NO_PACK)
         return {"folder": str(self.folder), "packs": [pack[-1] for pack in sorted(packs)], "tagsInUse": sorted(tags), "problems": problems}
@@ -229,15 +270,15 @@ class Packs:
     def change(self, identifier: str, **fields: object) -> dict[str, object]:
         with self._changing():
             folder = self._path(identifier)
-            index = self._index(folder, changing=True)
             entries = _entries(folder)
+            index = self._index(folder, entries, changing=True)
             if not any(value is not None for value in fields.values()):
                 return {"pack": self._pack(folder, index, entries)}
             updated = self._updated(index.model_dump(), fields)
             return self._save(folder, updated, entries, fields)
 
     def _updated(self, values: dict[str, object], fields: dict[str, object]) -> _Index:
-        if fields.get("workItem") not in (None, "") and self.anchor.name == "profile.md":
+        if fields.get("workItem") not in (None, "") and self.guardian:
             raise ValueError(_GUARDIAN_WORK)
         for key, value in fields.items():
             if value is not None:
@@ -245,14 +286,14 @@ class Packs:
         if isinstance(tags := fields.get("tags"), list):
             if len(tags) > 10:
                 raise ValueError(_INVALID_FIELDS["tags"])
-            values["tags"] = list(dict.fromkeys(tag.removeprefix("#").lower() for tag in tags))
+            values["tags"] = list(dict.fromkeys(unicodedata.normalize("NFC", tag.removeprefix("#").lower()) for tag in tags))
         try:
             return _Index.model_validate(values)
         except ValidationError as error:
             field = str(error.errors()[0]["loc"][0])
             raise ValueError(_INVALID_FIELDS[field]) from None
 
-    def _save(self, folder: Path, index: _Index, entries: dict[str, int], fields: dict[str, object]) -> dict[str, object]:
+    def _save(self, folder: Path, index: _Index, entries: dict[str, int | None], fields: dict[str, object]) -> dict[str, object]:
         _write(folder / _INDEX, lambda target: target.write(index.model_dump_json(exclude_none=True).encode()))
         result: dict[str, object] = {"pack": self._pack(folder, index, entries)}
         if fields.get("tags") is not None:
@@ -264,46 +305,49 @@ class Packs:
             folder = self._path(identifier)
             try:
                 entries = _entries(folder)
-            except NotRegularFileError:
-                raise ValueError(_DELETE_CONTENT) from None
-            if any(not _UNFINISHED.fullmatch(name) for name in entries):
-                self._index(folder, changing=True)
-            try:
-                clear_folder(folder, last=_INDEX, files=entries)
-                folder.rmdir()
+                if None in entries.values():
+                    raise NotRegularFileError
+                if _populated(entries):
+                    self._index(folder, entries, changing=True)
+                for name in sorted(entries, key=lambda name: name == _INDEX):
+                    delete_entry(folder, folder / name, plain=True)
+                retry_busy(folder.rmdir)
             except FolderEntryBusyError as error:
                 raise _busy(error.entry) from None
             except NotRegularFileError:
                 raise ValueError(_DELETE_CONTENT) from None
+            except PermissionError:
+                raise _busy(folder.name) from None
+            except OSError as error:
+                if error.errno in {errno.ENOTEMPTY, errno.EEXIST}:
+                    raise ValueError(BUSY) from None
+                raise
             return {"deleted": identifier}
 
     def _file_change(self, identifier: str, name: str | None, operation: Callable[[Path], object], *, adding: bool = False) -> dict[str, object]:
         with self._changing():
             folder = self._path(identifier)
-            index = self._index(folder, changing=True)
             entries = _entries(folder)
+            index = self._index(folder, entries, changing=True)
             if adding:
                 if name is None:
                     raise ValueError("Give the file a name.")
                 target = _new_name(folder, name)
             else:
-                target = next((folder / entry for entry in entries if entry == name and entry != _INDEX and not _UNFINISHED.fullmatch(entry)), None)
-                if target is None:
+                if name is None or name == _INDEX or name not in entries or _UNFINISHED.fullmatch(name):
                     raise ValueError("The pack has no file with this name.")
-            operation(target)
+                target = folder / name
+            try:
+                operation(target)
+            except FolderEntryBusyError as error:
+                raise _busy(error.entry) from None
             return {"pack": self._pack(folder, index, _entries(folder))}
 
-    def add_file(self, identifier: str, name: str | None, *, path: str | None, text: str | None, home: Path, guardian: str) -> dict[str, object]:
-        if name is None and path is not None and text is None:
-            name = Path(path).name
-        return self._copy_file(identifier, name, path, text, home, guardian, adding=True)
-
-    def replace_file(self, identifier: str, name: str, *, path: str | None, text: str | None, home: Path, guardian: str) -> dict[str, object]:
-        return self._copy_file(identifier, name, path, text, home, guardian, adding=False)
-
-    def _copy_file(self, identifier: str, name: str | None, path: str | None, text: str | None, home: Path, guardian: str, *, adding: bool) -> dict[str, object]:
+    def put_file(self, identifier: str, name: str | None, *, path: str | None, text: str | None, home: Path, guardian: str, adding: bool) -> dict[str, object]:
         if (path is None) == (text is None):
             raise ValueError("Give the path of a file or its text, one of the two.")
+        if adding and name is None and path is not None:
+            name = Path(path).name
 
         def copy(target: Path) -> None:
             def write(output: IO[bytes]) -> None:
@@ -313,25 +357,23 @@ class Packs:
                     _copy(source, output, size)
 
             # A source can be the target itself. Close it before the atomic swap on Windows.
-            _write(target, write)
+            _write(target, write, verify=(lambda: not os.path.lexists(target)) if adding else None)
 
         return self._file_change(identifier, name, copy, adding=adding)
 
     def rename_file(self, identifier: str, name: str, new_name: str) -> dict[str, object]:
         def rename(source: Path) -> None:
-            target = _new_name(source.parent, new_name, source)
-            retry_busy(lambda: replace_path(source, target), lambda error: _busy(source.name) if isinstance(error, PermissionError) else error)
+            try:
+                retry_busy(lambda: source.rename(_new_name(source.parent, new_name, source)))
+            except FileExistsError:
+                raise ValueError(_TAKEN) from None
+            except PermissionError:
+                raise _busy(source.name) from None
 
         return self._file_change(identifier, name, rename)
 
     def remove_file(self, identifier: str, name: str) -> dict[str, object]:
-        def remove(source: Path) -> None:
-            try:
-                clear_folder(source.parent, last=_INDEX, files=(source.name,))
-            except FolderEntryBusyError:
-                raise _busy(source.name) from None
-
-        return self._file_change(identifier, name, remove)
+        return self._file_change(identifier, name, lambda source: delete_entry(source.parent, source, plain=True))
 
 
 @contextmanager
@@ -361,10 +403,8 @@ def _source(path: str | None, text: str | None, home: Path, guardian: str) -> It
 
 def _within(path: Path, folder: Path) -> bool:
     # File identity also catches aliases on case-insensitive volumes.
-    depth = len(path.parts) - len(folder.parts)
-    if depth > 0:
-        with suppress(FileNotFoundError):
-            return path.parents[depth - 1].samefile(folder)
+    with suppress(FileNotFoundError):
+        return folder.exists() and any(parent.samefile(folder) for parent in path.parents)
     return False
 
 
@@ -388,7 +428,7 @@ def project_packs(main: Path) -> Packs:
 
 def guardian_packs(home: Path, identifier: str) -> Packs:
     folder = home / ".legion/guardians" / identifier
-    return Packs(folder / "docs", home, folder / "profile.md")
+    return Packs(folder / "docs", home, folder / "profile.md", guardian=True)
 
 
 def new_packs_since(current: set[str], shown: set[str]) -> str | None:

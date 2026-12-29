@@ -116,15 +116,17 @@ A pack is a folder with an `index.json`:
 
 **The index holds:** `title` (must), `description`, `workItem`, `tags`, `pinned`. The description also says why the pack exists. `workItem` is the ID of a goal, milestone or backlog item, or `<milestone ID>/<task number>`. Legion checks its form, not whether the item exists. When a task gets another milestone or number, the Guardian updates the pack. A Guardian's own pack has no work item, because work items belong to projects. When a Guardian sets tags, the tool shows the tags in use, so that the same tag is not written in three ways.
 
-**One tool for agents, `artifacts`:** create, rename, delete and list packs and change their index. Add, rename, replace and remove files. Replacing swaps the whole file in one step: a reader sees the old file or the new one, and a failed replacement leaves the old one. Secrets and private data do not belong in a pack.
+**One tool for agents, `artifacts`:** create, rename, delete and list packs and change their index. Add, rename, replace and remove files. Replacing swaps the whole file in one step: a reader sees the old file or the new one, and a failed replacement leaves the old one. On Windows, Legion leaves a read-only file in place when it tries to replace it. Secrets and private data do not belong in a pack.
 
 **Two at once.** Each change takes the [repository guard](coordination.md#the-repository-guard), reads the pack again, changes only what was asked and saves. So a pin and a new title at the same moment both stay. Guardian packs use the same guard on the Legion home, and deleting a Guardian takes it too. An edit by hand does not take the guard.
+
+A file saved by hand under the same name during an add stays in place when the last check sees it. A save in the instant between the last check and the filesystem operation can still collide, including on a rename on Linux or macOS. Outside Git, a project is identified by its `.legion/` directory. Removing that directory by hand just before a pack change takes the guard can let the guard recreate it.
 
 **Which place.** The tool uses the project of the chat. With `scope: guardian` it uses the packs of the Guardian that calls. Legion takes that Guardian from the call ID, so there is no field for another Guardian's name.
 
 **Another Guardian's packs.** A Guardian cannot list or change them with the tool, and cannot add a file from another Guardian's folder. It sends that Guardian a letter, with files if needed. Things for several Guardians go in a project. This keeps things in order. It is not a wall, because an agent can read the owner's files with its own tools. **Not built.** The owner sees all packs on the dashboard.
 
-**Damaged packs.** A pack with a missing or unreadable index, a folder or a link inside is named as a problem. The other packs still show. Legion changes or deletes it only after the owner or the Guardian has repaired the folder.
+**Damaged packs.** A pack with a missing or unreadable index, a folder or a link inside is named as a problem. Legion reads again after a short wait before reporting a problem, so a file swap during the first read can finish. The other packs still show. Legion changes or deletes it only after the owner or the Guardian has repaired the folder.
 
 ## On the dashboard
 

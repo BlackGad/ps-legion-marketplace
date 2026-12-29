@@ -34,7 +34,13 @@ ARGUMENTS = {
 
 def add_artifacts_tool(server: FastMCP) -> None:
     @server.tool(
-        description="List, create, set or delete packs of related files for a project or the calling Guardian. Add, rename, replace or remove files. Tag is the paging word, separate from pack tags.",
+        description=(
+            "Keep related files together in packs for a project (scope repo, the default) or for yourself (scope guardian, without repo or work_item). "
+            "list gives pack IDs, exact file names, tags in use and the folder. create needs a title. set changes only the fields you pass. "
+            "An empty description, work_item or tag list clears that field. add_file and replace_file take either an absolute local path or text. "
+            "For text in add_file, also give a name. work_item is a goal, milestone or backlog ID, or milestone ID/task number. "
+            "Deleting, replacing or removing is final. Ask the owner before deleting a pack or removing a file. tag only continues a paged list."
+        ),
         annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=True, openWorldHint=False),
     )
     async def artifacts(
@@ -89,12 +95,10 @@ def add_artifacts_tool(server: FastMCP) -> None:
             return await finish_in_thread(partial(packs.change, id, **fields))
         if action == "delete":
             return await finish_in_thread(partial(packs.delete, id))
-        if action == "add_file":
-            return await finish_in_thread(partial(packs.add_file, id, name, path=path, text=text, home=home, guardian=caller.guardian))
+        if action in ("add_file", "replace_file"):
+            return await finish_in_thread(partial(packs.put_file, id, name, path=path, text=text, home=home, guardian=caller.guardian, adding=action == "add_file"))
         assert name is not None
         if action == "rename_file":
             assert new_name is not None
             return await finish_in_thread(partial(packs.rename_file, id, name, new_name))
-        if action == "replace_file":
-            return await finish_in_thread(partial(packs.replace_file, id, name, path=path, text=text, home=home, guardian=caller.guardian))
         return await finish_in_thread(partial(packs.remove_file, id, name))

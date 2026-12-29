@@ -244,7 +244,9 @@ def dismiss(repo: Path, sessions: SessionStore, yes: bool, *, caller: GuardianLa
         click.echo(f"Unfinished dispatches, their results will be lost: {', '.join(unfinished)}. Collect them, then copy any reports you want out of .legion/; dismiss deletes it.")
     packs = project_packs(repo)
     shown_packs = packs.ids()
-    click.echo(f"Packs deleted with it: {len(shown_packs)}.")
+    if shown_packs:
+        pack_label = "Pack" if len(shown_packs) == 1 else "Packs"
+        click.echo(f"{pack_label} deleted with it: {len(shown_packs)}.")
     if (legion / ".git").exists():
         click.echo("Warning: this repository's legion history in .legion/ is deleted with it.")
     else:

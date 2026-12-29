@@ -125,10 +125,14 @@ class GuardianPage:
 
     def delete(self, identifier: str, name: str) -> bool:
         packs = guardian_packs(self.stores.home, identifier).ids()
+        warning = "This cannot be undone."
+        if packs:
+            count = "1 pack is" if len(packs) == 1 else f"{len(packs)} packs are"
+            warning = f"Its {count} deleted too. {warning}"
         box = DangerBox(
             "Delete this Guardian?",
             {"Guardian": Cell(name, role="guardian")},
-            f"Its {len(packs)} packs are deleted too. This cannot be undone.",
+            warning,
             "delete",
         )
         if not confirm_danger(box, color=self.color):
