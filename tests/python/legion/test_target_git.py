@@ -1,8 +1,10 @@
+import json
 import os
 import subprocess
 import sys
 from pathlib import Path
 from shutil import which
+from typing import Any
 
 import pytest
 from legion.core import _exchange_archive
@@ -75,6 +77,24 @@ def host_state(worktree: Path) -> tuple[str, str, str, bytes, bytes]:
         index.read_bytes(),
         (worktree / "tracked.txt").read_bytes(),
     )
+
+
+@pytest.mark.integration
+def test_initialize_build_does_not_start_maintenance(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    trace = tmp_path / "git.jsonl"
+    run = subprocess.run
+
+    def trace_git(command: list[str], **kwargs: Any) -> subprocess.CompletedProcess[bytes]:
+        kwargs["env"]["GIT_TRACE2_EVENT"] = str(trace)
+        return run(command, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(subprocess, "run", trace_git)
+        _target_git.initialize_build(tmp_path)
+
+    assert git(tmp_path, "log", "-1", "--format=%s") == "Initial Legion build"
+    events = [json.loads(line) for line in trace.read_text(encoding="utf-8").splitlines()]
+    assert not [event["argv"] for event in events if event["event"] == "child_start" and "maintenance" in event["argv"]]
 
 
 @pytest.mark.integration
