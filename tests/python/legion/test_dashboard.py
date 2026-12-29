@@ -41,6 +41,7 @@ from legion.console._action_group import ActionGroup
 from legion.console._box_grid import BoxGrid
 from legion.console._page import Page as ConsolePage
 from legion.console._widget_book import WidgetBook
+from legion.core._atomic_write import atomic_write_bytes
 from legion.core._home import dispatch_journal, repo_key, repository_notes_path
 from legion.core._strategy_models import MilestoneStage
 from legion.core import _place
@@ -636,7 +637,8 @@ def test_live_dashboard_reaches_goal_and_milestone_panels(tmp_path: Path, monkey
                 see("❯1 task")
                 pipe.send_text("\x1b[B\r")
                 see("┃ Task")
-                write_tasks(milestone, GOAL, MILESTONE, [("2", "Card form", "done", None)])
+                # Saved in one step, as Legion does. A reading of a half-written file would close the details.
+                atomic_write_bytes(milestone / "tasks/2.json", json.dumps(item("2", "Card form", "done", goalId=GOAL, milestoneId=MILESTONE)).encode())
                 # The row folds away when its task is done, so the open task goes on inside its goal.
                 eventually(lambda: any("done" in line.split("┃")[-1] for line in current() if "┃" in line), "the finished task", timeout=5)
                 pipe.send_text("\x1b")
