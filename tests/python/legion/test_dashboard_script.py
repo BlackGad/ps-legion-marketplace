@@ -130,8 +130,8 @@ def test_project_pages_list_every_item_and_survive_a_reload(tmp_path: Path, page
     place = DashboardHome(tmp_path)
     shop = place.project("shop", "Spring shop", "Payment")
     names = ["Spring shop"]
-    for number in range(1, 11):
-        other = f"20260501-110000-{number:04x}"
+    goal_ids = [f"20260501-110000-{number:04x}" for number in range(1, 11)]
+    for number, other in enumerate(goal_ids, 1):
         title = f"Shop goal {number:02}"
         write_json(shop / f".legion/state/goals/{other}/goal.json", item(other, title, "planned"))
         names.append(title)
@@ -147,7 +147,7 @@ def test_project_pages_list_every_item_and_survive_a_reload(tmp_path: Path, page
     book = DashboardPage(report(place), color=False).read(address)
     printed = drawn_view(book.view(identity))
     reading = browser_read(place, address)
-    click = (f"backlog:backlog:20260501-100200-{43:04x}",) if page == "backlog" else (f"goals:goal:{other}",)
+    click = (f"backlog:backlog:20260501-100200-{43:04x}",) if page == "backlog" else (f"goals:goal:{goal_ids[-1]}",)
     result = opened(tmp_path, stored=json.dumps({"key": "k", "by": "project", "selection": identity}), answer=reading, click=click)
     assert result["status"] == ""
     assert json.loads(result["stored"][TAB])["selection"] == identity
