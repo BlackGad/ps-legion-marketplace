@@ -1814,14 +1814,13 @@ def damaged_roadmap(place: DashboardHome, amount: int, mixed: bool) -> tuple[Pat
 
 
 @pytest.mark.parametrize(("amount", "mixed"), ROADMAP_DAMAGE_CASES, ids=["one", "several", "mixed"])
-def test_dashboard_counts_unreadable_roadmap_files(place: DashboardHome, amount: int, mixed: bool, capsys: pytest.CaptureFixture[str]) -> None:
+def test_dashboard_summarizes_damaged_roadmaps(place: DashboardHome, amount: int, mixed: bool, capsys: pytest.CaptureFixture[str]) -> None:
     shop, files = damaged_roadmap(place, amount, mixed)
     key = repo_key(shop)
     stale = "goals/order.json: the order names 20260502-110000-0000, which is not an open item"
     history = "history/20260502-1100-goal-old.md: not a history header"
+    summary = "shop · The roadmap has damaged files. Ask your Guardian."
     for address in ("", key, f"{key}/goals", f"{key}/backlog", f"{key}/history"):
-        amount = len(files) + int(mixed) - (2 if mixed and not address else 0)
-        summary = f"shop · {amount} roadmap {'file is' if amount == 1 else 'files are'} damaged. Ask your Guardian."
         book = DashboardPage(report(place), color=False).read(address)
         text = drawn_view(book.view(f"project:{address}" if address else "all"), 180)
         assert text.count(summary) == 1
@@ -1831,8 +1830,6 @@ def test_dashboard_counts_unreadable_roadmap_files(place: DashboardHome, amount:
         assert (history in text) is (mixed and address.endswith("/history"))
 
     command = ["--home", str(place.home), "dashboard", "--project", str(shop)]
-    amount = len(files) + int(mixed)
-    summary = f"shop · {amount} roadmap {'file is' if amount == 1 else 'files are'} damaged. Ask your Guardian."
     for form in ("--text", "--html"):
         assert run([*command, form, "--width", "180"]) == 0
         printed = capsys.readouterr().out
@@ -1858,9 +1855,28 @@ def test_a_linked_roadmap_folder_stands_at_its_project(place: DashboardHome) -> 
 
     text = drawn(report(place), 160)
     assert {problem.message for problem in read(place).problems} == {"goals: links are not followed", "goals/order.json: links are not followed"}
-    assert "blog · 2 roadmap files are damaged. Ask your Guardian." in text
+    assert "blog · The roadmap has damaged files. Ask your Guardian." in text
     assert "outside" not in text
     assert "Quiet" in text
+
+
+def test_damaged_roadmaps_stand_at_their_own_projects(place: DashboardHome) -> None:
+    projects = [place.project("blog", "Release 2"), place.project("shop", "Spring shop")]
+    for project in projects:
+        write_json(project / f".legion/state/goals/{GOAL}/goal.json", {})
+    lines = drawn(report(place), 160).splitlines()
+    summary = "The roadmap has damaged files. Ask your Guardian."
+    problems = browser_read(place)["data"]["problems"]
+    assert sorted((problem["id"], problem["message"]) for problem in problems) == sorted((repo_key(project), summary) for project in projects)
+    for project in projects:
+        assert lines.count(f"{project.name} · {summary}") == 1
+        key = repo_key(project)
+        book = DashboardPage(report(place), color=False).read(key)
+        page = drawn_view(book.view(f"project:{key}"), 160)
+        assert f"{project.name} · {summary}" in page
+        assert page.count(summary) == 1
+        assert "Roadmap not available" in page
+        assert "None planned" not in page
 
 
 def test_only_the_full_session_list_warns_about_old_damage(place: DashboardHome) -> None:

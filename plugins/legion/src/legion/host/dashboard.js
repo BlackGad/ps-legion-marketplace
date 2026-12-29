@@ -609,7 +609,8 @@ function projectCard(parent, box, rowPanel = row => workDetail(row.id)) {
       const render = rowPanel?.(step);
       const node = render ? opener(slot, box.id + ":" + step.id, null, render, undefined, step.context) : slot;
       if (!render) slot.onclick = event => event.stopPropagation();
-      element("b", node, step.label.text).title = step.label.text;
+      const label = step.label.text ?? "";
+      element("b", node, label).title = label;
       element("span", node, step.value.text, "state " + step.value.role);
     }
   }

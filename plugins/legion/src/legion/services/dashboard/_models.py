@@ -1,4 +1,3 @@
-from collections import defaultdict
 from datetime import datetime
 from pathlib import Path
 from typing import Literal
@@ -136,18 +135,14 @@ class Dashboard(BaseModel):
 
     @property
     def work_problems(self) -> list[DashboardProblem]:
-        damaged: dict[str | None, set[str]] = defaultdict(set)
-        for problem in self.problems:
-            if problem.roadmap:
-                damaged[problem.id].add(problem.message.partition(": ")[0])
+        seen_roadmaps: set[str | None] = set()
         shown = []
         for problem in self.problems:
             if problem.about == "guardian":
                 continue
             if not problem.roadmap:
                 shown.append(problem)
-            elif files := damaged.pop(problem.id, None):
-                amount = len(files)
-                noun = "file is" if amount == 1 else "files are"
-                shown.append(DashboardProblem(about="project", id=problem.id, message=f"{amount} roadmap {noun} damaged. Ask your Guardian."))
+            elif problem.id not in seen_roadmaps:
+                seen_roadmaps.add(problem.id)
+                shown.append(DashboardProblem(about="project", id=problem.id, message="The roadmap has damaged files. Ask your Guardian."))
         return shown

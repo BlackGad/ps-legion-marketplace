@@ -253,16 +253,15 @@ def test_nested_details_handle_escape_and_close(tmp_path: Path, action: str) -> 
 
 @pytest.mark.integration
 @pytest.mark.parametrize(("amount", "mixed"), ROADMAP_DAMAGE_CASES, ids=["one", "several", "mixed"])
-def test_the_browser_counts_unreadable_roadmap_files(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, amount: int, mixed: bool) -> None:
+def test_the_browser_summarizes_damaged_roadmaps(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, amount: int, mixed: bool) -> None:
     place = DashboardHome(tmp_path)
     monkeypatch.setenv("PATH", str(tmp_path))
     shop, files = damaged_roadmap(place, amount, mixed)
     key = repo_key(shop)
     stale = "goals/order.json: the order names 20260502-110000-0000, which is not an open item"
     history = "history/20260502-1100-goal-old.md: not a history header"
+    summary = "shop · The roadmap has damaged files. Ask your Guardian."
     for address in ("", key, f"{key}/goals", f"{key}/backlog", f"{key}/history"):
-        amount = len(files) + int(mixed) - (2 if mixed and not address else 0)
-        summary = f"shop · {amount} roadmap {'file is' if amount == 1 else 'files are'} damaged. Ask your Guardian."
         selection = f"project:{address}" if address else "all"
         reading = browser_read(place, address)
         result = opened(tmp_path, stored=json.dumps({"key": "k", "by": "project", "selection": selection}), answer=reading)
@@ -308,6 +307,38 @@ def test_project_pages_list_every_item_and_survive_a_reload(tmp_path: Path, page
     assert result["panelTitle"] == names[-1]
     if page == "goals":
         assert "No milestones yet" in result["texts"]
+
+
+@pytest.mark.integration
+def test_legacy_rows_with_blank_fields_render_in_the_project_and_history(tmp_path: Path) -> None:
+    place = DashboardHome(tmp_path)
+    shop = place.project("shop", "Spring shop")
+    folder = shop / ".legion/state/history"
+    folder.mkdir(parents=True)
+    (folder / "goals-2026.md").write_text(
+        "| a | milestone |  | Spring shop | 2026-01-03 | done | Shipped | - |\n| b | goal |  | - | 2026-01-04 |  | Old result | - |\n",
+        encoding="utf-8",
+    )
+    key = repo_key(shop)
+    project = opened(tmp_path, stored=json.dumps({"key": "k", "by": "project", "selection": f"project:{key}"}), answer=browser_read(place, key), click=(f"goal:{GOAL}",))
+    assert project["status"] == ""
+    assert project["panelTitle"] == "Spring shop"
+    assert "1 of 1 milestones done" in project["texts"]
+
+    address = f"{key}/history"
+    reading = browser_read(place, address)
+    row = next(row for row in reading["display"]["history"]["months"]["January 2026"] if row["kind"] == "goal")
+    history = opened(
+        tmp_path,
+        stored=json.dumps({"key": "k", "by": "project", "selection": f"project:{address}"}),
+        answer=reading,
+        click=(f"history:January 2026:{row['id']}",),
+    )
+    assert history["status"] == ""
+    assert history["detailTitle"] == ""
+    assert "04  goal  " in history["texts"]
+    assert " · 4 January 2026" in history["texts"]
+    assert "Old result" in history["texts"]
 
 
 @pytest.mark.integration

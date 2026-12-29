@@ -2,7 +2,7 @@ import asyncio
 import json
 from collections.abc import Callable
 from concurrent.futures import CancelledError, Executor, ThreadPoolExecutor
-from dataclasses import asdict, fields, is_dataclass
+from dataclasses import MISSING, asdict, fields, is_dataclass
 from datetime import UTC, datetime
 from importlib.resources import files
 from secrets import token_hex
@@ -39,13 +39,23 @@ from legion.services.stores import Stores
 ASSETS = files("legion.host")
 PALETTE = "".join(f"--{role}:{color};" for role, color in DASHBOARD_COLORS.items())
 LIMITS_TTL = 300
+_EMPTY_DISPLAY_VALUES = (None, "", [], {})
 
 
 def _display_json(value: object) -> JsonValue:
     if is_dataclass(value) and not isinstance(value, type):
-        value = {field.name: item for field in fields(value) if (item := getattr(value, field.name)) != field.default}
+        shown = {}
+        for field in fields(value):
+            raw = getattr(value, field.name)
+            if raw == field.default:
+                continue
+            item = _display_json(raw)
+            required = field.default is MISSING and field.default_factory is MISSING
+            if required or item not in _EMPTY_DISPLAY_VALUES:
+                shown[field.name] = item
+        return shown
     if isinstance(value, dict):
-        return {key: item for key, raw in value.items() if (item := _display_json(raw)) not in (None, "", [], {})}
+        return {key: item for key, raw in value.items() if (item := _display_json(raw)) not in _EMPTY_DISPLAY_VALUES}
     if isinstance(value, list):
         return [_display_json(item) for item in value]
     return cast(JsonValue, value)
