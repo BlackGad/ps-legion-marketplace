@@ -86,14 +86,21 @@ Below 80 columns the list stands above and the counts and cards stack. In a box 
                    │ │   River · chat closed                   │  │ Customers can pay by card.    │
                    │ ╰─────────────────────────────────────────╯  │                               │
                    │ ╭─ Now ─────────────────────────────── 2 ─╮  │ ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ │
-                   │ │ ■ Build the card form                   │  │ 5 tasks                  done │
-                   │ │ • Waiting for hosted tests…             │  │ 6 Card form            active │
-                   │ ╰─────────────────────────────────────────╯  │   Customers enter a card.     │
-                   │ ╭─ Inbox ───────────────────────────── 1 ─╮  │ 7 Refunds             waiting │
-                   │ │ • Letter in shop             needs you │  │ 8 Receipts            planned │
-                   │ ╰─────────────────────────────────────────╯  │ 9 Bank transfer       planned │
-                   │ ╭─ Backlog ─────────────────────────── 7 ─╮  │ 10 Test with a card   planned │
-                   │ │ Second language                  18 Dec │  ╰───────────────────────────────╯
+                   │ │ Story · River                 2 min ago │  │ 5 tasks                  done │
+                   │ │ The card form is being built.           │  │ 6 Card form            active │
+                   │ │ ─────────────────────────────────────── │  │   Customers enter a card.     │
+                   │ │ • Payment page · River         Stand by │  │ 7 Refunds             waiting │
+                   │ │   1 member                              │  │ 8 Receipts            planned │
+                   │ │ ─────────────────────────────────────── │  │ 9 Bank transfer       planned │
+                   │ │ ■ Build the card form            12 min │  │ 10 Test with a card   planned │
+                   │ │   Customers cannot pay by card.         │  ╰───────────────────────────────╯
+                   │ │   River · ● codex-a                     │
+                   │ ╰─────────────────────────────────────────╯
+                   │ ╭─ Inbox ───────────────────────────── 1 ─╮
+                   │ │ • Letter in shop              needs you │
+                   │ ╰─────────────────────────────────────────╯
+                   │ ╭─ Backlog ─────────────────────────── 7 ─╮
+                   │ │ Second language                  18 Dec │
                    │ │ Gift cards                       20 Dec │
                    │ │ Print the receipt                22 Dec │
                    │ │ 4 more                                  │
@@ -112,7 +119,7 @@ flowchart TD
 
 The Goal spans the page. Its timeline shows archived and recorded milestones in order from done through now, next and later. A waiting or paused milestone keeps that state on the timeline. A paused goal shows where it stopped. The milestone and other goal details show their pause lines. The first planned milestone outside the current one is next. When the earlier milestones are uncertain, the Goal says so in place of the count. A goal with no milestones has no count. When the project has other open goals, a last line on the Goal card, such as "9 more goals", opens the same details as the card, at the other goals. The browser wraps the timeline, so every milestone stays on the card. The terminal turns it into a list when there is too little room for one line. Long names end with an ellipsis.
 
-Needs you, Now, Inbox and Backlog stand on the left. The backlog preview shows the first three items in the project's order with their dates. An unreadable backlog with no known items says “Not known”. The current milestone stands on the right. It groups finished tasks into one row, then shows each active, waiting or paused task with its description and any pause line and up to three planned tasks. Dropped tasks appear in details and are outside the progress count. A “more” row opens the full list. Cards stack at narrow widths. Goal, milestone and task descriptions are optional. Where shown on the page, they take up to two lines.
+Needs you, Now, Inbox and Backlog stand on the left. Now has [three blocks](#each-window). The backlog preview shows the first three items in the project's order with their dates. An unreadable backlog with no known items says “Not known”. The current milestone stands on the right. It groups finished tasks into one row, then shows each active, waiting or paused task with its description and any pause line and up to three planned tasks. Dropped tasks appear in details and are outside the progress count. A “more” row opens the full list. Cards stack at narrow widths. Goal, milestone and task descriptions are optional. Where shown on the page, they take up to two lines.
 
 ### The details of a widget
 
@@ -152,9 +159,9 @@ From 100 columns the widgets can stand side by side, and the details open from t
 
 ### Rules of the content
 
-- Every run that is not closed is shown. `■` is a run. `⬡` is a run that only reads a commit, which is a review. `•` is an open conversation, a line or a letter. On All work and a project, a conversation makes a row only when its session's handoff says what it does, and that activity is the row's title. A Guardian's own page lists every open conversation, says "Open chat" on each and shows its title when there is no activity. An open conversation without a row still keeps its project under work and its Guardian out of Quiet. A work row uses up to three lines. Its title and right-aligned state share a line, followed by the reason and the Guardian and account. Narrow cards shorten the state. Long titles and reasons end with an ellipsis, and the details show their full text. A run without a title shows its ID.
+- Every run that is not closed is shown. `■` is a run. `⬡` is a run that only reads a commit, which is a review. `•` is an open conversation, a line or a letter. On All work and a project, every window that `legion` opened and that is still running makes a row. An open chat stands only on its Guardian's page, which says "Open chat" on each conversation. An open conversation without a row still keeps its project under work and its Guardian out of Quiet. A work row uses up to three lines; a window in a project's Now is [shorter](#each-window). Its title and right-aligned state share a line, followed by the reason and the Guardian and account. Narrow cards shorten the state. Long titles and reasons end with an ellipsis, and the details show their full text. A run without a title shows its ID.
 - All work cards show `failed`, `lost`, `stopped` or `not closed` for ended runs. The project and Guardian names use their usual blue and pink.
-- A conversation stands in each project it has read, or in No project. Without an activity or a title it is called "Untitled conversation".
+- A conversation stands in each project it has read, or in No project. Without a title it is called "Untitled conversation".
 - In the list, projects under work stand first, the one with the newest activity on top. Then come the others by name. Guardians follow the same order. Quiet names are grey. Each group shows a work count in orange if a Guardian request needs the owner, cyan while the group is under work, or grey otherwise.
 - A project has the name of its folder. When two are the same, the folder above is added, as in `work/shop`.
 - In every dashboard form, the current milestone and goal come from the newest run under work that names an existing roadmap task in an open milestone and goal. Newness uses the start time, or the request time before the run starts.
@@ -171,7 +178,7 @@ Needs you shows the requests a Guardian saved under `## Needs you` in its sessio
 
 ```markdown
 ## Now
-Activity: Waiting for the hosted tests of pull request 615
+Waiting for the hosted tests of pull request 615.
 
 ## Needs you
 - shop: Merge pull request 612, the card form <https://example.com/shop/pull/612>
@@ -186,13 +193,33 @@ Activity: Waiting for the hosted tests of pull request 615
 - A word with `://` is a link, without the `<>` or `()` around it and the punctuation after it. `[words](url)` at the start of a line or after a space counts by its address, and words with `://` in them are dropped. A link must be `http` or `https` with no user name, password, query part or backslash. Its host is plain ASCII letters, digits, dots and hyphens, or an address in square brackets, with an optional port. Any other such word shows as `[link removed]`.
 - The link at the end of a bullet opens from the details, exactly as checked.
 - The text is shown as text, never as markup. Control characters show as codes.
-- Only these bullets and the `Activity:` line of `## Now` leave the handoff.
+- Only these bullets leave the handoff.
 - A line's age is the time of the last save of its handoff, because a save confirms every bullet in it. A line not confirmed for 7 days moves to "older lines" and leaves the count.
 - A line stays when its chat closes, because what it asks for still waits. It then says "chat closed". It goes with the Guardian's next save without it, or with its session. A session writes only its own handoff.
 - Requests appear in order of their last save, newest first.
 - The answer to a save says how many lines the dashboard shows from it. Nothing is refused.
 
 A handoff that cannot be read or decoded, or is over the size limit, gives no lines and is named on the page. The other handoffs still show.
+
+## Each window
+
+A window's row shows its title and **Working** or **Stand by**, as the [hooks](../../DESIGN.md) saw the turn begin and end: the last state Legion saw, so a wake or a cancel without a hook leaves the old one. Before any hook has spoken it shows its last activity instead. A closed window leaves the dashboard.
+
+In a project's Now, a window on Stand by shows below its title what Legion knows: **Your decision** (the session's current [Needs you](#needs-you) lines, shared by all its windows), else the count of runs under work that this window started, else **Free**, or **Not known** when a read failed. `+N` counts what the line leaves out. A working window shows no second line there.
+
+On a project's page Now has up to three blocks with a line between them. A block without rows has no line.
+
+1. The story, whole and long lines wrapped: "Story · Guardian", its age, then the text. It is the newest story of the windows in this project. It opens that window's details.
+2. One row for each window: title, Guardian and state, then what it waits for.
+3. The runs.
+
+The count in the title is the number of windows and runs.
+
+The cards of All work and a Guardian's own page have no story block. There the line below the title is the first line of the story, else what a window on Stand by waits for. The row ends with the Guardian and account, and a window's row also with an age: the story's, or the last activity without one. A Guardian's own page leaves out its own name and says "Open chat" instead.
+
+The details of a window show the state, the whole story with its age, and every decision and run that is waited for. The text output and the static page have no details to open, so they show each window's story, its age and all reasons once, after the widgets. A story that stands in Now is not repeated there.
+
+The story exists only for windows opened with the `guardian_story` option on. The launch receipt keeps that answer, and the tool list and the instruction both read it. The story is saved on the window's launch receipt, stays over the end of a turn until the next one replaces it, and is hidden when the option is off.
 
 ## Under work
 
@@ -236,7 +263,7 @@ A Guardian that needs repair stays in the list by name or ID. Its page points to
 | Names of all Guardians | The list of Guardians |
 | Goals, milestones, tasks, backlog | The files in `.legion/state` of the project. The read takes no [repository guard](coordination.md#the-repository-guard), follows no links and reports problems |
 | Letters that need the owner | The owner's Inbox list of the service, grouped by the repository of the letter |
-| Lines of [Needs you](#needs-you) and the activity of a conversation | The handoff of each session, open or closed |
+| Lines of [Needs you](#needs-you) | The handoff of each session, open or closed |
 | Projects | [The list](#the-list-of-projects), open runs and open conversations |
 
 ## The list of projects
@@ -288,7 +315,7 @@ JSON has the same data for both views. `--by` does not change it. `--project` ad
 ```json
 {
   "read_at": "2026-05-04T10:12:00Z",
-  "guardians": [{"id": "river", "name": "River", "conversations": [{"id": "5f0c", "session": "7c1e", "title": "Payment page", "account": "claude-a", "last_activity": "2026-05-04T10:11:48Z", "projects": ["/work/shop"], "activity": "Waiting for hosted tests"}]}],
+  "guardians": [{"id": "river", "name": "River", "conversations": [{"id": "5f0c", "session": "7c1e", "title": "Payment page", "account": "claude-a", "last_activity": "2026-05-04T10:11:48Z", "projects": ["/work/shop"], "window": true, "working": null, "story": null, "story_at": null, "members": []}]}],
   "projects": [{"id": "shop-1a2b3c4d5e6f", "path": "/work/shop", "name": "shop", "under_work": true, "goal": "Open the spring shop", "milestone": "Payment", "letters": 1}],
   "runs": [{"id": "card-form-1", "guardian": "river", "project": "/work/shop", "task_key": null, "title": "Build the card form", "intent": "Customers cannot pay by card. This adds the form.", "account": "codex-a", "review": false, "state": "running", "requested": "2026-05-04T09:59:00Z", "started": "2026-05-04T10:00:00Z", "ended": null, "expected_minutes": 30}],
   "letters": [{"id": "00000000000000000000000000000000", "project": "shop-1a2b3c4d5e6f", "guardian": null, "sender": "Stone", "saved_at": 1777881600.0, "reason": "Waiting 2 days"}],
@@ -299,7 +326,7 @@ JSON has the same data for both views. `--by` does not change it. `--project` ad
 
 `guardians` holds all Guardians, so the quiet ones have no conversations. `title` is the run's ID when the Guardian gave none, and `project` is `null` without a project.
 
-- `activity` is `null` when the handoff says `none` or nothing. A need's `project` is `null` when its bullet names none, and `older` marks a line that left the count.
+- `window` is false for an open chat. `working` is `null` before any hook has spoken. `story` and `story_at` are `null` without a story or with the option off. `members` holds the IDs of the runs under work that the window started. A need's `project` is `null` when its bullet names none, and `older` marks a line that left the count.
 - `state` is `starting`, `running`, `overdue`, `not_started`, `no_watcher`, `done`, `failed`, `stopped` or `lost`. The first three count as under work.
 - What cannot be read is `null`: `runs` without a readable journal, `letters` without the service. `under_work` is `null` for a project that is Not known.
 - A problem about `runs` or `sessions` means that a Guardian without work is Not known, not quiet.
@@ -351,10 +378,10 @@ sequenceDiagram
 - If an account is out, both the widget and the panel show the Limits page's `out until` line with a live countdown under the account name. This also covers budgets without a bar. The panel shows the account's pay-per-use status or its sign-in instructions when available.
 - The browser requests limits when it opens and every five minutes while visible. Reset countdowns follow the page clock between readings. Returning to a tab after its next read is due requests limits at once. The service runs one limits check at a time in its own worker and shares the result across tabs for five minutes. A tab that receives 202 tries again in one second. If a check fails, the widget shows the failure and keeps the last values and their age.
 - The service supplies the refresh interval and countdown units to the page. On shutdown it cancels queued limits work and stops before checking another account. The service lock is released while an in-flight probe finishes.
-- The list stays on the left or above the cards at 700 pixels and below. It counts the rows of each entry. The count is cyan while the project is [under work](#under-work), or while a Guardian has a live run or was active in the last hour, and muted otherwise. Orange counts beside projects and Guardians show where an owner request is waiting. Each row of `letters` names its destination Guardian and project when known. All work's Inbox also includes unaddressed letters.
-- Choose a project for its Goal, current milestone, Needs you, Now, Inbox and Backlog. Click a milestone to see its tasks, or click the Goal to see the full timeline. Choose a Guardian for Needs you, work by project, Inbox and accounts. A click on a line shows its full question, with the link opening in a new tab. Arrows and Tab move. Enter or a click opens details on the right, full width on narrow screens. Esc or a click outside the panel closes it and returns focus to the opener, or to the widget heading if its preview row has gone. Esc again goes back to All work.
+- The list stays on the left or above the cards at 700 pixels and below. It counts the rows of each entry. The count is cyan while the project is [under work](#under-work), or while a Guardian has a live run or was active in the last hour, and muted otherwise. Orange counts beside projects and Guardians show where a Guardian request is waiting. Each row of `letters` names its destination Guardian and project when known. All work's Inbox also includes unaddressed letters.
+- Choose a project for its Goal, current milestone, Needs you, Now, Inbox and Backlog. Now has the same [three blocks](#each-window) as in the terminal. Click a milestone to see its tasks, or click the Goal to see the full timeline. Choose a Guardian for Needs you, work by project, Inbox and accounts. A click on a line shows its full question, with the link opening in a new tab. Arrows and Tab move. Enter or a click opens details on the right, full width on narrow screens. Esc or a click outside the panel closes it and returns focus to the opener, or to the widget heading if its preview row has gone. Esc again goes back to All work.
 - On wide screens drag the panel’s left edge to resize. Double-click that edge to reset. When browser storage is available, the width is kept until the Legion service restarts. The panel fits the window and fills it on narrow screens.
-- The goal panel follows milestones from done to later with current tasks visible and other goals folded. A state and its count can wrap at spaces. When earlier milestones appear or are uncertain, the panel explains the title match. Work shows account, Guardian, task and related runs. Only active or ended runs show elapsed time and an expected end. Times use the local 24-hour clock with a date outside today. Conversations show activity and projects. Inbox gives each letter's reason, backlog gives dates and reasons in the order of the terminal, and an account shows its work across Guardians.
+- The goal panel follows milestones from done to later with current tasks visible and other goals folded. A state and its count can wrap at spaces. When earlier milestones appear or are uncertain, the panel explains the title match. Work shows account, Guardian, task and related runs. Only active or ended runs show elapsed time and an expected end. Times use the local 24-hour clock with a date outside today. Conversations show their state, story, what they wait for and projects. Inbox gives each letter's reason, backlog gives dates and reasons in the order of the terminal, and an account shows its work across Guardians.
 - An unchanged reading leaves the page alone until the minute changes. Refresh keeps selection, panel, focus and scroll while the entry remains available. A task or backlog preview opens its widget's panel, so it stays open when that row leaves the preview. The milestone widget follows the current milestone. A missing item with its own panel closes that panel with an explanation. Only a missing project or Guardian returns to All work.
 - A tab pauses while hidden and waits for its answer before starting the next pause. It uses the smaller of the service's read time and its own elapsed time. The service keeps one dashboard read in a separate worker. Other tabs get 202 and try again after 300 milliseconds. Each tab gets its own reading.
 - Partial readings count the work found and flag problems above the widgets when they belong on the work page. Empty counts for uncertain work say Not known.

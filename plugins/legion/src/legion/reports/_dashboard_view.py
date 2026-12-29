@@ -30,6 +30,7 @@ from legion.reports._inbox_view import count_text
 from legion.reports._name_cells import activity_cell
 from legion.services.dashboard._models import (
     Dashboard,
+    DashboardConversation,
     DashboardGuardian,
     DashboardLetter,
     DashboardNeed,
@@ -133,10 +134,37 @@ def quiet_ids(data: Dashboard) -> set[str]:
     return {_id(group) for group in [*data.projects, *data.guardians] if _quiet(cells, group)}
 
 
+def _newest_story(items: list[Work]) -> DashboardConversation | None:
+    told = [item for item in items if isinstance(item, DashboardConversation) and item.story and item.story_at]
+    return max(told, key=lambda chat: chat.story_at or chat.last_activity, default=None)
+
+
+# A project's Now: the newest story, the windows and the runs, with a line between those that have rows.
+def _now_rows(cells: WorkCells, items: list[Work]) -> list[BoxRow]:
+    windows = {item.id: cells.row(item, now=True) for item in items if isinstance(item, DashboardConversation)}
+    told = _newest_story(items)
+    story = [cells.story_row(told, windows[told.id])] if told else []
+    runs = [cells.row(item) for item in items if isinstance(item, DashboardRun)]
+    rows: list[BoxRow] = []
+    for block in filter(None, [story, list(windows.values()), runs]):
+        rows.extend([replace(block[0], above="line") if rows else block[0], *block[1:]])
+    return rows
+
+
 def _work_box(
-    cells: WorkCells, id: str, title: Cell, items: list[Work], *, badge: Cell = Cell(), intro: list[Cell] | None = None, target: str = "", hide_guardian: bool = False, overview: bool = False
+    cells: WorkCells,
+    id: str,
+    title: Cell,
+    items: list[Work],
+    *,
+    badge: Cell = Cell(),
+    intro: list[Cell] | None = None,
+    target: str = "",
+    hide_guardian: bool = False,
+    overview: bool = False,
+    now: bool = False,
 ) -> Box:
-    rows = [cells.row(item, hide_guardian=hide_guardian) for item in items]
+    rows = _now_rows(cells, items) if now else [cells.row(item, hide_guardian=hide_guardian) for item in items]
     if not cells.data.known or not rows:
         word = "Not known" if not cells.data.known else "No work"
         rows.append(BoxRow(Cell(word, role="muted")))
@@ -256,7 +284,7 @@ def _focus(cells: WorkCells, group: Group, *, printed: bool = False) -> View:
     inbox = _inbox(cells, group)
     top: list[Piece] = []
     if project:
-        left = [needed, _work_box(cells, "now", Cell("Now"), items, badge=Cell(str(len(items)) if items or data.known else "")), inbox]
+        left = [needed, _work_box(cells, "now", Cell("Now"), items, badge=Cell(str(len(items)) if items or data.known else ""), now=True), inbox]
         details = data.project
         right = []
         if details and details.id == group.id:
@@ -285,11 +313,18 @@ def _focus(cells: WorkCells, group: Group, *, printed: bool = False) -> View:
 
 def dashboard_view(data: Dashboard, *, by: str) -> View:
     # The printed forms, which have no details to open.
-    cells = WorkCells(data)
-    if data.project:
-        project = next(item for item in data.projects if item.id == data.project.id)
-        return _focus(cells, project, printed=True)
-    return _all(cells, by, printed=True)
+    cells = WorkCells(data, story_below=True)
+    project = next((item for item in data.projects if data.project and item.id == data.project.id), None)
+    view = _focus(cells, project, printed=True) if project else _all(cells, by, printed=True)
+    # Print has no details to open, so each window's story and reasons follow, once.
+    pieces = list(view.pieces)
+    above = _newest_story(_shown(cells, project)) if project else None  # Its story already stands in Now.
+    for chat in _work(cells, project) if project else cells.work:
+        if isinstance(chat, DashboardConversation) and ((chat.story and chat is not above) or any(cells.waits(chat))):
+            guardian = Cell(cells.names.get(cells.guardian(chat), cells.guardian(chat)), role="guardian")
+            name = Cell(parts=[Cell(chat.title or "Untitled conversation", role="strong"), Cell(" · "), guardian])
+            pieces.append(Lines([name, *cells.told(chat, story=chat is not above)]))
+    return View(pieces)
 
 
 def dashboard_book(data: Dashboard) -> WidgetBook:

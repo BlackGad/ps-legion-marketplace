@@ -5,6 +5,8 @@ import os
 import shutil
 import subprocess
 import sys
+from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 from unittest.mock import Mock
@@ -24,7 +26,13 @@ from launcher_fakes import (
     shipped_tool,
 )
 from legion.core import _home, _stop_event
-from legion.core._launch_record import GuardianLaunch, launch_path
+from legion.core._home import settings_path
+from legion.core._launch_record import (
+    LAUNCH_ID,
+    GuardianLaunch,
+    launch_path,
+    read_guardian_launch,
+)
 from legion.core._launch_writer import publish_launch
 from legion.core._settings_models import Agent, PersonalisationSettings
 from legion.services.accounts import _launch
@@ -32,6 +40,7 @@ from legion.services.accounts._account_command import account_command
 from legion.services.accounts._launch import run_account
 from legion.services.foundry._az import AzAccessToken
 from legion.services.guardians._guardian_store import GuardianStore
+from legion.services.launch import _start
 from legion.services.launch._plan import LaunchPlan
 from legion.services.launch._start import start_launch
 from legion.services.stores import Stores
@@ -56,6 +65,31 @@ def guardian_launch(repo: Path, account: str, arguments: list[str], *, tool: str
         (repo / ".legion" / name).write_text('{"schemaVersion":1}' if name.endswith(".json") else "", encoding="utf-8")
     seed_guardian(repo, "fixture-guardian", "# Fixture\n")
     return LaunchPlan(repo, account=account, arguments=arguments, guardian="fixture-guardian", tool=tool)
+
+
+def test_publish_launch_retries_while_receipt_is_open(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    launch = GuardianLaunch("claude", "claude-a", "a" * 32, guardian="fixture-guardian", repo=tmp_path, working=True)
+    receipt = publish_launch(tmp_path, launch)
+    replace_path = Path.replace
+
+    with receipt.open("rb") as reader:
+
+        def replace_while_reading(path: Path, target: Path) -> Path:
+            if target == receipt and not reader.closed:
+                try:
+                    # Other platforms allow replacing an open file.
+                    if not WINDOWS:
+                        raise PermissionError("receipt is open")
+                    return replace_path(path, target)
+                finally:
+                    reader.close()
+            return replace_path(path, target)
+
+        monkeypatch.setattr(Path, "replace", replace_while_reading)
+        updated = replace(launch, working=False)
+        assert publish_launch(tmp_path, updated) == receipt
+
+    assert read_guardian_launch(tmp_path, launch.launch_id) == updated
 
 
 def test_guardian_launcher_warns_about_size(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -416,6 +450,24 @@ def test_print_guardian_launch_has_no_receipt(tmp_path: Path, monkeypatch: pytes
 
     monkeypatch.setattr(subprocess, "Popen", start)
     assert start_launch(launch, stores=Stores(tmp_path)) == 0
+
+
+@pytest.mark.parametrize("on", [False, True])
+def test_the_launch_receipt_keeps_whether_the_story_was_on(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, on: bool) -> None:
+    save_agents(tmp_path, agent("claude-a", tmp_path / "config", tool_id="claude", command=sys.executable))
+    path = settings_path(tmp_path)
+    path.write_text(json.dumps({**json.loads(path.read_text(encoding="utf-8")), "guardian_story": on}), encoding="utf-8")
+    launch = guardian_launch(tmp_path, "claude-a", [])
+    opened = []
+
+    def account(*_args: object, before_start: Callable[[dict[str, str]], None], **_kwargs: object) -> int:
+        before_start({LAUNCH_ID: launch.launch_id})
+        opened.append(read_guardian_launch(tmp_path, launch.launch_id))
+        return 0
+
+    monkeypatch.setattr(_start, "run_account", account)
+    assert start_launch(launch, stores=Stores(tmp_path)) == 0
+    assert [receipt.story_on for receipt in opened if receipt] == [on]
 
 
 @pytest.mark.integration

@@ -26,6 +26,7 @@ from legion.mcp._limits_tool import add_limits_tool
 from legion.mcp._overseer_tool import add_overseer_tool
 from legion.mcp._roadmap_tools import add_roadmap_tools
 from legion.mcp._status_tool import add_status_tool
+from legion.mcp._story_tool import add_story_tool
 
 
 # How long the server gets to end on its own after the stop event, before the process is ended.
@@ -43,6 +44,7 @@ def build(home: Optional[Path] = None) -> FastMCP:
     add_dispatch_tool(server)
     add_inbox_tools(server)
     add_roadmap_tools(server, home)
+    add_story_tool(server, home)
 
     check_tool_calls(server, home)
     return server

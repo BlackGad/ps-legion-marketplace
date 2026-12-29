@@ -25,7 +25,12 @@ class DashboardConversation(BaseModel):
     tool: str = Field(exclude=True)
     last_activity: datetime
     projects: list[Path]
-    activity: str | None = None  # What the session's handoff says it does or waits for.
+    launch: str = Field("", exclude=True)  # Its launch ID stays private.
+    window: bool = False  # A window that legion opened and that is still open.
+    working: bool | None = None  # A turn runs or has ended. None: the hooks have not said.
+    story: str | None = None
+    story_at: datetime | None = None
+    members: list[str] = Field(default_factory=list)  # The runs under work that this window started.
 
 
 class DashboardGuardian(BaseModel):

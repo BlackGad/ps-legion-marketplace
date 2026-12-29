@@ -1,13 +1,13 @@
-# The lines and the activity that a saved handoff shows on the dashboard.
+# The lines that a saved handoff shows on the dashboard.
 import re
 import time
 from pathlib import Path
 
 import pytest
-from legion.services.sessions._session_handoff import HandoffLine, activity_line, needs_you_lines
+from legion.services.sessions._session_handoff import HandoffLine, needs_you_lines
 
 HANDOFF = """## Now
-Activity: Waiting for the hosted tests of pull request 615
+Waiting for the hosted tests of pull request 615
 
 ## Needs you
 - shop: Merge pull request 612, the card form <https://example.com/shop/pull/612>
@@ -36,14 +36,11 @@ def test_bullets_of_needs_you_become_lines_with_their_details() -> None:
         "https://example.com/shop/pull/612",
     )
     assert second == HandoffLine("Which of the three hosts do we rent?")
-    assert activity_line(HANDOFF) == "Waiting for the hosted tests of pull request 615"
 
 
 @pytest.mark.parametrize("body", ["none", "- none", "- None.", "Nothing for now.", "```\n- fenced\n```", "- "])
 def test_text_without_a_bullet_makes_no_line(body: str) -> None:
-    assert needs_you_lines(f"## Now\nActivity: none\n## Needs you\n{body}\n") == []
-    assert activity_line("## Now\nActivity: none.\n") is None
-    assert activity_line("## Now\nNext.\n## Branch\nActivity: elsewhere\n") is None
+    assert needs_you_lines(f"## Now\nnone\n## Needs you\n{body}\n") == []
 
 
 @pytest.mark.parametrize(
@@ -68,10 +65,9 @@ def test_text_without_a_bullet_makes_no_line(body: str) -> None:
     ],
 )
 def test_a_word_that_fails_the_link_check_is_removed_whole(word: str) -> None:
-    text = f"## Now\nActivity: Waiting for {word}\n## Needs you\n- Merge it {word}\n  See {word} then answer.\n"
+    text = f"## Now\n## Needs you\n- Merge it {word}\n  See {word} then answer.\n"
     (line,) = needs_you_lines(text)
     assert line == HandoffLine("Merge it [link removed]", "See [link removed] then answer.")
-    assert activity_line(text) == "Waiting for [link removed]"
 
 
 @pytest.mark.parametrize(
@@ -118,7 +114,6 @@ def test_only_a_heading_in_the_first_column_starts_or_ends_a_section() -> None:
     assert [(line.text, line.details) for line in needs_you_lines(detail)] == [("First", "## Why\nIt costs less."), ("Second", "")]
     controls = "## Now\nNext.\n## Branch\nmain\x0b## Needs you\x0b\n- trailing, not a need\n"
     assert needs_you_lines(controls) == []
-    assert activity_line("## Now\n  ## Why\nActivity: Waiting\r\n## Branch\r\n") == "Waiting"
 
 
 def test_markup_stays_text_and_control_characters_show_as_codes() -> None:

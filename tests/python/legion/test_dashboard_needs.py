@@ -58,9 +58,9 @@ def shop_with_two_sessions(place: DashboardHome) -> Path:
     place.guardian("Fern")
     shop = place.project("shop", "Open the spring shop", "Payment")
     merge = place.chat("river", "Payment page", shop, minutes=90)
-    place.handoff(merge.id, CARD, "  Tests are green.", activity="Settled long ago", days=1)
+    place.handoff(merge.id, CARD, "  Tests are green.", days=1)
     hosts = place.launch("river", "Hosts", shop, minutes=4)
-    place.handoff(hosts.session_id, "- Which of the three hosts do we rent?", activity="Waiting for hosted tests")
+    place.handoff(hosts.session_id, "- Which of the three hosts do we rent?")
     place.letter(shop, "Which card brands do we accept?")
     return shop
 
@@ -73,19 +73,19 @@ def test_only_guardian_requests_wait_for_the_owner_newest_first(place: Dashboard
     assert (hosts.text, hosts.project, hosts.chat_closed, hosts.older) == ("Which of the three hosts do we rent?", None, False, False)
     assert (merge.text, merge.project, merge.guardian, merge.chat_closed, merge.link) == ("Merge pull request 612, the card form", repo_key(shop), "river", True, LINK)
     assert merge.details == "Tests are green."
-    # Only an open conversation says what it does.
-    assert [chat.activity for chat in data.guardians[0].conversations] == ["Waiting for hosted tests"]
+    assert [(chat.title, chat.window) for chat in data.guardians[0].conversations] == [("Hosts", True)]
 
     everything = boxes(place, "all")
     assert rows(everything["needs-you"]) == ["Which of the three hosts do we rent?", "Merge pull request 612, the card form"]
     assert everything["needs-you"].badge.text == "2"
     assert everything["needs"].rows[0].label.text == "2"
     assert rows(everything["inbox"]) == ["Letter in shop"]
+    assert everything["inbox"].badge.text == "1"
     assert "open chats" not in everything
     page = boxes(place, f"project:{repo_key(shop)}", repo_key(shop))
     assert rows(page["needs-you"]) == ["Merge pull request 612, the card form"]
     assert rows(page["inbox"]) == ["Letter in shop"]
-    assert [row.label.parts[-1].text for row in page["now"].rows] == ["Waiting for hosted tests"]
+    assert ["".join(part.text for part in row.label.parts).strip() for row in page["now"].rows] == ["Hosts · River"]
     guardian = boxes(place, "guardian:river")
     assert rows(guardian["needs-you"]) == ["Which of the three hosts do we rent?", "Merge pull request 612, the card form"]
     assert "Open chat · " in drawn_view(book(place).view("guardian:river"))
@@ -112,7 +112,7 @@ def test_a_line_that_nobody_confirmed_for_7_days_leaves_the_count(place: Dashboa
         assert LINK in drawn_view(box.footer.detail)
 
 
-def test_an_open_chat_without_an_activity_makes_no_row_outside_its_guardian(place: DashboardHome) -> None:
+def test_an_open_chat_makes_no_row_outside_its_guardian(place: DashboardHome) -> None:
     place.guardian("River")
     shop = place.project("shop")
     place.chat("river", "Untitled work", shop)
@@ -195,7 +195,7 @@ def test_every_printed_form_lists_the_lines_with_their_links(place: DashboardHom
     assert run([*command, "--json"]) == 0
     data = answer(capsys.readouterr().out)
     assert [need["link"] for need in data["needs"]] == [None, LINK]
-    assert data["guardians"][0]["conversations"][0]["activity"] == "Waiting for hosted tests"
+    assert data["guardians"][0]["conversations"][0]["window"]
     for form in (["--text"], ["--html"], ["--text", "--width", "50"]):
         assert run([*command, *form]) == 0
         text = capsys.readouterr().out

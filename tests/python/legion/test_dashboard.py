@@ -149,7 +149,7 @@ def test_dashboard_prints_widgets_for_project_work(tmp_path: Path, monkeypatch: 
     monkeypatch.setenv("PATH", str(tmp_path))
     place = drawn_home(tmp_path)
     shop = tmp_path / "shop"
-    place.says(place.launch("river", "Old conversation", shop, minutes=14 * 60).session_id, "Waiting for tests")
+    place.launch("river", "Waiting for tests", shop, minutes=14 * 60, pid=os.getppid())
     place.run("untitled-run", "river", shop, None, state="lost")
     place.run("failed-run", "river", None, "Check the server", state="failed")
     place.letter(shop, "An unassigned project")
@@ -157,7 +157,7 @@ def test_dashboard_prints_widgets_for_project_work(tmp_path: Path, monkeypatch: 
 
     text = drawn(report(place, by="project"), 104)
 
-    for word in ("active 14 hours ago", "untitled-run", "No project", "needs you", "Letter", "Waiting for tests", "Writing release notes"):
+    for word in ("active 14 hours ago", "untitled-run", "No project", "needs you", "Letter", "Waiting for tests", "Payment page"):
         assert word in text
     # The Guardian page leaves out its own name.
     guardian_page = drawn_view(DashboardPage(report(place), color=True).read("").view("guardian:river"))
@@ -348,6 +348,8 @@ def test_live_dashboard_reaches_goal_and_milestone_panels(tmp_path: Path, monkey
                 pipe.send_text("\x1b")
                 see("❯ Now")
                 pipe.send_text("\x1b[C")
+                see("❯• Payment page")  # The window stands above the runs, and the line between them is skipped.
+                pipe.send_text("\x1b[B")
                 see("❯■ Build the card form")
                 before = current()
                 assert next(line.index("Build the card form") for line in board if "Build the card form" in line) == next(
@@ -371,7 +373,7 @@ def test_live_dashboard_reaches_goal_and_milestone_panels(tmp_path: Path, monkey
                 pipe.send_text("\x1b")
                 see("❯2 Card form")
                 pipe.send_text("\x1b[A")
-                pipe.send_text("\x1b[D\x1b[B")
+                pipe.send_text("\x1b[D\x1b[B\x1b[B")
                 see("❯■ Build the card form")
                 pipe.send_text("\x1b[B")
                 see("❯⬡ Check the login fix")
@@ -616,9 +618,9 @@ def test_live_dashboard_reaches_the_last_project_and_its_widgets(place: Dashboar
 def test_live_dashboard_refreshes_and_reports_partial_failures(place: DashboardHome, monkeypatch: pytest.MonkeyPatch) -> None:
     place.guardian("River")
     shop = place.project("shop")
-    first = place.chat("river", "Payment page", shop)
-    place.says(first.id, "Waiting for hosted tests")
-    place.handoff(place.chat("river", "Release page", shop, minutes=2).id, "- shop: Which cards should we accept?", activity="Review notes")
+    first = place.launch("river", "Payment page", shop)
+    question = place.chat("river", "Release page", shop, minutes=2)
+    place.handoff(question.id, "- shop: Which cards should we accept?")
     place.letter(shop, "A question for you")
     calls = []
     unavailable = Event()
@@ -659,12 +661,12 @@ def test_live_dashboard_refreshes_and_reports_partial_failures(place: DashboardH
                     eventually(lambda: "Conversation" in current() and "Last activity" in current(), "first conversation open", timeout=5)
                     output = len(screen.getvalue())
                     count = len(calls)
-                    eventually(lambda: len(calls) >= count + 3, "repeated unchanged reads", timeout=5)
+                    # The page pauses ten times as long as its last read took, so three reads need the full wait.
+                    eventually(lambda: len(calls) >= count + 3, "repeated unchanged reads")
                     assert not re.sub(r"\x1b\[[?0-9;]*[A-Za-z]", "", screen.getvalue()[output:]).strip()
                     assert "Conversation" in current()
                     assert "Payment page" in current()
-                    assert "┃ Waiting for hosted tests" in current()
-                    place.stores.sessions.delete(first.id)
+                    place.stores.sessions.delete(first.session_id)
                     eventually(lambda: "The item is no longer shown." in current() and "Last activity" not in current(), "removed conversation panel closed", timeout=5)
                     pipe.send_text("x")
                     eventually(lambda: "The item is no longer shown." not in current(), "notice clears on the next key", timeout=5)
@@ -675,7 +677,7 @@ def test_live_dashboard_refreshes_and_reports_partial_failures(place: DashboardH
                     eventually(lambda: "1 needs you" in current() and "Fixture Inbox unavailable" not in current(), "Inbox recovered", timeout=5)
                     failed.set()
                     eventually(lambda: "Read failed." in current(), "whole read failed", timeout=5)
-                    assert "Review notes" in current()
+                    assert "Letter in shop" in current()
                     failed.clear()
                     eventually(lambda: "Read failed." not in current(), "whole read recovered", timeout=5)
                     closing.set()
@@ -953,7 +955,7 @@ def test_a_conversation_that_read_two_projects_marks_both(place: DashboardHome) 
     place.guardian("River")
     shop, blog = place.project("shop"), place.project("blog")
     place.project("garden")
-    place.says(place.launch("river", "Payment page", shop, blog).session_id, "Fitting the form")
+    place.launch("river", "Fitting the form", shop, blog)
 
     data = read(place)
 
@@ -981,7 +983,7 @@ def test_a_conversation_is_open_while_its_launcher_runs(place: DashboardHome) ->
     place.guardian("River")
     place.guardian("Stone")
     shop = place.project("shop")
-    place.says(place.launch("river", "Payment page", shop, minutes=130).session_id, "Fitting the form")
+    place.launch("river", "Payment page", shop, minutes=130)
     place.launch("stone", "Gone", shop, pid=2**30)
 
     data = read(place)
@@ -1211,7 +1213,7 @@ def test_an_unreadable_journal_calls_nothing_quiet(place: DashboardHome) -> None
     place.guardian("Stone")
     shop = place.project("shop")
     place.project("blog")
-    place.says(place.chat("river", "Payment page", shop).id, "Fitting the form")
+    place.launch("river", "Fitting the form", shop)
     dispatch_journal(place.home).write_text("not a journal", encoding="utf-8")
 
     data = read(place)
@@ -1337,7 +1339,7 @@ def test_a_damaged_session_record_stands_at_its_guardian(place: DashboardHome) -
     place.guardian("Stone")
     place.guardian("Fern")
     place.project("blog")
-    place.says(place.chat("river", "Payment page").id, "Fitting the form")
+    place.launch("river", "Fitting the form")
     damaged = place.chat("stone", "Release notes")
     unknown = place.chat("stone", "Lost")
     folder = place.stores.sessions.sessions_folder()

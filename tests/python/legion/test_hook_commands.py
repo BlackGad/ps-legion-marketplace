@@ -147,3 +147,20 @@ sys.stderr.write(",".join(loaded))
     assert result.returncode == 0
     assert result.stderr == ""
     assert result.stdout.startswith("start overseer, session ")
+
+
+@pytest.mark.integration
+def test_the_prompt_hook_marks_the_window_working_and_prints_nothing(plugin: Path, tmp_path: Path) -> None:
+    launch_id = register_launch(tmp_path, "claude", repo=tmp_path, session=True)
+    # The hook reads how its tool names a chat.
+    shutil.copytree(PLUGIN / "skills" / "legion-claude", plugin / "skills" / "legion-claude", ignore=shutil.ignore_patterns("__pycache__"))
+    hooks = json.loads((PLUGIN / "hooks" / "hooks.json").read_text(encoding="utf-8"))["hooks"]["UserPromptSubmit"][0]["hooks"][0]
+    env = {name: value for name, value in os.environ.items() if not name.startswith("LEGION_")}
+    env.update(CLAUDE_PLUGIN_ROOT=str(plugin), LEGION_HOME=str(tmp_path), LEGION_LAUNCH_ID=launch_id)
+    env["PATH"] = str(uv_path().parent) + os.pathsep + env["PATH"]
+
+    done = subprocess.run([str(next(iter(posix_shells().values()))), "-c", hooks["command"]], check=False, input='{"session_id":"a-thread"}', capture_output=True, text=True, env=env, timeout=30)
+
+    assert (done.returncode, done.stdout) == (0, ""), done.stderr
+    receipt = json.loads((tmp_path / ".legion" / "run" / f"{launch_id}.launch").read_text(encoding="utf-8"))
+    assert receipt["working"] is True

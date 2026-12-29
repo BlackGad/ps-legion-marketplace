@@ -62,8 +62,8 @@ def _spelled(found: re.Match[str]) -> str:
     return f"<{url}>" if "://" in words else f"{words} <{url}>"
 
 
-# Handoff text as the dashboard may show it: control characters as codes, and every word with `://` is a checked link or removed.
-def _shown(line: str) -> str:
+# Saved text as the dashboard may show it: control characters as codes, and every word with `://` is a checked link or removed.
+def shown_text(line: str) -> str:
     text = _MARKDOWN_LINK.sub(_spelled, safe_text(line))
     return " ".join("[link removed]" if "://" in word and _checked(word) is None else word for word in text.split(" ")).rstrip()
 
@@ -77,21 +77,11 @@ def _section(lines: list[str], visible: dict[int, str], title: str) -> range:
     return range(start + 1, next((index for index, (level, _) in headings.items() if index > start and level <= 2), len(lines)))
 
 
-def activity_line(text: str) -> str | None:
-    lines = _LINE_END.split(text)
-    visible = outside_fences(lines)
-    for index in _section(lines, visible, "Now"):
-        if index in visible and lines[index].startswith("Activity:"):
-            activity = _shown(lines[index].removeprefix("Activity:")).strip()
-            return activity if activity.rstrip(".").casefold() not in ("", "none") else None
-    return None
-
-
 def _need(block: list[str]) -> HandoffLine | None:
-    title = _shown(block[0]).strip()
+    title = shown_text(block[0]).strip()
     if title.rstrip(".").casefold() in ("", "none"):
         return None
-    details = "\n".join(_shown(line) for line in dedent("\n".join(block[1:]).expandtabs()).split("\n")).strip("\n")
+    details = "\n".join(shown_text(line) for line in dedent("\n".join(block[1:]).expandtabs()).split("\n")).strip("\n")
     head, _, last = title.rstrip(" .").rpartition(" ")
     link = _checked(last) if "://" in last else None
     # The title loses a link that stands by itself.

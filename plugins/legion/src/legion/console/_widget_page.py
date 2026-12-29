@@ -166,6 +166,8 @@ class WidgetPage:
             self.notice = "The entry is no longer shown."
             return
         self.view = book.view(self.entry)
+        if row and row.fallback and self._row() is None:
+            self.row = row.fallback
         if (self.box and self._box() is None) or (self.row and self._row() is None):
             if not (self.opened and row and row.detail is None and self._details() is not None):
                 self.notice = "The item is no longer shown."

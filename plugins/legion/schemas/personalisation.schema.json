@@ -242,6 +242,11 @@
       "minimum": 1,
       "type": "integer"
     },
+    "guardian_story": {
+      "default": false,
+      "description": "Guardians tell their story on the dashboard. It uses tokens and counts for sessions opened afterwards.",
+      "type": "boolean"
+    },
     "service_port": {
       "description": "Loopback port for the next service start. Omit for automatic.",
       "maximum": 65535,

@@ -1,7 +1,10 @@
 # The browser script of the dashboard, run in Node with a stand-in page and service.
 import json
+import os
 import shutil
 import subprocess
+import time
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -11,10 +14,12 @@ from dashboard_home import (
     DashboardHome,
     drawn_home,
 )
-from legion.core._home import repo_key
+from legion.core._home import repo_key, settings_path
+from legion.core._launch_writer import publish_launch
 from legion.host._dashboard_door import PAGE
 from strategy_fixtures import item, write_json
 from test_dashboard import browser_read, drawn, report
+from test_dashboard_needs import boxes
 
 # Every unknown part of the page accepts anything, so only the status line, the tab storage and the requests are real.
 STAND_IN = r"""
@@ -27,14 +32,20 @@ const status = {textContent: ""}, stored = new Map(Object.entries(scenario.store
 const page = anything();
 const shell = anything();
 shell.querySelector = () => null;
-page.querySelector = selector => selector === "#status" ? status : selector === "#view" ? shell : anything();
-page.querySelectorAll = () => [];
-page.hidden = false;
-page.activeElement = {dataset: {}, closest: () => null};
+const notice = {textContent: ""}, clicked = [], focused = [];
+page.querySelector = selector => selector === "#status" ? status : selector === "#notice" ? notice : selector === "#view" ? shell : anything();
 const made = [];
+// Only what was made since the page was last emptied is on it.
+let shown = 0;
+shell.replaceChildren = () => { shown = made.length; };
+page.querySelectorAll = selector => selector === "[data-id]" ? made.slice(shown) : [];
+page.hidden = false;
+page.activeElement = {dataset: {id: scenario.focus}, closest: () => null};
+globalThis.getSelection = () => ({isCollapsed: true});
 page.createElement = () => {
   const node = made[made.push(anything()) - 1];
   node.nextElementSibling = null;
+  node.focus = () => focused.push(node.dataset.id);
   return node;
 };
 globalThis.document = page;
@@ -57,10 +68,20 @@ const descriptions = () => made.filter(node => node.className === "description m
 // The clicks follow the first drawing, in the order given.
 process.once("beforeExit", () => {
   for (const id of scenario.click) made.findLast(node => node.dataset.id === id).onclick();
+  // A tap on the Now card: the card asks its target which of the named tags it stands in.
+  if (scenario.tap) {
+    for (const node of made) node.click = () => clicked.push(node.dataset.id);
+    made.findLast(node => node.className === "now").onclick({target: {closest: tags => tags.split(", ").includes(scenario.tap) ? {} : null}});
+  }
+  if (scenario.then) {
+    scenario.answer = scenario.then;
+    read();
+  }
 });
 process.on("exit", () => {
   const drawn = {projects: projects(), descriptions: descriptions(), texts: strings("textContent"), links: strings("href")};
-  console.log(JSON.stringify({...drawn, status: status.textContent, stored: Object.fromEntries(stored), requests}));
+  const left = {opened: typeof opened === "string" ? opened : null, notice: notice.textContent, clicked, focused: focused.at(-1) ?? null};
+  console.log(JSON.stringify({...drawn, ...left, status: status.textContent, stored: Object.fromEntries(stored), requests}));
 });
 """
 NODE = shutil.which("node")  # Found before a test hides the PATH.
@@ -69,12 +90,12 @@ RESTARTED = "Legion was probably restarted. Open Dashboard in Legion or run legi
 KEPT = json.dumps({"key": "old-key", "by": "guardian", "selection": "project:shop"})
 
 
-def opened(tmp_path: Path, *, hash: str = "", stored: str | None = None, service: int | str = 202, answer: dict | None = None, click: tuple[str, ...] = ()) -> dict:
+def opened(tmp_path: Path, *, hash: str = "", stored: str | None = None, service: int | str = 202, answer: dict | None = None, click: tuple[str, ...] = (), **steps: object) -> dict:
     if NODE is None:
         pytest.skip("Node is not installed")
     script = tmp_path / "page.js"
     script.write_text(STAND_IN + PAGE.split('<script nonce="{nonce}">', 1)[1].split("</script>", 1)[0], "utf-8")
-    scenario = {"hash": hash, "stored": {TAB: stored} if stored else {}, "service": service, "answer": answer, "click": click}
+    scenario = {"hash": hash, "stored": {TAB: stored} if stored else {}, "service": service, "answer": answer, "click": click, **steps}
     found = subprocess.run([NODE, str(script), json.dumps(scenario)], capture_output=True, text=True, encoding="utf-8", timeout=30, check=False)
     assert not found.returncode, found.stderr[-1500:]
     return json.loads(found.stdout)
@@ -218,3 +239,110 @@ def test_the_browser_draws_each_page_and_its_older_lines(tmp_path: Path, monkeyp
         assert "Merge pull request 612" in result["texts"]
         if selection == "all":
             assert "Quiet · garden, Fern, Moss" in result["texts"]
+
+
+@pytest.mark.integration
+def test_the_browser_draws_now_as_story_windows_and_runs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("PATH", str(tmp_path))
+    place = DashboardHome(tmp_path)
+    place.guardian("River")
+    shop = place.project("shop")
+    launch = place.launch("river", "Requests", shop)
+    settings_path(place.home).parent.mkdir(parents=True, exist_ok=True)
+    settings_path(place.home).write_text('{"schemaVersion": 1, "agents": [], "guardian_story": true}', "utf-8")
+    publish_launch(place.home, replace(launch, story_on=True, story="First.\nSecond.", story_at=time.time(), working=False))
+    place.run("cards-1", "river", shop, "Test cards")
+
+    result = opened(tmp_path, stored=json.dumps({"key": "k", "by": "project", "selection": f"project:{repo_key(shop)}"}), answer=browser_read(place, repo_key(shop)))
+
+    texts = result["texts"]
+    assert result["status"] == ""
+    assert texts.index("Story · ") < texts.index("First.\nSecond.") < texts.index("Requests") < texts.index("Free") < texts.index("Test cards")
+
+
+def two_stories(tmp_path: Path, *, apart: float = 60) -> tuple[DashboardHome, str, list[str], dict]:
+    # A project with two windows: the first has told its story, the second has not yet.
+    place = DashboardHome(tmp_path)
+    place.guardian("River")
+    shop = place.project("shop")
+    settings_path(place.home).parent.mkdir(parents=True, exist_ok=True)
+    settings_path(place.home).write_text('{"schemaVersion": 1, "agents": [], "guardian_story": true}', "utf-8")
+    windows = [place.launch("river", "Requests", shop), place.launch("river", "Receipts", shop, pid=os.getppid())]
+    now = time.time()
+    publish_launch(place.home, replace(windows[0], story_on=True, story="Told first.", story_at=now - apart))
+    uids = [f"chat:{window.session_id}:{window.conversation_id}" for window in windows]
+    kept = json.dumps({"key": "k", "by": "project", "selection": f"project:{repo_key(shop)}"})
+    before = browser_read(place, repo_key(shop))
+    publish_launch(place.home, replace(windows[1], story_on=True, story="Told later.", story_at=now))
+    return place, kept, uids, {"answer": before, "then": browser_read(place, repo_key(shop))}
+
+
+@pytest.mark.integration
+def test_a_newer_story_keeps_the_open_details_of_the_window(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("PATH", str(tmp_path))
+    _, kept, uids, readings = two_stories(tmp_path)
+
+    result = opened(tmp_path, stored=kept, click=(f"now/story:{uids[0]}",), **readings)
+
+    assert "Told later." in result["texts"]
+    assert (result["opened"], result["notice"]) == (f"now/{uids[0]}", "")
+
+
+@pytest.mark.integration
+def test_a_newer_story_moves_the_focus_to_the_window(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("PATH", str(tmp_path))
+    _, kept, uids, readings = two_stories(tmp_path)
+
+    result = opened(tmp_path, stored=kept, focus=f"now/story:{uids[0]}", **readings)
+
+    assert result["focused"] == f"now/{uids[0]}"
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(("older", "newer"), [("10:00:00.000200Z", "10:00:00.000900Z"), ("10:00:00Z", "10:00:00.000200Z")])
+def test_the_browser_takes_the_newest_story_to_the_microsecond(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, older: str, newer: str) -> None:
+    monkeypatch.setenv("PATH", str(tmp_path))
+    _, kept, uids, readings = two_stories(tmp_path)
+    answer = readings["then"]
+    for chat in answer["data"]["guardians"][0]["conversations"]:
+        chat["story_at"] = "2026-05-04T" + (older if uids[0].endswith(chat["id"]) else newer)
+
+    for _ in range(2):  # Whichever window the page lists first.
+        result = opened(tmp_path, stored=kept, answer=answer)
+        assert "Told later." in result["texts"]
+        assert "Told first." not in result["texts"]
+        answer["data"]["guardians"][0]["conversations"].reverse()
+
+
+@pytest.mark.integration
+def test_the_browser_and_the_terminal_take_the_same_of_two_stories_of_one_moment(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("PATH", str(tmp_path))
+    place, kept, _, readings = two_stories(tmp_path, apart=0)
+    selection = json.loads(kept)["selection"]
+    terminal_story = boxes(place, selection, selection.removeprefix("project:"))["now"].rows[0].id
+    chats = readings["then"]["data"]["guardians"][0]["conversations"]
+    told = next(chat["story"] for chat in chats if terminal_story == f"story:{chat['id']}")
+
+    result = opened(tmp_path, stored=kept, answer=readings["then"])
+
+    assert {"Told first.", "Told later."} & set(result["texts"]) == {told}
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(("tag", "opens"), [("hr", []), ("div", ["now"])])
+def test_a_tap_on_the_line_does_not_open_now(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tag: str, opens: list[str]) -> None:
+    monkeypatch.setenv("PATH", str(tmp_path))
+    _, kept, _, readings = two_stories(tmp_path)
+
+    assert opened(tmp_path, stored=kept, answer=readings["then"], tap=tag)["clicked"] == opens
+
+
+@pytest.mark.integration
+def test_the_browser_heading_of_now_counts_windows_and_runs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("PATH", str(tmp_path))
+    place, kept, _, _ = two_stories(tmp_path)
+    place.run("cards-1", "river", tmp_path / "shop", "Test cards")
+
+    texts = opened(tmp_path, stored=kept, answer=browser_read(place, repo_key(place.root / "shop")))["texts"]
+
+    assert texts[texts.index("Now") + 1] == "3"

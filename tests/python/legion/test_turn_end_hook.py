@@ -7,6 +7,7 @@ import subprocess
 import sys
 import time
 from contextlib import closing
+from dataclasses import replace
 from pathlib import Path
 
 import psutil
@@ -111,6 +112,28 @@ def make_repo(tmp_path: Path, identity: tuple[str, str] | None = ("claude", "cla
             GuardianLaunch(tool, account, LAUNCH, guardian="guardian-a", repo=receipt_repo or repo, session_id=session.id, conversation_id=session.conversations[0].id),
         )
     return home, repo
+
+
+@pytest.mark.parametrize("chat", [{"session_id": "thread-other"}, {"session_id": ""}, {}])
+def test_stop_of_another_chat_changes_nothing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, chat: dict[str, str]) -> None:
+    # The budget counts from the start of the process, which here is the test run.
+    monkeypatch.setattr("legion.hook._turn_end.BUDGET_SECONDS", float("inf"))
+    home, repo = make_repo(tmp_path)
+    open_runs(home, repo)
+    found = read_guardian_launch(home, LAUNCH)
+    assert found is not None
+    publish_launch(home, replace(found, thread="thread-own", working=True))
+    bound = read_guardian_launch(home, LAUNCH)
+    record = SessionStore(home).sessions_folder() / found.session_id / "conversations" / f"{found.conversation_id}.json"
+    old = time.time() - 600
+    os.utime(record, (old, old))
+    before = record.stat().st_mtime
+    event = STOP | {"cwd": str(repo)}
+    assert turn_end(json.dumps(event | chat), home, {LAUNCH_ID: LAUNCH}) == "{}"
+    assert record.stat().st_mtime == before
+    assert read_guardian_launch(home, LAUNCH) == bound
+    own = json.loads(turn_end(json.dumps(event | {"session_id": "thread-own"}), home, {LAUNCH_ID: LAUNCH}))
+    assert own["decision"] == "block"
 
 
 def test_main_turn_updates_the_session_file(tmp_path: Path) -> None:

@@ -294,6 +294,7 @@ class PersonalisationSettings(SettingsModel):
     member_mode: MemberMode | None = Field(None, alias="member_mode")
     reread_hours: int = Field(DEFAULT_REREAD_HOURS, alias="reread_hours", ge=0, description="Hours between overseer context rereads. Zero disables periodic rereads.")
     finished_letter_days: int = Field(DEFAULT_FINISHED_LETTER_DAYS, alias="finished_letter_days", ge=1, le=MAX_FINISHED_LETTER_DAYS, description="Days that finished letters can be read.")
+    guardian_story: bool = Field(False, alias="guardian_story", description="Guardians tell their story on the dashboard. It uses tokens and counts for sessions opened afterwards.")
     service_port: int | None = Field(None, alias="service_port", ge=MIN_SERVICE_PORT, le=MAX_SERVICE_PORT, description="Loopback port for the next service start. Omit for automatic.")
 
     @field_validator("tool_options")
