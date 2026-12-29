@@ -5,7 +5,7 @@ from contextlib import suppress
 from dataclasses import replace
 from pathlib import Path
 
-from legion.core._atomic_write import atomic_write_bytes
+from legion.core._atomic_write import atomic_write_bytes, retry_busy
 from legion.core._home import resolve_directory
 from legion.core._launch_record import (
     GuardianLaunch,
@@ -38,7 +38,8 @@ def publish_launch(home: Path, launch: GuardianLaunch) -> Path:
         if launch.story:
             receipt.update(story=launch.story, storyAt=launch.story_at)
     path = launch_path(home, launch.launch_id)
-    atomic_write_bytes(path, (json.dumps(receipt, separators=(",", ":")) + "\n").encode(), keep_mode=False)
+    data = (json.dumps(receipt, separators=(",", ":")) + "\n").encode()
+    retry_busy(lambda: atomic_write_bytes(path, data, keep_mode=False))
     return path
 
 

@@ -317,6 +317,7 @@ def test_the_browser_and_the_terminal_show_the_same_awkward_lines(tmp_path: Path
     place.guardian("River")
     shop = place.project("shop")
     session = place.chat("river", "Payment page", shop, minutes=90)
+    place.letter(shop, "Which card brands do we accept?")
     place.handoff(
         session.id,
         "- shop: <img src=x onerror=alert(1)> **merge** it <https://example.com/pull/1>",
@@ -329,7 +330,8 @@ def test_the_browser_and_the_terminal_show_the_same_awkward_lines(tmp_path: Path
     place.handoff(old.id, "- shop: An old question <https://example.com/old>", days=8)
     reading = browser_read(place)
     needs = reading["data"]["needs"]
-    result = opened(Path(place.root), stored=json.dumps({"key": "k", "by": "project", "selection": "all"}), answer=reading, click=(f"need:{needs[0]['id']}",))
+    stored = json.dumps({"key": "k", "by": "project", "selection": "all"})
+    result = opened(Path(place.root), stored=stored, answer=reading, click=("needs", f"need:{needs[0]['id']}"))
     printed = drawn(report(place), 200)
 
     assert "secret" not in json.dumps(reading) + printed + " ".join(result["texts"])
@@ -339,9 +341,17 @@ def test_the_browser_and_the_terminal_show_the_same_awkward_lines(tmp_path: Path
         assert need["text"] in printed
     assert needs[0]["details"] == "Red \\x1b[31m text \\u202e and <script>alert(2)</script>.\nSigned: [link removed]"
     assert needs[0]["details"] in result["texts"]
-    assert result["links"] == ["https://example.com/pull/1"]
-    assert {"4 need you", "3 need you", "1 older line"} & set(result["texts"])
+    assert result["links"] == ["https://example.com/pull/1", "https://example.com/pull/1"]
+    assert "3 need you" in result["texts"]
+    assert "4 need you" not in result["texts"]
+    assert "Letter in shop" in result["texts"]
+    assert "Waiting 2 days" not in result["texts"]
+    assert "Which card brands do we accept?" not in json.dumps(reading)
     assert result["status"] == ""
+    inbox = opened(Path(place.root), stored=stored, answer=reading, click=("inbox",))
+    assert "1 letter needs you" in inbox["texts"]
+    assert "Waiting 2 days" in inbox["texts"]
+    assert not inbox["links"]
 
 
 @pytest.mark.integration
