@@ -11,6 +11,7 @@ from legion.console import (
 from legion.console._box import Box
 from legion.console._box_grid import BoxGrid
 from legion.console._box_row import BoxRow
+from legion.reports._inbox_view import file_size
 from legion.services.artifacts._file_kinds import file_kind
 from legion.services.dashboard._models import Dashboard, ProjectDetails
 
@@ -19,6 +20,10 @@ from legion.services.dashboard._models import Dashboard, ProjectDetails
 class ArtifactRows:
     packs: list[dict]
     problems: list[dict[str, str]]
+
+    @property
+    def count(self) -> str:
+        return "Not known" if self.problems and not self.packs else str(len(self.packs))
 
 
 def _work_titles(project: ProjectDetails) -> dict[str, str]:
@@ -38,7 +43,7 @@ def artifact_rows(data: Dashboard) -> ArtifactRows:
     for pack in cast(list[dict], data.artifacts.get("packs", [])):
         identifier = pack["id"]
         address = f"{data.artifact_owner}/artifacts/{identifier}"
-        files = [{**file, "kind": file_kind(file["name"]), "address": f"{address}/{file['name']}"} for file in pack["files"]]
+        files = [{**file, "kind": file_kind(file["name"]), "address": f"{address}/{file['name']}", "sizeText": file_size(file["size"])} for file in pack["files"]]
         rows.append({**pack, "date": f"{identifier[:4]}-{identifier[4:6]}-{identifier[6:8]}", "address": address, "files": files, "workTitle": titles.get(pack.get("workItem", ""))})
     return ArtifactRows(rows, cast(list[dict[str, str]], data.artifacts.get("problems", [])))
 
@@ -50,11 +55,11 @@ def artifacts_view(data: Dashboard, reading: ArtifactRows) -> list[Piece]:
         title = Cell(pack["title"], role="title", mark="current" if pack["pinned"] else None)
         lines: list[str | Cell] = [title, pack["date"], *(note for note in notes if note.text)]
         if work := pack["workTitle"]:
-            lines.append(work)
+            lines.append(Cell(f"Belongs to · {work}", role="muted"))
         detail: list[Piece] = [Lines(lines)]
         for file in pack["files"]:
             address = file["address"]
-            label, size = Cell(file["name"]), Cell(f"{file['size']} B", role="muted")
+            label, size = Cell(file["name"]), Cell(file["sizeText"], role="muted")
             opened = data.artifact_file
             content = Cell(opened[2] or opened[1] or "") if opened and address == opened[0] else Cell("Loading…", role="muted")
             row = BoxRow(label, size, id=address, detail=View([Lines([label, size, content])]), context=address)
@@ -63,4 +68,6 @@ def artifacts_view(data: Dashboard, reading: ArtifactRows) -> list[Piece]:
     pieces: list[Piece] = [Lines([Cell(problem["message"], role="low")]) for problem in reading.problems]
     if rows:
         pieces.append(BoxGrid([[Box("artifacts", Cell("All"), rows)]]))
+    elif not pieces:
+        pieces.append(Lines([Cell("No artifacts yet.", role="muted")]))
     return pieces

@@ -18,19 +18,11 @@ from pygments.token import (
 from pygments.util import ClassNotFound
 
 _MARKDOWN = MarkdownIt("commonmark", {"html": False, "breaks": True}).enable(["table", "strikethrough"])
-_MAX_MARKDOWN_CODE = 20_000
 _COLOR_SECONDS = 0.3
-# A time check between tokens cannot interrupt one slow lexer call.
-_MAX_CODE_LINE = 4_000
-_LEXER_LENGTH_LIMITS = {
-    "C#": 20_000,
-    "Devicetree": 1_000,
-    "LilyPond": 1_000,
-    "Nemerle": 20_000,
-    "Numba_IR": 1_000,
-    "X++": 20_000,
-    "XQuery": 1_000,
-}
+# A time check between tokens cannot interrupt a slow lexer call.
+_SHORT_CODE_LIMIT = 4_000
+_LONG_CODE_LIMIT = 256 * 1024
+_LONG_CODE_LEXERS = frozenset({"Diff", "INI", "JSON", "SQL", "TOML"})
 _COLORS = {
     Name.Tag: "key",
     Name.Attribute: "key",
@@ -45,11 +37,15 @@ _COLORS = {
 
 def code_parts(text: str, lexer: Lexer | None) -> list[JsonValue]:
     parts: list[JsonValue] = []
-    if lexer is None or len(text) > _LEXER_LENGTH_LIMITS.get(lexer.name, len(text)) or any(len(line) > _MAX_CODE_LINE for line in text.split("\n")):
+    limit = _LONG_CODE_LIMIT if lexer and lexer.name in _LONG_CODE_LEXERS else _SHORT_CODE_LIMIT
+    if lexer is None or len(text) > limit:
         parts.append(text)
     else:
         deadline = monotonic() + _COLOR_SECONDS
-        bounded = takewhile(lambda _: monotonic() < deadline, lexer.get_tokens_unprocessed(text))
+        source = text.replace("\r\n", "\n")
+        if source and not source.endswith("\n"):
+            source += "\n"
+        bounded = takewhile(lambda _: monotonic() < deadline, lexer.get_tokens_unprocessed(source))
         tokens = ((next((color for family, color in _COLORS.items() if token in family), None), word) for _, token, word in bounded if word)
         for color, group in groupby(tokens, key=lambda item: item[0]):
             words = "".join(word for _, word in group)
@@ -61,7 +57,7 @@ def code_parts(text: str, lexer: Lexer | None) -> list[JsonValue]:
 
 def file_parts(name: str, text: str, *, markdown: bool) -> list[JsonValue]:
     if markdown:
-        return markdown_parts(text)
+        return _markdown_parts(text)
     try:
         # A short sample is enough to choose between lexers with the same suffix.
         lexer = get_lexer_for_filename(name, text[:1000])
@@ -94,7 +90,7 @@ def _parts(node: SyntaxTreeNode) -> list[JsonValue]:
         case "code_inline":
             return [["code", None, node.content]]
         case "fence" | "code_block":
-            return code_parts(node.content, _lexer(node.info) if len(node.content) <= _MAX_MARKDOWN_CODE else None)
+            return code_parts(node.content, _lexer(node.info))
         case "softbreak" | "hardbreak":
             return [["br", None]]
     children = [part for child in node.children for part in _parts(child)]
@@ -107,10 +103,14 @@ def _parts(node: SyntaxTreeNode) -> list[JsonValue]:
     return [[tag, node.attrGet("start") if tag == "ol" else None, *children]]
 
 
-@lru_cache(maxsize=256)
-def markdown_parts(text: str) -> list[JsonValue]:
+def _markdown_parts(text: str) -> list[JsonValue]:
     try:
         return _parts(SyntaxTreeNode(_MARKDOWN.parse(text)))
     except RecursionError:
         # Inline emphasis can nest more deeply than the parser's block limit.
         return [text]
+
+
+@lru_cache(maxsize=256)
+def markdown_parts(text: str) -> list[JsonValue]:
+    return _markdown_parts(text)

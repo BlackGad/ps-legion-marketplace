@@ -292,7 +292,9 @@ class Packs:
         except ValueError:
             raise FileNotFoundError from None
         for listed, info in entries.items():
-            if listed == name and _file_entry(listed) and info is not None and info.st_nlink == 1:
+            if listed == name and _file_entry(listed) and info is not None:
+                if info.st_nlink != 1:
+                    return None, READ_FAILED
                 target = folder / listed
                 break
         else:

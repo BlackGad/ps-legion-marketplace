@@ -347,7 +347,7 @@ def dashboard_book(data: Dashboard) -> WidgetBook:
     cells = WorkCells(data)
     repairs = guardian_repair_ids(data)
     artifacts = artifact_rows(data)
-    artifact_badge = Cell(str(len(artifacts.packs)), role="muted")
+    artifact_badge = Cell(artifacts.count, role="muted")
     everything = _shown(cells, None)
     entries = [PageEntry("all", Cell("All work"), Cell(str(len(everything)) if data.known or everything else "?", role="muted"))]
     groups: dict[str, Group] = {}

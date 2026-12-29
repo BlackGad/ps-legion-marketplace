@@ -36,6 +36,7 @@ from legion.core._atomic_write import retry_busy
 from legion.console import (
     Action,
     Cell,
+    ListPiece,
     Renderer,
     View,
 )
@@ -2448,29 +2449,19 @@ def test_code_colouring_discards_partial_results_after_its_budget(monkeypatch: p
     assert read_tokens == ["return", " "]
 
 
-def test_long_markdown_code_blocks_stay_plain(place: DashboardHome, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_common_language_is_coloured_in_long_markdown_code_blocks(place: DashboardHome, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(_text_parts, "monotonic", lambda: 0.0)
-    lines = "a\n" * 9_999
-    text = lines + "#!\n"
-    assert owner_words_display(place, f"```python\n{text}```") == {"parts": [["pre", None, ["code", None, text]]]}
-    assert _text_parts.code_parts(text, get_lexer_by_name("python")) == [["pre", None, ["code", None, lines, ["span", "comment", "#!"], "\n"]]]
+    comment = "# " + "a" * 20_000
+    assert owner_words_display(place, f"```toml\n{comment}\n```") == {
+        "parts": [["pre", None, ["code", None, ["span", "comment", comment], "\n"]]],
+    }
 
 
-def test_one_long_code_line_skips_colouring(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(_text_parts, "monotonic", lambda: 0.0)
-    lexer = get_lexer_by_name("python")
-    line = "# " + "a" * 3_998
-    assert _text_parts.code_parts(line + "\n", lexer) == [["pre", None, ["code", None, ["span", "comment", line], "\n"]]]
-    text = line + "a\n"
-    assert _text_parts.code_parts(text, lexer) == [["pre", None, ["code", None, text]]]
-
-
-@pytest.mark.parametrize(("language", "limit"), [("xquery", 1_000), ("csharp", 20_000)])
-def test_lexers_with_slow_single_tokens_have_shorter_limits(monkeypatch: pytest.MonkeyPatch, language: str, limit: int) -> None:
-    lexer = get_lexer_by_name(language)
-    monkeypatch.setattr(lexer, "get_tokens_unprocessed", lambda _: pytest.fail("The input should be plain before entering the lexer"))
-    text = "a\n" * (limit // 2) + "a"
-    assert _text_parts.code_parts(text, lexer) == [["pre", None, ["code", None, text]]]
+def test_unknown_lexer_budget_keeps_long_markdown_code_plain(place: DashboardHome, monkeypatch: pytest.MonkeyPatch) -> None:
+    lexer_type = type(get_lexer_by_name("mako"))
+    monkeypatch.setattr(lexer_type, "get_tokens_unprocessed", lambda *_: pytest.fail("The lexer should not be entered"))
+    text = "\n" * 4_001
+    assert owner_words_display(place, f"```mako\n{text}```") == {"parts": [["pre", None, ["code", None, text]]]}
 
 
 def test_numbered_markdown_lists_keep_their_first_number(place: DashboardHome) -> None:
@@ -2543,7 +2534,7 @@ def test_an_opened_pack_shows_names_and_sizes_and_reads_no_file(place: Dashboard
     (artifact(shop) / "note.txt").write_bytes(b"Private fixture")
     address = f"{repo_key(shop)}/artifacts"
     read_file = Mock(side_effect=AssertionError("The file was not opened"))
-    monkeypatch.setattr(Packs, "read_file", read_file, raising=False)
+    monkeypatch.setattr(Packs, "read_file", read_file)
     display = browser_read(place, address)["display"]["artifacts"]
     assert display["packs"][0]["files"][0]["size"] == 15
     view = DashboardPage(report(place), color=False).read(address).view(f"project:{address}")
@@ -2551,7 +2542,7 @@ def test_an_opened_pack_shows_names_and_sizes_and_reads_no_file(place: Dashboard
     detail = grid.columns[0][0].rows[0].detail
     assert detail is not None
     assert "note.txt" in drawn_view(detail)
-    assert "15" in drawn_view(detail)
+    assert "15 B" in drawn_view(detail)
     assert "Private fixture" not in drawn_view(detail)
     read_file.assert_not_called()
 
@@ -2597,3 +2588,28 @@ def test_a_removed_file_closes_only_its_panel(place: DashboardHome, monkeypatch:
         with suppress(KeyboardInterrupt):
             page.show()
         visiting.result()
+
+
+def test_markdown_artifact_files_do_not_use_the_owners_words_cache() -> None:
+    owner_words = "# Saved words"
+    _text_parts.markdown_parts(owner_words)
+    before = _text_parts.markdown_parts.cache_info()
+    assert _text_parts.file_parts("fixture.md", "# Artifact cache fixture", markdown=True) == [["h4", None, "Artifact cache fixture"]]
+    assert _text_parts.markdown_parts.cache_info() == before
+    _text_parts.markdown_parts(owner_words)
+    assert _text_parts.markdown_parts.cache_info().hits == before.hits + 1
+
+
+def test_a_listed_hard_link_shows_the_read_error_in_the_terminal(place: DashboardHome) -> None:
+    shop = place.project("shop")
+    source = artifact(shop) / "source.txt"
+    source.write_bytes(b"Fixture")
+    source.with_name("linked.txt").hardlink_to(source)
+    page = f"{repo_key(shop)}/artifacts"
+    book = DashboardPage(report(place), color=False).read(f"{page}/{PACK}/linked.txt")
+    (grid,) = (piece for piece in book.view(f"project:{page}").pieces if isinstance(piece, BoxGrid))
+    pack = grid.columns[0][0].rows[0].detail
+    assert pack is not None
+    file = next(piece.opener for piece in pack.pieces if isinstance(piece, ListPiece) and piece.opener and piece.opener.id.endswith("/linked.txt"))
+    assert file.detail is not None
+    assert "This file could not be read. Try again." in drawn_view(file.detail)

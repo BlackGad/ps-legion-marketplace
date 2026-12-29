@@ -9,6 +9,7 @@ from pathlib import Path
 from urllib.parse import quote_plus, urlencode
 
 import pytest
+from app_fakes import make_link
 from dashboard_home import (
     GOAL,
     MILESTONE,
@@ -47,7 +48,7 @@ const status = {textContent: ""}, stored = new Map(Object.entries(scenario.store
 const page = anything();
 const shell = anything();
 shell.querySelector = () => null;
-const notice = {textContent: ""}, clicked = [], focused = [];
+const notice = {textContent: ""}, panelStatus = {textContent: ""}, clicked = [], focused = [];
 page.querySelector = selector => selector === "#status" ? status : selector === "#notice" ? notice : selector === "#view" ? shell : anything();
 const made = [], textNodes = [];
 let detailsStart = 0;
@@ -58,7 +59,7 @@ dialog.open = false;
 dialog.showModal = () => { dialog.open = true; };
 dialog.close = () => { dialog.open = false; };
 const findPageNode = page.querySelector;
-page.querySelector = selector => ({dialog, "#details": detailsNode, "#close": closeButton}[selector] || findPageNode(selector));
+page.querySelector = selector => ({dialog, "#details": detailsNode, "#close": closeButton, "#panel-status": panelStatus}[selector] || findPageNode(selector));
 let keydown;
 page.addEventListener = (name, handler) => { if (name === "keydown") keydown = handler; };
 // Only what was made since the page was last emptied is on it.
@@ -71,6 +72,18 @@ globalThis.getSelection = () => ({isCollapsed: true});
 page.createElement = tag => {
   const node = made[made.push(anything()) - 1];
   node.tag = tag;
+  if (scenario.fileRefresh && tag === "div") {
+    let text, fileBody = false;
+    Object.defineProperty(node, "textContent", {
+      get: () => text,
+      set: value => {
+        // A shorter body can clamp the dialog's scroll position during replacement.
+        if (fileBody) dialog.scrollTop = 0;
+        if (value === "Loading…") fileBody = true;
+        text = value;
+      },
+    });
+  }
   node.append = (...children) => {
     for (const child of children) if (typeof child === "string") textNodes.push([tag, child]);
   };
@@ -91,8 +104,9 @@ globalThis.fetch = async (path, options) => {
   if (scenario.service === "gone") throw new TypeError("gone");
   if (path === "/dashboard/key" && options.headers.Authorization === "Bearer fresh") return {ok: true, status: 200, json: async () => ({key: "new-key"})};
   if (path.startsWith("/dashboard/file")) {
-    if (scenario.holdFile) await new Promise(resolve => { releaseFile = resolve; });
-    return {ok: true, status: 200, json: async () => ({parts: [["p", null, "Opened fixture"]]})};
+    const refresh = scenario.fileRefresh && requests.filter(([url]) => url.startsWith("/dashboard/file")).length > 1;
+    if (scenario.holdFile || refresh) await new Promise(resolve => { releaseFile = resolve; });
+    return {ok: true, status: 200, json: async () => ({parts: [["p", null, refresh ? "Updated fixture" : "Opened fixture"]]})};
   }
   const answer = scenario.answer;
   if (answer && path.startsWith("/dashboard/view")) return {ok: true, status: 200, headers: {get: () => "1"}, json: async () => answer};
@@ -130,9 +144,16 @@ process.once("beforeExit", async () => {
     if (scenario.thenStatus) scenario.service = scenario.thenStatus;
     await read();
   }
+  if (scenario.fileRefresh) dialog.scrollTop = 900;
+  const beforeUpdate = detailsStart;
   if (scenario.after) {
     scenario.answer = scenario.after;
     await read();
+  }
+  if (scenario.fileRefresh) {
+    scenario.detailsKept = beforeUpdate === detailsStart;
+    scenario.loadingAgain = made.slice(detailsStart).some(node => node.textContent === "Loading…");
+    dialog.scrollTop = 910;
   }
   releaseFile?.();
   if (scenario.flush) setImmediate(() => read());
@@ -147,7 +168,8 @@ process.on("exit", () => {
   const titles = made.filter(node => node.id === "title").map(node => node.textContent);
   const left = {opened: typeof opened === "string" ? opened : null, panelTitle: titles.at(-1), panelTitles: titles,
     detailTitle: made.slice(detailsStart).findLast(node => node.id === "title")?.textContent ?? null,
-    notice: notice.textContent, clicked, actions, focused: focused.at(-1) ?? null};
+    notice: notice.textContent, panelStatus: panelStatus.textContent, detailsKept: scenario.detailsKept, loadingAgain: scenario.loadingAgain, scroll: dialog.scrollTop,
+    fileRows: made.filter(node => String(node.dataset.id).startsWith("detail:file:")).map(node => node.className), clicked, actions, focused: focused.at(-1) ?? null};
   console.log(JSON.stringify({...drawn, ...left, status: status.textContent, stored: Object.fromEntries(stored), requests}));
 });
 """
@@ -994,7 +1016,7 @@ def test_both_views_show_pinned_by_name_then_the_rest_with_files(tmp_path: Path)
     place = DashboardHome(tmp_path)
     shop = place.project("shop", "Spring shop")
     pack = artifact(shop, "Winter evidence", pinned=True, description="Test results", tags=["review"], workItem=GOAL)
-    (pack / "note.txt").write_bytes(b"Fixture")
+    (pack / "note.txt").write_bytes(b"x" * 2048)
     artifact(shop, "Summer evidence", identifier="20260502-100200-a002", pinned=True)
     artifact(shop, "Autumn evidence", identifier="20260503-100200-a003")
     address = f"{repo_key(shop)}/artifacts"
@@ -1011,8 +1033,13 @@ def test_both_views_show_pinned_by_name_then_the_rest_with_files(tmp_path: Path)
     assert "note.txt" not in initial["texts"]
     result = opened(tmp_path, answer=reading, stored=kept, click=(f"pack:{address}/{PACK}",))
     assert result["detailTitle"] == "Winter evidence"
-    assert all(word in result["texts"] for word in ("note.txt", "Test results", "Spring shop"))
+    assert all(word in result["texts"] for word in ("note.txt", "Test results", "Belongs to · Spring shop", "2 KB"))
     assert any("review" in word for word in result["texts"])
+    assert result["fileRows"] == ["row work-detail"]
+    pack_detail = next(row.detail for piece in book.view(selection).pieces if isinstance(piece, BoxGrid) for box in piece.columns[0] for row in box.rows if row.id.endswith(PACK))
+    assert pack_detail is not None
+    assert "Belongs to · Spring shop" in drawn_view(pack_detail)
+    assert "2 KB" in drawn_view(pack_detail)
     assert not any(path.startswith("/dashboard/file") for path, _ in result["requests"])
 
 
@@ -1049,8 +1076,12 @@ def test_an_open_file_is_fetched_again_only_after_a_change(tmp_path: Path) -> No
     source.write_bytes(b"# New fixture with a different size")
     after = browser_read(place, address)
     unchanged = {**before, "display": {**before["display"], "known": False}}
-    result = opened(tmp_path, answer=before, then=unchanged, after=after, **steps)
+    result = opened(tmp_path, answer=before, then=unchanged, after=after, fileRefresh=True, **steps)
     assert result["requests"].count(["/dashboard/file?" + urlencode({"place": file}), "Bearer k"]) == 2
+    assert result["detailsKept"]
+    assert not result["loadingAgain"]
+    assert "Updated fixture" in result["texts"]
+    assert result["scroll"] == 910
 
 
 @pytest.mark.integration
@@ -1070,6 +1101,7 @@ def test_a_removed_file_closes_only_its_panel(tmp_path: Path) -> None:
     result = opened(tmp_path, answer=before, then=browser_read(place, address), **steps)
     assert result["detailTitle"] == "Evidence"
     assert result["notice"] == "The item is no longer shown."
+    assert result["panelStatus"] == result["notice"]
 
 
 @pytest.mark.integration
@@ -1136,3 +1168,24 @@ def test_a_guardian_deleted_while_its_pack_is_open_returns_to_all_work(tmp_path:
     assert result["detailTitle"] is None
     assert json.loads(result["stored"][TAB])["selection"] == "all"
     assert ["/dashboard/view", "Bearer k"] in result["requests"]
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("linked", [False, True])
+def test_artifacts_distinguish_an_empty_and_unreadable_folder(tmp_path: Path, linked: bool) -> None:
+    place = DashboardHome(tmp_path)
+    shop = place.project("shop")
+    if linked:
+        target = tmp_path / "other"
+        target.mkdir()
+        make_link(shop / ".legion/docs", target)
+    address = f"{repo_key(shop)}/artifacts"
+    selection = f"project:{address}"
+    book = DashboardPage(report(place), color=False).read(address)
+    result = opened(tmp_path, answer=browser_read(place, address), stored=json.dumps({"key": "k", "selection": selection}))
+    count = "Not known" if linked else "0"
+    assert next(entry.badge.text for entry in book.entries if entry.id == selection) == count
+    assert result["texts"][result["texts"].index("Artifacts") + 1] == count
+    message = "The packs folder is a link. Use a real folder." if linked else "No artifacts yet."
+    assert message in drawn_view(book.view(selection))
+    assert message in result["texts"]

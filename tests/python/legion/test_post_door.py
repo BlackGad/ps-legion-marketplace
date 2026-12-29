@@ -1444,3 +1444,24 @@ def test_a_full_file_with_a_slow_lexer_stays_plain(artifact_browser: ArtifactBro
     monkeypatch.setattr(type(get_lexer_by_name("xquery")), "get_tokens_unprocessed", slow)
     response = browser.get("/dashboard/file", params={"place": f"{repo_key(shop)}/artifacts/{PACK}/sample.xq"}, headers=view)
     assert response.json() == {"parts": [["pre", None, ["code", None, source]]]}
+
+
+def test_a_listed_hard_link_returns_the_read_error(artifact_browser: ArtifactBrowser) -> None:
+    _, shop, folder, browser, view = artifact_browser
+    source = folder / "source.txt"
+    source.write_bytes(b"Fixture")
+    source.with_name("linked.txt").hardlink_to(source)
+    response = browser.get("/dashboard/file", params={"place": f"{repo_key(shop)}/artifacts/{PACK}/linked.txt"}, headers=view)
+    assert response.status_code == 200
+    assert response.json() == {"problem": "This file could not be read. Try again."}
+
+
+@pytest.mark.parametrize(("name", "source"), [("sample.yaml", 'name: "fixture"\ncount: 1\n'), ("sample.diff", "+added\n-removed\n")])
+def test_file_colours_survive_windows_line_endings_and_a_missing_final_break(artifact_browser: ArtifactBrowser, name: str, source: str) -> None:
+    _, shop, folder, browser, view = artifact_browser
+    address = f"{repo_key(shop)}/artifacts/{PACK}/{name}"
+    (folder / name).write_bytes(source.encode())
+    expected = browser.get("/dashboard/file", params={"place": address}, headers=view).json()
+    assert "span" in str(expected)
+    (folder / name).write_bytes(source.rstrip("\n").replace("\n", "\r\n").encode())
+    assert browser.get("/dashboard/file", params={"place": address}, headers=view).json() == expected

@@ -172,7 +172,7 @@ function groupId(group) {
 function choose(id) {
   if (opened) closePanel();
   selection = id;
-  $("#notice").textContent = "";
+  setNotice("");
   main.scrollTop = 0;
   draw();
   navigate();
@@ -192,6 +192,7 @@ function navigation(group) {
 function opener(parent, id, text, render, style, address) {
   const node = button(parent, id, text, () => {
     const before = readPlace();
+    setNotice("");
     opened = id;
     openedProject = address;
     panelPath.length = 0;
@@ -203,8 +204,14 @@ function opener(parent, id, text, render, style, address) {
 }
 
 function showPanel(node) {
-  if (node.file && activeFile?.address === node.file.address && activeFile.version === node.file.version) return;
-  activeFile = node.file && {...node.file};
+  if (node.file && activeFile?.address === node.file.address) {
+    if (activeFile.version !== node.file.version) {
+      activeFile = {...activeFile, ...node.file};
+      readFile(activeFile);
+    }
+    return;
+  }
+  activeFile = null;
   const scroll = panel.open ? panel.scrollTop : 0;
   details.replaceChildren();
   node.render();
@@ -507,14 +514,15 @@ function taskKey(task) {
   return "task:" + task.goalId + "/" + task.milestoneId + "/" + task.id;
 }
 
-function childOpener(parent, id, text, place = data.project.id + "/goals/" + id) {
+function childOpener(parent, id, text, place = data.project.id + "/goals/" + id, style = "work-detail") {
   return button(parent, "detail:" + id, text, () => {
     const before = readPlace();
+    setNotice("");
     panelPath.push({id, place});
     panel.scrollTop = 0;
     showWorkPanel(find(opened));
     if (readPlace() !== before) navigate();
-  }, "work-detail");
+  }, style);
 }
 
 function taskRow(parent, task, selected) {
@@ -558,7 +566,7 @@ function showWorkPanel(root) {
     panelPath.pop();
     id = null;
     panel.scrollTop = 0;
-    $("#notice").textContent = "The item is no longer shown.";
+    setNotice("The item is no longer shown.");
   }
   id ||= openedProject?.match(/^[^/]+\/goals\/(.+)$/)?.[1];
   const render = id ? workDetail(id, file) : root?.render;
@@ -568,7 +576,7 @@ function showWorkPanel(root) {
   }
   const history = opened?.startsWith("history:"), openedPack = opened?.startsWith("pack:");
   closePanel(!history);
-  $("#notice").textContent = history || openedPack ? "The item is no longer shown." : "That item is no longer available.";
+  setNotice(history || openedPack ? "The item is no longer shown." : "That item is no longer available.");
   return false;
 }
 
@@ -677,6 +685,10 @@ const tagsText = pack => (pack.tags || []).map(tag => "#" + tag).join(" ");
 
 function artifactsView() {
   for (const problem of artifacts?.problems || []) element("div", view, problem.message, "low");
+  if (!artifacts?.packs?.length) {
+    if (artifacts?.count === "0") element("p", view, "No artifacts yet.", "muted");
+    return;
+  }
   const card = element("section", view, null, "project-box");
   element("h2", card, "All");
   for (const pack of artifacts?.packs || []) {
@@ -693,32 +705,44 @@ function packPanel(pack) {
   element("div", details, pack.date, "muted");
   description(details, pack.description);
   description(details, tagsText(pack));
-  if (pack.workTitle) element("div", details, pack.workTitle);
+  if (pack.workTitle) element("div", details, "Belongs to · " + pack.workTitle, "muted");
   for (const file of pack.files || []) {
-    split(childOpener(details, "file:" + file.address, null, ""), file.name, file.size + " B", "muted");
+    split(childOpener(details, "file:" + file.address, null, "", "row work-detail"), file.name, file.sizeText, "muted");
   }
 }
 
-async function filePanel(file) {
+function filePanel(file) {
   title("Artifacts", file.name);
-  element("div", details, file.size + " B", "muted");
-  const opening = activeFile, body = element("div", details, "Loading…");
+  const sizeNode = element("div", details, file.sizeText, "muted");
+  const body = element("div", details, "Loading…");
+  activeFile = {...file, sizeNode, body};
+  readFile(activeFile);
+}
+
+async function readFile(file) {
   try {
     const reply = await request("/dashboard/file?" + new URLSearchParams({place:file.address}), key);
-    if (activeFile !== opening) return;
+    if (activeFile !== file) return;
     if (reply.status === 404) {
       backPanel();
-      $("#notice").textContent = "The item is no longer shown.";
+      setNotice("The item is no longer shown.");
       return;
     }
     if (!reply.ok) throw new Error();
     const answer = await reply.json();
-    if (activeFile !== opening) return;
-    body.textContent = answer.problem || "";
-    formattedText(body, answer);
+    if (activeFile !== file) return;
+    replaceFileText(file, answer);
   } catch {
-    if (activeFile === opening) body.textContent = "This file could not be read. Try again.";
+    if (activeFile === file) replaceFileText(file, {problem:"This file could not be read. Try again."});
   }
+}
+
+function replaceFileText(file, answer) {
+  const scroll = panel.scrollTop;
+  file.sizeNode.textContent = file.sizeText;
+  file.body.textContent = answer.problem || "";
+  formattedText(file.body, answer);
+  panel.scrollTop = scroll;
 }
 
 function historyPanel(row) {
@@ -984,7 +1008,7 @@ function draw() {
     closePanel();
     selection = "all";
     focus = selection;
-    $("#notice").textContent = "That selection is no longer available. Showing All work.";
+    setNotice("That selection is no longer available. Showing All work.");
   }
   remember();
   nav.replaceChildren();
@@ -1108,8 +1132,19 @@ function navigate() {
 }
 
 // An open panel covers the page, so it carries the same words.
+function updatePanelStatus() {
+  const text = [$("#status").textContent, $("#notice").textContent].filter(Boolean).join(" ");
+  if ($("#panel-status").textContent !== text) $("#panel-status").textContent = text;
+}
+
 function setStatus(text) {
-  for (const status of [$("#status"), $("#panel-status")]) if (status.textContent !== text) status.textContent = text;
+  if ($("#status").textContent !== text) $("#status").textContent = text;
+  updatePanelStatus();
+}
+
+function setNotice(text) {
+  $("#notice").textContent = text;
+  updatePanelStatus();
 }
 
 async function read() {
@@ -1139,7 +1174,7 @@ async function read() {
       closePanel();
       if (selection.startsWith("project:") || id.startsWith("guardian:")) selection = "all";
       remember();
-      $("#notice").textContent = "This page is no longer available.";
+      setNotice("This page is no longer available.");
       if (data) draw();
       changed = true;
       return;
