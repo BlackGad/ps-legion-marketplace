@@ -31,6 +31,7 @@ from dashboard_home import (
     drawn_home,
 )
 from legion.cli._dashboard_page import DashboardPage
+from legion.core._atomic_write import retry_busy
 from legion.console import (
     Action,
     Cell,
@@ -748,7 +749,7 @@ def test_terminal_closes_a_nested_task_when_it_or_its_parent_disappears(place: D
                 pipe.send_text("\x1b[B\r")
                 see("┃ Refund form")
                 if gone == "task":
-                    (milestone / "tasks/1.json").unlink()
+                    retry_busy((milestone / "tasks/1.json").unlink)
                 elif gone == "milestone":
                     write_json(milestone / "milestone.json", item(MILESTONE, "Payment", "dropped", goalId=GOAL))
                 else:

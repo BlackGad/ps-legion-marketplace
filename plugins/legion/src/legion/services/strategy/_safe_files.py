@@ -1,13 +1,13 @@
 # Applies a planned change without losing anyone's work. Before it touches a file, it lists the files, refuses links,
 # unsaved removals and stale read tags, and checks each file again right before its own change.
 
+import errno
 import os
 import tempfile
-from collections.abc import Callable
 from pathlib import Path
 from typing import IO, Optional
 
-from legion.core._atomic_write import atomic_write_bytes
+from legion.core._atomic_write import atomic_write_bytes, retry_busy
 from legion.core._home import (
     is_reparse,
     tree_has_reparse,
@@ -17,7 +17,12 @@ from legion.services.strategy import _activity
 from legion.services.strategy._places import files_under
 from legion.services.strategy._publishing import GIT_SECONDS
 from legion.services.strategy._read import StrategyError
-from legion.services.strategy._write_models import Change, Files, Snapshot
+from legion.services.strategy._write_models import (
+    Change,
+    Files,
+    Move,
+    Snapshot,
+)
 
 
 class _ChangedError(Exception):
@@ -120,11 +125,7 @@ class SafeFiles:
         self._done = []
         try:
             if move := self._change.move:
-                self._check_tree(move.source)
-                if os.path.lexists(move.destination):
-                    raise _ChangedError(move.destination)
-                move.destination.parent.mkdir(parents=True, exist_ok=True)
-                move.source.rename(move.destination)
+                retry_busy(lambda: self._move_tree(move))
                 self._done.append(move.destination)
             for path, data in self._change.companions.items():
                 path.parent.mkdir(parents=True, exist_ok=True)
@@ -132,7 +133,7 @@ class SafeFiles:
                     file.write(data)
                 self._done.append(path)
             for path, data in self._change.writes.items():
-                atomic_write_bytes(path, data, verify=self._verifier(path))
+                retry_busy(lambda path=path, data=data: atomic_write_bytes(path, data, verify=lambda: self._verify(path)))
                 self._done.append(path)
             for path in self._change.removes:
                 self._remove_path(path)
@@ -187,13 +188,10 @@ class SafeFiles:
     def _digest_matches(self, path: Path) -> bool:
         return _activity.file_digest(self._state, path) == self._hashes.get(path)
 
-    def _verifier(self, path: Path) -> Callable[[], bool]:
-        def check() -> bool:
-            if not self._digest_matches(path):
-                raise _ChangedError(path)
-            return True
-
-        return check
+    def _verify(self, path: Path) -> bool:
+        if not self._digest_matches(path):
+            raise _ChangedError(path)
+        return True
 
     def _check_tree(self, tree: Path) -> None:
         if tree_has_reparse(tree):
@@ -203,6 +201,13 @@ class SafeFiles:
         if found != expected:
             raise _ChangedError(min(path for path, _ in set(found.items()) ^ set(expected.items())))
 
+    def _move_tree(self, move: Move) -> None:
+        self._check_tree(move.source)
+        if os.path.lexists(move.destination):
+            raise _ChangedError(move.destination)
+        move.destination.parent.mkdir(parents=True, exist_ok=True)
+        move.source.rename(move.destination)
+
     def _remove_tree(self, tree: Path) -> None:
         # Only verified files are deleted, one by one. A folder that still holds anything else stays, with that file.
         self._check_tree(tree)
@@ -210,17 +215,25 @@ class SafeFiles:
         for path in sorted(files_under(self._state, tree), key=lambda path: (len(path.parts), path.suffix != ".json", path)):
             self._remove_path(path)
         for root, _, _ in os.walk(tree, topdown=False):
+            folder = Path(root)
             try:
-                Path(root).rmdir()
-            except OSError:
-                raise _ChangedError(next(Path(root).iterdir(), Path(root))) from None
+                retry_busy(folder.rmdir)
+            except OSError as error:
+                if error.errno not in (errno.ENOTEMPTY, errno.EEXIST):
+                    raise
+                raise _ChangedError(next(folder.iterdir(), folder)) from None
 
     def _remove_path(self, path: Path) -> None:
         if path.is_dir():
             self._remove_tree(path)
             return
-        if not self._digest_matches(path):
-            raise _ChangedError(path)
-        if os.path.lexists(path):
+
+        def unlink() -> bool:
+            self._verify(path)
+            if not os.path.lexists(path):
+                return False
             path.unlink(missing_ok=True)
+            return True
+
+        if retry_busy(unlink):
             self._done.append(path)
