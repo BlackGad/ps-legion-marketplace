@@ -512,7 +512,8 @@ function projectCard(parent, box, rowPanel, headingPanel) {
     }
   }
   for (const row of [...(box.timeline ? [] : box.rows), ...(box.footer ? [box.footer] : [])]) {
-    const id = box.id + ":" + row.id, style = "row " + (row.label.role || "");
+    const id = box.id === "also-in-work" ? row.id : box.id + ":" + row.id;
+    const style = "row " + (row.label.role || "");
     const render = rowPanel?.(row);
     const node = row.target ? button(card, id, null, () => choose(row.target), style)
       : render ? opener(card, id, null, render, style)
@@ -773,11 +774,11 @@ function draw() {
     navigation(project);
     const id = groupId(project);
     if (id !== groupKey || data.project?.id !== project.id || !projectView) continue;
-    for (const [name, amount] of [["goals", projectView.goals.length], ["backlog", data.project.backlog]]) {
+    for (const [name, box] of [["goals", projectView.goals_box], ["backlog", projectView.backlog]]) {
       const target = id + "/" + name;
       const node = button(nav, target, name === "goals" ? "Goals" : "Backlog", () => choose(target), "split child-page");
       if (target === selection) node.setAttribute("aria-current", "page");
-      element("small", node, amount, "muted");
+      if (box.badge.text) element("small", node, box.badge.text, "muted");
     }
   }
   element("h2", nav, "Guardians");
@@ -790,8 +791,12 @@ function draw() {
   if (group?.path && page) pageView(group, page);
   else if (group) focusView(group);
   else allWork();
-  // A story that gave way to a newer one leaves what was open or focused on its window's row.
-  const kept = id => id && !find(id) ? id.replace(/^now\/story:/, "now/") : id;
+  // A story can give way to its window, and a milestone to its goal in Also in work.
+  const kept = id => {
+    if (!id || find(id)) return id;
+    const goal = id.startsWith("goal:") && id.split(":milestone:")[0];
+    return goal && find(goal) ? goal : id.replace(/^now\/story:/, "now/");
+  };
   opened = kept(opened);
   focus = kept(focus);
   if (opened) {

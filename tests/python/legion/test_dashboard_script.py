@@ -23,6 +23,7 @@ from test_dashboard import (
     browser_read,
     drawn,
     drawn_view,
+    moving_goals,
     report,
 )
 from test_dashboard_needs import boxes
@@ -73,7 +74,7 @@ const projects = () => made.filter(node => node.className === "project").map(nod
 const strings = name => made.map(node => node[name]).filter(value => typeof value === "string");
 const descriptions = () => made.filter(node => node.className === "description muted").map(node => node.textContent);
 // The clicks follow the first drawing, in the order given.
-process.once("beforeExit", () => {
+process.once("beforeExit", async () => {
   if (scenario.late) {
     scenario.answer = scenario.late;
     read();
@@ -88,12 +89,17 @@ process.once("beforeExit", () => {
   }
   if (scenario.then) {
     scenario.answer = scenario.then;
-    read();
+    await read();
+  }
+  if (scenario.after) {
+    scenario.answer = scenario.after;
+    await read();
   }
 });
 process.on("exit", () => {
   const drawn = {projects: projects(), descriptions: descriptions(), texts: strings("textContent"), links: strings("href")};
-  const left = {opened: typeof opened === "string" ? opened : null, panelTitle: made.findLast(node => node.id === "title")?.textContent,
+  const titles = made.filter(node => node.id === "title").map(node => node.textContent);
+  const left = {opened: typeof opened === "string" ? opened : null, panelTitle: titles.at(-1), panelTitles: titles,
     notice: notice.textContent, clicked, focused: focused.at(-1) ?? null};
   console.log(JSON.stringify({...drawn, ...left, status: status.textContent, stored: Object.fromEntries(stored), requests}));
 });
@@ -122,6 +128,27 @@ def test_a_reloaded_tab_reads_again_with_its_own_key_and_choice(tmp_path: Path) 
     result = opened(tmp_path, stored=KEPT)
     assert ["/dashboard/view?place=shop", "Bearer old-key"] in result["requests"]
     assert json.loads(result["stored"][TAB]) == json.loads(KEPT)
+
+
+@pytest.mark.integration
+def test_an_open_goal_follows_its_place_on_the_browser_page(tmp_path: Path) -> None:
+    place = DashboardHome(tmp_path)
+    shop, goal = moving_goals(place)
+    key = repo_key(shop)
+    overview = browser_read(place, key)
+    place.run("form", "river", shop, "Build form", task_key=f"{MILESTONE}/1")
+    with_run = browser_read(place, key)
+    result = opened(
+        tmp_path,
+        stored=json.dumps({"key": "k", "by": "project", "selection": f"project:{key}"}),
+        answer=overview,
+        then=with_run,
+        after=overview,
+        click=(f"goal:{goal}",),
+    )
+    assert result["opened"] == f"goal:{goal}"
+    assert result["panelTitles"] == ["Third goal"] * 3
+    assert result["notice"] == ""
 
 
 @pytest.mark.integration

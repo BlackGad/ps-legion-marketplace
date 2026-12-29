@@ -19,19 +19,22 @@ class ProjectList:
             if owner_path_safe(path, self.home) and self._read(path) != project:
                 retry_busy(lambda: atomic_write_bytes(path, str(project).encode(), keep_mode=False))
 
-    def paths(self, warn: Callable[[str], None]) -> Iterator[Path]:
+    def paths(self, warn: Callable[[str | None, str], None]) -> Iterator[Path]:
         root = repositories_folder(self.home)
-        for folder in sorted(root.glob("*/")) if owner_path_safe(root, self.home) else [root]:
+        if not owner_path_safe(root, self.home):
+            warn(None, f"{root.relative_to(self.home).as_posix()} is or holds a link; look at it")
+            return
+        for folder in sorted(root.glob("*/")):
             entry = folder.relative_to(self.home).as_posix()
             if not owner_path_safe(folder / _FILE, self.home):
-                warn(f"{entry} is or holds a link; look at it")
+                warn(folder.name, f"{entry} is or holds a link; look at it")
                 continue
             try:
                 project = self._read(folder / _FILE)
                 if project is not None and (not project.is_absolute() or repo_key(project) != folder.name):
                     raise ValueError
             except (OSError, ValueError):
-                warn(f"{entry} does not hold the path of its project; look at it")
+                warn(folder.name, f"{entry} does not hold the path of its project; look at it")
                 continue
             if project is not None:
                 yield project

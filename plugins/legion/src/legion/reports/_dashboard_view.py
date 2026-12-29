@@ -16,7 +16,7 @@ from legion.console._box_row import BoxRow
 from legion.console._page_entry import PageEntry
 from legion.console._widget_book import WidgetBook
 from legion.reports._dashboard_needs import needs_box, needs_text, total
-from legion.reports._dashboard_roadmap import ProjectDisplay, project_display
+from legion.reports._dashboard_roadmap import ProjectDisplay, list_badge, project_display
 from legion.reports._dashboard_work import (
     NO_PROJECT,
     Work,
@@ -364,12 +364,12 @@ def dashboard_book(data: Dashboard) -> WidgetBook:
                 name = Cell(parts=[name, Cell(" " + GUARDIAN_REPAIR_MARK, role="low")])
             entries.append(PageEntry(key, name, badge, context=group.id if project else "", compact_label=compact))
             if isinstance(group, DashboardProject) and details and details.id == group.id:
-                amounts = (len(details.milestone_history), details.backlog)
-                for page, amount in zip(PROJECT_PAGES, amounts, strict=True):
+                badges = (list_badge(len(details.milestone_history), details.roadmap.problems), list_badge(details.backlog, details.backlog_problems))
+                for page, badge in zip(PROJECT_PAGES, badges, strict=True):
                     address = f"{group.id}/{page}"
                     identity = f"project:{address}"
                     pages[identity] = group, page
-                    entries.append(PageEntry(identity, Cell(f"  {page.title()}"), Cell(str(amount), role="muted"), context=address, parent=key))
+                    entries.append(PageEntry(identity, Cell(f"  {page.title()}"), badge, context=address, parent=key))
 
     def view(selected: str) -> View:
         if details and selected in pages:
