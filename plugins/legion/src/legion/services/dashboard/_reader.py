@@ -3,6 +3,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from functools import cache, partial
 from pathlib import Path
+from stat import S_ISDIR
 
 from legion.core._home import repo_key, resolve_directory, same_path
 from legion.core._place import Place, find_place
@@ -34,6 +35,7 @@ from legion.services.sessions._session_handoff import needs_you_lines
 from legion.services.stores import Stores
 from legion.services.strategy._read import (
     backlog_list,
+    current_milestone,
     current_roadmap,
     goals_list,
     headings,
@@ -42,6 +44,13 @@ from legion.services.strategy._read import (
 
 
 _CONFIRMED_FOR = timedelta(days=7)
+
+
+PROJECT_PAGES = ("goals", "backlog")
+
+
+class UnknownDashboardPageError(ValueError):
+    pass
 
 
 class DashboardReader:
@@ -53,13 +62,14 @@ class DashboardReader:
         self.problems: list[DashboardProblem] = []
         self.paths: dict[str, Path] = {}  # The main checkout of each project by its ID.
 
-    def read(self, selected: Path | None = None, *, project_id: str | None = None) -> Dashboard:
+    def read(self, selected: Path | None = None, *, place: str = "") -> Dashboard:
         self.launched: dict[str, str] = {}  # The launch ID of each run; it stays private.
         runs = self._runs()
         conversations = self._conversations()
         # So far a problem is a run, a session or a read that is damaged. It may hide work of any Guardian and project.
         known = not self.problems
         self._find_projects(runs or [], [item for items in conversations.values() for item in items])
+        key = self._selected_id(selected) if selected is not None else self._project_id(place)
         self._members(conversations, runs or [])
         needs = self._handoffs(conversations)
         guardians = self._guardians(conversations, runs or [], needs)
@@ -83,9 +93,6 @@ class DashboardReader:
                 if row.attention and row.attention.kind == "taken" and row.taken_guardian:
                     reason = row.attention.text(names.get(row.taken_guardian, row.taken_guardian))
                 summaries.append(DashboardLetter(id=row.letter_id, project=project, guardian=row.destination.guardian or row.taken_guardian, sender=sender, saved_at=row.saved_at, reason=reason))
-        key = self._selected_id(selected) if selected is not None else project_id
-        if selected is None and key is not None and key in self.paths and not self._sealed(self.paths[key]):
-            key = None
         projects, details = self._projects(guardians, runs or [], letters, key, known=known)
         self._name_projects(needs, projects)
         previews = {row.letter_id: row.first_line for row in inbox.letters if row.first_line} if inbox is not None else {}
@@ -301,11 +308,13 @@ class DashboardReader:
             linked = task_runs.get(path, [])
             roadmap = goals_list(path) if key == selected or linked else None
             reading = roadmap or headings(path)
-            goal, milestone = self._current_work(reading.goals, linked)
+            work = self._goals_in_work(reading.goals, linked, roadmap.milestones if roadmap else [])
+            lead = work[0] if work else current_roadmap(reading.goals)
+            goal, milestone = lead
             for problem in reading.problems:
                 self._problem("project", problem, key)
             if key == selected and roadmap is not None:
-                details = self._details(key, roadmap, goal, milestone, letters)
+                details = self._details(key, roadmap, lead, work, letters)
             projects.append(
                 DashboardProject(
                     id=key,
@@ -319,20 +328,52 @@ class DashboardReader:
             )
         return sorted(projects, key=lambda project: (-busy[project.path].timestamp() if project.path in busy else 0, project.name.casefold())), details
 
-    def _current_work(self, goals: list[Goal], runs: list[DashboardRun]) -> tuple[Goal | None, Milestone | None]:
+    def _goals_in_work(self, goals: list[Goal], runs: list[DashboardRun], standalone: list[Milestone]) -> list[tuple[Goal, Milestone | None]]:
+        work: dict[str, tuple[Goal, Milestone | None]] = {}
         if runs:
+            # A dispatch holds milestone/task. Equal milestone IDs under different parents cannot identify a goal.
+            occurrences = Counter(item.id for item in standalone)
+            occurrences.update(item.id for goal in goals for item in goal.milestones or [])
             linked = {
                 f"{milestone.id}/{task.id}": (goal, milestone)
                 for goal in goals
                 if goal.status not in ("done", "dropped")
                 for milestone in goal.milestones or []
-                if milestone.status not in ("done", "dropped")
+                if milestone.status not in ("done", "dropped") and occurrences[milestone.id] == 1
                 for task in milestone.tasks or []
             }
             for run in sorted(runs, key=lambda item: item.started or item.requested, reverse=True):
                 if run.task_key is not None and run.task_key in linked:
-                    return linked[run.task_key]
-        return current_roadmap(goals)
+                    goal, milestone = linked[run.task_key]
+                    work.setdefault(goal.id, (goal, milestone))
+        if not work:
+            lead, milestone = current_roadmap(goals)
+            if lead and lead.status in ("active", "waiting"):
+                work[lead.id] = lead, milestone
+        for status in ("active", "waiting"):
+            for goal in goals:
+                if goal.status == status and goal.id not in work:
+                    work[goal.id] = goal, current_milestone(goal)
+        return list(work.values())
+
+    def _project_id(self, place: str) -> str | None:
+        if not place:
+            return None
+        key, *page = place.split("/", 2)
+        path = self.paths.get(key)
+        if page and (len(page) != 1 or page[0] not in PROJECT_PAGES):
+            raise UnknownDashboardPageError("This page is no longer available.")
+        if path is not None:
+            if self._sealed(path):
+                return key
+            if not page:
+                # An existing folder named by a run can have an overview without a roadmap.
+                try:
+                    if S_ISDIR(path.stat().st_mode):
+                        return None
+                except (FileNotFoundError, NotADirectoryError):
+                    pass
+        raise UnknownDashboardPageError("This page is no longer available.")
 
     def _selected_id(self, folder: Path) -> str:
         path = find_place(folder, self.stores.home).main
@@ -343,13 +384,13 @@ class DashboardReader:
             raise ValueError("No Guardian has read this project yet.")
         return key
 
-    def _details(self, key: str, roadmap: GoalList, goal: Goal | None, milestone: Milestone | None, letters: dict[str, list[InboxRow]] | None) -> ProjectDetails:
+    def _details(self, key: str, roadmap: GoalList, lead: tuple[Goal | None, Milestone | None], work: list[tuple[Goal, Milestone | None]], letters: dict[str, list[InboxRow]] | None) -> ProjectDetails:
         path = self.paths[key]
         backlog = backlog_list(path)
         for problem in backlog.problems:
             self._problem("project", problem, key)
         history = milestone_history(path, roadmap)
-        current = history.get(goal.id) if goal else None
+        goal, milestone = lead
         return ProjectDetails(
             id=key,
             roadmap=roadmap,
@@ -358,8 +399,8 @@ class DashboardReader:
             letters=letters[key] if letters is not None else None,
             backlog=len(backlog.items),
             backlog_items=[DashboardBacklogItem(id=item.id, title=item.title, reason=item.reason, status=item.status) for item in backlog.items],
-            done_milestones=current.done if current else [],
-            history_problems=current.problems if current else [],
+            goals_in_work=[goal.id for goal, _ in work],
+            current_milestones={goal.id: milestone for goal, milestone in work if milestone is not None},
             milestone_history=history,
             backlog_problems=backlog.problems,
         )

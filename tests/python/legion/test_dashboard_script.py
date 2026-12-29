@@ -14,11 +14,18 @@ from dashboard_home import (
     DashboardHome,
     drawn_home,
 )
+from legion.cli._dashboard_page import DashboardPage
 from legion.core._home import repo_key, settings_path
 from legion.core._launch_writer import publish_launch
 from legion.host._dashboard_door import PAGE
-from strategy_fixtures import item, write_json
-from test_dashboard import browser_read, drawn, report
+from strategy_fixtures import item, write_json, write_tasks
+from test_dashboard import (
+    browser_read,
+    drawn,
+    drawn_view,
+    moving_goals,
+    report,
+)
 from test_dashboard_needs import boxes
 
 # Every unknown part of the page accepts anything, so only the status line, the tab storage and the requests are real.
@@ -27,7 +34,7 @@ const anything = () => new Proxy(function () {}, {
   get: (own, key) => key === Symbol.toPrimitive ? () => "" : key === Symbol.iterator ? function* () {} : key in own && key !== "name" ? own[key] : (own[key] = anything()),
   apply: () => anything(),
 });
-const scenario = JSON.parse(process.argv[2]);
+const scenario = JSON.parse(require("node:fs").readFileSync(process.argv[2], "utf8"));
 const status = {textContent: ""}, stored = new Map(Object.entries(scenario.stored)), requests = [];
 const page = anything();
 const shell = anything();
@@ -59,15 +66,22 @@ globalThis.fetch = async (path, options) => {
   requests.push([path, options.headers.Authorization]);
   if (scenario.service === "gone") throw new TypeError("gone");
   if (path === "/dashboard/key" && options.headers.Authorization === "Bearer fresh") return {ok: true, status: 200, json: async () => ({key: "new-key"})};
-  if (scenario.answer && path.startsWith("/dashboard/view")) return {ok: true, status: 200, headers: {get: () => "1"}, json: async () => scenario.answer};
+  const answer = scenario.answer;
+  if (answer && path.startsWith("/dashboard/view")) return {ok: true, status: 200, headers: {get: () => "1"}, json: async () => answer};
   return {ok: false, status: scenario.service, headers: {get: () => "1"}};
 };
 const projects = () => made.filter(node => node.className === "project").map(node => node.textContent);
 const strings = name => made.map(node => node[name]).filter(value => typeof value === "string");
 const descriptions = () => made.filter(node => node.className === "description muted").map(node => node.textContent);
 // The clicks follow the first drawing, in the order given.
-process.once("beforeExit", () => {
+process.once("beforeExit", async () => {
+  if (scenario.late) {
+    scenario.answer = scenario.late;
+    read();
+  }
+  if (scenario.detailAnswer) scenario.answer = scenario.detailAnswer;
   for (const id of scenario.click) made.findLast(node => node.dataset.id === id).onclick();
+  if (scenario.close) closePanel();
   // A tap on the Now card: the card asks its target which of the named tags it stands in.
   if (scenario.tap) {
     for (const node of made) node.click = () => clicked.push(node.dataset.id);
@@ -75,12 +89,18 @@ process.once("beforeExit", () => {
   }
   if (scenario.then) {
     scenario.answer = scenario.then;
-    read();
+    await read();
+  }
+  if (scenario.after) {
+    scenario.answer = scenario.after;
+    await read();
   }
 });
 process.on("exit", () => {
   const drawn = {projects: projects(), descriptions: descriptions(), texts: strings("textContent"), links: strings("href")};
-  const left = {opened: typeof opened === "string" ? opened : null, notice: notice.textContent, clicked, focused: focused.at(-1) ?? null};
+  const titles = made.filter(node => node.id === "title").map(node => node.textContent);
+  const left = {opened: typeof opened === "string" ? opened : null, panelTitle: titles.at(-1), panelTitles: titles,
+    notice: notice.textContent, clicked, focused: focused.at(-1) ?? null};
   console.log(JSON.stringify({...drawn, ...left, status: status.textContent, stored: Object.fromEntries(stored), requests}));
 });
 """
@@ -96,7 +116,9 @@ def opened(tmp_path: Path, *, hash: str = "", stored: str | None = None, service
     script = tmp_path / "page.js"
     script.write_text(STAND_IN + PAGE.split('<script nonce="{nonce}">', 1)[1].split("</script>", 1)[0], "utf-8")
     scenario = {"hash": hash, "stored": {TAB: stored} if stored else {}, "service": service, "answer": answer, "click": click, **steps}
-    found = subprocess.run([NODE, str(script), json.dumps(scenario)], capture_output=True, text=True, encoding="utf-8", timeout=30, check=False)
+    input_path = tmp_path / "scenario.json"
+    input_path.write_text(json.dumps(scenario), encoding="utf-8")
+    found = subprocess.run([NODE, str(script), str(input_path)], capture_output=True, text=True, encoding="utf-8", timeout=30, check=False)
     assert not found.returncode, found.stderr[-1500:]
     return json.loads(found.stdout)
 
@@ -104,8 +126,179 @@ def opened(tmp_path: Path, *, hash: str = "", stored: str | None = None, service
 @pytest.mark.integration
 def test_a_reloaded_tab_reads_again_with_its_own_key_and_choice(tmp_path: Path) -> None:
     result = opened(tmp_path, stored=KEPT)
-    assert ["/dashboard/view?project=shop", "Bearer old-key"] in result["requests"]
+    assert ["/dashboard/view?place=shop", "Bearer old-key"] in result["requests"]
     assert json.loads(result["stored"][TAB]) == json.loads(KEPT)
+
+
+@pytest.mark.integration
+def test_an_open_goal_follows_its_place_on_the_browser_page(tmp_path: Path) -> None:
+    place = DashboardHome(tmp_path)
+    shop, goal = moving_goals(place)
+    key = repo_key(shop)
+    overview = browser_read(place, key)
+    place.run("form", "river", shop, "Build form", task_key=f"{MILESTONE}/1")
+    with_run = browser_read(place, key)
+    result = opened(
+        tmp_path,
+        stored=json.dumps({"key": "k", "by": "project", "selection": f"project:{key}"}),
+        answer=overview,
+        then=with_run,
+        after=overview,
+        click=(f"goal:{goal}",),
+    )
+    assert result["opened"] == f"goal:{goal}"
+    assert result["panelTitles"] == ["Third goal"] * 3
+    assert result["notice"] == ""
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("page", ["goals", "backlog"])
+def test_project_pages_list_every_item_and_survive_a_reload(tmp_path: Path, page: str) -> None:
+    place = DashboardHome(tmp_path)
+    shop = place.project("shop", "Spring shop", "Payment")
+    names = ["Spring shop"]
+    goal_ids = [f"20260501-110000-{number:04x}" for number in range(1, 11)]
+    for number, other in enumerate(goal_ids, 1):
+        title = f"Shop goal {number:02}"
+        write_json(shop / f".legion/state/goals/{other}/goal.json", item(other, title, "planned"))
+        names.append(title)
+    if page == "backlog":
+        names = []
+        for number in range(44):
+            identifier = f"20260501-100200-{number:04x}"
+            name = f"Idea {number:02}"
+            names.append(name)
+            write_json(shop / f".legion/state/backlog/{identifier}.json", item(identifier, name, "open", origin="owner", reason="The whole reason."))
+    address = f"{repo_key(shop)}/{page}"
+    identity = f"project:{address}"
+    book = DashboardPage(report(place), color=False).read(address)
+    printed = drawn_view(book.view(identity))
+    reading = browser_read(place, address)
+    click = (f"backlog:backlog:20260501-100200-{43:04x}",) if page == "backlog" else (f"goals:goal:{goal_ids[-1]}",)
+    result = opened(tmp_path, stored=json.dumps({"key": "k", "by": "project", "selection": identity}), answer=reading, click=click)
+    assert result["status"] == ""
+    assert json.loads(result["stored"][TAB])["selection"] == identity
+    assert result["projects"] == [f"shop › {page.title()}"]
+    assert all(name in printed and name in result["texts"] for name in names)
+    assert result["opened"] == click[0]
+    assert result["panelTitle"] == names[-1]
+    if page == "goals":
+        assert "No milestones yet" in result["texts"]
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("keep_project", [True, False])
+def test_a_finished_goal_closes_only_its_panel(tmp_path: Path, keep_project: bool) -> None:
+    place = DashboardHome(tmp_path)
+    shop = place.project("shop", "Spring shop", "Payment")
+    address = f"{repo_key(shop)}/goals"
+    selection = f"project:{address}"
+    before = browser_read(place, address)
+    after = browser_read(place, address)
+    if keep_project:
+        write_json(shop / f".legion/state/goals/{GOAL}/goal.json", item(GOAL, "Spring shop", "done"))
+        after = browser_read(place, address)
+    else:
+        after["data"]["projects"] = []
+        after["data"].pop("project")
+        after["display"].pop("project")
+    result = opened(
+        tmp_path,
+        stored=json.dumps({"key": "k", "by": "project", "selection": selection}),
+        answer=before,
+        then=after,
+        click=(f"goals:goal:{GOAL}",),
+    )
+    assert result["opened"] is None
+    if keep_project:
+        assert result["notice"] == "That item is no longer available."
+        assert "No open goals" in result["texts"]
+    else:
+        assert "Showing All work." in result["notice"]
+    assert json.loads(result["stored"][TAB])["selection"] == (selection if keep_project else "all")
+
+
+@pytest.mark.integration
+def test_closing_a_project_run_panel_ignores_its_late_read(tmp_path: Path) -> None:
+    place = DashboardHome(tmp_path)
+    shop = place.project("shop", "Spring shop", "Payment")
+    folder = shop / f".legion/state/goals/{GOAL}/milestones/{MILESTONE}"
+    write_tasks(folder, GOAL, MILESTONE, [("1", "Card form", "active", None)])
+    place.run("form", "river", shop, "Build the form", task_key=f"{MILESTONE}/1")
+    key = repo_key(shop)
+    before = browser_read(place)
+    late = browser_read(place, key)
+    late["data"]["projects"][0]["name"] = "Stale name"
+    result = opened(
+        tmp_path,
+        stored=json.dumps({"key": "k", "by": "project", "selection": "all"}),
+        answer=before,
+        detailAnswer=late,
+        click=(f"project:{key}/run:form",),
+        close=True,
+    )
+    assert ["/dashboard/view?place=" + key, "Bearer k"] in result["requests"]
+    assert "Stale name" not in result["texts"]
+    assert result["opened"] is None
+
+
+@pytest.mark.integration
+def test_an_open_milestone_closes_when_it_is_dropped(tmp_path: Path) -> None:
+    place = DashboardHome(tmp_path)
+    shop = place.project("shop", "Spring shop", "Payment")
+    key = repo_key(shop)
+    before = browser_read(place, key)
+    milestone = shop / f".legion/state/goals/{GOAL}/milestones/{MILESTONE}/milestone.json"
+    write_json(milestone, item(MILESTONE, "Payment", "dropped", goalId=GOAL))
+    result = opened(
+        tmp_path,
+        stored=json.dumps({"key": "k", "by": "project", "selection": f"project:{key}"}),
+        answer=before,
+        then=browser_read(place, key),
+        click=(f"goal:{GOAL}:milestone:{GOAL}/{MILESTONE}",),
+    )
+    assert result["opened"] is None
+    assert result["panelTitles"] == ["Payment"]
+    assert result["notice"] == "That item is no longer available."
+
+
+@pytest.mark.integration
+def test_milestones_with_the_same_id_open_under_their_own_goal(tmp_path: Path) -> None:
+    place = DashboardHome(tmp_path)
+    shop = place.project("shop", "Spring shop", "Payment")
+    other = "20260501-110000-a002"
+    folder = shop / ".legion/state/goals" / other
+    write_json(folder / "goal.json", item(other, "Second shop", "active"))
+    write_json(folder / "milestones" / MILESTONE / "milestone.json", item(MILESTONE, "Shipping", "active", goalId=other))
+    key = repo_key(shop)
+    reading = browser_read(place, key)
+    steps = [box["rows"][0]["id"] for box in reading["display"]["project"]["top"]]
+    assert steps == [f"milestone:{GOAL}/{MILESTONE}", f"milestone:{other}/{MILESTONE}"]
+    result = opened(
+        tmp_path,
+        stored=json.dumps({"key": "k", "by": "project", "selection": f"project:{key}"}),
+        answer=reading,
+        click=(f"goal:{other}:{steps[1]}",),
+    )
+    assert result["panelTitle"] == "Shipping"
+    assert "Goal · Second shop" in result["texts"]
+
+
+@pytest.mark.integration
+def test_a_late_browser_read_keeps_goals_open(tmp_path: Path) -> None:
+    place = DashboardHome(tmp_path)
+    shop = place.project("shop", "Spring shop", "Payment")
+    key = repo_key(shop)
+    result = opened(
+        tmp_path,
+        stored=json.dumps({"key": "k", "by": "project", "selection": f"project:{key}"}),
+        answer=browser_read(place, key),
+        late=browser_read(place),
+        click=(f"goal:{GOAL}:more-goals",),
+    )
+    assert json.loads(result["stored"][TAB])["selection"] == f"project:{key}/goals"
+    assert result["projects"][-1] == "shop › Goals"
+    assert result["notice"] == ""
 
 
 @pytest.mark.integration

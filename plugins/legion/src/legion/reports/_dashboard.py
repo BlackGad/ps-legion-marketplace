@@ -20,9 +20,9 @@ class DashboardReport:
         self.by: DashboardGroup = by
         self.project = project
 
-    def read(self, *, project_id: str | None = None) -> Reading[Dashboard]:
+    def read(self, *, place: str = "") -> Reading[Dashboard]:
         with report_errors(OSError, ValueError):
-            return Reading(DashboardReader(self.stores, self.letters).read(self.project, project_id=project_id))
+            return Reading(DashboardReader(self.stores, self.letters).read(self.project, place=place))
 
     def view(self, reading: Reading[Dashboard]) -> View:
         return dashboard_view(reading.data, by=self.by)

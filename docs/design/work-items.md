@@ -39,7 +39,7 @@ The folders of goals, milestones and tasks stay as they are. Legion gets one fix
 - Numbers of small requests are not used twice. The fixed milestone keeps the last number given.
 - The two are ordinary files like every other goal and milestone, made when the first child needs them. So runs, links and Git work with them as they do today.
 
-The dashboard shows this work and its open count under **On its own** in the Goal panel. Takeover lists open small requests, with planned ones marked, alongside started milestones without a goal. The two fixed parents are omitted from goal and milestone counts.
+The dashboard shows this work and its open count under **On its own** on the Goals page. Takeover lists open small requests, with planned ones marked, alongside started milestones without a goal. The two fixed parents are omitted from goal and milestone counts.
 
 ## Done
 
@@ -109,9 +109,9 @@ A pack is a folder with an `index.json`:
 
 ## On the dashboard
 
-The project menu, dedicated pages, packs, search, pins and file previews below are planned for steps 5 to 7.
+**Built.** The selected project opens its Goals and Backlog pages in the terminal and browser. History, closing steps in the dashboard, and the pack and document views below are planned.
 
-- Goals, backlog, artifacts and history are entries below their project in the list on the left.
+- Goals and Backlog are entries below the selected project in the list on the left. Artifacts and History will join them.
 - Small requests and milestones without a goal stand in the open, beside the goals.
 - A work item shows its packs. A pack opens as a simple list of its files.
 - All packs stand in one list: pinned by name, then the others by name, with their date.
@@ -132,50 +132,55 @@ The clickable drawing is [demo/work-items.html](demo/work-items.html). Open it i
 
 ### The menu
 
-The chosen project unfolds in the list on the left: **Goals**, **Backlog**, **Artifacts** and **History**. The other projects stay one line each, so the list stays short.
+The chosen project unfolds **Goals** and **Backlog** in the list on the left, with a count on each readable list. The other projects stay one line each, so the list stays short.
 
 ### A project
 
-The project's own page keeps what matters now: **Needs you**, **Now** and the current goal and milestone. The other paused goals stand in the last line of the Goal box. **Needs you** holds only what a Guardian asks the owner, one short question each, such as what comes next or whether to finish with open work. Its choices, such as the paused goals, stand in the details that open from the row. The owner answers the Guardian in its window or on the phone; the dashboard has no buttons for it.
+The project's own page shows the first three active or waiting goals as timelines. Every further goal in work has a row in **Also in work**. The first goal supplies **Current milestone**. The last line under the goals shows the backlog count when there are items and opens the full Goals page. When the backlog is the only planned work it opens Backlog. **Needs you**, **Now** and **Inbox** follow the goals. Letters appear in **Inbox**. **Needs you** holds only what a Guardian asks the owner, one short question each, such as what comes next or whether to finish with open work. Its choices, such as the paused goals, stand in the details that open from the row. The owner answers the Guardian in its window or on the phone; the dashboard has no buttons for it.
 
 ```text
- Legion            │ shop                                                                                 2 need you
+ Legion            │ shop                                                                                1 needs you
                    │
-  All work       3 │ ╭─ Goal ───────────────────────────────────────────────────────────── 2 of 5 milestones done ─╮
-                   │ │ Open the spring shop                                                                        │
-  Projects         │ │ Customers order and pay online from March.                                                  │
-❯ shop           2 │ │                                                                                             │
-    Goals        5 │ │ ● ━━━━━━━━━━━━━━━ ● ━━━━━━━━━━━━━━━ ◉ ━━━━━━━━━━━━━━━ ○ ━━━━━━━━━━━━━━━ ○                   │
-    Backlog      7 │ │ Catalogue         Cart              Payment           Shipping          Spring look         │
-    Artifacts    7 │ │ done              done              5 of 10 saved     next              later               │
-    History     24 │ │ Also paused: Release for Poland · 1 more                                                    │
-  blog             │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
+  All work       2 │ ╭─ ❯ Open the spring shop ─────────────────────────────────────────── 0 of 2 milestones done ─╮
+                   │ │ ◉ ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ ○                                              │
+  Projects         │ │ Payment                                      Shipping                                       │
+  shop           2 │ │ now · 1 of 3                                 next                                           │
+    Goals        4 │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
+    Backlog      3 │
+  blog             │ ╭─ Release for Poland ─────────────────────────────────────────────── 0 of 2 milestones done ─╮
+                   │ │ ◉ ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ ○                                              │
+  Guardians        │ │ Translate the pages                          Polish payment                                 │
+  River          2 │ │ now · 1 of 3                                 next                                           │
+  Stone            │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
                    │
-  Guardians        │ ╭─ Needs you ──────────────────────────────────── 2 ─╮  ╭─ Current milestone ─────── 5 of 10 ─╮
-  River          2 │ │ • “Newsletter” is done. What next?       2 min ago │  │ Payment                             │
-  Stone          1 │ │   River                                            │  │ Customers can pay by card.          │
-                   │ │ • Close “Old shop” with 2 open tasks?   1 hour ago │  │ ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ │
-                   │ │   River                                            │  │                                     │
-                   │ ╰────────────────────────────────────────────────────╯  │ 5 tasks                        done │
-                   │                                                         │ 6 Card form            stopped here │
-                   │ ╭─ Now ────────────────────────────────────────── 3 ─╮  │   Customers enter a card.           │
-                   │ │ Story · River                            2 min ago │  │ 7 Refunds                      next │
-                   │ │ We finished the newsletter, and it is on your site │  │ 8 Receipts                  planned │
-                   │ │ now.                                               │  │ 9 Bank transfer             planned │
-                   │ │ Before it we worked on paying by card, because     │  │ 1 more                              │
-                   │ │ customers cannot pay without it. We stopped there. │  │ Closing steps       after the tasks │
-                   │ │ The next step would be refunds.                    │  ╰─────────────────────────────────────╯
-                   │ │ Now I need to know what you want next.             │
+                   │ ╭─ Faster pages ───────────────────────────────────────────────────── 0 of 2 milestones done ─╮
+                   │ │ ◉ ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ ○                                              │
+                   │ │ Smaller pictures                             Measure again                                  │
+                   │ │ now · 1 of 3                                 next                                           │
+                   │ │ 3 backlog items · Also paused: Old shop · On its own · 1 open                               │
+                   │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
+                   │
+                   │ ╭─ Needs you ──────────────────────────────────── 1 ─╮  ╭─ Current milestone ──────── 1 of 3 ─╮
+                   │ │ • Check the payment terms.                just now │  │ Payment                             │
+                   │ │   River                                            │  │ Goal · Open the spring shop         │
+                   │ ╰────────────────────────────────────────────────────╯  │ ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ │
+                   │                                                         │                                     │
+                   │ ╭─ Now ────────────────────────────────────────── 2 ─╮  │ 1 task                         done │
+                   │ │ Story · River                             just now │  │ 2 Try with customers         active │
+                   │ │ Customers can enter their card details. We are     │  │ 3 Prepare the release       planned │
+                   │ │ testing receipts next.                             │  ╰─────────────────────────────────────╯
                    │ │ ────────────────────────────────────────────────── │
-                   │ │ • Spring shop · River                     Stand by │
-                   │ │   Your decision · +2                               │
-                   │ │ • Questions · Stone                        Working │
+                   │ │ • Payment page · River                    Stand by │
+                   │ │   Your decision                                    │
                    │ │ ────────────────────────────────────────────────── │
-                   │ │ ■ Compare three hosts                       12 min │
-                   │ │   The shop needs a host with backups.              │
-                   │ │   River · ● codex-a                                │
+                   │ │ ■ Build the card form               Running 12 min │
+                   │ │   Customers can pay by card.                       │
+                   │ │   River · Codex codex-a                            │
                    │ ╰────────────────────────────────────────────────────╯
-
+                   │
+                   │ ╭─ Inbox ──────────────────────────────────────── 1 ─╮
+                   │ │ • Letter in shop                         needs you │
+                   │ ╰────────────────────────────────────────────────────╯
 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 [↑↓←→] Move  [Enter] Open  [Esc] Back
 ```
@@ -190,7 +195,7 @@ The row of a window opens its details with its own whole story: what was done, w
 
 ### Goals
 
-Every goal stands here, with where a paused one stopped. **On its own** holds milestones without a goal and small requests.
+Every open goal stands here, with its description, progress and where it stopped. The goals in work come first, then paused goals with the newest pause first, then planned goals in the owner's order. **On its own** holds milestones without a goal and small requests.
 
 A milestone is not finished with its last task. Its **closing steps** stand below the tasks: Rethink (anything wrong or missing?), Simplify (remove what is not needed), Judge (an independent verdict), Reflect (what did we learn?) and Close-out (write the history). While tasks are open they are one line, *after the tasks*. Then each step has its own row: done, now or to come. Legion already stores the current step of a milestone, so nothing new is recorded. Every milestone has them, with or without a goal. The fixed milestone for small requests is only a place and has none. The box Current milestone shows them the same way.
 
@@ -233,7 +238,7 @@ A work item's details show the state, the owner's words, where it stopped and wh
 
 ### Backlog
 
-The full list in the owner's order, with the reason for each idea.
+The full list in the owner's order, with a date and up to two lines of the reason for each idea. Open a row for the whole reason.
 
 ### Artifacts
 
@@ -318,6 +323,6 @@ What is finished or dropped, the newest first. An entry opens the whole file of 
 2. Finish in one step, with confirmed drops of open descendants.
 3. Work items without a parent.
 4. What comes next, and several started goals.
-5. The dashboard gets the menu below a project, with the pages for goals, backlog and history.
+5. The dashboard menu below a project opens Goals and Backlog. History and closing steps in the dashboard are still planned.
 6. Packs and their tool.
 7. Packs, search, pins and previews on the dashboard.

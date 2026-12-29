@@ -16,7 +16,7 @@ from legion.console._box_row import BoxRow
 from legion.console._page_entry import PageEntry
 from legion.console._widget_book import WidgetBook
 from legion.reports._dashboard_needs import needs_box, needs_text, total
-from legion.reports._dashboard_roadmap import project_display
+from legion.reports._dashboard_roadmap import ProjectDisplay, list_badge, project_display
 from legion.reports._dashboard_work import (
     NO_PROJECT,
     Work,
@@ -38,6 +38,7 @@ from legion.services.dashboard._models import (
     DashboardProject,
     DashboardRun,
 )
+from legion.services.dashboard._reader import PROJECT_PAGES
 from legion.services.dispatch._run_state import UNDER_WORK
 from legion.services.sessions._session import activity_text
 
@@ -288,9 +289,10 @@ def _focus(cells: WorkCells, group: Group, *, printed: bool = False) -> View:
         details = data.project
         right = []
         if details and details.id == group.id:
-            display = project_display(group, details)
-            top.append(BoxGrid([[display.goal]]))
-            left.append(display.backlog)
+            display = project_display(details, terminal=not printed, printed=printed)
+            top.append(BoxGrid([display.top]))
+            if printed:
+                left.append(display.backlog)
             right.append(display.milestone)
         else:
             top.append(BoxGrid([[Box("goal", Cell("Goal"), [BoxRow(Cell(roadmap_status(data, group.id), role="muted"))])]]))
@@ -327,12 +329,20 @@ def dashboard_view(data: Dashboard, *, by: str) -> View:
     return View(pieces)
 
 
+def _page(cells: WorkCells, project: DashboardProject, page: str, display: ProjectDisplay) -> View:
+    grid = BoxGrid([[display.goals_box], [display.on_its_own]], left_percent=59) if page == "goals" else BoxGrid([[display.backlog]])
+    problems = _problems(cells, (problem for problem in cells.data.work_problems if problem.id == project.id))
+    return View([Lines([Cell(f"{project.name} › {page.title()}", role="id")]), *problems, grid])
+
+
 def dashboard_book(data: Dashboard) -> WidgetBook:
     cells = WorkCells(data)
     repairs = guardian_repair_ids(data)
     everything = _shown(cells, None)
     entries = [PageEntry("all", Cell("All work"), Cell(str(len(everything)) if data.known or everything else "?", role="muted"))]
     groups: dict[str, Group] = {}
+    pages: dict[str, tuple[DashboardProject, str]] = {}
+    details = data.project
     sections: dict[str, list[Group]] = {"Projects": [*data.projects], "Guardians": [*data.guardians]}
     for label, group_list in sections.items():
         if group_list:
@@ -353,8 +363,18 @@ def dashboard_book(data: Dashboard) -> WidgetBook:
                 compact = Cell(parts=[Cell("! ", role="low"), name])
                 name = Cell(parts=[name, Cell(" " + GUARDIAN_REPAIR_MARK, role="low")])
             entries.append(PageEntry(key, name, badge, context=group.id if project else "", compact_label=compact))
+            if isinstance(group, DashboardProject) and details and details.id == group.id:
+                badges = (list_badge(len(details.milestone_history), details.roadmap.problems), list_badge(details.backlog, details.backlog_problems))
+                for page, badge in zip(PROJECT_PAGES, badges, strict=True):
+                    address = f"{group.id}/{page}"
+                    identity = f"project:{address}"
+                    pages[identity] = group, page
+                    entries.append(PageEntry(identity, Cell(f"  {page.title()}"), badge, context=address, parent=key))
 
     def view(selected: str) -> View:
+        if details and selected in pages:
+            project, page = pages[selected]
+            return _page(cells, project, page, project_display(details))
         return _focus(cells, groups[selected]) if selected in groups else _all(cells, "project")
 
     return WidgetBook(entries, view)
