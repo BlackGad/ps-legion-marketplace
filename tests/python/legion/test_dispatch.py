@@ -2572,7 +2572,9 @@ def test_remote_admission_records_the_plan_and_repeats_without_ssh(dispatch: Dis
     account = {"state": "ok", "tool": "codex"}
     remote_dispatch.add("build-box", legion=f"import json, sys\nprint(json.dumps({hello!r} if sys.argv[2] == 'hello' else {account!r}))\n")
     request = Request.model_validate(dispatch.arguments("remote", account="codex-one"))
-    receipt = start(Stores(dispatch.home), request, fixture_caller(dispatch.home))
+    # Leave the runner pending so its SSH calls cannot enter the admission log.
+    with external_dispatch("spawner", f"started {os.getpid()}"):
+        receipt = start(Stores(dispatch.home), request, fixture_caller(dispatch.home))
     assert receipt.guest_check_pending
     assert not receipt.skip
     assert receipt.fallback == str(request.report) + ".last.md"
