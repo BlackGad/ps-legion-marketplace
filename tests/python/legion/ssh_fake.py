@@ -11,13 +11,16 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
-import pytest
-from fake_cli import write_shim
 from fake_log import append_json_line
 
-from legion.core import _validate
+# The fixture builders are called from importing test modules.
+if TYPE_CHECKING or __name__ != "__main__":
+    import pytest
+    from fake_cli import write_shim
+
+    from legion.core import _validate
 
 if sys.platform == "win32":
     from distlib.scripts import ScriptMaker
@@ -106,7 +109,7 @@ CONTACT_OPTIONS = [
 ]
 
 
-def proven_copilot_plugin(home: Path, monkeypatch: pytest.MonkeyPatch, *, systems: tuple[str, ...] = (SYSTEM,)) -> None:
+def proven_copilot_plugin(home: Path, monkeypatch: "pytest.MonkeyPatch", *, systems: tuple[str, ...] = (SYSTEM,)) -> None:
     source = _validate.PLUGIN_ROOT
     plugin = home / "proven-plugin"
     shutil.copytree(source / "skills", plugin / "skills")
@@ -422,7 +425,7 @@ except Exception:
     def remote_calls(self) -> list[list[str]]:
         return [call["argv"] for call in self.calls() if "-G" not in call["argv"]]
 
-    def on_path(self, monkeypatch: pytest.MonkeyPatch) -> None:
+    def on_path(self, monkeypatch: "pytest.MonkeyPatch") -> None:
         monkeypatch.setenv("PATH", str(self.bin))
         if sys.platform == "win32":
             monkeypatch.setenv("PATHEXT", ".COM;.EXE;.BAT;.CMD")

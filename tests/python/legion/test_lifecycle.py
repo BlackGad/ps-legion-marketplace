@@ -300,9 +300,11 @@ def test_update_process_preserves_open_letters(lifecycle: Lifecycle) -> None:
 
 
 @pytest.fixture
-def recorded_tool_commands(monkeypatch: pytest.MonkeyPatch) -> None:
+def recorded_tool_commands(monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest, launcher_parents: list[_process.ProcessInfo]) -> None:
     # Feed the CLI and uv responses through the process adapter. Use the same fake
     # programs as the integration cases so the listing formats and fixture files agree.
+    launchers: set[Path] = set()
+
     def invoke(
         command: str,
         arguments: Sequence[str],
@@ -329,6 +331,9 @@ def recorded_tool_commands(monkeypatch: pytest.MonkeyPatch) -> None:
                 invocation.setattr(os, "environ", dict(env))
             if tool == "uv":
                 code = fake_uv.main(list(arguments))
+                if arguments[:2] == ["tool", "install"] and code == 0:
+                    launcher = Path(os.environ["UV_TOOL_BIN_DIR"]) / ("legion.exe" if sys.platform == "win32" else "legion")
+                    launchers.add(launcher)
             else:
                 assert tool in CONFIG, command
                 code = fake_cli.main(tool, list(arguments))
@@ -338,10 +343,35 @@ def recorded_tool_commands(monkeypatch: pytest.MonkeyPatch) -> None:
                 progress(line)
         return RunResult(exit_code=code, output=output, error=err.getvalue(), timed_out=False)
 
+    run = subprocess.run
+
+    def smoke_test(command: list[str], **options: Any) -> subprocess.CompletedProcess[Any]:
+        launcher = Path(command[0])
+        if command[1:] == ["--version"] and launcher in launchers:
+            return subprocess.CompletedProcess(command, 0 if launcher.is_file() else 1)
+        return run(command, **options)
+
+    # These cases run in one pytest process with a fixture home and a fixed parent chain.
+    ancestors = _process.ancestors
+
+    def process_parents(pid: int, lookup: _process.Lookup | None = None) -> list[_process.ProcessInfo]:
+        if pid == os.getpid() and lookup is None:
+            return launcher_parents.copy()
+        return ancestors(pid, lookup)
+
+    if request.node.get_closest_marker("integration") is None:
+        monkeypatch.setattr(subprocess, "run", smoke_test)
+        monkeypatch.setattr(_process, "ancestors", process_parents)
+        monkeypatch.setattr(_user_path, "persistent_folders", lambda: [folder for folder in _user_path.user_path().split(";") if folder])
     monkeypatch.setattr(_tool_version, "run_command", invoke)
     monkeypatch.setattr(_plugins, "run_command", invoke)
     monkeypatch.setattr(_uv_tool, "run_command", invoke)
     monkeypatch.setattr(_constraints, "run_command", invoke)
+
+
+@pytest.fixture(scope="module")
+def launcher_parents() -> list[_process.ProcessInfo]:
+    return _process.ancestors(os.getpid())
 
 
 @pytest.mark.usefixtures("recorded_tool_commands")
@@ -697,7 +727,6 @@ def test_worker_apply_installs_missing_git_only_on_windows(lifecycle: Lifecycle,
     monkeypatch.setattr(_lifetime, "administrator", lambda: False)
     monkeypatch.chdir(lifecycle.home)
     monkeypatch.setenv("UV_TOOL_BIN_DIR", str(lifecycle.home / ".local/bin"))
-    monkeypatch.setattr(_user_path, "persistent_folders", lambda: [folder for folder in _user_path.user_path().split(";") if folder])
 
     requests: list[str] = []
     archive = lifecycle.home / "MinGit.zip"
