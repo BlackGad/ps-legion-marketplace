@@ -217,7 +217,7 @@ class DashboardDoor:
         display = {"known": reading.data.known, "work": browser_work(reading.data), "roles": ROLES, "guardian_repairs": repairs, "quiet": sorted(quiet_ids(reading.data))}
         if (details := reading.data.project) is not None:
             artifacts = artifact_rows(reading.data)
-            display["artifacts"] = {"packs": artifacts.packs, "count": str(len(artifacts.packs)), "problems": artifacts.problems}
+            display["artifacts"] = {"packs": artifacts.packs, "count": artifacts.count, "problems": artifacts.problems}
             project = project_display(details, terminal=False)
             words: dict[str, str | MarkdownText] = dict(details.opened_words)
             if (text := details.opened_words.get("text")) is not None:

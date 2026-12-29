@@ -408,7 +408,7 @@ sequenceDiagram
 
 The service turns Markdown into parts for headings, lists, tables, links and code. The browser builds these from a fixed list of tags and displays HTML in Markdown as text. It keeps the owner's line breaks. Only `http` and `https` links can be clicked, and they open in a new tab. A picture inside Markdown shows its description.
 
-Pygments colours a Markdown code block with a known language up to 20,000 characters, with up to 4,000 characters per line. Devicetree, LilyPond, Numba IR and XQuery have a 1,000-character limit. The code renderer caps C#, Nemerle and X++ at 20,000 characters. It checks a 0.3-second colouring budget between tokens and shows the whole block as plain code when a limit is reached.
+Pygments can colour Diff, INI, JSON, SQL and TOML through 262,144 characters in files and Markdown code blocks. Other languages are coloured through 4,000 characters. Longer text in those languages stays plain. The renderer checks a 0.3-second colouring budget between tokens and shows the whole text as plain code when the budget runs out. Before colouring, it uses LF line endings and supplies a final line break.
 
 | Shown as Markdown | Always plain |
 | --- | --- |
@@ -428,7 +428,7 @@ The browser renders text from project packs using the parts of [Formatted text](
 - Other text is coloured by Pygments, chosen by the file name. Without a known language it stays plain. A damaged JSON file still shows.
 - A file must be text in UTF-8, or in UTF-16 or UTF-32 with its mark at the start. Up to 256 KiB is shown, never a part of a larger file.
 
-The browser fetches a file when the owner opens it. The file worker reads and colours it separately from the dashboard worker. The browser keeps the open file and its scroll position through refreshes. It fetches the file again when the listed size or modification time changes. A replacement by hand that keeps both is noticed when the file is reopened. A late reply is dropped if the owner has moved on. When the file disappears, the panel returns to the pack and says “The item is no longer shown.”
+The browser fetches a file when the owner opens it. The file worker reads and colours it separately from the dashboard worker. The browser keeps the open file and its scroll position through refreshes. When a new version is ready it replaces the text in place. The service formats each opened Markdown file without putting it in the cache for dashboard words and reasons. It fetches the file again when the listed size or modification time changes. A replacement by hand that keeps both is noticed when the file is reopened. A late reply is dropped if the owner has moved on. When the file disappears, the panel returns to the pack and shows “The item is no longer shown.” inside the panel.
 
 **Not built. Pictures, sound and video.** The script fetches the bytes with the view key and gives them to the page as a local copy. A player starts only when the owner presses play. The largest file is 100 MiB.
 
