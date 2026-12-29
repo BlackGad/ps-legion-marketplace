@@ -111,7 +111,7 @@ A pack is a folder with an `index.json`:
 
 ## On the dashboard
 
-**Built.** The selected project opens its Goals and Backlog pages in the terminal and browser. History, closing steps in the dashboard, and the pack and document views below are planned.
+**Built.** The selected project opens its Goals, Backlog and History pages in the terminal and browser. Closing steps in the dashboard and the pack and document views below are planned.
 
 - Goals and Backlog are entries below the selected project in the list on the left. Artifacts and History will join them.
 - Small requests and milestones without a goal stand in the open, beside the goals.
@@ -323,6 +323,6 @@ What is finished or dropped, the newest first, in one box per month. Rows give t
 2. Finish in one step, with confirmed drops of open descendants.
 3. Work items without a parent.
 4. What comes next, and several started goals.
-5. The dashboard menu below a project opens Goals and Backlog. History and closing steps in the dashboard are still planned.
+5. The dashboard menu below a project opens Goals, Backlog and History. Closing steps in the dashboard are still planned.
 6. Packs and their tool.
 7. Packs, search, pins and previews on the dashboard.
