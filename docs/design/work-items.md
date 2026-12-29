@@ -234,7 +234,7 @@ A milestone is not finished with its last task. Its **closing steps** stand belo
 [↑↓←→] Move  [Enter] Open  [Esc] Back
 ```
 
-A goal, milestone or task opens its own details. Move to a milestone or task row within those details and open it the same way. The details show the item's state and any saved note on where it stopped and what comes next. Opening an item reads its companion file and shows the owner's words as text. A missing companion takes no space. An unreadable companion is reported in the details.
+A goal, milestone or task opens its own details. Move to a milestone or task row within those details and open it the same way. The details show the item's state and any saved note on where it stopped and what comes next. Opening an item reads its companion file and shows the owner's words as text. The terminal displays each tab as one space and leaves out control characters. A missing companion takes no space. An unreadable companion is reported in the details.
 
 ### Backlog
 

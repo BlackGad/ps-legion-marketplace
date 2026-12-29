@@ -51,6 +51,7 @@ class MilestoneStep(BoxRow):
 class GoalDisplay:
     goal: Goal
     steps: list[MilestoneStep]
+    timeline: list[MilestoneStep]
     notes: list[Cell]
     badge: Cell
     row: BoxRow
@@ -65,6 +66,7 @@ class ProjectDisplay:
     on_its_own: Box
     backlog: Box
     closing: dict[str, list[BoxRow]]
+    milestone_states: dict[str, str]
     opened_words: dict[str, str]
 
 
@@ -101,8 +103,12 @@ def closing_rows(milestone: Milestone) -> list[BoxRow]:
     return rows
 
 
+def _closing_now(rows: list[BoxRow]) -> bool:
+    return any(row.value.text == "now" for row in rows)
+
+
 def _milestone_state(milestone: Milestone, rows: list[BoxRow], state: str, tally: str = "") -> str:
-    if any(row.value.text == "now" for row in rows):
+    if _closing_now(rows):
         closing = f"closing · {milestone.stage}"
         return f"{state} · {closing}" if state in ("paused", "waiting") else closing
     return f"{state} · {tally}" if tally else state
@@ -188,7 +194,7 @@ def _milestone_box(details: ProjectDetails, goal: Goal, current: Milestone, step
     if step.total:
         intro.append(progress(step.done, step.total))
     rows.extend(closing)
-    badge = step.value if any(row.value.text == "now" for row in closing) or not step.total else step.tally
+    badge = step.value if _closing_now(closing) or not step.total else step.tally
     return Box(step.id, Cell("Current milestone"), rows, badge, step.detail, intro=intro, context=step.context)
 
 
@@ -250,14 +256,14 @@ def _goal(details: ProjectDetails, goal: Goal, current: Milestone | None, histor
         notes.insert(0, Cell(goal.waiting_on, role="owner"))
     detail = View(_goal_detail(details, goal, steps, badge, notes, closing)) if terminal else None
     location = next((step for step in timeline if step.stage != "past"), None)
-    where = f"{location.label.text} · {location.value.text if 'closing ·' in location.value.text else location.tally.text or location.value.text}" if location else ""
+    where = f"{location.label.text} · {location.value.text if _closing_now(closing.get(location.id, [])) else location.tally.text or location.value.text}" if location else ""
     summary = [*_description(goal.description, preview=True), *_description(goal.pause_note, preview=True), *_description(goal.waiting_on, preview=True)]
     if where or badge.text:
         summary.append(Cell(" · ".join(filter(None, [where, badge.text])), role="muted"))
     state = f"paused · {goal.paused_at[:10]}" if goal.paused_at else goal.status
     key = work_key(goal)
     row = BoxRow(Cell(goal.title), Cell(state, role=ROLES[goal.status]), summary, id=key, detail=detail, context=_context(details, key))
-    return GoalDisplay(goal, steps, notes, badge, row)
+    return GoalDisplay(goal, steps, timeline, notes, badge, row)
 
 
 def list_badge(amount: int, problems: list[str]) -> Cell:
@@ -302,8 +308,8 @@ def project_display(details: ProjectDetails, *, terminal: bool = True, printed: 
     rest = [goal for goal in opened.values() if goal.id not in first]
     paused = sorted((goal for goal in rest if goal.status == "paused"), key=lambda goal: goal.paused_at or "", reverse=True)
     ordered = [*(opened[key] for key in first), *paused, *(goal for goal in rest if goal.status != "paused")]
-    milestones = [*details.roadmap.milestones, *(milestone for goal in ordered for milestone in goal.milestones or [])]
-    closing = {work_key(milestone): closing_rows(milestone) for milestone in milestones}
+    milestones = {work_key(item): item for item in [*details.roadmap.milestones, *(milestone for goal in ordered for milestone in goal.milestones or [])]}
+    closing = {key: closing_rows(milestone) for key, milestone in milestones.items()}
     goals = [_goal(details, goal, details.current_milestones.get(goal.id) or current_milestone(goal), details.milestone_history[goal.id], closing, terminal=terminal) for goal in ordered]
     standalone = _on_its_own(details, closing, terminal=terminal)
     lead = next((display for display in goals if details.goal and display.goal.id == details.goal.id), None)
@@ -340,7 +346,7 @@ def project_display(details: ProjectDetails, *, terminal: bool = True, printed: 
                 *_description(goal.waiting_on, preview=True),
             ]
         # A compact timeline keeps the description in the goal's details.
-        timeline = [step for step in display.steps if step.value.text != "dropped"]
+        timeline = display.timeline
         rows: list[BoxRow] = [*timeline] if timeline else [BoxRow(Cell(NO_MILESTONES, role="muted"))]
         top.append(Box(work_key(goal), Cell("Goal" if single else label), rows, display.badge, display.row.detail, intro=intro, timeline=bool(timeline), context=display.row.context))
     if extra := shown[TIMELINE_GOALS:]:
@@ -368,4 +374,7 @@ def project_display(details: ProjectDetails, *, terminal: bool = True, printed: 
     rows = [goal.row for goal in goals]
     empty = "Not known" if details.roadmap.problems else "No open goals"
     goals_box = Box("goals", Cell("Goals"), rows or [BoxRow(Cell(empty, role="muted"))], list_badge(len(rows), details.roadmap.problems))
-    return ProjectDisplay(goals, goals_box, top, milestone, standalone, _backlog_box(details, terminal=terminal, preview=printed), closing if not terminal else {}, details.opened_words)
+    states = {key: _milestone_state(milestone, closing[key], milestone.status) for key, milestone in milestones.items()} if not terminal else {}
+    if not terminal:
+        goals = [replace(goal, timeline=[]) for goal in goals]  # The top boxes already carry the browser's timelines.
+    return ProjectDisplay(goals, goals_box, top, milestone, standalone, _backlog_box(details, terminal=terminal, preview=printed), closing if not terminal else {}, states, details.opened_words)

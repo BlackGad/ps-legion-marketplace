@@ -9,8 +9,6 @@ Use the [work sizes](terms.md#work-sizes) and [strategy tools](read-tools.md#str
 
 ## Intake and planning alignment
 
-The dashboard shows the milestone's closing steps and opens details for each goal, milestone and task. The details show the owner's words from the companion and any saved pause note.
-
 - **Plan now.** When the owner names a larger outcome, brainstorm its milestones, their order, and observable done criteria. Follow [Point A](#planning-scope) before presenting the proposal. Get the owner's yes before [creating](strategy-writes.md#add) and [ordering](strategy-writes.md#reorder) those items. Give each goal and milestone one line on what it brings. Save the [owner's intent](read-tools.md#owner-intent) with each new goal or milestone. Ask which milestone to start. Use [milestone-flow.md](milestone-flow.md) for its spec and plan. Use [On its own](#on-its-own) for ad hoc requests.
 - **Park it.** [Add an item](strategy-writes.md#add) with its origin, reason and [owner intent](read-tools.md#owner-intent). When it comes from the owner's tracker, set `external` with `provider`, `id` and optional `url`.
 - **Point A, planning a goal or milestone.** <a id="planning-scope"></a>Run the [backlog sweep](#backlog-sweep) first. Bring the remaining candidates into the planning discussion. Give one line of fit for each and ask which to take. Record the chosen and left items with the proposal and keep them in the milestone record. Then [align the resulting scope with the specs](milestone-flow.md#align-with-specs) before settling scope. Use the recorded results of steps already completed for this scope. Announce and record each approved scope change before updating the work items and plan.

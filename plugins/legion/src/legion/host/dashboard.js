@@ -155,7 +155,7 @@ function navigation(group) {
   else if (!underWork(group, workFor(group))) node.classList.add("quiet");
 }
 
-// A panel follows its opener across readings, including when rows change order.
+// Keep the reading address when the opener is a work item.
 function opener(parent, id, text, render, style, projectId) {
   const node = button(parent, id, text, () => {
     const before = readPlace();
@@ -166,7 +166,6 @@ function opener(parent, id, text, render, style, projectId) {
     if (readPlace() !== before) navigate();
   }, style);
   node.render = render;
-  node.place = projectId;
   return node;
 }
 
@@ -182,7 +181,7 @@ function showPanel(node) {
 function closePanel() {
   const before = readPlace();
   if (panel.open) panel.close();
-  (find(returnTo) || find(opened))?.focus({preventScroll:true});
+  (find(returnTo) || find(opened) || find(selection))?.focus({preventScroll:true});
   opened = openedProject = returnTo = null;
   panelPath.length = 0;
   details.replaceChildren();
@@ -198,8 +197,8 @@ function backPanel() {
   navigate();
 }
 
-$("#close").onclick = backPanel;
-panel.oncancel = event => { event.preventDefault(); backPanel(); };
+$("#close").onclick = closePanel;
+panel.oncancel = event => { event.preventDefault(); closePanel(); };
 panel.onclose = () => { if (!panel.open && opened) closePanel(); };
 if (!("closedBy" in panel)) {
   let startedOutside = false;
@@ -507,7 +506,8 @@ function workDetail(id) {
 }
 
 function showWorkPanel(root) {
-  const render = root && (panelPath.length ? workDetail(panelPath.at(-1)) : root.render);
+  const id = panelPath.at(-1) || openedProject?.split("/goals/")[1];
+  const render = id ? workDetail(id) : root?.render;
   if (render) {
     showPanel({render});
     return true;
@@ -568,9 +568,7 @@ function goalPanel({goal, steps, notes, badge}) {
 
 function milestonePanel(goal, milestone) {
   title("Milestone", milestone.title);
-  const closing = projectView?.closing?.[milestoneKey(milestone)]?.find(row => row.value.text === "now");
-  const state = closing ? [milestone.status === "paused" || milestone.status === "waiting" ? milestone.status : "", "closing", closing.label.text].filter(Boolean).join(" · ") : milestone.status;
-  element("div", details, state, roles[milestone.status]);
+  element("div", details, projectView.milestone_states[milestoneKey(milestone)], roles[milestone.status]);
   description(details, milestone.description);
   description(details, milestone.pauseNote);
   const tasks = (milestone.tasks || []).filter(task => task.status !== "dropped");
@@ -858,29 +856,11 @@ function draw() {
   if (group?.path && page) pageView(group, page);
   else if (group) focusView(group);
   else allWork();
-  // A story can give way to its window, and a milestone to its goal in Also in work.
-  const kept = id => {
-    if (!id || find(id)) return id;
-    const goal = id.startsWith("goal:") && id.split(":milestone:")[0];
-    if (goal && find(goal) && !projectView?.top.some(box => box.id === goal)) {
-      const display = projectView?.goals.find(item => item.row.id === goal);
-      if (display?.steps.some(step => goal + ":" + step.id === id && step.value.text !== "dropped")) return goal;
-    }
-    return id.replace(/^now\/story:/, "now/");
-  };
-  const before = readPlace();
-  const next = kept(opened);
-  if (next !== opened) {
-    if (opened.startsWith(next + ":milestone:")) panelPath.unshift(opened.slice(next.length + 1));
-    openedProject = find(next)?.place;
-  }
-  opened = next;
+  // A story can give way to its window.
+  const kept = id => id && !find(id) ? id.replace(/^now\/story:/, "now/") : id;
+  opened = kept(opened);
   focus = kept(focus);
   if (opened && !showWorkPanel(find(opened))) focus = selection;
-  if (readPlace() !== before) {
-    // This drawing may have moved the detail's opener or closed it.
-    changed = true;
-  }
   if (focus) (find(focus) || find(selection)).focus({preventScroll:true});
   main.scrollTop = top;
   nav.scrollTop = offset;
@@ -890,7 +870,10 @@ document.addEventListener("keydown", event => {
   if (event.altKey || event.ctrlKey || event.metaKey || !data) return;
   const key = event.key;
   if (panel.open) {
-    if (key === "ArrowDown" || key === "ArrowUp") {
+    if (key === "Escape") {
+      event.preventDefault();
+      backPanel();
+    } else if (key === "ArrowDown" || key === "ArrowUp") {
       event.preventDefault();
       panel.scrollBy(0, key === "ArrowDown" ? 65 : -65);
     }

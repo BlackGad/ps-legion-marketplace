@@ -46,8 +46,14 @@ const made = [];
 let detailsStart = 0;
 const detailsNode = anything();
 detailsNode.replaceChildren = () => { detailsStart = made.length; };
+const dialog = anything(), closeButton = anything(), actions = [];
+dialog.open = false;
+dialog.showModal = () => { dialog.open = true; };
+dialog.close = () => { dialog.open = false; };
 const findPageNode = page.querySelector;
-page.querySelector = selector => selector === "#details" ? detailsNode : findPageNode(selector);
+page.querySelector = selector => ({dialog, "#details": detailsNode, "#close": closeButton}[selector] || findPageNode(selector));
+let keydown;
+page.addEventListener = (name, handler) => { if (name === "keydown") keydown = handler; };
 // Only what was made since the page was last emptied is on it.
 let shown = 0;
 shell.replaceChildren = () => { shown = made.length; };
@@ -87,6 +93,14 @@ process.once("beforeExit", async () => {
   }
   if (scenario.detailAnswer) scenario.answer = scenario.detailAnswer;
   for (const id of scenario.click) made.findLast(node => node.dataset.id === id).onclick();
+  for (const action of scenario.actions || []) {
+    let prevented = false;
+    const event = {key:"Escape", preventDefault:() => { prevented = true; }};
+    if (action === "Escape") keydown(event);
+    else if (action === "cancel") dialog.oncancel(event);
+    else closeButton.onclick();
+    actions.push({open:dialog.open, prevented, title:made.slice(detailsStart).findLast(node => node.id === "title")?.textContent ?? null});
+  }
   if (scenario.close) closePanel();
   // A tap on the Now card: the card asks its target which of the named tags it stands in.
   if (scenario.tap) {
@@ -110,7 +124,7 @@ process.on("exit", () => {
   const titles = made.filter(node => node.id === "title").map(node => node.textContent);
   const left = {opened: typeof opened === "string" ? opened : null, panelTitle: titles.at(-1), panelTitles: titles,
     detailTitle: made.slice(detailsStart).findLast(node => node.id === "title")?.textContent ?? null,
-    notice: notice.textContent, clicked, focused: focused.at(-1) ?? null};
+    notice: notice.textContent, clicked, actions, focused: focused.at(-1) ?? null};
   console.log(JSON.stringify({...drawn, ...left, status: status.textContent, stored: Object.fromEntries(stored), requests}));
 });
 """
@@ -173,11 +187,66 @@ def test_an_open_goal_follows_its_place_on_the_browser_page(tmp_path: Path, nest
         after=overview,
         click=click,
     )
-    assert result["opened"] == f"goal:{goal}"
+    assert result["opened"] == root
     assert result["panelTitles"] == titles
     assert result["detailTitle"] == titles[-1]
     assert result["requests"].count([f"/dashboard/view?place={quote_plus(f'{key}/goals/{detail}')}", "Bearer k"]) == (2 if nested else 3)
     assert result["notice"] == ""
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("change", ["task done", "new current task", "new current milestone"])
+def test_an_open_preview_keeps_its_own_details(tmp_path: Path, change: str) -> None:
+    place = DashboardHome(tmp_path)
+    shop = place.project("shop", "Spring shop", "Payment")
+    folder = shop / f".legion/state/goals/{GOAL}/milestones/{MILESTONE}"
+    write_tasks(folder, GOAL, MILESTONE, [("1", "Refund form", "active", None)])
+    key = repo_key(shop)
+    before = browser_read(place, key)
+    if change == "task done":
+        write_tasks(folder, GOAL, MILESTONE, [("1", "Refund form", "done", None)])
+    else:
+        other = "20260501-100200-b002"
+        write_json(shop / f".legion/state/goals/{GOAL}/milestones/{other}/milestone.json", item(other, "Shipping", "active", goalId=GOAL))
+        write_json(folder / "milestone.json", item(MILESTONE, "Payment", "waiting", goalId=GOAL, waitingOn="Review"))
+    milestone = f"milestone:{GOAL}/{MILESTONE}"
+    task = f"task:{GOAL}/{MILESTONE}/1"
+    opener, title = (milestone, "Payment") if change == "new current milestone" else (f"{milestone}:{task}", "Refund form")
+    result = opened(
+        tmp_path,
+        stored=json.dumps({"key": "k", "by": "project", "selection": f"project:{key}"}),
+        answer=before,
+        then=browser_read(place, key),
+        click=(opener,),
+    )
+    assert result["detailTitle"] == title
+    assert result["panelTitles"] == [title, title]
+    assert result["notice"] == ""
+    assert ("Shipping" if change != "task done" else "1 task") in result["texts"]
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("action", ["Escape", "close", "cancel"])
+def test_nested_details_handle_escape_and_close(tmp_path: Path, action: str) -> None:
+    place = DashboardHome(tmp_path)
+    shop = place.project("shop", "Spring shop", "Payment")
+    write_tasks(shop / f".legion/state/goals/{GOAL}/milestones/{MILESTONE}", GOAL, MILESTONE, [("1", "Refund form", "active", None)])
+    key = repo_key(shop)
+    result = opened(
+        tmp_path,
+        stored=json.dumps({"key": "k", "by": "project", "selection": f"project:{key}"}),
+        answer=browser_read(place, key),
+        click=(f"goal:{GOAL}", f"detail:milestone:{GOAL}/{MILESTONE}", f"detail:task:{GOAL}/{MILESTONE}/1"),
+        actions=[action] * (3 if action == "Escape" else 1),
+    )
+    if action == "Escape":
+        assert result["actions"] == [
+            {"open": True, "prevented": True, "title": "Payment"},
+            {"open": True, "prevented": True, "title": "Spring shop"},
+            {"open": False, "prevented": True, "title": None},
+        ]
+    else:
+        assert result["actions"] == [{"open": False, "prevented": action == "cancel", "title": None}]
 
 
 @pytest.mark.integration
