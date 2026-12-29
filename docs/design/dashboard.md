@@ -408,7 +408,9 @@ sequenceDiagram
 
 The service turns Markdown into parts for headings, lists, tables, links and code. The browser builds these from a fixed list of tags and displays HTML in Markdown as text. It keeps the owner's line breaks. Only `http` and `https` links can be clicked, and they open in a new tab. A picture inside Markdown shows its description.
 
-In files and Markdown code blocks, Pygments can colour Diff, INI, JSON, SQL and TOML up to 262,144 characters, YAML, Bash, PowerShell and Python up to 32,768 characters, and other languages up to 4,000 characters. Text above its language's limit stays plain. The renderer checks a 0.3-second colouring budget between tokens and shows the whole text as plain code when the budget runs out. Before colouring, it uses LF line endings and supplies a final line break.
+Only the languages in the renderer's table can receive colours. Diff, INI, JSON, SQL and TOML go up to 262,144 characters. YAML, Bash, PowerShell and Python go up to 32,768. The remaining listed languages, such as JavaScript, TypeScript, HTML, Go and Markdown, go up to 4,000. Text stays plain when it exceeds the limit or its language is unlisted.
+
+All code in one file shares a one-second colouring budget. The renderer checks the deadline between tokens. A block still being coloured at the deadline and every later block stay plain. Before colouring, the renderer uses LF line endings and supplies a final line break. Inside a Markdown code example, Pygments colours Markdown syntax and treats inner code as literal text.
 
 | Shown as Markdown | Always plain |
 | --- | --- |
@@ -425,10 +427,10 @@ Needs you and the story keep their own rules for checking and removing links. Th
 The browser renders text from project packs using the parts of [Formatted text](#formatted-text). The terminal shows the same files as plain text. Both show the name, size and reason when a file is too large or unreadable.
 
 - Files ending in `.md` or `.markdown` are shown as Markdown.
-- Other text is coloured by Pygments, chosen by the file name. Without a known language it stays plain. A damaged JSON file still shows.
+- For other text, Pygments uses the file name to choose the language. The limits above decide whether it gets colours. A damaged JSON file still shows.
 - A file must be text in UTF-8, or in UTF-16 or UTF-32 with its mark at the start. Up to 256 KiB is shown, never a part of a larger file.
 
-The browser fetches a file when the owner opens it. The file worker reads and colours it separately from the dashboard worker. The browser keeps the open file and its scroll position through refreshes. When a new version is ready it replaces the text in place. The service formats each opened Markdown file without putting it in the cache for dashboard words and reasons. It fetches the file again when the listed size or modification time changes. A replacement by hand that keeps both is noticed when the file is reopened. A late reply is dropped if the owner has moved on. When the file disappears, the panel returns to the pack and shows “The item is no longer shown.” inside the panel.
+The browser fetches a file when the owner opens it. The file worker reads and colours it separately from the dashboard worker. The browser keeps the open file and its scroll position through refreshes. When a new version is ready it replaces the text in place. If the request fails while text is shown, the browser keeps that text and scroll position and tries again on the next page reading. The service formats each opened Markdown file without putting it in the cache for dashboard words and reasons. The browser fetches the file again when the listed size or modification time changes. A replacement by hand that keeps both is noticed when the file is reopened. A late reply is dropped if the owner has moved on. When the file disappears, the panel returns to the pack and shows “The item is no longer shown.” inside the panel.
 
 **Not built. Pictures, sound and video.** The script fetches the bytes with the view key and gives them to the page as a local copy. A player starts only when the owner presses play. The largest file is 100 MiB.
 
@@ -453,7 +455,7 @@ What the box cannot stop: a page can carry a hint that makes the browser look up
 | --- | --- |
 | Raw HTML and a `javascript:` link in Markdown | Stay as text |
 | 256 KiB as JSON, XML, JavaScript, YAML, Python, colours only | 0.04, 0.04, 0.36, 0.37, 0.75 seconds |
-| `.log`, `.csv`, `.env` | Pygments finds no language by name |
+| `.log`, `.csv`, `.env` | Shown as plain text |
 | 256 KiB of plain text drawn by the terminal renderer | 0.1 second for each key press |
 
 **The box: what each means prevents.**

@@ -415,7 +415,7 @@ Before its first change in a repository without `.legion`, the Guardian offers r
 
 Ask a Guardian to keep related reports, notes and links in a pack. Project packs live in `.legion/docs/` of the main checkout, beside the plans folder. A Guardian can keep its own packs across projects, under `docs/` in its Guardian folder. The `artifacts` tool lists the packs and gives their storage folder. It can change their titles and tags and add, rename, replace or remove their files.
 
-Open Artifacts below a project in the live dashboard for its pack count and list. Open a pack for its description, tags, work item and file sizes. Open a file to read up to 256 KiB of text. The browser formats Markdown and colours code when it recognizes the file name. The terminal shows plain text. Esc returns from the file to the pack.
+Open Artifacts below a project in the live dashboard for its pack count and list. Open a pack for its description, tags, work item and file sizes. Open a file to read up to 256 KiB of text. The browser formats Markdown and colours supported languages within their length and time limits. The terminal shows plain text. Esc returns from the file to the pack.
 
 Deleting a Guardian counts and deletes its own packs. If a new pack appears after the question, Legion stops so you can review the updated count. Ask the Guardian to copy the files you want to keep into a project first. [Pack details](design/work-items.md#artifacts)
 
