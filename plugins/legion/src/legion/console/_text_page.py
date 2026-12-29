@@ -20,7 +20,12 @@ from prompt_toolkit.widgets import Box, Frame, TextArea
 
 from legion.console import _style
 from legion.console._cell import Cell
-from legion.console._page_keys import PageKeys, caption, page_renderer, run_application
+from legion.console._page_keys import (
+    PageKeys,
+    caption,
+    page_renderer,
+    run_application,
+)
 
 _CHOICES = [Cell("Save", role="hint"), Cell("Discard", role="danger"), Cell("Continue editing", role="hint")]
 
