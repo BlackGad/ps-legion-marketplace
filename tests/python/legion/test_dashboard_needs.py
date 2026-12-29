@@ -133,6 +133,28 @@ def test_a_name_that_matches_no_project_stays_in_the_text(place: DashboardHome) 
     assert [(need.text, need.project is None) for need in read(place).needs] == [("blog: Publish it", True), ("Merge it", False), ("shop:nothing", True)]
 
 
+@pytest.mark.parametrize("east_first", [True, False])
+def test_an_ambiguous_project_name_stays_in_the_text(place: DashboardHome, east_first: bool) -> None:
+    place.guardian("River")
+    east = place.project("east/work/demo")
+    west = place.project("west/work/demo")
+    session = place.chat("river", "Cards", east, minutes=1 if east_first else 5)
+    place.chat("river", "Other work", west, minutes=5 if east_first else 1)
+    text = "work/demo: Merge cards"
+    place.handoff(session.id, f"- {text}")
+
+    data = read(place)
+    assert [project.name for project in data.projects] == ["work/demo", "work/demo"]
+    assert [project.path for project in data.projects] == ([east, west] if east_first else [west, east])
+    (need,) = data.needs
+    assert (need.text, need.project, need.guardian) == (text, None, "river")
+    for entry in ("all", "guardian:river"):
+        assert rows(boxes(place, entry)["needs-you"]) == [text]
+    for project in (east, west):
+        key = repo_key(project)
+        assert rows(boxes(place, f"project:{key}", key)["needs-you"]) == ["Nothing needs you"]
+
+
 @pytest.mark.parametrize("damage", ["binary", "cut", "long now", "folder"])
 def test_one_bad_handoff_leaves_the_others_on_the_dashboard(place: DashboardHome, damage: str) -> None:
     place.guardian("River")

@@ -21,7 +21,9 @@ from legion.core._launch_writer import publish_launch
 from legion.host._dashboard_door import PAGE
 from strategy_fixtures import item, write_json, write_tasks
 from test_dashboard import (
+    ROADMAP_DAMAGE_CASES,
     browser_read,
+    damaged_roadmap,
     drawn,
     drawn_view,
     moving_goals,
@@ -120,7 +122,7 @@ process.once("beforeExit", async () => {
   if (scenario.flush) setImmediate(() => read());
 });
 process.on("exit", () => {
-  const drawn = {projects: projects(), descriptions: descriptions(), texts: strings("textContent"), links: strings("href")};
+  const drawn = {projects: projects(), descriptions: descriptions(), texts: strings("textContent"), links: strings("href"), classes: strings("className")};
   const titles = made.filter(node => node.id === "title").map(node => node.textContent);
   const left = {opened: typeof opened === "string" ? opened : null, panelTitle: titles.at(-1), panelTitles: titles,
     detailTitle: made.slice(detailsStart).findLast(node => node.id === "title")?.textContent ?? null,
@@ -250,6 +252,29 @@ def test_nested_details_handle_escape_and_close(tmp_path: Path, action: str) -> 
 
 
 @pytest.mark.integration
+@pytest.mark.parametrize(("amount", "mixed"), ROADMAP_DAMAGE_CASES, ids=["one", "several", "mixed"])
+def test_the_browser_summarizes_damaged_roadmaps(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, amount: int, mixed: bool) -> None:
+    place = DashboardHome(tmp_path)
+    monkeypatch.setenv("PATH", str(tmp_path))
+    shop, files = damaged_roadmap(place, amount, mixed)
+    key = repo_key(shop)
+    stale = "goals/order.json: the order names 20260502-110000-0000, which is not an open item"
+    history = "history/20260502-1100-goal-old.md: not a history header"
+    summary = "shop · The roadmap has damaged files. Ask your Guardian."
+    for address in ("", key, f"{key}/goals", f"{key}/backlog", f"{key}/history"):
+        selection = f"project:{address}" if address else "all"
+        reading = browser_read(place, address)
+        result = opened(tmp_path, stored=json.dumps({"key": "k", "by": "project", "selection": selection}), answer=reading)
+        assert result["status"] == ""
+        text = "\n".join(result["texts"])
+        assert text.count(summary) == 1
+        assert all(name not in json.dumps(reading) for name in files)
+        assert all(f"the order names {Path(name).parent.name}" not in text for name in files if name.endswith("/goal.json"))
+        assert stale not in text
+        assert (history in text) is (mixed and address.endswith("/history"))
+
+
+@pytest.mark.integration
 @pytest.mark.parametrize("page", ["goals", "backlog"])
 def test_project_pages_list_every_item_and_survive_a_reload(tmp_path: Path, page: str) -> None:
     place = DashboardHome(tmp_path)
@@ -282,6 +307,87 @@ def test_project_pages_list_every_item_and_survive_a_reload(tmp_path: Path, page
     assert result["panelTitle"] == names[-1]
     if page == "goals":
         assert "No milestones yet" in result["texts"]
+
+
+@pytest.mark.integration
+def test_legacy_rows_with_blank_fields_render_in_the_project_and_history(tmp_path: Path) -> None:
+    place = DashboardHome(tmp_path)
+    shop = place.project("shop", "Spring shop")
+    folder = shop / ".legion/state/history"
+    folder.mkdir(parents=True)
+    (folder / "goals-2026.md").write_text(
+        "| a | milestone |  | Spring shop | 2026-01-03 | done | Shipped | - |\n| b | goal |  | - | 2026-01-04 |  | Old result | - |\n",
+        encoding="utf-8",
+    )
+    key = repo_key(shop)
+    project = opened(tmp_path, stored=json.dumps({"key": "k", "by": "project", "selection": f"project:{key}"}), answer=browser_read(place, key), click=(f"goal:{GOAL}",))
+    assert project["status"] == ""
+    assert project["panelTitle"] == "Spring shop"
+    assert "1 of 1 milestones done" in project["texts"]
+
+    address = f"{key}/history"
+    reading = browser_read(place, address)
+    row = next(row for row in reading["display"]["history"]["months"]["January 2026"] if row["kind"] == "goal")
+    history = opened(
+        tmp_path,
+        stored=json.dumps({"key": "k", "by": "project", "selection": f"project:{address}"}),
+        answer=reading,
+        click=(f"history:January 2026:{row['id']}",),
+    )
+    assert history["status"] == ""
+    assert history["detailTitle"] == ""
+    assert "04  goal  " in history["texts"]
+    assert " · 4 January 2026" in history["texts"]
+    assert "Old result" in history["texts"]
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("history", ["empty", "damaged", "mixed"])
+def test_history_distinguishes_empty_and_damaged_lists(tmp_path: Path, history: str) -> None:
+    place = DashboardHome(tmp_path)
+    shop = place.project("shop")
+    folder = shop / ".legion/state/history"
+    folder.mkdir(parents=True)
+    damaged = "20260901-1010-goal-cards.md"
+    if history != "empty":
+        (folder / damaged).write_text("---\nlegion-history: bad\n", encoding="utf-8")
+    if history == "mixed":
+        (folder / "goals-2026.md").write_text("| old | goal | Spring shop | - | 2026-01-04 | done | Shipped | - |\n", encoding="utf-8")
+
+    key = repo_key(shop)
+    address = f"{key}/history"
+    selection = f"project:{address}"
+    book = DashboardPage(report(place), color=False).read(address)
+    terminal = drawn_view(book.view(selection))
+    result = opened(tmp_path, stored=json.dumps({"key": "k", "by": "project", "selection": selection}), answer=browser_read(place, address))
+    assert result["status"] == ""
+    browser = "\n".join(result["texts"])
+    for text in (terminal, browser):
+        assert ("No closed items." in text) is (history == "empty")
+        assert ("Not known" in text) is (history == "damaged")
+        assert (damaged + ": not a history header" in text) is (history != "empty")
+        assert ("Spring shop" in text) is (history == "mixed")
+    count = {"empty": "0", "damaged": "", "mixed": "1"}[history]
+    assert next(entry.badge.text for entry in book.entries if entry.id == selection) == count
+    texts = result["texts"]
+    assert texts[texts.index("History") + 1 : texts.index("Guardians")] == ([count] if count else [])
+
+
+@pytest.mark.integration
+def test_read_zero_counts_are_shown_beside_project_pages(tmp_path: Path) -> None:
+    place = DashboardHome(tmp_path)
+    key = repo_key(place.project("shop"))
+    page = DashboardPage(report(place), color=False)
+    for address, count in ((key, ""), (f"{key}/history", "0")):
+        book = page.read(address)
+        badges = {entry.id.rsplit("/", 1)[-1]: entry.badge.text for entry in book.entries if entry.parent == f"project:{key}"}
+        assert badges == {"goals": "0", "backlog": "0", "history": count}
+        selection = f"project:{address}"
+        result = opened(tmp_path, stored=json.dumps({"key": "k", "by": "project", "selection": selection}), answer=browser_read(place, address))
+        assert result["status"] == ""
+        texts = result["texts"]
+        start = texts.index("Goals")
+        assert texts[start : texts.index("Guardians")] == ["Goals", "0", "Backlog", "0", "History", *([count] if count else [])]
 
 
 @pytest.mark.integration
@@ -319,7 +425,7 @@ def test_history_rows_sharing_a_note_keep_their_own_identity_on_redraw(tmp_path:
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize("change", ["show", "damaged", "close", "other"])
+@pytest.mark.parametrize("change", ["show", "damaged", "lost", "close", "other"])
 def test_history_file_opens_as_text_and_late_reads_leave_the_chosen_panel(tmp_path: Path, change: str) -> None:
     place = DashboardHome(tmp_path)
     shop = place.project("shop")
@@ -338,13 +444,20 @@ def test_history_file_opens_as_text_and_late_reads_leave_the_chosen_panel(tmp_pa
     file = f"{address}/first/d001.md"
     by_title = {row["title"]: f"history:February 2026:{row['id']}" for row in listing["display"]["history"]["months"]["February 2026"]}
     first, second = by_title["First"], by_title["Second"]
-    if change == "damaged":
+    detail = browser_read(place, file)
+    after = None
+    if change in ("damaged", "lost"):
         (folder / "first/d001.md").unlink()
+        if change == "damaged":
+            detail = browser_read(place, file)
+        else:
+            after = browser_read(place, file)
     result = opened(
         tmp_path,
         stored=json.dumps({"key": "k", "by": "project", "selection": selection}),
         answer=listing,
-        detailAnswer=browser_read(place, file),
+        detailAnswer=detail,
+        then=after,
         click=(first, second) if change == "other" else (first,),
         close=change == "close",
     )
@@ -357,13 +470,14 @@ def test_history_file_opens_as_text_and_late_reads_leave_the_chosen_panel(tmp_pa
         assert "## First" in result["texts"]
         assert "<img> https://example.invalid" in result["texts"]
         assert "https://example.invalid" not in result["links"]
-    else:
+    elif change in ("close", "other"):
         assert "<img> https://example.invalid" not in result["texts"]
-        assert result["opened"] == {"close": None, "other": second, "damaged": first}[change]
-        if change == "damaged":
-            assert any("the file is missing" in line for line in result["texts"])
-            assert any("This old note cannot be opened here." in line for line in result["texts"])
-            assert result["texts"].count("result") == 2
+        assert result["opened"] == (second if change == "other" else None)
+    else:
+        assert result["opened"] is None
+        assert result["detailTitle"] is None
+        assert result["notice"] == "The item is no longer shown."
+        assert any("history/first/d001.md: This old note cannot be opened here. the file is missing" in line for line in result["texts"])
 
 
 @pytest.mark.integration
@@ -399,27 +513,36 @@ def test_a_finished_goal_closes_only_its_panel(tmp_path: Path, keep_project: boo
 
 
 @pytest.mark.integration
-def test_closing_a_project_run_panel_ignores_its_late_read(tmp_path: Path) -> None:
+@pytest.mark.parametrize("close", [False, True])
+def test_a_project_run_panel_reads_its_milestone_while_open(tmp_path: Path, close: bool) -> None:
     place = DashboardHome(tmp_path)
     shop = place.project("shop", "Spring shop", "Payment")
     folder = shop / f".legion/state/goals/{GOAL}/milestones/{MILESTONE}"
+    description = "Customers can pay by card."
+    write_json(folder / "milestone.json", item(MILESTONE, "Payment", "active", goalId=GOAL, description=description))
     write_tasks(folder, GOAL, MILESTONE, [("1", "Card form", "active", None)])
     place.run("form", "river", shop, "Build the form", task_key=f"{MILESTONE}/1")
     key = repo_key(shop)
     before = browser_read(place)
     late = browser_read(place, key)
-    late["data"]["projects"][0]["name"] = "Stale name"
+    if close:
+        late["data"]["projects"][0]["name"] = "Stale name"
     result = opened(
         tmp_path,
         stored=json.dumps({"key": "k", "by": "project", "selection": "all"}),
         answer=before,
         detailAnswer=late,
         click=(f"project:{key}/run:form",),
-        close=True,
+        close=close,
     )
     assert ["/dashboard/view?place=" + key, "Bearer k"] in result["requests"]
-    assert "Stale name" not in result["texts"]
-    assert result["opened"] is None
+    if close:
+        assert "Stale name" not in result["texts"]
+        assert result["opened"] is None
+    else:
+        assert late["display"]["work"]["run:form"]["taskMilestone"] == f"milestone:{GOAL}/{MILESTONE}"
+        assert description in result["texts"]
+        assert result["detailTitle"] == "Build the form"
 
 
 @pytest.mark.integration
@@ -677,6 +800,7 @@ def test_the_browser_draws_each_page_and_its_older_lines(tmp_path: Path, monkeyp
         assert result["status"] == ""
         assert "An old question" in result["texts"]
         assert result["links"] == ["https://example.com/old"]
+        assert "needs" in result["classes"]  # Its heading keeps the count at the right.
         assert "Merge pull request 612" in result["texts"]
         if selection == "all":
             assert "Quiet · garden, Fern, Moss" in result["texts"]
@@ -719,24 +843,16 @@ def two_stories(tmp_path: Path, *, apart: float = 60) -> tuple[DashboardHome, st
 
 
 @pytest.mark.integration
-def test_a_newer_story_keeps_the_open_details_of_the_window(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_window_details_keep_its_story_when_now_shows_a_newer_one(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("PATH", str(tmp_path))
     _, kept, uids, readings = two_stories(tmp_path)
 
-    result = opened(tmp_path, stored=kept, click=(f"now/story:{uids[0]}",), **readings)
+    result = opened(tmp_path, stored=kept, click=(f"now/{uids[0]}",), **readings)
 
     assert "Told later." in result["texts"]
+    assert result["detailTitle"] == "Requests"
+    assert "Told first." in result["texts"]
     assert (result["opened"], result["notice"]) == (f"now/{uids[0]}", "")
-
-
-@pytest.mark.integration
-def test_a_newer_story_moves_the_focus_to_the_window(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("PATH", str(tmp_path))
-    _, kept, uids, readings = two_stories(tmp_path)
-
-    result = opened(tmp_path, stored=kept, focus=f"now/story:{uids[0]}", **readings)
-
-    assert result["focused"] == f"now/{uids[0]}"
 
 
 @pytest.mark.integration
@@ -760,18 +876,16 @@ def test_the_browser_and_the_terminal_take_the_same_of_two_stories_of_one_moment
     monkeypatch.setenv("PATH", str(tmp_path))
     place, kept, _, readings = two_stories(tmp_path, apart=0)
     selection = json.loads(kept)["selection"]
-    terminal_story = boxes(place, selection, selection.removeprefix("project:"))["now"].rows[0].id
-    chats = readings["then"]["data"]["guardians"][0]["conversations"]
-    told = next(chat["story"] for chat in chats if terminal_story == f"story:{chat['id']}")
+    terminal_story = boxes(place, selection, selection.removeprefix("project:"))["now"].rows[0]
 
     result = opened(tmp_path, stored=kept, answer=readings["then"])
 
-    assert {"Told first.", "Told later."} & set(result["texts"]) == {told}
+    assert {"Told first.", "Told later."} & set(result["texts"]) == {terminal_story.notes[0].text}
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize(("tag", "opens"), [("hr", []), ("div", ["now"])])
-def test_a_tap_on_the_line_does_not_open_now(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tag: str, opens: list[str]) -> None:
+@pytest.mark.parametrize(("tag", "opens"), [("hr", []), (".story-preview", []), ("div", ["now"])])
+def test_only_a_tap_outside_the_story_or_line_opens_now(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tag: str, opens: list[str]) -> None:
     monkeypatch.setenv("PATH", str(tmp_path))
     _, kept, _, readings = two_stories(tmp_path)
 
