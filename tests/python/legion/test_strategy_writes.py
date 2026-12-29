@@ -2551,9 +2551,7 @@ def test_the_first_small_request_is_one_commit_and_list_tags_can_finish_it(share
     assert again["item"]["id"] == "2"
 
 
-@pytest.mark.integration
-@pytest.mark.skipif(sys.platform != "win32", reason="Windows Git path limit")
-def test_a_small_request_can_be_saved_and_finished_under_a_long_windows_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def make_long_windows_repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, Path]:
     task_file = Path(".legion/state") / SMALL_FOLDER / "tasks/1.json"
     repo = tmp_path / ("p" * (275 - len(str(tmp_path / task_file)) - 1))
     assert len(str(repo / task_file)) >= 275
@@ -2564,12 +2562,18 @@ def test_a_small_request_can_be_saved_and_finished_under_a_long_windows_path(tmp
     git(repo, "add", "-A")
     git(repo, "commit", "--quiet", "-m", "Fixture")
     authorize(repo, monkeypatch)
+    return repo, repo / task_file
 
+
+@pytest.mark.integration
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows Git path limit")
+def test_a_small_request_can_be_saved_and_finished_under_a_long_windows_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    repo, task_file = make_long_windows_repo(tmp_path, monkeypatch)
     task = mcp_write(repo, "goals_write", **SMALL_INPUT, tags=goals_list(repo).tags)["item"]
-    assert (repo / task_file).is_file()
+    assert task_file.is_file()
     finished = mcp_write(repo, "goals_write", action="move", item=move_item(task, "done"), tags=goals_list(repo).tags)
     assert finished["outcome"] == "done"
-    assert not (repo / task_file).exists()
+    assert not task_file.exists()
     [closed] = [row for row in goals_list(repo, True).closed if row.id == f"{SMALL_MILESTONE}/1"]
     assert closed.title == "Fix the links"
     assert git(repo, "status", "--porcelain", "--", ".legion/state") == ""

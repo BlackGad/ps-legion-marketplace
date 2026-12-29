@@ -385,7 +385,7 @@ For the CLI commands in the JSON table, exit 0 means success, including when `wa
 | `Read current context with …` | Make the named calls and fetch every page, then retry the write. |
 | `repair runs only in the main checkout` | Run `legion repair` from the main checkout. |
 | `roadmap writes run only in the main checkout` | Run the strategy write from the main checkout, not a linked worktree. |
-| `commit or restore <path> first` or `commit or unstage <path> first` | A finish, move or pick-up would delete a file whose content differs from the last commit, or that is untracked, ignored, missing on disk, or staged. Ask the owner to save, restore or unstage it in Git, then retry. |
+| `commit or restore <path> first` or `commit or unstage <path> first` | A finish, move or pick-up would delete a file whose content differs from the last commit, or that is untracked, ignored, missing on disk, or staged. Ask the owner to save, restore or unstage it in Git, then retry. Start those Git commands with `git -c core.longpaths=true -C .legion/state` from the main checkout. |
 | `<path> already exists; read it first` or `links are not followed` | A new file already exists, or a link affects the activity store or a write path. Read the state, then retry or ask the owner. |
 | `<path> changed between scan and write; try again` | Re-read the named file before retrying. |
 | `changed while Legion was writing: <path>; nothing was committed` or `strategy change could not be committed; check Git, then follow Stopped write in the legion-overseer read-tools reference before any retry` | Files named after `already written:` stay in place. Follow the [stopped write rule](plugins/legion/skills/legion-overseer/references/read-tools.md#stopped-write) before retrying. |

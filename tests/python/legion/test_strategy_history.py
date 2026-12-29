@@ -2,7 +2,9 @@
 
 import json
 import re
+import shlex
 import shutil
+import sys
 from collections.abc import Callable
 from datetime import datetime, tzinfo
 from pathlib import Path
@@ -10,7 +12,8 @@ from typing import Any
 
 import pytest
 from launch_fakes import fixture_caller
-from legion.core._run import RunResult
+from legion.core._run import RunResult, run_command
+from legion.services.repository._repository import reference
 from legion.services.stores import Stores
 from legion.services.strategy import (
     StrategyError,
@@ -35,12 +38,14 @@ from strategy_fixtures import (
 )
 from test_strategy_writes import (
     FORCE_MILESTONE,
+    SMALL_INPUT,
     Mode,
     call,
     force_finish,
     force_write,
     git,
     inject_once,
+    make_long_windows_repo,
     make_repo,
     mcp_write,
     move_item,
@@ -360,17 +365,55 @@ def follow_stopped_write(repo: Path, aside: Path) -> bool:
     tag = re.match(r"an earlier write was interrupted: (\w+)", message)
     assert tag is not None
     files = message.split("\nfiles: ")[1].split("\n")[0].split(", ")
-    committed = bool(git(state, "log", "--format=%H", f"--grep=^Legion-Tag: {tag[1]}$"))
+    recipe = reference("read-tools.md").split("### Stopped write\n", 1)[1].split("\n### ", 1)[0]
+    log, status, ls_tree, reset, checkout = re.findall(r"`(git [^`]+)`", recipe)
+
+    def run(command: str) -> str:
+        program, *arguments = shlex.split(command)
+        result = run_command(program, arguments, cwd=repo)
+        assert result.exit_code == 0, result.error
+        return result.output
+
+    committed = bool(run(log.replace("<tag>", tag[1])))
     if not committed:
-        known = git(state, "ls-tree", "-r", "--name-only", "HEAD", "--", *files).splitlines()
+        run(status)
+        listed = shlex.join(files)
+        known = run(ls_tree.replace("<listed files>", listed)).splitlines()
         aside.mkdir()
         for number, name in enumerate(files):
             if name not in known and (state / name).exists():
                 shutil.move(state / name, aside / f"{number}-{Path(name).name}")
-        git(state, "reset", "--quiet", "HEAD", "--", *files)
-        git(state, "checkout", "--quiet", "HEAD", "--", *known)
+        run(reset.replace("<listed files>", listed))
+        if known:
+            run(checkout.replace("<files ls-tree printed>", shlex.join(known)))
     repair(repo, Stores(repo.parent), fixture_caller(repo.parent))
     return committed
+
+
+@pytest.mark.integration
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows Git path limit")
+def test_a_stopped_finish_recovers_under_a_long_windows_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    repo, task_file = make_long_windows_repo(tmp_path, monkeypatch)
+    task = mcp_write(repo, "goals_write", **SMALL_INPUT, tags=goals_list(repo).tags)["item"]
+    before = task_file.read_bytes()
+    head = git(repo, "rev-parse", "HEAD")
+    request = {"action": "move", "item": move_item(task, "done")}
+    with monkeypatch.context() as patch:
+        fail_commit(patch, repo / ".legion/state")
+        failed, message = call(repo, "goals_write", {**request, "tags": goals_list(repo).tags})
+    assert failed
+    assert "could not be committed" in message
+    assert git(repo, "rev-parse", "HEAD") == head
+    staged = git(repo, "diff", "--cached", "--name-only", "--", ".legion/state").splitlines()
+    assert task_file.relative_to(repo).as_posix() in staged
+    assert not task_file.exists()
+
+    assert not follow_stopped_write(repo, tmp_path / "aside")
+    assert task_file.read_bytes() == before
+    assert mcp_write(repo, "goals_write", **request, tags=goals_list(repo).tags)["outcome"] == "done"
+    assert not task_file.exists()
+    assert git(repo, "status", "--porcelain", "--untracked-files=all", "--", ".legion/state") == ""
+    assert "core.longpaths" not in git(repo, "config", "--get-regexp", "^core[.]")
 
 
 @pytest.mark.integration
