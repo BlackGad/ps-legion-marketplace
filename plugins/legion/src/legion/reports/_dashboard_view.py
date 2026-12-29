@@ -17,7 +17,7 @@ from legion.console._page_entry import PageEntry
 from legion.console._widget_book import WidgetBook
 from legion.reports._dashboard_history import history_boxes, history_detail
 from legion.reports._dashboard_needs import needs_box, needs_text, total
-from legion.reports._dashboard_roadmap import ProjectDisplay, list_badge, project_display
+from legion.reports._dashboard_roadmap import list_badge, project_display
 from legion.reports._dashboard_work import (
     NO_PROJECT,
     Work,

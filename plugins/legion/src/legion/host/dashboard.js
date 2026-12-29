@@ -530,10 +530,11 @@ const pageNames = {goals:"Goals", backlog:"Backlog", history:"History"};
 function historyPanel(row) {
   const openedFile = historyPage?.opened;
   const loaded = openedFile && openedFile.address === openedProject;
-  title(row ? row.kind + " · " + row.day + " " + row.month : "History", row?.title ?? openedFile?.name);
-  if (row?.dropped) element("div", details, "dropped", "low");
+  title(row ? row.kind[0].toUpperCase() + row.kind.slice(1) : "History", row?.title ?? openedFile?.name);
+  if (row) element("div", details, row.outcome + " · " + row.when, "muted");
+  if (row?.why && (row.legacy || !loaded)) element("div", details, row.why, "reason");
   if (!loaded) {
-    element("div", details, row?.address ? "Loading…" : row?.why, "reason");
+    if (row?.address) element("div", details, "Loading…", "muted");
     return;
   }
   const block = element("pre", details, null, "history-text");
@@ -554,8 +555,8 @@ function historyView() {
     const card = element("section", view, null, "project-box");
     element("h2", card, month);
     for (const row of rows) {
-      const node = opener(card, "history:" + month + ":" + row.id, null, () => historyPanel({...row, month}), "row", row.address);
-      split(node, row.day + "  " + row.kind + "  " + row.title, row.dropped ? "dropped" : "", "low");
+      const node = opener(card, "history:" + month + ":" + row.id, null, () => historyPanel(row), "row", row.address);
+      split(node, row.day + "  " + row.kind + "  " + row.title, row.outcome === "done" ? "" : row.outcome, "low");
       if (row.inside) element("div", node, row.inside, "description muted");
     }
   }

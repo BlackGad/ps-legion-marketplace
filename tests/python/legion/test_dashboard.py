@@ -188,7 +188,7 @@ def test_history_page_reads_one_list_and_shows_only_the_opened_text(tmp_path: Pa
     detail_book = DashboardPage(source, color=False).read(entry)
     assert detail_book.open_detail is not None
     assert "## Old note\n\n<img> https://example.invalid" in drawn_view(detail_book.open_detail)
-    assert "no closed item names this file" in json.dumps(browser_read(place, f"{address}/invented.md"))
+    assert "This file is no longer in the history." in json.dumps(browser_read(place, f"{address}/invented.md"))
     (folder / modern).write_text("---\nlegion-history: bad\n", encoding="utf-8")
     damaged = browser_read(place, f"{address}/{modern}")
     assert "not a history header" in json.dumps(damaged)
@@ -197,6 +197,50 @@ def test_history_page_reads_one_list_and_shows_only_the_opened_text(tmp_path: Pa
     missing = browser_read(place, entry)
     assert "the file is missing" in json.dumps(missing)
     assert "Winter shop" in json.dumps(missing)
+
+
+def test_history_goal_reads_in_plain_words(place: DashboardHome) -> None:
+    shop = place.project("shop")
+    folder = shop / ".legion/state/history"
+    folder.mkdir(parents=True)
+    name = "20260719-1000-goal-checkout.md"
+    (folder / name).write_text(
+        f'---\nlegion-history: 1\nkind: "goal"\nid: "{GOAL}"\ntitle: "Improve checkout"\noutcome: "done"\n'
+        'closed: "2026-07-19T10:00:00Z"\nfinished: "2026-07-19T10:00:00Z"\nresult: "Orders get a receipt.\\nCustomers can track it."\n'
+        'tracker: {"provider": "github", "id": "142"}\nfromBacklog: "20260101-100000-a001"\n'
+        'customField: "Keep this text"\n---\n\n# Improve checkout\n\n'
+        "## Owner's words\n> Show the order number.\n\n## Inside\n\n"
+        '### Milestone: Receipt delivery\n- id: "20260501-100100-a001"\n- outcome: "done"\n- finished: "2026-07-18T10:20:30Z"\n- result: "The receipt arrives."\n'
+        '> Try it on a phone.\n\n#### Task 1: Sign-up field\n- outcome: "done"\n> not recorded\n\n'
+        '### Milestone: Old gallery\n- outcome: "dropped"\n- reason: "The new gallery is ready."\n> not recorded\n',
+        encoding="utf-8",
+    )
+    address = f"{repo_key(shop)}/history"
+    book = DashboardPage(report(place), color=False).read(f"{address}/{name}")
+    [box] = [box for piece in book.view(f"project:{address}").pieces if isinstance(piece, BoxGrid) for column in piece.columns for box in column]
+    [row] = box.rows
+    assert row.detail is not None
+    panel = drawn_view(row.detail)
+    for label in (
+        "done · 19 July 2026",
+        "What came out",
+        "Orders get a receipt.\nCustomers can track it.",
+        "GitHub 142",
+        "Came from the backlog",
+        'customField: "Keep this text"',
+        "Your words",
+        "Receipt delivery · done",
+        "18 July 2026 at 10:20:30 UTC",
+        "1 Sign-up field · done",
+        "Old gallery · dropped",
+        "Why it was dropped",
+        "The new gallery is ready.",
+    ):
+        assert label in panel
+    assert panel.index("What came out") < panel.index("Your words") < panel.index("Receipt delivery")
+    assert panel.count("Improve checkout") == 1
+    assert panel.count("Your words") == 2
+    assert all(label not in panel for label in ("---", "legion-history", GOAL, "not recorded", "2026-07-19T10"))
 
 
 @pytest.mark.integration
@@ -209,7 +253,13 @@ def test_live_history_keeps_an_open_panel_when_its_file_is_damaged(place: Dashbo
         '---\nlegion-history: 1\nkind: "goal"\nid: "' + GOAL + '"\ntitle: "Catalogue"\noutcome: "done"\nclosed: "2026-03-14T15:53:00Z"\n---\n> Prices are up to date.\n',
         encoding="utf-8",
     )
-    (folder / "goals-2026.md").write_text("| old | goal | Receipts | - | 2026-01-04 | done | Signed | - |\n", encoding="utf-8")
+    (folder / "note.md").write_bytes(b"The same old note.\n")
+    (folder / "goals-2026.md").write_text(
+        "| end | goal | Receipts | - | 2026-01-04 | done | Signed at the end | - |\n"
+        "| first | milestone | Second step | - | 2026-03-13 | done | Two | note.md |\n"
+        "| second | milestone | First step | - | 2026-03-13 | done | One | note.md |\n",
+        encoding="utf-8",
+    )
     page = DashboardPage(report(place), color=False, interval=0.05)
     with terminal(monkeypatch, None, columns=96, rows=30) as screen, ThreadPoolExecutor(max_workers=1) as driver:
         pipe = cast(PipeInput, get_app_session().input)
@@ -236,6 +286,8 @@ def test_live_history_keeps_an_open_panel_when_its_file_is_damaged(place: Dashbo
                 see("not a history header")
                 pipe.send_text("\x1b")
                 see("Receipts")
+                pipe.send_text("\x1b[C\x1b[B\x1b[B\r")
+                see("Signed at the end")
             finally:
                 pipe.send_text("\x03")
 

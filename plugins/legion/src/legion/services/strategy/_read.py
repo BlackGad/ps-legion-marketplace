@@ -403,7 +403,7 @@ def history_outline(repo: Path, roadmap: GoalList) -> dict[str, MilestoneHistory
     # Only legacy rows name parents. Read closed goals when their titles could make those rows ambiguous.
     parents = {row.parent for row in rows if row.kind == "milestone"}
     if any(goal.title in parents and goal.status not in ("done", "dropped") for goal in roadmap.goals):
-        rows += reader.file_items(path for path in reader.history_files() if _history.closed_kind(path.name) == "goal")
+        rows += reader.file_items(path for path in reader.history_files() if _history.closed_kind(path.name) in ("goal", None))
     return _milestone_history(roadmap, rows, reader.problems)
 
 
@@ -435,34 +435,28 @@ def closed_list(repo: Path, roadmap: GoalList | None = None, *, name: str | None
 
 def _open_history(reader: _Reader, items: list[ClosedItem], name: str) -> HistoryFile:
     file = f"history/{name}"
-    missing = f"{file}: no closed item names this file"
+    missing = "This file is no longer in the history."
+    old_note = "This old note cannot be opened here."
+    matches = [item for item in items if item.file == file]
+    legacy = any(item.closed is None for item in matches)
     if not name.endswith(".md") or re.search(r"[:\\\x00-\x1f]", name) or any(not part or part.endswith((".", " ")) for part in name.split("/")):
-        return HistoryFile(name, problem=missing)
-    if not any(item.file == file for item in items):
-        problem = next((problem for problem in reader.problems if problem.startswith(file + ": ")), missing)
-        return HistoryFile(name, problem=problem)
+        return HistoryFile(name, problem=old_note if legacy else missing)
+    problem = next((problem for problem in reader.problems if problem.startswith(file + ": ")), None)
+    if not matches or problem is not None:
+        if legacy and problem is not None:
+            problem = f"{old_note} {problem.removeprefix(file + ': ')}"
+        return HistoryFile(name, problem=problem or missing)
     path = reader.root / file
     try:
         if path in reader.read:
             reader.check_history_file(path)
         data = reader._bytes(path)
-        # Files found in the scan were already parsed, including any problems with a marked file.
-        if problem := next((problem for problem in reader.problems if problem.startswith(file + ": ")), None):
-            return HistoryFile(name, problem=problem)
         if "/" in name:
             _history.read(path.name, data)
         return HistoryFile(name, text=data.decode("utf-8"))
     except (OSError, ValueError) as error:
-        return HistoryFile(name, problem=f"{file}: {_first_line(error)}")
-
-
-def history_text(repo: Path, name: str) -> str:
-    opened = closed_list(repo, name=name).opened
-    assert opened is not None
-    if opened.problem is not None:
-        raise StrategyError(opened.problem)
-    assert opened.text is not None
-    return opened.text
+        message = f"{old_note} {_first_line(error)}" if legacy else f"{file}: {_first_line(error)}"
+        return HistoryFile(name, problem=message)
 
 
 def goals_list(repo: Path, all_items: bool = False, state: StateFiles | None = None) -> GoalList:

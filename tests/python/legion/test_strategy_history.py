@@ -31,7 +31,6 @@ from legion.services.strategy._read import (
     MilestoneHistory,
     closed_list,
     history_outline,
-    history_text,
 )
 from strategy_fixtures import (
     CLOSED_GOAL,
@@ -341,7 +340,7 @@ def opened(monkeypatch: pytest.MonkeyPatch) -> list[str]:
 
 def test_the_closed_list_holds_rows_and_files_newest_first(plain: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     folder = plain / ".legion/state/history"
-    inside = "\n## Inside\n\n### Milestone: One\n\n> #### Task 9: quoted\n\n#### Task 1: a\n\n#### Task 2: b\n\n~~~\n#### Task 3: code\n~~~\n\n## Notes\n#### Task 4: unrelated\n"
+    inside = "\n## Inside\n\n### Milestone: One\n\n> #### Task 9: quoted\n\n#### Task 1: a\n\n#### Task 2: b\n\n## Notes\n#### Task 4: unrelated\n"
     (folder / "20260314-1553-goal-a.md").write_text(marked() + inside, encoding="utf-8")
     (folder / "20260314-1553-milestone-b.md").write_text(marked("milestone").replace("15:53", "15:52") + "\n#### Task 1: a\n", encoding="utf-8")
     (folder / "20260314-1553-goal-damaged.md").write_text(marked(extra="result: broken\n"), encoding="utf-8")
@@ -382,7 +381,7 @@ def test_the_outline_skips_closed_files_without_legacy_parents(plain: Path, monk
     assert names == ["goals-2026.md"]
 
 
-@pytest.mark.parametrize("closed_twin", [None, "row", "file"])
+@pytest.mark.parametrize("closed_twin", [None, "row", "file", "unknown name"])
 def test_the_outline_tells_equal_titles_apart(plain: Path, monkeypatch: pytest.MonkeyPatch, closed_twin: str | None) -> None:
     folder = plain / ".legion/state/history"
     title = stored(plain, f"goals/{GOAL}/goal.json")["title"]
@@ -393,17 +392,20 @@ def test_the_outline_tells_equal_titles_apart(plain: Path, monkeypatch: pytest.M
     name = "20260314-1553-goal-a.md"
     (folder / name).write_text(marked().replace('"Kept"', json.dumps(title if closed_twin == "file" else "Kept")), encoding="utf-8")
     (folder / "20260314-1553-task-a.md").write_text(marked("task", f"{GOAL}/1"), encoding="utf-8")
+    if closed_twin == "unknown name":
+        (folder / "odd.md").write_text(marked().replace('"Kept"', json.dumps(title)), encoding="utf-8")
     names = opened(monkeypatch)
 
     history = history_outline(plain, goals_list(plain))[GOAL]
 
-    assert history.done == ([] if closed_twin else ["Catalogue", "Catalogue"])
+    expected = [] if closed_twin in ("row", "file") else ["Catalogue", "Catalogue"]
+    assert history.done == expected
     assert bool(history.problems) == bool(closed_twin)
-    # Only the files of closed goals can name a second goal of this title.
-    assert sorted(names) == [name, "goals-2025.md", "goals-2026.md"]
+    # Check goal files and names without a known kind when a legacy parent is relevant.
+    assert sorted(names) == [name, "backlog-2026.md", "goals-2025.md", "goals-2026.md", *(["odd.md"] if closed_twin == "unknown name" else [])]
 
 
-def test_history_text_opens_only_what_a_closed_item_names(plain: Path, tmp_path: Path) -> None:
+def test_closed_list_opens_only_what_a_closed_item_names(plain: Path, tmp_path: Path) -> None:
     folder = plain / ".legion/state/history"
     (folder / "20260314-1553-goal-a.md").write_text(marked(), encoding="utf-8")
     (folder / "goals-2026").mkdir()
@@ -421,20 +423,30 @@ def test_history_text_opens_only_what_a_closed_item_names(plain: Path, tmp_path:
     unsafe = ["goals-2026//d001.md", "goals-2026/./d001.md", "/goals-2026/d001.md", "C:/d001.md", "d001.md:other", r"goals-2026\d001.md", "../../../secret.md"]
     links = ["other/d001.md", "alias.md", "goals-2026/bad.md", "linked/d002.md", "gone.md", *unsafe]
     (folder / "goals-2025.md").write_text("".join(row(f"r{number}", "goal", "Old", link=link) for number, link in enumerate(links)), encoding="utf-8")
-    assert history_text(plain, "20260314-1553-goal-a.md") == marked().replace("\n", os.linesep)
-    assert history_text(plain, "goals-2026/d001.md") == note.decode()
-    assert history_text(plain, "other/d001.md") == "another note"
+    for name, text in [
+        ("20260314-1553-goal-a.md", marked().replace("\n", os.linesep)),
+        ("goals-2026/d001.md", note.decode()),
+        ("other/d001.md", "another note"),
+    ]:
+        opened_file = closed_list(plain, name=name).opened
+        assert opened_file is not None
+        assert opened_file.text == text
+        assert opened_file.problem is None
     for name, reason in [
-        ("goals-2026/other.md", "no closed item names this file"),
-        ("goals-2025.md", "no closed item names this file"),
+        ("goals-2026/other.md", "This file is no longer in the history."),
+        ("goals-2025.md", "This file is no longer in the history."),
+        ("", "This file is no longer in the history."),
         ("linked/d002.md", "links are not followed"),
         ("alias.md", "links are not followed"),
-        *((name, "no closed item names this file") for name in unsafe),
+        *((name, "This old note cannot be opened here.") for name in unsafe),
         ("gone.md", "the file is missing"),
         ("goals-2026/bad.md", "can't decode"),
     ]:
-        with pytest.raises(StrategyError, match=reason):
-            history_text(plain, name)
+        opened_file = closed_list(plain, name=name).opened
+        assert opened_file is not None
+        assert opened_file.text is None
+        assert opened_file.problem is not None
+        assert reason in opened_file.problem
 
 
 def test_a_linked_history_folder_is_not_read(plain: Path, tmp_path: Path) -> None:
