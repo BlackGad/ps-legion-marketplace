@@ -82,7 +82,7 @@ def test_lines_and_letters_wait_for_the_owner_newest_first(place: DashboardHome)
     assert "open chats" not in everything
     page = boxes(place, f"project:{repo_key(shop)}", repo_key(shop))
     assert rows(page["needs-you"]) == ["Merge pull request 612, the card form", "Letter in shop"]
-    assert [row.label.parts[-1].text for row in page["now"].rows] == ["Hosts"]
+    assert ["".join(part.text for part in row.label.parts).strip() for row in page["now"].rows] == ["Hosts · River"]
     guardian = boxes(place, "guardian:river")
     assert rows(guardian["needs-you"]) == ["Which of the three hosts do we rent?", "Merge pull request 612, the card form"]
     assert "Open chat · " in drawn_view(book(place).view("guardian:river"))

@@ -13,6 +13,7 @@ from legion.core._home import repo_key, settings_path
 from legion.core._launch_writer import publish_launch
 from legion.host._dashboard_door import PAGE
 from test_dashboard import browser_read, drawn, report
+from test_dashboard_needs import boxes
 
 # Every unknown part of the page accepts anything, so only the status line, the tab storage and the requests are real.
 STAND_IN = r"""
@@ -239,7 +240,7 @@ def test_the_browser_draws_now_as_story_windows_and_runs(tmp_path: Path, monkeyp
     assert texts.index("Story · ") < texts.index("First.\nSecond.") < texts.index("Requests") < texts.index("Free") < texts.index("Test cards")
 
 
-def two_stories(tmp_path: Path) -> tuple[DashboardHome, str, list[str], dict]:
+def two_stories(tmp_path: Path, *, apart: float = 60) -> tuple[DashboardHome, str, list[str], dict]:
     # A project with two windows: the first has told its story, the second has not yet.
     place = DashboardHome(tmp_path)
     place.guardian("River")
@@ -247,11 +248,12 @@ def two_stories(tmp_path: Path) -> tuple[DashboardHome, str, list[str], dict]:
     settings_path(place.home).parent.mkdir(parents=True, exist_ok=True)
     settings_path(place.home).write_text('{"schemaVersion": 1, "agents": [], "guardian_story": true}', "utf-8")
     windows = [place.launch("river", "Requests", shop), place.launch("river", "Receipts", shop, pid=os.getppid())]
-    publish_launch(place.home, replace(windows[0], story_on=True, story="Told first.", story_at=time.time() - 60))
+    now = time.time()
+    publish_launch(place.home, replace(windows[0], story_on=True, story="Told first.", story_at=now - apart))
     uids = [f"chat:{window.session_id}:{window.conversation_id}" for window in windows]
     kept = json.dumps({"key": "k", "by": "project", "selection": f"project:{repo_key(shop)}"})
     before = browser_read(place, repo_key(shop))
-    publish_launch(place.home, replace(windows[1], story_on=True, story="Told later.", story_at=time.time()))
+    publish_launch(place.home, replace(windows[1], story_on=True, story="Told later.", story_at=now))
     return place, kept, uids, {"answer": before, "then": browser_read(place, repo_key(shop))}
 
 
@@ -290,6 +292,20 @@ def test_the_browser_takes_the_newest_story_to_the_microsecond(tmp_path: Path, m
         assert "Told later." in result["texts"]
         assert "Told first." not in result["texts"]
         answer["data"]["guardians"][0]["conversations"].reverse()
+
+
+@pytest.mark.integration
+def test_the_browser_and_the_terminal_take_the_same_of_two_stories_of_one_moment(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("PATH", str(tmp_path))
+    place, kept, _, readings = two_stories(tmp_path, apart=0)
+    selection = json.loads(kept)["selection"]
+    terminal_story = boxes(place, selection, selection.removeprefix("project:"))["now"].rows[0].id
+    chats = readings["then"]["data"]["guardians"][0]["conversations"]
+    told = next(chat["story"] for chat in chats if terminal_story == f"story:{chat['id']}")
+
+    result = opened(tmp_path, stored=kept, answer=readings["then"])
+
+    assert {"Told first.", "Told later."} & set(result["texts"]) == {told}
 
 
 @pytest.mark.integration

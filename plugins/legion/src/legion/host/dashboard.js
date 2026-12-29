@@ -292,8 +292,8 @@ function storyCard(parent, item) {
 // A project's Now: the newest story, the windows and the runs, with a line between those that have rows.
 function nowBlocks(parent, items, box) {
   const windows = items.filter(item => item.session);
-  // The times are UTC text to the microsecond. Without the Z they sort as text.
-  const told = windows.filter(item => display[item.uid].story.length).sort((a, b) => a.story_at.slice(0, -1) < b.story_at.slice(0, -1) ? 1 : -1)[0];
+  // The times are UTC text to the microsecond. Without the Z they sort as text. Equal times keep their order, as in the terminal.
+  const told = windows.filter(item => display[item.uid].story.length).sort((a, b) => { const x = a.story_at.slice(0, -1), y = b.story_at.slice(0, -1); return x < y ? 1 : x > y ? -1 : 0; })[0];
   const blocks = [
     told ? [() => storyCard(box("story:" + told.uid, told, "work"), told)] : [],
     windows.map(item => () => windowCard(box(item.uid, item, "work window"), item)),
@@ -743,7 +743,7 @@ function draw() {
   if (group) focusView(group);
   else allWork();
   // A story that gave way to a newer one leaves what was open or focused on its window's row.
-  const kept = id => id && !find(id) ? id.replace("now/story:", "now/") : id;
+  const kept = id => id && !find(id) ? id.replace(/^now\/story:/, "now/") : id;
   opened = kept(opened);
   focus = kept(focus);
   if (opened) {

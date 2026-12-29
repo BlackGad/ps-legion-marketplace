@@ -639,7 +639,8 @@ def test_live_dashboard_refreshes_and_reports_partial_failures(place: DashboardH
                     eventually(lambda: "Conversation" in current() and "Last activity" in current(), "first conversation open", timeout=5)
                     output = len(screen.getvalue())
                     count = len(calls)
-                    eventually(lambda: len(calls) >= count + 3, "repeated unchanged reads", timeout=5)
+                    # The page pauses ten times as long as its last read took, so three reads need the full wait.
+                    eventually(lambda: len(calls) >= count + 3, "repeated unchanged reads")
                     assert not re.sub(r"\x1b\[[?0-9;]*[A-Za-z]", "", screen.getvalue()[output:]).strip()
                     assert "Conversation" in current()
                     assert "Payment page" in current()
