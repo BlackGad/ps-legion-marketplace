@@ -86,12 +86,13 @@ class Reader:
             emoji = sticker.get("emoji")
             manifest["text"] = f"Sticker: {emoji}" if emoji else "Sticker"
             data["informational"] = True
+        file_answer = ""
         with TemporaryDirectory(dir=self.downloads) as stage:
+            paths = []
             try:
                 item = self.attachment(message)
                 if not item and "text" not in message and not (sticker and sticker.get("emoji")):
                     raise ValueError
-                paths = []
                 if item:
                     path = Path(stage) / "media"
                     manifest["parts"] = [await self.download(item, path)]
@@ -101,9 +102,14 @@ class Reader:
                     await self.answer(message, "Legion cannot carry this kind of message.")
                 return
             except FileUnavailableError as error:
-                await self.answer(message, str(error) or "This file is no longer available.")
-                return
+                file_answer = str(error) or "This file is no longer available."
+                if edit is None:
+                    await self.answer(message, file_answer)
+                    return
+                data["informational"] = True
             receipt = await letter(data, paths)
+        if file_answer:
+            await self.answer(message, file_answer)
         if isinstance(receipt, dict) and (answer := receipt.get("answer")):
             await self.answer(message, answer)
 

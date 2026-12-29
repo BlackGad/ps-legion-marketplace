@@ -25,8 +25,8 @@ from legion.services.post._topics import Topics
 TEST_TEXT = "This is a test message from Legion."
 
 
-def carries(capabilities: frozenset[str], manifest: Manifest) -> bool:
-    return (not manifest.text or "text" in capabilities) and (not manifest.parts or "files" in capabilities)
+def carries(capabilities: frozenset[str], *, needs_text: bool, needs_files: bool) -> bool:
+    return (not needs_text or "text" in capabilities) and (not needs_files or "files" in capabilities)
 
 
 @dataclass(eq=False)
@@ -79,7 +79,7 @@ class Queue:
             self.entries.fail(db, row["id"], at, "topic_changed")
             return False
         capabilities = target.channel.capabilities.outgoing
-        if (row["needs_text"] and "text" not in capabilities) or (row["needs_files"] and "files" not in capabilities) or (row["kind"] == "reaction" and "emojis" not in capabilities):
+        if not carries(capabilities, needs_text=bool(row["needs_text"]), needs_files=bool(row["needs_files"])) or (row["kind"] == "reaction" and "emojis" not in capabilities):
             self.entries.fail(db, row["id"], at, "message_unsupported")
             return False
         return (not row["topic"] or target.established) and target.usable(addresses, row["guardian"], None if follows_epoch else repository)

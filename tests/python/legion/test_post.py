@@ -561,6 +561,26 @@ def test_post_starts_fresh_from_a_format_two_store_with_nothing_open(tmp_path: P
         assert [item.letter_id for item in post.letters.waiting(_FIRST)] == [letter]
 
 
+@pytest.mark.parametrize("own_program", [False, True])
+def test_store_update_identifies_channels_from_the_summary_view(tmp_path: Path, own_program: bool) -> None:
+    folder = storage(tmp_path)
+    folder.mkdir(parents=True)
+    with closing(sqlite3.connect(folder / "index.sqlite3")) as db, db:
+        db.execute("PRAGMA user_version = 99")
+        db.execute("CREATE VIEW post_update_letters AS SELECT NULL AS destination, NULL AS taken_guardian WHERE 0")
+        db.execute("CREATE VIEW post_update_outgoing AS SELECT 1 WHERE 0")
+        db.execute("CREATE TABLE channel_flags (name TEXT, own_program INTEGER)")
+        db.execute("INSERT INTO channel_flags VALUES ('Example', ?)", [own_program])
+        db.execute("CREATE VIEW post_update_channels AS SELECT name, own_program FROM channel_flags")
+
+    notice = check_store_format(tmp_path, {STORE_FORMAT})
+
+    assert notice is not None
+    channel = "own program" if own_program else "channel"
+    assert f"Connect these again after updating ({channel} Example)." in notice
+    assert ("Stop their old keys at the provider." in notice) == (not own_program)
+
+
 @pytest.mark.parametrize(
     ("state", "message"),
     [
