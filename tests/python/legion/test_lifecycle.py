@@ -300,9 +300,11 @@ def test_update_process_preserves_open_letters(lifecycle: Lifecycle) -> None:
 
 
 @pytest.fixture
-def recorded_tool_commands(monkeypatch: pytest.MonkeyPatch) -> None:
+def recorded_tool_commands(monkeypatch: pytest.MonkeyPatch, launcher_parents: list[_process.ProcessInfo]) -> None:
     # Feed the CLI and uv responses through the process adapter. Use the same fake
     # programs as the integration cases so the listing formats and fixture files agree.
+    launchers: set[Path] = set()
+
     def invoke(
         command: str,
         arguments: Sequence[str],
@@ -329,6 +331,9 @@ def recorded_tool_commands(monkeypatch: pytest.MonkeyPatch) -> None:
                 invocation.setattr(os, "environ", dict(env))
             if tool == "uv":
                 code = fake_uv.main(list(arguments))
+                if arguments[:2] == ["tool", "install"] and code == 0:
+                    launcher = Path(os.environ["UV_TOOL_BIN_DIR"]) / ("legion.exe" if sys.platform == "win32" else "legion")
+                    launchers.add(launcher)
             else:
                 assert tool in CONFIG, command
                 code = fake_cli.main(tool, list(arguments))
@@ -338,10 +343,34 @@ def recorded_tool_commands(monkeypatch: pytest.MonkeyPatch) -> None:
                 progress(line)
         return RunResult(exit_code=code, output=output, error=err.getvalue(), timed_out=False)
 
+    run = subprocess.run
+
+    def smoke_test(command: list[str], **options: Any) -> subprocess.CompletedProcess[Any]:
+        launcher = Path(command[0])
+        if command[1:] == ["--version"] and launcher in launchers:
+            return subprocess.CompletedProcess(command, 0 if launcher.is_file() else 1)
+        return run(command, **options)
+
+    monkeypatch.setattr(subprocess, "run", smoke_test)
+    # These cases run in one pytest process with a fixture home and a fixed parent chain.
+    ancestors = _process.ancestors
+
+    def process_parents(pid: int, lookup: _process.Lookup | None = None) -> list[_process.ProcessInfo]:
+        if pid == os.getpid() and lookup is None:
+            return launcher_parents.copy()
+        return ancestors(pid, lookup)
+
+    monkeypatch.setattr(_process, "ancestors", process_parents)
+    monkeypatch.setattr(_user_path, "persistent_folders", lambda: [folder for folder in _user_path.user_path().split(";") if folder])
     monkeypatch.setattr(_tool_version, "run_command", invoke)
     monkeypatch.setattr(_plugins, "run_command", invoke)
     monkeypatch.setattr(_uv_tool, "run_command", invoke)
     monkeypatch.setattr(_constraints, "run_command", invoke)
+
+
+@pytest.fixture(scope="module")
+def launcher_parents() -> list[_process.ProcessInfo]:
+    return _process.ancestors(os.getpid())
 
 
 @pytest.mark.usefixtures("recorded_tool_commands")
@@ -4397,6 +4426,7 @@ def test_status_path_repair_clears_the_row(lifecycle: Lifecycle, monkeypatch: py
     assert [args[:2] for args in calls(lifecycle.uv.with_suffix(".log"))].count(["tool", "install"]) == 1
 
 
+@pytest.mark.usefixtures("recorded_tool_commands")
 @pytest.mark.usefixtures("recorded_tool_commands")
 def test_install_repairs_a_damaged_knowledge_registry(lifecycle: Lifecycle) -> None:
     lifecycle.install()
