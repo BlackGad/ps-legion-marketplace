@@ -120,7 +120,7 @@ process.once("beforeExit", async () => {
   if (scenario.flush) setImmediate(() => read());
 });
 process.on("exit", () => {
-  const drawn = {projects: projects(), descriptions: descriptions(), texts: strings("textContent"), links: strings("href")};
+  const drawn = {projects: projects(), descriptions: descriptions(), texts: strings("textContent"), links: strings("href"), classes: strings("className")};
   const titles = made.filter(node => node.id === "title").map(node => node.textContent);
   const left = {opened: typeof opened === "string" ? opened : null, panelTitle: titles.at(-1), panelTitles: titles,
     detailTitle: made.slice(detailsStart).findLast(node => node.id === "title")?.textContent ?? null,
@@ -677,6 +677,7 @@ def test_the_browser_draws_each_page_and_its_older_lines(tmp_path: Path, monkeyp
         assert result["status"] == ""
         assert "An old question" in result["texts"]
         assert result["links"] == ["https://example.com/old"]
+        assert "needs" in result["classes"]  # Its heading keeps the count at the right.
         assert "Merge pull request 612" in result["texts"]
         if selection == "all":
             assert "Quiet · garden, Fern, Moss" in result["texts"]

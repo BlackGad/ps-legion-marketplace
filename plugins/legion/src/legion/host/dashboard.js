@@ -442,6 +442,7 @@ function needsWidget(parent, group, overview = false) {
   const all = itemsOf(data.needs, group), needs = all.filter(need => !need.older), older = all.filter(need => need.older);
   const amount = needs.length;
   const card = widget(parent, "needs-you", "Needs you", () => needsPanel(needsText(amount), needs));
+  card.className = "needs";
   if (amount) element("span", card.querySelector("h2"), amount, "owner");
   for (const need of needs) {
     const row = opener(card, "need:" + need.id, null, () => needsPanel(need.text, [need]), "row");
