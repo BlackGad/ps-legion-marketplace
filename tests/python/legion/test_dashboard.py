@@ -8,6 +8,7 @@ import sqlite3
 import subprocess
 import sys
 import webbrowser
+from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing, suppress
 from dataclasses import replace
@@ -79,6 +80,7 @@ from prompt_toolkit.input import PipeInput
 from pydantic import SecretStr
 from pygments.lexers import get_lexer_by_name
 from rich.cells import cell_len
+from starlette.requests import Request
 from strategy_fixtures import (
     SMALL_FOLDER,
     SMALL_GOAL,
@@ -2035,6 +2037,45 @@ def test_unreadable_guardian_list_leaves_work_visible(place: DashboardHome) -> N
     assert page["data"]["problems"] == [problem.model_dump(exclude_none=True)]
 
 
+@pytest.mark.parametrize("linked", [True, False], ids=["linked", "unreadable"])
+def test_guardian_overview_survives_an_unavailable_guardian_list(place: DashboardHome, monkeypatch: pytest.MonkeyPatch, linked: bool) -> None:
+    place.guardian("River")
+    place.run("form", "river", place.project("shop"), "Build the card form")
+    roster = place.home / ".legion/guardians"
+    pack = roster / "river/docs" / PACK
+    write_json(pack / "index.json", {"title": "Evidence"})
+    (pack / "note.md").write_bytes(b"# Example")
+    if linked:
+        target = place.root / "elsewhere"
+        shutil.move(roster, target)
+        make_link(roster, target)
+    else:
+        iterdir = Path.iterdir
+
+        def unreadable(path: Path) -> Iterator[Path]:
+            if path == roster:
+                raise PermissionError("Cannot read guardians")
+            return iterdir(path)
+
+        monkeypatch.setattr(Path, "iterdir", unreadable)
+
+    owner = "guardian:river"
+    browser = browser_read(place, owner)
+    (run,) = browser["data"]["runs"]
+    assert (run["guardian"], run["title"]) == ("river", "Build the card form")
+    assert browser["data"]["problems"][0]["about"] == "guardians"
+    assert "artifacts" not in browser["display"]
+    book = DashboardPage(report(place), color=False).read(owner)
+    assert "Build the card form" in drawn_view(book.view(owner))
+    assert all(entry.id != f"{owner}/artifacts" for entry in book.entries)
+
+    with ThreadPoolExecutor() as worker:
+        door = DashboardDoor(place.stores, place.inbox, worker, monotonic, limits_worker=worker, file_worker=worker)
+        request = Request({"type": "http", "query_string": f"place={owner}/artifacts/{PACK}/note.md".encode()})
+        response = asyncio.run(door.file(request))
+    assert response.status_code == 404
+
+
 @pytest.mark.parametrize(
     ("damage", "words"),
     [
@@ -2455,6 +2496,21 @@ def test_common_language_is_coloured_in_long_markdown_code_blocks(place: Dashboa
     assert owner_words_display(place, f"```toml\n{comment}\n```") == {
         "parts": [["pre", None, ["code", None, ["span", "comment", comment], "\n"]]],
     }
+
+
+@pytest.mark.parametrize("markdown", [False, True], ids=["file", "markdown-fence"])
+def test_yaml_colouring_stops_at_the_common_language_limit(markdown: bool, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(_text_parts, "monotonic", lambda: 0.0)
+    limit = 32 * 1024
+    comment = "# " + "a" * (limit - 4)
+    below = f"{comment}\n"
+    above = f"{comment}aa\n"
+    name = "sample.md" if markdown else "sample.yaml"
+    below_source = f"```yaml\n{below}```" if markdown else below
+    above_source = f"```yaml\n{above}```" if markdown else above
+
+    assert _text_parts.file_parts(name, below_source, markdown=markdown) == [["pre", None, ["code", None, ["span", "comment", comment], "\n"]]]
+    assert _text_parts.file_parts(name, above_source, markdown=markdown) == [["pre", None, ["code", None, above]]]
 
 
 def test_unknown_lexer_budget_keeps_long_markdown_code_plain(place: DashboardHome, monkeypatch: pytest.MonkeyPatch) -> None:
