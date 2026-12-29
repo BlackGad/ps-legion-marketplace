@@ -5,7 +5,7 @@
 
 import json
 import os
-from collections.abc import Callable, Collection
+from collections.abc import Callable, Iterable
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -26,7 +26,6 @@ from legion.services.strategy._places import (
 )
 from legion.services.strategy._read import FinishRefusalError, StrategyError, task_key
 from legion.services.strategy._write_inputs import (
-    DONE_WHY,
     FIXED,
     MOVES,
     Group,
@@ -92,9 +91,10 @@ def _move_status_problem(kind: str, old_status: str, desired: object) -> str | N
 
 
 class ChangePlanner:
-    def __init__(self, places: Places, check_seen: Callable[[Change, bool], None] | None = None) -> None:
+    def __init__(self, places: Places, tags_for: Callable[[Iterable[str]], dict[str, str]] | None = None, tags: dict[str, str] | None = None) -> None:
         self._places = places
-        self._check_seen = check_seen
+        self._tags_for = tags_for
+        self._tags = tags or {}
 
     def plan(self, group: Group, action: str, item: WriteInput, why: str | None, intent: str | None) -> Outcome:
         kind, raw, target = item.kind, item.fields, item.target
@@ -182,6 +182,8 @@ class ChangePlanner:
         raw, target = item.fields, item.target
         kind = place.kind
         desired = raw.get("status", old.status)
+        if item.force and desired == old.status:
+            return Outcome({"skip": "already done", "item": _dict(old)})
         update_waiting = desired == "waiting" and "waitingOn" in raw
         filing_done_goal = kind == "goal" and desired == old.status == "done"
         finishing = desired in ("done", "dropped") and (desired != old.status or filing_done_goal)
@@ -207,10 +209,6 @@ class ChangePlanner:
             if goal_id is not None:
                 raise StrategyError("a milestone cannot move to another goal and finish in the same write")
             return self._finish(place, group, old, desired, result, item, why)
-        if raw["revision"] != old.revision:
-            raise RevisionChangedError(place)
-        if item.force and desired == "done":
-            raise StrategyError(DONE_WHY)
         if goal_id is None and desired == old.status and (not update_waiting or raw["waitingOn"] == old.waiting_on):
             return Outcome({"skip": "already done", "item": _dict(old)})
         data = {**_dict(old), "status": desired, "revision": old.revision + 1}
@@ -232,11 +230,13 @@ class ChangePlanner:
             except ValidationError as error:
                 raise StrategyError(f"why: {invalid_text(error)}") from None
         contents, paths, unexpected = self._places.contents(place, old)
-        self._change.folder_files = paths
         opened = {index: entry for index, entry in enumerate(contents[1:], 1) if entry.item.status not in ("done", "dropped")}
-        keys = self._confirm_finish(place, old, item, opened.values())
-        if not keys and outcome == "done" and why is not None:
-            raise StrategyError(DONE_WHY)
+        keys = self._confirm_finish(place, old, item.force, opened.values(), paths) if opened else []
+        if item.fields["revision"] != old.revision:
+            raise RevisionChangedError(place)
+        if item.force and not opened:
+            hint = " and why" if outcome == "done" else " and keep why"
+            raise StrategyError(f"nothing inside is open; retry without force{hint}")
         now = datetime.now(UTC)
         stamp = _utc_text(now)
         finished = old.finished_at if place.kind == "goal" and old.status == "done" else stamp
@@ -260,31 +260,32 @@ class ChangePlanner:
         self._change.writes[place.file] = _bytes(updated)
         return Outcome({**answer, "item": updated}, subject, why=result if outcome == "dropped" else "", change=self._change)
 
-    def _confirm_finish(self, place: Place, old: Any, item: WriteInput, opened: Collection[Content]) -> list[str]:
-        refusal = None
-        listed: list[dict[str, str]] = []
-        if opened:
-            for entry in opened:
-                child = entry.place
-                key = f"{child.milestone}/{child.id}" if child.kind == "task" else child.id
-                listed.append({"key": key, "kind": child.kind, "title": entry.item.title, "status": entry.item.status})
-            required = self._change.folder_files | ({place.order} if place.kind == "goal" and place.id in self._places.order(place) else set())
-            refusal = FinishRefusalError(old.title, place.id, listed, old.revision, sorted(path.relative_to(place.state).as_posix() for path in required))
-            if not item.force or self._check_seen is None:
-                raise refusal
-        if item.force and place.children is not None and self._check_seen is not None:
-            self._change.seen = place.folder
-            try:
-                self._check_seen(self._change, bool(opened))
-            except StrategyError:
-                if refusal is not None:
-                    raise refusal from None
-                raise
-            if not opened:
-                self._change.seen = None
-        if item.fields["revision"] != old.revision:
-            raise RevisionChangedError(place)
-        return [entry["key"] for entry in listed]
+    def _confirm_finish(self, place: Place, old: Any, force: bool, opened: Iterable[Content], paths: set[Path]) -> list[str]:
+        listed = []
+        for entry in opened:
+            child = entry.place
+            key = f"{child.milestone}/{child.id}" if child.kind == "task" else child.id
+            listed.append({"key": key, "kind": child.kind, "title": entry.item.title, "status": entry.item.status})
+        folder = place.folder.relative_to(place.state).as_posix() + "/"
+        tags = self._tags_for(sorted(path.relative_to(place.state).as_posix() for path in paths)) if self._tags_for else {}
+        if force and self._tags_for and tags == {name: tag for name, tag in self._tags.items() if name.startswith(folder) and tag != "none"}:
+            return [entry["key"] for entry in listed]
+        if self._tags_for and place.kind == "goal" and place.id in self._places.order(place):
+            tags.update(self._tags_for(["goals/order.json"]))
+        count = len(listed)
+        noun = "work item" if count == 1 else "work items"
+        choices = "Ask whether to drop the open work, keep it for later, or leave this item open."
+        repeat = "After the yes to dropping, repeat with force true and why, using the revision and tags"
+        details = {"refused": f'"{old.title}" still has {count} open {noun} inside. Nothing was changed.', "open": listed, "revision": old.revision}
+        ask = f"Settle running members. Show the owner the whole list. {choices} {repeat} in this refusal."
+        rendered = json.dumps({**details, "ask": ask, "tags": tags}, indent=2, ensure_ascii=False)
+        if len(rendered) <= 40_000:
+            raise FinishRefusalError(rendered)
+        read = f"Read goals show {place.id} first."
+        if place.kind == "goal":
+            read += " Read hidden tasks by exact milestone ID and check that those folder tags match the goal read."
+        ask = f"Settle running members. {read} Show the owner every open item from that read. {choices} {repeat} of that same read."
+        raise FinishRefusalError(json.dumps({**details, "ask": ask}, indent=2, ensure_ascii=False))
 
     def _reorder(self, group: str, kind: str, target: Target) -> Outcome:
         self._places.check_parents(kind, target.goal_id, target.milestone_id)

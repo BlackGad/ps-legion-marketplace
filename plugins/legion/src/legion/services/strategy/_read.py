@@ -45,35 +45,7 @@ class StrategyError(Exception):
 
 
 class FinishRefusalError(StrategyError):
-    def __init__(self, title: str, identifier: str, opened: list[dict[str, str]], revision: int, paths: list[str]) -> None:
-        self.paths = paths
-        self.identifier = identifier
-        count = len(opened)
-        noun = "work item" if count == 1 else "work items"
-        self.details = {
-            "refused": f'"{title}" still has {count} open {noun} inside. Nothing was changed.',
-            "open": opened,
-            "ask": (
-                "Settle running members. Then show the owner the whole list and ask whether to drop the open work, keep it for later, or leave this item open. "
-                "Add work to the backlog before dropping it here."
-            ),
-            "revision": revision,
-        }
-        super().__init__(self.render())
-
-    def render(self, tags: dict[str, str] | None = None) -> str:
-        details = self.details.copy()
-        ask = f"{details['ask']} Only after the owner says yes to dropping, repeat with force true, why, this revision and these tags."
-        if tags is not None:
-            rendered = json.dumps({**details, "ask": ask, "tags": tags}, indent=2, ensure_ascii=False)
-            if len(rendered) <= 40_000:
-                return rendered
-        details["ask"] = f"{details['ask']} Only after the owner says yes to dropping, use goals show {self.identifier} for the tags and repeat with force true, why and this revision."
-        return json.dumps(details, indent=2, ensure_ascii=False)
-
-    def with_tags(self, tags: dict[str, str]) -> "FinishRefusalError":
-        self.args = (self.render(tags),)
-        return self
+    pass
 
 
 class StrategySummary(BaseModel):

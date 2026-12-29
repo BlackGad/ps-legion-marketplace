@@ -85,8 +85,6 @@ class Change:
     created: set[Path] = field(default_factory=set)  # Files in `writes` that the plan found absent.
     removes: list[Path] = field(default_factory=list)
     move: Optional[Move] = None
-    folder_files: set[Path] = field(default_factory=set)
-    seen: Optional[Path] = None
 
     @property
     def paths(self) -> list[Path]:

@@ -127,7 +127,7 @@ A clean state checkout can rebuild a missing head automatically from the log, fi
 
 ## Refusals
 
-An open-work refusal gives the whole list and current revision. If the full JSON would exceed 40,000 characters, it omits the tags and names the exact `goals show` read for them. When the confirmed folder changed and still contains open work, Legion returns this refusal again. When nothing inside remains open, usual tag refusals apply.
+An open-work refusal gives the whole list and current revision. If the full JSON would exceed 40,000 characters, it omits the tags and names the exact `goals show` read to make before showing the owner the open work. The retry uses the revision and unchanged tags of the approved list. When the confirmed folder changed and still contains open work, Legion returns this refusal again. When nothing inside remains open, Legion directs the caller to retry without force.
 
 ```text
 changed since you read it:

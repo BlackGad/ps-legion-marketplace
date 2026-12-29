@@ -107,7 +107,7 @@ _WRITE_FIELDS = {
         "set": {"": (f"id revision status? {WORK}", SOURCE, "")},
         "move": {
             "": (f"id revision status {WORK}", "kind?", "why? force?"),
-            "reparent": (f"id revision status? {WORK}", "kind? goalId", "why? force?"),
+            "reparent": (f"id revision status? {WORK}", "kind? goalId", "why?"),
         },
         "reorder": {
             "goal": ("", "kind order", ""),
@@ -302,7 +302,10 @@ def input_schema(group: Group) -> Schema:
     fields["id"] = time_ref.copy()
     target["order"]["items"] = time_ref
     if group == "goals":
-        properties["force"] = {"type": "boolean", "description": "Done or dropped only. After the owner approves dropping the open descendants, send true with why and fresh tags."}
+        properties["force"] = {
+            "type": "boolean",
+            "description": "Done or dropped only. After the owner approves dropping the open descendants, send true with why and the tags of the list the owner approved.",
+        }
         definitions["itemId"] = {"anyOf": [time_ref, task_ref]}
         fields["id"] = {"$ref": "#/$defs/itemId", "description": "Kind is inferred from id and parent IDs. If ambiguous, send item.goalId, item.milestoneId or target.kind."}
         target["order"]["items"] = {"$ref": "#/$defs/itemId"}

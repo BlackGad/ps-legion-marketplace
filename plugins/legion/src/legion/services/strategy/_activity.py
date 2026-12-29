@@ -270,10 +270,7 @@ class StrategySession:
         assert self.activity is not None
         hashes = {path.relative_to(self.state).as_posix(): bytes_digest(data) for path, data in (change.companions | change.writes).items()}
         removed = snapshot.files.removed
-        checked = snapshot.files.rewritten | removed
-        if change.seen is not None:
-            checked.update(path.relative_to(self.state) for path in change.folder_files)
-        for path in sorted(checked):
+        for path in sorted(snapshot.files.rewritten | removed):
             name = path.as_posix()
             digest = snapshot.hashes[self.state / path]
             row = self.activity.files.get(name)
