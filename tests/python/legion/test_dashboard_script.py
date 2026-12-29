@@ -44,7 +44,7 @@ const shell = anything();
 shell.querySelector = () => null;
 const notice = {textContent: ""}, clicked = [], focused = [];
 page.querySelector = selector => selector === "#status" ? status : selector === "#notice" ? notice : selector === "#view" ? shell : anything();
-const made = [];
+const made = [], textNodes = [];
 let detailsStart = 0;
 const detailsNode = anything();
 detailsNode.replaceChildren = () => { detailsStart = made.length; };
@@ -63,8 +63,12 @@ page.querySelectorAll = selector => selector === "[data-id]" ? made.slice(shown)
 page.hidden = false;
 page.activeElement = {dataset: {id: scenario.focus}, closest: () => null};
 globalThis.getSelection = () => ({isCollapsed: true});
-page.createElement = () => {
+page.createElement = tag => {
   const node = made[made.push(anything()) - 1];
+  node.tag = tag;
+  node.append = (...children) => {
+    for (const child of children) if (typeof child === "string") textNodes.push([tag, child]);
+  };
   node.nextElementSibling = null;
   node.focus = () => focused.push(node.dataset.id);
   return node;
@@ -123,6 +127,11 @@ process.once("beforeExit", async () => {
 });
 process.on("exit", () => {
   const drawn = {projects: projects(), descriptions: descriptions(), texts: strings("textContent"), links: strings("href"), classes: strings("className")};
+  drawn.tags = strings("tag");
+  drawn.textNodes = textNodes;
+  drawn.texts.push(...textNodes.map(([, text]) => text));
+  drawn.listStarts = made.filter(node => node.tag === "ol").map(node => node.start).filter(Number.isInteger);
+  drawn.anchors = made.filter(node => node.tag === "a").map(node => [node.href, node.target, node.rel]);
   const titles = made.filter(node => node.id === "title").map(node => node.textContent);
   const left = {opened: typeof opened === "string" ? opened : null, panelTitle: titles.at(-1), panelTitles: titles,
     detailTitle: made.slice(detailsStart).findLast(node => node.id === "title")?.textContent ?? null,
@@ -467,7 +476,8 @@ def test_history_file_opens_as_text_and_late_reads_leave_the_chosen_panel(tmp_pa
     if change == "show":
         assert result["opened"] == first
         assert result["panelTitle"] == "First"
-        assert "## First" in result["texts"]
+        assert "First" in result["texts"]
+        assert "h5" in result["tags"]
         assert "<img> https://example.invalid" in result["texts"]
         assert "https://example.invalid" not in result["links"]
     elif change in ("close", "other"):
@@ -478,6 +488,68 @@ def test_history_file_opens_as_text_and_late_reads_leave_the_chosen_panel(tmp_pa
         assert result["detailTitle"] is None
         assert result["notice"] == "The item is no longer shown."
         assert any("history/first/d001.md: This old note cannot be opened here. the file is missing" in line for line in result["texts"])
+
+
+@pytest.mark.integration
+def test_the_script_builds_only_known_tags(tmp_path: Path) -> None:
+    place = DashboardHome(tmp_path)
+    shop = place.project("shop")
+    identifier = "20260501-100200-a004"
+    write_json(shop / f".legion/state/backlog/{identifier}.json", item(identifier, "Idea", "open", origin="owner", reason="**Preview**"))
+    address = f"{repo_key(shop)}/backlog"
+    reading = browser_read(place, address)
+    reading["display"]["project"]["backlog_reasons"] = {
+        identifier: {
+            "parts": [
+                ["h4", None, "Heading"],
+                ["ol", 3, ["li", None, "First"]],
+                ["img", "https://example.invalid/image"],
+                ["constructor", None, "Unknown"],
+                ["a", "javascript:sample", "Unsafe"],
+                ["a", "https://example.invalid/guide", "Guide"],
+                ["span", "number", "12"],
+                ["span", "some-style", "Plain"],
+            ]
+        }
+    }
+    result = opened(tmp_path, stored=json.dumps({"key": "k", "by": "project", "selection": f"project:{address}"}), answer=reading, click=(f"backlog:backlog:{identifier}",))
+
+    assert "**Preview**" in result["texts"]
+    assert "h4" in result["tags"]
+    assert (result["listStarts"], ["h4", "Heading"] in result["textNodes"]) == ([3], True)
+    assert "img" not in result["tags"]
+    assert "constructor" not in result["tags"]
+    assert result["anchors"] == [["https://example.invalid/guide", "_blank", "noopener noreferrer"]]
+    assert "syntax-number" in result["classes"]
+    assert "some-style" not in result["classes"]
+
+
+@pytest.mark.integration
+def test_titles_descriptions_story_and_needs_stay_plain(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("PATH", str(tmp_path))
+    place = DashboardHome(tmp_path)
+    place.guardian("River")
+    shop = place.project("shop", "**A goal**")
+    folder = shop / f".legion/state/goals/{GOAL}"
+    write_json(folder / "goal.json", item(GOAL, "**A goal**", "active", description="**Description**"))
+    (folder / "goal.md").write_text("> # Real heading\n", encoding="utf-8")
+    launch = place.launch("river", "Requests", shop)
+    place.handoff(launch.session_id, "- shop: **Need**")
+    settings_path(place.home).parent.mkdir(parents=True, exist_ok=True)
+    settings_path(place.home).write_text('{"schemaVersion": 1, "agents": [], "guardian_story": true}', "utf-8")
+    publish_launch(place.home, replace(launch, story_on=True, story="**The story**", story_at=time.time()))
+    key = repo_key(shop)
+    result = opened(
+        tmp_path,
+        stored=json.dumps({"key": "k", "by": "project", "selection": f"project:{key}"}),
+        answer=browser_read(place, key),
+        detailAnswer=browser_read(place, f"{key}/goals/goal:{GOAL}"),
+        then=browser_read(place, f"{key}/goals/goal:{GOAL}"),
+        click=(f"goal:{GOAL}",),
+    )
+    for text in ("**A goal**", "**Description**", "**The story**", "**Need**", "Real heading"):
+        assert text in result["texts"]
+    assert "h4" in result["tags"]
 
 
 @pytest.mark.integration
@@ -649,7 +721,9 @@ def test_the_browser_opens_a_nested_task_in_the_same_panel(tmp_path: Path, neste
         flush=True,
     )
     assert result["panelTitle"] == "Refund form"
-    assert words in result["texts"]
+    assert "strong" in result["tags"]
+    for text in ("Keep", " <this>", "as written."):
+        assert text in result["texts"]
     if nested:
         assert "closing · Simplify" in result["texts"]
     assert any(request == f"/dashboard/view?place={quote_plus(detail)}" for request, _ in result["requests"])

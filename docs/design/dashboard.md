@@ -403,25 +403,31 @@ sequenceDiagram
 - Partial readings count the work found and flag problems above the widgets when they belong on the work page. Empty counts for uncertain work say Not known.
 - A tab with no opening code and no kept view key, or with a refused opening code, asks the owner to run the command again. A refused view key most likely means that the service started again: the page says "Legion was probably restarted. Open Dashboard in Legion or run legion dashboard." and keeps the view it has. These messages stay in sight while the page is scrolled and inside an open panel. Each request has a 15-second limit. When a read fails, the page marks the last view out of date and says what to do if Legion was restarted. The service takes a new port at each start, so an old tab usually gets no answer rather than a refusal, and reloading it then shows the browser's own connection error.
 
-## Text and files
+## Formatted text
 
-**Not built.**
+The service turns Markdown into parts for headings, lists, tables, links and code. The browser builds these from a fixed list of tags and displays HTML in Markdown as text. It keeps the owner's line breaks. Only `http` and `https` links can be clicked, and they open in a new tab. A picture inside Markdown shows its description.
 
-The browser has one way to show text. The service turns text into a short list of parts, such as heading, list, link, code and coloured word. The page's script builds these from a fixed list of tags. It never inserts HTML. Panels, history, files in packs and project documents all use it.
-
-- Markdown keeps the owner's line breaks. HTML inside it shows as text. Only `http` and `https` links can be clicked, and they open a new tab. A picture inside Markdown shows its description.
-- Other text is coloured by Pygments, chosen by the file name, or by the language named at a code block in Markdown. Without a known language it stays plain. A damaged JSON file still shows.
-- A file must be text in UTF-8, or in UTF-16 or UTF-32 with its mark at the start. Up to 256 KiB is shown, never a part of a larger file.
+Pygments colours a Markdown code block with a known language up to 20,000 characters, with up to 4,000 characters per line. Devicetree, LilyPond, Numba IR and XQuery have a 1,000-character limit. The code renderer caps C#, Nemerle and X++ at 20,000 characters. It checks a 0.3-second colouring budget between tokens and shows the whole block as plain code when a limit is reached.
 
 | Shown as Markdown | Always plain |
 | --- | --- |
-| "Your words" of a goal, milestone or task | Titles, descriptions, pause notes and what an item waits for |
+| “Your words” of a goal, milestone or task | Titles, descriptions, pause notes and what an item waits for |
 | The reason of a backlog item, when it is opened | The two-line preview of that reason in the list |
-| "Your words" and "Why it was parked" in history | What came out, why it was dropped and all other facts in history |
+| “Your words” and “Why it was parked” in history | What came out, why it was dropped and all other facts in history |
 | An old history note | Rows of the old history tables |
-| Files ending in `.md` or `.markdown` | The story, Needs you, Inbox, the reason of a run, and problems |
+| | The story, Needs you, Inbox, the reason of a run and problems |
 
-Needs you and the story stay plain because their links are checked and removed by their own rule. The terminal shows the same texts as plain text.
+Needs you and the story keep their own rules for checking and removing links. The terminal shows all of these as plain text.
+
+## Files
+
+**Not built.** This section describes how the browser will show files in packs and project documents.
+
+Files use the parts of [Formatted text](#formatted-text), and the page still never inserts HTML.
+
+- Files ending in `.md` or `.markdown` are shown as Markdown.
+- Other text is coloured by Pygments, chosen by the file name. Without a known language it stays plain. A damaged JSON file still shows.
+- A file must be text in UTF-8, or in UTF-16 or UTF-32 with its mark at the start. Up to 256 KiB is shown, never a part of a larger file.
 
 **A file is fetched when the owner opens it**, and again only when its size or change time differs. A replacement by hand that keeps both is not noticed until the file is opened again. An open file is left alone while the page refreshes, so a video plays on.
 
@@ -440,11 +446,9 @@ What the box cannot stop: a page can carry a hint that makes the browser look up
 
 `legion dashboard --json`, `--text` and `--html` do not list packs.
 
-### Why this way
+### Why files work this way
 
-**Not built.**
-
-**Text.** `markdown-it-py` 4.4.0 and Pygments 2.21.0 are installed through Rich and are in `uv.lock`. Both can write HTML directly, but then the page would insert foreign HTML beside its key. Parts avoid that.
+**Text.** The Markdown and colour libraries can write HTML themselves, but then the page would insert foreign HTML beside its key. Parts avoid that.
 
 | Tried on this computer | Result |
 | --- | --- |
