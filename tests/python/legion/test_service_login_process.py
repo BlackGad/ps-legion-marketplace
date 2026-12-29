@@ -3,13 +3,14 @@ import re
 import shutil
 import subprocess
 import sys
+from collections import Counter
 from pathlib import Path
 from time import monotonic
 
 import psutil
 import pytest
 from ps.service import Service
-from waiting import eventually
+from waiting import WaitTimeoutError, eventually
 
 from legion.core._home import repo_key
 from legion.host.__main__ import main
@@ -47,10 +48,13 @@ def login_environment(home: Path) -> dict[str, str]:
 def test_login_restarts_after_kill_and_stays_stopped(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     home = tmp_path / "Légion home"
     env = login_environment(home)
+    log = home / ".legion/service/service.log"
+    answers: Counter[str] = Counter()
 
     def healthy_pid(previous: int = 0) -> int:
         status = host_command(env, "status")
         match = re.search(r"\bPID (\d+)\)", status.stdout)
+        answers[f"exit {status.returncode}: {status.stdout}"] += 1
         if status.returncode == 0 and match and int(match[1]) != previous:
             assert "Start at login: enabled" in status.stdout
             return int(match[1])
@@ -61,8 +65,12 @@ def test_login_restarts_after_kill_and_stays_stopped(tmp_path: Path, monkeypatch
         assert registered.returncode == 0, registered.stdout
         first = eventually(healthy_pid, "registered host answers")
         psutil.Process(first).kill()
-        second = eventually(lambda: healthy_pid(first), "a different host answers after the crash")
-        log = home / ".legion/service/service.log"
+        try:
+            second = eventually(lambda: healthy_pid(first), "a different host answers after the crash")
+        except WaitTimeoutError as error:
+            error.add_note(f"Killed PID {first}. Status answers: {dict(answers)}")
+            error.add_note(log.read_text(encoding="utf-8")[-2000:])
+            raise
         starts = log.read_text(encoding="utf-8").count("Legion service started")
         process = psutil.Process(second)
         delay = 10 if sys.platform == "darwin" else 2
