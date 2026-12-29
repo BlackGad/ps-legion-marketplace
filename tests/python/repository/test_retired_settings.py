@@ -23,6 +23,7 @@ SHIPPED_SETTINGS = {
     "agents[].worker",
     "channels",
     "finished_letter_days",
+    "guardian_story",
     "knowledgeEnabled",
     "member_mode",
     "reread_hours",

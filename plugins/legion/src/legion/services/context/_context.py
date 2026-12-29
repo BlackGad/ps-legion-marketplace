@@ -70,6 +70,7 @@ def overseer_pack(stores: Stores, launch: GuardianLaunch, place: Place | None = 
         handoff=_handoff_summary(launch, sessions=stores.sessions) if show_extras else "",
         knowledge=knowledge,
         reread=reread,
+        story=launch.story_on,
     )
 
 

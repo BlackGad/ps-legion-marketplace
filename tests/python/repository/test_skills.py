@@ -186,13 +186,13 @@ def test_milestone_flow_matches_model_stages() -> None:
 
 def test_strategy_handoff_has_one_position_source() -> None:
     handoff = read("legion-overseer/references/handoff-template.md")
-    assert re.findall(r"^## (.+)$", handoff, re.MULTILINE) == ["Now", "Branch", "Legion running", "Next action", "Open decisions", "Recent evidence"]
-    assert handoff.startswith("## Now\nActivity: none\n")
+    assert re.findall(r"^## (.+)$", handoff, re.MULTILINE) == ["Now", "Needs you", "Branch", "Legion running", "Next action", "Recent evidence"]
+    assert handoff.startswith("## Now\n")
+    assert "Activity:" not in handoff
     assert "Milestone stage:" not in handoff
     assert "base commit" in handoff
     takeover = read("legion-overseer/references/takeover.md")
     task_loop = read("legion-overseer/references/task-loop.md")
-    assert "Activity: reviewing reports" in task_loop
     assert "leave the milestone’s stored stage untouched" in task_loop
     assert "handoff-template.md" in takeover
     assert "roadmap.md#takeover-status" in takeover

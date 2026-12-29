@@ -410,6 +410,12 @@ def test_session_handoff_uses_own_call_id_and_pages(tmp_path: Path, monkeypatch:
             assert not saved.isError
             saved_tags = json.loads(answer(saved).splitlines()[1])["tags"]
             assert saved_tags == {"handoff.md": text_tag(part)}
+            assert answer(saved).splitlines()[2] == "Needs you: 0 lines on the dashboard."
+            needing = part + "## Needs you\n- Merge it\n"
+            answered = await client.call_tool("overseer", {"session": launch.call_id, "handoff": needing, "tags": saved_tags})
+            assert answer(answered).splitlines()[2] == "Needs you: 1 line on the dashboard."
+            back = await client.call_tool("overseer", {"session": launch.call_id, "handoff": part, "tags": json.loads(answer(answered).splitlines()[1])["tags"]})
+            assert json.loads(answer(back).splitlines()[1])["tags"] == saved_tags
             base = answer(await client.call_tool("context", {"max_tokens": 0}))
             assert "Checking receipts." in base
             assert "## Evidence" not in base

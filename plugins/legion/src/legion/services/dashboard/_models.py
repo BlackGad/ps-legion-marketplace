@@ -25,6 +25,12 @@ class DashboardConversation(BaseModel):
     tool: str = Field(exclude=True)
     last_activity: datetime
     projects: list[Path]
+    launch: str = Field("", exclude=True)  # Its launch ID stays private.
+    window: bool = False  # A window that legion opened and that is still open.
+    working: bool | None = None  # A turn runs or has ended. None: the hooks have not said.
+    story: str | None = None
+    story_at: datetime | None = None
+    members: list[str] = Field(default_factory=list)  # The runs under work that this window started.
 
 
 class DashboardGuardian(BaseModel):
@@ -76,6 +82,19 @@ class DashboardLetter(BaseModel):
     reason: str
 
 
+class DashboardNeed(BaseModel):
+    id: str
+    session: str
+    guardian: str
+    project: str | None
+    text: str
+    details: str
+    link: str | None
+    confirmed: datetime  # When the session last saved its handoff.
+    chat_closed: bool
+    older: bool  # Not confirmed for so long that it leaves the count.
+
+
 class DashboardBacklogItem(BaseModel):
     status: BacklogStatus
     id: str
@@ -91,8 +110,8 @@ class ProjectDetails(BaseModel):
     letters: list[InboxRow] | None
     backlog: int
     backlog_items: list[DashboardBacklogItem]
-    done_milestones: list[str]
-    history_problems: list[str]
+    goals_in_work: list[str]
+    current_milestones: dict[str, Milestone] = Field(exclude=True)
     milestone_history: dict[str, MilestoneHistory]
     backlog_problems: list[str] = Field(default_factory=list, exclude=True)
 
@@ -102,6 +121,7 @@ class Dashboard(BaseModel):
     guardians: list[DashboardGuardian]
     projects: list[DashboardProject]
     letters: list[DashboardLetter] | None
+    needs: list[DashboardNeed]
     runs: list[DashboardRun] | None
     problems: list[DashboardProblem]
     known: bool = Field(exclude=True)  # Whether every run and conversation could be read. Without it nothing is called quiet.

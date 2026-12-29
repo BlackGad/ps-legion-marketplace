@@ -95,6 +95,7 @@ def start_launch(launch: LaunchPlan, *, after_start: Callable[[], None] | None =
             launch.session_id,
             thread=launch.thread,
             conversation_id=launch.conversation_id,
+            story_on=settings.guardian_story,
         )
         if launch.session_id:
             registration.callback(Reads(stores.sessions, context).discard)

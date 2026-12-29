@@ -15,7 +15,12 @@ from legion.console._style import DASHBOARD_COLORS
 from legion.reports._answer import Answer
 from legion.reports._dashboard import DashboardReport
 from legion.reports._dashboard_roadmap import ROLES, project_display
-from legion.reports._dashboard_view import GUARDIAN_REPAIR_DETAIL, GUARDIAN_REPAIR_MARK, guardian_repair_ids
+from legion.reports._dashboard_view import (
+    GUARDIAN_REPAIR_DETAIL,
+    GUARDIAN_REPAIR_MARK,
+    guardian_repair_ids,
+    quiet_ids,
+)
 from legion.reports._dashboard_work import browser_work
 from legion.reports._limits import LimitsReport
 from legion.reports._limits_view import (
@@ -25,6 +30,7 @@ from legion.reports._limits_view import (
     browser_limits,
 )
 from legion.reports._report import ReportError
+from legion.services.dashboard._reader import UnknownDashboardPageError
 from legion.services.post.letters import InboxListing
 from legion.services.stores import Stores
 
@@ -133,25 +139,23 @@ class DashboardDoor:
             # The tab tries on its next tick. No second read waits in the worker.
             return Response(status_code=202, headers=NO_STORE)
         started = self.clock()
-        self.pending = asyncio.get_running_loop().run_in_executor(self.worker, self.render, request.query_params.get("project"))
+        self.pending = asyncio.get_running_loop().run_in_executor(self.worker, self.render, request.query_params.get("place", ""))
         response = await asyncio.shield(self.pending)
         response.headers["Dashboard-Read-Ms"] = str(round((self.clock() - started) * 1000))
         return response
 
-    def render(self, project_id: str | None) -> Response:
+    def render(self, place: str = "") -> Response:
         report = DashboardReport(self.stores, self.letters)
         try:
-            reading = report.read(project_id=project_id)
-        except ReportError:
-            return Response(status_code=500, headers=NO_STORE)
-        if project_id is not None and not any(project.id == project_id for project in reading.data.projects):
-            return Response(status_code=404, headers=NO_STORE)
+            reading = report.read(place=place)
+        except ReportError as error:
+            status = 404 if isinstance(error.__cause__, UnknownDashboardPageError) else 500
+            return Response(status_code=status, headers=NO_STORE)
         data = reading.data.model_dump(mode="json", by_alias=True, exclude={"project": {"letters"}})
         data["problems"] = [problem.model_dump(mode="json") for problem in reading.data.work_problems]
         answer = Answer(ok=True, data=data, warnings=reading.warnings)
         repairs = {"ids": sorted(guardian_repair_ids(reading.data)), "mark": GUARDIAN_REPAIR_MARK, "detail": GUARDIAN_REPAIR_DETAIL}
-        display = {"known": reading.data.known, "work": browser_work(reading.data), "roles": ROLES, "guardian_repairs": repairs}
+        display = {"known": reading.data.known, "work": browser_work(reading.data), "roles": ROLES, "guardian_repairs": repairs, "quiet": sorted(quiet_ids(reading.data))}
         if (details := reading.data.project) is not None:
-            project = next(project for project in reading.data.projects if project.id == details.id)
-            display["project"] = jsonable_encoder(project_display(project, details, terminal=False))
+            display["project"] = jsonable_encoder(project_display(details, terminal=False))
         return JSONResponse({**answer.model_dump(), "display": display}, headers=NO_STORE | {"X-Content-Type-Options": "nosniff"})

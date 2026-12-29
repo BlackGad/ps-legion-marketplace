@@ -26,7 +26,12 @@ This document says how Codex CLI does what Legion needs from a tool. The needs a
 | Rules of the repository | It reads `AGENTS.md`. It does not follow imports, so Legion gives the imported rules with the context |
 | The start hook | `SessionStart`. It gives the call ID to the model and records the chat's ID, also after a chat was shortened |
 | The turn end | The `Stop` hook. It can keep the turn open with a reminder |
+| A cancelled turn | The `Interrupt` hook |
 | News from a run | No notice. The Guardian waits in the foreground for a limited time |
+
+Codex runs the `async` prompt hook from [0.148.0](https://github.com/openai/codex/releases/tag/rust-v0.148.0) ([hooks](https://learn.chatgpt.com/docs/hooks#run-hooks-in-the-background)); [0.147.0](https://github.com/openai/codex/blob/rust-v0.147.0/codex-rs/hooks/src/engine/discovery.rs) skips that hook and still loads the rest of the file.
+
+Codex added the `Interrupt` hook in [0.150.0](https://github.com/openai/codex/releases/tag/rust-v0.150.0); 0.148 and 0.149 ignore the entry ([their hook settings](https://github.com/openai/codex/blob/rust-v0.149.0/codex-rs/config/src/hook_config.rs#L35)).
 
 The start script puts `resume <id>` first when continuing a chat, then the owner's arguments and the prompt.
 

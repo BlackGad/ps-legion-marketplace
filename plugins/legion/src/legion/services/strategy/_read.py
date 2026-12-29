@@ -667,8 +667,12 @@ def current_roadmap(goals: list[Goal]) -> tuple[Goal | None, Milestone | None]:
                 if milestone.status == "active":
                     return goal, milestone
     goal = in_work(goals) or next((item for item in goals if item.status not in ("done", "dropped")), None)
-    milestones = goal.milestones or [] if goal else []
-    return goal, in_work(milestones) or next((item for item in milestones if item.status == "paused"), None)
+    return goal, current_milestone(goal) if goal else None
+
+
+def current_milestone(goal: Goal) -> Milestone | None:
+    milestones = goal.milestones or []
+    return in_work(milestones) or next((item for item in milestones if item.status == "paused"), None)
 
 
 @dataclass(frozen=True)

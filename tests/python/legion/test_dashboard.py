@@ -127,29 +127,110 @@ def drawn_view(view: View, width: int = 104) -> str:
     return re.sub(r"\x1b\[[0-9;]*m", "", output.getvalue())
 
 
-def browser_read(place: DashboardHome, project_id: str | None = None) -> dict:
+def browser_read(place: DashboardHome, address: str = "", *, status: int = 200) -> dict:
     with ThreadPoolExecutor() as worker:
-        response = DashboardDoor(place.stores, place.inbox, worker, monotonic, limits_worker=worker).render(project_id)
-    assert response.status_code == 200
-    return json.loads(bytes(response.body))
+        response = DashboardDoor(place.stores, place.inbox, worker, monotonic, limits_worker=worker).render(address)
+    assert response.status_code == status
+    return json.loads(bytes(response.body)) if status == 200 else {}
 
 
-def goal_panel(place: DashboardHome, shop: Path) -> View:
+def goal_panel(place: DashboardHome, shop: Path, goal: str = GOAL) -> View:
     book = DashboardPage(report(place), color=True).read(repo_key(shop))
     for piece in book.view(f"project:{repo_key(shop)}").pieces:
         if isinstance(piece, BoxGrid):
             for column in piece.columns:
                 for box in column:
-                    if box.title.text == "Goal" and box.detail:
+                    if box.id == f"goal:{goal}" and box.detail:
                         return box.detail
+    for piece in book.view(f"project:{repo_key(shop)}/goals").pieces:
+        if isinstance(piece, BoxGrid):
+            for row in piece.columns[0][0].rows:
+                if row.id == f"goal:{goal}" and row.detail:
+                    return row.detail
     raise AssertionError("Goal panel missing")
+
+
+def test_dashboard_places_distinguish_an_unavailable_project_from_a_read_error(place: DashboardHome) -> None:
+    shop = place.project("shop")
+    key = repo_key(shop)
+
+    def unavailable() -> InboxListing:
+        raise OSError("Fixture reading failed")
+
+    with ThreadPoolExecutor() as worker:
+        door = DashboardDoor(place.stores, unavailable, worker, monotonic, limits_worker=worker)
+        assert door.render(f"{key}/goals").status_code == 500
+        assert door.render(f"{key}/goals/extra").status_code == 404
+
+    place.run("shop-work", "river", shop, "Shop work")
+    shop.rename(shop.with_name("moved-shop"))
+    browser_read(place, key, status=404)
+    book = DashboardPage(report(place), color=False).read(key)
+    assert book.context == key
+    assert all(entry.id != f"project:{key}" for entry in book.entries)
+
+
+@pytest.mark.parametrize("amount", [1, 3, 10])
+def test_every_active_goal_is_visible(place: DashboardHome, amount: int) -> None:
+    shop = place.project("shop")
+    for number in range(amount):
+        goal = f"20260501-100000-{number:04x}"
+        milestone = f"20260501-100100-{number:04x}"
+        folder = shop / ".legion/state/goals" / goal
+        write_json(folder / "goal.json", item(goal, f"Goal {number}", "active"))
+        write_json(folder / "milestones" / milestone / "milestone.json", item(milestone, f"Step {number}", "active", goalId=goal))
+
+    printed = drawn(report(place, project=shop))
+    assert all(f"Goal {number}" in printed and f"Step {number}" in printed for number in range(amount))
+    assert [printed.index(f"Goal {number}") for number in range(amount)] == sorted(printed.index(f"Goal {number}") for number in range(amount))
+    assert ("Also in work" in printed) is (amount > 3)
+
+
+def test_goal_order_uses_owner_order_for_work_and_newest_pause_for_the_goals_page(place: DashboardHome) -> None:
+    shop = place.project("shop")
+    folder = shop / ".legion/state/goals"
+    records = [
+        ("First idea", "planned", {}),
+        ("Older pause", "paused", {"pausedAt": "2026-05-01T10:00:00Z"}),
+        ("Waiting goal", "waiting", {"waitingOn": "Review the layout."}),
+        ("First active", "active", {}),
+        ("Second active", "active", {}),
+        ("Newer pause", "paused", {"pausedAt": "2026-05-02T10:00:00Z"}),
+    ]
+    ids = [f"20260501-100000-{n:04x}" for n in range(len(records))]
+    for identifier, (title, state, extra) in zip(ids, records, strict=True):
+        write_json(folder / identifier / "goal.json", item(identifier, title, state, **extra))
+    write_json(folder / "order.json", [ids[4], *ids[:4], ids[-1]])
+
+    address = f"{repo_key(shop)}/goals"
+    data = report(place).read(place=address).data.project
+    assert data is not None
+    assert data.goals_in_work == [ids[4], ids[3], ids[2]]
+    book = DashboardPage(report(place), color=False).read(address)
+    goals = drawn_view(book.view(f"project:{address}"))
+    assert re.findall(r"Second active|First active|Waiting goal|Newer pause|Older pause|First idea", goals) == [
+        "Second active",
+        "First active",
+        "Waiting goal",
+        "Newer pause",
+        "Older pause",
+        "First idea",
+    ]
+    assert "Review the layout." in goals
+
+    for identifier in ids[2:5]:
+        write_json(folder / identifier / "goal.json", item(identifier, "Finished work", "done"))
+    fallback = drawn(report(place, project=shop))
+    assert "First idea (planned)" in fallback
+    assert "Also paused: Newer pause +1" in fallback
+    assert "more goal" not in fallback
 
 
 def test_dashboard_prints_widgets_for_project_work(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("PATH", str(tmp_path))
     place = drawn_home(tmp_path)
     shop = tmp_path / "shop"
-    place.launch("river", "Old conversation", shop, minutes=14 * 60)
+    place.launch("river", "Waiting for tests", shop, minutes=14 * 60, pid=os.getppid())
     place.run("untitled-run", "river", shop, None, state="lost")
     place.run("failed-run", "river", None, "Check the server", state="failed")
     place.letter(shop, "An unassigned project")
@@ -157,12 +238,13 @@ def test_dashboard_prints_widgets_for_project_work(tmp_path: Path, monkeypatch: 
 
     text = drawn(report(place, by="project"), 104)
 
-    for word in ("active 14 hours ago", "untitled-run", "No project", "1 letter", "Letter", "Open chat with River", "Open chat with Stone"):
+    for word in ("active 14 hours ago", "untitled-run", "No project", "needs you", "Letter", "Waiting for tests", "Payment page"):
         assert word in text
     # The Guardian page leaves out its own name.
     guardian_page = drawn_view(DashboardPage(report(place), color=True).read("").view("guardian:river"))
     assert "Open chat · " in guardian_page
     assert "Open chat with" not in guardian_page
+    assert "Open chat with" not in text
 
 
 def test_the_page_of_one_project_shows_its_parts_in_order(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -206,9 +288,14 @@ def test_the_page_of_one_project_shows_its_parts_in_order(tmp_path: Path, monkey
     write_json(shop / ".legion/state/backlog/order.json", ["20260501-100200-c002", "20260501-100200-c001"])
     text = drawn(source, 72)
 
-    for title in ("Now", "Payment", "Inbox", "Backlog", "Failed, not closed", "active just now", "Card form", "Receipts"):
+    for title in ("Needs you", "Now", "Payment", "Failed, not closed", "Card form", "Receipts"):
         assert title in text
-    assert text.index("Now") < text.index("Inbox") < text.index("Backlog")
+    assert text.index("Needs you") < text.index("Now")
+    assert text.index("Now") < text.index("Backlog")
+    assert text.index("Coupons") < text.index("Gift cards") < text.index("Backlog item 3")
+    html = Renderer(width=100, color=True).html(source.view(source.read()))
+    assert all(title in html for title in ("Coupons", "Backlog item 3"))
+    assert "Backlog item 4" not in html
     assert text.index("Goal") < text.index("Now")
     assert "Current milestone" in text
     assert "Next milestones" not in text
@@ -223,26 +310,17 @@ def test_the_page_of_one_project_shows_its_parts_in_order(tmp_path: Path, monkey
         assert hidden not in text
     assert "The page where a customer enters a card." in text
     assert "The end of the description." not in text
-    assert text.index("Coupons") < text.index("Gift cards")
     assert "Compare three hosts" not in text
     assert "1 more goal" in text
-    assert browser_read(place, repo_key(shop))["display"]["project"]["goal"]["footer"]["label"]["text"] == "1 more goal"
+    assert browser_read(place, repo_key(shop))["display"]["project"]["top"][-1]["footer"]["label"]["text"] == "1 more goal"
     reading = source.read()
-    panels = {}
-    for piece in source.view(reading).pieces:
-        if isinstance(piece, BoxGrid):
-            for column in piece.columns:
-                for box in column:
-                    if box.detail:
-                        output = StringIO()
-                        Renderer(width=46).write(box.detail, output)
-                        panels[box.title.text] = output.getvalue()
+    book = DashboardPage(report(place), color=False).read(repo_key(shop))
+    panels = {
+        box.title.text: drawn_view(box.detail, 46) for piece in book.view(f"project:{repo_key(shop)}").pieces if isinstance(piece, BoxGrid) for column in piece.columns for box in column if box.detail
+    }
     assert "Which card brands do we accept?" in panels["Inbox"]
     assert "Waiting 2 days" in panels["Inbox"]
-    assert "7 open items" in panels["Backlog"]
-    assert panels["Backlog"].index("Coupons") < panels["Backlog"].index("Gift cards")
     assert re.search(r"^Goal +0 of 1 milestones done$", panels["Goal"], re.MULTILINE)
-    assert re.search(r"\n\nSecond goal +planned\n  Pickup +planned\n    1 Pickup desk +planned", panels["Goal"])
     assert description in " ".join(panels["Current milestone"].split())
     assert "3 Prices" in panels["Current milestone"]
     assert "11 Old checkout" in panels["Current milestone"]
@@ -255,7 +333,7 @@ def test_the_page_of_one_project_shows_its_parts_in_order(tmp_path: Path, monkey
         {"id": "20260501-100200-c002", "title": "Coupons", "status": "planned", "reason": "next"},
         {"id": "20260501-100200-c001", "title": "Gift cards", "status": "open", "reason": "later"},
     ]
-    assert details.done_milestones == []
+    assert details.milestone_history[GOAL].done == []
     assert [letter.first_line for letter in details.letters or []] == ["Which card brands do we accept?"]
 
 
@@ -342,11 +420,13 @@ def test_live_dashboard_reaches_goal_and_milestone_panels(tmp_path: Path, monkey
                 see("┃ Shipping")
                 pipe.send_text("\x1b\x1b[D\x1b[D")
                 see("❯ Goal")
-                pipe.send_text("\x1b[B\r")
+                pipe.send_text("\x1b[B\x1b[B\r")
                 see("adds the form.")
                 pipe.send_text("\x1b")
                 see("❯ Now")
                 pipe.send_text("\x1b[C")
+                see("❯• Payment page")  # The window stands above the runs, and the line between them is skipped.
+                pipe.send_text("\x1b[B")
                 see("❯■ Build the card form")
                 before = current()
                 assert next(line.index("Build the card form") for line in board if "Build the card form" in line) == next(
@@ -370,7 +450,7 @@ def test_live_dashboard_reaches_goal_and_milestone_panels(tmp_path: Path, monkey
                 pipe.send_text("\x1b")
                 see("❯2 Card form")
                 pipe.send_text("\x1b[A")
-                pipe.send_text("\x1b[D")
+                pipe.send_text("\x1b[D\x1b[B\x1b[B")
                 see("❯■ Build the card form")
                 pipe.send_text("\x1b[B")
                 see("❯⬡ Check the login fix")
@@ -392,10 +472,10 @@ def test_live_dashboard_reaches_goal_and_milestone_panels(tmp_path: Path, monkey
         visiting.result()
 
 
-def test_the_line_of_other_goals_opens_the_goal_panel(place: DashboardHome, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_goal_footer_opens_the_goals_page(place: DashboardHome, monkeypatch: pytest.MonkeyPatch) -> None:
     shop = place.project("shop", "Open the spring shop", "Payment")
     assert "more goal" not in drawn(report(place, project=shop))
-    assert browser_read(place, repo_key(shop))["display"]["project"]["goal"]["footer"] is None
+    assert browser_read(place, repo_key(shop))["display"]["project"]["top"][-1]["footer"]["target"] == f"project:{repo_key(shop)}/goals"
     other = "20260601-100200-a001"
     write_json(shop / f".legion/state/goals/{other}/goal.json", item(other, "Second goal", "planned"))
     # Enough tasks to push the other goals below the first screen of the panel.
@@ -417,7 +497,15 @@ def test_the_line_of_other_goals_opens_the_goal_panel(place: DashboardHome, monk
                 pipe.send_text("\x1b[C")
                 see("❯1 more goal")
                 pipe.send_text("\r")
+                see("shop › Goals")
+                pipe.send_text("\x1b[C\x1b[B\r")
                 see("┃ Second goal")
+                pipe.send_text("\x1b")
+                see("❯Second goal")
+                pipe.send_text("\x1b")
+                see("❯ shop")
+                pipe.send_text("\x1b")
+                see("❯ All work")
             finally:
                 pipe.send_text("\x03")
 
@@ -456,9 +544,9 @@ def test_earlier_milestones_need_a_unique_goal_title(tmp_path: Path, status: str
     )
     details = source.read().data.project
     assert details is not None
-    assert details.done_milestones == ["Catalogue"]
+    assert details.milestone_history[GOAL].done == ["Catalogue"]
     assert "private" not in details.model_dump_json()
-    assert "line 4" in details.history_problems[0]
+    assert "line 4" in details.milestone_history[GOAL].problems[0]
     second = "20260501-100300-a002"
     if closed:
         (history / "goals-2025.md").write_text("| c | goal | Open the spring shop | - | 2025-12-01 | done | private | - |\n", encoding="utf-8")
@@ -466,8 +554,8 @@ def test_earlier_milestones_need_a_unique_goal_title(tmp_path: Path, status: str
         write_json(shop / f".legion/state/goals/{second}/goal.json", item(second, "Open the spring shop", "planned"))
     ambiguous = source.read().data.project
     assert ambiguous is not None
-    assert ambiguous.done_milestones == []
-    assert "not known" in ambiguous.history_problems[0]
+    assert ambiguous.milestone_history[GOAL].done == []
+    assert "not known" in ambiguous.milestone_history[GOAL].problems[0]
 
 
 @pytest.mark.parametrize("damaged", [False, True])
@@ -494,17 +582,17 @@ def test_goal_panel_reads_history_for_archived_and_empty_goals(place: DashboardH
             return read(path, *args, **options)
 
         monkeypatch.setattr(Path, name, watch_read)
-    panel = drawn_view(goal_panel(place, shop), 70)
+    panel = drawn_view(goal_panel(place, shop, archived), 70)
     assert reads == [history]
-    assert re.search(r"Simplify the shop +paused\n(?:.*Not known\n)?  Simplify checkout +done\n  One order form +done", panel)
-    assert re.search(rf"Open another shop +planned\n  {re.escape(notice)}", panel)
+    assert all(name in panel for name in ("Simplify the shop", "Simplify checkout", "One order form"))
+    assert notice in drawn_view(goal_panel(place, shop, empty), 70)
     browser = browser_read(place, repo_key(shop))
-    archived_view, empty_view = browser["display"]["project"]["others"]
-    assert archived_view["goal"]["id"] == archived
-    assert archived_view["done"] == ["Simplify checkout", "One order form"]
-    assert bool(archived_view["notice"]) is damaged
-    assert empty_view["goal"]["id"] == empty
-    assert (empty_view["done"], empty_view["notice"]) == ([], notice)
+    _, archived_view, empty_view = browser["display"]["project"]["goals"]
+    assert archived_view["row"]["id"] == f"goal:{archived}"
+    assert [step["label"]["text"] for step in archived_view["steps"]] == ["Simplify checkout", "One order form"]
+    assert empty_view["row"]["id"] == f"goal:{empty}"
+    assert notice in [empty_view["badge"]["text"], *(note["text"] for note in empty_view["notes"])]
+    assert all(goal["row"]["detail"] is None for goal in (archived_view, empty_view))
     cli = ["--home", str(place.home), "dashboard", "--json", "--project", str(shop)]
     assert run(cli) == 0
     found = answer(capsys.readouterr().out)["project"]["milestone_history"]
@@ -537,10 +625,10 @@ def test_goal_panel_timeline_connects_wrapped_rows(place: DashboardHome, width: 
     assert between[0].plain.startswith("│  Customers")
     assert any(line.plain == "│" for line in between)
     assert all(line.plain.startswith("│") and any(span.start == 0 and span.style == "line" for span in line.spans) for line in between)
-    assert any(re.search(r"^│ +1 Card form +active$", line.plain) for line in between) is not last_is_current
+    assert any(re.search(r"^│ +1 Card form +active$", line.plain) for line in between)
     after = lines[end + 1 :]
     assert " ".join(line.plain.strip() for line in after).startswith(shipping)
-    assert any(re.search(r"^ +1 Delivery time +active$", line.plain) for line in after) is last_is_current
+    assert any(re.search(r"^ +1 Delivery time +active$", line.plain) for line in after)
     assert all(line.plain.strip() and not line.plain.startswith("│") for line in after)
     assert max(line.cell_len for line in lines) <= width
 
@@ -592,7 +680,7 @@ def test_live_dashboard_reaches_the_last_project_and_its_widgets(place: Dashboar
                 see("❯ All work")
                 pipe.send_text("\x1b[6~" * 4)
                 see("❯ River")
-                pipe.send_text("\x1b[A\r\x1b[B")
+                pipe.send_text("\x1b[A\r\x1b[B\x1b[B")
                 see("╭─ ❯ Now")
                 see("  shop-39")
                 pipe.send_text("\x1b[C\r")
@@ -615,8 +703,9 @@ def test_live_dashboard_reaches_the_last_project_and_its_widgets(place: Dashboar
 def test_live_dashboard_refreshes_and_reports_partial_failures(place: DashboardHome, monkeypatch: pytest.MonkeyPatch) -> None:
     place.guardian("River")
     shop = place.project("shop")
-    first = place.chat("river", "Payment page", shop)
-    place.chat("river", "Review notes", shop, minutes=2)
+    first = place.launch("river", "Payment page", shop)
+    question = place.chat("river", "Release page", shop, minutes=2)
+    place.handoff(question.id, "- shop: Which cards should we accept?")
     place.letter(shop, "A question for you")
     calls = []
     unavailable = Event()
@@ -642,37 +731,38 @@ def test_live_dashboard_refreshes_and_reports_partial_failures(place: DashboardH
 
     page = DashboardPage(DashboardReport(place.stores, inbox), color=False, interval=0.05)
     try:
-        with terminal(monkeypatch, None, columns=100, rows=24) as screen, ThreadPoolExecutor(max_workers=1) as driver:
+        with terminal(monkeypatch, None, columns=100, rows=34) as screen, ThreadPoolExecutor(max_workers=1) as driver:
             pipe = cast(PipeInput, get_app_session().input)
 
             def current() -> str:
-                return "\n".join(shown(screen.getvalue(), 100, 24))
+                return "\n".join(shown(screen.getvalue(), 100, 34))
 
             def visit() -> None:
                 try:
                     eventually(lambda: "╭─ shop" in current(), "All work with shop", timeout=5)
-                    pipe.send_text("\x1b[B\r\x1b[B")
-                    eventually(lambda: "╭─ ❯ Now" in current() and "No open items" in current(), "project loaded", timeout=5)
+                    pipe.send_text("\x1b[B\r\x1b[B\x1b[B")
+                    eventually(lambda: "╭─ ❯ Now" in current() and "None planned" in current(), "project loaded", timeout=5)
                     pipe.send_text("\x1b[C\r")
                     eventually(lambda: "Conversation" in current() and "Last activity" in current(), "first conversation open", timeout=5)
                     output = len(screen.getvalue())
                     count = len(calls)
-                    eventually(lambda: len(calls) >= count + 3, "repeated unchanged reads", timeout=5)
+                    # The page pauses ten times as long as its last read took, so three reads need the full wait.
+                    eventually(lambda: len(calls) >= count + 3, "repeated unchanged reads")
                     assert not re.sub(r"\x1b\[[?0-9;]*[A-Za-z]", "", screen.getvalue()[output:]).strip()
                     assert "Conversation" in current()
                     assert "Payment page" in current()
-                    place.stores.sessions.delete(first.id)
+                    place.stores.sessions.delete(first.session_id)
                     eventually(lambda: "The item is no longer shown." in current() and "Last activity" not in current(), "removed conversation panel closed", timeout=5)
                     pipe.send_text("x")
                     eventually(lambda: "The item is no longer shown." not in current(), "notice clears on the next key", timeout=5)
                     unavailable.set()
-                    eventually(lambda: "Fixture Inbox unavailable" in current() and "1 letter needs you" not in current(), "partial failure", timeout=5)
+                    eventually(lambda: "Fixture Inbox unavailable" in current() and "1 needs you" in current(), "partial failure", timeout=5)
                     assert "Read failed." not in current()
                     unavailable.clear()
-                    eventually(lambda: "1 letter needs you" in current() and "Fixture Inbox unavailable" not in current(), "Inbox recovered", timeout=5)
+                    eventually(lambda: "1 needs you" in current() and "Fixture Inbox unavailable" not in current(), "Inbox recovered", timeout=5)
                     failed.set()
                     eventually(lambda: "Read failed." in current(), "whole read failed", timeout=5)
-                    assert "Review notes" in current()
+                    assert "Letter in shop" in current()
                     failed.clear()
                     eventually(lambda: "Read failed." not in current(), "whole read recovered", timeout=5)
                     closing.set()
@@ -724,10 +814,10 @@ def test_live_dashboard_keeps_read_failure_above_scrolled_work_and_details(place
 
         def visit() -> None:
             try:
-                see("open chats")
-                labels = next(line for line in current() if "open chats" in line)
+                see("to close")
+                labels = next(line for line in current() if "to close" in line)
                 assert all(label in labels for label in ("needs you", "running", "to close"))
-                pipe.send_text("\x1b[B\r\x1b[B")
+                pipe.send_text("\x1b[B\r\x1b[B\x1b[B")
                 see("❯ Now")
                 pipe.send_text("\x1b[C" + "\x1b[B" * 9)
                 see("❯■ Long board entry 04")
@@ -750,7 +840,8 @@ def test_live_dashboard_keeps_read_failure_above_scrolled_work_and_details(place
         visiting.result()
 
 
-def test_live_dashboard_reopens_a_quiet_project_during_an_overview_read(place: DashboardHome, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("child_page", [False, True])
+def test_live_dashboard_reopens_a_quiet_project_during_an_overview_read(place: DashboardHome, monkeypatch: pytest.MonkeyPatch, child_page: bool) -> None:
     place.guardian("River")
     garden = place.project("garden", "Grow a garden", "Sensors")
     milestone = garden / f".legion/state/goals/{GOAL}/milestones/{MILESTONE}/milestone.json"
@@ -789,7 +880,7 @@ def test_live_dashboard_reopens_a_quiet_project_during_an_overview_read(place: D
                 see("◉  Sensors")
                 pipe.send_text("\x1b")
                 see("❯ Goal")
-                pipe.send_text("\x1b[D\x1b[B\r")
+                pipe.send_text("\x1b[D\x1b[B\x1b[B\x1b[B\r")
                 see("Accounts at work")
                 # Block the overview read after the project has loaded, then reopen the same project.
                 pipe.send_text("\x1b")
@@ -800,18 +891,80 @@ def test_live_dashboard_reopens_a_quiet_project_during_an_overview_read(place: D
                 pipe.send_text("\x1b")
                 eventually(started.is_set, "read held in Inbox", timeout=5)
                 see("❯ All work")
-                pipe.send_text("\x1b[B\r\r")
-                see("[Esc] Close")
+                pipe.send_text("\x1b[B\r")
+                if child_page:
+                    pipe.send_text("\x1b[C\x1b[C\r")
+                    see("garden › Goals")
+                else:
+                    pipe.send_text("\r")
+                    see("[Esc] Close")
                 block.clear()
                 next_id = "20260601-100100-b001"
                 write_json(milestone, item(MILESTONE, "Sensors", "done", goalId=GOAL))
                 write_json(milestone.parents[1] / next_id / "milestone.json", item(next_id, "Sensors fitted", "active", goalId=GOAL))
                 release.set()
                 eventually(finished.is_set, "held read returned", timeout=5)
-                see("◉  Sensors fitted")
+                see("Sensors fitted" if child_page else "◉  Sensors fitted")
                 assert "milestones done" in current()
             finally:
                 release.set()
+                pipe.send_text("\x03")
+
+        visiting = driver.submit(visit)
+        with suppress(KeyboardInterrupt):
+            page.show()
+        visiting.result()
+
+
+def test_only_a_matching_goals_read_closes_a_finished_goal_panel(place: DashboardHome, monkeypatch: pytest.MonkeyPatch) -> None:
+    shop = place.project("shop", "Spring shop", "Payment")
+    key = repo_key(shop)
+    page = DashboardPage(report(place), color=False, interval=0.05)
+    read_book = page.read
+    arm, started, released, matching, continue_read = (Event() for _ in range(5))
+
+    def hold(address: str) -> WidgetBook:
+        if address == key and arm.is_set():
+            started.set()
+            assert released.wait(timeout=5)
+        if address == f"{key}/goals":
+            matching.set()
+            assert continue_read.wait(timeout=5)
+        return read_book(address)
+
+    monkeypatch.setattr(page, "read", hold)
+    with terminal(monkeypatch, None, columns=104, rows=30) as screen, ThreadPoolExecutor(max_workers=1) as driver:
+        pipe = cast(PipeInput, get_app_session().input)
+
+        def current() -> str:
+            return "\n".join(shown(screen.getvalue(), 104, 30))
+
+        def see(word: str) -> None:
+            eventually(lambda: word in current(), word, timeout=5)
+
+        def visit() -> None:
+            try:
+                see("Quiet  shop")
+                pipe.send_text("\x1b[B\r")
+                see("Current milestone")
+                arm.set()
+                eventually(started.is_set, "project read held", timeout=5)
+                write_json(shop / f".legion/state/goals/{GOAL}/goal.json", item(GOAL, "Spring shop", "done"))
+                pipe.send_text("\x1b[C\x1b[C\r")
+                see("shop › Goals")
+                pipe.send_text("\x1b[C\r")
+                see("┃ Spring shop")
+                released.set()
+                eventually(matching.is_set, "Goals read requested", timeout=5)
+                assert "┃ Spring shop" in current()
+                assert "no longer shown" not in current()
+                continue_read.set()
+                see("No open goals")
+                see("The item is no longer shown.")
+                assert "shop › Goals" in current()
+            finally:
+                released.set()
+                continue_read.set()
                 pipe.send_text("\x03")
 
         visiting = driver.submit(visit)
@@ -853,8 +1006,8 @@ def test_live_dashboard_waits_for_a_busy_journal_with_run_details_open(place: Da
             try:
                 see("╭─ shop")
                 pipe.send_text("\x1b[B\r")
-                see("No open items")
-                pipe.send_text("\x1b[B\x1b[C\r")
+                see("None planned")
+                pipe.send_text("\x1b[B\x1b[B\x1b[C\r")
                 see("Given to codex-a")
                 with closing(sqlite3.connect(dispatch_journal(place.home))) as connection:
                     connection.execute("BEGIN EXCLUSIVE")
@@ -883,8 +1036,10 @@ def test_empty_project_widgets_say_they_are_empty(place: DashboardHome, goal: st
         write_json(shop / ".legion/state/backlog/20260501-100200-c001.json", {})
     text = drawn(report(place, project=shop))
     assert "No work" in text
-    assert "No letters need you" in text
-    assert re.search(r"Backlog[^\n]*\n[^\n]*" + backlog, text)
+    assert "Nothing needs you" in text
+    address = f"{repo_key(shop)}/backlog"
+    book = DashboardPage(report(place), color=False).read(address)
+    assert backlog in drawn_view(book.view(f"project:{address}"))
     assert "Goal" in text
     assert "Current milestone" in text
     assert "0 of 0 milestones done" not in text
@@ -950,7 +1105,7 @@ def test_a_conversation_that_read_two_projects_marks_both(place: DashboardHome) 
     place.guardian("River")
     shop, blog = place.project("shop"), place.project("blog")
     place.project("garden")
-    place.launch("river", "Payment page", shop, blog)
+    place.launch("river", "Fitting the form", shop, blog)
 
     data = read(place)
 
@@ -958,7 +1113,7 @@ def test_a_conversation_that_read_two_projects_marks_both(place: DashboardHome) 
     text = drawn(report(place))
     assert "╭─ blog" in text
     assert "╭─ shop" in text
-    assert text.count("Payment page") == 2
+    assert text.count("Fitting the form") == 2
 
 
 def test_a_new_conversation_of_an_old_session_has_only_its_own_projects(place: DashboardHome) -> None:
@@ -1048,9 +1203,44 @@ def test_the_first_active_goal_and_milestone_count_before_a_waiting_one(place: D
     assert (project(read(place), "shop").goal, project(read(place), "shop").milestone) == ("First", None)
 
 
+def test_the_takeover_goal_leads_without_a_linked_member(place: DashboardHome) -> None:
+    shop = place.project("shop", "First idea")
+    second = "20260501-110000-a002"
+    folder = shop / ".legion/state/goals" / second
+    write_json(folder / "goal.json", item(second, "Actionable", "active"))
+    write_json(folder / "milestones" / MILESTONE / "milestone.json", item(MILESTONE, "Payment", "active", goalId=second))
+
+    overview = project(read(place), "shop")
+    assert (overview.goal, overview.milestone) == ("Actionable", "Payment")
+    details = report(place, project=shop).read().data.project
+    assert details is not None
+    assert details.goals_in_work == [second, GOAL]
+
+
+def test_each_goal_uses_its_newest_linked_run(place: DashboardHome) -> None:
+    shop = place.project("shop", "Lead goal", "Payment")
+    second = "20260501-110000-a002"
+    folder = shop / ".legion/state/goals" / second
+    write_json(folder / "goal.json", item(second, "Second goal", "active"))
+    for identifier, title, status in [("20260501-110100-a002", "Older task", "active"), ("20260501-110200-a002", "Newest task", "planned")]:
+        parent = folder / "milestones" / identifier
+        write_json(parent / "milestone.json", item(identifier, title, status, goalId=second))
+        write_tasks(parent, second, identifier, [("1", title, "done" if status == "planned" else "active", None)])
+    lead = shop / f".legion/state/goals/{GOAL}/milestones/{MILESTONE}"
+    write_tasks(lead, GOAL, MILESTONE, [("1", "Leading task", "active", None)])
+    place.run("old", "river", shop, "Older task", minutes=5, task_key="20260501-110100-a002/1")
+    place.run("next", "river", shop, "Newest task", minutes=3, task_key="20260501-110200-a002/1")
+    place.run("lead", "river", shop, "Leading task", minutes=1, task_key=f"{MILESTONE}/1")
+
+    shown = browser_read(place, repo_key(shop))["display"]["project"]
+    assert [goal["goal"]["title"] for goal in shown["goals"]] == ["Lead goal", "Second goal"]
+    assert [step["label"]["text"] for step in shown["goals"][1]["steps"] if step["stage"] == "current"] == ["Newest task"]
+
+
 @pytest.mark.parametrize("newest", [None, "planned", "done", "missing", "missing task"])
 def test_current_work_agrees_across_dashboard_forms(place: DashboardHome, newest: str | None, capsys: pytest.CaptureFixture[str]) -> None:
     shop = place.project("shop", "Unstaffed goal")
+    write_json(shop / f".legion/state/goals/{GOAL}/goal.json", item(GOAL, "Unstaffed goal", "planned"))
     place.guardian("River")
     fallback_goal, fallback_milestone = "20260501-110000-a001", "20260501-110100-b001"
     run_goal, run_milestone = "20260501-120000-a001", "20260501-120100-b001"
@@ -1082,10 +1272,11 @@ def test_current_work_agrees_across_dashboard_forms(place: DashboardHome, newest
     card = browser["data"]["projects"][0]
     shown = browser["display"]["project"]
     assert (card["goal"], card["milestone"]) == expected
-    assert (shown["goal"]["intro"][0]["text"], shown["milestone"]["intro"][0]["text"]) == expected
+    assert (shown["goals"][0]["goal"]["title"], shown["milestone"]["intro"][0]["text"]) == expected
     if newest == "planned":
-        assert shown["steps"][0]["label"]["text"] == "Earlier repair"
-        assert shown["steps"][shown["current_index"]]["value"]["text"].startswith("now")
+        assert [goal["goal"]["id"] for goal in shown["goals"]] == [run_goal, fallback_goal, GOAL]
+        assert shown["goals"][0]["steps"][0]["label"]["text"] == "Earlier repair"
+        assert shown["goals"][0]["steps"][1]["value"]["text"].startswith("now")
 
     command = ["--home", str(place.home), "dashboard", "--project", str(shop)]
     assert run([*command, "--text"]) == 0
@@ -1102,26 +1293,23 @@ def test_current_work_agrees_across_dashboard_forms(place: DashboardHome, newest
 @pytest.mark.parametrize("has_goal", [False, True])
 def test_dashboard_shows_small_requests(place: DashboardHome, has_goal: bool) -> None:
     shop = place.project("shop", "Shop goal" if has_goal else "")
-    state = seed_small_request(shop)
-    if has_goal:
-        folder = (state / SMALL_FOLDER).parent / MILESTONE
-        write_json(folder / "milestone.json", item(MILESTONE, "Publish the guide", "planned", goalId=SMALL_GOAL))
-    footer = f"On its own · {2 if has_goal else 1} open"
+    state = seed_small_request(shop, status="planned")
+    folder = (state / SMALL_FOLDER).parent / MILESTONE
+    write_json(folder / "milestone.json", item(MILESTONE, "Publish the guide", "waiting", goalId=SMALL_GOAL, waitingOn="Confirm the examples."))
+    footer = "On its own · 2 open"
     source = report(place)
     book = DashboardPage(source, color=False).read(repo_key(shop))
     view = book.view(f"project:{repo_key(shop)}")
     assert footer in drawn_view(view)
-    panel = drawn_view(goal_panel(place, shop))
-    assert "Small requests" in panel
-    assert "7 Fix the links" in panel
+    goals = drawn_view(book.view(f"project:{repo_key(shop)}/goals"))
+    assert "On its own" in goals
+    assert "task · Fix the links" in goals
+    assert "Confirm the examples." in goals
     display = browser_read(place, repo_key(shop))["display"]["project"]
-    assert display["goal"]["intro"][0]["text"] == ("Shop goal" if has_goal else "None planned")
-    assert display["goal"]["footer"]["label"]["text"] == footer
-    [group] = display["others"]
-    assert group["goal"]["title"] == "On its own"
-    requests = group["goal"]["milestones"][-1]
-    assert requests["title"] == "Small requests"
-    assert [(task["id"], task["title"]) for task in requests["tasks"]] == [("7", "Fix the links")]
+    first = display["top"][0]
+    assert (first["intro"] or [first["rows"][0]["label"]])[0]["text"] == ("Shop goal" if has_goal else "None planned")
+    assert first["footer"]["label"]["text"] == footer
+    assert any(row["label"]["text"] == "task · Fix the links" for row in display["on_its_own"]["rows"])
 
 
 def test_dashboard_shows_a_paused_task(place: DashboardHome) -> None:
@@ -1138,7 +1326,7 @@ def test_dashboard_shows_a_paused_task(place: DashboardHome) -> None:
     terminal = drawn_view(view)
     assert all(line in terminal for line in ("paused", "Return to rollout.", "Check the payment form.", "Check the total.", "Review the receipt."))
     panel = drawn_view(goal_panel(place, shop))
-    assert all(line in panel for line in ("Return to rollout.", "Check the payment form.", "Resume the translation."))
+    assert all(line in panel for line in ("Return to rollout.", "Check the payment form."))
     detail = next(box.detail for group in view.pieces if isinstance(group, BoxGrid) for column in group.columns for box in column if box.title.text == "Current milestone")
     assert detail
     assert "Check the payment form." in drawn_view(detail)
@@ -1146,8 +1334,8 @@ def test_dashboard_shows_a_paused_task(place: DashboardHome) -> None:
     [row] = project_view["milestone"]["rows"]
     assert (row["label"]["text"], row["value"]["text"]) == ("1 Check refunds", "paused")
     assert [note["text"].strip() for note in row["notes"]] == ["Check the total.", "Review the receipt."]
-    assert "Return to rollout." in [cell["text"] for cell in project_view["goal"]["intro"]]
-    assert project_view["others"][0]["goal"]["pauseNote"] == "Resume the translation."
+    assert "Return to rollout." in [cell["text"] for cell in project_view["top"][0]["intro"]]
+    assert project_view["goals"][1]["goal"]["pauseNote"] == "Resume the translation."
 
 
 @pytest.mark.parametrize("closed", [False, True])
@@ -1194,6 +1382,7 @@ def test_letters_that_cannot_be_read(place: DashboardHome, error: PostError, wor
     page = DashboardReport(place.stores, stopped, project=shop)
     text = drawn(page)
     assert "╭─ Inbox" in text
+    assert "Nothing needs you" in text
     assert "Not known" in text
     assert words in text
     data = page.read().data
@@ -1207,7 +1396,7 @@ def test_an_unreadable_journal_calls_nothing_quiet(place: DashboardHome) -> None
     place.guardian("Stone")
     shop = place.project("shop")
     place.project("blog")
-    place.chat("river", "Payment page", shop)
+    place.launch("river", "Fitting the form", shop)
     dispatch_journal(place.home).write_text("not a journal", encoding="utf-8")
 
     data = read(place)
@@ -1216,7 +1405,7 @@ def test_an_unreadable_journal_calls_nothing_quiet(place: DashboardHome) -> None
     for by in VIEWS:
         # A long path wraps the line.
         text = " ".join(drawn(report(place, by=by), 200).split())
-        assert text.index("is not a readable journal") < text.index("Payment page")
+        assert text.index("is not a readable journal") < text.index("Fitting the form")
         assert "Fix: Move it aside" in text
         assert "Quiet" not in text
 
@@ -1333,7 +1522,7 @@ def test_a_damaged_session_record_stands_at_its_guardian(place: DashboardHome) -
     place.guardian("Stone")
     place.guardian("Fern")
     place.project("blog")
-    place.chat("river", "Payment page")
+    place.launch("river", "Fitting the form")
     damaged = place.chat("stone", "Release notes")
     unknown = place.chat("stone", "Lost")
     folder = place.stores.sessions.sessions_folder()
@@ -1350,7 +1539,7 @@ def test_a_damaged_session_record_stands_at_its_guardian(place: DashboardHome) -
     assert f"Stone · Session {damaged.id} conversation record is unreadable" in text
     assert "Fix: Check or restore" in text
     assert "No project" in text
-    assert "Payment page" in text
+    assert "Fitting the form" in text
 
 
 def test_a_damaged_conversation_of_a_deleted_guardian_is_shown(place: DashboardHome) -> None:

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 from legion.console._cell import Cell
 
@@ -21,4 +21,9 @@ class BoxRow:
     fit_notes: bool = False
     mark: Cell = field(default_factory=Cell)
     wrap_value: bool = False  # Too long to stand beside the label, the value takes its own lines.
-    anchor: int = 0  # The piece of the detail that it opens at.
+    target: str = ""  # Opens another entry in the page list.
+    link: str = ""  # Opens with Enter from the details.
+    compact_notes: list[Cell] | None = None
+    compact_below: int = 40  # Under this width the compact value and notes are drawn.
+    above: Literal["line", "nothing"] | None = None  # What parts it from the row before, in place of the box's own spacing.
+    fallback: str = ""  # The row that takes the pointer and open details when this one is gone.
