@@ -15,11 +15,9 @@ from typing import TYPE_CHECKING, Any, Literal
 
 from fake_log import append_json_line
 
-if TYPE_CHECKING:
-    import pytest
-
 # The fixture builders are called from importing test modules.
 if TYPE_CHECKING or __name__ != "__main__":
+    import pytest
     from fake_cli import write_shim
 
     from legion.core import _validate

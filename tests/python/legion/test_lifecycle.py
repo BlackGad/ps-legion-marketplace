@@ -727,7 +727,6 @@ def test_worker_apply_installs_missing_git_only_on_windows(lifecycle: Lifecycle,
     monkeypatch.setattr(_lifetime, "administrator", lambda: False)
     monkeypatch.chdir(lifecycle.home)
     monkeypatch.setenv("UV_TOOL_BIN_DIR", str(lifecycle.home / ".local/bin"))
-    monkeypatch.setattr(_user_path, "persistent_folders", lambda: [folder for folder in _user_path.user_path().split(";") if folder])
 
     requests: list[str] = []
     archive = lifecycle.home / "MinGit.zip"
@@ -4427,7 +4426,6 @@ def test_status_path_repair_clears_the_row(lifecycle: Lifecycle, monkeypatch: py
     assert [args[:2] for args in calls(lifecycle.uv.with_suffix(".log"))].count(["tool", "install"]) == 1
 
 
-@pytest.mark.usefixtures("recorded_tool_commands")
 @pytest.mark.usefixtures("recorded_tool_commands")
 def test_install_repairs_a_damaged_knowledge_registry(lifecycle: Lifecycle) -> None:
     lifecycle.install()

@@ -144,7 +144,7 @@ def client_environment(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
 def packaged_template(tmp_path_factory: pytest.TempPathFactory, generator: ModuleType) -> Path:
     root = tmp_path_factory.mktemp("sample-plugin")
     plugin = root / "plugins/legion"
-    shutil.copytree(PLUGIN, plugin, ignore=shutil.ignore_patterns("__pycache__", ".venv", "dist"))
+    shutil.copytree(PLUGIN, plugin, ignore=shutil.ignore_patterns("__pycache__", ".venv", "dist", "src"))
     for name in ("install.sh", "install.ps1"):
         shutil.copyfile(REPO / name, root / name)
     (root / "tools").mkdir()
@@ -160,12 +160,7 @@ def packaged_template(tmp_path_factory: pytest.TempPathFactory, generator: Modul
 @pytest.fixture
 def packaged_fixture(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, generator: ModuleType, packaged_template: Path) -> Path:
     root = tmp_path / "source"
-
-    def runtime_source(folder: str, _names: list[str]) -> list[str]:
-        # Tests import Legion from the checkout. The sample plugin only supplies the tool files.
-        return ["src"] if Path(folder) == packaged_template / "plugins/legion" else []
-
-    shutil.copytree(packaged_template, root, ignore=runtime_source)
+    shutil.copytree(packaged_template, root)
     monkeypatch.setattr(generator, "PLUGIN_ROOT", root / "plugins/legion")
     return root
 
