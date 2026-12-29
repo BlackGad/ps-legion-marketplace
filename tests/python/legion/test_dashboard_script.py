@@ -1108,6 +1108,9 @@ def test_a_removed_file_closes_only_its_panel(tmp_path: Path) -> None:
 def test_both_views_open_the_artifacts_of_a_guardian(tmp_path: Path) -> None:
     place = DashboardHome(tmp_path)
     place.guardian("River")
+    place.guardian("Stone")
+    other_title = "Other evidence"
+    write_json(place.home / ".legion/guardians/stone/docs" / PACK / "index.json", {"title": other_title})
     pack = place.home / ".legion/guardians/river/docs" / PACK
     write_json(pack / "index.json", {"title": "Evidence", "description": "Test results", "tags": ["review"]})
     (pack / ARTIFACT_NAME).write_bytes(b"# Opened fixture")
@@ -1128,15 +1131,20 @@ def test_both_views_open_the_artifacts_of_a_guardian(tmp_path: Path) -> None:
     assert ARTIFACT_NAME not in initial["texts"]
     assert not any(path.startswith("/dashboard/file") for path, _ in initial["requests"])
     kept = json.dumps({"key": "k", "selection": address})
+    stale = opened(tmp_path, answer=browser_read(place, "guardian:stone/artifacts"), then=reading, stored=kept)
+    assert "Evidence" in stale["texts"]
+    assert other_title not in stale["texts"]
     opened_pack = opened(tmp_path, answer=reading, stored=kept, click=(f"pack:{address}/{PACK}",))
     assert opened_pack["detailTitle"] == "Evidence"
     assert ARTIFACT_NAME in opened_pack["texts"]
+    assert other_title not in opened_pack["texts"]
     assert not any(path.startswith("/dashboard/file") for path, _ in opened_pack["requests"])
 
     result = opened(tmp_path, answer=reading, stored=kept, click=(f"pack:{address}/{PACK}", f"detail:file:{file}"))
     assert ["/dashboard/file?" + urlencode({"place": file}), "Bearer k"] in result["requests"]
     assert "Opened fixture" in result["texts"]
     view = page.read(file).view(address)
+    assert other_title not in drawn_view(view)
     (grid,) = (piece for piece in view.pieces if isinstance(piece, BoxGrid))
     detail = grid.columns[0][0].rows[0].detail
     assert detail is not None

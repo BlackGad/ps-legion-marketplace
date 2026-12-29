@@ -143,7 +143,11 @@ class DashboardReader:
     def packs_of(self, owner: str) -> Packs:
         if owner.startswith("guardian:"):
             identifier = owner.removeprefix("guardian:")
-            if identifier in self.stores.guardians.list_guardians().guardians:
+            try:
+                listing = self.stores.guardians.list_guardians()
+            except (OSError, ValueError) as error:
+                raise UnknownDashboardPageError("This page is no longer available.") from error
+            if identifier in listing.guardians:
                 return guardian_packs(self.stores.home, identifier)
             raise UnknownDashboardPageError("This page is no longer available.")
         if not self.paths:
