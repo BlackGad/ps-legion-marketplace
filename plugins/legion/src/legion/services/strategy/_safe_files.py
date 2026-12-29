@@ -177,7 +177,7 @@ class SafeFiles:
 
     def _git(self, arguments: list[str], stdin: Optional[IO[bytes]] = None) -> str:
         try:
-            result = run_command("git", ["--literal-pathspecs", "-C", str(self._state), *arguments], timeout=GIT_SECONDS, stdin=stdin)
+            result = run_command("git", _activity.state_git_args(self._state, *arguments), timeout=GIT_SECONDS, stdin=stdin)
         except OSError:
             raise StrategyError("strategy files could not be checked in Git; retry after checking Git") from None
         if result.exit_code:

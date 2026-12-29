@@ -2094,6 +2094,8 @@ def tagged_repo(plain: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
     def git_boundary(command: str, arguments: list[str], **_options: object) -> RunResult:
         assert Path(command).stem == "git"
+        if arguments[:2] == ["-c", "core.longpaths=true"]:
+            arguments = arguments[2:]
         operation = arguments[3 if arguments[0] == "--literal-pathspecs" else 2]
         assert operation in ("rev-parse", "ls-files", "log", "status", "add", "commit")
         output = str(plain) if "--show-toplevel" in arguments else "fixture-commit" if operation == "rev-parse" else ""
@@ -2547,6 +2549,31 @@ def test_the_first_small_request_is_one_commit_and_list_tags_can_finish_it(share
     assert "Please fix the broken links." in (shared_repo / ".legion/state" / closed.file).read_text(encoding="utf-8")
     again = mcp_write(shared_repo, "goals_write", **SMALL_INPUT, tags=goals_list(shared_repo).tags)
     assert again["item"]["id"] == "2"
+
+
+@pytest.mark.integration
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows Git path limit")
+def test_a_small_request_can_be_saved_and_finished_under_a_long_windows_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    task_file = Path(".legion/state") / SMALL_FOLDER / "tasks/1.json"
+    repo = tmp_path / ("p" * (275 - len(str(tmp_path / task_file)) - 1))
+    assert len(str(repo / task_file)) >= 275
+    init_repo(repo)
+    write_scaffold(repo)
+    history(repo / ".legion/state")
+    (repo / ".gitignore").write_text(".legion/temp/\n", encoding="utf-8")
+    git(repo, "add", "-A")
+    git(repo, "commit", "--quiet", "-m", "Fixture")
+    authorize(repo, monkeypatch)
+
+    task = mcp_write(repo, "goals_write", **SMALL_INPUT, tags=goals_list(repo).tags)["item"]
+    assert (repo / task_file).is_file()
+    finished = mcp_write(repo, "goals_write", action="move", item=move_item(task, "done"), tags=goals_list(repo).tags)
+    assert finished["outcome"] == "done"
+    assert not (repo / task_file).exists()
+    [closed] = [row for row in goals_list(repo, True).closed if row.id == f"{SMALL_MILESTONE}/1"]
+    assert closed.title == "Fix the links"
+    assert git(repo, "status", "--porcelain", "--", ".legion/state") == ""
+    assert "core.longpaths" not in git(repo, "config", "--get-regexp", "^core[.]")
 
 
 def test_a_milestone_without_a_goal_files_its_tasks(plain: Path) -> None:
