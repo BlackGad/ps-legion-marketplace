@@ -19,7 +19,7 @@ from legion.mcp._tool_context import ToolContext
 from legion.services.dispatch import attention, attention_reason
 from legion.services.guardians._guardian_caller import GuardianCaller
 from legion.services.sessions import _overseer_requests
-from legion.services.sessions._session_handoff import HANDOFF_FILE
+from legion.services.sessions._session_handoff import HANDOFF_FILE, needs_you_lines
 from legion.services.sessions._session_store import SHORT_ID, HandoffTagRequiredError, SessionStore
 from legion.services.sessions._silent_hooks import silent_hook_warning
 
@@ -35,7 +35,8 @@ def _save_session_handoff(launch: GuardianLaunch, handoff: str, tags: dict[str, 
         raise ValueError(recovery) from None
     except FileChangedError:
         raise ValueError(f"changed since you read it:\n{HANDOFF_FILE}\n{recovery}") from None
-    return f"Handoff saved.\n{json.dumps({'tags': written})}"
+    lines = len(needs_you_lines(handoff))
+    return f"Handoff saved.\n{json.dumps({'tags': written})}\nNeeds you: {lines} {'line' if lines == 1 else 'lines'} on the dashboard."
 
 
 def _client_tool(ctx: Context) -> str:

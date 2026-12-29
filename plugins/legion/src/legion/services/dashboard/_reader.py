@@ -1,18 +1,20 @@
 from collections import Counter, defaultdict
 from collections.abc import Callable
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from functools import cache, partial
 from pathlib import Path
 
 from legion.core._home import repo_key, resolve_directory, same_path
 from legion.core._place import Place, find_place
 from legion.core._strategy_models import Goal, GoalList, Milestone
+from legion.core._text import text_tag
 from legion.services.dashboard._models import (
     Dashboard,
     DashboardBacklogItem,
     DashboardConversation,
     DashboardLetter,
     DashboardGuardian,
+    DashboardNeed,
     DashboardProblem,
     DashboardProject,
     DashboardRun,
@@ -27,6 +29,7 @@ from legion.services.repository._repository import MISSING_REPOSITORY_SETUP
 from legion.services.sessions._open_conversations import open_conversations
 from legion.services.sessions._reads import Reads
 from legion.services.sessions._session import RECENT
+from legion.services.sessions._session_handoff import activity_line, needs_you_lines
 from legion.services.stores import Stores
 from legion.services.strategy._read import (
     backlog_list,
@@ -35,6 +38,9 @@ from legion.services.strategy._read import (
     headings,
     milestone_history,
 )
+
+
+_CONFIRMED_FOR = timedelta(days=7)
 
 
 class DashboardReader:
@@ -52,7 +58,8 @@ class DashboardReader:
         # So far a problem is a run, a session or a read that is damaged. It may hide work of any Guardian and project.
         known = not self.problems
         self._find_projects(runs or [], [item for items in conversations.values() for item in items])
-        guardians = self._guardians(conversations, runs or [])
+        needs = self._handoffs(conversations)
+        guardians = self._guardians(conversations, runs or [], needs)
         inbox = self._letters()
         letters: dict[str, list[InboxRow]] | None = None
         summaries = None
@@ -77,8 +84,11 @@ class DashboardReader:
         if selected is None and key is not None and key in self.paths and not self._sealed(self.paths[key]):
             key = None
         projects, details = self._projects(guardians, runs or [], letters, key, known=known)
+        self._name_projects(needs, projects)
         previews = {row.letter_id: row.first_line for row in inbox.letters if row.first_line} if inbox is not None else {}
-        return Dashboard(read_at=self.now, guardians=guardians, letters=summaries, projects=projects, runs=runs, problems=self.problems, known=known, project=details, letter_previews=previews)
+        return Dashboard(
+            read_at=self.now, guardians=guardians, needs=needs, letters=summaries, projects=projects, runs=runs, problems=self.problems, known=known, project=details, letter_previews=previews
+        )
 
     def _problem(self, about: ProblemPlace, message: str, identifier: str | None = None, fix: str | None = None) -> None:
         problem = DashboardProblem(about=about, id=identifier, message=message, fix=fix)
@@ -169,7 +179,70 @@ class DashboardReader:
             )
         return found
 
-    def _guardians(self, conversations: dict[str, list[DashboardConversation]], runs: list[DashboardRun]) -> list[DashboardGuardian]:
+    # Reads what each session saved, and gives its open conversations their activity.
+    def _handoffs(self, conversations: dict[str, list[DashboardConversation]]) -> list[DashboardNeed]:
+        open_chats: dict[str, list[DashboardConversation]] = defaultdict(list)
+        owners: dict[str, str] = {}
+        for guardian, items in conversations.items():
+            for item in items:
+                open_chats[item.session].append(item)
+                owners[item.session] = guardian
+        needs: list[DashboardNeed] = []
+        for session in self.stores.sessions.session_ids():
+            try:
+                needs.extend(self._handoff(session, open_chats.get(session, []), owners.get(session)))
+            except (OSError, OverflowError, ValueError) as error:
+                if not self.stores.sessions.session_removed(session):
+                    self._error("sessions", str(error))
+        return sorted(needs, key=lambda need: need.confirmed, reverse=True)
+
+    def _handoff(self, session: str, chats: list[DashboardConversation], guardian: str | None) -> list[DashboardNeed]:
+        store = self.stores.sessions
+        handoff = store.read_handoff(session)
+        if handoff.state == "missing" or store.session_removed(session):
+            return []
+        # A handoff that the save would refuse can still be read for its lines. A part of one could change a link.
+        if handoff.text is None or not handoff.whole:
+            self._error("sessions", handoff.message)
+            return []
+        if chats:
+            activity = activity_line(handoff.text)
+            for chat in chats:
+                chat.activity = activity
+        lines = needs_you_lines(handoff.text)
+        if not lines:
+            return []
+        guardian = guardian or store.read(session).guardian
+        confirmed = datetime.fromtimestamp(handoff.path.stat().st_mtime, UTC)
+        seen: Counter[str] = Counter()  # Tells equal bullets apart.
+        found = []
+        for line in lines:
+            content = f"{line.text}\n{line.details}\n{line.link}"
+            seen[content] += 1
+            need = DashboardNeed(
+                id=f"{session}:{text_tag(f'{content}\n{seen[content]}')[:12]}",
+                session=session,
+                guardian=guardian,
+                project=None,
+                text=line.text,
+                details=line.details,
+                link=line.link,
+                confirmed=confirmed,
+                chat_closed=not chats,
+                older=self.now - confirmed > _CONFIRMED_FOR,
+            )
+            found.append(need)
+        return found
+
+    def _name_projects(self, needs: list[DashboardNeed], projects: list[DashboardProject]) -> None:
+        # A bullet starts with the name of its project. Any other word before a colon is part of the text.
+        names = {project.name.casefold(): project.id for project in projects}
+        for need in needs:
+            name, _, rest = need.text.partition(": ")
+            if rest and (project := names.get(name.casefold())):
+                need.project, need.text = project, rest
+
+    def _guardians(self, conversations: dict[str, list[DashboardConversation]], runs: list[DashboardRun], needs: list[DashboardNeed]) -> list[DashboardGuardian]:
         names: dict[str, str] = {}
         try:
             listing = self.stores.guardians.list_guardians()
@@ -185,7 +258,7 @@ class DashboardReader:
             newest[identifier] = max(newest.get(identifier, 0), at.timestamp())
         # The ID stands in for a Guardian that is deleted.
         damaged = {problem.id for problem in self.problems if problem.about in ("guardian", "sessions") and problem.id}
-        order = sorted(names.keys() | newest.keys() | damaged, key=lambda identifier: (-newest.get(identifier, 0), names.get(identifier, identifier).casefold()))
+        order = sorted(names.keys() | newest.keys() | damaged | {need.guardian for need in needs}, key=lambda identifier: (-newest.get(identifier, 0), names.get(identifier, identifier).casefold()))
         return [DashboardGuardian(id=identifier, name=names.get(identifier, identifier), conversations=conversations.get(identifier, [])) for identifier in order]
 
     def _letters(self) -> InboxListing | None:

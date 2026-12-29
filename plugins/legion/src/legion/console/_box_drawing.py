@@ -59,6 +59,8 @@ def _timeline(box: Box, width: int, selected: str, draw: DrawCell) -> list[Text]
 def _rows(box: Box, inner: int, selected: str, draw: DrawCell, console: Console) -> tuple[list[Text], int]:
     lines, pointed = _body_rows(box, inner, selected, draw, console)
     if box.footer:
+        if not box.timeline:
+            lines.append(Text())
         if selected == f"{box.id}/{box.footer.id}":
             pointed = len(lines)
         lines.append(fitted(draw(box.footer.label, inner), inner))
@@ -80,12 +82,14 @@ def _body_rows(box: Box, inner: int, selected: str, draw: DrawCell, console: Con
             label.stylize("bold")
         if row.id and selected == f"{box.id}/{row.id}":
             pointed = len(lines)
-        value = row.compact_value if inner < 40 and row.compact_value is not None else row.value
+        compact = inner < row.compact_below
+        value = row.compact_value if compact and row.compact_value is not None else row.value
         if row.wrap_value and label.cell_len + 1 + draw(value, inner).cell_len > inner:
             lines.extend([fitted(label, inner), *_wrapped(value, inner, draw, console)])
         else:
             lines.append(right_aligned(label, draw(value, inner), inner))
-        for note in () if box.timeline else row.notes:
+        notes = row.compact_notes if compact and row.compact_notes is not None else row.notes
+        for note in () if box.timeline else notes:
             lines.extend([fitted(draw(note, inner), inner)] if row.fit_notes else _wrapped(note, inner, draw, console))
     return lines, pointed
 
