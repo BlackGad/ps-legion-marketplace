@@ -43,50 +43,18 @@ def login_environment(home: Path) -> dict[str, str]:
     return env
 
 
-def restart_probe(status: subprocess.CompletedProcess[str], pid: re.Match[str] | None, previous: int) -> str:
-    lines = status.stdout.splitlines()
-    host_lines = (
-        "Legion service is not running",
-        "Legion service is starting. Try again.",
-        "Legion service is running but does not answer",
-        "Legion service state is unavailable",
-        "Legion service command is unavailable",
-    )
-    login_lines = tuple(f"Start at login: {state}" for state in ("enabled", "disabled", "outdated", "unavailable"))
-    host = next((line for line in lines if line in host_lines), "unrecognized host status")
-    if pid:
-        host = "original PID" if int(pid[1]) == previous else "different PID"
-    login = next((line for line in lines if line in login_lines), "no recognized login status")
-    return f"exit {status.returncode}, {host}, {login}"
-
-
-def restart_log_tail(log: Path) -> str:
-    # Keep only timestamped lifecycle messages from the shared service log.
-    event = re.compile(
-        r"[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2},[0-9]{3} "
-        r"(?:Legion service (?:started|stopped)|Post storage is unavailable|Post maintenance could not finish)"
-    )
-    try:
-        lines = log.read_text(encoding="utf-8", errors="replace").splitlines()
-    except OSError:
-        return "service.log could not be read"
-    events = [line for line in lines if event.fullmatch(line)]
-    return "service.log recent lifecycle events:\n" + ("\n".join(events[-8:]) if events else "(none)")
-
-
 @hosted_login
 @supported_login
 def test_login_restarts_after_kill_and_stays_stopped(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     home = tmp_path / "Légion home"
     env = login_environment(home)
     log = home / ".legion/service/service.log"
-    restart_probes: Counter[str] = Counter()
+    answers: Counter[str] = Counter()
 
     def healthy_pid(previous: int = 0) -> int:
         status = host_command(env, "status")
         match = re.search(r"\bPID (\d+)\)", status.stdout)
-        if previous:
-            restart_probes[restart_probe(status, match, previous)] += 1
+        answers[f"exit {status.returncode}: {status.stdout}"] += 1
         if status.returncode == 0 and match and int(match[1]) != previous:
             assert "Start at login: enabled" in status.stdout
             return int(match[1])
@@ -99,10 +67,9 @@ def test_login_restarts_after_kill_and_stays_stopped(tmp_path: Path, monkeypatch
         psutil.Process(first).kill()
         try:
             second = eventually(lambda: healthy_pid(first), "a different host answers after the crash")
-        except (WaitTimeoutError, subprocess.TimeoutExpired) as error:
-            probes = "\n".join(f"{count} x {probe}" for probe, count in restart_probes.items())
-            error.add_note(f"Status probes after the crash:\n{probes or '(none completed)'}")
-            error.add_note(restart_log_tail(log))
+        except WaitTimeoutError as error:
+            error.add_note(f"Killed PID {first}. Status answers: {dict(answers)}")
+            error.add_note(log.read_text(encoding="utf-8")[-2000:])
             raise
         starts = log.read_text(encoding="utf-8").count("Legion service started")
         process = psutil.Process(second)
