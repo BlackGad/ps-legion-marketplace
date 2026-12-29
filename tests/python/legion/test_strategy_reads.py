@@ -115,8 +115,7 @@ def test_waiting_work_and_its_children_are_not_proposed(tmp_path: Path) -> None:
     write_tasks(milestone, GOAL, DOCS, [("1", "Draft", "active", None), ("2", "Review", "waiting", "Reviewer")])
     goals, backlog = _read.goals_list(tmp_path), _read.backlog_list(tmp_path)
     result = _read.what_next(goals, backlog)
-    assert result["from"] == "planned"
-    assert [item["key"] for item in result["items"]] == [GOAL]
+    assert (result["from"], result["items"]) == ("none", [])
     assert [(item["key"], item["waitingOn"]) for item in result["waiting"]] == [(DOCS, "Approval"), (f"{DOCS}/2", "Reviewer")]
     assert _read.what_next(goals, backlog, Place(state, "task", GOAL, DOCS, "3"))["items"] == []
     write_json(folder / "goal.json", item(GOAL, "Shop", "waiting", waitingOn="Parts"))
@@ -134,13 +133,43 @@ def test_show_loads_every_started_milestone(tmp_path: Path) -> None:
     assert [(m.id, m.queue, len(m.tasks or [])) for m in (report.goal.milestones or [])[:2]] == [(DOCS, "current", 4), (REVIEW, "current", 1)]
 
 
-def test_proposal_checks_for_open_tasks_inside_finished_milestones(tmp_path: Path) -> None:
-    state = seed(tmp_path)
-    for identifier in (DOCS, REVIEW, POLISH):
-        folder = state / f"goals/{GOAL}/milestones/{identifier}"
-        write_json(folder / "milestone.json", item(identifier, "Finished milestone", "done", goalId=GOAL))
-    with pytest.raises(StrategyError, match=DOCS):
-        _read.what_next(_read.goals_list(tmp_path), _read.backlog_list(tmp_path), Place(state, "milestone", GOAL, id=REVIEW))
+def test_next_skips_blocked_branches_and_keeps_the_newest_nested_pause(tmp_path: Path) -> None:
+    state = tmp_path / ".legion/state"
+    folder = state / f"goals/{GOAL}"
+    write_json(folder / "goal.json", item(GOAL, "Shop", "active"))
+    write_json(state / f"goals/{SIDE}/goal.json", item(SIDE, "Poland", "planned"))
+    payment, orders = (folder / "milestones" / identifier for identifier in (DOCS, REVIEW))
+    write_json(payment / "milestone.json", item(DOCS, "Payment", "active", goalId=GOAL))
+    write_tasks(payment, GOAL, DOCS, [("1", "Refunds", "waiting", "Bank")])
+    backlog = _read.backlog_list(tmp_path)
+    result = _read.what_next(_read.goals_list(tmp_path), backlog)
+    assert (result["from"], [row["key"] for row in result["items"]]) == ("planned", [SIDE])
+
+    finished = Place(state, "milestone", GOAL, id=OTHER)
+    write_json(orders / "milestone.json", item(REVIEW, "Orders", "paused", goalId=GOAL, pauseNote="An older line."))
+    write_json(orders / "tasks/1.json", item("1", "Card", "paused", goalId=GOAL, milestoneId=REVIEW, pauseNote="Check refunds.", pausedAt="2026-11-05T10:00:00Z"))
+    goals = _read.goals_list(tmp_path)
+    result = _read.what_next(goals, backlog, finished)
+    assert (result["from"], [(row["key"], row.get("pauseNote")) for row in result["items"]]) == ("parent", [(REVIEW, "Check refunds.")])
+
+
+def test_next_limits_waiting_and_counts_the_rest(tmp_path: Path) -> None:
+    for number in range(7):
+        identifier = f"20261105-100000-{number:04x}"
+        write_json(tmp_path / f".legion/state/goals/{identifier}/goal.json", item(identifier, f"Shop {number}", "waiting", waitingOn="Bank"))
+    result = _read.what_next(_read.goals_list(tmp_path), _read.backlog_list(tmp_path))
+    assert [row["title"] for row in result["waiting"]] == [f"Shop {number}" for number in range(5)]
+    assert result["waitingMore"] == 2
+
+
+def test_show_includes_a_goal_and_milestone_pause_line(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    folder = repo / f".legion/state/goals/{GOAL}"
+    write_json(folder / "goal.json", item(GOAL, "Shop", "paused", pauseNote="Return to rollout."))
+    write_json(folder / f"milestones/{DOCS}/milestone.json", item(DOCS, "Payment", "paused", goalId=GOAL, pauseNote="Check refunds."))
+    code, out, err = command(capsys, "goals", "show", GOAL)
+    assert (code, err) == (0, "")
+    assert "Return to rollout." in out
+    assert "Check refunds." in out
 
 
 @pytest.mark.parametrize("tool", ["goals", "backlog"])

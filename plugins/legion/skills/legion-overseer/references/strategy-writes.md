@@ -26,7 +26,7 @@ Use `set` to add or change a description. For a move or a change of parent, omit
 
 ## Pause
 
-Move an active goal, milestone or task to `paused` and send `item.pauseNote` with where it stopped and what comes next on one line. Legion sets `pausedAt` and keeps the milestone's stage. Leaving paused clears both pause fields. Read the line before resuming.
+Move an active goal, milestone or task to `paused` and send `item.pauseNote` with where it stopped and what comes next on one line of up to 200 characters. Legion sets `pausedAt` and keeps the milestone's stage. Leaving paused clears both pause fields. Read the line before resuming. To correct the line, resume that item and pause it again, which records a new pause time.
 
 ## Finish
 
@@ -40,7 +40,7 @@ Follow the [owner decision](roadmap.md#finish-with-open-work). After the yes, se
 
 A task in a milestone or a milestone under a goal keeps its place, number and outcome. Check the returned item. A goal, backlog item, milestone on its own or small request goes into one history file named in the returned tags. Open it to check the words and result. A goal already marked done can be filed with the same action. Send a result if it has none. Move unexpected files out of the item folder or put their text into the named companion, commit, then retry. Follow the [stopped write rule](read-tools.md#stopped-write) if the write stops.
 
-The reply's `next` has up to five choices, the count in `more` and waiting items with their reasons. Use `goals list` or `backlog list` for further choices. For `finish-parent` on a milestone, follow its [closing steps](milestone-flow.md#milestone-state-machine). If `next` is null, the finish succeeded. Read fresh lists using `nextProblem` as the reason. Follow [What comes next](roadmap.md#what-comes-next) when replying.
+The reply's `next` has up to five choices and five waiting items with reasons. `more` and `waitingMore` count the remaining entries in each list. Mention any remaining count. Use `goals list` for more waiting work and `goals list` or `backlog list` for further choices. For `finish-parent` on a milestone, follow its [closing steps](milestone-flow.md#milestone-state-machine). If `next` is null, the finish succeeded. Read fresh lists using `nextProblem` as the reason. Follow [What comes next](roadmap.md#what-comes-next) when replying.
 
 ## Reorder
 

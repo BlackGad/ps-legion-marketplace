@@ -47,16 +47,17 @@ TaskKey = Annotated[str, Field(pattern=f"^{TIMESTAMP_ID_PATTERN}/{TASK_NUMBER_PA
 Title = Annotated[str, Field(min_length=1, max_length=TITLE_LIMIT, pattern=r"^[^\r\n]*[^\s][^\r\n]*$")]
 # The line separators recognized by str.splitlines().
 _LINE_BREAKS = r"\n-\r\x1c-\x1e\x85\u2028\u2029"
+_ONE_LINE = rf"^[^{_LINE_BREAKS}]*[^\s\x1c-\x1f][^{_LINE_BREAKS}]*$"
 Description = Annotated[
     str,
     Field(
         min_length=1,
         max_length=200,
-        pattern=rf"^[^{_LINE_BREAKS}]*[^\s\x1c-\x1f][^{_LINE_BREAKS}]*$",
+        pattern=_ONE_LINE,
         description="One plain line on what the item brings for a person reading the dashboard.",
     ),
 ]
-PauseNote = Annotated[str, Field(pattern=rf"^[^{_LINE_BREAKS}]*[^\s\x1c-\x1f][^{_LINE_BREAKS}]*$", description="Say in one line where it stopped and what comes next.")]
+PauseNote = Annotated[str, Field(max_length=200, pattern=_ONE_LINE, description="Say in one line where it stopped and what comes next.")]
 Revision = Annotated[int, Field(ge=1)]
 Words = Annotated[str, Field(min_length=1)]
 # What came out of a finished item, or why it was dropped. Line breaks are allowed.

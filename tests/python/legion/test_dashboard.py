@@ -1133,14 +1133,27 @@ def test_dashboard_shows_small_requests(place: DashboardHome, has_goal: bool) ->
 def test_dashboard_shows_a_paused_task(place: DashboardHome) -> None:
     shop = place.project("shop", "Shop goal")
     folder = shop / f".legion/state/goals/{GOAL}/milestones/{MILESTONE}"
-    write_json(folder / "milestone.json", item(MILESTONE, "Payment", "active", goalId=GOAL))
-    write_json(folder / "tasks/1.json", item("1", "Check refunds", "paused", goalId=GOAL, milestoneId=MILESTONE, pauseNote="Review the receipt."))
+    write_json(folder.parents[1] / "goal.json", item(GOAL, "Shop goal", "paused", pauseNote="Return to rollout."))
+    write_json(folder / "milestone.json", item(MILESTONE, "Payment", "paused", goalId=GOAL, pauseNote="Check the payment form."))
+    write_json(folder / "tasks/1.json", item("1", "Check refunds", "paused", goalId=GOAL, milestoneId=MILESTONE, description="Check the total.", pauseNote="Review the receipt."))
     write_json(folder / "tasks/order.json", ["1"])
+    other = folder.parents[2] / "20261102-090000-c001"
+    write_json(other / "goal.json", item(other.name, "Poland", "paused", pauseNote="Resume the translation."))
+    write_json(other / f"milestones/{MILESTONE}/milestone.json", item(MILESTONE, "Mail", "planned", goalId=other.name))
     view = DashboardPage(report(place), color=False).read(repo_key(shop)).view(f"project:{repo_key(shop)}")
-    assert "Check refunds" in drawn_view(view)
-    assert "paused" in drawn_view(view)
-    rows = browser_read(place, repo_key(shop))["display"]["project"]["milestone"]["rows"]
-    assert any(row["label"]["text"] == "1 Check refunds" and row["value"]["text"] == "paused" for row in rows)
+    terminal = drawn_view(view)
+    assert all(line in terminal for line in ("paused", "Return to rollout.", "Check the payment form.", "Check the total.", "Review the receipt."))
+    panel = drawn_view(goal_panel(place, shop))
+    assert all(line in panel for line in ("Return to rollout.", "Check the payment form.", "Resume the translation."))
+    detail = next(box.detail for group in view.pieces if isinstance(group, BoxGrid) for column in group.columns for box in column if box.title.text == "Current milestone")
+    assert detail
+    assert "Check the payment form." in drawn_view(detail)
+    project_view = browser_read(place, repo_key(shop))["display"]["project"]
+    [row] = project_view["milestone"]["rows"]
+    assert (row["label"]["text"], row["value"]["text"]) == ("1 Check refunds", "paused")
+    assert [note["text"].strip() for note in row["notes"]] == ["Check the total.", "Review the receipt."]
+    assert "Return to rollout." in [cell["text"] for cell in project_view["goal"]["intro"]]
+    assert project_view["others"][0]["goal"]["pauseNote"] == "Resume the translation."
 
 
 @pytest.mark.parametrize("closed", [False, True])

@@ -27,7 +27,8 @@ from legion.services.strategy._read import small_request_label
 
 
 def _status(item: Union[Goal, Milestone, Task]) -> str:
-    return f"waiting: {item.waiting_on}" if item.status == "waiting" else item.status
+    note = item.waiting_on if item.status == "waiting" else item.pause_note
+    return f"{item.status}: {note}" if note else item.status
 
 
 def _label(item: Union[Goal, Milestone, Task], name: str, *, indent: int = 0, state: str = "") -> Cell:

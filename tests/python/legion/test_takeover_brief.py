@@ -765,6 +765,10 @@ def test_takeover_brief_carries_what_comes_next(launched: tuple[Path, Path], cap
     assert proposal["from"] == "started"
     assert proposal["items"] == [{"key": GOAL, "kind": "goal", "title": "Build docs", "status": "paused", "pauseNote": "The draft is ready. Review the examples."}]
     assert proposal["waiting"] == [{"key": f"{DOCS}/3", "title": "Ship", "waitingOn": "CI"}]
+    (state / f"goals/{GOAL}/goal.json").write_text("{", encoding="utf-8")
+    brief = read_brief(capsys)["strategy"]
+    assert brief["next"] is None
+    assert f"goals/{GOAL}/goal.json" in brief["nextProblem"]
 
 
 @pytest.mark.integration

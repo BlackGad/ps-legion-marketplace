@@ -886,7 +886,7 @@ def test_move_table(plain: Path, kind: str, source: str, destination: str) -> No
 def test_pause_needs_a_line_and_resume_clears_it(plain: Path, kind: str) -> None:
     tool, current, target = prepare(plain, kind, "active")
     pause = move_item(current, "paused")
-    for extra in ({}, {"pauseNote": " "}, {"pauseNote": "First\u2028Second"}):
+    for extra in ({}, {"pauseNote": " "}, {"pauseNote": "First\u2028Second"}, {"pauseNote": "x" * 201}):
         refuse(plain, tool, "item.pauseNote", action="move", item={**pause, **extra}, target=target)
     paused = write(plain, tool, action="move", item={**pause, "pauseNote": "Draft ready for review."}, target=target)["item"]
     assert re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", paused["pausedAt"])
@@ -2543,6 +2543,7 @@ SMALL_INPUT = {
         ({"goalId": GOAL}, "Please fix it.", "target.milestoneId: required; name the milestone, or omit both for a small request"),
         ({"milestoneId": DOCS, "number": "4"}, "Please fix it.", "not found on its own; send target.goalId if it belongs to a goal"),
         ({"milestoneId": SMALL_MILESTONE, "number": "1"}, "Please fix it.", "target.number: Legion numbers small requests"),
+        ({"goalId": GOAL, "milestoneId": SMALL_MILESTONE}, "Please fix it.", f"item {SMALL_MILESTONE} not found"),
         ({}, None, "intent: required"),
     ],
 )
@@ -2622,6 +2623,8 @@ def test_a_damaged_fixed_parent_does_not_start_again(shared_repo: Path, damage: 
     assert SMALL_COUNTER in answer
     if damage == "no-number":
         assert any(SMALL_COUNTER in problem and "lastNumber" in problem for problem in goals_list(shared_repo).problems)
+    else:
+        assert "except work the history already holds" in answer
     assert snapshot(shared_repo) == before
 
 

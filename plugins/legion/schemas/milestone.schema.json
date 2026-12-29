@@ -74,6 +74,7 @@
           "anyOf": [
             {
               "description": "Say in one line where it stopped and what comes next.",
+              "maxLength": 200,
               "pattern": "^[^\\n-\\r\\x1c-\\x1e\\x85\\u2028\\u2029]*[^\\s\\x1c-\\x1f][^\\n-\\r\\x1c-\\x1e\\x85\\u2028\\u2029]*$",
               "type": "string"
             },
@@ -211,6 +212,7 @@
       "anyOf": [
         {
           "description": "Say in one line where it stopped and what comes next.",
+          "maxLength": 200,
           "pattern": "^[^\\n-\\r\\x1c-\\x1e\\x85\\u2028\\u2029]*[^\\s\\x1c-\\x1f][^\\n-\\r\\x1c-\\x1e\\x85\\u2028\\u2029]*$",
           "type": "string"
         },

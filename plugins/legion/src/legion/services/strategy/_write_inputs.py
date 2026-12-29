@@ -51,9 +51,7 @@ WORK_MOVES = {
     "paused": ["active", "done", "dropped"],
 }
 MOVES = {
-    "goal": WORK_MOVES,
-    "milestone": WORK_MOVES,
-    "task": WORK_MOVES,
+    **dict.fromkeys(("goal", "milestone", "task"), WORK_MOVES),
     "backlog": {"open": ["planned", "done", "dropped"], "planned": ["open", "done", "dropped"]},
 }
 BacklogMoveStatus = Literal["open", "planned", "done", "dropped"]
@@ -203,8 +201,6 @@ def _parent_target(action: str, target: Target, scope: dict[str, object], intent
     if goal and not milestone:
         problems.append("target.milestoneId: required; name the milestone, or omit both for a small request")
         return target
-    if milestone == NO_MILESTONE and goal not in (None, NO_GOAL):
-        problems.append("target.goalId: the fixed milestone belongs to work on its own")
     milestone = milestone or NO_MILESTONE
     if action != "reorder":
         if milestone == NO_MILESTONE:

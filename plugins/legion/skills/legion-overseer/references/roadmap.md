@@ -16,8 +16,8 @@ Use the [work sizes](terms.md#work-sizes) and [strategy tools](read-tools.md#str
 
 ## On its own
 
-- **Small request.** Use the [write recipe](strategy-writes.md#add) with the owner's words, a one-line description, a scoped brief and review. Follow [design approval](#ad-hoc-approval) for design changes. Start it when work begins and [finish it](strategy-writes.md#finish) when accepted. Leave research reports where reports are kept. If the request interrupts a milestone, keep the milestone's stage and update the handoff.
-- **Milestone without a goal.** Follow [the full milestone flow](milestone-flow.md), including its closing steps and [design approval](#ad-hoc-approval). If it interrupts another milestone, [pause the work in hand](#resume-order-and-switch) and keep its stage. With the owner's approval, move an open milestone and its tasks to an existing or new goal.
+- **Small request.** Use the [write recipe](strategy-writes.md#add) with the owner's words, a one-line description, a scoped brief and review. Follow [design approval](#ad-hoc-approval) for design changes. [Start it](read-tools.md#strategy) when work begins and [finish it](strategy-writes.md#finish) when accepted. Leave research reports where reports are kept. If the request interrupts work, [follow the pause rule](#resume-order-and-switch).
+- **Milestone without a goal.** Follow [the full milestone flow](milestone-flow.md), including its closing steps and [design approval](#ad-hoc-approval). If it interrupts work, [follow the pause rule](#resume-order-and-switch). With the owner's approval, move an open milestone and its tasks to an existing or new goal.
 
 ## Finish with open work
 
@@ -47,11 +47,11 @@ Work from the owner-approved order. New goals, milestones and backlog items stay
 
 “Continue” resumes the work the owner names. When several items could fit, show the choices and ask. When a blocker clears, move the waiting item back to active if the owner chooses to resume it. Record the exact next action in the [handoff](takeover.md#save-the-handoff).
 
-Before switching, settle running Legion rows and link any longer context or evidence from the item's Markdown. [Pause](strategy-writes.md#pause) the active work you are putting aside with one line on where it stopped and what comes next. Leave blocked work waiting with its reason. On resuming paused work, continue from its saved line and stage.
+Before switching, settle running Legion rows and link any longer context or evidence from the item's Markdown. [Pause](strategy-writes.md#pause) the highest active item you are leaving, once, with one line on where it stopped and what comes next. Leave blocked work waiting with its reason. Resume that same item and continue from its saved line and stage.
 
 ### What comes next
 
-After a finish, tell the owner what finished and use the [proposal](strategy-writes.md#finish) to say what could come next. Start with work beside it, then started work with the newest pause first, then planned work, then the backlog. If the parent is ready to close, explain its closing steps. Name waiting work and its reason. Ask the owner which work to take and wait for their choice before starting or ordering it.
+Inside a milestone the owner already started, continue in its order. When a milestone, goal or request ends, use the [proposal](strategy-writes.md#finish) and ask the owner what comes next. After a backlog sweep, ask once. Tell the owner what finished, name waiting work with its reason, and explain any closing steps. Wait for their choice before starting or ordering new work.
 
 ## Report status
 
