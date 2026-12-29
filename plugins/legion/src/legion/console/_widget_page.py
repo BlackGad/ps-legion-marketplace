@@ -79,9 +79,10 @@ def _screen_line(line: Text) -> Text:
 
 
 class WidgetPage:
-    def __init__(self, book: WidgetBook, load: Callable[[str], WidgetBook], *, color: bool, interval: float = 2) -> None:
+    def __init__(self, book: WidgetBook, load: Callable[[str], WidgetBook], *, color: bool, interval: float = 2, browse: Callable[[str], str] | None = None) -> None:
         self.book = book
         self.load = load
+        self.browse = browse
         self.color = color
         self.entry = self.nav = book.entries[0].id
         self.focus: Literal["list", "box", "row"] = "list"
@@ -350,8 +351,11 @@ class WidgetPage:
 
     def _open(self, _event: KeyPressEvent) -> None:
         if self.opener:
-            if self.panel_row and any(row.id == self.panel_row for row in _panel_rows(self._details())):
-                self.panel_path.append(self.panel_row)
+            child = next((row for row in _panel_rows(self._details()) if row.id == self.panel_row), None) if self.panel_row else None
+            if child and child.context and child.detail is None and self.browse:
+                self.notice = self.browse(child.context)
+            elif child:
+                self.panel_path.append(child.id)
                 self.panel_row = ""
                 self.panel_offset = 0
                 self._refresh()
