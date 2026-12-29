@@ -394,6 +394,22 @@ sequenceDiagram
 - Partial readings count the work found and flag problems above the widgets when they belong on the work page. Empty counts for uncertain work say Not known.
 - A tab with no opening code and no kept view key, or with a refused opening code, asks the owner to run the command again. A refused view key most likely means that the service started again: the page says "Legion was probably restarted. Open Dashboard in Legion or run legion dashboard." and keeps the view it has. These messages stay in sight while the page is scrolled and inside an open panel. Each request has a 15-second limit. When a read fails, the page marks the last view out of date and says what to do if Legion was restarted. The service takes a new port at each start, so an old tab usually gets no answer rather than a refusal, and reloading it then shows the browser's own connection error.
 
+## Formatted text
+
+The service turns Markdown into parts for headings, lists, tables, links and code. The browser builds these from a fixed list of tags and displays HTML in Markdown as text. It keeps the owner's line breaks. Only `http` and `https` links can be clicked, and they open in a new tab. A picture inside Markdown shows its description.
+
+Pygments colours a code block by the language named on it. A block with no known language stays plain.
+
+| Shown as Markdown | Always plain |
+| --- | --- |
+| “Your words” of a goal, milestone or task | Titles, descriptions, pause notes and what an item waits for |
+| The reason of a backlog item, when it is opened | The two-line preview of that reason in the list |
+| “Your words” and “Why it was parked” in history | What came out, why it was dropped and all other facts in history |
+| An old history note | Rows of the old history tables |
+| | The story, Needs you, Inbox, the reason of a run and problems |
+
+Needs you and the story keep their own rules for checking and removing links. The terminal shows all of these as plain text.
+
 ## Empty and broken
 
 | Case | What the page does |

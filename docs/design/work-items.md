@@ -238,7 +238,7 @@ A milestone is not finished with its last task. Its **closing steps** stand belo
 [↑↓←→] Move  [Enter] Open  [Esc] Back
 ```
 
-A goal, milestone or task opens its own details. Move to a milestone or task row within those details and open it the same way. The details show the item's state and any saved note on where it stopped and what comes next. Opening an item reads its companion file and shows the owner's words as text. The terminal displays each tab as one space and leaves out control characters. A missing companion takes no space. An unreadable companion is reported in the details.
+A goal, milestone or task opens its own details. Move to a milestone or task row within those details and open it the same way. The details show the item's state and any saved note on where it stopped and what comes next. Opening an item reads its companion file and shows the owner's words as text. The browser formats them. The terminal displays each tab as one space and leaves out control characters. A missing companion takes no space. An unreadable companion is reported in the details.
 
 ### Backlog
 
@@ -282,7 +282,7 @@ The packs stand on the left. The files of the chosen pack stand on the right, ab
 
 ### History
 
-What is finished or dropped, the newest first, in one box per month. Rows give the kind, title, any outcome other than done and what was inside. An entry shows the closed work's outcome, result, words and contents in plain text. A legacy row keeps its stored result above a readable note. If a file is missing or damaged, its details close and the page shows the reason. Old notes keep their original text. History shows the exact count of the rows it could read.
+What is finished or dropped, the newest first, in one box per month. Rows give the kind, title, any outcome other than done and what was inside. An entry shows the closed work's outcome, result, words and contents in plain text. The browser formats the owner's words, the reason for parking and old notes. A legacy row keeps its stored result above a readable note. If a file is missing or damaged, its details close and the page shows the reason. Old notes keep their original text. History shows the exact count of the rows it could read.
 
 ```text
  Legion            │ shop › History                                   ┃ Milestone

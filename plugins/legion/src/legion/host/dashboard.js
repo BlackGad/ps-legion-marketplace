@@ -35,6 +35,37 @@ function element(tag, parent, text, style) {
   return node;
 }
 
+const textTags = new Set(["a", "blockquote", "br", "code", "em", "h4", "h5", "h6", "hr", "li", "ol", "p", "pre", "s", "span", "strong", "table", "tbody", "td", "th", "thead", "tr", "ul"]);
+const syntaxColors = new Set(["key", "text", "number", "word", "comment", "added", "removed"]);
+
+function appendParts(parent, parts) {
+  for (const part of parts) {
+    if (typeof part === "string") {
+      element("span", parent, part);
+      continue;
+    }
+    if (!Array.isArray(part)) continue;
+    const [tag, extra, ...children] = part;
+    if (!textTags.has(tag)) continue;
+    if (tag === "a" && (typeof extra !== "string" || !/^https?:\/\//i.test(extra))) {
+      appendParts(parent, children);
+      continue;
+    }
+    const node = element(tag, parent);
+    if (tag === "a") {
+      node.href = extra;
+      node.target = "_blank";
+      node.rel = "noopener noreferrer";
+    }
+    if (tag === "span" && syntaxColors.has(extra)) node.className = "syntax-" + extra;
+    appendParts(node, children);
+  }
+}
+
+function formattedText(parent, text) {
+  if (text?.parts?.length) appendParts(element("div", parent, null, "formatted-text"), text.parts);
+}
+
 function button(parent, id, title, action, style) {
   const node = element("button", parent, title, style);
   node.dataset.id = id;
@@ -534,7 +565,7 @@ function ownerWords(id) {
   if (words.error) element("div", details, words.error, "muted");
   else {
     element("div", details, "Your words", "label");
-    element("div", details, words.text, "reason");
+    formattedText(details, words.text);
   }
 }
 
@@ -640,11 +671,10 @@ function historyPanel(row) {
     if (row.address) element("div", details, "Loading…", "muted");
     return;
   }
-  const block = element("pre", details, null, "history-text");
-  (openedFile.lines || []).forEach(({text, role}, index) => {
-    if (index) block.append("\n");
-    element("span", block, text, role);
-  });
+  for (const line of openedFile.lines || []) {
+    if (line.parts) formattedText(details, line);
+    else element("div", details, line.text, "history-text " + (line.role || ""));
+  }
 }
 
 function historyView() {
@@ -681,7 +711,7 @@ function pageView(group, page) {
       if (!item) return;
       return () => {
         title("Backlog · " + row.value.text, item.title);
-        element("div", details, item.reason, "reason");
+        formattedText(details, projectView.backlog_reasons?.[item.id]);
       };
     });
     return;

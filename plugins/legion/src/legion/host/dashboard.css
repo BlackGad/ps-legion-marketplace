@@ -37,8 +37,24 @@ h2 button { font-weight:inherit }
 .reason { color:var(--detail) }
 #details .reason { white-space:pre-wrap }
 #details .work-detail:hover { color:var(--hint) }
-.history-text { white-space:pre-wrap; overflow-wrap:anywhere; font:inherit }
-.history-text .strong { font-weight:700 }
+.history-text { white-space:pre-wrap; min-height:1lh }
+.history-text.strong { font-weight:700 }
+.formatted-text { color:var(--detail) }
+.formatted-text :is(h4,h5,h6,p,pre,ul,ol,table) { margin:8px 0 }
+.formatted-text :is(ul,ol) { padding-inline-start:22px }
+.formatted-text ol { list-style:decimal }
+.formatted-text li { border:0; padding:0; position:static }
+.formatted-text li::before { content:none }
+.formatted-text pre { white-space:pre-wrap; padding:8px; background:var(--tile) }
+.formatted-text table { border-collapse:collapse }
+.formatted-text :is(th,td) { border:1px solid var(--line); padding:3px 6px }
+.formatted-text a, .syntax-key { color:var(--id) }
+.syntax-text { color:var(--hint) }
+.syntax-number { color:var(--owner) }
+.syntax-word { color:var(--review) }
+.syntax-comment { color:var(--muted) }
+.syntax-added { color:var(--done) }
+.syntax-removed { color:var(--danger) }
 .description { margin-top:3px }
 #view .description { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden }
 .goal-summary, #view > .project-box { margin-bottom:14px }
