@@ -651,7 +651,7 @@ function historyView() {
     return;
   }
   const months = Object.entries(historyPage?.months || {});
-  if (!months.length) element("p", view, "No closed items.", "muted");
+  if (!months.length) element("p", view, historyPage?.has_problems ? "Not known" : "No closed items.", "muted");
   for (const [month, rows] of months) {
     const card = element("section", view, null, "project-box");
     element("h2", card, month);
@@ -896,7 +896,7 @@ function draw() {
       const target = id + "/" + name;
       const node = button(nav, target, pageNames[name], () => choose(target), "split child-page");
       if (target === selection) node.setAttribute("aria-current", "page");
-      if (amount) element("small", node, amount, "muted");
+      if (amount != null) element("small", node, String(amount), "muted");
     }
   }
   element("h2", nav, "Guardians");

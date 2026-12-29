@@ -311,6 +311,51 @@ def test_project_pages_list_every_item_and_survive_a_reload(tmp_path: Path, page
 
 
 @pytest.mark.integration
+@pytest.mark.parametrize("history", ["empty", "damaged", "mixed"])
+def test_history_distinguishes_empty_and_damaged_lists(tmp_path: Path, history: str) -> None:
+    place = DashboardHome(tmp_path)
+    shop = place.project("shop")
+    folder = shop / ".legion/state/history"
+    folder.mkdir(parents=True)
+    damaged = "20260901-1010-goal-cards.md"
+    if history != "empty":
+        (folder / damaged).write_text("---\nlegion-history: bad\n", encoding="utf-8")
+    if history == "mixed":
+        (folder / "goals-2026.md").write_text("| old | goal | Spring shop | - | 2026-01-04 | done | Shipped | - |\n", encoding="utf-8")
+
+    key = repo_key(shop)
+    address = f"{key}/history"
+    selection = f"project:{address}"
+    book = DashboardPage(report(place), color=False).read(address)
+    terminal = drawn_view(book.view(selection))
+    result = opened(tmp_path, stored=json.dumps({"key": "k", "by": "project", "selection": selection}), answer=browser_read(place, address))
+    assert result["status"] == ""
+    browser = "\n".join(result["texts"])
+    for text in (terminal, browser):
+        assert ("No closed items." in text) is (history == "empty")
+        assert ("Not known" in text) is (history == "damaged")
+        assert (damaged + ": not a history header" in text) is (history != "empty")
+        assert ("Spring shop" in text) is (history == "mixed")
+
+
+@pytest.mark.integration
+def test_read_zero_counts_are_shown_beside_project_pages(tmp_path: Path) -> None:
+    place = DashboardHome(tmp_path)
+    key = repo_key(place.project("shop"))
+    page = DashboardPage(report(place), color=False)
+    for address, count in ((key, ""), (f"{key}/history", "0")):
+        book = page.read(address)
+        badges = {entry.id.rsplit("/", 1)[-1]: entry.badge.text for entry in book.entries if entry.parent == f"project:{key}"}
+        assert badges == {"goals": "0", "backlog": "0", "history": count}
+        selection = f"project:{address}"
+        result = opened(tmp_path, stored=json.dumps({"key": "k", "by": "project", "selection": selection}), answer=browser_read(place, address))
+        assert result["status"] == ""
+        texts = result["texts"]
+        start = texts.index("Goals")
+        assert texts[start : texts.index("Guardians")] == ["Goals", "0", "Backlog", "0", "History", *([count] if count else [])]
+
+
+@pytest.mark.integration
 def test_history_rows_sharing_a_note_keep_their_own_identity_on_redraw(tmp_path: Path) -> None:
     place = DashboardHome(tmp_path)
     shop = place.project("shop")

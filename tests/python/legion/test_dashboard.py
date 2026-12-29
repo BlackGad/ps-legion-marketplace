@@ -337,6 +337,7 @@ def test_dashboard_places_distinguish_an_unavailable_project_from_a_read_error(p
         door = DashboardDoor(place.stores, unavailable, worker, monotonic, limits_worker=worker)
         assert door.render(f"{key}/goals").status_code == 500
         assert door.render(f"{key}/goals/extra").status_code == 404
+        assert door.render(f"{key}/backlog/extra").status_code == 404
 
     place.run("shop-work", "river", shop, "Shop work")
     shop.rename(shop.with_name("moved-shop"))
@@ -2308,7 +2309,7 @@ def test_words_are_only_read_for_the_requested_item_and_parent(place: DashboardH
         return read_bytes(path)
 
     monkeypatch.setattr(Path, "read_bytes", track)
-    for suffix in ("", f"/task:{SMALL_GOAL}/{MILESTONE}/1", f"/task:{GOAL}/{MILESTONE}/2", "/task:../../anything"):
+    for suffix in ("", f"/goal:{GOAL}/extra", f"/task:{SMALL_GOAL}/{MILESTONE}/1", f"/task:{GOAL}/{MILESTONE}/2", "/task:../../anything"):
         assert "opened_words" not in browser_read(place, address + suffix)["display"]["project"]
     assert reads == []
     for key, path in docs.items():

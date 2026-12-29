@@ -187,6 +187,7 @@ class DashboardDoor:
                 opened = details.history.opened
                 display["history"] = {
                     "months": history_months(details),
+                    "has_problems": bool(details.history.problems),
                     "unavailable": place if opened and opened.problem else None,
                     "opened": {
                         "address": place,

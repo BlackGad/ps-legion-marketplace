@@ -333,7 +333,8 @@ def dashboard_view(data: Dashboard, *, by: str) -> View:
 def _page(cells: WorkCells, project: DashboardProject, page: str, details: ProjectDetails) -> View:
     if page == "history":
         boxes = history_boxes(details)
-        body = BoxGrid([boxes]) if boxes else Lines(["No closed items."] if details.history is not None else ["Loading…"])
+        empty = "Loading…" if details.history is None else "Not known" if details.history.problems else "No closed items."
+        body = BoxGrid([boxes]) if boxes else Lines([empty])
     else:
         display = project_display(details)
         body = BoxGrid([[display.goals_box], [display.on_its_own]], left_percent=59) if page == "goals" else BoxGrid([[display.backlog]])
@@ -373,7 +374,7 @@ def dashboard_book(data: Dashboard) -> WidgetBook:
                 badges = (
                     list_badge(len(details.milestone_history), details.roadmap.problems),
                     list_badge(details.backlog, details.backlog_problems),
-                    Cell(str(details.history_count or ""), role="muted"),
+                    Cell(str(details.history_count) if details.history_count is not None else "", role="muted"),
                 )
                 for page, badge in zip(PROJECT_PAGES, badges, strict=True):
                     address = f"{group.id}/{page}"
