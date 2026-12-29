@@ -21,8 +21,6 @@ from legion.core._strategy_models import (
     NO_GOAL_TITLE,
     Task,
 )
-
-
 from legion.services.strategy._read import small_request_label
 
 
@@ -75,8 +73,7 @@ def _closing_lines(milestone: Milestone) -> list[str]:
 
 def _milestone_lines(milestone: Milestone, clean: bool, below: Mapping[str, Sequence[Cell]]) -> list[str | Cell]:
     lines: list[str | Cell] = [_label(milestone, milestone.title, indent=2, state="planned" if milestone.status == "planned" else "")]
-    if milestone.task_counts is not None and milestone.tasks is None:
-        counts = milestone.task_counts
+    if counts := milestone.task_counts:
         lines.append(f"    Tasks: {counts['done']} done, {counts['dropped']} dropped")
     tasks = milestone.tasks or []
     next_task = next((task for task in tasks if task.status == "planned"), None) if milestone.status == "active" else None

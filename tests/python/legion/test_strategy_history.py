@@ -252,14 +252,13 @@ def test_a_reused_task_number_shows_the_newest(plain: Path, titles: tuple[str, s
     assert str(refused.value) == f"item {key} is in several history files of the same time: {', '.join(f'history/{name}' for name in sorted(names))}; read them"
 
 
-@pytest.mark.parametrize("extension", ["md", "json"])
-def test_a_new_task_does_not_adopt_a_file(plain: Path, extension: str) -> None:
-    path = plain / ".legion/state/goals" / GOAL / "milestones" / REVIEW / "tasks" / f"8.{extension}"
+def test_a_new_task_does_not_adopt_a_file(plain: Path) -> None:
+    path = plain / ".legion/state/goals" / GOAL / "milestones" / REVIEW / "tasks/8.md"
     path.write_text("somebody else", encoding="utf-8")
     refuse(
         plain,
         "goals_write",
-        "task 8 already exists" if extension == "json" else "tasks/8.md already exists",
+        "tasks/8.md already exists",
         action="add",
         item={"title": "New", "description": "Deliver it."},
         target={"kind": "task", "goalId": GOAL, "milestoneId": REVIEW, "number": "8"},

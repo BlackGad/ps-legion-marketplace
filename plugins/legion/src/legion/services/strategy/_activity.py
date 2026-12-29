@@ -554,15 +554,11 @@ def goal_show_files(current: StrategySession, report: GoalShow, reference: str) 
         return []
     base = f"goals/{report.goal.id}"
     milestones = report.goal.milestones or []
-    exact = len(milestones) == 1 and milestones[0].id == reference and report.goal.id != reference
+    exact = any(milestone.id == reference for milestone in milestones)
     folder = f"{base}/milestones/{reference}" if exact else base
     files = sorted(name for name in current.state_files.files if os.path.normcase(name).startswith(os.path.normcase(folder + "/")))
-    if exact:
-        files.append(f"{base}/goal.json")
-    else:
-        files.append("goals/order.json")
-    files.append(f"{base}/milestones/order.json")
-    files += [f"{base}/milestones/{milestone.id}/tasks/order.json" for milestone in report.goal.milestones or []]
+    files += [f"{base}/goal.json" if exact else "goals/order.json", f"{base}/milestones/order.json"]
+    files += [f"{base}/milestones/{milestone.id}/tasks/order.json" for milestone in milestones]
     return files
 
 

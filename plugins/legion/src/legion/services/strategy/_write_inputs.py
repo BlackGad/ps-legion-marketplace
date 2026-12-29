@@ -33,9 +33,6 @@ from legion.core._strategy_models import (
 )
 from legion.services.strategy._read import StrategyError
 
-FIXED_PARENT = "this place for work without a parent cannot be changed"
-DONE_WHY = "why: not used with done; put it into item.result"
-
 Group = Literal["goals", "backlog"]
 Kind = Literal["goal", "milestone", "task"]
 ItemId = TimestampId | TaskNumber
@@ -189,7 +186,7 @@ def _move_details(group: Group, arguments: dict[str, object], status: object, pr
     if (status == "dropped" or confirmed) and (not isinstance(why, str) or not why.strip()):
         problems.append("a reason is required; send nonblank why when dropping")
     if status == "done" and why is not None and not confirmed:
-        problems.append(DONE_WHY)
+        problems.append("why: not used with done; put it into item.result")
 
 
 def _parent_target(action: str, target: Target, scope: dict[str, object], intent: object, problems: list[str]) -> Target:
@@ -252,7 +249,7 @@ def validate_write(group: Group, arguments: dict[str, object]) -> WriteInput:
     if action in ("add", "pick_up", "reorder"):
         target = _parent_target(cast(str, action), target, scope, arguments.get("intent"), problems)
     if group == "goals" and action != "add" and any(entry in (NO_GOAL, NO_MILESTONE) for entry in (fields.get("id"), *(target.order or []))):
-        problems.append(FIXED_PARENT)
+        problems.append("this place for work without a parent cannot be changed")
     tags = arguments.get("tags")
     if tags is not None and (not isinstance(tags, dict) or any(not isinstance(key, str) or not isinstance(value, str) for key, value in tags.items())):
         problems.append("tags: send an object mapping paths to tag strings")

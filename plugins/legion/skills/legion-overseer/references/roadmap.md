@@ -51,7 +51,7 @@ Before switching, settle running Legion rows and link any longer context or evid
 
 ### What comes next
 
-Inside a milestone the owner already started, continue in its order. When a milestone, goal or request ends, use the [proposal](strategy-writes.md#finish) and ask the owner what comes next. After a backlog sweep, ask once. Tell the owner what finished, name waiting work with its reason, and explain any closing steps. Wait for their choice before starting or ordering new work.
+Inside a milestone the owner already started, continue in its order. When only waiting work is left inside, name it and ask the owner what to take from the lists. When a milestone, goal or request ends, use the [proposal](strategy-writes.md#finish) and ask the owner what comes next. After a backlog sweep, ask once. Tell the owner what finished, name waiting work with its reason, and explain any closing steps. Wait for their choice before starting or ordering new work.
 
 ## Report status
 

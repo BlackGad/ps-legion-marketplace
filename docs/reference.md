@@ -539,7 +539,7 @@ Questions and reversible actions that change no code stay untracked. The Guardia
 
 Say "Park better slug examples for later." The overseer saves what you asked for and why it waits in the same commit as the backlog item, and at the next planning discussion explains where it fits. Say "Pick up Better slug examples as a milestone" to create linked work, which keeps the parked words and why you parked them.
 
-When planning or finishing a goal or milestone, a read-only member checks every open backlog item against the code, strategy and closed-milestone records. The overseer verifies the findings and asks before marking a completed item done or dropping an obsolete one or linking ones already covered by a goal or milestone. History files keep the reason. See the [backlog sweep](../plugins/legion/skills/legion-overseer/references/roadmap.md#backlog-sweep).
+When planning or finishing a goal or milestone, a read-only member checks every open backlog item against the code, strategy and finished milestone records. The overseer verifies the findings and asks before marking a completed item done or dropping an obsolete one or linking ones already covered by a goal or milestone. History files keep the reason. See the [backlog sweep](../plugins/legion/skills/legion-overseer/references/roadmap.md#backlog-sweep).
 
 ##### Write, move or finish work
 

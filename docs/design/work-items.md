@@ -315,7 +315,7 @@ What is finished or dropped, the newest first. An entry opens the whole file of 
 ## Order of building
 
 1. Keep results and dates, and write a history file for each removal.
-2. Finish in one step. Add confirmed drops of open descendants in the next part of this step.
+2. Finish in one step, with confirmed drops of open descendants.
 3. Work items without a parent.
 4. What comes next, and several started goals.
 5. The dashboard gets the menu below a project, with the pages for goals, backlog and history.

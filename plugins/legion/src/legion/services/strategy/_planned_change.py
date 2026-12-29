@@ -1,7 +1,7 @@
 # Plans one write: checks the request against the stored items and lists the files to write, create, move and remove.
 # Nothing on disk changes here.
 #
-# A removed item leaves its files and one history file (_history.py).
+# Finished work without a parent leaves one history file (_history.py).
 
 import json
 import os
@@ -106,10 +106,10 @@ def _move_status_problem(kind: str, old_status: str, desired: object) -> str | N
 
 
 class ChangePlanner:
-    def __init__(self, places: Places, tags_for: Callable[[Iterable[str]], dict[str, str]] | None = None, tags: dict[str, str] | None = None) -> None:
+    def __init__(self, places: Places, tags_for: Callable[[Iterable[str]], dict[str, str]], tags: dict[str, str]) -> None:
         self._places = places
         self._tags_for = tags_for
-        self._tags = tags or {}
+        self._tags = tags
 
     def plan(self, group: Group, action: str, item: WriteInput, why: str | None, intent: str | None) -> Outcome:
         kind, raw, target = item.kind, item.fields, item.target
@@ -293,10 +293,10 @@ class ChangePlanner:
         finished = old.finished_at if place.kind == "goal" and old.status == "done" else stamp
         verb = "finish" if outcome == "done" else "drop"
         subject = f'{group}: {verb} "{old.title}"'
-        answer: dict[str, object] = {}
+        answer: dict[str, object] = {"id": old.id, "outcome": outcome} if keys or place.leaves else {}
         if keys:
             assert why is not None
-            answer.update(id=old.id, outcome=outcome, dropped=keys)
+            answer["dropped"] = keys
             for index, entry in opened.items():
                 dropped = _finished(entry.item, "dropped", why, stamp)
                 contents[index] = replace(entry, item=dropped)
@@ -306,7 +306,7 @@ class ChangePlanner:
             path = self._file_history(place, contents, unexpected, outcome, result, now, finished)
             if keys:
                 answer["history"] = path.relative_to(place.state).as_posix()
-            return Outcome({**answer, "id": old.id, "outcome": outcome}, subject, change=self._change, finished=place)
+            return Outcome(answer, subject, change=self._change, finished=place)
         updated = _dict(_finished(old, outcome, result, finished))
         self._change.writes[place.file] = _bytes(updated)
         return Outcome({**answer, "item": updated}, subject, why=result if outcome == "dropped" else "", change=self._change, finished=place)
@@ -318,10 +318,10 @@ class ChangePlanner:
             key = f"{child.milestone}/{child.id}" if child.kind == "task" else child.id
             listed.append({"key": key, "kind": child.kind, "title": entry.item.title, "status": entry.item.status})
         folder = place.folder.relative_to(place.state).as_posix() + "/"
-        tags = self._tags_for(sorted(path.relative_to(place.state).as_posix() for path in paths)) if self._tags_for else {}
-        if force and self._tags_for and tags == {name: tag for name, tag in self._tags.items() if name.startswith(folder) and tag != "none"}:
+        tags = self._tags_for(sorted(path.relative_to(place.state).as_posix() for path in paths))
+        if force and tags == {name: tag for name, tag in self._tags.items() if name.startswith(folder) and tag != "none"}:
             return [entry["key"] for entry in listed]
-        if self._tags_for and place.leaves and place.id in self._places.order(place):
+        if place.leaves and place.id in self._places.order(place):
             tags.update(self._tags_for([place.order.relative_to(place.state).as_posix()]))
         count = len(listed)
         noun = "work item" if count == 1 else "work items"

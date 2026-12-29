@@ -70,7 +70,7 @@ Read `activity` through MCP or `legion mcp activity -p since <tag>`. It returns 
 1. Every existing listed file, except history files, needs a tag in the request equal to its current tag. Otherwise the answer is "read `<path>` first" or a [refusal](#refusals). A file under a removed or moved folder that the request does not name counts as changed.
 2. An order file the write will create needs an explicit `none`. This covers the first task add or reorder in a collection with no order file. A guarded file sent as `none` must still be absent. Extra tags for untouched files are ignored.
 3. Every file the write creates must be absent. A generated ID or task number that appeared meanwhile is refused.
-4. Every file the write removes must match the state repository's last commit. Otherwise the answer is "commit or restore `<path>` first", so a drop, close, move or pickup never loses unsaved text.
+4. Every file the write removes must match the state repository's last commit. Otherwise the answer is "commit or restore `<path>` first", so a finish, move or pickup never loses unsaved text.
 
 Legion checks the item's `revision` as well as file tags. If the revision is stale and the item's supplied tag has changed, Legion gives the tag refusal for that file. Otherwise it gives the stale revision message.
 

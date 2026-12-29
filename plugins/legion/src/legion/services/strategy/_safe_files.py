@@ -153,9 +153,6 @@ class SafeFiles:
     def _name(self, path: Path) -> str:
         return path.relative_to(self._state).as_posix()
 
-    def _walk(self, folder: Path) -> list[Path]:
-        return files_under(self._state, folder)
-
     def _change_files(self) -> Files:
         destination = self._change.move.destination if self._change.move else None
         created = {*self._change.companions, *self._change.created, *([destination] if destination else [])}
@@ -164,7 +161,7 @@ class SafeFiles:
         removed: set[Path] = set()
         for tree in self._change.trees:
             # An absent file has nothing to delete; `check_saved` still asks Git about its name.
-            removed.update(self._walk(tree) if tree.is_dir() else [tree] if os.path.lexists(tree) else [])
+            removed.update(files_under(self._state, tree) if tree.is_dir() else [tree] if os.path.lexists(tree) else [])
         return Files(*({path.relative_to(self._state) for path in paths} for paths in (created, rewritten, removed)))
 
     def _refuse_links(self, files: Files) -> None:
@@ -202,7 +199,7 @@ class SafeFiles:
         if tree_has_reparse(tree):
             raise _ChangedError(tree)
         expected = {path: digest for path, digest in self._hashes.items() if path.is_relative_to(tree)}
-        found = {path: _activity.file_digest(self._state, path) for path in self._walk(tree)}
+        found = {path: _activity.file_digest(self._state, path) for path in files_under(self._state, tree)}
         if found != expected:
             raise _ChangedError(min(path for path, _ in set(found.items()) ^ set(expected.items())))
 
@@ -210,7 +207,7 @@ class SafeFiles:
         # Only verified files are deleted, one by one. A folder that still holds anything else stays, with that file.
         self._check_tree(tree)
         # The item's own record goes first, so a half removed folder never passes for the whole item.
-        for path in sorted(self._walk(tree), key=lambda path: (len(path.parts), path.suffix != ".json", path)):
+        for path in sorted(files_under(self._state, tree), key=lambda path: (len(path.parts), path.suffix != ".json", path)):
             self._remove_path(path)
         for root, _, _ in os.walk(tree, topdown=False):
             try:
