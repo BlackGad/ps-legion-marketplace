@@ -37,6 +37,8 @@ At close-out, follow [milestone close-out](milestone-flow.md#close-out) for the 
 
 Use the [dispatch checklist](task-loop.md#dispatch-checklist) to send one light-tier, read-only member the [sweep prompt](prompts/backlog-sweep.md). Supply the full open backlog and the goal with its milestones as [host-facts dumps](task-loop.md#host-facts-dump) with the item's companion file `.legion/state/backlog/<id>.md` attached for each item whose owner-intent text matters, the exact reads of relevant finished milestones and their companions, plus older milestone history when relevant, the proposed scope at Point A, the revision on the base branch and any known relevant open pull requests.
 
+When finishing a milestone without a goal, keep its full read from before filing as the scope for the sweep and attach its history file alongside the full open backlog.
+
 Match the report to the open backlog by item ID and check each verdict against its evidence. Resolve missing or unsupported rows before proposing changes. Batch the evidence into one report, then ask the owner one question for each independently decidable item, one at a time, as the [one-question rule](../../legion-personalisation/SKILL.md#owner-communication) says, recommended option first: finishing the **done** items and dropping the **obsolete** items, linking **inside** items to the goal or milestone that covers them, and any change to future scope or order the findings suggest (keeping the rest open needs no question). For example, with two independent items, ask about the first item, wait for the answer, then ask about the second; never one combined question. If there are no changes to propose, report that and continue.
 
 Apply only the changes the owner approves. For **inside** items, include `relates to <title>` in the backlog reason. Mark **obsolete** items `dropped` with the checked reason. For a duplicate, name the survivor and why it was kept. Mark **done** items `done` with where the request was built. Leave both open until the owner agrees. Check the resulting history files using the [finish recipe](strategy-writes.md#finish).
@@ -51,7 +53,7 @@ Before switching, settle running Legion rows and link any longer context or evid
 
 ### What comes next
 
-Inside a milestone the owner already started, continue in its order. When a milestone, goal or request ends, use the [proposal](strategy-writes.md#finish) and ask the owner what comes next. After a backlog sweep, ask once. Tell the owner what finished, name waiting work with its reason, and explain any closing steps. Wait for their choice before starting or ordering new work.
+Inside a milestone the owner already started, continue in its order. When only waiting work is left inside, name it and ask the owner what to take from the lists. When a milestone, goal or request ends, use the [proposal](strategy-writes.md#finish) and ask the owner what comes next. After a backlog sweep, ask once. Tell the owner what finished, name waiting work with its reason, and explain any closing steps. Wait for their choice before starting or ordering new work.
 
 ## Report status
 

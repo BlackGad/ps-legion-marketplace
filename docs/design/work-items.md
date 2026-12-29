@@ -47,7 +47,7 @@ A small change is done when the owner has merged it. If there is nothing to merg
 
 There is one step, `done` or `dropped`, and no separate `close`. Only the direct parent counts:
 
-- **With a parent**: the work item stays in the list, marked. An open goal shows its whole progress.
+- **With a parent**: the work item stays in the list, marked. Only open milestones can move to a different goal, so a finished milestone goes into its own goal's history. An open goal shows its whole progress.
 - **Without a parent**: it goes to the history at once, with everything in it.
 
 **When something inside is still open:**
@@ -315,7 +315,7 @@ What is finished or dropped, the newest first. An entry opens the whole file of 
 ## Order of building
 
 1. Keep results and dates, and write a history file for each removal.
-2. Finish in one step. Add confirmed drops of open descendants in the next part of this step.
+2. Finish in one step, with confirmed drops of open descendants.
 3. Work items without a parent.
 4. What comes next, and several started goals.
 5. The dashboard gets the menu below a project, with the pages for goals, backlog and history.

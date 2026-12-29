@@ -102,7 +102,6 @@ class _Header(BaseModel):  # Unknown names are ignored.
     closed: UtcTime
     result: str = ""
     reason: str = ""
-    parent: str = ""
 
     @model_validator(mode="after")
     def _id_form(self) -> "_Header":
@@ -126,4 +125,4 @@ def read(name: str, data: bytes) -> Optional[ClosedItem]:
     if matched is None or matched[1] != header.kind:
         raise ValueError(f"the file name does not fit a closed {header.kind}")
     why = " ".join((header.result or header.reason or NOT_RECORDED).split())
-    return ClosedItem(id=header.id, kind=header.kind, title=header.title, date=header.closed[:10], outcome=header.outcome, why=why, parent=header.parent, closed=header.closed, file=f"history/{name}")
+    return ClosedItem(id=header.id, kind=header.kind, title=header.title, date=header.closed[:10], outcome=header.outcome, why=why, closed=header.closed, file=f"history/{name}")

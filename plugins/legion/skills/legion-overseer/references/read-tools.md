@@ -12,7 +12,7 @@ Read `dispatches.items` in the takeover brief for active runs and finished runs 
 
 ## Shell answers
 
-Use native tool discovery for names and input schemas. Successful `legion mcp overseer` calls print text. Other shell answers use the [JSON answer contract](https://github.com/BlackGad/ps-legion-marketplace/blob/main/AI.md#cli) on stdout (`ok`, `data`, `warnings`, `error`) and diagnostics on stderr. Check the answer before you act. For a nested write, use the [strategy example](strategy-writes.md#add).
+Use native tool discovery for names and input schemas. Successful `legion mcp overseer` calls print text. Other shell answers use the [JSON answer contract](https://github.com/BlackGad/ps-legion-marketplace/blob/main/AI.md#cli) on stdout (`ok`, `data`, `warnings`, `error`) and diagnostics on stderr. Check the answer before you act. For a nested write, [send a file](strategy-writes.md#add).
 
 ## Paged reads
 
@@ -78,13 +78,13 @@ For a damaged tag record, show the owner the reason and check the state checkout
 
 ### Stopped write
 
-A write stopped partway, or its commit failed. Keep the call you sent: its words may be in no file yet. Read goals or backlog: `interrupted` names the write's tag and its files, as paths under `.legion/state`. Show the owner the message. One write is one commit with a `Legion-Tag: <tag>` trailer; look for it with `git -C .legion/state log --grep="^Legion-Tag: <tag>$"`.
+A write stopped partway, or its commit failed. Keep the call you sent: its words may be in no file yet. Read goals or backlog: `interrupted` names the write's tag and its files, as paths under `.legion/state`. Show the owner the message. One write is one commit with a `Legion-Tag: <tag>` trailer; look for it with `git -c core.longpaths=true -C .legion/state log --grep="^Legion-Tag: <tag>$"`.
 
 - **A commit is listed:** the write is done. Check its files, run `legion repair` in the main checkout and stop. Do not repeat the call.
 - **No commit is listed:**
-  1. Read `git -C .legion/state status --untracked-files=all -- .` and the differences. Save edits that are not from this call outside `.legion/state`, undo them there and put them back after the retry.
-  2. Ask `git -C .legion/state ls-tree -r --name-only HEAD -- <listed files>` which listed files the last commit has. Move every other listed file that exists, a new file of this call, outside `.legion/state` and remove folders this leaves empty. Keep these copies until the retry is checked. For long lists, run each Git command in small batches and collect all `ls-tree` results before you move files.
-  3. Restore the listed files in the index with `git -C .legion/state reset HEAD -- <listed files>`, then in the folder with `git -C .legion/state checkout HEAD -- <files ls-tree printed>` when it printed any.
+  1. Read `git -c core.longpaths=true -C .legion/state status --untracked-files=all -- .` and the differences. Save edits that are not from this call outside `.legion/state`, undo them there and put them back after the retry.
+  2. Ask `git -c core.longpaths=true -C .legion/state ls-tree -r --name-only HEAD -- <listed files>` which listed files the last commit has. Move every other listed file that exists, a new file of this call, outside `.legion/state` and remove folders this leaves empty. Keep these copies until the retry is checked. For long lists, run each Git command in small batches and collect all `ls-tree` results before you move files.
+  3. Restore the listed files in the index with `git -c core.longpaths=true -C .legion/state reset HEAD -- <listed files>`, then in the folder with `git -c core.longpaths=true -C .legion/state checkout HEAD -- <files ls-tree printed>` when it printed any.
   4. Run `legion repair` and read again. For a finish with `force`, first put back any saved edit inside the item, then call without `force` and take the new list to the owner. Omit `why` on that `done` call and keep it for `dropped`. For other writes, repeat the call with the same words.
 
 ### Owner intent

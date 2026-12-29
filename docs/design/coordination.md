@@ -70,7 +70,7 @@ Read `activity` through MCP or `legion mcp activity -p since <tag>`. It returns 
 1. Every existing listed file, except history files, needs a tag in the request equal to its current tag. Otherwise the answer is "read `<path>` first" or a [refusal](#refusals). A file under a removed or moved folder that the request does not name counts as changed.
 2. An order file the write will create needs an explicit `none`. This covers the first task add or reorder in a collection with no order file. A guarded file sent as `none` must still be absent. Extra tags for untouched files are ignored.
 3. Every file the write creates must be absent. A generated ID or task number that appeared meanwhile is refused.
-4. Every file the write removes must match the state repository's last commit. Otherwise the answer is "commit or restore `<path>` first", so a drop, close, move or pickup never loses unsaved text.
+4. Every file the write removes must match the state repository's last commit. Otherwise the answer is "commit or restore `<path>` first", so a finish, move or pickup never loses unsaved text.
 
 Legion checks the item's `revision` as well as file tags. If the revision is stale and the item's supplied tag has changed, Legion gives the tag refusal for that file. Otherwise it gives the stale revision message.
 
@@ -86,7 +86,7 @@ Legion checks the item's `revision` as well as file tags. If the revision is sta
 | Confirm a finish with open work | Every existing file under the goal or milestone, plus the parent order tag if that order is rewritten |
 | Finish a backlog item | The item file, its companion if one exists, and `backlog/order.json` if it lists the item |
 | Move a milestone to another goal | Every file under its folder, and the old goal's `milestones/order.json` if it lists the milestone. The new goal's order file is not rewritten |
-| Pick up a backlog item | The item file, its companion if one exists, `backlog/order.json` if it lists the item, and for a new task the milestone's `tasks/order.json` (or `none`) |
+| Pick up a backlog item | The item file, its companion if one exists, `backlog/order.json` if it lists the item, and for a new task the tags of Add task |
 
 For a normal write the order tag is needed when the write changes that order file. A confirmed finish checks the entire folder in both directions before the revision, including companions and orders. A file missing from either the current folder or the confirmed map, or a file with a changed tag, invalidates the confirmation. Extra tags outside the folder and `none` for still-absent files are ignored.
 
@@ -94,7 +94,7 @@ Pickup copies the source Markdown into the new item's companion and adds the bac
 
 ## Work without a parent
 
-The fixed goal `20000101-000000-0000` holds standalone milestones. Its fixed milestone `20000101-000001-0000` holds small requests. The parents are planned records and the first child creates any missing parents in the same commit. A small request add or pick-up uses the shared task order tag and rewrites the fixed milestone with the next `lastNumber` and revision. The order file stays when empty. A missing or damaged fixed record blocks allocation. When Git has the missing record, Legion names the commit to restore it from. That is HEAD if it holds the record, or the first parent of the deletion. When restoring other missing files, leave work already in history there. A missing order can be rebuilt through reorder. A small request already read can still be filed when its counter or order is missing. Keep one writer across computers that share state and sync before adding requests.
+The fixed goal `20000101-000000-0000` holds standalone milestones. Its fixed milestone `20000101-000001-0000` holds small requests. The parents are planned records and the first child creates any missing parents in the same commit. A small request add or pick-up uses the shared task order tag and rewrites the fixed milestone with the next `lastNumber` and revision. The order file stays when empty. A missing or damaged fixed record blocks allocation. When Git has the missing record, Legion names the commit to restore it from. That is HEAD if it holds the record, or the first parent of the deletion. From the main checkout, restore the named record with `git -c core.longpaths=true -C .legion/state restore --source=<commit> -- "<path>"`. When restoring other missing files, leave work already in history there. A missing order can be rebuilt through reorder. A small request already read can still be filed when its counter or order is missing. Keep one writer across computers that share state and sync before adding requests.
 
 List reads hide the fixed parents and include their children. Tags always include the small request counter and order, and include the records and companions of listed requests. An absent file has tag `none`. Takeover includes open small requests and started standalone milestones. Planned requests carry `(planned)`, and the default brief shows up to 50 entries. Standalone milestone finishes use the whole folder tags from exact show. A task key uses the fixed milestone ID for small requests and remains valid after filing.
 

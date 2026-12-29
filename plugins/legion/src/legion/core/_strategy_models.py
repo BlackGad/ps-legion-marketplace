@@ -115,7 +115,7 @@ class _Item(_Model):
         return self
 
 
-# A goal, milestone or task. Both fields are written when it is finished or dropped.
+# A goal, milestone or task: how it ended, and where a pause left it.
 class _Work(_Item):
     result: Optional[Result] = Field(default=None, exclude_if=lambda value: value is None)
     finished_at: Optional[UtcTime] = Field(default=None, exclude_if=lambda value: value is None)

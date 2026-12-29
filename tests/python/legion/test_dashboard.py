@@ -15,7 +15,7 @@ from io import StringIO
 from pathlib import Path
 from threading import Event
 from time import monotonic
-from typing import cast
+from typing import Any, cast
 from urllib.parse import parse_qs, urlsplit
 from unittest.mock import Mock
 
@@ -454,15 +454,9 @@ def test_earlier_milestones_need_a_unique_goal_title(tmp_path: Path, status: str
         "| damaged |\n",
         encoding="utf-8",
     )
-    # A history file counts beside the old rows.
-    (history / "20260301-1000-milestone-cart.md").write_text(
-        '---\nlegion-history: 1\nkind: "milestone"\nid: "20260201-100000-a001"\ntitle: "Cart"\noutcome: "done"\nclosed: "2026-03-01T10:00:00Z"\n'
-        'result: "private"\nparent: "Open the spring shop"\n---\n',
-        encoding="utf-8",
-    )
     details = source.read().data.project
     assert details is not None
-    assert details.done_milestones == ["Catalogue", "Cart"]
+    assert details.done_milestones == ["Catalogue"]
     assert "private" not in details.model_dump_json()
     assert "line 4" in details.history_problems[0]
     second = "20260501-100300-a002"
@@ -492,14 +486,14 @@ def test_goal_panel_reads_history_for_archived_and_empty_goals(place: DashboardH
     )
     notice = "Earlier milestones · Not known" if damaged else "No milestones yet"
     reads = []
-    read_text = Path.read_text
+    for name in ("read_text", "read_bytes"):
 
-    def watch_read(path: Path, encoding: str | None = None, errors: str | None = None) -> str:
-        if path == history:
-            reads.append(path)
-        return read_text(path, encoding, errors)
+        def watch_read(path: Path, *args: Any, read: Any = getattr(Path, name), **options: Any) -> Any:
+            if path == history:
+                reads.append(path)
+            return read(path, *args, **options)
 
-    monkeypatch.setattr(Path, "read_text", watch_read)
+        monkeypatch.setattr(Path, name, watch_read)
     panel = drawn_view(goal_panel(place, shop), 70)
     assert reads == [history]
     assert re.search(r"Simplify the shop +paused\n(?:.*Not known\n)?  Simplify checkout +done\n  One order form +done", panel)

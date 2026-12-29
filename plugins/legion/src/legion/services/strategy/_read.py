@@ -311,10 +311,12 @@ class _Reader:
 
     def closed(self, prefix: str) -> list[ClosedItem]:
         rows: list[ClosedItem] = []
+        read: dict[Path, bytes] = {}  # Each file is read once.
         folder = self.root / "history"
         for path in self._files(folder, f"{prefix}-", ".md"):
             try:
-                lines = self._text(path).splitlines()
+                read[path] = self._bytes(path)
+                lines = read[path].decode("utf-8").splitlines()
             except (OSError, ValueError) as error:
                 self._problem(path, _first_line(error))
                 continue
@@ -334,19 +336,15 @@ class _Reader:
                         rows.append(ClosedItem.model_validate({**row, "file": None if cells[7] == "-" else f"history/{cells[7]}"}))
                 except ValueError as error:
                     self._problem(path, f"line {number}: {_first_line(error)}")
-        return [*rows, *self._history_files(prefix)]
-
-    def _history_files(self, prefix: str) -> list[ClosedItem]:
-        found: list[ClosedItem] = []
-        for path in self._files(self.root / "history", "", ".md"):
+        for path in self._files(folder, "", ".md"):
             try:
-                item = _history.read(path.name, self._bytes(path))
+                item = _history.read(path.name, read[path] if path in read else self._bytes(path))
             except (OSError, ValueError) as error:
                 self._problem(path, _first_line(error))
                 continue
             if item is not None and (item.kind == "backlog") == (prefix == "backlog"):
-                found.append(item)
-        return found
+                rows.append(item)
+        return rows
 
 
 @dataclass(frozen=True)

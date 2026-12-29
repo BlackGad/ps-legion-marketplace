@@ -35,7 +35,6 @@ from legion.services.repository import _guard, _repository
 from legion.services.repository._repository import (
     RepositoryError,
     code_root,
-    git,
     repository_mode,
 )
 from legion.services.stores import Stores
@@ -192,10 +191,22 @@ def clear_dismissed_pending(guard: Path) -> None:
         _save(path, Head(last=head.last, pending=None))
 
 
+def state_git_args(state: Path, *arguments: str) -> list[str]:
+    windows_paths = ["-c", "core.longpaths=true"] if os.name == "nt" else []
+    return [*windows_paths, "--literal-pathspecs", "-C", str(state), *arguments]
+
+
+def _git(state: Path, *arguments: str, failure: str) -> str:
+    result = _repository.run_command("git", state_git_args(state, *arguments))
+    if result.exit_code:
+        raise RepositoryError(failure)
+    return result.output
+
+
 def _trailer_tags(state: Path, *, latest: bool = False) -> Iterator[str]:
     limit = ["-1", f"--grep=^{TRAILER_LINE}$", "--extended-regexp"] if latest else []
     try:
-        output = git(state, "log", *limit, TRAILER_FORMAT, "--", ".", failure="could not read strategy tags from Git")
+        output = _git(state, "log", *limit, TRAILER_FORMAT, "--", ".", failure="could not read strategy tags from Git")
     except RepositoryError:
         if not _unborn(state):
             raise
@@ -206,14 +217,14 @@ def _trailer_tags(state: Path, *, latest: bool = False) -> Iterator[str]:
 def _unborn(state: Path) -> bool:
     # HEAD names a branch, and Git confirms that branch ref is missing (exit 1). Any other failure is not "unborn".
     def run(*arguments: str) -> RunResult:
-        return _repository.run_command("git", ["--literal-pathspecs", "-C", str(state), *arguments])
+        return _repository.run_command("git", state_git_args(state, *arguments))
 
     head = run("symbolic-ref", "--quiet", "HEAD")
     return head.exit_code == 0 and run("show-ref", "--verify", "--quiet", head.output.strip()).exit_code == 1
 
 
 def _dirty_path(state: Path) -> str:
-    status = git(state, "status", "--porcelain=v1", "-z", "--untracked-files=all", "--", ".", failure="could not check the state checkout")
+    status = _git(state, "status", "--porcelain=v1", "-z", "--untracked-files=all", "--", ".", failure="could not check the state checkout")
     return status[3:].partition("\0")[0]
 
 
@@ -256,9 +267,9 @@ class StrategySession:
     def last_commit(self, path: Path) -> str:
         failure = "could not read the state's Git history"
         try:
-            if git(self.state, "ls-tree", "HEAD", "--", str(path), failure=failure):
+            if _git(self.state, "ls-tree", "HEAD", "--", str(path), failure=failure):
                 return "HEAD"
-            parents = git(self.state, "log", "-1", "--first-parent", "--format=%P", "--diff-filter=D", "--", str(path), failure=failure)
+            parents = _git(self.state, "log", "-1", "--first-parent", "--format=%P", "--diff-filter=D", "--", str(path), failure=failure)
             return parents.strip().partition(" ")[0]
         except RepositoryError as error:
             if _unborn(self.state):
@@ -554,15 +565,11 @@ def goal_show_files(current: StrategySession, report: GoalShow, reference: str) 
         return []
     base = f"goals/{report.goal.id}"
     milestones = report.goal.milestones or []
-    exact = len(milestones) == 1 and milestones[0].id == reference and report.goal.id != reference
+    exact = any(milestone.id == reference for milestone in milestones)
     folder = f"{base}/milestones/{reference}" if exact else base
     files = sorted(name for name in current.state_files.files if os.path.normcase(name).startswith(os.path.normcase(folder + "/")))
-    if exact:
-        files.append(f"{base}/goal.json")
-    else:
-        files.append("goals/order.json")
-    files.append(f"{base}/milestones/order.json")
-    files += [f"{base}/milestones/{milestone.id}/tasks/order.json" for milestone in report.goal.milestones or []]
+    files += [f"{base}/goal.json" if exact else "goals/order.json", f"{base}/milestones/order.json"]
+    files += [f"{base}/milestones/{milestone.id}/tasks/order.json" for milestone in milestones]
     return files
 
 
