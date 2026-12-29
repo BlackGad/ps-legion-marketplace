@@ -33,7 +33,7 @@ from legion.services.strategy._read import (
     current_roadmap,
     goals_list,
     headings,
-    milestone_history,
+    history_outline,
 )
 
 
@@ -264,7 +264,7 @@ class DashboardReader:
         backlog = backlog_list(path)
         for problem in backlog.problems:
             self._problem("project", problem, key)
-        history = milestone_history(path, roadmap)
+        history = history_outline(path, roadmap).milestones
         current = history.get(goal.id) if goal else None
         return ProjectDetails(
             id=key,

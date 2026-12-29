@@ -11,7 +11,12 @@ import json
 import os
 import re
 from collections import Counter, defaultdict
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import (
+    Callable,
+    Iterable,
+    Iterator,
+    Sequence,
+)
 from dataclasses import dataclass
 from pathlib import Path
 from typing import (
@@ -149,6 +154,7 @@ class _Reader:
         self.problems: list[str] = []
         self.snapshot = state is not None
         self.children: dict[str, set[str]] = {}  # A folder to the names directly inside it.
+        self.read: dict[Path, bytes] = {}  # History files already read.
         state = state or StateFiles({}, set())
         self.data = {os.path.normcase(name): data for name, data in state.files.items()}
         self.dirs = {os.path.normcase(name) for name in state.folders}
@@ -186,7 +192,9 @@ class _Reader:
         return self.data[self._key(path)].decode("utf-8") if self.snapshot else path.read_text(encoding="utf-8")
 
     def _bytes(self, path: Path) -> bytes:
-        return self.data[self._key(path)] if self.snapshot else path.read_bytes()
+        if path not in self.read:
+            self.read[path] = self.data[self._key(path)] if self.snapshot else path.read_bytes()
+        return self.read[path]
 
     def _problem(self, path: Path, text: str) -> None:
         problem = f"{path.relative_to(self.root).as_posix()}: {text}"
@@ -309,14 +317,11 @@ class _Reader:
                 found[item.id] = item
         return self._arrange(found, folder / "order.json", str)
 
-    def closed(self, prefix: str) -> list[ClosedItem]:
+    def table_rows(self, prefix: str) -> list[ClosedItem]:
         rows: list[ClosedItem] = []
-        read: dict[Path, bytes] = {}  # Each file is read once.
-        folder = self.root / "history"
-        for path in self._files(folder, f"{prefix}-", ".md"):
+        for path in self._files(self.root / "history", f"{prefix}-", ".md"):
             try:
-                read[path] = self._bytes(path)
-                lines = read[path].decode("utf-8").splitlines()
+                lines = self._bytes(path).decode("utf-8").splitlines()
             except (OSError, ValueError) as error:
                 self._problem(path, _first_line(error))
                 continue
@@ -336,15 +341,36 @@ class _Reader:
                         rows.append(ClosedItem.model_validate({**row, "file": None if cells[7] == "-" else f"history/{cells[7]}"}))
                 except ValueError as error:
                     self._problem(path, f"line {number}: {_first_line(error)}")
-        for path in self._files(folder, "", ".md"):
+        return rows
+
+    def history_files(self) -> list[Path]:
+        return self._files(self.root / "history", "", ".md")
+
+    def file_items(self, paths: Iterable[Path]) -> list[ClosedItem]:
+        items: list[ClosedItem] = []
+        for path in paths:
             try:
-                item = _history.read(path.name, read[path] if path in read else self._bytes(path))
+                item = _history.read(path.name, self._bytes(path))
             except (OSError, ValueError) as error:
                 self._problem(path, _first_line(error))
                 continue
-            if item is not None and (item.kind == "backlog") == (prefix == "backlog"):
-                rows.append(item)
-        return rows
+            if item is not None:
+                items.append(item)
+        return items
+
+    def closed(self, prefix: str) -> list[ClosedItem]:
+        files = [item for item in self.file_items(self.history_files()) if (item.kind == "backlog") == (prefix == "backlog")]
+        return [*self.table_rows(prefix), *files]
+
+    # The text of one file a closed item names, by the same rules as every other read.
+    def closed_text(self, file: str) -> str:
+        path = self.root / file
+        if not self._is_file(path):
+            raise StrategyError(self.problems[0] if self.problems else f"{file}: the file is missing")
+        try:
+            return self._text(path)
+        except (OSError, ValueError) as error:
+            raise StrategyError(f"{file}: {_first_line(error)}") from None
 
 
 @dataclass(frozen=True)
@@ -353,25 +379,66 @@ class MilestoneHistory:
     problems: list[str]
 
 
-def milestone_history(repo: Path, roadmap: GoalList) -> dict[str, MilestoneHistory]:
-    goals = [goal for goal in roadmap.goals if goal.status not in ("done", "dropped")]
-    if not goals:
-        return {}
-    # History keeps the parent title, without its ID.
+@dataclass(frozen=True)
+class HistoryOutline:
+    count: int
+    milestones: dict[str, MilestoneHistory]
+
+
+@dataclass(frozen=True)
+class ClosedList:
+    items: list[ClosedItem]
+    problems: list[str]
+
+
+def _age(row: ClosedItem) -> tuple[str, str]:
+    # A history file is newer than a table row of its day.
+    return row.date, row.closed or ""
+
+
+# What a project read needs from history: how many items are closed, and the finished milestones of each open goal.
+def history_outline(repo: Path, roadmap: GoalList) -> HistoryOutline:
     reader = _Reader(repo)
-    closed = reader.closed("goals")
+    rows = reader.table_rows("goals")
+    files = [path for path in reader.history_files() if _history.closed_kind(path.name)]
+    count = len(rows) + len(_Reader(repo).table_rows("backlog")) + len(files)
+    goals = [goal for goal in roadmap.goals if goal.status not in ("done", "dropped")]
+    # History keeps the parent title, without its ID. Only a table row names a parent, and then a closed goal of the
+    # same title could be the one it means.
+    parents = {row.parent for row in rows if row.kind == "milestone"}
+    if any(goal.title in parents for goal in goals):
+        rows += reader.file_items(path for path in files if _history.closed_kind(path.name) == "goal")
     titles = Counter(goal.title for goal in roadmap.goals)
-    titles.update(row.title for row in closed if row.kind == "goal")
+    titles.update(row.title for row in rows if row.kind == "goal")
     done: dict[str, list[str]] = defaultdict(list)
-    for row in closed:
+    for row in rows:
         if row.kind == "milestone" and row.outcome == "done":
             done[row.parent].append(row.title)
-    return {
+    milestones = {
         goal.id: MilestoneHistory(done[goal.title], reader.problems)
         if titles[goal.title] == 1
         else MilestoneHistory([], ["More than one goal has this title. Earlier milestones are not known.", *reader.problems])
         for goal in goals
     }
+    return HistoryOutline(count, milestones)
+
+
+# Every closed item, the newest first.
+def closed_list(repo: Path) -> ClosedList:
+    reader = _Reader(repo)
+    items = [*reader.table_rows("goals"), *reader.table_rows("backlog"), *reader.file_items(reader.history_files())]
+    # Reversed first: of two rows of one day, the later line is the newer.
+    items.reverse()
+    return ClosedList(sorted(items, key=_age, reverse=True), reader.problems)
+
+
+# `name` is the file's path inside history/. Only a file an item in `closed` names is opened.
+def history_text(repo: Path, closed: ClosedList, name: str) -> str:
+    file = f"history/{name}"
+    # An old table row holds its link as written, so a step out of history/ is refused too.
+    if ".." in Path(file).parts or all(item.file != file for item in closed.items):
+        raise StrategyError(f"{file}: no closed item names this file")
+    return _Reader(repo).closed_text(file)
 
 
 def goals_list(repo: Path, all_items: bool = False, state: StateFiles | None = None) -> GoalList:
@@ -458,7 +525,7 @@ def _closed_match(reader: _Reader, prefix: str, reference: str, all_items: bool)
     rows = [row for row in reader.closed(prefix) if row.id == reference] if all_items else []
     if rows:
         # The newest of them: a task number can be used again. A history file is newer than a table row of its day.
-        newest = max(reversed(rows), key=lambda row: (row.date, row.closed or ""))
+        newest = max(reversed(rows), key=_age)
         tied = [str(row.file) for row in rows if newest.closed and row.closed == newest.closed]
         if len(tied) > 1:
             raise StrategyError(f"item {reference} is in several history files of the same time: {', '.join(tied)}; read them")

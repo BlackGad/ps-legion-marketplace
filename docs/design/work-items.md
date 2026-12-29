@@ -70,6 +70,8 @@ A backlog item that is dropped gets its own file too, with the owner's words and
 
 No new lines go into the yearly history tables. The old tables and files stay as they are, and Legion reads both.
 
+A project read counts the old table rows and the history file names. It opens history files only when an old row names an open goal as parent: then the files of closed goals show whether another goal had that title. A damaged file is named where the list of closed items is read.
+
 ## What comes next
 
 Inside a milestone the owner already started, the Guardian goes on in its order. When a milestone, goal or request ends, the Guardian proposes the next step and the owner chooses. After a backlog sweep the Guardian asks once. Legion orders the choices this way:

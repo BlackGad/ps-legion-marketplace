@@ -8,7 +8,12 @@ import os
 import re
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Literal, Optional
+from typing import (
+    Any,
+    Literal,
+    Optional,
+    cast,
+)
 
 from pydantic import BaseModel, TypeAdapter, model_validator
 
@@ -109,6 +114,19 @@ class _Header(BaseModel):  # Unknown names are ignored.
         return self
 
 
+# The kind a file's name says it records, or None for a name no history file has.
+def closed_kind(name: str) -> Optional[Kind]:
+    matched = _NAME.fullmatch(name)
+    return cast(Kind, matched[1]) if matched else None
+
+
+# What lay inside, by the headings `text` wrote. The owner's words stand behind `>`, so none of them count.
+def _inside(body: list[bytes]) -> str:
+    counted = [("milestone", b"### Milestone: "), ("task", b"#### Task ")]
+    found = [(word, sum(line.startswith(heading) for line in body)) for word, heading in counted]
+    return " · ".join(f"{number} {word}{'' if number == 1 else 's'}" for word, number in found if number)
+
+
 # The closed item a file records, or None for a file without the mark: somebody's own note.
 def read(name: str, data: bytes) -> Optional[ClosedItem]:
     lines = [line.removesuffix(b"\r") for line in data.split(b"\n")]
@@ -117,12 +135,13 @@ def read(name: str, data: bytes) -> Optional[ClosedItem]:
     if lines[1] != MARK.encode() or b"---" not in lines[2:]:
         raise ValueError("not a history header this version reads")
     values = {}
-    for line in lines[2 : lines.index(b"---", 2)]:
+    end = lines.index(b"---", 2)
+    for line in lines[2:end]:
         key, _, value = line.decode("utf-8").partition(": ")
         values[key] = json.loads(value)
     header = _Header.model_validate(values)
-    matched = _NAME.fullmatch(name)
-    if matched is None or matched[1] != header.kind:
+    if closed_kind(name) != header.kind:
         raise ValueError(f"the file name does not fit a closed {header.kind}")
     why = " ".join((header.result or header.reason or NOT_RECORDED).split())
-    return ClosedItem(id=header.id, kind=header.kind, title=header.title, date=header.closed[:10], outcome=header.outcome, why=why, closed=header.closed, file=f"history/{name}")
+    inside = _inside(lines[end + 1 :])
+    return ClosedItem(id=header.id, kind=header.kind, title=header.title, date=header.closed[:10], outcome=header.outcome, why=why, closed=header.closed, file=f"history/{name}", inside=inside)

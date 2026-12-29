@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from app_fakes import make_link
 from launch_fakes import fixture_caller
 from legion.core._run import RunResult, run_command
 from legion.services.repository._repository import reference
@@ -25,6 +26,12 @@ from legion.services.strategy import (
     goals_show,
 )
 from legion.services.strategy._activity import StrategySession, repair
+from legion.services.strategy._read import (
+    MilestoneHistory,
+    closed_list,
+    history_outline,
+    history_text,
+)
 from strategy_fixtures import (
     CLOSED_GOAL,
     GOAL,
@@ -308,6 +315,129 @@ def test_evidence_notes_are_not_history_items(plain: Path) -> None:
 
     assert report.problems == []
     assert [row.id for row in report.closed] == [CLOSED_GOAL, GOAL]
+
+
+TABLE_HEAD = "| id | kind | title | parent | date | outcome | why | link |\n"
+
+
+def row(identifier: str, kind: str, title: str, parent: str = "-", date: str = "2026-01-01", link: str = "-") -> str:
+    return f"| {identifier} | {kind} | {title} | {parent} | {date} | done | private | {link} |\n"
+
+
+def opened(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    names: list[str] = []
+    for method in ("read_bytes", "read_text"):
+        real = getattr(Path, method)
+
+        def read(self: Path, *args: Any, _real: Any = real, **options: Any) -> Any:
+            if self.parent.name == "history":
+                names.append(self.name)
+            return _real(self, *args, **options)
+
+        monkeypatch.setattr(Path, method, read)
+    return names
+
+
+def test_the_closed_list_holds_rows_and_files_newest_first(plain: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    folder = plain / ".legion/state/history"
+    inside = "\n## Inside\n\n### Milestone: One\n\n> #### Task 9: quoted\n\n#### Task 1: a\n\n#### Task 2: b\n"
+    (folder / "20260314-1553-goal-a.md").write_text(marked() + inside, encoding="utf-8")
+    (folder / "20260314-1553-milestone-b.md").write_text(marked("milestone").replace("15:53", "15:52") + "\n#### Task 1: a\n", encoding="utf-8")
+    (folder / "20260314-1553-goal-damaged.md").write_text(marked(extra="result: broken\n"), encoding="utf-8")
+    (folder / "20260314-1553-goal-own.md").write_text("my note\n", encoding="utf-8")
+    (folder / "goals-2025.md").write_text(row("first", "goal", "Same day") + row("second", "goal", "Same day"), encoding="utf-8")
+    names = opened(monkeypatch)
+
+    closed = closed_list(plain)
+
+    assert [(entry.id, entry.kind, entry.date, entry.inside) for entry in closed.items] == [
+        (ITEM_THREE, "backlog", "2026-11-04", ""),
+        (CLOSED_GOAL, "goal", "2026-11-01", ""),
+        (GOAL, "goal", "2026-03-14", "1 milestone · 2 tasks"),
+        (GOAL, "milestone", "2026-03-14", "1 task"),
+        ("second", "goal", "2026-01-01", ""),
+        ("first", "goal", "2026-01-01", ""),
+    ]
+    assert sorted(problem.partition(":")[0] for problem in closed.problems) == ["history/20260314-1553-goal-damaged.md", "history/backlog-2026.md"]
+    assert sorted(names) == sorted(path.name for path in folder.glob("*.md"))
+    assert "inside" not in closed.items[2].model_dump()
+
+
+def test_the_outline_counts_without_opening_history_files(plain: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    folder = plain / ".legion/state/history"
+    (folder / "20260314-1553-goal-a.md").write_text(marked(), encoding="utf-8")
+    (folder / "20260314-1553-task-damaged.md").write_bytes(b"---\nlegion-history: 9\n")
+    (folder / "own.md").write_text("my note\n", encoding="utf-8")
+    names = opened(monkeypatch)
+
+    outline = history_outline(plain, goals_list(plain))
+
+    # The two old rows and the two names that are history files.
+    assert outline.count == 4
+    assert outline.milestones[GOAL] == MilestoneHistory([], [])
+    assert sorted(names) == ["backlog-2026.md", "goals-2026.md"]
+
+
+@pytest.mark.parametrize("closed_twin", [None, "row", "file"])
+def test_the_outline_tells_equal_titles_apart(plain: Path, monkeypatch: pytest.MonkeyPatch, closed_twin: str | None) -> None:
+    folder = plain / ".legion/state/history"
+    title = stored(plain, f"goals/{GOAL}/goal.json")["title"]
+    rows = row("a", "milestone", "Catalogue", title) + row("b", "milestone", "Catalogue", title) + row("c", "milestone", "Elsewhere", "Other")
+    if closed_twin == "row":
+        rows += row("d", "goal", title)
+    (folder / "goals-2025.md").write_text(TABLE_HEAD + rows, encoding="utf-8")
+    name = "20260314-1553-goal-a.md"
+    (folder / name).write_text(marked().replace('"Kept"', json.dumps(title if closed_twin == "file" else "Kept")), encoding="utf-8")
+    (folder / "20260314-1553-task-a.md").write_text(marked("task", f"{GOAL}/1"), encoding="utf-8")
+    names = opened(monkeypatch)
+
+    history = history_outline(plain, goals_list(plain)).milestones[GOAL]
+
+    assert history.done == ([] if closed_twin else ["Catalogue", "Catalogue"])
+    assert bool(history.problems) == bool(closed_twin)
+    # Only the files of closed goals can name a second goal of this title.
+    assert sorted(names) == [name, "backlog-2026.md", "goals-2025.md", "goals-2026.md"]
+
+
+def test_history_text_opens_only_what_a_closed_item_names(plain: Path, tmp_path: Path) -> None:
+    folder = plain / ".legion/state/history"
+    (folder / "20260314-1553-goal-a.md").write_text(marked(), encoding="utf-8")
+    (folder / "goals-2026").mkdir()
+    (folder / "goals-2026/d001.md").write_text("an old note\n", encoding="utf-8")
+    (folder / "goals-2026/other.md").write_text("not listed\n", encoding="utf-8")
+    (plain / "secret.md").write_text("secret", encoding="utf-8")
+    (tmp_path / "outside").mkdir()
+    (tmp_path / "outside/d002.md").write_text("secret", encoding="utf-8")
+    make_link(folder / "linked", tmp_path / "outside")
+    (folder / "goals-2026/bad.md").write_bytes(b"\xff")
+    links = ["goals-2026/bad.md", "linked/d002.md", "../../../secret.md", "gone.md"]
+    (folder / "goals-2025.md").write_text("".join(row(f"r{number}", "goal", "Old", link=link) for number, link in enumerate(links)), encoding="utf-8")
+    closed = closed_list(plain)
+
+    assert history_text(plain, closed, "20260314-1553-goal-a.md") == marked()
+    assert history_text(plain, closed, "goals-2026/d001.md") == "an old note\n"
+    for name, reason in [
+        ("goals-2026/other.md", "no closed item names this file"),
+        ("goals-2025.md", "no closed item names this file"),
+        ("../../../secret.md", "no closed item names this file"),
+        ("linked/d002.md", "links are not followed"),
+        ("gone.md", "the file is missing"),
+        ("goals-2026/bad.md", "can't decode"),
+    ]:
+        with pytest.raises(StrategyError, match=reason):
+            history_text(plain, closed, name)
+
+
+def test_a_linked_history_folder_is_not_read(plain: Path, tmp_path: Path) -> None:
+    folder = plain / ".legion/state/history"
+    shutil.move(folder, tmp_path / "moved")
+    make_link(folder, tmp_path / "moved")
+
+    closed = closed_list(plain)
+
+    assert closed.items == []
+    assert closed.problems == ["history: links are not followed"]
+    assert history_outline(plain, goals_list(plain)).count == 0
 
 
 def fail_replace(monkeypatch: pytest.MonkeyPatch, state: Path) -> None:
