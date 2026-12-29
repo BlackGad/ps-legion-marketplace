@@ -6,6 +6,7 @@ import shutil
 import subprocess
 import sys
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 from unittest.mock import Mock
@@ -64,6 +65,31 @@ def guardian_launch(repo: Path, account: str, arguments: list[str], *, tool: str
         (repo / ".legion" / name).write_text('{"schemaVersion":1}' if name.endswith(".json") else "", encoding="utf-8")
     seed_guardian(repo, "fixture-guardian", "# Fixture\n")
     return LaunchPlan(repo, account=account, arguments=arguments, guardian="fixture-guardian", tool=tool)
+
+
+def test_publish_launch_retries_while_receipt_is_open(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    launch = GuardianLaunch("claude", "claude-a", "a" * 32, guardian="fixture-guardian", repo=tmp_path, working=True)
+    receipt = publish_launch(tmp_path, launch)
+    replace_path = Path.replace
+
+    with receipt.open("rb") as reader:
+
+        def replace_while_reading(path: Path, target: Path) -> Path:
+            if target == receipt and not reader.closed:
+                try:
+                    # Other platforms allow replacing an open file.
+                    if not WINDOWS:
+                        raise PermissionError("receipt is open")
+                    return replace_path(path, target)
+                finally:
+                    reader.close()
+            return replace_path(path, target)
+
+        monkeypatch.setattr(Path, "replace", replace_while_reading)
+        updated = replace(launch, working=False)
+        assert publish_launch(tmp_path, updated) == receipt
+
+    assert read_guardian_launch(tmp_path, launch.launch_id) == updated
 
 
 def test_guardian_launcher_warns_about_size(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
