@@ -1,5 +1,6 @@
 from collections.abc import Iterable
 from dataclasses import replace
+from datetime import UTC, datetime
 
 from legion.console import (
     Cell,
@@ -25,6 +26,7 @@ from legion.reports._dashboard_work import (
     listed,
     roadmap_status,
 )
+from legion.reports._inbox_view import count_text
 from legion.reports._name_cells import activity_cell
 from legion.services.dashboard._models import (
     Dashboard,
@@ -36,6 +38,7 @@ from legion.services.dashboard._models import (
     DashboardRun,
 )
 from legion.services.dispatch._run_state import UNDER_WORK
+from legion.services.sessions._session import activity_text
 
 type Group = DashboardProject | DashboardGuardian
 
@@ -75,7 +78,7 @@ def _work(cells: WorkCells, group: Group) -> list[Work]:
     return [item for item in cells.work if cells.guardian(item) == group.id]
 
 
-# The lines or the letters that belong to one page.
+# The requests or letters that belong to one page.
 def _of[T: (DashboardNeed, DashboardLetter)](items: list[T], group: Group | None) -> list[T]:
     if group is None:
         return items
@@ -84,8 +87,30 @@ def _of[T: (DashboardNeed, DashboardLetter)](items: list[T], group: Group | None
     return [item for item in items if item.guardian == group.id]
 
 
-def _mail(letters: list[DashboardLetter] | None, group: Group | None) -> list[DashboardLetter] | None:
-    return None if letters is None else _of(letters, group)
+def _inbox(cells: WorkCells, group: Group | None = None) -> Box:
+    data = cells.data
+    letters = _of(data.letters, group) if data.letters is not None else None
+    amount = count_text(len(letters)) if letters is not None else "Not known"
+    lines: list[str | Cell] = [Cell(f"Inbox · {group.name}" if group else "Inbox", role="id"), Cell(amount, role="owner" if letters else "muted")]
+    rows = []
+    projects = {item.id: item.name for item in data.projects}
+    for letter in letters or []:
+        to = cells.names.get(letter.guardian, letter.guardian) if letter.guardian else projects.get(letter.project or "", "Unassigned")
+        where = projects.get(letter.project or "")
+        title = f"Letter in {where}" if where else "Letter"
+        if isinstance(group, DashboardProject) and letter.guardian:
+            title = f"Letter to {to}"
+        row = [
+            Cell(f"{letter.sender or 'Unknown sender'} → {to}", role="guardian"),
+            Cell("Written " + activity_text(datetime.fromtimestamp(letter.saved_at, UTC), data.read_at, clock=True), role="muted"),
+            Cell(letter.reason, role="owner"),
+        ]
+        if preview := data.letter_previews.get(letter.id):
+            row.append(Cell(preview))
+        lines.extend(["", *row])
+        rows.append(BoxRow(Cell(title, mark="bullet"), Cell("needs you", role="owner"), id=f"letter:{letter.id}", detail=View([Lines([lines[0], "", *row])])))
+    empty = "No letters need you" if letters is not None else "Not known"
+    return Box("inbox", Cell("Inbox"), rows or [BoxRow(Cell(empty, role="muted"))], Cell(str(len(rows)), role="owner") if rows else Cell(), View([Lines(lines)]))
 
 
 def _shown(cells: WorkCells, group: Group | None) -> list[Work]:
@@ -98,8 +123,8 @@ def _shown(cells: WorkCells, group: Group | None) -> list[Work]:
 def _quiet(cells: WorkCells, group: Group) -> bool:
     data = cells.data
     # An open conversation that says nothing still keeps its Guardian, or its project under work, from being quiet.
-    busy = group.under_work if isinstance(group, DashboardProject) else _work(cells, group)
-    return not busy and not _shown(cells, group) and not total(_of(data.needs, group), _mail(data.letters, group))
+    busy = isinstance(group, DashboardProject) and group.under_work
+    return not busy and not _shown(cells, group) and not total(_of(data.needs, group))
 
 
 # The projects and Guardians that both the terminal and the browser name as quiet.
@@ -145,8 +170,8 @@ def _under_work(cells: WorkCells, group: Group, items: list[Work]) -> bool | Non
 def _all(cells: WorkCells, by: str, *, printed: bool = False) -> View:
     data = cells.data
     repairs = guardian_repair_ids(data)
-    needs = needs_box(cells, data.needs, data.letters, overview=True, printed=printed)
-    amount = total(data.needs, data.letters)
+    needs = needs_box(cells, data.needs, overview=True, printed=printed)
+    amount = total(data.needs)
     row = BoxRow(Cell(str(amount), role="owner" if amount else "strong"), notes=[Cell("needs you", role="muted")])
     counters = [Box("needs", Cell(), [row], detail=needs.detail, attention=bool(amount))]
     categories = {
@@ -160,8 +185,7 @@ def _all(cells: WorkCells, by: str, *, printed: bool = False) -> View:
     boxes = []
     for group in groups:
         items = [item for item in _work(cells, group) if listed(item)]
-        letters = _mail(data.letters, group)
-        waiting = total(_of(data.needs, group), letters)
+        waiting = total(_of(data.needs, group))
         if not items and not waiting:
             continue
         project = isinstance(group, DashboardProject)
@@ -184,8 +208,10 @@ def _all(cells: WorkCells, by: str, *, printed: bool = False) -> View:
     quiet = quiet_ids(data)
     names = [_group_name(group, repairs) for group in [*groups, *other] if _id(group) in quiet]
     pieces: list[Piece] = [BoxGrid([[box] for box in counters], minimum_width=65), *_problems(cells, data.work_problems)]
-    if amount or data.letters is None or any(need.older for need in data.needs):
+    if data.needs:
         pieces.append(BoxGrid([[needs]]))
+    if data.letters or data.letters is None:
+        pieces.append(BoxGrid([[_inbox(cells)]]))
     if any(grid.columns):
         pieces.append(grid)
     if not cells.work and data.known:
@@ -218,18 +244,19 @@ def _account_box(cells: WorkCells, items: list[Work]) -> Box:
 
 def _focus(cells: WorkCells, group: Group, *, printed: bool = False) -> View:
     data = cells.data
-    items, letters = _shown(cells, group), _mail(data.letters, group)
+    items = _shown(cells, group)
     needs = _of(data.needs, group)
     project = isinstance(group, DashboardProject)
-    waiting = total(needs, letters)
-    status = needs_text(waiting) if waiting else "Inbox · Not known" if letters is None else ""
+    waiting = total(needs)
+    status = needs_text(waiting) if waiting else ""
     title = Cell(group.name, role="id" if project else "guardian")
     heading_rows = [[title, Cell(status, role="owner")]]
-    needed = needs_box(cells, needs, letters, show_project=not project, show_guardian=project, printed=printed)
+    needed = needs_box(cells, needs, show_project=not project, show_guardian=project, printed=printed)
     problems = _problems(cells, (problem for problem in data.work_problems if problem.id in (None, group.id) or problem.about in ("runs", "sessions", "letters")))
+    inbox = _inbox(cells, group)
     top: list[Piece] = []
     if project:
-        left = [needed, _work_box(cells, "now", Cell("Now"), items, badge=Cell(str(len(items)) if items or data.known else ""))]
+        left = [needed, _work_box(cells, "now", Cell("Now"), items, badge=Cell(str(len(items)) if items or data.known else "")), inbox]
         details = data.project
         right = []
         if details and details.id == group.id:
@@ -252,7 +279,7 @@ def _focus(cells: WorkCells, group: Group, *, printed: bool = False) -> View:
             if group_items:
                 intro = [Cell(heading(item), role="muted")] if item and heading(item) else []
                 left.append(_work_box(cells, f"group:{item.id if item else 'none'}", Cell(item.name if item else NO_PROJECT, role="id"), group_items, intro=intro, hide_guardian=True))
-        right = [_account_box(cells, items)]
+        right = [inbox, _account_box(cells, items)]
     return View([ListPiece([], heading_rows, right_state=True), *problems, *top, BoxGrid([left, right] if left and right else [left or right], left_percent=59 if project else 50)])
 
 
@@ -276,8 +303,8 @@ def dashboard_book(data: Dashboard) -> WidgetBook:
         if group_list:
             entries.extend([PageEntry("", Cell()), PageEntry("", Cell(label, role="muted"))])
         for group in group_list:
-            items, letters = _shown(cells, group), _mail(data.letters, group)
-            waiting = total(_of(data.needs, group), letters)
+            items = _shown(cells, group)
+            waiting = total(_of(data.needs, group))
             key = _id(group)
             project = isinstance(group, DashboardProject)
             groups[key] = group
