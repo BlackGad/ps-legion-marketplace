@@ -1,7 +1,12 @@
 from pathlib import Path
 
 from legion.core._home import owner_path_safe
-from legion.core._strategy_models import Goal, GoalList, Milestone, Task
+from legion.core._strategy_models import (
+    Goal,
+    GoalList,
+    Milestone,
+    Task,
+)
 from legion.services.strategy._places import Places
 from legion.services.strategy._read import StrategyError, state_folder
 
