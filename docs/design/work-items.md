@@ -136,7 +136,7 @@ The clickable drawing is [demo/work-items.html](demo/work-items.html). Open it i
 
 ### The menu
 
-The chosen project unfolds **Goals**, **Backlog** and **History** in the list on the left. History shows its count of readable rows, including zero, once the page loads. The other projects stay one line each, so the list stays short.
+The chosen project unfolds **Goals**, **Backlog** and **History** in the list on the left. History shows its count of readable rows, including zero, once the page loads. The number stays blank when History has problems and no readable row. The other projects stay one line each, so the list stays short.
 
 ### A project
 

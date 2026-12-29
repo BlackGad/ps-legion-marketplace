@@ -374,7 +374,7 @@ def dashboard_book(data: Dashboard) -> WidgetBook:
                 badges = (
                     list_badge(len(details.milestone_history), details.roadmap.problems),
                     list_badge(details.backlog, details.backlog_problems),
-                    Cell(str(details.history_count) if details.history_count is not None else "", role="muted"),
+                    list_badge(len(details.history.items), details.history.problems) if details.history else Cell(),
                 )
                 for page, badge in zip(PROJECT_PAGES, badges, strict=True):
                     address = f"{group.id}/{page}"

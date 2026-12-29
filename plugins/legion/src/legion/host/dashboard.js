@@ -894,11 +894,11 @@ function draw() {
     navigation(project);
     const id = groupId(project);
     if (id !== groupKey || data.project?.id !== project.id || !projectView) continue;
-    for (const [name, amount] of [["goals", projectView.goals_box.badge?.text], ["backlog", projectView.backlog.badge?.text], ["history", data.project.history_count]]) {
+    for (const [name, amount] of [["goals", projectView.goals_box.badge?.text], ["backlog", projectView.backlog.badge?.text], ["history", historyPage?.badge?.text]]) {
       const target = id + "/" + name;
       const node = button(nav, target, pageNames[name], () => choose(target), "split child-page");
       if (target === selection) node.setAttribute("aria-current", "page");
-      if (amount != null) element("small", node, String(amount), "muted");
+      if (amount) element("small", node, amount, "muted");
     }
   }
   element("h2", nav, "Guardians");

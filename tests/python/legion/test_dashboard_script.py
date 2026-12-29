@@ -367,6 +367,10 @@ def test_history_distinguishes_empty_and_damaged_lists(tmp_path: Path, history: 
         assert ("Not known" in text) is (history == "damaged")
         assert (damaged + ": not a history header" in text) is (history != "empty")
         assert ("Spring shop" in text) is (history == "mixed")
+    count = {"empty": "0", "damaged": "", "mixed": "1"}[history]
+    assert next(entry.badge.text for entry in book.entries if entry.id == selection) == count
+    texts = result["texts"]
+    assert texts[texts.index("History") + 1 : texts.index("Guardians")] == ([count] if count else [])
 
 
 @pytest.mark.integration

@@ -16,7 +16,7 @@ from legion.console._style import DASHBOARD_COLORS
 from legion.reports._answer import Answer
 from legion.reports._dashboard import DashboardReport
 from legion.reports._dashboard_history import history_detail, history_months
-from legion.reports._dashboard_roadmap import ROLES, project_display
+from legion.reports._dashboard_roadmap import ROLES, list_badge, project_display
 from legion.reports._dashboard_view import (
     GUARDIAN_REPAIR_DETAIL,
     GUARDIAN_REPAIR_MARK,
@@ -197,6 +197,7 @@ class DashboardDoor:
                 opened = details.history.opened
                 display["history"] = {
                     "months": history_months(details),
+                    "badge": list_badge(len(details.history.items), details.history.problems),
                     "has_problems": bool(details.history.problems),
                     "unavailable": place if opened and opened.problem else None,
                     "opened": {
