@@ -22,7 +22,7 @@ _COLOR_SECONDS = 0.3
 # A time check between tokens cannot interrupt a slow lexer call.
 _CODE_LIMITS = {
     **dict.fromkeys(("Diff", "INI", "JSON", "SQL", "TOML"), 256 * 1024),
-    **dict.fromkeys(("YAML", "Bash", "PowerShell"), 32 * 1024),
+    **dict.fromkeys(("YAML", "Bash", "PowerShell", "Python"), 32 * 1024),
 }
 _COLORS = {
     Name.Tag: "key",
