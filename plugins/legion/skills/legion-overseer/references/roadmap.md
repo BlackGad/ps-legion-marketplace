@@ -43,11 +43,15 @@ Apply only the changes the owner approves. For **inside** items, include `relate
 
 ## Resume, order and switch
 
-Work from the owner-approved order. New goals, milestones and backlog items stay in the unordered tail until the owner orders them. Tasks are always in plan order and keep their numbers. Before activating a goal or milestone, check item statuses for another current one, including waiting work. Keep at most one current goal and one current milestone in the repository. Parallel tasks stay inside that milestone.
+Work from the owner-approved order. New goals, milestones and backlog items stay in the unordered tail until the owner orders them. Tasks keep their plan numbers. Several goals and milestones can be started at once.
 
-“Continue” resumes the current items. When a blocker clears, move the waiting item back to `active`. If the ordered queue is exhausted and a goal or milestone is still current, move that item to `waiting` with `waitingOn` naming the owner's choice. Record the exact next action and [save the handoff](takeover.md#save-the-handoff). With no current work, report that you're between requests. Ask what to take next when work is waiting on a choice or there are undecided items, and recommend one if you have a reason. Wait for the owner's choice before [ordering](strategy-writes.md#reorder) or starting another item.
+“Continue” resumes the work the owner names. When several items could fit, show the choices and ask. When a blocker clears, move the waiting item back to active if the owner chooses to resume it. Record the exact next action in the [handoff](takeover.md#save-the-handoff).
 
-Before switching, settle running legion rows and save the task context, evidence and exact next action from the handoff in `state/history/`. Link that resume detail from the paused item's Markdown. Move active items to `paused` as needed. When leaving a waiting item, preserve its reason and follow the legal moves through `active` to `paused`. When the owner resumes an item, move it to `active`, continue from its stored stage and restore the next action in the handoff.
+Before switching, settle running Legion rows and link any longer context or evidence from the item's Markdown. [Pause](strategy-writes.md#pause) the active work you are putting aside with one line on where it stopped and what comes next. Leave blocked work waiting with its reason. On resuming paused work, continue from its saved line and stage.
+
+### What comes next
+
+After a finish, tell the owner what finished and use the [proposal](strategy-writes.md#finish) to say what could come next. Start with work beside it, then started work with the newest pause first, then planned work, then the backlog. If the parent is ready to close, explain its closing steps. Name waiting work and its reason. Ask the owner which work to take and wait for their choice before starting or ordering it.
 
 ## Report status
 
@@ -55,4 +59,4 @@ For “where are we,” roadmap status or `/where`, use the [recorded roadmap](r
 
 ### Takeover status
 
-After [takeover reconciliation](takeover.md), use item statuses for the current goal, milestone and task numbers (including parallel tasks in plan order) and `waitingOn` for the reasons. Include all open small requests and any started standalone milestones from the brief’s `onItsOwn`, even when there is no current goal. Say which requests are planned. Read the stage from the milestone. Use the handoff for current activity, running-member evidence and the exact next action. Report undecided work and the backlog count when relevant. If there is no current work and no planned small request, report that you're between requests.
+After [takeover reconciliation](takeover.md), use item statuses for the started work and `waitingOn` for the reasons. Use the brief's next proposal to show the choices and where paused work stopped. Include open small requests and started standalone milestones even when there is no goal. Say which requests are planned. Read the stage from the milestone. Use the handoff for current activity, running-member evidence and the exact next action. Report undecided work and the backlog count when relevant. Ask the owner to choose when the next item is undecided.

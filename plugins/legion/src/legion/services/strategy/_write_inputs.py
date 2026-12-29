@@ -21,11 +21,13 @@ from legion.core._strategy_models import (
     Description,
     External,
     MilestoneStage,
+    PauseNote,
     Result,
     Revision,
     TaskNumber,
     TimestampId,
     Title,
+    UtcTime,
     Words,
     WorkStatus,
 )
@@ -41,7 +43,7 @@ ItemId = TimestampId | TaskNumber
 Schema = dict[str, Any]
 
 DERIVED = {"milestones", "milestoneOrder", "tasks", "taskOrder", "taskCounts", "queue"}
-FIXED = {"id", "status", "waitingOn", "fromBacklog", "goalId", "milestoneId", "origin", "result", "finishedAt"}
+FIXED = {"id", "status", "waitingOn", "fromBacklog", "goalId", "milestoneId", "origin", "result", "finishedAt", "pauseNote", "pausedAt"}
 WORK_MOVES = {
     "planned": ["active", "done", "dropped"],
     "active": ["waiting", "paused", "done", "dropped"],
@@ -51,7 +53,7 @@ WORK_MOVES = {
 MOVES = {
     "goal": WORK_MOVES,
     "milestone": WORK_MOVES,
-    "task": {"planned": ["active", "done", "dropped"], "active": ["waiting", "done", "dropped"], "waiting": ["active", "done", "dropped"]},
+    "task": WORK_MOVES,
     "backlog": {"open": ["planned", "done", "dropped"], "planned": ["open", "done", "dropped"]},
 }
 BacklogMoveStatus = Literal["open", "planned", "done", "dropped"]
@@ -76,6 +78,8 @@ class Item(BaseModel):
     reason: Words | None = None
     result: Result | None = None
     finished_at: Words | None = None
+    pause_note: PauseNote | None = None
+    paused_at: UtcTime | None = None
 
     @field_validator("description")
     @classmethod
@@ -96,7 +100,7 @@ class Target(BaseModel):
     order: list[ItemId] | None = None
 
 
-WORK = "title? description? external? fromBacklog? waitingOn? stage? goalId? milestoneId? result? finishedAt?"
+WORK = "title? description? external? fromBacklog? waitingOn? stage? goalId? milestoneId? result? finishedAt? pauseNote? pausedAt?"
 PARKED = "title? external? origin? reason?"
 SOURCE = "kind? goalId? milestoneId?"
 # Each row lists item, target and other keys. A trailing ? marks optional keys.
@@ -343,7 +347,8 @@ def input_schema(group: Group) -> Schema:
         target["order"]["description"] += " Include every task number."
         for name in ("goalId", "milestoneId", "fromBacklog"):
             fields[name] = time_ref
-        fields["status"]["description"] += " Optional for reparent. Tasks cannot pause. Done and dropped with open descendants need force. Waiting needs waitingOn unless kept."
+        fields["status"]["description"] += " Optional for reparent. Pausing needs pauseNote. Done and dropped with open descendants need force. Waiting needs waitingOn unless kept."
+        fields["pausedAt"]["description"] = "Set by Legion."
         fields["result"]["description"] = "Move to done: what came out and how it was checked."
         fields["finishedAt"]["description"] = "Set by Legion."
         fields["stage"]["description"] = "Active, waiting or paused milestones. Null clears."

@@ -100,7 +100,7 @@ List reads hide the fixed parents and include their children. Tags always includ
 
 ## History files
 
-`move` to `done` needs `item.result`, what came out and how it was checked. `dropped` uses `why`. Retained tasks and milestones store the outcome and `finishedAt` and keep any waiting reason for history. Finishing clears the milestone stage. Roadmap and dashboard views display the reason as a blocker only while the item waits. `set` cannot change the result or time. A task keeps the owner's words in `tasks/<n>.md` when `add` carried `intent`.
+`move` to `done` needs `item.result`, what came out and how it was checked. `dropped` uses `why`. Retained tasks and milestones store the outcome and `finishedAt`. The waiting reason stays in the finished record or history file. Finishing clears the milestone stage. Roadmap and dashboard views display the reason as a blocker only while the item waits. `set` cannot change the result, finish time or pause fields. A task keeps the owner's words in `tasks/<n>.md` when `add` carried `intent`. A successful finish returns a [proposal for what comes next](work-items.md#what-comes-next).
 
 Finishing a goal, backlog item, standalone milestone or small request creates one file, `history/<YYYYMMDD-HHMM>-<kind>[-<slug>].md` in UTC, with `-2`, `-3` for a taken name. The yearly tables and existing history files remain readable.
 

@@ -2,7 +2,7 @@
 
 How Legion keeps what the owner asks for, from a short question to a goal that interrupts another goal, and where the reports and evidence of that work live. This document is for people who build or change it.
 
-**Built:** steps 1 through 3 of [Order of building](#order-of-building). Finishing saves the result and date in one step. Work with a parent keeps its place. Goals, backlog items, small requests and milestones on their own go to history. Open descendants block the finish until settled or dropped with the owner’s approval. The owner approved this design. [Coordination](coordination.md) describes the current work tools, and [Dashboard](dashboard.md) describes the current page.
+**Built:** steps 1 through 4 of [Order of building](#order-of-building). Finishing saves the result and date in one step and proposes what comes next. Work with a parent keeps its place. Goals, backlog items, small requests and milestones on their own go to history. Open descendants block the finish until settled or dropped with the owner’s approval. Several goals can be started and a pause records where work stopped. [Coordination](coordination.md) describes the current work tools, and [Dashboard](dashboard.md) describes the current page.
 
 ## Why
 
@@ -74,12 +74,14 @@ No new lines go into the yearly history tables. The old tables and files stay as
 
 When a work item is finished, the Guardian proposes the next step and the owner chooses:
 
-1. It has a parent: the next open work item in that parent.
+1. It has a parent: open work in that parent, in order. When nothing inside is open, propose closing the parent, including the milestone closing steps when applicable.
 2. No parent: what was started and not finished, the newest pause first.
 3. Nothing started: what is planned but untouched.
 4. Nothing planned: the backlog.
 
-Each paused work item holds one line: where it stopped and what comes next. Any Guardian can continue from it. Something that waits is shown with its reason, but is not proposed. The rule "one current goal and one current milestone" goes away.
+Several goals and milestones can be started at once. Each pause records when it happened and one line on where work stopped and what comes next. A goal or standalone milestone with started work inside appears once, with its newest pause line. Pauses with no recorded time follow dated pauses. Ties keep the owner's order, with goals before standalone milestones and small requests.
+
+A proposal shows up to five choices and a count of the rest. It lists waiting work with its reason and excludes it and all its descendants from the choices. A parent with only waiting work has no choice to offer. Finished work keeps its waiting reason in the record or history file. If a proposal cannot be read after a finish, the finish still succeeds. The takeover brief carries the same proposal for the whole project.
 
 ## Artifacts
 

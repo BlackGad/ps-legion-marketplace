@@ -21,7 +21,7 @@ from legion.core._strategy_models import (
 from legion.reports._dashboard_work import count, progress
 from legion.services.dashboard._models import DashboardProject, ProjectDetails
 
-ROLES: dict[str, CellRole] = {"active": "running", "now": "running", "done": "done", "waiting": "owner", "planned": "muted", "dropped": "muted"}
+ROLES: dict[str, CellRole] = {"active": "running", "now": "running", "done": "done", "waiting": "owner", "paused": "muted", "planned": "muted", "dropped": "muted"}
 STAGES: dict[str, tuple[str, CellRole | None]] = {"past": ("●", None), "current": ("◉", "strong"), "": ("○", "muted")}
 NO_MILESTONES = "No milestones yet"
 UNKNOWN_HISTORY = "Earlier milestones · Not known"
@@ -75,6 +75,7 @@ def _task_row(task: Task, prefix: str = "", *, preview: bool = False) -> BoxRow:
     notes = _description(task.description, preview=preview, indent=indent) if not preview or task.status != "planned" else []
     if not preview and task.status == "waiting" and task.waiting_on:
         notes.append(Cell(indent + task.waiting_on, role="owner"))
+    notes.extend(_description(task.pause_note, preview=preview, indent=indent))
     return BoxRow(Cell(f"{prefix}{task.id} {task.title}"), Cell(task.status, role=ROLES[task.status]), notes, id=f"task:{task.milestone_id}/{task.id}" if preview else "")
 
 
@@ -126,7 +127,7 @@ def _other_goals(others: list[OtherGoal]) -> list[Piece]:
 
 def _milestone_box(current: Milestone, step: MilestoneStep) -> Box:
     tasks = current.tasks or []
-    active = [task for task in tasks if task.status in ("active", "waiting")]
+    active = [task for task in tasks if task.status in ("active", "waiting", "paused")]
     planned = [task for task in tasks if task.status == "planned"]
     rows = [BoxRow(Cell(count(step.done, "task")), Cell("done", role="done"), id="done")] if step.done else []
     rows.extend(_task_row(task, preview=True) for task in [*active, *planned[:3]])

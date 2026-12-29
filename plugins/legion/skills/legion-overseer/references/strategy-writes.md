@@ -24,6 +24,10 @@ To add a small request, save the following as `.legion/temp/task.json`. Replace 
 
 Use `set` to add or change a description. For a move or a change of parent, omit it or echo the value from the read.
 
+## Pause
+
+Move an active goal, milestone or task to `paused` and send `item.pauseNote` with where it stopped and what comes next on one line. Legion sets `pausedAt` and keeps the milestone's stage. Leaving paused clears both pause fields. Read the line before resuming.
+
 ## Finish
 
 Use `goals_write` or `backlog_write` with `action: move`, the item's ID and read revision, and `item.status` set to `done` or `dropped`. For a task, include its source `item.goalId` and `item.milestoneId`. For a milestone include its source `item.goalId`. For `done`, send `item.result` with what came out and how it was checked. For `dropped`, send top-level `why`. Each takes up to 1000 characters. After the owner's yes, a built backlog item takes `done` with where it was built. Dropping an obsolete backlog item records why it leaves now, alongside its original parking reason.
@@ -35,6 +39,8 @@ If the refusal points to `goals show <ID>`, read all its pages before asking the
 Follow the [owner decision](roadmap.md#finish-with-open-work). After the yes, send top-level `force: true` and `why` for the approved drops. Use the revision and whole tag map from the refusal or show used for that decision. Use that map unchanged. After any write inside the item, get a new list and ask again. Check the returned `dropped` keys and the marked milestone or goal history file.
 
 A task in a milestone or a milestone under a goal keeps its place, number and outcome. Check the returned item. A goal, backlog item, milestone on its own or small request goes into one history file named in the returned tags. Open it to check the words and result. A goal already marked done can be filed with the same action. Send a result if it has none. Move unexpected files out of the item folder or put their text into the named companion, commit, then retry. Follow the [stopped write rule](read-tools.md#stopped-write) if the write stops.
+
+The reply's `next` has up to five choices, the count in `more` and waiting items with their reasons. Use `goals list` or `backlog list` for further choices. For `finish-parent` on a milestone, follow its [closing steps](milestone-flow.md#milestone-state-machine). If `next` is null, the finish succeeded. Read fresh lists using `nextProblem` as the reason. Follow [What comes next](roadmap.md#what-comes-next) when replying.
 
 ## Reorder
 

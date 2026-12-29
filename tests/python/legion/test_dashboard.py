@@ -1130,6 +1130,19 @@ def test_dashboard_shows_small_requests(place: DashboardHome, has_goal: bool) ->
     assert [(task["id"], task["title"]) for task in requests["tasks"]] == [("7", "Fix the links")]
 
 
+def test_dashboard_shows_a_paused_task(place: DashboardHome) -> None:
+    shop = place.project("shop", "Shop goal")
+    folder = shop / f".legion/state/goals/{GOAL}/milestones/{MILESTONE}"
+    write_json(folder / "milestone.json", item(MILESTONE, "Payment", "active", goalId=GOAL))
+    write_json(folder / "tasks/1.json", item("1", "Check refunds", "paused", goalId=GOAL, milestoneId=MILESTONE, pauseNote="Review the receipt."))
+    write_json(folder / "tasks/order.json", ["1"])
+    view = DashboardPage(report(place), color=False).read(repo_key(shop)).view(f"project:{repo_key(shop)}")
+    assert "Check refunds" in drawn_view(view)
+    assert "paused" in drawn_view(view)
+    rows = browser_read(place, repo_key(shop))["display"]["project"]["milestone"]["rows"]
+    assert any(row["label"]["text"] == "1 Check refunds" and row["value"]["text"] == "paused" for row in rows)
+
+
 @pytest.mark.parametrize("closed", [False, True])
 def test_dashboard_names_a_small_request_run(place: DashboardHome, closed: bool) -> None:
     shop = place.project("shop")

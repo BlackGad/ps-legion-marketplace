@@ -756,6 +756,18 @@ def test_takeover_names_open_small_requests_on_their_own(launched: tuple[Path, P
 
 
 @pytest.mark.integration
+def test_takeover_brief_carries_what_comes_next(launched: tuple[Path, Path], capsys: pytest.CaptureFixture[str]) -> None:
+    repo, _ = launched
+    state = seed(repo)
+    write_json(state / f"goals/{GOAL}/goal.json", item(GOAL, "Build docs", "paused", pauseNote="The draft is ready. Review the examples."))
+    brief = read_brief(capsys)["strategy"]
+    proposal = brief["next"]
+    assert proposal["from"] == "started"
+    assert proposal["items"] == [{"key": GOAL, "kind": "goal", "title": "Build docs", "status": "paused", "pauseNote": "The draft is ready. Review the examples."}]
+    assert proposal["waiting"] == [{"key": f"{DOCS}/3", "title": "Ship", "waitingOn": "CI"}]
+
+
+@pytest.mark.integration
 def test_brief_strategy_tags_are_union_of_lists(launched: tuple[Path, Path], capsys: pytest.CaptureFixture[str]) -> None:
     repo, _ = launched
     state = seed(repo)

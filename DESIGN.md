@@ -113,7 +113,9 @@ Goals, milestones, tasks and the backlog live under `.legion/state/`. When addin
 
 The milestone JSON owns its optional stage. Entering a stage uses the ordinary revision-checked set action. Waiting and paused milestones retain the stage, and finishing clears it. The handoff owns the current activity, including report review. In Shared mode, everyone reading these committed files must update Legion together before recording a stage because the strategy models reject unknown fields.
 
-The text from `legion goals list` is the canonical roadmap view, with closing progress derived from each current milestone's recorded stage.
+The text from `legion goals list` is the canonical roadmap view, with closing progress derived from each current milestone's recorded stage. Goals, milestones and tasks share one move table and record a pause line and UTC time on entering paused.
+
+After recording a finish, the write calls the same proposal selector that feeds takeover. The finish reads the resulting state under the existing guard. Takeover uses its read snapshot. A proposal error adds `nextProblem` to a successful finish. Finished work keeps its waiting reason, including when it is filed in history.
 
 Owner commands share the aligned list format and send progress and warnings to stderr. Results, approval plans and prompts go to stdout. Automatic finish plans and their diagnostics go to stderr. The CLI uses one answer model for `--json` commands. MCP tools call the same services as these commands, in the server process. A blocking call runs in a worker thread through `finish_in_thread` in `mcp/_threading.py`. A cancelled call's thread runs on until its work ends. Standard output is the MCP connection, so nothing on these paths prints to it. [CLI answer contract](AI.md#cli)
 

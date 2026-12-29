@@ -605,7 +605,7 @@ def strategy_brief(root: Path) -> tuple[StrategySummary, list[Milestone], dict[s
         with _read_session(root, resolved=True) as current:
             state = _state_of(current)
             goals, backlog = _read.goals_list(root, state=state), _read.backlog_list(root, state=state)
-            summary = _read.summarize(goals, len(backlog.items))
+            summary = _read.summarize(goals, backlog)
             compact = _compact_goals(goals)
             finished = [milestone for goal in compact.goals for milestone in goal.milestones or [] if milestone.task_counts is not None]
             if current is None:

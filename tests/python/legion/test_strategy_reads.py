@@ -7,6 +7,7 @@ from app_fakes import make_link
 from cli_runner import run
 from strategy_fixtures import (
     SMALL_GOAL,
+    SMALL_MILESTONE,
     seed_small_request,
     CLOSED_GOAL,
     DOCS,
@@ -27,7 +28,9 @@ from strategy_fixtures import (
 )
 
 from legion.services import strategy
+from legion.services.strategy import _read
 from legion.services.strategy._read import StrategyError, goals_show
+from legion.services.strategy._write_models import Place
 
 
 @pytest.fixture
@@ -47,6 +50,97 @@ def command(capsys: pytest.CaptureFixture[str], *words: str) -> tuple[int, str, 
 
 def tree(root: Path) -> dict[str, bytes]:
     return {str(path): path.read_bytes() for path in root.rglob("*") if path.is_file()}
+
+
+@pytest.mark.parametrize(
+    ("source", "keys", "more"),
+    [
+        ("parent", ["5", "4", "3", "2", "1"], 1),
+        ("finish-parent", [DOCS], 0),
+        ("only-waiting", [], 0),
+        ("started", [SIDE, GOAL, DOCS, f"{SMALL_MILESTONE}/7", OTHER], 0),
+        ("planned", [GOAL, SIDE, DOCS, f"{SMALL_MILESTONE}/7"], 0),
+        ("backlog", [ITEM_TWO, ITEM_ONE], 0),
+        ("none", [], 0),
+    ],
+)
+def test_next_follows_the_owners_order(tmp_path: Path, source: str, keys: list[str], more: int) -> None:
+    state = tmp_path / ".legion/state"
+    parent = None
+    if source in ("started", "planned"):
+        seed_small_request(tmp_path, status="paused" if source == "started" else "planned")
+        status = "paused" if source == "started" else "planned"
+        write_json(state / f"goals/{SMALL_GOAL}/milestones/{DOCS}/milestone.json", item(DOCS, "Guide", status, goalId=SMALL_GOAL))
+        for key in (SIDE, GOAL):
+            write_json(state / f"goals/{key}/goal.json", item(key, "Shop", "planned"))
+        write_json(state / "goals/order.json", [GOAL, SIDE])
+        if source == "started":
+            write_json(state / f"goals/{OTHER}/goal.json", item(OTHER, "Open the shop", "active"))
+            for key, date in [(GOAL, "2026-11-02"), (SIDE, "2026-11-03")]:
+                folder = state / f"goals/{key}/milestones/{REVIEW}"
+                write_json(folder / "milestone.json", item(REVIEW, "Review", "planned", goalId=key))
+                for number, day in [("1", date), ("2", "2026-11-01")]:
+                    write_json(
+                        folder / f"tasks/{number}.json",
+                        item(number, "Check", "paused", goalId=key, milestoneId=REVIEW, pausedAt=f"{day}T10:00:00Z", pauseNote=f"Resume check {number}."),
+                    )
+    elif source in ("parent", "finish-parent", "only-waiting"):
+        write_json(state / f"goals/{GOAL}/goal.json", item(GOAL, "Shop", "active"))
+        folder = state / f"goals/{GOAL}/milestones/{DOCS}"
+        write_json(folder / "milestone.json", item(DOCS, "Guide", "active", goalId=GOAL))
+        siblings = [(str(n), "Check", "planned", None) for n in (5, 4, 3, 2, 1, 7)]
+        waiting = [("8", "Review", "waiting", "The reviewer")]
+        write_tasks(folder, GOAL, DOCS, [("6", "Draft", "done", None), *(siblings + waiting if source == "parent" else waiting if source == "only-waiting" else [])])
+        parent = Place(state, "task", GOAL, DOCS, "6")
+        if source != "finish-parent":
+            keys = [f"{DOCS}/{key}" for key in keys]
+    elif source == "backlog":
+        for key in (ITEM_ONE, ITEM_TWO):
+            write_json(state / f"backlog/{key}.json", item(key, "Idea", "open", origin="Owner", reason="Later"))
+        write_json(state / "backlog/order.json", [ITEM_TWO, ITEM_ONE])
+    result = _read.what_next(_read.goals_list(tmp_path), _read.backlog_list(tmp_path), parent)
+    assert (result["from"], [item["key"] for item in result["items"]], result["more"]) == ("parent" if source == "only-waiting" else source, keys, more)
+    if source in ("parent", "only-waiting"):
+        assert result["waiting"] == [{"key": f"{DOCS}/8", "title": "Review", "waitingOn": "The reviewer"}]
+    if source == "started":
+        assert [item.get("pauseNote") for item in result["items"][:2]] == ["Resume check 1.", "Resume check 1."]
+
+
+def test_waiting_work_and_its_children_are_not_proposed(tmp_path: Path) -> None:
+    state = tmp_path / ".legion/state"
+    folder = state / f"goals/{GOAL}"
+    write_json(folder / "goal.json", item(GOAL, "Shop", "planned"))
+    milestone = folder / f"milestones/{DOCS}"
+    write_json(milestone / "milestone.json", item(DOCS, "Guide", "waiting", waitingOn="Approval", goalId=GOAL))
+    write_tasks(milestone, GOAL, DOCS, [("1", "Draft", "active", None), ("2", "Review", "waiting", "Reviewer")])
+    goals, backlog = _read.goals_list(tmp_path), _read.backlog_list(tmp_path)
+    result = _read.what_next(goals, backlog)
+    assert result["from"] == "planned"
+    assert [item["key"] for item in result["items"]] == [GOAL]
+    assert [(item["key"], item["waitingOn"]) for item in result["waiting"]] == [(DOCS, "Approval"), (f"{DOCS}/2", "Reviewer")]
+    assert _read.what_next(goals, backlog, Place(state, "task", GOAL, DOCS, "3"))["items"] == []
+    write_json(folder / "goal.json", item(GOAL, "Shop", "waiting", waitingOn="Parts"))
+    result = _read.what_next(_read.goals_list(tmp_path), backlog)
+    assert (result["from"], result["items"]) == ("none", [])
+    assert [item["key"] for item in result["waiting"]] == [GOAL, DOCS, f"{DOCS}/2"]
+
+
+def test_show_loads_every_started_milestone(tmp_path: Path) -> None:
+    seed(tmp_path)
+    folder = tmp_path / f".legion/state/goals/{GOAL}/milestones/{REVIEW}"
+    write_json(folder / "milestone.json", item(REVIEW, "Review", "waiting", waitingOn="Reviewer", goalId=GOAL))
+    report = goals_show(tmp_path, GOAL)
+    assert report.goal
+    assert [(m.id, m.queue, len(m.tasks or [])) for m in (report.goal.milestones or [])[:2]] == [(DOCS, "current", 4), (REVIEW, "current", 1)]
+
+
+def test_proposal_checks_for_open_tasks_inside_finished_milestones(tmp_path: Path) -> None:
+    state = seed(tmp_path)
+    for identifier in (DOCS, REVIEW, POLISH):
+        folder = state / f"goals/{GOAL}/milestones/{identifier}"
+        write_json(folder / "milestone.json", item(identifier, "Finished milestone", "done", goalId=GOAL))
+    with pytest.raises(StrategyError, match=DOCS):
+        _read.what_next(_read.goals_list(tmp_path), _read.backlog_list(tmp_path), Place(state, "milestone", GOAL, id=REVIEW))
 
 
 @pytest.mark.parametrize("tool", ["goals", "backlog"])
@@ -218,7 +312,6 @@ def test_list_shows_each_current_milestone(repo: Path, capsys: pytest.CaptureFix
     assert (code, err) == (0, "")
     assert [line.split(" ─", 1)[0] for line in out.splitlines()] == [
         "Goals",
-        "Multiple current milestones",
         "■ Build docs",
         "  ■ Publish guide",
         "    ✓ task 1 Write intro",

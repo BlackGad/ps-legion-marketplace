@@ -11,12 +11,14 @@ import json
 import os
 import re
 from collections import Counter, defaultdict
-from collections.abc import Callable
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import (
     Any,
     Optional,
+    NotRequired,
+    TypedDict,
     TypeGuard,
     TypeVar,
 )
@@ -43,6 +45,7 @@ from legion.core._strategy_models import (
     TIMESTAMP_ID_PATTERN,
 )
 from legion.services.strategy import _history
+from legion.services.strategy._write_models import Place
 
 Item = TypeVar("Item", bound=BaseModel)
 
@@ -55,6 +58,24 @@ class FinishRefusalError(StrategyError):
     pass
 
 
+class NextItem(TypedDict):
+    key: str
+    kind: str
+    title: str
+    status: str
+    pauseNote: NotRequired[str]
+
+
+class WaitingItem(TypedDict):
+    key: str
+    title: str
+    waitingOn: str
+
+
+# "from" is a reserved word in Python.
+NextProposal = TypedDict("NextProposal", {"from": str, "items": list[NextItem], "more": int, "waiting": list[WaitingItem]})
+
+
 class StrategySummary(BaseModel):
     model_config = ConfigDict(frozen=True)
 
@@ -64,6 +85,7 @@ class StrategySummary(BaseModel):
     waiting: list[str] = []
     backlog: int = 0
     on_its_own: list[str] = Field(default_factory=list, serialization_alias="onItsOwn")
+    next: NextProposal | None = None
 
 
 def state_folder(repo: Path) -> Path:
@@ -383,14 +405,13 @@ def goals_list(repo: Path, all_items: bool = False, state: StateFiles | None = N
 
 
 def _queues(milestones: list[Milestone], order: list[str]) -> dict[str, str]:
-    now = current(milestones)
     queues: dict[str, str] = {}
     waiting_turn = 0
-    after_current = now is None
+    after_current = current(milestones) is None
     for milestone in milestones:
         if milestone.status in ("done", "dropped"):
             queues[milestone.id] = milestone.status
-        elif milestone is now:
+        elif milestone.status in ("active", "waiting"):
             queues[milestone.id] = "current"
             after_current = True
         elif after_current and milestone.id in order:
@@ -418,7 +439,6 @@ def goals_show(repo: Path, reference: str, all_items: bool = False, state: State
         return GoalShow(tags={}, interrupted=None, goal=None, closed=_closed_match(reader, "goals", reference, all_items), counts={}, problems=reader.problems)
     goal = reader.with_children(wanted[0])
     milestones = [milestone for milestone in goal.milestones or [] if milestone.id != NO_MILESTONE]
-    now = current(milestones)
     queues = _queues(milestones, goal.milestone_order or [])
     if exact_milestone:
         milestones = [milestone for milestone in milestones if milestone.id == reference]
@@ -426,7 +446,7 @@ def goals_show(repo: Path, reference: str, all_items: bool = False, state: State
     shown = []
     for milestone in milestones:
         detail = milestone
-        if not exact_milestone and milestone is not now:
+        if not exact_milestone and milestone.status not in ("active", "waiting"):
             detail = count_finished_tasks(milestone) if milestone.status in ("done", "dropped") else milestone.model_copy(update={"tasks": None, "task_order": None})
         shown.append(detail.model_copy(update={"queue": queues[milestone.id]}))
     counts = {"milestone": len(shown), "task": sum(len(milestone.tasks or []) for milestone in shown)}
@@ -467,7 +487,78 @@ def backlog_show(repo: Path, identifier: str, all_items: bool = False, state: St
     return BacklogList(tags={}, interrupted=None, items=found, order=order, counts={"backlog": len(found)}, closed=closed, problems=reader.problems)
 
 
-def summarize(roadmap: GoalList, backlog: int) -> StrategySummary:
+def _work_key(item: Goal | Milestone | Task | BacklogItem) -> str:
+    return f"{item.milestone_id}/{item.id}" if isinstance(item, Task) else item.id
+
+
+def _proposal_item(item: Goal | Milestone | Task | BacklogItem, pause: str | None = None) -> NextItem:
+    kind = "backlog" if isinstance(item, BacklogItem) else type(item).__name__.lower()
+    entry: NextItem = {"key": _work_key(item), "kind": kind, "title": item.title, "status": item.status}
+    if pause:
+        entry["pauseNote"] = pause
+    return entry
+
+
+def _proposal_branch(item: Goal | Milestone | Task, waiting: list[WaitingItem], blocked: bool = False) -> Iterator[tuple[Goal | Milestone | Task, Sequence[Milestone | Task], bool]]:
+    if item.status in ("done", "dropped"):
+        return
+    blocked = blocked or item.status == "waiting"
+    if item.status == "waiting" and item.waiting_on:
+        waiting.append({"key": _work_key(item), "title": item.title, "waitingOn": item.waiting_on})
+    children = (item.milestones if isinstance(item, Goal) else item.tasks if isinstance(item, Milestone) else None) or []
+    yield item, children, blocked
+    for child in children:
+        yield from _proposal_branch(child, waiting, blocked)
+
+
+def what_next(roadmap: GoalList, backlog: BacklogList, finished: Place | None = None) -> NextProposal:
+    if problems := roadmap.problems + backlog.problems:
+        raise StrategyError(problems[0])
+    waiting: list[WaitingItem] = []
+    parent: tuple[Goal | Milestone | Task, Sequence[Milestone | Task], bool] | None = None
+    parent_ids = None
+    if finished and not finished.leaves:
+        parent_ids = (finished.goal, finished.milestone) if finished.kind == "task" else (None, finished.goal)
+
+    started: list[tuple[tuple[bool, str], NextItem]] = []
+    planned: list[NextItem] = []
+    for item in [*roadmap.goals, *roadmap.milestones, *roadmap.tasks]:
+        branch = []
+        for child, children, blocked in _proposal_branch(item, waiting):
+            if not isinstance(child, Task) and parent_ids == (getattr(child, "goal_id", None), child.id):
+                parent = child, children, blocked
+            if not blocked:
+                branch.append(child)
+        if not branch:
+            continue
+        paused = max((child for child in branch if child.status == "paused"), key=lambda child: child.paused_at or "", default=None)
+        if paused or any(child.status == "active" for child in branch):
+            rank = (True, paused.paused_at or "") if paused else (False, "")
+            started.append((rank, _proposal_item(item, paused.pause_note if paused else None)))
+        else:
+            planned.append(_proposal_item(item))
+    if parent is None and parent_ids is not None:
+        raise StrategyError("the parent is unavailable for the proposal")
+    if parent:
+        item, children, blocked = parent
+        opened = [child for child in children if child.status not in ("done", "dropped")]
+        if blocked or opened:
+            source, items = "parent", [] if blocked else [_proposal_item(child, child.pause_note) for child in opened if child.status != "waiting"]
+        else:
+            unfinished = next((child for child in children if isinstance(child, Milestone) and count_finished_tasks(child).task_counts is None), None)
+            if unfinished:
+                raise StrategyError(f"finished milestone {unfinished.id} still has open tasks")
+            source, items = "finish-parent", [_proposal_item(item, item.pause_note)]
+    elif started:
+        source, items = "started", [entry for _, entry in sorted(started, key=lambda pair: pair[0], reverse=True)]
+    elif planned:
+        source, items = "planned", planned
+    else:
+        source, items = ("backlog" if backlog.items else "none"), [_proposal_item(item) for item in backlog.items]
+    return {"from": source, "items": items[:5], "more": max(len(items) - 5, 0), "waiting": waiting}
+
+
+def summarize(roadmap: GoalList, backlog: BacklogList) -> StrategySummary:
     head, milestone = current_roadmap(roadmap.goals)
     started = [item for item in roadmap.milestones if item.status in ("active", "waiting", "paused")]
     small = [item for item in roadmap.tasks if item.status not in ("done", "dropped")]
@@ -475,20 +566,25 @@ def summarize(roadmap: GoalList, backlog: int) -> StrategySummary:
         *(item.title for item in started),
         *(small_request_label(item.id, item.title) + (" (planned)" if item.status == "planned" else "") for item in small),
     ]
-    tasks = [task for task in (milestone.tasks or []) if task.status in ("active", "waiting")] if milestone else []
+    tasks = [task for task in (milestone.tasks or []) if task.status in ("active", "waiting", "paused")] if milestone else []
     waiting = [item.waiting_on for item in [head, milestone, *tasks, *started, *small] if item is not None and item.status == "waiting" and item.waiting_on]
+    try:
+        proposal = what_next(roadmap, backlog)
+    except StrategyError:
+        proposal = None
     return StrategySummary(
         goal=head.title if head else None,
         milestone=milestone.title if milestone else None,
         tasks=[task.id for task in tasks],
         waiting=list(dict.fromkeys(waiting)),
-        backlog=backlog,
+        backlog=len(backlog.items),
         on_its_own=on_its_own,
+        next=proposal,
     )
 
 
 def summary(repo: Path) -> StrategySummary:
-    return summarize(goals_list(repo), len(backlog_list(repo).items))
+    return summarize(goals_list(repo), backlog_list(repo))
 
 
 def in_work[Heading: (Goal, Milestone)](items: list[Heading]) -> Heading | None:

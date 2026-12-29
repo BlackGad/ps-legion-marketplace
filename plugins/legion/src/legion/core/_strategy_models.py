@@ -56,6 +56,7 @@ Description = Annotated[
         description="One plain line on what the item brings for a person reading the dashboard.",
     ),
 ]
+PauseNote = Annotated[str, Field(pattern=rf"^[^{_LINE_BREAKS}]*[^\s\x1c-\x1f][^{_LINE_BREAKS}]*$", description="Say in one line where it stopped and what comes next.")]
 Revision = Annotated[int, Field(ge=1)]
 Words = Annotated[str, Field(min_length=1)]
 # What came out of a finished item, or why it was dropped. Line breaks are allowed.
@@ -84,7 +85,6 @@ MilestoneStage = Literal[
     "Reflect",
     "Close-out",
 ]
-TaskStatus = Literal["planned", "active", "waiting", "done", "dropped"]
 BacklogStatus = Literal["open", "planned"]
 
 
@@ -118,12 +118,16 @@ class _Item(_Model):
 class _Work(_Item):
     result: Optional[Result] = Field(default=None, exclude_if=lambda value: value is None)
     finished_at: Optional[UtcTime] = Field(default=None, exclude_if=lambda value: value is None)
+    pause_note: Optional[PauseNote] = Field(default=None, exclude_if=lambda value: value is None)
+    paused_at: Optional[UtcTime] = Field(default=None, exclude_if=lambda value: value is None)
 
     # A stored record holds only itself: what lies inside is filled in on read, from its own files.
     @model_validator(mode="after")
     def _stored_record(self, info: ValidationInfo) -> "_Work":
         if (self.result or self.finished_at) and getattr(self, "status", None) not in ("done", "dropped"):
             raise ValueError("result and finishedAt belong to finished work")
+        if (self.pause_note or self.paused_at) and getattr(self, "status", None) != "paused":
+            raise ValueError("pauseNote and pausedAt belong to paused work")
         inside = [name for name in ("milestones", "milestone_order", "tasks", "task_order", "task_counts", "queue") if getattr(self, name, None) is not None]
         if info.context == "stored" and inside:
             raise ValueError(f"a stored record cannot hold {', '.join(inside)}")
@@ -133,7 +137,7 @@ class _Work(_Item):
 class Task(_Work):
     id: TaskNumber
     description: Description | None = Field(default=None, exclude_if=lambda value: value is None)
-    status: TaskStatus
+    status: WorkStatus
     waiting_on: Optional[Words] = None
     from_backlog: Optional[TimestampId] = None
     goal_id: TimestampId

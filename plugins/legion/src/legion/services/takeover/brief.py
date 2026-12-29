@@ -128,6 +128,7 @@ def _strategy(repo: Path, *, full: bool) -> BriefStrategy:
         waiting=current.waiting if full else current.waiting[:MAX_ITEMS],
         on_its_own=current.on_its_own if full else current.on_its_own[:MAX_ITEMS],
         backlog=current.backlog,
+        next=current.next,
         partial=partial,
         full_read=FULL_TAKEOVER if partial else None,
         tags=tags,
