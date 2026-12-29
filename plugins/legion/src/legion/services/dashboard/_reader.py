@@ -340,7 +340,6 @@ class DashboardReader:
                 for milestone in goal.milestones or []
                 if milestone.status not in ("done", "dropped") and occurrences[milestone.id] == 1
                 for task in milestone.tasks or []
-                if task.status not in ("done", "dropped")
             }
             for run in sorted(runs, key=lambda item: item.started or item.requested, reverse=True):
                 if run.task_key is not None and run.task_key in linked:

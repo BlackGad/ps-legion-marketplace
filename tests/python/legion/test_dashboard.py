@@ -1223,7 +1223,7 @@ def test_each_goal_uses_its_newest_linked_run(place: DashboardHome) -> None:
     for identifier, title, status in [("20260501-110100-a002", "Older task", "active"), ("20260501-110200-a002", "Newest task", "planned")]:
         parent = folder / "milestones" / identifier
         write_json(parent / "milestone.json", item(identifier, title, status, goalId=second))
-        write_tasks(parent, second, identifier, [("1", title, "active", None)])
+        write_tasks(parent, second, identifier, [("1", title, "done" if status == "planned" else "active", None)])
     lead = shop / f".legion/state/goals/{GOAL}/milestones/{MILESTONE}"
     write_tasks(lead, GOAL, MILESTONE, [("1", "Leading task", "active", None)])
     place.run("old", "river", shop, "Older task", minutes=5, task_key="20260501-110100-a002/1")
