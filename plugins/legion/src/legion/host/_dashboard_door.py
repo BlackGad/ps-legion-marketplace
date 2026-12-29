@@ -165,7 +165,7 @@ class DashboardDoor:
         except ReportError as error:
             status = 404 if isinstance(error.__cause__, UnknownDashboardPageError) else 500
             return Response(status_code=status, headers=NO_STORE)
-        data = reading.data.model_dump(mode="json", by_alias=True, exclude_none=True, exclude={"project": {"letters"}, "problems": True})
+        data = reading.data.model_dump(mode="json", by_alias=True, exclude_none=True, exclude={"project": {"letters": True, "roadmap": {"problems"}}, "problems": True})
         data["problems"] = [problem.model_dump(mode="json", exclude_none=True) for problem in reading.data.work_problems]
         answer = Answer(ok=True, data=data, warnings=reading.warnings)
         repairs = {"ids": sorted(guardian_repair_ids(reading.data)), "mark": GUARDIAN_REPAIR_MARK, "detail": GUARDIAN_REPAIR_DETAIL}

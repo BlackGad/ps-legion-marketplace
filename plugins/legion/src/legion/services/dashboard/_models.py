@@ -1,3 +1,4 @@
+from collections import defaultdict
 from datetime import datetime
 from pathlib import Path
 from typing import Literal
@@ -71,6 +72,7 @@ class DashboardProblem(BaseModel):
     id: str | None = None  # The Guardian or the project it stands at.
     message: str
     fix: str | None = None
+    unreadable_roadmap_file: Path | None = Field(default=None, exclude=True)
 
 
 class DashboardLetter(BaseModel):
@@ -134,4 +136,18 @@ class Dashboard(BaseModel):
 
     @property
     def work_problems(self) -> list[DashboardProblem]:
-        return [problem for problem in self.problems if problem.about != "guardian"]
+        unreadable: dict[str | None, set[Path]] = defaultdict(set)
+        for problem in self.problems:
+            if problem.unreadable_roadmap_file is not None:
+                unreadable[problem.id].add(problem.unreadable_roadmap_file)
+        shown = []
+        for problem in self.problems:
+            if problem.about == "guardian":
+                continue
+            if problem.unreadable_roadmap_file is None:
+                shown.append(problem)
+            elif files := unreadable.pop(problem.id, None):
+                amount = len(files)
+                noun = "file" if amount == 1 else "files"
+                shown.append(DashboardProblem(about="project", id=problem.id, message=f"{amount} roadmap {noun} cannot be read. Ask your Guardian."))
+        return shown

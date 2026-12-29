@@ -104,8 +104,8 @@ class DashboardReader:
             read_at=self.now, guardians=guardians, needs=needs, letters=summaries, projects=projects, runs=runs, problems=self.problems, known=known, project=details, letter_previews=previews
         )
 
-    def _problem(self, about: ProblemPlace, message: str, identifier: str | None = None, fix: str | None = None) -> None:
-        problem = DashboardProblem(about=about, id=identifier, message=message, fix=fix)
+    def _problem(self, about: ProblemPlace, message: str, identifier: str | None = None, fix: str | None = None, *, unreadable_roadmap_file: Path | None = None) -> None:
+        problem = DashboardProblem(about=about, id=identifier, message=message, fix=fix, unreadable_roadmap_file=unreadable_roadmap_file)
         if problem not in self.problems:
             self.problems.append(problem)
 
@@ -310,13 +310,14 @@ class DashboardReader:
         details = None
         for key, path in self.paths.items():
             linked = task_runs.get(path, [])
-            roadmap = goals_list(path) if key == selected or linked else None
-            reading = roadmap or headings(path)
+            unreadable: dict[str, Path] = {}
+            roadmap = goals_list(path, unreadable=unreadable) if key == selected or linked else None
+            reading = roadmap or headings(path, unreadable=unreadable)
             work = self._goals_in_work(reading.goals, linked, roadmap.milestones if roadmap else [])
             lead = work[0] if work else current_roadmap(reading.goals)
             goal, milestone = lead
             for problem in reading.problems:
-                self._problem("project", problem, key)
+                self._problem("project", problem, key, unreadable_roadmap_file=unreadable.get(problem))
             if key == selected and roadmap is not None:
                 details = self._details(key, roadmap, lead, work, letters, place)
             projects.append(
@@ -393,9 +394,10 @@ class DashboardReader:
         self, key: str, roadmap: GoalList, lead: tuple[Goal | None, Milestone | None], work: list[tuple[Goal, Milestone | None]], letters: dict[str, list[InboxRow]] | None, place: str
     ) -> ProjectDetails:
         path = self.paths[key]
-        backlog = backlog_list(path)
+        unreadable: dict[str, Path] = {}
+        backlog = backlog_list(path, unreadable=unreadable)
         for problem in backlog.problems:
-            self._problem("project", problem, key)
+            self._problem("project", problem, key, unreadable_roadmap_file=unreadable.get(problem))
         _, _, page = place.partition("/")
         page, separator, name = page.partition("/")
         history = closed_list(path, roadmap, name=name if separator else None) if page == "history" else None

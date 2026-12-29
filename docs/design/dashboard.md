@@ -314,6 +314,8 @@ Choose at most one of `--text`, `--html` and `--json`. Use `--width` and `--no-c
 
 The live History page sits below Backlog. Its read gets the closed rows, exact count, and earlier milestones in one pass. A project, Goals or Backlog read opens files named as closed goals or with no recognizable kind only if it needs to resolve a parent's title in an old table. The browser gets row facts and the opened entry's readable text. Old table rows keep their saved result alongside any note. Its request names the whole path relative to the history folder, including any legacy subfolder. If an open file goes missing or is damaged, the list stays and the panel shows the reason.
 
+In the terminal, browser and printed dashboard, unreadable roadmap files found in a reading give one line per project, for example “3 roadmap files cannot be read. Ask your Guardian.” A file counts once even if the order also points to it. Other problems keep their own wording, including damaged History files on the History page. The command's JSON keeps the file names and full diagnostics.
+
 `--by` leaves the command’s JSON the same. `--project` adds the field `project` with the `roadmap`, the `letters`, the `backlog` count and `backlog_items` with ID, title, status and reason for every open or planned item. The roadmap includes the optional `description` of each goal, milestone and task. The ID starts with the UTC date. `goals_in_work` gives the IDs of goals in work in display order. `milestone_history` holds the `done` titles and any `problems` for each open goal by ID, from one history read. History records the parent title, so a rename can hide earlier work. A matching title shared with another open or closed goal makes that history uncertain. This is the `data` part of the [answer](commands.md#the-answer) that every command shares:
 
 ```json
@@ -402,7 +404,7 @@ sequenceDiagram
 | The journal cannot be read | The current reading's problem stands on top. Today its fix stands there too. Nothing is called [Quiet](#quiet-or-not-known) |
 | The whole reading fails | The last view stays with `Read failed.` until a read succeeds. If the opening read fails, the title and Esc stay |
 | One run is damaged | The problem stands on top with the ID of the run. Nothing is called Quiet |
-| One roadmap is damaged | The problem stands at that project. The rest is shown |
+| Roadmap files cannot be read | One line at the project gives the count. The rest is shown |
 | A Guardian record needs repair | The Guardian stays in the list with a repair mark. Open its page for the Status guidance |
 | A record of a session that could be open, or what an open conversation has read, is damaged | The overview names the Guardian when known. The relevant project and Guardian pages show the problem too. Nothing is called Quiet |
 | The Guardian of a run is deleted | Its ID stands in place of the name |

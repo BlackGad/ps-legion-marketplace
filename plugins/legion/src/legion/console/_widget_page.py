@@ -56,16 +56,6 @@ def _panel_rows(view: View | None) -> list[BoxRow]:
     return rows
 
 
-def _find_opener(opener: Box | BoxRow, identity: str) -> Box | BoxRow | None:
-    if opener.detail is not None:
-        if opener.id == identity:
-            return opener
-        for child in _panel_rows(opener.detail):
-            if found := _find_opener(child, identity):
-                return found
-    return None
-
-
 def _behind_panel(line: Text) -> Text:
     # Leave room for the hidden pointer so the covered board keeps its alignment.
     if marker := next((span for span in line.spans if span.style == _style.POINTER_ROLE), None):
@@ -207,19 +197,18 @@ class WidgetPage:
             self.reading.request()
 
     def _locate_panel(self, previous: Box | BoxRow, identity: str) -> Box | BoxRow | None:
-        box = self._box()
-        selected = self._row() or box
-        if selected and selected.id == identity and selected.detail is not None:
-            return selected
-        if box and box.id == identity and box.detail is not None:
-            return box
         for candidate in sorted(self._boxes(), key=lambda item: item.id != self.box):
-            for opener in (*candidate.rows, candidate.footer, candidate):
-                if opener is not None and (found := _find_opener(opener, identity)):
+            openers = [item for item in (*candidate.rows, candidate.footer, candidate) if item is not None and item.detail is not None]
+            for opener in sorted(openers, key=lambda item: item.id != identity):
+                # Goal and milestone details list their tasks directly.
+                found = opener if opener.id == identity else next((row for row in _panel_rows(opener.detail) if row.id == identity), None)
+                if found is None:
+                    continue
+                if isinstance(opener, BoxRow):
+                    self.box, self.row, self.focus = candidate.id, opener.id, "row"
+                elif candidate.id != self.box or found is not opener:
                     self._focus_box(candidate.id)
-                    if isinstance(opener, BoxRow):
-                        self.row, self.focus = opener.id, "row"
-                    return found
+                return found
         if previous.context == self.book.context and self.book.open_detail is not None:
             return replace(previous, detail=self.book.open_detail)
         return None

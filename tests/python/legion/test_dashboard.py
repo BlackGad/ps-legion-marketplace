@@ -1782,10 +1782,66 @@ def test_runs_of_one_worktree_ask_git_once(place: DashboardHome, monkeypatch: py
     assert len(calls) == 1
 
 
-def test_a_damaged_roadmap_stands_at_its_project(place: DashboardHome) -> None:
-    shop, blog = place.project("shop", "Open the shop"), place.project("blog", "Release 2")
+ROADMAP_DAMAGE_CASES = [(1, False), (3, False), (2, True)]
+
+
+def damaged_roadmap(place: DashboardHome, amount: int, mixed: bool) -> tuple[Path, list[str]]:
+    shop = place.project("shop", "Open the shop", "Payment")
     place.project("garden", "Water plan")
-    (shop / f".legion/state/goals/{GOAL}/goal.json").write_text("{", encoding="utf-8")
+    broken_ids = [f"20260501-110000-{number:04x}" for number in range(amount)]
+    files = [f"goals/{identifier}/goal.json" for identifier in broken_ids]
+    state = shop / ".legion/state"
+    if mixed:
+        files.append("backlog/20260502-120000-0000.json")
+        tasks = f"goals/{GOAL}/milestones/{MILESTONE}/tasks"
+        files.append(f"{tasks}/order.json")
+        write_json(state / f"{tasks}/1.json", item("1", "Card form", "planned", goalId=GOAL, milestoneId=MILESTONE))
+        broken_ids.append("20260502-110000-0000")
+        history = state / "history/20260502-1100-goal-old.md"
+        history.parent.mkdir()
+        history.write_text("---\nlegion-history: bad\n", encoding="utf-8")
+    write_json(state / "goals/order.json", broken_ids)
+    for name in files:
+        write_json(state / name, {})
+    return shop, files
+
+
+@pytest.mark.parametrize(("amount", "mixed"), ROADMAP_DAMAGE_CASES, ids=["one", "several", "mixed"])
+def test_dashboard_counts_unreadable_roadmap_files(place: DashboardHome, amount: int, mixed: bool, capsys: pytest.CaptureFixture[str]) -> None:
+    shop, files = damaged_roadmap(place, amount, mixed)
+    key = repo_key(shop)
+    stale = "goals/order.json: the order names 20260502-110000-0000, which is not an open item"
+    history = "history/20260502-1100-goal-old.md: not a history header"
+    for address in ("", key, f"{key}/goals", f"{key}/backlog", f"{key}/history"):
+        amount = len(files) - (2 if mixed and not address else 0)
+        summary = f"shop · {amount} roadmap {'file' if amount == 1 else 'files'} cannot be read. Ask your Guardian."
+        book = DashboardPage(report(place), color=False).read(address)
+        text = drawn_view(book.view(f"project:{address}" if address else "all"), 180)
+        assert text.count(summary) == 1
+        assert all(name not in text for name in files)
+        assert all(f"the order names {Path(name).parent.name}" not in text for name in files if name.endswith("/goal.json"))
+        assert (stale in text) is mixed
+        assert (history in text) is (mixed and address.endswith("/history"))
+
+    command = ["--home", str(place.home), "dashboard", "--project", str(shop)]
+    summary = f"shop · {len(files)} roadmap {'file' if len(files) == 1 else 'files'} cannot be read. Ask your Guardian."
+    for form in ("--text", "--html"):
+        assert run([*command, form, "--width", "180"]) == 0
+        printed = capsys.readouterr().out
+        assert printed.count(summary) == 1
+        assert all(name not in printed for name in files)
+        assert (stale in printed) is mixed
+    assert run([*command, "--json"]) == 0
+    raw = answer(capsys.readouterr().out)
+    for name in files:
+        assert any(problem["message"].startswith(f"{name}: ") for problem in raw["problems"])
+    assert any(problem["message"] == f"{files[0]}: title: Field required" for problem in raw["problems"])
+    assert any(problem["message"].endswith(f"the order names {Path(files[0]).parent.name}, which is not an open item") for problem in raw["problems"])
+    assert any(problem["message"] == stale for problem in raw["problems"]) is mixed
+
+
+def test_a_linked_roadmap_folder_stands_at_its_project(place: DashboardHome) -> None:
+    blog = place.project("blog", "Release 2")
     goals = blog / ".legion/state/goals"
     write_json(goals / "order.json", ["outside"])
     shutil.move(goals, place.root / "elsewhere")
@@ -1794,8 +1850,6 @@ def test_a_damaged_roadmap_stands_at_its_project(place: DashboardHome) -> None:
     text = drawn(report(place), 160)
     assert "blog · goals: links are not followed" in text
     assert "outside" not in text
-    assert f"shop · goals/{GOAL}/goal.json: Invalid JSON" in text
-    assert "Roadmap" in drawn(report(place, project=shop), 160)
     assert "Quiet" in text
 
 

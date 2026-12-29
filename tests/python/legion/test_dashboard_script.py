@@ -21,7 +21,9 @@ from legion.core._launch_writer import publish_launch
 from legion.host._dashboard_door import PAGE
 from strategy_fixtures import item, write_json, write_tasks
 from test_dashboard import (
+    ROADMAP_DAMAGE_CASES,
     browser_read,
+    damaged_roadmap,
     drawn,
     drawn_view,
     moving_goals,
@@ -247,6 +249,30 @@ def test_nested_details_handle_escape_and_close(tmp_path: Path, action: str) -> 
         ]
     else:
         assert result["actions"] == [{"open": False, "prevented": action == "cancel", "title": None}]
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(("amount", "mixed"), ROADMAP_DAMAGE_CASES, ids=["one", "several", "mixed"])
+def test_the_browser_counts_unreadable_roadmap_files(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, amount: int, mixed: bool) -> None:
+    place = DashboardHome(tmp_path)
+    monkeypatch.setenv("PATH", str(tmp_path))
+    shop, files = damaged_roadmap(place, amount, mixed)
+    key = repo_key(shop)
+    stale = "goals/order.json: the order names 20260502-110000-0000, which is not an open item"
+    history = "history/20260502-1100-goal-old.md: not a history header"
+    for address in ("", key, f"{key}/goals", f"{key}/backlog", f"{key}/history"):
+        amount = len(files) - (2 if mixed and not address else 0)
+        summary = f"shop · {amount} roadmap {'file' if amount == 1 else 'files'} cannot be read. Ask your Guardian."
+        selection = f"project:{address}" if address else "all"
+        reading = browser_read(place, address)
+        result = opened(tmp_path, stored=json.dumps({"key": "k", "by": "project", "selection": selection}), answer=reading)
+        assert result["status"] == ""
+        text = "\n".join(result["texts"])
+        assert text.count(summary) == 1
+        assert all(name not in json.dumps(reading) for name in files)
+        assert all(f"the order names {Path(name).parent.name}" not in text for name in files if name.endswith("/goal.json"))
+        assert (stale in text) is mixed
+        assert (history in text) is (mixed and address.endswith("/history"))
 
 
 @pytest.mark.integration
