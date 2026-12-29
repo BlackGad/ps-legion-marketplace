@@ -447,10 +447,13 @@ class Renderer:
         gutter = max(first.cell_len, rest.cell_len)
         if self.width is not None and self.width < gutter + 2:
             return self._draw_view(piece.view, console, screen=screen)
-        inner = Renderer(width=self.width - gutter if self.width is not None else None)
+        inner = Renderer(width=self.width - gutter if self.width is not None else None, selected=self.selected)
         return [Text().append(rest if index else first).append(line) for index, line in enumerate(inner._draw_view(piece.view, console, screen=screen))]
 
     def _draw_list(self, piece: ListPiece, console: Console) -> list[Text]:
+        if piece.opener and piece.opener.id == self.selected and self.width and self.width > 2:
+            inner = Renderer(width=self.width - 1)
+            return [Text(" ").append(line) if index else Text("❯", _style.POINTER_ROLE).append(line) for index, line in enumerate(inner._draw_list(piece, console))]
         if not piece.rows:
             return self._wrap(_text(piece.empty, _style.NOTE), console) if piece.empty else []
         if (aligned := self._aligned_rows(piece, console)) is not None:

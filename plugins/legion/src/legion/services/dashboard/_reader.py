@@ -10,6 +10,7 @@ from legion.core._place import Place, find_place
 from legion.core._settings_io import guardian_story
 from legion.core._strategy_models import Goal, GoalList, Milestone
 from legion.core._text import text_tag
+from legion.services.dashboard._item_detail import opened_words
 from legion.services.dashboard._models import (
     Dashboard,
     DashboardBacklogItem,
@@ -95,6 +96,8 @@ class DashboardReader:
                     reason = row.attention.text(names.get(row.taken_guardian, row.taken_guardian))
                 summaries.append(DashboardLetter(id=row.letter_id, project=project, guardian=row.destination.guardian or row.taken_guardian, sender=sender, saved_at=row.saved_at, reason=reason))
         projects, details = self._projects(guardians, runs or [], letters, key, known=known, place=place if selected is None else "")
+        if details and len(parts := place.split("/", 2)) == 3 and parts[:2] == [details.id, "goals"]:
+            details.opened_words = opened_words(self.paths[details.id], details.roadmap, parts[2])
         self._name_projects(needs, projects)
         previews = {row.letter_id: row.first_line for row in inbox.letters if row.first_line} if inbox is not None else {}
         return Dashboard(
@@ -362,7 +365,7 @@ class DashboardReader:
             return None
         key, *page = place.split("/", 2)
         path = self.paths.get(key)
-        opened = len(page) == 2 and page[0] == "history"
+        opened = len(page) == 2 and (page[0] == "history" or (page[0] == "goals" and page[1].startswith(("goal:", "milestone:", "task:"))))
         if page and not opened and (len(page) != 1 or page[0] not in PROJECT_PAGES):
             raise UnknownDashboardPageError("This page is no longer available.")
         if path is not None:

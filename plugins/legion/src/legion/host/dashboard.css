@@ -36,6 +36,7 @@ h2 button { font-weight:inherit }
 .meta { font-size:12.5px }
 .reason { color:var(--detail) }
 #details .reason { white-space:pre-wrap }
+#details .work-detail:hover { color:var(--hint) }
 .history-text { white-space:pre-wrap; overflow-wrap:anywhere; font:inherit }
 .history-text .strong { font-weight:700 }
 .description { margin-top:3px }
@@ -139,9 +140,9 @@ h3 { margin:2px 0; font-size:18px }
 .total { margin:10px 0 }
 ol { list-style:none; margin:10px 0 0; padding:0 0 0 7px }
 li { border-left:2px solid var(--line); padding:0 0 13px 18px; position:relative }
-li > .split > :first-child { font-weight:600; color:var(--muted) }
-li.past > .split > :first-child { color:var(--detail) }
-li.current > .split > :first-child { color:var(--text) }
+li > :is(.split, .work-detail > .split) > :first-child { font-weight:600; color:var(--muted) }
+li.past > :is(.split, .work-detail > .split) > :first-child { color:var(--detail) }
+li.current > :is(.split, .work-detail > .split) > :first-child { color:var(--text) }
 li.past { border-color:var(--done) }
 li:last-child { border-color:transparent; padding-bottom:0 }
 li::before { content:""; position:absolute; left:-7px; top:4px; width:12px; height:12px; border-radius:50%; background:var(--card); border:2px solid var(--quiet); box-sizing:border-box }

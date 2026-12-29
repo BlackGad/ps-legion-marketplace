@@ -111,7 +111,7 @@ A pack is a folder with an `index.json`:
 
 ## On the dashboard
 
-**Built.** The selected project opens its Goals, Backlog and History pages in the terminal and browser. Closing steps in the dashboard and the pack and document views below are planned.
+**Built.** The selected project opens its Goals, Backlog and History pages in the terminal and browser. Goal, milestone and task details show the owner's words and any saved pause note. The pack and document views below are planned.
 
 - Goals, Backlog and History are entries below the selected project in the list on the left. Artifacts will join them.
 - Small requests and milestones without a goal stand in the open, beside the goals.
@@ -199,7 +199,7 @@ The row of a window opens its details with its own whole story: what was done, w
 
 Every open goal stands here, with its description, progress and where it stopped. The goals in work come first, then paused goals with the newest pause first, then planned goals in the owner's order. **On its own** holds milestones without a goal and small requests.
 
-A milestone is not finished with its last task. Its **closing steps** stand below the tasks: Rethink (anything wrong or missing?), Simplify (remove what is not needed), Judge (an independent verdict), Reflect (what did we learn?) and Close-out (write the history). While tasks are open they are one line, *after the tasks*. Then each step has its own row: done, now or to come. Legion already stores the current step of a milestone, so nothing new is recorded. Every milestone has them, with or without a goal. The fixed milestone for small requests is only a place and has none. The box Current milestone shows them the same way.
+A milestone is not finished with its last task. Its **closing steps** stand below the tasks: Rethink (anything wrong or missing?), Simplify (remove what is not needed), Judge (an independent verdict), Reflect (what did we learn?) and Close-out (write the history). While active, waiting, paused or planned tasks are open, the steps take one line, *after the tasks*. An empty milestone shows that line until it reaches a closing step. Each step then shows done, now or to come. A done milestone shows five done steps. A dropped milestone shows its outcome. Paused and waiting milestones keep their state beside the stored closing step. Every milestone has them, with or without a goal. The fixed milestone for small requests is only a place and has none. The box Current milestone shows them the same way.
 
 ```text
  Legion            │ shop › Goals                                                           5 goals · 3 on their own
@@ -236,7 +236,7 @@ A milestone is not finished with its last task. Its **closing steps** stand belo
 [↑↓←→] Move  [Enter] Open  [Esc] Back
 ```
 
-A work item's details show the state, the owner's words, where it stopped and what comes next, and its packs. This is the same for a goal, a milestone and a task.
+A goal, milestone or task opens its own details. Move to a milestone or task row within those details and open it the same way. The details show the item's state and any saved note on where it stopped and what comes next. Opening an item reads its companion file and shows the owner's words as text. The terminal displays each tab as one space and leaves out control characters. A missing companion takes no space. An unreadable companion is reported in the details.
 
 ### Backlog
 
@@ -325,6 +325,6 @@ What is finished or dropped, the newest first, in one box per month. Rows give t
 2. Finish in one step, with confirmed drops of open descendants.
 3. Work items without a parent.
 4. What comes next, and several started goals.
-5. The dashboard menu below a project opens Goals, Backlog and History. Closing steps in the dashboard are still planned.
+5. The dashboard menu below a project opens Goals, Backlog and History. Milestones show their closing steps, and work item details show the owner's words.
 6. Packs and their tool.
 7. Packs, search, pins and previews on the dashboard.
