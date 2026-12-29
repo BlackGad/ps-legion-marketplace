@@ -25,7 +25,7 @@ from legion.console._page_keys import PageKeys, caption, page_renderer, run_appl
 _CHOICES = [Cell("Save", role="hint"), Cell("Discard", role="danger"), Cell("Continue editing", role="hint")]
 
 
-class _EditCancelled(Exception):
+class _EditCancelledError(Exception):
     pass
 
 
@@ -49,8 +49,10 @@ class TextPage:
         def finish(event: KeyPressEvent) -> None:
             nonlocal selected
             if area.text == self.text and not save_message:
-                cancelled = _EditCancelled() if event.key_sequence[0].key == "c-c" else None
-                event.app.exit(exception=cancelled)
+                if event.key_sequence[0].key == "c-c":
+                    event.app.exit(exception=_EditCancelledError())
+                else:
+                    event.app.exit()
                 return
             selected = 0
             event.app.layout.focus(choices)
@@ -112,7 +114,7 @@ class TextPage:
         app.timeoutlen = 0.1
         try:
             return run_application(app)
-        except _EditCancelled:
+        except _EditCancelledError:
             return None
 
     def _layout(self, area: TextArea, choices: Window, status: Window, editor_keys: PageKeys, choice_keys: PageKeys) -> Layout:
