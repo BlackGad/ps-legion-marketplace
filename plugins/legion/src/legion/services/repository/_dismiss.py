@@ -25,6 +25,8 @@ from legion.core._output import error_line
 from legion.core._place import find_place
 from legion.core._run import run_command
 from legion.core._text import RULES_FILE_CHOICE, decode_text, encode_text
+from legion.services.artifacts import project_packs
+from legion.services.artifacts._packs import new_packs_since
 from legion.services.dispatch import DispatchError, read_dispatches
 from legion.services.repository._guard import guard
 from legion.services.repository._repository import (
@@ -240,6 +242,9 @@ def dismiss(repo: Path, sessions: SessionStore, yes: bool, *, caller: GuardianLa
     unfinished = _unfinished_dispatches(home, repo)
     if unfinished:
         click.echo(f"Unfinished dispatches, their results will be lost: {', '.join(unfinished)}. Collect them, then copy any reports you want out of .legion/; dismiss deletes it.")
+    packs = project_packs(repo)
+    shown_packs = packs.ids()
+    click.echo(f"Packs deleted with it: {len(shown_packs)}.")
     if (legion / ".git").exists():
         click.echo("Warning: this repository's legion history in .legion/ is deleted with it.")
     else:
@@ -252,6 +257,8 @@ def dismiss(repo: Path, sessions: SessionStore, yes: bool, *, caller: GuardianLa
     with guard(repo) as guard_path:
         if not _still_orchestrated(legion):
             return 0
+        if added_packs := new_packs_since(packs.ids(), shown_packs):
+            raise RepositoryError(added_packs)
         current = _unfinished_dispatches(home, repo)
         if added := sorted(current.keys() - unfinished.keys()):
             raise RepositoryError(f"New dispatches since the preview: {', '.join(added)}. Run dismiss again to review them.")

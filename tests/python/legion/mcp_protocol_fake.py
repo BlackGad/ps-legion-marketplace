@@ -27,6 +27,7 @@ TOOLS = {
     "inbox",
     "inbox_write",
     "inbox_owner",
+    "artifacts",
 }
 
 

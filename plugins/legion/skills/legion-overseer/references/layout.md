@@ -11,6 +11,7 @@
   state/backlog/
   state/history/
   docs/plans/
+  docs/<pack id>/index.json
   temp/
 ```
 

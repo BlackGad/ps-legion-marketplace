@@ -1,0 +1,100 @@
+from functools import partial
+from pathlib import Path
+from typing import Literal
+
+from mcp.server.fastmcp import FastMCP
+from mcp.types import ToolAnnotations
+
+from legion.core._place import find_place
+from legion.mcp._paging import (
+    Page,
+    PageBudget,
+    PageNumber,
+    folder_key_of,
+    paged,
+)
+from legion.mcp._threading import finish_in_thread
+from legion.mcp._tool_context import ToolContext, chat_folder, page_launch
+from legion.services.artifacts import guardian_packs, project_packs
+from legion.services.repository._repository import MISSING_REPOSITORY_SETUP, require_launch
+
+Action = Literal["list", "create", "set", "delete", "add_file", "rename_file", "replace_file", "remove_file"]
+_FIELDS = {"title", "description", "work_item", "tags", "pinned"}
+ARGUMENTS = {
+    "list": (set(), {"id", "page", "tag"}),
+    "create": ({"title"}, _FIELDS - {"title"}),
+    "set": ({"id"}, _FIELDS),
+    "delete": ({"id"}, set()),
+    "add_file": ({"id"}, {"path", "name", "text"}),
+    "rename_file": ({"id", "name", "new_name"}, set()),
+    "replace_file": ({"id", "name"}, {"path", "text"}),
+    "remove_file": ({"id", "name"}, set()),
+}
+
+
+def add_artifacts_tool(server: FastMCP) -> None:
+    @server.tool(
+        description="List, create, set or delete packs of related files for a project or the calling Guardian. Add, rename, replace or remove files. Tag is the paging word, separate from pack tags.",
+        annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=True, openWorldHint=False),
+    )
+    async def artifacts(
+        ctx: ToolContext,
+        action: Action,
+        scope: Literal["repo", "guardian"] = "repo",
+        repo: str | None = None,
+        id: str | None = None,
+        title: str | None = None,
+        description: str | None = None,
+        work_item: str | None = None,
+        tags: list[str] | None = None,
+        pinned: bool | None = None,
+        path: str | None = None,
+        name: str | None = None,
+        new_name: str | None = None,
+        text: str | None = None,
+        page: PageNumber = 1,
+        tag: str | None = None,
+        max_tokens: PageBudget = None,
+    ) -> dict[str, object] | Page:
+        caller = ctx.caller
+        folder = Path(repo) if repo is not None else chat_folder(caller)
+        if scope == "guardian" and repo is not None:
+            raise ValueError("A Guardian's own packs belong to no project. Leave out repo, or use scope repo.")
+        home = ctx.stores.home
+        if action != "list" or scope == "guardian":
+            caller = require_launch(caller, folder if scope == "repo" else None)
+        if scope == "guardian":
+            assert caller is not None
+            packs = guardian_packs(home, caller.guardian)
+            key = caller.guardian
+        else:
+            place = await finish_in_thread(partial(find_place, folder, home))
+            if not place.sealed:
+                raise ValueError(MISSING_REPOSITORY_SETUP)
+            packs = project_packs(place.main)
+            key = await folder_key_of(place.main)
+
+        if action == "list":
+
+            async def produce() -> dict[str, object]:
+                return await finish_in_thread(partial(packs.list, id))
+
+            return await paged("artifacts", produce, home=home, scope=[action, id, scope, key, page_launch(caller)], page=page, tag=tag, max_tokens=max_tokens)
+        fields = {"title": title, "description": description, "workItem": work_item, "tags": tags, "pinned": pinned}
+        if action == "create":
+            return await finish_in_thread(partial(packs.create, **fields))
+        assert id is not None
+        assert caller is not None
+        if action == "set":
+            return await finish_in_thread(partial(packs.change, id, **fields))
+        if action == "delete":
+            return await finish_in_thread(partial(packs.delete, id))
+        if action == "add_file":
+            return await finish_in_thread(partial(packs.add_file, id, name, path=path, text=text, home=home, guardian=caller.guardian))
+        assert name is not None
+        if action == "rename_file":
+            assert new_name is not None
+            return await finish_in_thread(partial(packs.rename_file, id, name, new_name))
+        if action == "replace_file":
+            return await finish_in_thread(partial(packs.replace_file, id, name, path=path, text=text, home=home, guardian=caller.guardian))
+        return await finish_in_thread(partial(packs.remove_file, id, name))

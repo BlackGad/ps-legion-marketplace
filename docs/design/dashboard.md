@@ -152,6 +152,10 @@ Every widget opens its details in the same place. The panel covers the widgets i
 | Enter | On a list entry or a project card, show that project or Guardian. On All work in the list, move into its widgets. On a widget or a row, open its details. In the details of a line with a link, open the link |
 | Esc | Close the details, then go back from Goals or Backlog to the project, then to All work, then leave the page |
 | Page Up, Page Down | Scroll what is longer than the window |
+| P | **Not built.** On a pack, switch its pin |
+| / | **Not built.** On Artifacts, start the search |
+
+**Not built.** The browser star is a button named "Pin <title>" that says pressed or not pressed. Tab reaches it, and Enter or Space switches it. The arrow keys pass over it.
 
 The chosen entry keeps its background. The pointer marks where the arrows act in the list or widgets. The chosen widget has a bright border. A new reading keeps the entry, widget, open details and scroll position when it can still show the item. When a finished task leaves the Current milestone list, its details stay open. Closing them returns the pointer to the widget’s heading. When an item with its own details disappears, those details close and a notice stays above the widgets until the next key. A read failure is also visible above the widgets or details.
 
@@ -267,6 +271,8 @@ A Guardian that needs repair stays in the list by name or ID. Its page points to
 | Letters that need the owner | The owner's Inbox list of the service, grouped by the repository of the letter |
 | Lines of [Needs you](#needs-you) | The handoff of each session, open or closed |
 | Projects | [The list](#the-list-of-projects), open runs and open conversations |
+| **Not built.** Packs | The index files and file names in the packs folder of the chosen project or Guardian. The read takes no guard and follows no links |
+| **Not built.** Project documents | The last commit of the main checkout, read only while Artifacts is open |
 
 ## The list of projects
 
@@ -373,11 +379,14 @@ sequenceDiagram
 
 - **Who may open it:** whoever can read the service's own key. That is the user of this computer who owns the Legion home. The service key does not reach the browser.
 - **The place** is empty for All work and Guardians, a project ID for its overview, or the ID followed by `/goals`, `/backlog` or `/history`. Terminal and browser use the same addresses. The browser sends `?place=<address>` and keeps its choice in the tab. An unknown project, vanished folder or unsupported page address returns 404 and the tab returns to All work. An extra segment after Backlog is unsupported. An extra segment after Goals is accepted only when the detail starts with `goal:`, `milestone:` or `task:`. The reading opens a companion only for an exact item key. A missing item gets the panel's unavailable notice. History accepts the relative file name described above. A failed dashboard read returns 500.
-- **The view key** is made new at each start of the service. The service keeps it in memory, and the browser tab keeps a copy. It opens only `/dashboard/view` and `/dashboard/limits`. It cannot stop the service, read a letter's text or act as the owner or a Guardian.
+- **Not built.** Pack lists use `<project>/artifacts` or `guardian:<id>/artifacts`. A Guardian's overview uses `guardian:<id>`. A pack is `<owner>/artifacts/<pack>`, a file in it adds `/<file>`, and a project document is `<project>/artifacts/docs/<path below docs>`. An unknown project or Guardian, vanished folder or unsupported page address returns 404.
+- **The view key** is made new at each start of the service. The service keeps it in memory, and the browser tab keeps a copy. It opens only `/dashboard/view` and `/dashboard/limits`. It cannot stop the service, read a letter's text or act as the owner or a Guardian. **Not built.** It also opens `/dashboard/file` and can switch the pin of a pack through `POST /dashboard/pin`. It works for all projects and Guardians of this Legion home and can change only the pin.
+- **Not built. The star is the only write.** The request names one pack by its address and says pinned or not pinned. It carries no title, text or path. The service finds the pack in its own list and changes only that field.
+- **Not built. A foreign page cannot use it.** The request needs the view key, the exact `Host`, and exactly one `Origin`, which must be the dashboard's own address. A foreign page has another origin and no key. The closed box has no origin and no scripts.
 - The opening code works once, expires after 30 seconds and opens only the exchange. The service keeps up to eight codes in memory and drops the oldest when it needs space.
 - Another user on the same Linux computer who reads the process list during those 30 seconds could use the code first, in which case the owner's page asks them to run the command again.
 - The script clears the fragment at once and exchanges the code in the Authorization header. It keeps the view key, the chosen project or Guardian and the `--by` grouping in the tab's `sessionStorage`, never in `localStorage` or the address. A reload without an opening code uses them, so the tab shows the same choice again. An opening code in the address wins. A refused view key is removed from the store. A new opening code drops what the tab kept, also when the code is refused. A tab opened on its own starts with an empty store and needs an opening code. A tab that is reopened, duplicated or opened from this one can carry the key, which works while the service that made it runs.
-- The service checks `Host` and `Origin` on all five routes. Only the empty page needs no key or code.
+- The service checks `Host` and `Origin` on all five routes. Only the empty page needs no key or code. **Not built.** The service checks those headers on all seven `GET` routes and on `POST /dashboard/pin`. Only the pin accepts an `Origin`, our own. The box needs its one-use address.
 - The browser asks for project details by ID when opening a project or a run with a roadmap task. The service looks this ID up in its own list and accepts no folder path from the browser. An existing folder named by a run can have an overview that says “Roadmap not available”. Project subpages require a folder with `.legion`. An unreadable project record is named on All work.
 - The browser receives dashboard facts with letter summaries and problems that belong on the work page. It looks up goals and milestones in the roadmap by ID. The `display` fields supply the report’s labels, ages, roadmap steps, counts, and previews, omitting empty display fields. The terminal draws those same project facts. The `letters` summaries carry no letter text. The script sets text and attributes. A nonce admits only the bundled script and style. The page may load nothing from elsewhere and may not stand inside another page.
 - All work counts what needs the owner, running work and runs to close, and shows Needs you and Inbox above the cards when there is something to show. Cards group work by project unless opened with `--by guardian`. Work without a project stands separately. Quiet names share a line.
@@ -393,6 +402,71 @@ sequenceDiagram
 - A tab pauses while hidden and waits for its answer before starting the next pause. It uses the smaller of the service's read time and its own elapsed time. The service keeps one dashboard read in a separate worker. Other tabs get 202 and try again after 300 milliseconds. Each tab gets its own reading.
 - Partial readings count the work found and flag problems above the widgets when they belong on the work page. Empty counts for uncertain work say Not known.
 - A tab with no opening code and no kept view key, or with a refused opening code, asks the owner to run the command again. A refused view key most likely means that the service started again: the page says "Legion was probably restarted. Open Dashboard in Legion or run legion dashboard." and keeps the view it has. These messages stay in sight while the page is scrolled and inside an open panel. Each request has a 15-second limit. When a read fails, the page marks the last view out of date and says what to do if Legion was restarted. The service takes a new port at each start, so an old tab usually gets no answer rather than a refusal, and reloading it then shows the browser's own connection error.
+
+## Text and files
+
+**Not built.**
+
+The browser has one way to show text. The service turns text into a short list of parts, such as heading, list, link, code and coloured word. The page's script builds these from a fixed list of tags. It never inserts HTML. Panels, history, files in packs and project documents all use it.
+
+- Markdown keeps the owner's line breaks. HTML inside it shows as text. Only `http` and `https` links can be clicked, and they open a new tab. A picture inside Markdown shows its description.
+- Other text is coloured by Pygments, chosen by the file name, or by the language named at a code block in Markdown. Without a known language it stays plain. A damaged JSON file still shows.
+- A file must be text in UTF-8, or in UTF-16 or UTF-32 with its mark at the start. Up to 256 KiB is shown, never a part of a larger file.
+
+| Shown as Markdown | Always plain |
+| --- | --- |
+| "Your words" of a goal, milestone or task | Titles, descriptions, pause notes and what an item waits for |
+| The reason of a backlog item, when it is opened | The two-line preview of that reason in the list |
+| "Your words" and "Why it was parked" in history | What came out, why it was dropped and all other facts in history |
+| An old history note | Rows of the old history tables |
+| Files ending in `.md` or `.markdown` | The story, Needs you, Inbox, the reason of a run, and problems |
+
+Needs you and the story stay plain because their links are checked and removed by their own rule. The terminal shows the same texts as plain text.
+
+**A file is fetched when the owner opens it**, and again only when its size or change time differs. A replacement by hand that keeps both is not noticed until the file is opened again. An open file is left alone while the page refreshes, so a video plays on.
+
+**Pictures, sound and video.** The script fetches the bytes with the view key and gives them to the page as a local copy. A player starts only when the owner presses play. The largest file is 100 MiB.
+
+**The closed box** shows HTML up to 5 MiB. The script asks with the view key and gets an address that works once and for 30 seconds. An SVG is a picture in a small page that Legion writes, so its links and scripts do nothing.
+
+| The box | How |
+| --- | --- |
+| Runs no scripts, sends no forms, opens no windows | The frame and the answer both say `sandbox` without permissions |
+| Has no key and cannot read the dashboard | It has its own empty origin |
+| Loads no pictures, styles, fonts or media from elsewhere | The answer's policy allows only what is inside the page |
+| Cannot go to another site or another Legion page after a click on a link | The dashboard's policy allows the frame only one path, the box itself. A wrong or used address there gives an empty refusal |
+
+What the box cannot stop: a page can carry a hint that makes the browser look up or contact a named computer. That tells this computer that the page was opened, and from which network address. The page's writer can choose the computer's name, but the hint carries nothing from Legion. The browser's own menu can still open a link in a new tab, as with any page.
+
+`legion dashboard --json`, `--text` and `--html` do not list packs.
+
+### Why this way
+
+**Not built.**
+
+**Text.** `markdown-it-py` 4.4.0 and Pygments 2.21.0 are installed through Rich and are in `uv.lock`. Both can write HTML directly, but then the page would insert foreign HTML beside its key. Parts avoid that.
+
+| Tried on this computer | Result |
+| --- | --- |
+| Raw HTML and a `javascript:` link in Markdown | Stay as text |
+| 256 KiB as JSON, XML, JavaScript, YAML, Python, colours only | 0.04, 0.04, 0.36, 0.37, 0.75 seconds |
+| `.log`, `.csv`, `.env` | Pygments finds no language by name |
+| 256 KiB of plain text drawn by the terminal renderer | 0.1 second for each key press |
+
+**The box: what each means prevents.**
+
+| Means | Prevents | Does not prevent | Cost |
+| --- | --- | --- | --- |
+| `sandbox` and the answer's policy (in the old plan) | Scripts, forms, new windows, outside content, automatic redirects | A clicked link that moves the frame itself | Small |
+| `frame-src 'self'` on the page (old plan) | A clicked link to another site | A clicked link to any Legion page: the request arrives | One word |
+| **`frame-src http://<address>/dashboard/box`** (chosen) | Both. Only the box path itself can be asked, and it gives an empty refusal without a fresh address | Connection hints | One line |
+| A parser with a list of allowed tags | Links and hints too | Differences between our parser and the browser's | A new library or about 150 lines, plus upkeep |
+
+The parser buys only the last gap, which carries nothing from Legion. So the plan takes the exact path and says the gap openly. These rows follow the web standards and were not tried in a browser. Part 5 has a check that must pass before merge.
+
+**The star's key.** A second key would sit in the same tab store as the view key, so it would protect nothing. The page sends no referrer, and by the fetch rules a `POST` then carries `Origin: null`. So this one request must set `referrerPolicy: "same-origin"`. A test in Node cannot prove it. Part 6 has a check in a real browser.
+
+**Terminal.** Formatted text there stays out for now. The page draws again on every key and would need a memory for drawn text and colours for three palettes.
 
 ## Empty and broken
 
@@ -412,7 +486,7 @@ sequenceDiagram
 ## What stays out
 
 - Starting, stopping, collecting or closing a run. The owner asks a Guardian.
-- Answering a line or marking it done. The page only reads.
+- Answering a line or marking it done. **Not built:** the pin is the only thing the owner can change on this page.
 - Sign-ins, workers and versions. They have their own pages.
 - Pull requests and checks of a code host, run history and charts.
 - The text of a task, the report and the output of a member.

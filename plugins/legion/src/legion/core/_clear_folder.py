@@ -1,19 +1,25 @@
 import os
 import stat
+from collections.abc import Collection
 from contextlib import suppress
 from pathlib import Path
 
 from legion.core._atomic_write import retry_busy
 from legion.core._home import is_reparse_stat, unlink_readonly
+from legion.core._regular_file import NotRegularFileError
 
 
 class FolderEntryBusyError(OSError):
-    pass
+    def __init__(self, entry: str) -> None:
+        self.entry = entry
+        super().__init__(f"Close {entry} and try deleting again.")
 
 
-def _delete_entry(root: Path, path: Path) -> None:
+def _delete_entry(root: Path, path: Path, *, plain: bool = False) -> None:
     def remove() -> None:
         info = path.lstat()
+        if plain and (is_reparse_stat(info) or not stat.S_ISREG(info.st_mode)):
+            raise NotRegularFileError
         if stat.S_ISDIR(info.st_mode):
             if not is_reparse_stat(info):
                 for child in path.iterdir():
@@ -32,14 +38,22 @@ def _delete_entry(root: Path, path: Path) -> None:
 
     def failure(error: OSError) -> OSError:
         if isinstance(error, PermissionError):
-            return FolderEntryBusyError(f"Close {path.name} and try deleting again.")
+            return FolderEntryBusyError(path.name)
         return error
 
     with suppress(FileNotFoundError):
         retry_busy(remove, failure)
 
 
-def clear_folder(folder: Path, *, last: str) -> bool:
+def clear_folder(folder: Path, *, last: str, files: Collection[str] | None = None) -> bool:
+    # A caller that has checked a flat folder can limit the deletion to those names.
+    if files is not None:
+        for name in files:
+            if name != last:
+                _delete_entry(folder, folder / name, plain=True)
+        if last in files:
+            _delete_entry(folder, folder / last, plain=True)
+        return bool(files)
     try:
         entries = list(folder.iterdir())
     except FileNotFoundError:

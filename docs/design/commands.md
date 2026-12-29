@@ -197,7 +197,8 @@ status report and `action` selects what to do. `context`, `limits` and
 | `status` | `view` is `overview` (default) or `takeover`. Takeover requires a Guardian launch receipt and accepts `repo` and `full`. |
 | `limits` | `accounts` lists the accounts to check. |
 | `context` | Takes paging inputs only and returns the calling Guardian's merged context. |
-| `context_write` | `add` saves one durable line of `text` in one `scope` (`repo` by default, `global`, `team` or `knowledge`), with optional `repo` and `override`. |
+| `context_write` | `add` saves one durable line of `text` in one `scope` (`repo` by default, `guardian`, `global`, `team` or `knowledge`), with optional `repo` and `override`. |
+| `artifacts` | List, create, set or delete [packs](work-items.md#artifacts). Add, rename, replace or remove their files. |
 | `goals`, `backlog` | `list` accepts `all`, `show` takes `id`. Both accept `repo`. |
 | `goals_write`, `backlog_write` | `add`, `set`, `move`, `reorder` and, for backlog, `pick_up` take `tags` plus `item`, `repo`, `why`, `target` and `intent` as needed. Move to `done` or `dropped` to finish work. |
 | `activity` | `since` gives the starting tag, with optional `repo`. |
@@ -216,9 +217,10 @@ are separate tools: `context` and `context_write`, `goals` and
 `goals_write`, `backlog` and `backlog_write`, and `inbox` and `inbox_write`. An owner can approve the
 reads automatically and keep the writes on ask. `context` runs at every
 session start and reread, while `context_write` changes the owner's
-notes. `dispatch` is the one exception: its actions, including the
+notes. `dispatch` is one exception: its actions, including the
 progress read, belong to one decision, whether the overseer may run
-members. Approving `dispatch` automatically covers all its actions. Keep `inbox_owner` on ask for access across Guardians.
+members. Approving `dispatch` automatically covers all its actions.
+`artifacts` is the second one. It holds reads and writes in one tool, so an owner cannot approve only the reads. Keep `inbox_owner` on ask for access across Guardians.
 
 The `collect` action returns `data.state` (`settled`, `abandoned`,
 `unreachable` or `active`) and `data.message`. The `unreachable` and

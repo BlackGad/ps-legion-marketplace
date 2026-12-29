@@ -179,6 +179,21 @@ For `dispatch`, send `action` and its required argument, with optional `abandon`
 
 For memory and strategy tools, `repo` defaults to the server's working directory. For takeover it defaults to the calling Guardian's folder. Use `target.kind` (`goal`, `milestone`, `task`) for goal writes and backlog pick-up. Strategy item shapes are published in the [schema directory](plugins/legion/schemas).
 
+`artifacts` keeps project packs in the main checkout and Guardian packs in the Guardian's folder. `scope` defaults to `repo` and `repo` defaults to the chat folder. Use `scope: guardian` without `repo` or `work_item` for the calling Guardian's own packs. Project lists work without a Guardian launch. Pass the call ID as `session` for Guardian lists and every change.
+
+| `artifacts` action | Arguments beyond `scope`, `repo` and `session` |
+| --- | --- |
+| `list` | Optional `id`, `page`, `tag` and `max_tokens`. `tag` continues a page and `tagsInUse` gives the pack tags. |
+| `create` | `title` and optional `description`, `work_item`, `tags` and `pinned`. |
+| `set` | `id` and any fields from `create`. A missing or null field keeps its value. An empty description, work item or tag list clears that field. |
+| `delete` | `id`. Ask the owner first. |
+| `add_file` | `id` and either `path` with optional `name` or `text` with `name`. |
+| `rename_file` | `id`, exact listed `name` and `new_name`. |
+| `replace_file` | `id`, exact listed `name` and either `path` or `text`. Replacing swaps the whole file. |
+| `remove_file` | `id` and exact listed `name`. Ask the owner first. |
+
+A list returns `folder`, `packs`, `tagsInUse` and `problems`. Each pack has its `id`, index fields and file names and sizes. Changes return `pack` and include `tagsInUse` when tags were supplied. Deleting returns `deleted` with the pack ID. Files can be up to 100 MiB. Give an absolute local path to a plain file. Files in Legion's own folder can only come from its `temp/` or the calling Guardian's own folder. [Pack storage and rules](docs/design/work-items.md#artifacts)
+
 Use `item.description` with `goals_write add` for a goal, milestone or task, and `target.description` with `backlog_write pick_up`. Give one nonblank line of 1 to 200 characters on what the item brings for a person reading the dashboard. Goal reads include it when present. Use `goals_write set` to add or edit it. On a move or change of parent, omit it or echo its read value. Backlog items use `item.reason`. The `intent` field supplies the owner's words for the Markdown companion.
 
 The activity log includes `dispatch: started <id> for <task_key>` for keyed dispatches, `dispatch: started <id>` for unkeyed dispatches, `dispatch: collected <id> <state>`, `dispatch: abandoned <id>`, `dispatch: closed <id>` and `notes: saved to <scope>`. Each entry carries the calling Guardian from the launch receipt when available and has an empty `files` list. Automatic collection leaves `by` empty. Collection uses the recorded terminal state and appends its entry when the outcome is recorded, before cleanup. Cleanup retries and repeat collection add no entry. A pending strategy write skips these entries. Logging is best-effort. If logging fails, collect and close carry `activity log not updated: <reason>` in the bridge's `warnings` or native MCP `_meta.warnings`. `legion mcp context_write` uses the same `warnings`. Every case returns the action's result. Automatic collection writes the warning to the run log.

@@ -48,6 +48,7 @@ Sessions of one Guardian can work at the same time. Two windows can open separat
 | Thing | Home | Only writer |
 | --- | --- | --- |
 | Guardian: name, character, notes, duties | `guardians/<id>/` in the Legion home. `guardian.json` holds the name and duties, `profile.md` the character, and `notes.md` the notes. | Legion, or the owner by hand |
+| Packs of a Guardian | `guardians/<id>/docs/` in the Legion home, in [the same form as in a project](work-items.md#artifacts) | That Guardian through Legion, or the owner. **Not built.** The owner's star or `P` changes only the pin |
 | Session: its record and handoff part | `sessions/<short id>/` in the Legion home holds `session.json` and one JSON file per conversation in `conversations/`. The session's handoff is `handoff.md`. Completed context reads belong to each live launch. | Legion writes the session record and the start hook can update the conversation ID. The calling session saves its handoff through `overseer`. |
 | Personal notes for a repository | One file per repository in the Legion home | Legion, or the owner by hand |
 | [List of projects](dashboard.md#the-list-of-projects) | One small file per sealed repository, in the folder for the personal notes on it | Legion, when a Guardian has read the whole context of the place |
@@ -417,6 +418,8 @@ Open Guardians from Start to create a Guardian or change its name, character, no
 - Name and duty changes use the current record, even when the profile is missing. They keep unrelated changes.
 - Character and notes saves check the tag of the text that was read. When the text changes, the editor keeps the draft and offers to replace the newer text. A duty edit replaces the original text wherever it is in the list. When the original is gone, Save asks before replacing the one changed row or adding the draft as a new duty if the rest of the list changed too.
 - Deleting a Guardian also deletes its character, notes, duties and sessions with their handoffs, including [sessions in use](#naming-pinning-and-deleting). The [question](visual-identity.md#the-danger-box) names the Guardian.
+- A new name leaves the packs where they are, because the folder has the ID.
+- Deleting a Guardian deletes its packs too. The question says how many. If one was added after the question, Legion stops and asks to delete again. To keep a pack, first ask the Guardian to put its files in a project.
 - Deletion clears the Guardian's readable sessions, then clears the Guardian folder with `profile.md` last. A failed cleanup leaves the Guardian listed so deletion can be repeated. The empty folder reserves the ID.
 - The next base context read or `overseer` call from a deleted session reports that the session was removed. Saving a Guardian note requires the profile.
 - **Not built.** Topics lose only this Guardian. A topic that has no Guardian left stops. It does not widen to "any Guardian".

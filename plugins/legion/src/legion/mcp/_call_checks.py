@@ -17,6 +17,7 @@ from legion.core._launch_record import (
     GuardianLaunch,
     is_member,
 )
+from legion.mcp._artifacts_tool import ARGUMENTS as ARTIFACT_ARGUMENTS
 from legion.mcp._fastmcp import Forward, add_argument, replace_tool_calls
 from legion.mcp._overseer_tool import open_chat_reminder, overseer_input_error
 from legion.mcp._roadmap_tools import ROADMAP_WRITES
@@ -26,6 +27,7 @@ from legion.services.guardians._guardian_caller import GuardianCaller
 from legion.services.sessions._session import CALL_ID_PATTERN
 
 _ACTION_ARGUMENTS: dict[str, dict[str, tuple[set[str], set[str]]]] = {  # Required and optional keys by tool and action.
+    "artifacts": {action: (required, optional | {"scope", "repo"}) for action, (required, optional) in ARTIFACT_ARGUMENTS.items()},
     "dispatch": {
         "start": ({"request"}, set()),
         "progress": ({"id"}, set()),

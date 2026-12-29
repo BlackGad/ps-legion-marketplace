@@ -7,10 +7,12 @@ from typing import cast
 
 import pytest
 from cli_runner import run, terminal
+from legion.cli import _guardian_page
 from legion.cli._guardian_page import GuardianPage
 from legion.cli._guardians_page import GuardiansPage
 from legion.cli._new_session_page import NewSessionPage
 from legion.cli._status_page import StatusPage
+from legion.console._danger_box import DangerBox
 from legion.reports._guardians import GuardiansReport
 from legion.reports._status import StatusReport
 from legion.core._launch_record import GuardianLaunch
@@ -294,6 +296,33 @@ def test_guardian_list_confirms_deletion_with_a_session_in_use(monkeypatch: pyte
     assert "Stone ─" in confirmed.getvalue()
     assert not profile.exists()
     assert SessionStore(tmp_path).session_removed(session.id)
+
+
+def test_the_delete_question_counts_the_packs_and_stops_at_new_ones(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    profile = GuardianStore(tmp_path).create_guardian(Guardian("river", "River", ["Review"]), "Calm")
+    session = SessionStore(tmp_path).create_session("river", "codex", "codex-a", tmp_path)
+    docs = profile.parent / "docs"
+    shown = docs / "20260314-174455-ab12"
+    shown.mkdir(parents=True)
+    (shown / "Notes.txt").touch()
+    late = docs / "20260314-174456-ab12"
+    messages = []
+
+    def confirm(box: DangerBox, *, color: bool) -> bool:
+        assert not color
+        messages.append(box)
+        late.mkdir()
+        (late / "index.json").write_text('{"title":"Notes"}', encoding="utf-8")
+        return True
+
+    monkeypatch.setattr(_guardian_page, "confirm_danger", confirm)
+    with pytest.raises(ValueError, match=rf"^New packs since the question: {late.name}\. Start again to review them\.$"):
+        GuardianPage(Stores(tmp_path), color=False).delete("river", "River")
+    assert "Its 1 packs are deleted too. This cannot be undone." in str(messages[0])
+    assert profile.is_file()
+    assert shown.is_dir()
+    assert late.is_dir()
+    assert not SessionStore(tmp_path).session_removed(session.id)
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows blocks deletion of open files")

@@ -13,7 +13,8 @@ Most work follows one goal and one milestone in it. But random ideas come all th
 - **Work item**: a goal, a milestone, a task or a backlog item. **Kind** says which one.
 - **Goal**: something big. **Milestone**: one big step. **Task**: one piece of a milestone, or a small request on its own.
 - **Backlog item**: something to come back to in the future.
-- **Pack**: a box of files that belong together, such as a report with its evidence.
+- **Pack**: a bunch of things that belong together, with one index. For example a report, its evidence, a picture and a list of links. One link, one note or one file is something *in* a pack. A new pack can start with its index alone and fill up later.
+- **Artifacts**: all the packs of a project or of a Guardian.
 
 ## What happens with a request
 
@@ -89,46 +90,68 @@ A proposal shows up to five choices and five waiting items with their reasons, w
 
 ## Artifacts
 
-There are two places, and every project has the same ones:
+| Place | Belongs to | Who changes it |
+| --- | --- | --- |
+| **Not built.** `docs/` in a project | The project. Legion shows what the last commit of the main checkout holds | The owner, by merging. Legion's tool cannot change it |
+| `.legion/docs/` in a project's main checkout | The work on that project | Any Guardian |
+| `docs/` in the Guardian's folder of the Legion home | That Guardian, in every project and in none | That Guardian only |
 
-- **`docs/`** belongs to the project, if the project has one. Legion only shows what is there and kept in git. It changes when the owner merges. Legion's tool cannot delete there.
-- **`.legion/docs/`** belongs to the work. It holds the packs. It is on this computer only.
+The last two hold packs. They are on this computer only and Legion keeps no copy, so deleting is final.
 
 A pack is a folder with an `index.json`:
 
-    .legion/docs/20260314-1744/
+    .legion/docs/20260314-174455-ab12/
       index.json
       Answer and recommendation.md
+      Links.md
       How it could sound.ogg
 
-- The folder name is the ID and does not change.
-- The index alone is enough. Files can come later. There are no folders inside.
-- The index does not list the files. The folder is the truth.
+- The folder name is the ID and does not change. The owner sees the title.
+- The index alone is enough to start. Files can come later. There are no folders inside.
+- The index does not list the files. The folder is the truth, so a file put there by hand shows too, also one whose name starts with a dot.
 - A file's name is what the owner sees, so it must be a good name.
+- Links go in a Markdown file of the pack, as many as needed, each with words that say what it is.
 - A pack survives when its work item is closed. It can also exist without one.
+- Plans in `.legion/docs/plans/` are not packs.
 
-**The index holds:** `title` (must), `description`, `workItem`, `tags`, `pinned`. The description also says why the pack exists. When a Guardian adds a tag, the tool shows the tags in use, so that the same tag is not written in three ways.
+**The index holds:** `title` (must), `description`, `workItem`, `tags`, `pinned`. The description also says why the pack exists. `workItem` is the ID of a goal, milestone or backlog item, or `<milestone ID>/<task number>`. Legion checks its form, not whether the item exists. When a task gets another milestone or number, the Guardian updates the pack. A Guardian's own pack has no work item, because work items belong to projects. When a Guardian sets tags, the tool shows the tags in use, so that the same tag is not written in three ways.
 
-**One new tool for agents:** create, rename, delete and list packs; add, rename and remove files. Secrets and private data do not belong in a pack.
+**One tool for agents, `artifacts`:** create, rename, delete and list packs and change their index. Add, rename, replace and remove files. Replacing swaps the whole file in one step: a reader sees the old file or the new one, and a failed replacement leaves the old one. Secrets and private data do not belong in a pack.
+
+**Two at once.** Each change takes the [repository guard](coordination.md#the-repository-guard), reads the pack again, changes only what was asked and saves. So a pin and a new title at the same moment both stay. Guardian packs use the same guard on the Legion home, and deleting a Guardian takes it too. An edit by hand does not take the guard.
+
+**Which place.** The tool uses the project of the chat. With `scope: guardian` it uses the packs of the Guardian that calls. Legion takes that Guardian from the call ID, so there is no field for another Guardian's name.
+
+**Another Guardian's packs.** A Guardian cannot list or change them with the tool, and cannot add a file from another Guardian's folder. It sends that Guardian a letter, with files if needed. Things for several Guardians go in a project. This keeps things in order. It is not a wall, because an agent can read the owner's files with its own tools. **Not built.** The owner sees all packs on the dashboard.
+
+**Damaged packs.** A pack with a missing or unreadable index, a folder or a link inside is named as a problem. The other packs still show. Legion changes or deletes it only after the owner or the Guardian has repaired the folder.
 
 ## On the dashboard
 
 **Built.** The selected project opens its Goals, Backlog and History pages in the terminal and browser. Goal, milestone and task details show the owner's words and any saved pause note. The pack and document views below are planned.
 
-- Goals, Backlog and History are entries below the selected project in the list on the left. Artifacts will join them.
+- Goals, Backlog and History are entries below the selected project in the list on the left. **Not built:** Artifacts stands between Backlog and History, and below the selected Guardian as well.
 - Small requests and milestones without a goal stand in the open, beside the goals.
-- A work item shows its packs. A pack opens as a simple list of its files.
-- All packs stand in one list: pinned by name, then the others by name, with their date.
-- Search works while you type. Plain words look at title and description, `#research` looks at tags.
-- The documents in `docs/` have their own list with their folders. They have no tags and no pins.
+- **Not built.** A work item shows its packs. A pack's name there opens it on the Artifacts page. A closed item shows them in its history entry, and a closed milestone also those of its tasks. A closed goal shows only its own. All others stay on the Artifacts page.
+- **Not built.** All packs of one place stand in one list: pinned by name, then the others by name, with their date.
+- **Not built.** The owner pins and unpins. In the terminal `P` switches the pin of the chosen pack. In the browser each pack has a star. A pinned star always shows. The others appear when the mouse is over the row or the keyboard is in it, and always on a touch screen. A Guardian pins when the owner says so.
+- **Not built.** Search works while you type. Plain words look at title and description, `#research` looks at tags.
+- **Not built.** The documents in `docs/` have their own list with their folders. They have no tags and no pins.
 
-**What can be shown:**
+**What can be shown (Not built):**
 
-- Markdown, text, JSON and YAML: in the console and in the web view.
-- Pictures, HTML, audio (ogg and others) and video (mp4 and others): in the web view.
-- Anything else: name and size.
+| Kind | Browser | Terminal |
+| --- | --- | --- |
+| Markdown | Formatted | As plain text |
+| Any other readable text: program code, JSON, YAML, XML, TOML, INI, scripts, diffs, logs, CSV | Coloured when Pygments knows the file name, otherwise plain. Logs and CSV are plain today | As plain text |
+| Pictures, SVG | Shown | Enter opens the browser at the file |
+| Sound, video | A player that waits for play | Enter opens the browser at the file |
+| HTML | Its HTML and CSS, in a closed box | Enter opens the browser at the file |
+| Anything else, or too large | Name, size and the reason | The same |
 
-An HTML page is shown in a closed box. It cannot reach Legion or the network, because an agent wrote it and it may hold text from the internet.
+**Not built. Nothing is loaded before the owner opens a file.** The list and an opened pack show names and sizes only. There are no preview pictures and nothing is loaded ahead.
+
+**Not built.** An HTML page runs no scripts and gets no data from Legion, because an agent wrote it and it may hold text from the internet. [Dashboard](dashboard.md#text-and-files) says what the box keeps out and what it cannot.
 
 ## How it looks
 
@@ -238,7 +261,7 @@ A milestone is not finished with its last task. Its **closing steps** stand belo
 [↑↓←→] Move  [Enter] Open  [Esc] Back
 ```
 
-A goal, milestone or task opens its own details. Move to a milestone or task row within those details and open it the same way. The details show the item's state and any saved note on where it stopped and what comes next. Opening an item reads its companion file and shows the owner's words as text. The terminal displays each tab as one space and leaves out control characters. A missing companion takes no space. An unreadable companion is reported in the details.
+A goal, milestone or task opens its own details. Move to a milestone or task row within those details and open it the same way. The details show the item's state and any saved note on where it stopped and what comes next. Opening an item reads its companion file and shows the owner's words as text. **Not built.** The browser formats them. The terminal displays each tab as one space and leaves out control characters. A missing companion takes no space. An unreadable companion is reported in the details.
 
 ### Backlog
 
@@ -246,21 +269,21 @@ The full list in the owner's order, with a date and up to two lines of the reaso
 
 ### Artifacts
 
-The packs stand on the left. The files of the chosen pack stand on the right, above the project's documents. `[/]` starts the search and `[P]` pins. The console reads Markdown, text, JSON and YAML itself and opens the rest in the browser. In the web view the tags can also be clicked, and the file opens beside the list.
+**Not built.** The packs stand in one list with the project's documents beside it. Enter or a click opens a pack in the details panel, with its description, work item and files. Enter on a file opens it in the same panel, and Esc steps back. `[/]` starts the search and `[P]` switches the pin. In the browser the tags can also be clicked. A Guardian's Artifacts page looks the same, without project documents and work items.
 
 ```text
  Legion            │ shop › Artifacts                                                            Find: words or #tag
                    │
-  All work       3 │ ╭─ Packs ──────────────────────────────────── 7 ─╮  ╭─ Three hosts compared ──────── 4 files ─╮
-                   │ │ ◆ Market position                       20 Dec │  │ Which host costs less and makes         │
-  Projects         │ │   Who else sells this and what we do better.   │  │ backups.                                │
-  shop           2 │ │   #research                                    │  │ For the task Compare three hosts        │
-    Goals        5 │ │ ◆ Payment design                        11 Dec │  │                                         │
-    Backlog      7 │ │   How paying by card works.                    │  │ Answer and recommendation.md  read here │
-    Artifacts    7 │ │   #design                                      │  │ Prices.json                   read here │
-    History     24 │ │   Cart review                            9 Dec │  │ How the backup works.mp4        browser │
-  blog             │ │   What the review found in the cart.           │  │ Speed test.html                 browser │
-                   │ │   #review                                      │  ╰─────────────────────────────────────────╯
+  All work       3 │ ╭─ Packs ──────────────────────────────────── 7 ─╮  ┏━ Three hosts compared ━━━━━━━━ 4 files ━┓
+                   │ │ ◆ Market position                       20 Dec │  ┃ Which host costs less and makes         ┃
+  Projects         │ │   Who else sells this and what we do better.   │  ┃ backups.                                ┃
+  shop           2 │ │   #research                                    │  ┃ For the task Compare three hosts        ┃
+    Goals        5 │ │ ◆ Payment design                        11 Dec │  ┃                                         ┃
+    Backlog      7 │ │   How paying by card works.                    │  ┃ Answer and recommendation.md  read here ┃
+    Artifacts    7 │ │   #design                                      │  ┃ Prices.json                   read here ┃
+    History     24 │ │   Cart review                            9 Dec │  ┃ How the backup works.mp4        browser ┃
+  blog             │ │   What the review found in the cart.           │  ┃ Speed test.html                 browser ┃
+                   │ │   #review                                      │  ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
   Guardians        │ │   Gift card texts                       26 Dec │
   River          2 │ │   Mails and texts for gift cards.              │  ╭─ Project documents ──────────────── 12 ─╮
   Stone          1 │ │   #design                                      │  │ From the folder docs, as kept in Git.   │
@@ -282,7 +305,7 @@ The packs stand on the left. The files of the chosen pack stand on the right, ab
 
 ### History
 
-What is finished or dropped, the newest first, in one box per month. Rows give the kind, title, any outcome other than done and what was inside. An entry shows the closed work's outcome, result, words and contents in plain text. A legacy row keeps its stored result above a readable note. If a file is missing or damaged, its details close and the page shows the reason. Old notes keep their original text. History shows the exact count of the rows it could read.
+What is finished or dropped, the newest first, in one box per month. Rows give the kind, title, any outcome other than done and what was inside. An entry shows the closed work's outcome, result, words and contents in plain text. **Not built.** The browser formats the owner's words, the reason for parking and old notes. A legacy row keeps its stored result above a readable note. If a file is missing or damaged, its details close and the page shows the reason. Old notes keep their original text. History shows the exact count of the rows it could read.
 
 ```text
  Legion            │ shop › History                                   ┃ Milestone

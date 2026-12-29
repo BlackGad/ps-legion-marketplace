@@ -19,6 +19,10 @@ class FileChangedError(OSError):
     pass
 
 
+def replace_path(source: Path, target: Path) -> None:
+    source.replace(target)
+
+
 def retry_busy[T](operation: Callable[[], T], error: Callable[[OSError], Exception] = lambda failure: failure) -> T:
     # A Windows reader can briefly prevent a file from being read, replaced or removed.
     for attempt in range(5):
@@ -57,7 +61,7 @@ def atomic_write(path: Path, write: Callable[[IO[bytes]], object], *, keep_mode:
         if verify is not None and not verify():
             raise FileChangedError(f"{path} changed while it was being written")
         replacing = True
-        temp.replace(path)
+        replace_path(temp, path)
     except BaseException as failure:
         cleanup_failure: Optional[OSError] = None
         if temp is not None:
