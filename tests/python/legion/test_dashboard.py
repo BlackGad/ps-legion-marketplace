@@ -434,9 +434,15 @@ def test_earlier_milestones_need_a_unique_goal_title(tmp_path: Path, status: str
         "| damaged |\n",
         encoding="utf-8",
     )
+    # A history file counts beside the old rows.
+    (history / "20260301-1000-milestone-cart.md").write_text(
+        '---\nlegion-history: 1\nkind: "milestone"\nid: "20260201-100000-a001"\ntitle: "Cart"\noutcome: "done"\nclosed: "2026-03-01T10:00:00Z"\n'
+        'result: "private"\nparent: "Open the spring shop"\n---\n',
+        encoding="utf-8",
+    )
     details = source.read().data.project
     assert details is not None
-    assert details.done_milestones == ["Catalogue"]
+    assert details.done_milestones == ["Catalogue", "Cart"]
     assert "private" not in details.model_dump_json()
     assert "line 4" in details.history_problems[0]
     second = "20260501-100300-a002"

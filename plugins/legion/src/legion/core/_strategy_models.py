@@ -14,9 +14,11 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
+    ValidationInfo,
     model_validator,
 )
 from pydantic.alias_generators import to_camel
+from pydantic.json_schema import SkipJsonSchema
 
 TITLE_LIMIT = 60
 TIMESTAMP_ID_PATTERN = r"\d{8}-\d{6}-[0-9a-f]{4}"
@@ -51,6 +53,9 @@ Description = Annotated[
 ]
 Revision = Annotated[int, Field(ge=1)]
 Words = Annotated[str, Field(min_length=1)]
+# What came out of a finished item, or why it was dropped. Line breaks are allowed.
+Result = Annotated[str, Field(min_length=1, max_length=1000, pattern=r"\S")]
+UtcTime = Annotated[str, Field(pattern=r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")]
 # A change tag: 10 base36 characters, the local time in microseconds.
 TAG_REGEX = r"[0-9a-z]{10}"
 Tag = Annotated[str, Field(pattern=f"^{TAG_REGEX}$")]
@@ -99,12 +104,29 @@ class _Item(_Model):
         reason = getattr(self, "waiting_on", None)
         if waiting and not (reason and reason.strip()):
             raise ValueError("waitingOn is required while waiting")
-        if not waiting and reason is not None:
+        # A dropped task keeps what it waited on until it is closed into its history file.
+        if not waiting and reason is not None and not (isinstance(self, Task) and self.status == "dropped"):
             raise ValueError("waitingOn is only allowed while waiting")
         return self
 
 
-class Task(_Item):
+# A goal, milestone or task. Both fields are written when it is finished or dropped.
+class _Work(_Item):
+    result: Optional[Result] = Field(default=None, exclude_if=lambda value: value is None)
+    finished_at: Optional[UtcTime] = Field(default=None, exclude_if=lambda value: value is None)
+
+    # A stored record holds only itself: what lies inside is filled in on read, from its own files.
+    @model_validator(mode="after")
+    def _stored_record(self, info: ValidationInfo) -> "_Work":
+        if (self.result or self.finished_at) and getattr(self, "status", None) not in ("done", "dropped"):
+            raise ValueError("result and finishedAt belong to finished work")
+        inside = [name for name in ("milestones", "milestone_order", "tasks", "task_order", "queue") if getattr(self, name, None) is not None]
+        if info.context == "stored" and inside:
+            raise ValueError(f"a stored record cannot hold {', '.join(inside)}")
+        return self
+
+
+class Task(_Work):
     id: TaskNumber
     description: Description | None = Field(default=None, exclude_if=lambda value: value is None)
     status: TaskStatus
@@ -118,7 +140,7 @@ class _ItemWithExternal(_Item):
     external: Optional[External] = None
 
 
-class Milestone(_ItemWithExternal):
+class Milestone(_ItemWithExternal, _Work):
     id: TimestampId
     description: Description | None = Field(default=None, exclude_if=lambda value: value is None)
     status: WorkStatus
@@ -139,7 +161,7 @@ class Milestone(_ItemWithExternal):
         return self
 
 
-class Goal(_ItemWithExternal):
+class Goal(_ItemWithExternal, _Work):
     id: TimestampId
     description: Description | None = Field(default=None, exclude_if=lambda value: value is None)
     status: WorkStatus
@@ -156,7 +178,7 @@ class BacklogItem(_ItemWithExternal):
     reason: Words
 
 
-# One row of the history index: what an item became when it left the active state.
+# What an item became when it left the active state: one history file, or one row of an old yearly table.
 class ClosedItem(_Model):
     id: str
     kind: Literal["goal", "milestone", "task", "backlog"]
@@ -165,6 +187,10 @@ class ClosedItem(_Model):
     outcome: str
     why: str
     parent: str = ""
+    # The full time, known from a history file only.
+    closed: SkipJsonSchema[Optional[str]] = Field(default=None, exclude=True)
+    # State-relative path of the history file, or of the note an old row links.
+    file: Optional[str] = Field(default=None, exclude_if=lambda value: value is None)
 
 
 # Reads of a tracked repository also say the tag of each state file read (`none`: the file does not exist) and whether

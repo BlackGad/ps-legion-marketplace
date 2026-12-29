@@ -11,6 +11,7 @@ from typing import Any, Optional
 
 from pydantic import TypeAdapter, ValidationError
 
+from legion.core._home import tree_has_reparse
 from legion.core._strategy_models import (
     BacklogItem,
     Goal,
@@ -21,7 +22,7 @@ from legion.core._strategy_models import (
 )
 from legion.services.strategy._read import StrategyError, is_order, task_key
 from legion.services.strategy._write_inputs import Target
-from legion.services.strategy._write_models import PlacedItem, Place
+from legion.services.strategy._write_models import Content, Place, PlacedItem
 
 STALE = "changed since you read it; read it again"
 MODELS: dict[str, type[Any]] = {"goal": Goal, "milestone": Milestone, "task": Task, "backlog": BacklogItem}
@@ -54,6 +55,13 @@ def new_id(collection: Path, suffix: str) -> str:
             return identifier
 
 
+def files_under(state: Path, folder: Path) -> list[Path]:
+    def unreadable(error: OSError) -> None:
+        raise StrategyError(f"could not read {Path(error.filename or folder).relative_to(state).as_posix()}")
+
+    return [Path(root) / name for root, _, names in os.walk(folder, followlinks=False, onerror=unreadable) for name in names]
+
+
 class Places:
     def __init__(self, state: Path) -> None:
         self.state = state
@@ -83,7 +91,7 @@ class Places:
         if not place.file.is_file():
             raise StrategyError(missing) if isinstance(missing, str) else missing
         try:
-            return MODELS[place.kind].model_validate_json(place.file.read_text(encoding="utf-8"))
+            return MODELS[place.kind].model_validate_json(place.file.read_text(encoding="utf-8"), context="stored")
         except ValidationError as error:
             raise StrategyError(f"{place.file.name}: {invalid_text(error)}") from None
         except (OSError, ValueError) as error:
@@ -115,6 +123,58 @@ class Places:
         for number in sorted(self.open_ids(tasks), key=task_key):
             place = self.place("task", number, milestone.goal, milestone.id)
             yield PlacedItem(place, self.stored(place))
+
+    # The item with everything inside it, parents first, in stored order and then by ID; and the files in its folder
+    # that this walk did not read.
+    def contents(self, place: Place, item: Any) -> tuple[list[Content], list[Path]]:
+        if place.children is None:
+            return list(self._walk(place, item)), []
+
+        # Unreadable folders are named first: the link check can only refuse them.
+        files = set(files_under(self.state, place.folder))
+        if place.folder.is_symlink() or tree_has_reparse(place.folder):
+            raise StrategyError("links are not followed")
+        found = list(self._walk(place, item))
+        for entry in found:
+            files -= {entry.place.file, entry.place.companion, *([entry.place.children.order] if entry.place.children else [])}
+        return found, sorted(files)
+
+    def _walk(self, place: Place, item: Any) -> Iterator[Content]:
+        yield Content(place, item, self.companion(place))
+        inside = place.children
+        if inside is None:
+            return
+        folder = inside.collection
+        self.refuse_links(folder)
+        if folder.exists() and not folder.is_dir():
+            raise StrategyError(f"{place.kind} {place.id}: {folder.name} is not a folder")
+        folders = [child.name for child in folder.iterdir() if child.is_dir()] if inside.kind != "task" and folder.is_dir() else []
+        names = self.open_ids(inside) if inside.kind == "task" else folders
+        order = self.order(inside)
+        children = [self.place(inside.kind, name, inside.goal, inside.milestone) for name in names]
+        key = task_key if inside.kind == "task" else str
+        for child in sorted(children, key=lambda child: (order.index(child.id) if child.id in order else len(order), key(child.id))):
+            name = child.id
+            found = self.stored(child, missing=f"milestone {name} has no milestone.json" if child.kind == "milestone" else STALE)
+            if found.id != name or found.goal_id != child.goal or (child.kind == "task" and found.milestone_id != child.milestone):
+                raise StrategyError(f"{child.kind} {name} does not belong in {place.kind} {place.id}")
+            yield from self._walk(child, found)
+
+    # The one reader of a companion: its bytes as they are, refused when they are not UTF-8 text.
+    def companion(self, place: Place) -> Optional[bytes]:
+        path = place.companion
+        self.refuse_links(path)
+        if not os.path.lexists(path):
+            return None
+        name = path.relative_to(self.state).as_posix()
+        try:
+            data = path.read_bytes()
+            data.decode("utf-8")
+        except OSError as error:
+            raise StrategyError(f"could not read {name}: {error.strerror}") from None
+        except UnicodeDecodeError:
+            raise StrategyError(f"{name} is not UTF-8 text; save it as UTF-8, commit, then retry") from None
+        return data
 
     def history_link(self, name: Optional[str]) -> str:
         folder = self.state / "history"

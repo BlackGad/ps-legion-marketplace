@@ -30,4 +30,4 @@ def publish(state: Path, change: Change, snapshot: Snapshot, subject: str, why: 
             listing.seek(0)
             result = run_command("git", ["--literal-pathspecs", "-C", str(state), *arguments, "--pathspec-from-file=-"], timeout=GIT_SECONDS, stdin=listing)
         if result.exit_code:
-            raise StrategyError("strategy change could not be committed; retry after checking Git")
+            raise StrategyError("strategy change could not be committed; check Git, then follow Stopped write in the legion-overseer read-tools reference before any retry")

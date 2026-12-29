@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Optional
+from typing import Any, Optional
 
 
 @dataclass(frozen=True)
@@ -35,10 +35,17 @@ class Place:
         return self.collection / f"{self.id}.json"
 
     @property
-    def companion(self) -> Optional[Path]:
+    def companion(self) -> Path:
         if self.kind in ("goal", "milestone"):
             return self.folder / f"{self.kind}.md"
-        return self.collection / f"{self.id}.md" if self.kind == "backlog" else None
+        return self.collection / f"{self.id}.md"
+
+    # The place of what lies inside: only its folder and order count.
+    @property
+    def children(self) -> Optional["Place"]:
+        if self.kind == "goal":
+            return Place(self.state, "milestone", self.id)
+        return Place(self.state, "task", self.goal, self.id) if self.kind == "milestone" else None
 
     @property
     def order(self) -> Path:
@@ -48,13 +55,21 @@ class Place:
     def owned(self) -> list[Path]:
         if self.kind in ("goal", "milestone"):
             return [self.folder]
-        return [self.file, *([self.companion] if self.companion else [])]
+        return [self.file, self.companion]
 
 
 @dataclass(frozen=True)
 class PlacedItem[Model]:
     place: Place
     item: Model
+
+
+# One item with the bytes of its companion file, if it has one.
+@dataclass(frozen=True)
+class Content:
+    place: Place
+    item: Any
+    words: Optional[bytes]
 
 
 @dataclass(frozen=True)

@@ -56,7 +56,7 @@ def _description(text: str | None, *, preview: bool = False, indent: str = "") -
 def _task_row(task: Task, prefix: str = "", *, preview: bool = False) -> BoxRow:
     indent = " " * (len(prefix) + 2)
     notes = _description(task.description, preview=preview, indent=indent) if not preview or task.status != "planned" else []
-    if not preview and task.waiting_on:
+    if not preview and task.status == "waiting" and task.waiting_on:
         notes.append(Cell(indent + task.waiting_on, role="owner"))
     return BoxRow(Cell(f"{prefix}{task.id} {task.title}"), Cell(task.status, role=ROLES[task.status]), notes, id=f"task:{task.milestone_id}/{task.id}" if preview else "")
 

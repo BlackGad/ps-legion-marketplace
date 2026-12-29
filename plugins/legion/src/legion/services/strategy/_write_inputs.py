@@ -21,6 +21,7 @@ from legion.core._strategy_models import (
     Description,
     External,
     MilestoneStage,
+    Result,
     Revision,
     TaskNumber,
     TimestampId,
@@ -38,7 +39,7 @@ Nonblank = Annotated[str, Field(pattern=r"\S")]
 Schema = dict[str, Any]
 
 DERIVED = {"milestones", "milestoneOrder", "tasks", "taskOrder", "queue"}
-FIXED = {"id", "status", "waitingOn", "fromBacklog", "goalId", "milestoneId", "origin"}
+FIXED = {"id", "status", "waitingOn", "fromBacklog", "goalId", "milestoneId", "origin", "result", "finishedAt"}
 WORK_MOVES = {
     "planned": ["active", "done", "dropped"],
     "active": ["waiting", "paused", "done", "dropped"],
@@ -71,6 +72,8 @@ class Item(BaseModel):
     stage: MilestoneStage | None = None
     origin: Words | None = None
     reason: Words | None = None
+    result: Result | None = None
+    finished_at: Words | None = None
 
     @field_validator("description")
     @classmethod
@@ -92,7 +95,7 @@ class Target(BaseModel):
     history_file: Nonblank | None = None
 
 
-WORK = "title? description? external? fromBacklog? waitingOn? stage? goalId? milestoneId?"
+WORK = "title? description? external? fromBacklog? waitingOn? stage? goalId? milestoneId? result? finishedAt?"
 PARKED = "title? external? origin? reason?"
 SOURCE = "kind? goalId? milestoneId?"
 # Each row lists item, target and other keys. A trailing ? marks optional keys.
@@ -101,7 +104,7 @@ _WRITE_FIELDS = {
         "add": {
             "goal": ("title description external?", "kind", "intent why?"),
             "milestone": ("title description external?", "kind goalId", "intent why?"),
-            "task": ("title description", "kind goalId milestoneId number", ""),
+            "task": ("title description", "kind goalId milestoneId number", "intent?"),
         },
         "set": {"": (f"id revision status? {WORK}", SOURCE, "")},
         "move": {
@@ -298,6 +301,8 @@ def input_schema(group: Group) -> Schema:
         for name in ("goalId", "milestoneId", "fromBacklog"):
             fields[name] = time_ref
         fields["status"]["description"] += " Optional for reparent. Tasks cannot pause. Planned to done needs finished children. Waiting needs waitingOn unless kept. Close needs done or dropped."
+        fields["result"]["description"] = "Move to done: what came out and how it was checked."
+        fields["finishedAt"]["description"] = "Set by Legion."
         fields["stage"]["description"] = "Active, waiting or paused milestones. Null clears."
         fields["external"]["description"] = "Goals and milestones. Null clears in set."
         target["goalId"]["description"] = "Milestone destination for reparent. Move source parents go in item."
