@@ -303,12 +303,13 @@ class Packs:
     def delete(self, identifier: str) -> dict[str, object]:
         with self._changing():
             folder = self._path(identifier)
+            index = None
             try:
                 entries = _entries(folder)
                 if None in entries.values():
                     raise NotRegularFileError
                 if _populated(entries):
-                    self._index(folder, entries, changing=True)
+                    index = self._index(folder, entries, changing=True)
                 for name in sorted(entries, key=lambda name: name == _INDEX):
                     delete_entry(folder, folder / name, plain=True)
                 retry_busy(folder.rmdir)
@@ -320,6 +321,8 @@ class Packs:
                 raise _busy(folder.name) from None
             except OSError as error:
                 if error.errno in {errno.ENOTEMPTY, errno.EEXIST}:
+                    if index is not None:
+                        self._save(folder, index, {}, {})
                     raise ValueError(BUSY) from None
                 raise
             return {"deleted": identifier}

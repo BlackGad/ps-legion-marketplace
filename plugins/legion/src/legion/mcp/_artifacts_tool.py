@@ -38,7 +38,9 @@ def add_artifacts_tool(server: FastMCP) -> None:
             "Keep related files together in packs for a project (scope repo, the default) or for yourself (scope guardian, without repo or work_item). "
             "list gives pack IDs, exact file names, tags in use and the folder. create needs a title. set changes only the fields you pass. "
             "An empty description, work_item or tag list clears that field. add_file and replace_file take either an absolute local path or text. "
-            "For text in add_file, also give a name. work_item is a goal, milestone or backlog ID, or milestone ID/task number. "
+            "For text in add_file, also give a name. "
+            "All actions but list and create need id (list takes it to show one pack). rename_file, replace_file and remove_file need the file's exact name, "
+            "rename_file also new_name; add_file with path may omit name. work_item is a goal, milestone or backlog ID, or milestone ID/task number. "
             "Deleting, replacing or removing is final. Ask the owner before deleting a pack or removing a file. tag only continues a paged list."
         ),
         annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=True, openWorldHint=False),

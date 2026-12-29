@@ -324,7 +324,12 @@ def test_delete_leaves_a_file_added_after_the_listing(project: Project, monkeypa
     with pytest.raises(ValueError, match=r"^Another session is changing files here\. Try again\.$"):
         _packs.project_packs(project.repo).delete(identifier)
     assert (folder / "Later.txt").read_text(encoding="utf-8") == "keep this"
-    assert project.call("list")["problems"] == [{"id": identifier, "message": f"The index of pack {identifier} is damaged."}]
+    listed = project.call("list")
+    assert listed["problems"] == []
+    assert [file["name"] for file in listed["packs"][0]["files"]] == ["Later.txt"]
+    monkeypatch.setattr(_packs, "delete_entry", original)
+    assert project.call("delete", id=identifier) == {"deleted": identifier}
+    assert not folder.exists()
 
 
 def test_delete_names_a_folder_in_use(project: Project, monkeypatch: pytest.MonkeyPatch) -> None:
