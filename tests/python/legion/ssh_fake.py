@@ -18,8 +18,8 @@ from fake_log import append_json_line
 if TYPE_CHECKING:
     import pytest
 
-# Only the imported fixture builders need these dependencies.
-if __name__ != "__main__":
+# The fixture builders are called from importing test modules.
+if TYPE_CHECKING or __name__ != "__main__":
     from fake_cli import write_shim
 
     from legion.core import _validate
