@@ -2,7 +2,12 @@ import asyncio
 import json
 from collections.abc import Callable
 from concurrent.futures import CancelledError, Executor, ThreadPoolExecutor
-from dataclasses import MISSING, asdict, fields, is_dataclass
+from dataclasses import (
+    MISSING,
+    asdict,
+    fields,
+    is_dataclass,
+)
 from datetime import UTC, datetime
 from importlib.resources import files
 from secrets import token_hex
