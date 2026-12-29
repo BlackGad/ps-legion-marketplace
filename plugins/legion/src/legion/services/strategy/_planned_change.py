@@ -217,8 +217,9 @@ class ChangePlanner:
         raw, target = item.fields, item.target
         kind = place.kind
         desired = raw.get("status", old.status)
-        if kind == "milestone" and target.goal_id == NO_GOAL and place.goal != NO_GOAL and {old.status, desired} & {"done", "dropped"}:
-            raise StrategyError("finish it where it is")
+        goal_id = target.goal_id if kind == "milestone" and target.goal_id != place.goal else None
+        if goal_id is not None and old.status in ("done", "dropped"):
+            raise StrategyError("To keep its history complete, leave a finished milestone in its goal and move milestones only while they are open.")
         filing_done_goal = kind == "goal" and desired == old.status == "done"
         if item.force and desired == old.status and not filing_done_goal:
             return Outcome({"skip": "already done", "item": _dict(old)})
@@ -233,7 +234,6 @@ class ChangePlanner:
         saved_result = getattr(old, "result", None)
         if finishing and desired == "done" and not saved_result:
             changing.add("result")
-        goal_id = target.goal_id if kind == "milestone" and target.goal_id != place.goal else None
         keeping_status = desired == old.status and ((kind == "milestone" and target.goal_id is not None) or update_waiting or filing_done_goal)
         problems = _echo_problems(raw, _dict(old), raw.keys() - changing - {"revision"}, "move")
         if not keeping_status and (problem := _move_status_problem(kind, old.status, desired)):

@@ -47,7 +47,7 @@ A small change is done when the owner has merged it. If there is nothing to merg
 
 There is one step, `done` or `dropped`, and no separate `close`. Only the direct parent counts:
 
-- **With a parent**: the work item stays in the list, marked. An open goal shows its whole progress.
+- **With a parent**: the work item stays in the list, marked. Only open milestones can move to a different goal, so a finished milestone goes into its own goal's history. An open goal shows its whole progress.
 - **Without a parent**: it goes to the history at once, with everything in it.
 
 **When something inside is still open:**

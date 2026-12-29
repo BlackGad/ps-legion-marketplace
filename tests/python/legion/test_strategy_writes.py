@@ -2607,19 +2607,26 @@ def test_the_fixed_parents_cannot_change(plain: Path, identifier: str, action: s
     refuse(plain, "goals_write", "this place for work without a parent cannot be changed", **request)
 
 
-@pytest.mark.parametrize("status", ["planned", "done", "dropped"])
-def test_only_an_open_milestone_can_leave_its_goal(plain: Path, status: str) -> None:
+@pytest.mark.parametrize(("status", "send_status"), [("planned", False), ("done", False), ("done", True), ("dropped", False), ("dropped", True)])
+def test_only_an_open_milestone_can_leave_its_goal(plain: Path, status: str, send_status: bool) -> None:
     path = f"goals/{GOAL}/milestones/{REVIEW}/milestone.json"
     old = {**stored(plain, path), "status": status}
     write_json(plain / ".legion/state" / path, old)
-    request = {"action": "move", "item": {"id": old["id"], "revision": old["revision"]}, "target": {"goalId": SMALL_GOAL}}
+    fields = {"id": old["id"], "revision": old["revision"], **({"status": status} if send_status else {})}
+    request = {"action": "move", "item": fields, "target": {"goalId": SIDE}, "why": "Settled." if status == "dropped" and send_status else None}
     if status != "planned":
-        refuse(plain, "goals_write", "finish it where it is", **request)
+        message = "To keep its history complete, leave a finished milestone in its goal and move milestones only while they are open."
+        for goal_id in (SIDE, SMALL_GOAL):
+            refuse(plain, "goals_write", message, **{**request, "target": {"goalId": goal_id}})
+        assert write(plain, "goals_write", **{**request, "target": {"goalId": GOAL}})["skip"] == "already done"
+        goal = stored(plain, f"goals/{GOAL}/goal.json")
+        finished = write(plain, "goals_write", action="move", item=move_item(goal, "done"), force=True, why="Settled.")
+        record = (plain / ".legion/state" / finished["history"]).read_text(encoding="utf-8")
+        assert f'### Milestone: {old["title"]}\n\n- id: "{REVIEW}"\n- outcome: "{status}"' in record
         return
     moved = write(plain, "goals_write", **request)["item"]
-    assert moved["goalId"] == SMALL_GOAL
-    [milestone] = goals_list(plain).milestones
-    assert [task.goal_id for task in milestone.tasks or []] == [SMALL_GOAL]
+    assert moved["goalId"] == SIDE
+    assert stored(plain, f"goals/{SIDE}/milestones/{REVIEW}/tasks/1.json")["goalId"] == SIDE
 
 
 def test_pick_up_and_reorder_small_requests(plain: Path) -> None:
