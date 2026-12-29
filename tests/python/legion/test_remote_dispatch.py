@@ -16,7 +16,7 @@ from typing import Any
 import psutil
 import pytest
 from click.testing import CliRunner, Result
-from dispatch_fakes import reserve
+from dispatch_fakes import external_dispatch, reserve
 from fake_cli import (
     MARKETPLACE,
     PLUGIN,
@@ -691,7 +691,9 @@ def test_copilot_admission_checks_worker_placement(bench: Bench, system: str) ->
     worktree = bench.home / "wt"
     output = worktree / ".legion/temp"
     request = Request(id=ID, account=ACCOUNT, brief=output / "brief.md", report=output / "report.md", repo=bench.home / "repo", worktree=worktree, intent=INTENT)
-    assert not start(Stores(bench.home), request, fixture_caller(bench.home)).skip
+    # Leave the runner pending so its probe cannot enter the admission log.
+    with external_dispatch("spawner", f"started {os.getpid()}"):
+        assert not start(Stores(bench.home), request, fixture_caller(bench.home)).skip
     assert bench.verbs() == ["hello", "versions", "account"]
     launch = json.loads(bench.row()["launch"])
     assert f"--add-dir={run_root / launch['run_token']}" in launch["args"]
