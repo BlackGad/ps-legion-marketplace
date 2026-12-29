@@ -243,7 +243,7 @@ function backPanel() {
 
 $("#close").onclick = closePanel;
 panel.oncancel = event => { event.preventDefault(); closePanel(); };
-panel.onclose = () => { if (!panel.open && opened) closePanel(); };
+panel.onclose = () => { if (!panel.open && details.hasChildNodes()) closePanel(); };
 if (!("closedBy" in panel)) {
   let startedOutside = false;
   const outside = event => {

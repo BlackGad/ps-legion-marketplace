@@ -208,6 +208,7 @@ class DashboardDoor:
         return Response(status_code=403, headers=NO_STORE)
 
     async def view(self, request: Request) -> Response:
+        self.drop_expired_boxes()
         if self.pending is not None and not self.pending.done():
             # The tab tries on its next tick. No second read waits in the worker.
             return Response(status_code=202, headers=NO_STORE)
@@ -217,9 +218,12 @@ class DashboardDoor:
         response.headers["Dashboard-Read-Ms"] = str(round((self.clock() - started) * 1000))
         return response
 
-    async def file(self, request: Request) -> Response:
+    def drop_expired_boxes(self) -> None:
         now = self.clock()
         self.boxes = {address: entry for address, entry in self.boxes.items() if entry[0] > now}
+
+    async def file(self, request: Request) -> Response:
+        self.drop_expired_boxes()
         fields = request.query_params.multi_items()
         if len(fields) != 1 or fields[0][0] != "place":
             return Response(status_code=404, headers=NO_STORE)
