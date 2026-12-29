@@ -287,7 +287,7 @@ def test_the_list_and_details_show_the_story_or_what_legion_knows(monkeypatch: p
         assert text in out.getvalue()
     for by, project_id in (("project", None), ("guardian", None), ("project", data.projects[0].id)):
         out = io.StringIO()
-        Renderer(width=100).write(dashboard_view(DashboardReader(place.stores, place.inbox).read(project_id=project_id), by=by), out)
+        Renderer(width=100).write(dashboard_view(DashboardReader(place.stores, place.inbox).read(place=project_id or ""), by=by), out)
         heading = "Story · River" if project_id else "Story · just now"  # A project's Now names who told it.
         for text in (heading, "We are making Legion easier to follow.", "That part is being tested.", "Your decision · session", "2 members"):
             assert out.getvalue().count(text) == 1, (by, project_id, text)
@@ -356,7 +356,7 @@ def test_now_of_a_project_has_the_newest_story_then_windows_then_runs(monkeypatc
     assert story.detail == chats[story.id.replace("story:", "chat:")].detail
 
     out = io.StringIO()
-    Renderer(width=100).write(dashboard_view(DashboardReader(place.stores, place.inbox).read(project_id=data.projects[0].id), by="project"), out)
+    Renderer(width=100).write(dashboard_view(DashboardReader(place.stores, place.inbox).read(place=data.projects[0].id), by="project"), out)
     for text in ("We are making Legion easier to follow.", "That part is being tested.", "The older story."):
         assert out.getvalue().count(text) == 1, text
 

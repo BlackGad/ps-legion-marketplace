@@ -180,7 +180,7 @@ def test_browser_dashboard_keeps_listed_project_without_roadmap(tmp_path: Path, 
         TestClient(app, base_url=f"http://{state.address}") as browser,
     ):
         key = browser_view_key(browser, {"Authorization": state.authorization})
-        response = browser.get("/dashboard/view", params={"project": repo_key(shop)}, headers={"Authorization": f"Bearer {key}"})
+        response = browser.get("/dashboard/view", params={"place": repo_key(shop)}, headers={"Authorization": f"Bearer {key}"})
         assert response.status_code == 200
         data = response.json()["data"]
         assert "project" not in data
@@ -252,15 +252,20 @@ def test_browser_dashboard_has_its_own_view_key(tmp_path: Path, app: FastAPI, st
         assert data["letters"][0]["guardian"] == "missing"
         assert data["letters"][0]["project"] == repo_key(project)
         assert "Fixture private first line" not in overview.text
-        details = browser.get("/dashboard/view", params={"project": repo_key(project)}, headers=view)
+        details = browser.get("/dashboard/view", params={"place": repo_key(project)}, headers=view)
         assert details.status_code == 200
         assert details.json()["data"]["project"]["id"] == repo_key(project)
         assert "letters" not in details.json()["data"]["project"]
         assert "first_line" not in details.text
         assert "is deleted" in details.text
         assert "Fixture private first line" not in details.text
-        assert browser.get("/dashboard/view", params={"project": "unknown"}, headers=view).status_code == 404
-        assert browser.get("/dashboard/view", params={"project": str(project)}, headers=view).status_code == 404
+        for page in ("goals", "backlog"):
+            child = browser.get("/dashboard/view", params={"place": f"{repo_key(project)}/{page}"}, headers=view)
+            assert child.status_code == 200
+            assert child.json()["data"]["project"] == details.json()["data"]["project"]
+        assert browser.get("/dashboard/view", params={"place": f"{repo_key(project)}/unknown"}, headers=view).status_code == 404
+        assert browser.get("/dashboard/view", params={"place": "unknown"}, headers=view).status_code == 404
+        assert browser.get("/dashboard/view", params={"place": str(project)}, headers=view).status_code == 404
 
     with (
         open_test_app(state, lambda: None, Stores(tmp_path), None, safe=MissingSafe()) as restarted,

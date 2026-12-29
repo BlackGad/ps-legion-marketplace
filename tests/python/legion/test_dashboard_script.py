@@ -13,7 +13,8 @@ from legion.core._home import repo_key, settings_path
 from legion.core._launch_writer import publish_launch
 from legion.host._dashboard_door import PAGE
 from strategy_fixtures import item, write_json
-from test_dashboard import browser_read, drawn, report
+from test_dashboard import browser_read, drawn, drawn_view, report
+from legion.cli._dashboard_page import DashboardPage
 from test_dashboard_needs import boxes
 
 # Every unknown part of the page accepts anything, so only the status line, the tab storage and the requests are real.
@@ -22,7 +23,7 @@ const anything = () => new Proxy(function () {}, {
   get: (own, key) => key === Symbol.toPrimitive ? () => "" : key === Symbol.iterator ? function* () {} : key in own && key !== "name" ? own[key] : (own[key] = anything()),
   apply: () => anything(),
 });
-const scenario = JSON.parse(process.argv[2]);
+const scenario = JSON.parse(require("node:fs").readFileSync(process.argv[2], "utf8"));
 const status = {textContent: ""}, stored = new Map(Object.entries(scenario.stored)), requests = [];
 const page = anything();
 const shell = anything();
@@ -62,6 +63,10 @@ const strings = name => made.map(node => node[name]).filter(value => typeof valu
 const descriptions = () => made.filter(node => node.className === "description muted").map(node => node.textContent);
 // The clicks follow the first drawing, in the order given.
 process.once("beforeExit", () => {
+  if (scenario.late) {
+    scenario.answer = scenario.late;
+    read();
+  }
   for (const id of scenario.click) made.findLast(node => node.dataset.id === id).onclick();
   // A tap on the Now card: the card asks its target which of the named tags it stands in.
   if (scenario.tap) {
@@ -91,7 +96,9 @@ def opened(tmp_path: Path, *, hash: str = "", stored: str | None = None, service
     script = tmp_path / "page.js"
     script.write_text(STAND_IN + PAGE.split('<script nonce="{nonce}">', 1)[1].split("</script>", 1)[0], "utf-8")
     scenario = {"hash": hash, "stored": {TAB: stored} if stored else {}, "service": service, "answer": answer, "click": click, **steps}
-    found = subprocess.run([NODE, str(script), json.dumps(scenario)], capture_output=True, text=True, encoding="utf-8", timeout=30, check=False)
+    input_path = tmp_path / "scenario.json"
+    input_path.write_text(json.dumps(scenario), encoding="utf-8")
+    found = subprocess.run([NODE, str(script), str(input_path)], capture_output=True, text=True, encoding="utf-8", timeout=30, check=False)
     assert not found.returncode, found.stderr[-1500:]
     return json.loads(found.stdout)
 
@@ -99,8 +106,55 @@ def opened(tmp_path: Path, *, hash: str = "", stored: str | None = None, service
 @pytest.mark.integration
 def test_a_reloaded_tab_reads_again_with_its_own_key_and_choice(tmp_path: Path) -> None:
     result = opened(tmp_path, stored=KEPT)
-    assert ["/dashboard/view?project=shop", "Bearer old-key"] in result["requests"]
+    assert ["/dashboard/view?place=shop", "Bearer old-key"] in result["requests"]
     assert json.loads(result["stored"][TAB]) == json.loads(KEPT)
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("page", ["goals", "backlog"])
+def test_project_pages_list_every_item_and_survive_a_reload(tmp_path: Path, page: str) -> None:
+    place = DashboardHome(tmp_path)
+    shop = place.project("shop", "Spring shop", "Payment")
+    names = ["Spring shop"]
+    other = "20260501-100000-a002"
+    write_json(shop / f".legion/state/goals/{other}/goal.json", item(other, "Winter shop", "planned"))
+    names.append("Winter shop")
+    if page == "backlog":
+        names = []
+        for number in range(44):
+            identifier = f"20260501-100200-{number:04x}"
+            name = f"Idea {number:02}"
+            names.append(name)
+            write_json(shop / f".legion/state/backlog/{identifier}.json", item(identifier, name, "open", origin="owner", reason="The whole reason."))
+    address = f"{repo_key(shop)}/{page}"
+    identity = f"project:{address}"
+    book = DashboardPage(report(place), color=False).read(address)
+    printed = drawn_view(book.view(identity))
+    reading = browser_read(place, address)
+    click = (f"backlog:20260501-100200-{43:04x}",) if page == "backlog" else (f"goals:{other}",)
+    result = opened(tmp_path, stored=json.dumps({"key": "k", "by": "project", "selection": identity}), answer=reading, click=click)
+    assert result["status"] == ""
+    assert json.loads(result["stored"][TAB])["selection"] == identity
+    assert result["projects"] == [f"shop › {page.title()}"]
+    assert all(name in printed and name in result["texts"] for name in names)
+    assert result["opened"] == click[0]
+
+
+@pytest.mark.integration
+def test_a_late_browser_read_keeps_goals_open(tmp_path: Path) -> None:
+    place = DashboardHome(tmp_path)
+    shop = place.project("shop", "Spring shop", "Payment")
+    key = repo_key(shop)
+    result = opened(
+        tmp_path,
+        stored=json.dumps({"key": "k", "by": "project", "selection": f"project:{key}"}),
+        answer=browser_read(place, key),
+        late=browser_read(place),
+        click=(f"goal:{GOAL}:more-goals",),
+    )
+    assert json.loads(result["stored"][TAB])["selection"] == f"project:{key}/goals"
+    assert result["projects"][-1] == "shop › Goals"
+    assert result["notice"] == ""
 
 
 @pytest.mark.integration

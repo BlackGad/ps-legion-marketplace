@@ -21,7 +21,7 @@ class BoxRow:
     fit_notes: bool = False
     mark: Cell = field(default_factory=Cell)
     wrap_value: bool = False  # Too long to stand beside the label, the value takes its own lines.
-    anchor: int = 0  # The piece of the detail that it opens at.
+    target: str = ""  # Opens another entry in the page list.
     link: str = ""  # Opens with Enter from the details.
     compact_notes: list[Cell] | None = None
     compact_below: int = 40  # Under this width the compact value and notes are drawn.

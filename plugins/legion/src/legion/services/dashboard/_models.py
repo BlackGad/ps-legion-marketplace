@@ -110,8 +110,8 @@ class ProjectDetails(BaseModel):
     letters: list[InboxRow] | None
     backlog: int
     backlog_items: list[DashboardBacklogItem]
-    done_milestones: list[str]
-    history_problems: list[str]
+    goals_in_work: list[str]
+    current_milestones: dict[str, Milestone] = Field(exclude=True)
     milestone_history: dict[str, MilestoneHistory]
     backlog_problems: list[str] = Field(default_factory=list, exclude=True)
 
