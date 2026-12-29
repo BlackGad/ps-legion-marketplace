@@ -126,18 +126,18 @@ class Places:
 
     # The item with everything inside it, parents first, in stored order and then by ID; and the files in its folder
     # that this walk did not read.
-    def contents(self, place: Place, item: Any) -> tuple[list[Content], list[Path]]:
+    def contents(self, place: Place, item: Any) -> tuple[list[Content], set[Path], list[Path]]:
         if place.children is None:
-            return list(self._walk(place, item)), []
+            return list(self._walk(place, item)), set(), []
 
         # Unreadable folders are named first: the link check can only refuse them.
         files = set(files_under(self.state, place.folder))
         if place.folder.is_symlink() or tree_has_reparse(place.folder):
             raise StrategyError("links are not followed")
         found = list(self._walk(place, item))
-        for entry in found:
-            files -= {entry.place.file, entry.place.companion, *([entry.place.children.order] if entry.place.children else [])}
-        return found, sorted(files)
+        known = {path for entry in found for path in (entry.place.file, entry.place.companion)}
+        known.update(inside.order for entry in found if (inside := entry.place.children))
+        return found, files, sorted(files - known)
 
     def _walk(self, place: Place, item: Any) -> Iterator[Content]:
         yield Content(place, item, self.companion(place))

@@ -34,12 +34,17 @@ from strategy_fixtures import (
     write_json,
 )
 from test_strategy_writes import (
+    FORCE_MILESTONE,
     Mode,
     call,
+    force_finish,
+    force_write,
     git,
-    mcp_write,
+    inject_once,
     make_repo,
+    mcp_write,
     move_item,
+    open_refusal,
     owner_of,
     plain_repo,
     refuse,
@@ -367,6 +372,39 @@ def follow_stopped_write(repo: Path, aside: Path) -> bool:
         git(state, "checkout", "--quiet", "HEAD", "--", *known)
     repair(repo, Stores(repo.parent), fixture_caller(repo.parent))
     return committed
+
+
+@pytest.mark.integration
+def test_a_stopped_confirmed_finish_preserves_a_foreign_edit(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    repo = make_repo(tmp_path, "shared", monkeypatch)
+    state = repo / ".legion/state"
+    request = force_finish(repo, "milestone")
+    first = open_refusal(repo, request)
+    first_call = {**request, "tags": first["tags"], "force": True, "why": "Optional."}
+    head = git(repo, "rev-parse", "HEAD")
+    edited = f"{FORCE_MILESTONE}/tasks/2.1.json"
+    foreign = {**stored(repo, edited), "status": "done", "revision": 2, "result": "Checked by the other Guardian."}
+    with monkeypatch.context() as edit:
+        inject_once(edit, lambda: write_json(state / edited, foreign))
+        with pytest.raises(StrategyError, match="nothing was committed"):
+            force_write(repo, first_call)
+    assert git(repo, "rev-parse", "HEAD") == head
+    assert stored(repo, f"{FORCE_MILESTONE}/tasks/2.json")["status"] == "dropped"
+    assert stored(repo, edited) == foreign
+
+    saved = tmp_path / "foreign.json"
+    shutil.copyfile(state / edited, saved)
+    assert not follow_stopped_write(repo, tmp_path / "stopped")
+    shutil.copyfile(saved, state / edited)
+    assert stored(repo, f"{FORCE_MILESTONE}/tasks/2.json")["status"] == "active"
+    refreshed = force_finish(repo, "milestone")
+    second = open_refusal(repo, refreshed)
+    assert [entry["key"] for entry in second["open"]] == [entry["key"] for entry in first["open"] if not entry["key"].endswith("/2.1")]
+
+    # The Guardian takes the new refusal to the owner before sending this separate confirmation.
+    answer = force_write(repo, {**refreshed, "tags": second["tags"], "force": True, "why": first_call["why"]})
+    assert answer["dropped"] == [entry["key"] for entry in second["open"]]
+    assert stored(repo, edited) == foreign
 
 
 @pytest.mark.integration

@@ -53,10 +53,10 @@ There is one step, `done` or `dropped`, and no separate `close`. Only the direct
 **When something inside is still open:**
 
 1. The Guardian calls `done`. Legion refuses and names what is open.
-2. The Guardian asks the owner: drop them, keep them for later, or leave the parent open.
-3. Drop: it calls again with `force`. Keep for later: it moves them to the backlog first and needs no force.
+2. The Guardian settles running members. If the refusal lacks tags, the Guardian completes the named read first. It shows the open work from the refusal or read and asks whether to drop it, keep it for later, or leave the parent open.
+3. With an explicit yes to dropping, the Guardian calls again with `force: true`, the reason in `why`, and the revision and unchanged file tags of the list the owner saw. To keep an item for later, it records it in the backlog first, then drops it here.
 
-The refusal names every open work item inside, at every depth. `force` covers exactly that list. If anything in it changed in between, Legion refuses again and shows the new list. Work that a member still runs is settled first. `dropped` works the same way. Open work inside is saved as dropped, finished work as done. Legion cannot check that the owner said yes. Its answer tells the Guardian to ask.
+The refusal names every open work item inside, at every depth. `force` covers exactly that list. If anything in it changed in between, Legion refuses again and shows the new list. Work that a member still runs is settled first. `dropped` works the same way. Open work inside is saved as dropped. Finished work keeps its outcome and any waiting reason. Legion cannot check that the owner said yes. Its answer tells the Guardian to ask.
 
 ## History
 

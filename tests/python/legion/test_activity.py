@@ -728,7 +728,8 @@ def test_goal_show_tags_cover_folder_including_hidden_tasks(local: Path) -> None
     }
     assert report.tags[folder + "notes.md"] == tag_of(local) != report.tags[folder + "goal.json"]
     assert report.tags[f"{folder}milestones/{POLISH}/tasks/order.json"] == "none"
-    assert all(name.startswith(folder) for name in report.tags)
+    assert report.tags["goals/order.json"] == goals_list(local).tags["goals/order.json"]
+    assert all(name.startswith(folder) or name == "goals/order.json" for name in report.tags)
 
 
 def test_backlog_show_tags_item_and_companion(local: Path) -> None:
