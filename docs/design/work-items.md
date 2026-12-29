@@ -132,7 +132,7 @@ A file saved by hand under the same name during an add stays in place when the l
 
 The selected project opens its Goals, Backlog, Artifacts and History pages in the terminal and browser. Goal, milestone and task details show the owner's words and any saved pause note.
 
-- Artifacts stands between Backlog and History below the selected project and shows its pack count. **Not built.** Artifacts also stands below the selected Guardian.
+- Artifacts stands between Backlog and History below the selected project and shows its pack count. It also stands below the selected Guardian when the Guardian has a profile.
 - Small requests and milestones without a goal stand in the open, beside the goals.
 - **Not built.** A work item shows its packs. A pack's name there opens it on the Artifacts page. A closed item shows them in its history entry, and a closed milestone also those of its tasks. A closed goal shows only its own. All others stay on the Artifacts page.
 - All lists the project's packs with their dates, descriptions and tags. Pinned packs come first, with each group sorted by title.
@@ -273,7 +273,9 @@ The full list in the owner's order, with a date and up to two lines of the reaso
 
 Enter or a click opens a pack in the side panel with its description, tags, open work item if known and files. Enter or a click on a file opens it in the same panel. Esc steps back to the pack. The panel starts closed.
 
-**Not built.** The project's documents have a separate list. `[/]` starts the search and `[P]` switches the pin. In the browser the tags can also be clicked. A Guardian's Artifacts page has no project documents or work items. The drawing includes these planned controls.
+The Guardian page shows the same pack list and file details. Work item titles appear only in project packs.
+
+**Not built.** The project's documents have a separate list. `[/]` starts the search and `[P]` switches the pin. In the browser the tags can also be clicked. The drawing includes these planned controls.
 
 ```text
  Legion            │ shop › Artifacts                                                            Find: words or #tag

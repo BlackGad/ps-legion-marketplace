@@ -419,6 +419,7 @@ Open Guardians from Start to create a Guardian or change its name, character, no
 - Character and notes saves check the tag of the text that was read. When the text changes, the editor keeps the draft and offers to replace the newer text. A duty edit replaces the original text wherever it is in the list. When the original is gone, Save asks before replacing the one changed row or adding the draft as a new duty if the rest of the list changed too.
 - Deleting a Guardian also deletes its character, notes, duties and sessions with their handoffs, including [sessions in use](#naming-pinning-and-deleting). The [question](visual-identity.md#the-danger-box) names the Guardian.
 - A new name leaves the packs where they are, because the folder has the ID.
+- Choose a Guardian in the live dashboard to see Artifacts below its name. The page lists the packs in that folder.
 - Deleting a Guardian deletes its packs too. The question says how many. If one was added after the question, Legion stops and asks to delete again. To keep a pack, first ask the Guardian to put its files in a project.
 - Deletion clears the Guardian's readable sessions, then clears the Guardian folder with `profile.md` last. A failed cleanup leaves the Guardian listed so deletion can be repeated. The empty folder reserves the ID.
 - The next base context read or `overseer` call from a deleted session reports that the session was removed. Saving a Guardian note requires the profile.

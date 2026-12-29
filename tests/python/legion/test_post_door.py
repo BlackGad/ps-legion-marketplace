@@ -76,6 +76,7 @@ from post_fixtures import (
 from pydantic import SecretStr
 from pygments.lexers import get_lexer_by_name
 from starlette.types import Message, Receive
+from strategy_fixtures import write_json
 from test_dashboard import ARTIFACT_NAME, PACK, artifact
 from waiting import eventually
 
@@ -1366,6 +1367,30 @@ def test_the_file_route_needs_the_view_key_and_a_listed_file(artifact_browser: A
     assert browser.get(route, params={"place": f"{address}/{PACK}/link"}, headers=view).status_code == 404
     for params in ([], [("place", listed), ("place", listed)], [("place", listed), ("extra", "one")]):
         assert browser.get(route, params=params, headers=view).status_code == 404
+
+
+def test_an_unknown_or_deleted_guardian_address_is_not_found(artifact_browser: ArtifactBrowser) -> None:
+    place, _, _, browser, view = artifact_browser
+    place.guardian("River")
+    place.chat("river", "Sample work")
+    guardian = place.home / ".legion/guardians/river"
+    pack = guardian / "docs" / PACK
+    write_json(pack / "index.json", {"title": "Evidence"})
+    (pack / ARTIFACT_NAME).write_bytes(b"# Opened fixture")
+    address = "guardian:river/artifacts"
+    file = f"{address}/{PACK}/{ARTIFACT_NAME}"
+    response = browser.get("/dashboard/file", params={"place": file}, headers=view)
+    assert response.status_code == 200
+    assert response.json() == {"parts": [["h4", None, "Opened fixture"]]}
+    assert browser.get("/dashboard/view", params={"place": "guardian:unknown"}, headers=view).status_code == 404
+
+    # Leave the pack in place to check that the profile is required anew.
+    (guardian / "profile.md").unlink()
+    overview = browser.get("/dashboard/view", params={"place": "guardian:river"}, headers=view)
+    assert overview.status_code == 200
+    assert "artifacts" not in overview.json()["display"]
+    assert browser.get("/dashboard/view", params={"place": address}, headers=view).status_code == 404
+    assert browser.get("/dashboard/file", params={"place": file}, headers=view).status_code == 404
 
 
 @pytest.mark.parametrize(

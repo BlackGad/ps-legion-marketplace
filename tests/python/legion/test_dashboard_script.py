@@ -123,10 +123,11 @@ process.once("beforeExit", async () => {
     for (const node of made) node.click = () => clicked.push(node.dataset.id);
     made.findLast(node => node.className === "now").onclick({target: {closest: tags => tags.split(", ").includes(scenario.tap) ? {} : null}});
   }
-  if (scenario.then) {
+  if (scenario.then || scenario.thenStatus) {
     // Opening details can start its own read. Deliver that before the next polling reply.
     await new Promise(resolve => setImmediate(resolve));
     scenario.answer = scenario.then;
+    if (scenario.thenStatus) scenario.service = scenario.thenStatus;
     await read();
   }
   if (scenario.after) {
@@ -1069,3 +1070,69 @@ def test_a_removed_file_closes_only_its_panel(tmp_path: Path) -> None:
     result = opened(tmp_path, answer=before, then=browser_read(place, address), **steps)
     assert result["detailTitle"] == "Evidence"
     assert result["notice"] == "The item is no longer shown."
+
+
+@pytest.mark.integration
+def test_both_views_open_the_artifacts_of_a_guardian(tmp_path: Path) -> None:
+    place = DashboardHome(tmp_path)
+    place.guardian("River")
+    pack = place.home / ".legion/guardians/river/docs" / PACK
+    write_json(pack / "index.json", {"title": "Evidence", "description": "Test results", "tags": ["review"]})
+    (pack / ARTIFACT_NAME).write_bytes(b"# Opened fixture")
+    owner = "guardian:river"
+    address = f"{owner}/artifacts"
+    file = f"{address}/{PACK}/{ARTIFACT_NAME}"
+    page = DashboardPage(report(place), color=False)
+    assert all(entry.id != address for entry in page.read().entries)
+    book = page.read(owner)
+    entry = next(entry for entry in book.entries if entry.id == address)
+    assert (entry.parent, entry.context, entry.badge.text) == (owner, address, "1")
+    reading = browser_read(place, address)
+    assert reading["display"]["artifacts"]["packs"][0].get("workTitle") is None
+    kept = json.dumps({"key": "k", "selection": owner})
+    initial = opened(tmp_path, answer=browser_read(place, owner), stored=kept, click=(address,))
+    assert ["/dashboard/view?" + urlencode({"place": address}), "Bearer k"] in initial["requests"]
+    assert initial["detailTitle"] is None
+    assert ARTIFACT_NAME not in initial["texts"]
+    assert not any(path.startswith("/dashboard/file") for path, _ in initial["requests"])
+    kept = json.dumps({"key": "k", "selection": address})
+    opened_pack = opened(tmp_path, answer=reading, stored=kept, click=(f"pack:{address}/{PACK}",))
+    assert opened_pack["detailTitle"] == "Evidence"
+    assert ARTIFACT_NAME in opened_pack["texts"]
+    assert not any(path.startswith("/dashboard/file") for path, _ in opened_pack["requests"])
+
+    result = opened(tmp_path, answer=reading, stored=kept, click=(f"pack:{address}/{PACK}", f"detail:file:{file}"))
+    assert ["/dashboard/file?" + urlencode({"place": file}), "Bearer k"] in result["requests"]
+    assert "Opened fixture" in result["texts"]
+    view = page.read(file).view(address)
+    (grid,) = (piece for piece in view.pieces if isinstance(piece, BoxGrid))
+    detail = grid.columns[0][0].rows[0].detail
+    assert detail is not None
+    (row,) = (piece.opener for piece in detail.pieces if isinstance(piece, ListPiece) and piece.opener is not None)
+    assert row.detail is not None
+    assert "# Opened fixture" in drawn_view(row.detail)
+
+
+@pytest.mark.integration
+def test_a_guardian_deleted_while_its_pack_is_open_returns_to_all_work(tmp_path: Path) -> None:
+    place = DashboardHome(tmp_path)
+    place.guardian("River")
+    guardian = place.home / ".legion/guardians/river"
+    write_json(guardian / "docs" / PACK / "index.json", {"title": "Evidence"})
+    address = "guardian:river/artifacts"
+    page = DashboardPage(report(place), color=False)
+    reading = browser_read(place, address)
+    shutil.rmtree(guardian)
+    browser_read(place, address, status=404)
+    assert all(entry.id != address for entry in page.read(address).entries)
+    result = opened(
+        tmp_path,
+        answer=reading,
+        thenStatus=404,
+        after=browser_read(place),
+        stored=json.dumps({"key": "k", "selection": address}),
+        click=(f"pack:{address}/{PACK}",),
+    )
+    assert result["detailTitle"] is None
+    assert json.loads(result["stored"][TAB])["selection"] == "all"
+    assert ["/dashboard/view", "Bearer k"] in result["requests"]

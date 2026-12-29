@@ -759,12 +759,12 @@ function historyView() {
 
 function pageView(group, page) {
   element("b", element("header", view), group.name + " › " + pageNames[page], "project");
-  if (data.project?.id !== group.id || !projectView) return;
-  const {goals_box, on_its_own, backlog} = projectView;
   if (page === "artifacts") {
-    artifactsView();
+    if (artifacts?.owner === groupId(group).replace(/^project:/, "")) artifactsView();
     return;
   }
+  if (data.project?.id !== group.id || !projectView) return;
+  const {goals_box, on_its_own, backlog} = projectView;
   if (page === "history") {
     historyView();
     return;
@@ -968,6 +968,13 @@ function allWork() {
   if (!work.length && known) element("div", left, "Nothing is running.", "muted");
 }
 
+function childNavigation(id, page, amount) {
+  const target = id + "/" + page;
+  const node = button(nav, target, pageNames[page], () => choose(target), "split child-page");
+  if (target === selection) node.setAttribute("aria-current", "page");
+  if (amount) element("small", node, amount, "muted");
+}
+
 function draw() {
   let focus = document.activeElement.dataset.id;
   const top = main.scrollTop, offset = nav.scrollTop;
@@ -989,20 +996,21 @@ function draw() {
     const id = groupId(project);
     if (id !== groupKey || data.project?.id !== project.id || !projectView) continue;
     for (const [name, amount] of [["goals", projectView.goals_box.badge?.text], ["backlog", projectView.backlog.badge?.text], ["artifacts", artifacts?.count], ["history", historyPage?.badge?.text]]) {
-      const target = id + "/" + name;
-      const node = button(nav, target, pageNames[name], () => choose(target), "split child-page");
-      if (target === selection) node.setAttribute("aria-current", "page");
-      if (amount) element("small", node, amount, "muted");
+      childNavigation(id, name, amount);
     }
   }
   element("h2", nav, "Guardians");
-  data.guardians.forEach(navigation);
+  for (const guardian of data.guardians) {
+    navigation(guardian);
+    const id = groupId(guardian);
+    if (id === groupKey && id === artifacts?.owner) childNavigation(id, "artifacts", artifacts.count);
+  }
   view.replaceChildren();
   for (const issue of data.problems) {
     const target = projectById(issue.id)?.name || (issue.id && guardian(issue.id));
     element("div", view, [target, issue.message, issue.fix].filter(Boolean).join(" · "), "low");
   }
-  if (group?.path && page) pageView(group, page);
+  if (group && page) pageView(group, page);
   else if (group) focusView(group);
   else allWork();
   if (opened && !showWorkPanel(find(opened))) focus = selection;
@@ -1091,7 +1099,7 @@ async function readLimits() {
 
 function readPlace() {
   const childPlace = panelPath.findLast(item => item.place)?.place;
-  return childPlace || openedProject || (selection?.startsWith("project:") ? selection.slice(8) : "");
+  return childPlace || openedProject || (selection && selection !== "all" ? selection.replace(/^project:/, "") : "");
 }
 
 function navigate() {
@@ -1129,7 +1137,7 @@ async function read() {
     }
     if (reply.status === 404) {
       closePanel();
-      if (selection.startsWith("project:")) selection = "all";
+      if (selection.startsWith("project:") || id.startsWith("guardian:")) selection = "all";
       remember();
       $("#notice").textContent = "This page is no longer available.";
       if (data) draw();

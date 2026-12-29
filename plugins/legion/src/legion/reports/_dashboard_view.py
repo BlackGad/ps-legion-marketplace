@@ -15,7 +15,7 @@ from legion.console._box_grid import BoxGrid
 from legion.console._box_row import BoxRow
 from legion.console._page_entry import PageEntry
 from legion.console._widget_book import WidgetBook
-from legion.reports._dashboard_artifacts import ArtifactRows, artifact_rows, artifacts_view
+from legion.reports._dashboard_artifacts import artifact_rows, artifacts_view
 from legion.reports._dashboard_history import history_boxes
 from legion.reports._dashboard_needs import needs_box, needs_text, total
 from legion.reports._dashboard_roadmap import list_badge, project_display
@@ -331,9 +331,7 @@ def dashboard_view(data: Dashboard, *, by: str) -> View:
     return View(pieces)
 
 
-def _page(cells: WorkCells, project: DashboardProject, page: str, details: ProjectDetails, artifacts: ArtifactRows) -> View:
-    if page == "artifacts":
-        return View([Lines([Cell(f"{project.name} › Artifacts", role="id")]), *artifacts_view(cells.data, artifacts)])
+def _page(cells: WorkCells, project: DashboardProject, page: str, details: ProjectDetails) -> View:
     if page == "history":
         boxes = history_boxes(details)
         empty = "Loading…" if details.history is None else "Not known" if details.history.problems else "No closed items."
@@ -349,11 +347,13 @@ def dashboard_book(data: Dashboard) -> WidgetBook:
     cells = WorkCells(data)
     repairs = guardian_repair_ids(data)
     artifacts = artifact_rows(data)
+    artifact_badge = Cell(str(len(artifacts.packs)), role="muted")
     everything = _shown(cells, None)
     entries = [PageEntry("all", Cell("All work"), Cell(str(len(everything)) if data.known or everything else "?", role="muted"))]
     groups: dict[str, Group] = {}
     pages: dict[str, tuple[DashboardProject, str]] = {}
     details = data.project
+    artifact_group = f"project:{details.id}" if details else data.artifact_owner
     sections: dict[str, list[Group]] = {"Projects": [*data.projects], "Guardians": [*data.guardians]}
     for label, group_list in sections.items():
         if group_list:
@@ -373,12 +373,12 @@ def dashboard_book(data: Dashboard) -> WidgetBook:
             if not project and group.id in repairs:
                 compact = Cell(parts=[Cell("! ", role="low"), name])
                 name = Cell(parts=[name, Cell(" " + GUARDIAN_REPAIR_MARK, role="low")])
-            entries.append(PageEntry(key, name, badge, context=group.id if project else "", compact_label=compact))
+            entries.append(PageEntry(key, name, badge, context=group.id if project else key, compact_label=compact))
             if isinstance(group, DashboardProject) and details and details.id == group.id:
                 badges = (
                     list_badge(len(details.milestone_history), details.roadmap.problems),
                     list_badge(details.backlog, details.backlog_problems),
-                    Cell(str(len(artifacts.packs)), role="muted"),
+                    artifact_badge,
                     list_badge(len(details.history.items), details.history.problems) if details.history else Cell(),
                 )
                 for page, badge in zip(PROJECT_PAGES, badges, strict=True):
@@ -386,11 +386,16 @@ def dashboard_book(data: Dashboard) -> WidgetBook:
                     identity = f"project:{address}"
                     pages[identity] = group, page
                     entries.append(PageEntry(identity, Cell(f"  {page.title()}"), badge, context=address, parent=key))
+            elif not project and key == artifact_group:
+                address = f"{key}/artifacts"
+                entries.append(PageEntry(address, Cell("  Artifacts"), artifact_badge, context=address, parent=key))
 
     def view(selected: str) -> View:
+        if selected == f"{artifact_group}/artifacts" and (group := groups.get(artifact_group)):
+            return View([Lines([Cell(f"{group.name} › Artifacts", role="id")]), *artifacts_view(data, artifacts)])
         if details and selected in pages:
             project, page = pages[selected]
-            return _page(cells, project, page, details, artifacts)
+            return _page(cells, project, page, details)
         return _focus(cells, groups[selected]) if selected in groups else _all(cells, "project")
 
     return WidgetBook(entries, view)

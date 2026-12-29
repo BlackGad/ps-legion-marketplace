@@ -10,6 +10,7 @@ import sys
 import webbrowser
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing, suppress
+from dataclasses import replace
 from datetime import UTC, datetime
 from io import StringIO
 from pathlib import Path
@@ -2507,6 +2508,34 @@ def artifact(folder: Path, title: str = "Evidence", *, identifier: str = PACK, *
     pack = folder / ".legion/docs" / identifier
     write_json(pack / "index.json", {"title": title, **fields})
     return pack
+
+
+def test_a_guardian_that_needs_repair_still_shows_its_packs(place: DashboardHome) -> None:
+    place.guardian("River")
+    guardian = place.home / ".legion/guardians/river"
+    pack = guardian / "docs" / PACK
+    write_json(pack / "index.json", {"title": "Evidence"})
+    (guardian / "guardian.json").write_text("{", encoding="utf-8")
+
+    reading = browser_read(place, "guardian:river/artifacts")
+    assert reading["display"]["guardian_repairs"]["ids"] == ["river"]
+    assert reading["display"]["artifacts"]["packs"][0]["title"] == "Evidence"
+
+
+def test_packs_stay_after_a_new_name(place: DashboardHome) -> None:
+    place.guardian("River")
+    pack = place.home / ".legion/guardians/river/docs" / PACK
+    write_json(pack / "index.json", {"title": "Evidence"})
+    address = "guardian:river/artifacts"
+    page = DashboardPage(report(place), color=False)
+    assert "River › Artifacts" in drawn_view(page.read(address).view(address))
+
+    place.stores.guardians.edit_guardian("river", lambda guardian: replace(guardian, name="Brook"))
+
+    renamed = drawn_view(page.read(address).view(address))
+    assert "Brook › Artifacts" in renamed
+    assert "Evidence" in renamed
+    assert pack.is_dir()
 
 
 def test_an_opened_pack_shows_names_and_sizes_and_reads_no_file(place: DashboardHome, monkeypatch: pytest.MonkeyPatch) -> None:
