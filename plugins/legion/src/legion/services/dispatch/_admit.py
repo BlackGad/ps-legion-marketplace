@@ -308,7 +308,7 @@ def _plan(tool: ToolDescriptor, settings: PersonalisationSettings, request: Requ
 def _plan_caches(home: Path, settings: PersonalisationSettings, request: Request, layout: RunLayout, *, enabled: bool) -> dict[str, str | None]:
     if not enabled:
         return {}
-    accounts = [_home.home_path(account.config_dir, home) for account in settings.agents]
+    accounts = [_home.home_path(account.config_dir, home) for account in settings.agents if account.config_dir is not None]
     protected = [home, *accounts, request.repo or request._checkout, request._checkout, Path(layout.directory)]
     return package_caches(Path.home(), os.environ, protected=protected)
 
