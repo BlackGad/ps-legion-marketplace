@@ -20,13 +20,9 @@ const resetUnits = ["{resetUnits}"];
 let quota, quotaTimer, quotaDue = 0, quotaReading = false, quotaFailed = false;
 
 function remember() {
-  const first = addresses[0];
-  const place = first?.id.startsWith("pack:") ? addresses.at(-1).id.replace(/^(pack|file):/, "")
-    : first?.id.startsWith("document:") ? addresses[1]?.id.slice(5)
-    : /\/(backlog|goals|history)$/.test(selection) ? first?.place : undefined;
-  const row = /\/(documents|history)$/.test(selection) ? first?.id : undefined;
-  const filters = selection?.endsWith("/history") ? {listFilter, rangeDates} : {};
-  if (key) try { sessionStorage.setItem(tabKey, JSON.stringify({key, by, selection, place, row, ...filters})); } catch {}
+  const row = selection?.includes("/") ? addresses[0] : undefined;
+  const place = row && (addresses.at(-1).id.match(/^(?:pack|file):([\s\S]+)$/)?.[1] || row.place);
+  if (key) try { sessionStorage.setItem(tabKey, JSON.stringify({key, by, selection, place, row:row?.id, listFilter, rangeDates})); } catch {}
 }
 
 function recall() {
@@ -1718,7 +1714,7 @@ document.addEventListener("keydown", event => {
     closePanel();
     return;
   }
-  if (preview && document.activeElement.dataset.id === "close-preview" && (key === "ArrowUp" || key === "ArrowDown")) {
+  if (preview && (document.activeElement === document.body || document.activeElement.dataset.id === "close-preview") && (key === "ArrowUp" || key === "ArrowDown")) {
     event.preventDefault();
     const row = find(addresses[0]?.source), down = key === "ArrowDown";
     if (row && getComputedStyle(row).visibility === "visible") {
@@ -1973,11 +1969,8 @@ async function openView() {
   if (!tab) return;
   ({key, by, selection} = tab);
   followDetail(opening.get("place") || tab.place);
-  if (!opening.has("place") && tab.row?.startsWith("history:") && selection.endsWith("/history")) {
-    addresses.splice(0, addresses.length, {id:tab.row, place:tab.place, source:tab.row});
-  }
-  if (!opening.has("place") && !addresses.length && tab.row?.startsWith("document:") && selection.endsWith("/documents")) {
-    addresses.push({id:tab.row, source:tab.row});
+  if (!opening.has("place") && tab.row && tab.row !== addresses[0]?.id) {
+    addresses[0] = {id:tab.row, place:addresses[0]?.place, source:tab.row};
   }
   listFilter = tab.listFilter || (selection.endsWith("/history") ? "week" : "all");
   rangeDates = tab.rangeDates || [];

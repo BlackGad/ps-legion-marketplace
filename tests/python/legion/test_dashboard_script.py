@@ -61,7 +61,7 @@ const page = anything();
 const shell = anything();
 const sidebar = anything();
 const edge = {attributes: {}, setAttribute(name, value) { this.attributes[name] = Number(value); }, setPointerCapture() {}, focus() { page.activeElement = this; }};
-const body = {clientWidth: scenario.viewport ?? 1600, style: anything()};
+const body = {clientWidth: scenario.viewport ?? 1600, style: anything(), dataset: {}, closest: () => null};
 page.body = body;
 shell.querySelector = selector => {
   if (selector === ".list-view") return shellChildren.find(node => node.className === "list-view");
@@ -112,7 +112,7 @@ page.querySelectorAll = selector => {
   return [];
 };
 page.hidden = false;
-page.activeElement = {dataset: {id: scenario.focus}, closest: () => null};
+page.activeElement = scenario.bodyFocus ? body : {dataset: {id: scenario.focus}, closest: () => null};
 globalThis.getSelection = () => ({isCollapsed: true});
 globalThis.getComputedStyle = () => ({visibility: scenario.coveredList ? "hidden" : "visible"});
 const listScroll = [];
@@ -1986,6 +1986,19 @@ def test_search_keeps_the_open_file_and_pinned_filter_closes_it(tmp_path: Path) 
 
 
 @pytest.mark.integration
+def test_pinned_filter_and_open_file_survive_reload(tmp_path: Path) -> None:
+    place, source, address, file, steps = artifact_page(tmp_path)
+    write_json(source.parent / "index.json", {"title": "Evidence", "pinned": True})
+    other = "20260501-100200-b002"
+    write_json(source.parent.parent / other / "index.json", {"title": "Later"})
+    reading = browser_read(place, address)
+    before = opened(tmp_path, answer=reading, findSteps=[("open", "filter:pinned")], **steps)
+    after = opened(tmp_path, answer=reading, stored=before["stored"][TAB], findSteps=[("key", "Shift")])
+    assert after["findResults"][0]["packs"] == [PACK]
+    assert after["selectedFile"] == f"detail:file:{file}"
+
+
+@pytest.mark.integration
 def test_pin_moves_the_row_with_its_file_open(tmp_path: Path) -> None:
     place, source, address, file, steps = artifact_page(tmp_path)
     other = "20260501-100200-b002"
@@ -2333,6 +2346,19 @@ def test_backlog_arrows_after_opening_a_row(tmp_path: Path, covered: bool) -> No
     assert [result["findResults"][index]["focus"] for index in (0, 2)] == (["close-preview"] * 2 if covered else [last, first])
     assert result["listScroll"] == ([65, -65] if covered else [])
     assert result["opened"] == middle
+
+
+@pytest.mark.integration
+def test_backlog_arrow_from_body_moves_to_the_next_row(tmp_path: Path) -> None:
+    place = DashboardHome(tmp_path)
+    shop = place.project("shop")
+    first, second = ["20260501-100200-a001", "20260501-100200-a002"]
+    for identifier in (first, second):
+        write_json(shop / f".legion/state/backlog/{identifier}.json", item(identifier, "Idea", "open", origin="owner", reason="Fixture reason"))
+    write_json(shop / ".legion/state/backlog/order.json", [first, second])
+    address = f"{repo_key(shop)}/backlog/{first}"
+    result = opened(tmp_path, hash="#" + urlencode({"code": "fresh", "place": address}), answer=browser_read(place, address), bodyFocus=True, findSteps=[("key", "ArrowDown")])
+    assert result["findResults"][0]["focus"] == f"backlog:backlog:{second}"
 
 
 @pytest.mark.integration

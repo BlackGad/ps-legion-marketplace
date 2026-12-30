@@ -3313,7 +3313,8 @@ def test_terminal_arrows_stay_in_the_covered_preview(place: DashboardHome, monke
 
     def check(pipe: PipeInput, see: Callable[[str], list[str]]) -> None:
         pipe.send_text("\r")
-        see("Enter on a file")
+        assert all("[/] Search" not in line for line in see("Enter on a file"))
+        pipe.send_text("/other\r")
         pipe.send_text("\x1b[B")
         see("❯  note.txt")
         pipe.send_text("\r")
@@ -3978,6 +3979,28 @@ def test_a_failed_document_refresh_keeps_the_terminal_file_open(document_repo: t
         head.write_bytes(saved_head)
         commit_document(repo, "docs/note.txt", "Updated fixture")
         see("Updated fixture")
+
+    terminal_artifacts(home, monkeypatch, "shop", check, page_name="Documents")
+
+
+@pytest.mark.integration
+def test_one_escape_closes_the_preview_after_a_document_disappears(document_repo: tuple[DashboardHome, Path], monkeypatch: pytest.MonkeyPatch) -> None:
+    home, repo = document_repo
+    commit_document(repo, "docs/design/first.txt", "Opening fixture")
+    commit_document(repo, "docs/design/second.txt", "Remaining fixture")
+
+    def check(pipe: PipeInput, see: Callable[[str], list[str]]) -> None:
+        see("design")
+        pipe.send_text("\r")
+        see("Enter on a file shows it here.")
+        pipe.send_text("\r\r")
+        see("Opening fixture")
+        (repo / "docs/design/first.txt").unlink()
+        document_git(repo, "add", "-u")
+        document_git(repo, "commit", "-m", "Remove first document")
+        see("The item is no longer shown.")
+        pipe.send_text("\x1b")
+        assert all("╭─ design" not in line for line in see("[Esc] Back"))
 
     terminal_artifacts(home, monkeypatch, "shop", check, page_name="Documents")
 

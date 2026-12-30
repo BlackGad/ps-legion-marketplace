@@ -179,7 +179,7 @@ class WidgetPage:
                 text += "  [P] Pin"
             if self.searching:
                 text = "[Enter] Keep  [Esc] Clear"
-            elif (box := self._box()) and box.searchable:
+            elif (box := self._box()) and box.searchable and (not self.opener or get_app().output.get_size().columns >= _SPLIT_PREVIEW_WIDTH):
                 text += "  [/] Search"
             return [Cell(text, role="hint"), Cell()]
 
@@ -199,7 +199,7 @@ class WidgetPage:
     def _search(self, event: KeyPressEvent) -> None:
         if self.searching:
             self._type_search(event)
-        elif (box := self._box()) and box.searchable:
+        elif (box := self._box()) and box.searchable and (not self.opener or event.app.output.get_size().columns >= _SPLIT_PREVIEW_WIDTH):
             self.searching = True
 
     def _type_search(self, event: KeyPressEvent) -> None:
@@ -388,6 +388,7 @@ class WidgetPage:
                 if self._details() is None:
                     self._close_details()
                 self.panel_row = ""
+                self.preview_actions = False
                 self.panel_offset = 0
                 self.notice = "The item is no longer shown."
         if (self.box and self._box() is None) or (self.row and self._row() is None):
