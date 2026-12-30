@@ -33,3 +33,5 @@ class BoxRow:
     day: str = ""
     note_value: Cell = field(default_factory=Cell)
     columns: tuple[Cell, Cell] | None = None
+    list_tags: tuple[str, ...] = ()
+    inline: bool = False

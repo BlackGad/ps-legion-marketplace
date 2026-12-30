@@ -22,7 +22,11 @@ from rich.text import Text
 
 from legion.console import _style
 from legion.console._box import Box
-from legion.console._box_drawing import grid_columns, padded, right_aligned
+from legion.console._box_drawing import (
+    grid_columns,
+    padded,
+    right_aligned,
+)
 from legion.console._box_grid import BoxGrid
 from legion.console._box_row import BoxRow
 from legion.console._cell import Cell
@@ -33,6 +37,8 @@ from legion.console._page_keys import PageKeys, page_renderer, run_page
 from legion.console._page_reload import PageReload
 from legion.console._view import Gutter, Piece, View
 from legion.console._widget_book import WidgetBook
+
+_SPLIT_PREVIEW_WIDTH = 100
 
 
 def _typed_text(text: str, event: KeyPressEvent, *, date_field: bool = False) -> str:
@@ -91,19 +97,6 @@ def _screen_line(line: Text) -> Text:
             start = end
         index = end
     return result.append(line[start:]) if start else line
-
-
-def _nothing_found(view: View) -> View:
-    pieces = []
-    for piece in view.pieces:
-        if isinstance(piece, BoxGrid):
-            pieces.append(Lines([], empty="Nothing found."))
-            others = [[box for box in column if box.id != "artifacts"] for column in piece.columns]
-            if any(others):
-                pieces.append(replace(piece, columns=others))
-        elif not isinstance(piece, Lines) or piece.lines:
-            pieces.append(piece)
-    return replace(view, pieces=pieces)
 
 
 def _search_tail(query: str, width: int) -> str:
@@ -166,11 +159,10 @@ class WidgetPage:
                 text = "[Enter] Keep date  [Esc] Cancel"
             elif self.range_selected:
                 text = "[←→] Filter  [Enter] Set dates  [↑↓] Choose rows"
-            elif (box := self._box()) and box.filters and not self.preview_actions and self.focus != "list":
-                escape = "Close" if self.opener else "Back"
+            elif (box := self._box()) and box.filters and self._list_has_focus(get_app().output.get_size().columns):
+                escape = "Close" if self.opener else "Clear" if self.query else "Back"
                 text = f"[↑↓] Choose  [Enter] Show  [Esc] {escape}"
-                if not self.opener or box.id == "history" or get_app().output.get_size().columns >= 100:
-                    text += "  [←→] Filter"
+                text += "  [←→] Filter"
             elif self.opener:
                 escape = "Back" if self.panel_path else "Close"
                 if _panel_rows(self._details()):
@@ -182,11 +174,11 @@ class WidgetPage:
             else:
                 escape = "Clear" if self.query else "Back"
                 text = f"[↑↓←→] Move  [Enter] Open  [Esc] {escape}"
-                if self._pin_row():
-                    text += "  [P] Pin"
+            if self._pin_row():
+                text += "  [P] Pin"
             if self.searching:
                 text = "[Enter] Keep  [Esc] Clear"
-            elif self.entry.endswith("/artifacts") and not self.opener:
+            elif self.entry.endswith("/artifacts"):
                 text += "  [/] Search"
             return [Cell(text, role="hint"), Cell()]
 
@@ -206,7 +198,7 @@ class WidgetPage:
     def _search(self, event: KeyPressEvent) -> None:
         if self.searching:
             self._type_search(event)
-        elif self.entry.endswith("/artifacts") and not self.opener:
+        elif self.entry.endswith("/artifacts"):
             self.searching = True
 
     def _type_search(self, event: KeyPressEvent) -> None:
@@ -215,17 +207,25 @@ class WidgetPage:
 
     def _apply_search(self) -> None:
         self.view = self.unfiltered_view
+        words = normalize("NFC", self.query.lower()).split()
         if any(box.filters for box in self._boxes()):
             pieces = []
             for piece in self.view.pieces:
                 if isinstance(piece, BoxGrid) and (box := piece.columns[0][0]).filters:
+                    if box.id == "artifacts" and self.filter == "pinned":
+                        self._check_pin_filter(box, words)
+                    if self.box == box.id == "artifacts" and not any(row.id for row in box.rows) and any(other.id == "project-documents" and other.rows for other in piece.columns[0][1:]):
+                        self._focus_box("project-documents")
                     chosen = "custom" if self.range_selected else self.filter
                     labels = [entry.label if entry.count is None else f"{entry.label} {entry.count}" for entry in box.filters]
                     filters = [f"[{label}]" if entry.id == chosen else label for entry, label in zip(box.filters, labels, strict=True)]
                     start, end = self.date_range
-                    rows = [row for row in box.rows if not row.id or self.filter in row.tags or (self.filter == "custom" and start <= row.day <= end)]
+                    rows = [row for row in box.rows if not row.id or self.filter in (row.list_tags or row.tags) or (self.filter == "custom" and start <= row.day <= end)]
                     badge = Cell(str(sum(bool(row.id) for row in rows)), role="muted") if box.id == "history" and box.badge.text else box.badge
-                    filtered = replace(box, rows=rows or [BoxRow(Cell("No matching items", role="muted"))], badge=badge)
+                    if words and box.id == "artifacts":
+                        rows = [row for row in rows if self._matches(row, words)]
+                    empty = "Nothing found." if words and box.id == "artifacts" else "No matching items"
+                    column = [replace(box, rows=rows or [BoxRow(Cell(empty, role="muted"))], badge=badge), *piece.columns[0][1:]]
                     dates = self.range_input or list(self.date_range)
                     header = [Cell("   ".join(filters), role="muted")]
                     if self.range_input or self.filter == "custom":
@@ -233,19 +233,20 @@ class WidgetPage:
                         if self.range_input:
                             fields[-1] = "[" + fields[-1] + "▏]"
                         header.append(Cell("    ".join(fields), role="muted"))
-                    pieces.extend([Lines(header), BoxGrid([[filtered]])])
+                    pieces.extend([Lines(header), BoxGrid([column])])
                 else:
                     pieces.append(piece)
             self.view = replace(self.view, pieces=pieces)
-        if words := normalize("NFC", self.query.lower()).split():
-            pieces = []
-            for piece in self.view.pieces:
-                if isinstance(piece, BoxGrid):
-                    columns = [[replace(box, rows=[row for row in box.rows if self._matches(row, words)]) if box.id == "artifacts" else box for box in column] for column in piece.columns]
-                    pieces.append(replace(piece, columns=columns))
-                else:
-                    pieces.append(piece)
-            self.view = replace(self.view, pieces=pieces)
+
+    def _check_pin_filter(self, box: Box, words: list[str]) -> None:
+        opened = next((row for row in box.rows if self.opener and row.id == self.opener.id), None)
+        if opened and "pinned" not in opened.list_tags:
+            self._close_details()
+        if len(box.filters) == 1 and not (self.view.read_failed or self.view.failed_openers):
+            self.filter = "all"
+        elif any(row.id == self.row and "pinned" not in row.list_tags for row in box.rows):
+            self.row = next((row.id for row in box.rows if "pinned" in row.list_tags and self._matches(row, words)), "")
+            self.focus = "row" if self.row else "box"
 
     def _matches(self, row: BoxRow, words: list[str]) -> bool:
         return (self.opener is not None and row.id == self.opener.id) or all(any(tag.startswith(word[1:]) for tag in row.tags) if word.startswith("#") else word in row.search_text for word in words)
@@ -277,15 +278,15 @@ class WidgetPage:
         return next((row for row in self._rows() if row.id == self.row), None)
 
     def _pin_row(self) -> BoxRow | None:
-        if self.pin and not self.opener and self.focus == "row" and self.box == "artifacts":
-            return self._row()
+        if self.pin and self.box == "artifacts":
+            return self.opener if isinstance(self.opener, BoxRow) else self._row() if self.focus == "row" else None
         return None
 
     def _toggle_pin(self, event: KeyPressEvent) -> None:
         if self.searching:
             self._type_search(event)
         elif self.pin and (row := self._pin_row()):
-            self.notice = self.pin(row.id, not row.mark.text)
+            self.notice = self.pin(row.id, not row.mark.text.strip())
             if not self.notice:
                 self.reading.request()
 
@@ -297,6 +298,10 @@ class WidgetPage:
             child = next((child for child in _panel_rows(detail) if child.id == key), None)
             if child is None:
                 return None, ""
+            if child.inline and detail and child.detail:
+                label = Cell("▸ ", parts=[child.label])
+                pieces = [replace(piece, rows=[[label, child.value]]) if isinstance(piece, ListPiece) and piece.opener is child else piece for piece in detail.pieces]
+                return replace(detail, pieces=pieces, inline_detail=(child.label, child.detail)), child.context
             detail = child.detail
             context = child.context or context
         return detail, context
@@ -448,22 +453,20 @@ class WidgetPage:
 
     def _move_row(self, step: int) -> None:
         rows = [row.id for row in self._rows()]
-        if not rows:
-            return
-        row = _move(rows, self.row, step)
-        if row != self.row:
-            self.row = row
+        if rows and (row := _move(rows, self.row, step)) != self.row:
+            self.row, self.focus = row, "row"
             return
         boxes = [box.id for box in self._boxes()]
         if (box := _move(boxes, self.box, step)) != self.box:
             self._focus_box(box, row=0 if step > 0 else -1)
 
-    def _list_arrow(self, box: Box, key: str, width: int) -> None:
+    def _list_has_focus(self, width: int) -> bool:
+        return self.focus != "list" and not self.preview_actions and (not self.opener or width >= _SPLIT_PREVIEW_WIDTH)
+
+    def _list_arrow(self, box: Box, key: str) -> None:
         if self.range_input:
             return
         if key in ("left", "right"):
-            if self.opener and width < 100 and box.id != "history":
-                return
             current = "custom" if self.range_selected else self.filter
             choice = _move([entry.id for entry in box.filters], current, -1 if key == "left" else 1)
             self.range_selected = choice == "custom"
@@ -476,6 +479,8 @@ class WidgetPage:
             self._move_row(-1 if key == "up" else 1)
             if self.opener and self.row != before:
                 self.opener = self._row()
+                self.panel_path.clear()
+                self.panel_row = ""
                 self.panel_offset = 0
                 self._refresh()
         self.follow = True
@@ -483,7 +488,7 @@ class WidgetPage:
     def _set_filter(self, box: Box, choice: str) -> None:
         self.filter = choice
         self._apply_search()
-        if self._row() is None:
+        if self._row() is None or (isinstance(self.opener, BoxRow) and self.opener.id not in {row.id for row in self._rows()}):
             self._close_details()
             self._focus_box(box.id, row=0)
             self._refresh()
@@ -495,8 +500,8 @@ class WidgetPage:
     def _arrow(self, event: KeyPressEvent) -> None:
         key = event.key_sequence[0].key
         step = -1 if key == "up" else 1
-        if self.focus != "list" and (box := self._box()) and box.filters and not self.preview_actions:
-            self._list_arrow(box, key, event.app.output.get_size().columns)
+        if (box := self._box()) and box.filters and self._list_has_focus(event.app.output.get_size().columns):
+            self._list_arrow(box, key)
             return
         if self.opener:
             if key in ("up", "down"):
@@ -565,7 +570,7 @@ class WidgetPage:
                 self._set_filter(box, "custom")
         self._apply_search()
 
-    def _open(self, _event: KeyPressEvent) -> None:
+    def _open(self, event: KeyPressEvent) -> None:
         if self.range_selected and (box := self._box()):
             self._advance_range(box)
             return
@@ -573,7 +578,7 @@ class WidgetPage:
             self.searching = False
             return
         if self.opener:
-            if (box := self._box()) and box.filters and not self.preview_actions:
+            if (box := self._box()) and box.filters and not self.preview_actions and (self._list_has_focus(event.app.output.get_size().columns) or not self.panel_row):
                 self.preview_actions = True
                 rows = _panel_rows(self._details())
                 self.panel_row = rows[0].id if rows else ""
@@ -584,10 +589,17 @@ class WidgetPage:
                 self.opener = self._locate_panel(child.id)
                 self._refresh()
             elif child and child.context and child.detail is None and self.browse:
+                if child.inline:
+                    self.panel_path.clear()
+                    self.panel_offset = 0
+                    self._refresh()
                 self.notice = self.browse(child.context)
             elif child:
-                self.panel_path.append(child.id)
-                self.panel_row = ""
+                if child.inline:
+                    self.panel_path[:] = [child.id]
+                else:
+                    self.panel_path.append(child.id)
+                    self.panel_row = ""
                 self.panel_offset = 0
                 self._refresh()
             elif self._link():
@@ -610,10 +622,17 @@ class WidgetPage:
             self.range_input = []
             self.range_selected = False
             self._apply_search()
+        elif self.searching:
+            self.query = ""
+            self.searching = False
+            self._search_changed()
         elif self.opener:
             if self.panel_path:
                 self.panel_row = self.panel_path.pop()
                 self.panel_offset = 0
+            elif self.preview_actions and _panel_rows(self._details()) and event.app.output.get_size().columns >= _SPLIT_PREVIEW_WIDTH:
+                self.preview_actions = False
+                self.panel_row = ""
             else:
                 self._close_details()
                 if self.query:
@@ -671,7 +690,7 @@ class WidgetPage:
         detail = self._details()
         split_list = bool((box := self._box()) and box.filters and detail is not None)
         content = width - (side + 2 if wide else 0)
-        panel = (min(content - 43, content * 57 // 100) if split_list else width * 2 // 5) if detail is not None and width >= 100 else 0
+        panel = (min(content - 43, content * 57 // 100) if split_list else width * 2 // 5) if detail is not None and width >= _SPLIT_PREVIEW_WIDTH else 0
         selected = self.box if self.focus == "box" else f"{self.box}/{self.row}" if self.focus == "row" else ""
         board = page_renderer(content - panel if split_list else content, self.color, selected=selected, layout_width=width)
         notices = [Cell(text, role="danger") for text in ("Read failed." if self.reading.failed else "", self.notice) if text]
@@ -684,8 +703,6 @@ class WidgetPage:
             view = replace(view, pieces=view.pieces[-1:])
         fixed = (page_renderer(content, self.color) if split_list and panel else board).screen_lines(View(header))[:height]
         height -= len(fixed)
-        if self.query.split() and not any(box.rows for box in self._boxes() if box.id == "artifacts"):
-            view = _nothing_found(view)
         main = board.screen_lines(view)
         at = next((index for index, line in enumerate(main) if any(span.style == _style.POINTER_ROLE for span in line.spans)), None)
         if detail is None or split_list:
@@ -693,8 +710,7 @@ class WidgetPage:
         main = main[self.offset : self.offset + height]
         panel_lines = []
         if detail is not None:
-            drawer = page_renderer((panel or content) - 2, self.color, selected=self.panel_row)
-            panel_lines = drawer.screen_lines(detail)
+            panel_lines = page_renderer((panel or content) - 2, self.color, selected=self.panel_row).screen_lines(detail)
             at = next((index for index, line in enumerate(panel_lines) if any(span.style == _style.POINTER_ROLE for span in line.spans)), None)
             self.panel_offset = _offset(self.panel_offset, len(panel_lines), height, at)
             panel_lines = panel_lines[self.panel_offset : self.panel_offset + height]

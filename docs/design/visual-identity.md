@@ -1364,7 +1364,7 @@ In Backlog the browser preview covers the list below 600 pixels of available con
 
 #### Artifacts and Documents
 
-The browser page Artifacts as a whole is **proposed**.
+The browser and terminal use the same Artifacts list and filters. At window widths up to 700 pixels the browser preview fills the screen.
 
 ```text
 shop › Artifacts

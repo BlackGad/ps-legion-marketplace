@@ -1,6 +1,5 @@
 import asyncio
 import json
-from base64 import b64encode
 from collections.abc import Callable
 from concurrent.futures import CancelledError, Executor, ThreadPoolExecutor
 from dataclasses import (
@@ -102,6 +101,7 @@ PAGE = (
     .replace('"{resetCountdown}"', json.dumps(RESET_COUNTDOWN))
     .replace('["{resetUnits}"]', json.dumps([asdict(unit) for unit in RESET_UNITS]))
     .replace('"{limitsInterval}"', str(LIMITS_TTL * 1000))
+    .replace('"{fileReadProblem}"', json.dumps(READ_FAILED))
 )
 
 NO_STORE = {"Cache-Control": "no-store"}
@@ -151,7 +151,7 @@ class DashboardDoor:
         self.clock = clock
         self.key = f"dv-{token_hex(32)}"
         self.codes = OneUse[str]("dc-", clock)
-        self.boxes = OneUse[bytes]("dt-", clock)
+        self.boxes = OneUse[Response]("dt-", clock)
         self.pending: asyncio.Future[Response] | None = None
         self.limits_worker = limits_worker
         self.limits_stopping = False
@@ -222,7 +222,7 @@ class DashboardDoor:
         nonce = token_hex(16)
         policy = (
             f"default-src 'none'; script-src 'nonce-{nonce}'; style-src 'nonce-{nonce}'; connect-src 'self'; "
-            f"base-uri 'none'; frame-ancestors 'none'; form-action 'none'; img-src blob:; media-src blob:; "
+            f"base-uri 'none'; frame-ancestors 'none'; form-action 'none'; img-src blob: http://{request.headers['host']}{BOX_ROUTE}; media-src blob:; "
             f"frame-src http://{request.headers['host']}{BOX_ROUTE}"
         )
         return HTMLResponse(PAGE.replace("{nonce}", nonce), headers=NO_STORE | {"Content-Security-Policy": policy, "Referrer-Policy": "no-referrer"})
@@ -232,7 +232,7 @@ class DashboardDoor:
         if len(fields) == 1 and fields[0][0] == "page":
             page = self.boxes.take(fields[0][1])
             if page is not None:
-                return HTMLResponse(page, headers=BOX_HEADERS)
+                return page
         return Response(status_code=403, headers=NO_STORE)
 
     async def view(self, request: Request) -> Response:
@@ -257,7 +257,8 @@ class DashboardDoor:
         reading = await asyncio.get_running_loop().run_in_executor(self.file_worker, self.render_file, *address)
         if isinstance(reading, Response):
             return reading
-        page = self.boxes.issue(reading)
+        content, media = reading
+        page = self.boxes.issue(Response(content, media_type=media, headers=BOX_HEADERS))
         return JSONResponse({"box": page}, headers=FILE_HEADERS)
 
     async def pin(self, request: Request) -> Response:
@@ -282,7 +283,7 @@ class DashboardDoor:
             return Response(status_code=409, headers=NO_STORE)
         return Response(status_code=204, headers=NO_STORE)
 
-    def render_file(self, owner: str, pack: str, name: str) -> Response | bytes:
+    def render_file(self, owner: str, pack: str, name: str) -> Response | tuple[bytes, str]:
         kind, mime = file_kind(name), media_type(name)
         try:
             reader = DashboardReader(self.stores, self.letters)
@@ -297,11 +298,11 @@ class DashboardDoor:
                 name, kind, mime = "", "text", None
             if mime:
                 return Response(data, media_type=mime, headers=FILE_HEADERS)
+            if kind == "svg":
+                return data, "image/svg+xml"
             if kind == "page":
-                if name.lower().endswith(".svg"):
-                    return b'<!doctype html><img alt="" src="data:image/svg+xml;base64,' + b64encode(data) + b'">'
                 value, _ = decode_text(data)
-                return value.encode()
+                return value.encode(), "text/html"
             text, problem = file_text(data)
         except (UnknownDashboardPageError, FileNotFoundError):
             return Response(status_code=404, headers=NO_STORE)
@@ -331,7 +332,13 @@ class DashboardDoor:
         display["needs"] = {need.id: {"summary": need_summary(need), "all": need_summary(need, names.get(need.project or "", ""))} for need in reading.data.needs}
         artifacts = artifact_rows(reading.data)
         if reading.data.artifact_owner:
-            display["artifacts"] = {"owner": reading.data.artifact_owner, "packs": artifacts.packs, "count": artifacts.count, "problems": artifacts.problems}
+            display["artifacts"] = {
+                "owner": reading.data.artifact_owner,
+                "packs": artifacts.packs,
+                "count": artifacts.count,
+                "problems": artifacts.problems,
+                "filters": [asdict(entry) for entry in artifacts.filters],
+            }
             if (documents := document_rows(reading.data)) is not None:
                 display["artifacts"]["documents"] = documents
         if (details := reading.data.project) is not None:

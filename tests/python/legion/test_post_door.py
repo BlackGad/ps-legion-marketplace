@@ -1418,7 +1418,7 @@ def test_the_box_and_page_policies_are_exact(artifact_browser: ArtifactBrowser, 
     nonce = shell.text.split('<script nonce="', 1)[1].split('"', 1)[0]
     assert shell.headers["content-security-policy"] == (
         f"default-src 'none'; script-src 'nonce-{nonce}'; style-src 'nonce-{nonce}'; connect-src 'self'; "
-        f"base-uri 'none'; frame-ancestors 'none'; form-action 'none'; img-src blob:; media-src blob:; "
+        f"base-uri 'none'; frame-ancestors 'none'; form-action 'none'; img-src blob: http://{state.address}/dashboard/box; media-src blob:; "
         f"frame-src http://{state.address}/dashboard/box"
     )
     assert shell.headers["referrer-policy"] == "no-referrer"
@@ -1441,7 +1441,10 @@ def test_svg_is_only_a_picture_in_our_page(artifact_browser: ArtifactBrowser) ->
     (folder / "image.svg").write_bytes(b"<svg/>")
     answer = artifact_reply(artifact_browser, "image.svg").json()
     box = browser.get("/dashboard/box", params={"page": answer["box"]})
-    assert box.text == '<!doctype html><img alt="" src="data:image/svg+xml;base64,PHN2Zy8+">'
+    assert box.content == b"<svg/>"
+    assert box.headers["content-type"] == "image/svg+xml"
+    assert box.headers["content-security-policy"].endswith("; sandbox")
+    assert browser.get("/dashboard/box", params={"page": answer["box"]}).status_code == 403
 
 
 def test_large_files_are_refused_before_they_are_read(artifact_browser: ArtifactBrowser, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1452,11 +1455,11 @@ def test_large_files_are_refused_before_they_are_read(artifact_browser: Artifact
     @contextmanager
     def large(path: Path, **options: Any) -> Iterator[tuple[Any, int]]:
         with opened(path, **options) as original:
-            limit = {"oversized.mp4": 100 * 1024**2, "oversized.html": 5 * 1024**2}.get(path.name)
+            limit = {"oversized.mp4": 100 * 1024**2, "oversized.html": 5 * 1024**2, "oversized.svg": 5 * 1024**2}.get(path.name)
             yield (Mock(read=read), limit + 1) if limit is not None else original
 
     monkeypatch.setattr(_packs, "open_regular", large)
-    for name in ("oversized.mp4", "oversized.html"):
+    for name in ("oversized.mp4", "oversized.html", "oversized.svg"):
         (folder / name).touch()
         assert artifact_reply(artifact_browser, name).json() == {"problem": "This file is too large to show here."}
     read.assert_not_called()
