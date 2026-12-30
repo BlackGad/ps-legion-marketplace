@@ -117,9 +117,9 @@ From 100 columns the widgets can stand side by side, and the details open from t
 
 ### Rules of the content
 
-- Every run that is not closed is shown. Build has a `■` and Check has a `⬡` in the terminal. Research and Plan use their names in the ID colour. The browser uses [labelled signs](visual-identity.md#kinds-and-icons) for all four. `•` is an open conversation, a line or a letter. On All work and a project, every window that `legion` opened and that is still running makes a row. An open conversation without a window still keeps its project under work and its Guardian out of Quiet. A work row uses up to three lines; a window in a project's Now is [shorter](#each-window). Its title and right-aligned state share a line, followed by the reason and the Guardian and account. Narrow cards shorten the state. Long titles and reasons end with an ellipsis, and the details show their full text. A run with no recorded kind shows Work in a neutral colour. A run with no usable title shows Untitled run.
+- Every run that is not closed is shown. Build has a `■` and Check has a `⬡` in the terminal. Research and Plan use their names in the ID colour. The browser uses [labelled signs](visual-identity.md#kinds-and-icons) for all four. `•` is an open conversation, a line or a letter. On All work and a project, every window that `legion` opened and that is still running makes a row. A work row uses up to three lines; a window in a project's Now is [shorter](#each-window). Its title and right-aligned state share a line, followed by the reason and the Guardian and account. Narrow cards shorten the state. Long titles and reasons end with an ellipsis, and the details show their full text. A run with no recorded kind shows Work in a neutral colour. A run with no usable title shows Untitled run.
 - All work cards show `failed`, `lost`, `stopped` or `not closed` for ended runs. The project and Guardian names use their usual blue and pink.
-- A conversation stands in each project it has read, or in No project. Without a title it is called "Untitled conversation".
+- A window stands in each project it has read, or in No project. Without a title it is called "Untitled conversation".
 - In the list, projects under work stand first, the one with the newest activity on top. Then come the others by name. Guardians follow the same order. Quiet names are grey. The page list shows an amber count for current Needs you lines and a cyan count for running work.
 - A project has the name of its folder. When two are the same, the folder above is added, as in `work/shop`.
 - Goals with a member working on a task come first, newest run first by start or request time. The first such run for a goal supplies its current milestone.
@@ -175,11 +175,13 @@ Every Guardian window gets the story tool and guidance on when to use it. The st
 A project is **Under work** when at least one of these is true at the moment of reading. Nothing stores this mark.
 
 1. It has a run that counts as starting or running in the table below.
-2. An open conversation was active less than an hour ago and has read the context of this project since it was last started, resumed or shortened.
+2. An open Guardian window was active less than an hour ago and has read the context of this project since it was last started, resumed or shortened.
 
-A conversation is open while the `legion` that started it still runs. A conversation in an open chat has no such process, so it is open while its last activity is less than an hour old. Each conversation counts with its own account, activity and projects. A new conversation of a session does not take over the projects of the one before.
+A conversation is open while the `legion` that started it still runs. A conversation in an open chat has no such process, so it is open while its last activity is less than an hour old. Each window counts with its own account, activity and projects. A chat without a window can still leave requests in Needs you. A new conversation of a session does not take over the projects of the one before.
 
-A conversation that read two projects marks both, because Legion does not know in which one it works. On its Guardian's page, each open window has one card with its full story and all its project names. In the browser those names open their projects. Accounts at work starts with the distinct window accounts marked overseer. A short rule divides them from the active worker accounts and their run counts. Activity is its start, its last call to Legion or its last end of a turn. So one long turn without such a call can look quiet.
+A window that read two projects marks both, because Legion does not know in which one it works. Activity is its start, its last call to Legion or its last end of a turn. So one long turn without such a call can look quiet.
+
+On its Guardian's page, each open window has one card with its full story and all its project names. In the browser those names open their projects. Accounts at work starts with the distinct window accounts marked overseer. A short rule divides them from the active worker accounts and their run counts.
 
 | Words for a run | When | Under work |
 | --- | --- | --- |
@@ -279,7 +281,7 @@ In the terminal, browser and printed dashboard, roadmap problems give one line p
 }
 ```
 
-`guardians` holds all Guardians, so the quiet ones have no conversations. `title` is the run's ID when the Guardian gave none, and `project` is `null` without a project.
+`guardians` holds all Guardians and their open conversations, including chats without windows. `title` is the run's ID when the Guardian gave none, and `project` is `null` without a project.
 
 - `window` is false for an open chat. `working` is `null` before any hook has spoken. `story` and `story_at` are `null` without a story. `members` holds the IDs of the runs under work that the window started. A need's `project` is `null` when its bullet names none, and `older` marks a line that left the count.
 - `state` is `starting`, `running`, `overdue`, `not_started`, `no_watcher`, `done`, `failed`, `stopped` or `lost`. The first three count as under work.
@@ -406,7 +408,7 @@ What the box cannot stop: a page can carry a hint that makes the browser look up
 
 | Case | What the page does |
 | --- | --- |
-| No runs and no open conversation | "Nothing is running." The list keeps the projects and Guardians |
+| No runs and no open window | "Nothing is running." The list keeps the projects and Guardians |
 | No projects yet | "No projects yet. A project appears when a Guardian has read its whole context or works on it." |
 | The service is stopped | The console page works. Guardian requests still count, and Inbox says "Not known" and the page says "Not available, the Legion service is stopped". `legion dashboard` says how to start the service and offers `legion dashboard --text`. An open browser tab keeps the last view and marks it out of date |
 | The journal cannot be read | The current reading's problem stands on top. Today its fix stands there too. Nothing is called [Quiet](#quiet-or-not-known) |

@@ -469,8 +469,7 @@ function windowStory(parent, item, prefix, full = false) {
   if (storyLine || item.story) {
     const p = element("p", box, storyLine);
     if (full) {
-      const rest = item.story?.split("\n").slice(1).join("\n");
-      if (rest) element("small", box, rest, "story-rest");
+      for (const line of item.story?.split("\n").slice(1) || []) element("small", box, line, "story-rest");
     } else if (item.story) opener(p, prefix + item.uid + ":story", "Read the whole story", () => workPanel(item), "whole-story");
   }
 }
@@ -657,12 +656,12 @@ function overviewNeedsWidget(parent, group) {
   const own = group && !group.path;
   const letters = lettersFor(group);
   const amount = needs.length + (own ? letters?.length || 0 : 0);
-  if (!amount && !letters?.length) element("p", parent, "Nothing needs you", "calm");
+  if (!amount && !letters?.length) element("p", parent, own && letters ? "Nothing needs you · no letters" : "Nothing needs you", "calm");
   if (amount) {
     const fold = folding(parent, "needs-you", "Needs you", amount, "owner");
     const card = element("section", fold, null, "ask");
     const heading = element("h2", card);
-    if (needs.length) opener(heading, "needs-you", "Needs you", () => needsPanel(needsText(needs.length), needs));
+    if (needs.length && !(own && letters?.length)) opener(heading, "needs-you", "Needs you", () => needsPanel(needsText(needs.length), needs));
     else heading.textContent = "Needs you";
     element("span", heading, amount);
     for (const need of needs) {
@@ -1212,7 +1211,7 @@ function focusView(group) {
     const grid = element("div", view, null, "cols");
     const left = element("div", grid), right = element("div", grid);
     const items = workFor(group);
-    const windows = items.filter(item => item.session && item.window);
+    const windows = items.filter(item => item.session);
     if (windows.length) {
       const card = element("section", folding(left, "windows", "Windows", windows.length, "muted"), null, "windows");
       element("span", element("h2", card, "Windows"), windows.length);
@@ -1335,7 +1334,7 @@ function runsOn(parent, accounts) {
 
 function accountsAtWork(parent, groups, focused = false) {
   const workers = new Set(groups.flatMap(group => (group.workers || []).map(account => account.tool + ":" + account.name)));
-  const section = element("section", folding(parent, "accounts", "Accounts at work", known ? workers.size || "quiet" : "?", "muted"));
+  const section = element("section", folding(parent, "accounts", "Accounts at work", known ? workers.size || (focused && groups[0]?.own?.length) || "quiet" : "?", "muted"));
   element("h2", section, "Accounts at work");
   for (const group of groups) {
     const card = element("div", section, null, "at");
@@ -1658,7 +1657,7 @@ async function read() {
     ({known, work:display = {}, project:projectView, history:historyPage, artifacts, roles, guardian_repairs:guardianRepairs, quiet:quietIds = [], needs:overviewNeeds, overview} = answer.display);
     work = (data.runs || []).map(run => ({...run, uid:"run:" + run.id, projects:run.project ? [run.project] : []}));
     for (const g of data.guardians) {
-      for (const chat of g.conversations) work.push({...chat, uid:"chat:" + chat.session + ":" + chat.id, guardian:g.id});
+      for (const chat of g.conversations) if (chat.window) work.push({...chat, uid:"chat:" + chat.session + ":" + chat.id, guardian:g.id});
     }
     workById = new Map(work.map(item => [item.uid, item]));
     const scrollToPin = pinFocus && document.activeElement.dataset.id === pinFocus;

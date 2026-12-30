@@ -1519,7 +1519,7 @@ def test_a_new_conversation_of_an_old_session_has_only_its_own_projects(place: D
 
     (conversation,) = data.guardians[0].conversations
     assert conversation.projects == [blog]
-    assert [project(data, name).under_work for name in ("shop", "blog")] == [False, True]
+    assert [project(data, name).under_work for name in ("shop", "blog")] == [False, False]
 
 
 def test_a_conversation_is_open_while_its_launcher_runs(place: DashboardHome) -> None:
@@ -2350,7 +2350,7 @@ def test_json_has_the_fields_of_the_design_and_is_the_same_for_both_views(tmp_pa
     assert keys({**data, "problems": []}) == keys(expected)
     assert data["runs"][0]["state"] == "running"
     assert (data["runs"][2]["project"], data["runs"][2]["title"]) == (None, "Compare three hosts")
-    assert [item["conversations"] for item in data["guardians"][2:]] == [[], []]
+    assert [item["conversations"] for item in data["guardians"] if item["id"] in {"fern", "moss"}] == [[], []]
 
     command = ["--home", str(place.home), "dashboard", "--json"]
     answers = []
