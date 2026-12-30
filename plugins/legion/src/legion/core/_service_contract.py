@@ -27,7 +27,8 @@ PORT_UNCONFIRMED = "The port was saved, but Legion couldn't confirm the change. 
 
 
 class PortUnavailableError(Exception):
-    pass
+    def __init__(self, port: int) -> None:
+        super().__init__(f"Port {port} is taken or blocked, so Legion is not running. Choose another port in Options.")
 
 
 @contextmanager
@@ -35,7 +36,7 @@ def listen(port: int) -> Iterator[socket.socket]:
     # A specific-address bind can succeed even if a wildcard listener already answers.
     if port:
         with suppress(OSError), socket.create_connection((LOOPBACK, port), timeout=0.5):
-            raise PortUnavailableError
+            raise PortUnavailableError(port)
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
         if os.name == "nt":
             listener.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
@@ -46,7 +47,7 @@ def listen(port: int) -> Iterator[socket.socket]:
             listener.listen()
         except OSError:
             if port:
-                raise PortUnavailableError from None
+                raise PortUnavailableError(port) from None
             raise
         yield listener
 

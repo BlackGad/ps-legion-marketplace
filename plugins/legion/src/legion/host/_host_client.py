@@ -72,13 +72,12 @@ class HostClient:
     def port_problem(self) -> str | None:
         port = service_port(self.folder.home)
         try:
-            self.folder.check()
-            if port is not None and not self.folder.held():
-                with listen(port):
+            if port is not None and self.folder.prepare():
+                with self.folder.acquire(), listen(port):
                     pass
-        except PortUnavailableError:
-            return f"Port {port} is taken or blocked, so Legion is not running. Choose another port in Options."
-        except OSError:
+        except PortUnavailableError as error:
+            return str(error)
+        except (OSError, LockTimeout):
             pass
         return None
 

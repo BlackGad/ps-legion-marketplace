@@ -156,8 +156,8 @@ class OptionsPage:
                         message = failure
                         return True
                     deadline = monotonic() + 5
-                if client.status().code == 0 and ((active := client.folder.read().port) == port or port is None):
-                    message = f"Legion restarted on port {active}."
+                if client.status().code == 0:
+                    message = f"Legion restarted on port {client.folder.read().port}."
                     return True
             except (OSError, ValueError):
                 return True

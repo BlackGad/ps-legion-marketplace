@@ -97,7 +97,8 @@ def test_service_checks_if_a_listener_answers_before_binding(tmp_path: Path, mon
     else:
         connect.assert_called_once_with(("127.0.0.1", preferred), timeout=0.5)
     if failure:
-        assert result.message == "Legion service stopped"
+        assert result.message == "Port 49152 is taken or blocked, so Legion is not running. Choose another port in Options."
+        assert result.message in folder.log.read_text(encoding="utf-8")
         assert result.code == 0  # A login manager must leave it stopped.
         open_app.assert_not_called()
         assert not folder.state.exists()

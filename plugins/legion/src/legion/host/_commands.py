@@ -59,6 +59,7 @@ class HostCommands:
     def register(self) -> Result:
         self.folder.check()
         failure_code = _service_contract.CHECK_UNAVAILABLE
+        taken = None
         try:
             service = self.service()
             status = service.status()
@@ -76,23 +77,24 @@ class HostCommands:
                 stopped = self.client.stop() if status is ServiceStatus.NOT_REGISTERED else self._stop_login(service)
                 if stopped.code != 0:
                     return stopped
-            if not self.client.port_problem():
-                service.register()
+            taken = self.client.port_problem()
+            service.register()
+            if not taken:
                 return Result(code=0, message="Legion service registered to start at login")
         except ValueError:
             return Result(code=failure_code, message="The login manager cannot store the Legion service command. Check the home and Python paths.")
         except ServiceError:
             if failure_code == _service_contract.CHECK_UNAVAILABLE and isinstance(health := self.client.health(), Health) and installed_service_outdated(health.version, version("legion")):
                 return Result(code=failure_code, message=_service_contract.MANUAL_RESTART)
-        return Result(code=failure_code, message="Legion service could not be registered to start at login")
+        return Result(code=failure_code, message=taken or "Legion service could not be registered to start at login")
 
     def restart_port(self) -> str | None:
         status = self._login_status()
         if status is ServiceStatus.NOT_REGISTERED or (status is None and self.folder.held()):
             return _service_contract.MANUAL_RESTART
-        if status is None or self._stop_login().code or self.register().code:
+        if status is None or self._stop_login().code:
             return self.client.port_problem() or _service_contract.PORT_UNCONFIRMED
-        return None
+        return self.client.port_problem() if self.register().code else None
 
     def stop(self) -> Result:
         self.folder.check()

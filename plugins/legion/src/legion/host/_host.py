@@ -50,9 +50,11 @@ class Host:
                         def make_state(port: int) -> ServiceState:
                             return ServiceState(port=port, health=health, key=key)
 
+                        self.runner.serve(make_state, ready, service_port(self.folder.home))
+                    except PortUnavailableError as error:
+                        log.info("%s", error)
                         # A clean exit tells the login manager to leave the service stopped.
-                        with suppress(PortUnavailableError):
-                            self.runner.serve(make_state, ready, service_port(self.folder.home))
+                        return Result(code=0, message=str(error))
                     finally:
                         self.folder.remove()
                     log.info("Legion service stopped")

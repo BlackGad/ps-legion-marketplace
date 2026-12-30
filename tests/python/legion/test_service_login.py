@@ -16,7 +16,7 @@ from filelock import FileLock
 from ps.service import Service, ServiceError, ServiceStatus
 from pydantic import SecretStr
 
-from legion.core._home import repo_key
+from legion.core._home import repo_key, settings_path
 from legion.core import _service_contract
 from legion.cli import main
 from legion.cli import _options_page
@@ -90,15 +90,52 @@ def test_port_change_stops_before_reporting_a_taken_port_then_automatic_starts(
         assert page.change_port() == error
         assert not paths.held()
         login.stop.assert_called_once()
-        login.register.assert_not_called()
-    assert command("register", monkeypatch, capsys) == (_service_contract.COMMAND_FAILED, "Legion service could not be registered to start at login")
+        login.register.assert_called_once()
+    assert command("register", monkeypatch, capsys) == (_service_contract.COMMAND_FAILED, error)
     assert command("status", monkeypatch, capsys) == (1, f"{error}\nStart at login: enabled")
 
     login.register.side_effect = published_lock.acquire
     monkeypatch.setattr(HostClient, "health", lambda client: client.folder.read().health)
     try:
         assert page.change_port() == "Legion restarted on port 9090."
-        login.register.assert_called_once()
+        assert login.register.call_count == 3
+    finally:
+        published_lock.release()
+
+
+def test_register_keeps_a_login_entry_for_options_when_the_saved_port_is_taken(
+    login: Mock, paths: ServiceFolder, published_lock: FileLock, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = settings_path(paths.home)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text('{"schemaVersion":1,"agents":[],"service_port":49152}', encoding="utf-8")
+
+    def answer_while_probing(*_args: object, **_kwargs: object) -> nullcontext[None]:
+        assert paths.held()
+        return nullcontext()
+
+    connect = Mock(side_effect=answer_while_probing)
+    monkeypatch.setattr(socket, "create_connection", connect)
+
+    def install_entry() -> None:
+        login.status.return_value = ServiceStatus.REGISTERED
+
+    login.register.side_effect = install_entry
+    error = "Port 49152 is taken or blocked, so Legion is not running. Choose another port in Options."
+    assert command("register", monkeypatch, capsys) == (_service_contract.COMMAND_FAILED, error)
+    login.register.assert_called_once()
+    assert not paths.held()
+
+    connect.side_effect = ConnectionRefusedError
+    monkeypatch.setattr(socket, "socket", Mock(return_value=nullcontext(Mock())))
+    monkeypatch.setattr(Page, "read", Mock(return_value="9090"))
+    monkeypatch.setattr(Page, "watch", lambda _page, done, **_kwargs: done())
+    monkeypatch.setattr(HostClient, "health", lambda client: client.folder.read().health)
+    login.register.side_effect = published_lock.acquire
+    try:
+        assert OptionsPage(paths.home, [], Mock(spec=FinishedLettersOption), color=False).change_port() == "Legion restarted on port 9090."
+        assert paths.held()
+        assert login.register.call_count == 2
     finally:
         published_lock.release()
 
