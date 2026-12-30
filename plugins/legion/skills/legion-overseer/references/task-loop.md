@@ -33,7 +33,7 @@ Start here for every dispatch, resume, review round (including rechecks) and rep
 2. Use [default routing](#default-routing) for account and reviewer selection and [model tiers](#model-tiers) for model choice and cost consent. Apply the research and design tier rule before launch. Split long work into bounded outcomes at points where another member can pick it up. Use an authorized account the owner can spare, following their notes about protected accounts and resets.
 3. Prefer `expiring unused` quota when routing allows it. Follow [account limits](read-tools.md#account-limits) for current readings. Unknown capacity or an unknown reset allows ordinary admission without a quota warning. A spent window with a known future reset blocks dispatch if it covers the whole account or its model scope matches the dispatch's model ID exactly. Apply a quota block to a pool mate only if its own current reading shows the same exhausted window and scope. A mate with quota left for the dispatch stays eligible. Count running members across the pool before adding a parallel lane. For a block, use [the limit hit guidance](#when-an-account-hits-a-limit).
 4. Write one routing line with the task, tier, account, model, and the notes line followed. Put it in the handoff row and at the top of the dispatch message. A run without a routing line is not dispatched.
-5. Write `request.intent` in one or two plain sentences on why this run is needed and what it changes. Use 1–200 characters on one line. Give the member its instructions in the brief.
+5. Give the request a `kind` and a plain one-line `task` title. Write `request.intent` in one or two plain sentences on why this run is needed and what it changes. Use 1–200 characters on one line. Give the member its instructions in the brief.
 
 ### When an account hits a limit
 
@@ -142,7 +142,7 @@ legion mcp status -p view takeover -p full true > <file>
 
 ## Dispatches and updates
 
-A new dispatch can report that it is waiting for another start or worker update on the same computer. Keep the request in flight. If the call is interrupted, use the same ID and inputs to recover its receipt. For a start from before an update, follow the [progress rule](#dispatch).
+A new dispatch can report that it is waiting for another start or worker update on the same computer. Keep the request in flight. If the call is interrupted, use the same ID and inputs to recover its receipt.
 
 Each dispatch registers its runner so an update's global stop reaches it. The terminal update shows affected dispatches before asking for approval. A dispatch force-stopped by an update keeps its worktree reserved. Follow [settlement](#settle-and-close) before reusing that worktree. An overseer restart leaves member runs in progress when no global stop was issued.
 

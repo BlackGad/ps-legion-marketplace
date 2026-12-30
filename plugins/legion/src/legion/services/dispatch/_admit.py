@@ -32,9 +32,9 @@ from typing import (
 from uuid import uuid4
 
 from pydantic import (
-    AfterValidator,
     BaseModel,
     Field,
+    field_validator,
     model_validator,
 )
 
@@ -107,8 +107,6 @@ DispatchId = Annotated[str, Field(pattern=f"^{NAME_PATTERN}$", max_length=64)]
 AccountName = Annotated[str, Field(pattern=f"^{NAME_PATTERN}$")]
 ExpectedMinutes = Annotated[int, Field(gt=0)]
 ONE_LINE_PATTERN = r"^[^\r\n]+$"
-TITLE_BREAKS = r"\r\n\x0b\x0c\x1c-\x1e\x85\u2028\u2029"
-TaskTitle = Annotated[str, Field(pattern=rf"^[^\S{TITLE_BREAKS}]*[^\s{TITLE_BREAKS}][^{TITLE_BREAKS}]*$"), AfterValidator(str.strip)]
 Intent = Annotated[
     str,
     Field(max_length=200, pattern=ONE_LINE_PATTERN, description="One or two plain sentences on why the run is needed and what it changes."),
@@ -129,9 +127,17 @@ class Request(BaseModel, extra="forbid"):
     resume: DispatchId | None = None
     expected_minutes: ExpectedMinutes | None = None
     kind: _journal.RunKind = Field(description="Research gives an answer. Plan gives something to decide on. Build gives a working change or repair. Check gives a verdict from fresh eyes.")
-    task: TaskTitle = Field(description="The outcome the owner gets, in one nonblank line of plain words.")
+    task: str = Field(description="The outcome the owner gets, in one nonblank line of plain words.")
     task_key: TaskKey | None = None
     attachments: list[Path] = Field(default=[], description="Absolute host paths of files to supply in the member's inbox.")
+
+    @field_validator("task")
+    @classmethod
+    def check_title(cls, value: str) -> str:
+        title = value.strip()
+        if not title or value.splitlines() != [value]:
+            raise ValueError("Give the title as one line with words in it.")
+        return title
 
     @model_validator(mode="after")
     def check_worktree_requirement(self) -> Self:

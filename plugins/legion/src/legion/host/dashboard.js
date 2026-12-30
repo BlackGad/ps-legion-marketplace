@@ -343,7 +343,7 @@ function workCard(parent, item, hideGuardian = false, overview = false) {
   const meta = element("span", parent, null, "meta");
   if (item.session && hideGuardian) meta.append(kind);
   if (kindNote) {
-    element("span", meta, kindNote, kindColor === "id" ? "project" : kindColor);
+    element("span", meta, kindNote, kindColor);
     if (!hideGuardian) meta.append(" · ");
   }
   if (!hideGuardian) element("i", meta, guardian(item.guardian), "guardian");

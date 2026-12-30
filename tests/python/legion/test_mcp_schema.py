@@ -83,6 +83,10 @@ def test_dispatch_action_arguments(tmp_path: Path, monkeypatch: pytest.MonkeyPat
                 result = await session.call_tool("dispatch", arguments)
                 assert result.isError, arguments
                 assert "Input validation error" in result.content[0].model_dump().get("text", "")
+            for title in ("", " \t ", "First\nSecond", "Title\n", "First\u2028Second"):
+                result = await session.call_tool("dispatch", {"action": "start", "request": {**request, "task": title}})
+                assert result.isError
+                assert "Give the title as one line with words in it." in result.content[0].model_dump().get("text", "")
 
     anyio.run(check)
     command = ["--home", str(tmp_path), "mcp", "dispatch"]
@@ -112,6 +116,11 @@ def test_dispatch_lists_optional_attachments(tmp_path: Path) -> None:
             assert schema["required"] == ["action"]
             assert {"$ref": "#/$defs/Request"} in schema["properties"]["request"]["anyOf"]
             request = schema["$defs"]["Request"]
+            assert request["properties"]["task"] == {
+                "description": "The outcome the owner gets, in one nonblank line of plain words.",
+                "title": "Task",
+                "type": "string",
+            }
             attachments = request["properties"]["attachments"]
             assert attachments["type"] == "array"
             assert attachments["items"]["type"] == "string"

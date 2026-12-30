@@ -60,7 +60,6 @@ class DashboardRun(BaseModel):
     intent: str | None
     account: str
     tool: str = Field(exclude=True)
-    review: bool
     state: RunState
     requested: datetime
     started: datetime | None

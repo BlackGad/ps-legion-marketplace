@@ -297,7 +297,10 @@ process.once("beforeExit", async () => {
 });
 process.on("exit", () => {
   const drawn = {projects: projects(), descriptions: descriptions(), texts: strings("textContent"), links: strings("href"), classes: strings("className")};
-  drawn.signs = made.slice(shown).filter(node => node.tag === "svg").map(node => node.attributes);
+  drawn.signs = made.slice(shown).filter(node => node.tag === "svg").map(node => ({
+    ...node.attributes,
+    parts: made.filter(part => part.parentElement === node).map(part => [part.tag, part.attributes]),
+  }));
   drawn.tags = strings("tag");
   drawn.released = released;
   drawn.pinRequests = pinRequests;
@@ -1085,6 +1088,8 @@ def test_plan_can_review_a_commit(tmp_path: Path, monkeypatch: pytest.MonkeyPatc
     place.guardian("River")
     shop = place.project("shop")
     place.run("plan-1", "river", shop, "Decide how filters work", mode="review", kind="plan")
+    place.run("build-1", "river", shop, "Add the filters", kind="build")
+    place.run("check-1", "river", shop, "Fresh eyes on the filters", kind="check")
     place.run("old-1", "river", shop, None)
     place.change("UPDATE dispatches SET request = json_remove(request, '$.kind', '$.task') WHERE id = 'old-1'")
     address = repo_key(shop)
@@ -1095,7 +1100,13 @@ def test_plan_can_review_a_commit(tmp_path: Path, monkeypatch: pytest.MonkeyPatc
     assert any(word.startswith("Plan ") for word in result["texts"])
     assert "Untitled run" in result["texts"]
     assert any(word.startswith("Work ") for word in result["texts"])
-    assert result["signs"] == [{"viewBox": "0 0 16 16", "class": "run-kind-sign id", "role": "img", "aria-label": "Plan"}]
+    signs = {sign["aria-label"]: (sign["class"], sign["parts"]) for sign in result["signs"]}
+    assert all(sign["viewBox"] == "0 0 16 16" and sign["role"] == "img" for sign in result["signs"])
+    assert signs == {
+        "Plan": ("run-kind-sign id", [["path", {"d": "M6 4h7.5M6 8h7.5M6 12h5"}], ["path", {"d": "M2.6 4h.3M2.6 8h.3M2.6 12h.3", "stroke-width": 2}]]),
+        "Build": ("run-kind-sign running", [["circle", {"cx": 8, "cy": 8, "r": 6.2}], ["path", {"d": "M6.6 5.4l4 2.6-4 2.6z", "fill": "currentColor", "stroke": "none"}]]),
+        "Check": ("run-kind-sign review", [["path", {"d": "M1.5 8S4 3.8 8 3.8 14.5 8 14.5 8 12 12.2 8 12.2 1.5 8 1.5 8z"}], ["circle", {"cx": 8, "cy": 8, "r": 1.9}]]),
+    }
     assert "In progress" not in result["texts"]
 
 

@@ -230,7 +230,6 @@ class DashboardReader:
                         intent=run.intent,
                         account=run.account,
                         tool=run.tool,
-                        review=run.mode == "review",
                         state=run_state(run, self.now.timestamp()),
                         requested=datetime.fromtimestamp(run.requested_at, UTC),
                         started=datetime.fromtimestamp(run.started_at, UTC) if run.started_at is not None else None,
