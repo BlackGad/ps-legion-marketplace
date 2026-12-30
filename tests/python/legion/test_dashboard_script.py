@@ -38,7 +38,9 @@ from test_dashboard import (
     archive_work,
     artifact,
     browser_read,
+    commit_document,
     damaged_roadmap,
+    document_git,
     drawn,
     drawn_view,
     moving_goals,
@@ -318,6 +320,7 @@ process.once("beforeExit", async () => {
       sameInput: searchInput() === input,
       caret: input?.selectionStart,
       packs: visible.filter(node => String(node.dataset.id).startsWith("pack:") && node.parentElement.hidden !== true).map(node => node.dataset.id.split("/").at(-1)),
+      documents: visible.filter(node => String(node.dataset.id).startsWith("document:") && node.hidden !== true).map(node => node.dataset.id),
       empty: visible.some(node => node.textContent === "Nothing found." && node.hidden !== true),
       allBox: visible.some(node => node.textContent === "All" && node.parentElement.hidden !== true),
       requests: requests.length - before,
@@ -1013,13 +1016,13 @@ def test_read_zero_counts_are_shown_beside_project_pages(tmp_path: Path) -> None
     for address, count in ((key, ""), (f"{key}/history", "0")):
         book = page.read(address)
         badges = {entry.id.rsplit("/", 1)[-1]: entry.badge.text for entry in book.entries if entry.parent == f"project:{key}"}
-        assert badges == {"goals": "0", "backlog": "0", "artifacts": "0", "history": count}
+        assert list(badges.items()) == [("goals", "0"), ("backlog", "0"), ("documents", ""), ("artifacts", "0"), ("history", count)]
         selection = f"project:{address}"
         result = opened(tmp_path, stored=json.dumps({"key": "k", "by": "project", "selection": selection}), answer=browser_read(place, address))
         assert result["status"] == ""
         texts = result["texts"]
         start = texts.index("Goals")
-        assert texts[start : texts.index("Guardians")] == ["Goals", "0", "Backlog", "0", "Artifacts", "0", "History", *([count] if count else [])]
+        assert texts[start : texts.index("Guardians")] == ["Goals", "0", "Backlog", "0", "Documents", "Artifacts", "0", "History", *([count] if count else [])]
 
 
 @pytest.mark.integration
@@ -1852,7 +1855,7 @@ def test_a_pack_opens_from_its_work_item(tmp_path: Path, monkeypatch: pytest.Mon
         see("[Esc] Back")
         pipe.send_text("\x1b")
         see("❯ shop")
-        pipe.send_text("\x1b[B" * (1 if page == "goals" else 4) + "\r")
+        pipe.send_text("\x1b[B" * (1 if page == "goals" else 5) + "\r")
         screen = see(f"shop › {page.title()}")
         assert all("Evidence" not in line for line in screen)
         if page == "history":
@@ -1894,9 +1897,7 @@ def test_escape_clears_the_search_before_it_leaves_the_page(tmp_path: Path, monk
     def check(pipe: PipeInput, see: Callable[[str], list[str]]) -> None:
         pipe.send_text("/#missing\r")
         screen = see("Nothing found.")
-        nothing = next(index for index, line in enumerate(screen) if "Nothing found." in line)
-        documents = next(index for index, line in enumerate(screen) if "Project documents" in line)
-        assert nothing < documents
+        assert all("Project documents" not in line for line in screen)
         assert all("Evidence" not in line and "╭─ All" not in line for line in screen)
         assert any("[/] Search" in line for line in screen)
         pipe.send_text("\x1b")
@@ -2110,39 +2111,45 @@ def test_players_wait_for_play_and_survive_a_redraw(tmp_path: Path, tag: str, en
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize("opening", ["row", "file link", "folder link"])
+@pytest.mark.parametrize("opening", ["row", "file link"])
 def test_the_browser_opens_a_committed_document_in_its_folder(tmp_path: Path, opening: str) -> None:
     place = DashboardHome(tmp_path)
     shop = place.project("shop")
-    address = f"{repo_key(shop)}/artifacts"
-    name, folder = "Fixture #1.txt", f"{address}/docs/design"
-    file = f"{folder}/{name}"
+    document_git(shop, "init", "-q")
+    commit_document(shop, "docs/design/samples/Fixture #1.txt", "Fixture from Git")
+    commit_document(shop, "docs/README.md", "Root document")
+    address = f"{repo_key(shop)}/documents"
+    folder, file = "document:folder:design", f"{address}/design/samples/Fixture #1.txt"
     answer = browser_read(place, address)
-    answer["display"]["artifacts"]["documents"] = {
-        "folders": [{"title": "docs/design", "address": folder, "files": [{"name": name, "address": file, "sizeText": "14 B", "kind": "text", "version": "a" * 40}]}]
-    }
     kept = json.dumps({"key": "k", "selection": f"project:{address}"})
-    if opening == "folder link":
-        result = opened(tmp_path, answer=answer, hash="#" + urlencode({"code": "fresh", "place": folder + "/"}))
-        assert result["detailTitle"] == "docs/design"
-        assert not any(path.startswith("/dashboard/file") for path, _ in result["requests"])
-        return
     if opening == "file link":
         result = opened(tmp_path, answer=answer, hash="#" + urlencode({"code": "fresh", "place": file}))
+        assert ["/dashboard/view?" + urlencode({"place": address}), "Bearer new-key"] in result["requests"]
         key = "new-key"
     else:
+        (shop / ".git/HEAD").write_text("ref: refs/heads/missing\n", encoding="ascii")
         failed = browser_read(place, address)
-        failed["display"]["artifacts"]["documents"] = {"folders": [], "message": "Fixture failure", "failed": True}
-        opened_folder = opened(tmp_path, answer=answer, stored=kept, click=(f"documents:{folder}",), findSteps=[("refresh", failed)])
-        assert opened_folder["findResults"][0]["opened"] == f"documents:{folder}"
-        assert opened_folder["detailTitle"] == "docs/design"
+        search = [("query", "SAMPLES absent"), ("query", "SAMPLES fixture")]
+        opened_folder = opened(tmp_path, answer=answer, stored=kept, click=(folder,), findSteps=search)
+        assert [step["documents"] for step in opened_folder["findResults"]] == [[], [folder]]
+        assert [step["requests"] for step in opened_folder["findResults"]] == [0, 0]
+        assert opened_folder["preview"] == "design"
+        assert "Click a file to see it here." in opened_folder["texts"]
         assert not any(path.startswith("/dashboard/file") for path, _ in opened_folder["requests"])
-        result = opened(tmp_path, answer=answer, stored=kept, click=(f"documents:{folder}", f"detail:file:{file}"), findSteps=[("refresh", failed)])
-        assert result["findResults"][0]["opened"] == f"documents:{folder}"
+        reloaded_folder = opened(tmp_path, answer=answer, stored=opened_folder["stored"][TAB])
+        assert reloaded_folder["preview"] == "design"
+        assert reloaded_folder["selectedFile"] is None
+        result = opened(tmp_path, answer=answer, stored=kept, click=(folder, f"detail:file:{file}"), findSteps=[("refresh", failed)])
+        assert result["findResults"][0]["opened"] == folder
         key = "k"
-    assert result["detailTitle"] == name
-    assert ["/dashboard/file?" + urlencode({"place": file}), f"Bearer {key}"] in result["requests"]
+    assert result["preview"] == "design"
+    assert result["selectedFile"] == f"detail:file:{file}"
+    assert result["requests"].count(["/dashboard/file?" + urlencode({"place": file}), f"Bearer {key}"]) == 1
     assert "Opened fixture" in result["texts"]
+    reloaded_file = opened(tmp_path, answer=answer, stored=result["stored"][TAB])
+    assert reloaded_file["preview"] == "design"
+    assert reloaded_file["selectedFile"] == f"detail:file:{file}"
+    assert "Opened fixture" in reloaded_file["texts"]
 
 
 @pytest.mark.integration

@@ -51,7 +51,7 @@ from legion.reports._limits_view import (
     browser_limits,
 )
 from legion.reports._report import ReportError
-from legion.services.artifacts._address import artifact_address
+from legion.services.artifacts._address import artifact_address, document_address
 from legion.services.artifacts._file_kinds import (
     NOT_TEXT,
     READ_FAILED,
@@ -251,7 +251,9 @@ class DashboardDoor:
         fields = request.query_params.multi_items()
         if len(fields) != 1 or fields[0][0] != "place":
             return Response(status_code=404, headers=NO_STORE)
-        address = artifact_address(fields[0][1])
+        place = fields[0][1]
+        document = document_address(place)
+        address = (document[0], None, document[1]) if document else artifact_address(place)
         if not address or not address[2]:
             return Response(status_code=404, headers=NO_STORE)
         reading = await asyncio.get_running_loop().run_in_executor(self.file_worker, self.render_file, *address)
@@ -283,18 +285,18 @@ class DashboardDoor:
             return Response(status_code=409, headers=NO_STORE)
         return Response(status_code=204, headers=NO_STORE)
 
-    def render_file(self, owner: str, pack: str, name: str) -> Response | tuple[bytes, str]:
+    def render_file(self, owner: str, pack: str | None, name: str) -> Response | tuple[bytes, str]:
         kind, mime = file_kind(name), media_type(name)
         try:
             reader = DashboardReader(self.stores, self.letters)
-            if pack == "docs":
+            if pack is None:
                 main = reader.project_of(owner)
                 data, problem = list_documents(main).file(name).read(main)
             else:
                 data, problem = reader.packs_of(owner).read(pack, name)
             if data is None:
                 return JSONResponse({"problem": problem}, headers=FILE_HEADERS)
-            if pack == "docs" and data.startswith(LFS_POINTER):
+            if pack is None and data.startswith(LFS_POINTER):
                 name, kind, mime = "", "text", None
             if mime:
                 return Response(data, media_type=mime, headers=FILE_HEADERS)
@@ -316,6 +318,8 @@ class DashboardDoor:
     def render(self, place: str = "") -> Response:
         if (address := artifact_address(place)) and address[1]:
             place = f"{address[0]}/artifacts"
+        elif document := document_address(place):
+            place = f"{document[0]}/documents"
         report = DashboardReport(self.stores, self.letters)
         try:
             reading = report.read(place=place)
@@ -339,8 +343,8 @@ class DashboardDoor:
                 "problems": artifacts.problems,
                 "filters": [asdict(entry) for entry in artifacts.filters],
             }
-            if (documents := document_rows(reading.data)) is not None:
-                display["artifacts"]["documents"] = documents
+        if reading.data.project_documents is not None:
+            display["documents"] = document_rows(reading.data)
         if (details := reading.data.project) is not None:
             packs = packs_by_item(artifacts)
             project = project_display(details, packs, terminal=False)

@@ -34,4 +34,5 @@ class Box:
     read_failed: bool = False
     framed: bool = True
     filters: list[ListFilter] = field(default_factory=list)
+    searchable: bool = False
     default_filter: str = "all"

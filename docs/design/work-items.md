@@ -15,6 +15,7 @@ Most work follows one goal and one milestone in it. But random ideas come all th
 - **Backlog item**: something to come back to in the future.
 - **Pack**: a bunch of things that belong together, with one index. For example a report, its evidence, a picture and a list of links. One link, one note or one file is something *in* a pack. A new pack can start with its index alone and fill up later.
 - **Artifacts**: all the packs of a project or of a Guardian.
+- **Documents** shows the files under `docs/` in the project's last saved state.
 
 ## What happens with a request
 
@@ -138,7 +139,7 @@ The selected project opens its Goals, Backlog, Artifacts and History pages in th
 - All lists the project's packs with their dates, descriptions and tags. Pinned packs come first, with each group sorted by title.
 - The owner pins and unpins. In the terminal `P` switches the pin of the chosen pack. In the browser each pack has a star. A pinned star always shows. The others appear when the mouse is over the row or the keyboard is in it, and always on a touch screen. A Guardian pins when the owner says so.
 - Search works while you type. Both views compare the query, title, description and tags in lowercase NFC. Plain words look at title and description, and `#res` looks for tags starting with `res`. Every word must match. An open pack stays visible until you close it. When a search finds no pack, the page says “Nothing found.”
-- The Project documents box groups committed files by their top-level folder. The `docs` row holds files directly in `docs/`, and the `docs/docs` row holds files from the folder called `docs` inside it. Each row shows its file count. Project documents have no tags or pins.
+- Documents lists the top-level folders first, then each top-level file. Each row shows its file count and opens the same file choices and preview as Artifacts. Search matches names and paths.
 
 **What can be shown**
 
@@ -157,11 +158,11 @@ An HTML page runs no scripts and gets no data from Legion, because an agent wrot
 
 ## How it looks
 
-The clickable drawing is [demo/work-items.html](demo/work-items.html). Open it in a browser to see every page in both views and to try search, pins and the kinds of files. The names are examples.
+The clickable drawing is [demo/work-items.html](demo/work-items.html). Open it in a browser to try work item search, pins and file previews in both views. The names are examples.
 
 ### The menu
 
-The chosen project unfolds **Goals**, **Backlog**, **Artifacts** and **History** in the list on the left. History shows its count of readable rows, including zero, once the page loads. The number stays blank when History has problems and no readable row. The other projects stay one line each, so the list stays short.
+The chosen project opens **Goals**, **Backlog**, **Documents**, **Artifacts** and **History** in the list on the left. Documents has no count. History shows its count of readable rows, including zero, once the page loads. The number stays blank when History has problems and no readable row. The other projects stay one line each, so the list stays short.
 
 ### A project
 
@@ -244,6 +245,10 @@ From a project widget you can still open a single item's details. In the browser
 
 The full list in the owner's order, with a date and up to two lines of the reason for each idea. Open a row for the whole reason.
 
+### Documents
+
+The list starts with the folders directly in `docs/`, followed by the files there. Each row gives its file count and says “last saved state”. Search by name or path with `/`. Every word must match. Open a row to see its files and their sizes. Names in deeper folders show their path within the selected folder. Open a file the same way as in a pack. Git lists the documents only while this page is open.
+
 ### Artifacts
 
 Enter or a click opens a pack in the preview with its file count, day, description, work names and files. A selected file opens below the file choices. The preview starts closed.
@@ -253,8 +258,6 @@ The Guardian page shows the same pack list and file details. Work item titles ap
 `[P]` switches the pin of the selected pack. In the browser, click its star.
 
 Press `/` to start a search. In the browser you can also click a tag to search for it. Left and Right change the terminal filter from the list. Enter moves from the open preview into its file choices. Esc steps back from the file and closes the preview.
-
-Open a folder in Project documents to see its files. Open a file the same way as in a pack.
 
 See the [terminal layout](visual-identity.md#artifacts-and-documents).
 
@@ -271,10 +274,10 @@ What is finished or dropped, the newest first, in one box per local day the work
   shop           2 │ │ 27 Dec  task      Smaller mail pictures        ┃ “I want a mail for customers every month.”
     Goals        5 │ │ 24 Dec  task      Voice on the phone           ┃
     Backlog      7 │ │ 21 Dec  goal      First version of the shop    ┃ What came out
-    Artifacts    7 │ │                   6 milestones · 41 tasks      ┃ Customers can sign up on every page. The
-    History     24 │ │ 19 Dec  task      Faster pictures              ┃ first mail went out.
-  blog             │ │ 17 Dec  milestone Loyalty points               ┃
-                   │ │                   5 tasks                      ┃ Tasks
+    Documents      │ │                   6 milestones · 41 tasks      ┃ Customers can sign up on every page. The
+    Artifacts    7 │ │ 19 Dec  task      Faster pictures              ┃ first mail went out.
+    History     24 │ │ 17 Dec  milestone Loyalty points               ┃
+  blog             │ │                   5 tasks                      ┃ Tasks
   Guardians        │ │ 12 Dec  task      New logo on the start page   ┃ 1 Sign-up field      done
   River          2 │ │ 17 more                                        ┃ 2 First mail         done
   Stone          1 │ ╰────────────────────────────────────────────────┃ 3 Sign-off link      done
