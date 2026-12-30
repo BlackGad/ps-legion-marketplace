@@ -4,8 +4,11 @@ body {
   display:grid; grid-template-columns:var(--nav-width,210px) 6px minmax(300px,1fr); grid-template-rows:minmax(0,1fr) auto; height:100dvh;
   overflow-wrap:anywhere; color-scheme:dark;
 }
-button { background:none; border:0; color:inherit; font:inherit; text-align:left; cursor:pointer; padding:0; width:100% }
-button:hover { background:var(--selected) }
+button { background:none; border:0; color:inherit; font:inherit; text-align:left; cursor:pointer; padding:0; width:100%; border-radius:8px }
+button:hover { background:var(--hover) }
+/* What lights up has room around its text, and the text stays where it is. */
+:is(main,dialog) button { margin:-2px -8px; padding:2px 8px; width:calc(100% + 16px) }
+:is(main h2, .pack-tags) button { width:auto }
 :focus-visible { outline:2px solid var(--hint); outline-offset:2px }
 nav { grid-row:1/3; overflow:auto; padding:18px 8px 18px 10px }
 #nav-edge { grid-row:1/3; cursor:ew-resize; touch-action:none; border-inline-start:1px solid var(--frame) }
@@ -85,7 +88,7 @@ section > h2 :is(.muted,.quiet) { color:var(--quiet); font-weight:400 }
 .milestone-line :is(b, .state) { display:block; padding-right:8px }
 .milestone-line b { overflow:hidden; white-space:nowrap; text-overflow:ellipsis }
 .milestone-line .state, li > .split > .state { flex:0 1 auto; white-space:normal; overflow-wrap:normal }
-.milestone-line button { border-radius:4px; padding-top:16px }
+main .milestone-line button { margin:0 -8px; padding:16px 8px 4px; width:calc(100% + 16px) }
 .milestone-line li:not(:has(button)) { cursor:default; padding-top:16px }
 .milestone-line b { color:var(--muted) }
 .milestone-line .past b { color:var(--detail) }
@@ -98,12 +101,12 @@ section + .grid { margin-top:24px }
 .grid { column-gap:44px }
 .counts { grid-template-columns:repeat(4,minmax(0,1fr)); margin-bottom:16px; align-items:stretch }
 section + section { margin-top:24px }
-.counts button { border-block-end:1px solid var(--row-line); padding:10px 0; color:var(--muted) }
+.counts button { color:var(--muted) }
 .counts b { display:block; font-size:24px; line-height:1.2; color:var(--text) }
 .needs.attention { background:var(--needs); border:1px solid color-mix(in srgb,var(--owner) 33%,transparent); border-radius:10px; padding:14px 18px }
 .needs.attention > h2 { color:var(--owner); justify-content:space-between }
 .needs.attention > h2::after { content:none }
-.needs.attention .row { border-color:color-mix(in srgb,var(--owner) 17%,transparent) }
+.needs.attention .row::after { background:color-mix(in srgb,var(--owner) 17%,transparent) }
 .needs .row > .split > :first-child { font-size:16px; font-weight:700 }
 .split { display:flex; align-items:baseline; justify-content:space-between; gap:6px }
 .split > :first-child { min-width:0 }
@@ -115,8 +118,13 @@ section + section { margin-top:24px }
 .group { font-size:20px; font-weight:600 }
 .group.project { color:var(--text) }
 .pill { border-radius:20px; border:0; font-size:12px; font-weight:600; padding:1px 9px; background:color-mix(in srgb,currentColor 15%,transparent) }
-.row, .work { display:block; border-bottom:1px solid var(--row-line); padding:10px 0 }
-.row:last-child, .work:last-child { border-bottom:0 }
+.row, .work { display:block; margin:0 -12px; padding:10px 12px; border-radius:8px }
+:is(main,dialog) button:is(.row,.work), :is(main,dialog) .counts button { margin:0 -12px; padding:10px 12px; width:calc(100% + 24px) }
+/* The line between rows is as wide as their text, and hides beside the row that lights up. */
+:is(.row, .work, .it), .counts button { position:relative }
+:is(.row, .work, .it)::after, .counts button::after { content:""; position:absolute; left:12px; right:12px; bottom:0; height:1px; background:var(--row-line) }
+:is(.row, .work):last-child::after, .now .work:has(+ hr)::after { content:none }
+:is(.row, .work, .it, .counts button):is(button:hover, button:focus-visible)::after, :is(.row, .work, .it):has(+ button:hover, + button:focus-visible)::after { opacity:0 }
 .row { font-size:15px }
 .row > .split > :first-child, .work > .split > :first-child { font-weight:600 }
 .row:hover > .split > :first-child { color:var(--hint) }
@@ -125,12 +133,13 @@ section + section { margin-top:24px }
 .state { font-size:14px }
 :where(.state) { color:var(--heading) }
 .row:has(> .meta, > .muted) { min-height:66px }
-.pack-row { display:grid; grid-template-columns:24px minmax(0,1fr); gap:4px }
+.row.pack-row { display:grid; grid-template-columns:24px minmax(0,1fr); gap:4px }
 .pack-row[hidden] { display:none }
 .pack-search { color:inherit; background:transparent; border:1px solid var(--line); padding:4px 8px; margin-bottom:8px }
 .pack-tags { grid-column:2; display:flex; flex-wrap:wrap; gap:8px }
 .pack-tag { color:var(--muted); font-size:inherit; width:auto }
-.pack-row > .row { border:0; margin:0; padding:0; min-height:0 }
+main .pack-row > button.row { margin:-4px; padding:4px; width:calc(100% + 8px); min-height:0 }
+.pack-row > .row::after { content:none }
 .pack-pin { align-self:start; text-align:center; opacity:0 }
 .pack-pin[aria-pressed="true"] { color:var(--text) }
 .pack-pin[aria-pressed="true"], .pack-row:hover .pack-pin, .pack-row:focus-within .pack-pin { opacity:1 }
@@ -141,13 +150,12 @@ section + section { margin-top:24px }
 .row > .meta { display:block }
 .need-text { font-weight:600 }
 .now hr { border:0; border-top:1px solid var(--frame); margin:10px 0 0 }
-.now .work:has(+ hr) { border-bottom:0 }
 .now i { font-style:normal }
 .now .story-preview { cursor:auto }
 .story { font-size:16px; white-space:pre-wrap; overflow-wrap:anywhere }
 .need-details { white-space:pre-wrap; margin:8px 0; color:var(--detail) }
 a { color:var(--hint) }
-.selected { color:var(--hint); background:var(--selected); border-radius:8px }
+.selected { color:var(--hint); background:var(--selected); border-radius:8px; margin:0 -6px; padding:0 6px }
 section:has(h2 button) { cursor:pointer }
 .bar { height:6px; background:var(--frame); border-radius:5px; overflow:hidden; margin:8px 0 }
 .bar span { display:block; height:100%; background:currentColor; border-radius:inherit }
@@ -199,7 +207,27 @@ li:last-child { border-color:transparent; padding-bottom:0 }
 li::before { content:""; position:absolute; left:-7px; top:4px; width:12px; height:12px; border-radius:50%; background:var(--background); border:2px solid var(--step-next); box-sizing:border-box }
 li.past::before { background:var(--step-done); border-color:var(--step-done) }
 li.current::before { background:var(--running); border-color:var(--running); box-shadow:0 0 0 4px color-mix(in srgb,var(--running) 20%,transparent) }
-li .row { border:0; margin:0; padding:3px 0; font-size:13.5px }
+li .row { margin:0 -12px; padding:3px 12px; font-size:13.5px }
+li .row::after { content:none }
+.day { margin-bottom:30px }
+.day + .day { margin-top:0 }
+.day > h2 { gap:0; margin-bottom:6px }
+.day > h2::after { flex:0 1 45%; margin-left:16px; background:linear-gradient(90deg,#34485E,#34485E00) }
+.it { display:grid; min-height:66px; grid-template-columns:18px minmax(0,1fr) 128px; gap:14px; align-items:center; border-radius:8px }
+:is(main,dialog) .it { margin:0 -12px; padding:10px 12px; width:calc(100% + 24px) }
+.it > span { min-width:0 }
+.it b { display:block; font-weight:600; font-size:15px }
+.it > span > small { display:block; color:var(--muted); font-size:13px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
+.it .stt span { display:block; color:var(--heading) }
+button.it:hover b { color:var(--hint) }
+.it.off b, button.it.off:hover b { color:var(--quiet); font-weight:400 }
+.it.off small { color:var(--quiet) }
+.kd { width:18px; height:18px; fill:none; stroke-width:1.3; stroke-linecap:round; stroke-linejoin:round }
+.kd.goal { stroke:var(--goal) }
+.kd.milestone { stroke:var(--milestone) }
+.kd.task { stroke:var(--task) }
+.kd.backlog { stroke:var(--backlog) }
+.it.off .kd { opacity:.5 }
 @container (max-width:640px) {
   .grid { grid-template-columns:minmax(0,1fr) }
   .counts { grid-template-columns:repeat(2,minmax(0,1fr)) }
@@ -208,10 +236,34 @@ li .row { border:0; margin:0; padding:3px 0; font-size:13.5px }
 }
 @media (max-width:700px) {
   body { grid-template-columns:100%; grid-template-rows:auto minmax(0,1fr) auto }
-  nav { grid-row:1; display:flex; align-items:center; gap:4px; overflow-x:auto; padding:8px; border-bottom:1px solid var(--frame) }
-  nav h1, nav h2 { padding:2px 10px; white-space:nowrap }
-  nav button { flex:0 0 auto; width:max-content; max-width:220px }
-  nav .child-page { padding-left:8px }
+  nav { grid-row:1; max-height:75dvh; overflow:auto; padding:0; border-bottom:1px solid var(--frame) }
+  nav h1 { display:none }
+  nav h2 { margin:8px 18px 2px; padding:0; color:var(--muted); font-weight:500 }
+  nav button { display:flex; padding:9px 18px 9px 28px; border-radius:0 }
+  nav .child-page { padding-left:40px }
+  nav small { margin-left:8px }
+  nav .nav-name { flex:0 1 auto; margin-right:auto }
+  .top > summary { padding:14px 18px; color:var(--text) }
+  .fold { border-bottom:1px solid var(--row-line); padding:11px 0 }
+  .fold > summary { display:flex; gap:9px; align-items:center }
+  summary { list-style:none; cursor:pointer; font-weight:600; color:var(--heading) }
+  summary::-webkit-details-marker { display:none }
+  summary::before { content:"›"; font-size:20px; line-height:1; color:var(--quiet); width:10px; transition:.1s }
+  details[open] > summary::before { transform:rotate(90deg) }
+  .top > summary { display:flex; gap:9px; align-items:center }
+  summary :is(i,small) { font-style:normal; font-weight:400; margin-left:auto }
+  .top summary small ~ small { margin-left:0 }
+  .top summary .nav-name { margin-right:auto }
+  .fold.need { border:1px solid color-mix(in srgb,var(--owner) 33%,transparent); background:var(--needs); border-radius:10px; padding:11px 14px; margin:10px 0 }
+  .fold.need > summary { color:var(--owner) }
+  .fold > section { margin:8px 0 0 }
+  .fold > .needs.attention { background:none; border:0; padding:0 }
+  /* The summary is the heading. Its button stays reachable and shows when it has the keyboard. */
+  .fold > section > :is(h2, button[data-id^="card:"]):not(:focus-within, :focus) { position:absolute; width:1px; height:1px; margin:0; padding:0; overflow:hidden; clip-path:inset(50%) }
+  .day { margin:0 }
+  .day > .it:last-child::after { content:none }
+  :is(main,dialog) .it { grid-template-columns:18px minmax(0,1fr) }
+  .it .stt { grid-column:2; grid-row:2; display:flex; gap:10px; align-items:baseline; margin-top:-8px }
   #nav-edge { display:none }
   dialog { width:100% }
   #panel-edge { display:none }

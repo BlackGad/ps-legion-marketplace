@@ -338,7 +338,7 @@ def dashboard_view(data: Dashboard, *, by: str) -> View:
 
 def _page(cells: WorkCells, project: DashboardProject, page: str, details: ProjectDetails, packs: PacksByItem) -> View:
     if page == "history":
-        boxes = history_boxes(details, packs)
+        boxes = history_boxes(details, packs, cells.data.read_at.astimezone().date())
         empty = "Loading…" if details.history is None else "Not known" if details.history.problems else "No closed items."
         body = BoxGrid([boxes]) if boxes else Lines([empty])
     else:

@@ -12,7 +12,7 @@ from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing, suppress
 from dataclasses import replace
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from io import BytesIO, StringIO
 from pathlib import Path
 from threading import Event
@@ -49,7 +49,7 @@ from legion.core import _place
 from legion.core._atomic_write import atomic_write_bytes, retry_busy
 from legion.core._home import dispatch_journal, repo_key, repository_notes_path
 from legion.core._run import RunResult, TransferLimitError
-from legion.core._strategy_models import MilestoneStage
+from legion.core._strategy_models import ClosedItem, MilestoneStage
 from legion.host import _text_parts
 from legion.host._dashboard_door import DashboardDoor
 from legion.host._health import Health
@@ -59,13 +59,13 @@ from legion.host._service_state import ServiceState
 from legion.mcp._context_view import read_context
 from legion.mcp._paging import Page
 from legion.reports._dashboard import DashboardGroup, DashboardReport
-from legion.reports._dashboard_history import history_lines
+from legion.reports._dashboard_history import history_days, history_lines
 from legion.reports._dashboard_roadmap import CLOSING_STEPS
 from legion.reports._report import ReportError
 from legion.services.artifacts import _project_docs
 from legion.services.artifacts._packs import Packs
 from legion.services.dashboard import _reader as dashboard_reader
-from legion.services.dashboard._models import Dashboard, DashboardProject
+from legion.services.dashboard._models import Dashboard, DashboardProject, ProjectDetails
 from legion.services.dispatch import read_dispatches
 from legion.services.post.letters import (
     InboxListing,
@@ -74,6 +74,7 @@ from legion.services.post.letters import (
     PostError,
 )
 from legion.services.sessions._reads import Reads
+from legion.services.strategy._read import ClosedList
 from legion.services.takeover.brief import takeover_brief
 from legion.services.takeover.dispatches import dispatch_status
 from prompt_toolkit.application import Application, get_app_session
@@ -189,7 +190,7 @@ def test_history_page_reads_one_list_and_shows_only_the_opened_text(tmp_path: Pa
     assert any(entry.id == f"project:{address}" and entry.badge.text == "2" for entry in book.entries)
     page = book.view(f"project:{address}")
     drawing = drawn_view(page)
-    for text in ("March 2026", "January 2026", "Spring shop", "Winter shop", "dropped", "1 milestone"):
+    for text in ("Saturday, 14 March", "Sunday, 4 January", "goal  Spring shop", "goal  Winter shop", "dropped", "1 milestone"):
         assert text in drawing
     assert drawing.index("Spring shop") < drawing.index("Winter shop")
     assert "Private words" not in drawing
@@ -262,6 +263,32 @@ def test_history_goal_reads_in_plain_words(place: DashboardHome) -> None:
     assert all(label not in panel for label in ("---", "legion-history", GOAL, "not recorded", "2026-07-19T10"))
 
 
+def test_history_days_follow_the_owners_local_time() -> None:
+    def closed(number: int, title: str, when: str) -> ClosedItem:
+        # A time is the owner's local time; a day alone is an old row without one.
+        stamp = datetime.fromisoformat(when).astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ") if "T" in when else None
+        return ClosedItem(id=str(number), kind="task", title=title, date=when if stamp is None else stamp[:10], outcome="done", why="", closed=stamp)
+
+    items = [
+        closed(1, "Just after midnight", "2026-12-30T00:05"),
+        closed(2, "Just before midnight", "2026-12-29T23:55"),
+        closed(3, "Older row", "2026-12-29"),
+        closed(4, "This year", "2026-12-20T12:00"),
+        closed(5, "Last year", "2025-12-31T12:00"),
+        closed(6, "No such day", "2025-13-45"),
+    ]
+    details = ProjectDetails.model_construct(id="shop", history=ClosedList(items, [], {}, None))
+    days = history_days(details, {}, date(2026, 12, 30))
+    assert [(day.label, [row.title for row in day.rows]) for day in days] == [
+        ("Today", ["Just after midnight"]),
+        ("Yesterday", ["Just before midnight", "Older row"]),
+        ("Sunday, 20 December", ["This year"]),
+        ("2025-13-45", ["No such day"]),
+        ("Wednesday, 31 December 2025", ["Last year"]),
+    ]
+    assert history_days(ProjectDetails.model_construct(id="shop", history=ClosedList([], [], {}, None)), {}, date(2026, 12, 30)) == []
+
+
 def test_history_text_changed_by_hand_is_still_shown() -> None:
     header = '---\r\nlegion-history: 1\r\nkind: "goal"\r\nresult: 7\r\ndescription: ["keep me"]\r\n---\r'
     assert [cell.text for cell in history_lines(header)] == ["result: 7", 'description: ["keep me"]']
@@ -303,7 +330,7 @@ def test_live_history_closes_an_open_panel_when_its_file_is_damaged(place: Dashb
                 pipe.send_text("\x1b[B\r")
                 see("History")
                 pipe.send_text("\x1b[D" + "\x1b[B" * 4 + "\r")
-                see("March 2026")
+                see("Saturday, 14 March")
                 pipe.send_text("\x1b[C\x1b[C\r")
                 see("Prices are up to date.")
                 file.write_text("---\nlegion-history: broken\n", encoding="utf-8")
@@ -2705,7 +2732,7 @@ def pack_history_panel(place: DashboardHome, shop: Path, name: str = "Shop work"
     address = f"{repo_key(shop)}/history"
     page = DashboardPage(report(place), color=False).read(address).view(f"project:{address}")
     rows = [row for grid in page.pieces if isinstance(grid, BoxGrid) for column in grid.columns for box in column for row in box.rows]
-    row = next(row for row in rows if name in row.label.text)
+    row = next(row for row in rows if any(name in part.text for part in row.label.parts))
     assert row.detail is not None
     return drawn_view(row.detail)
 

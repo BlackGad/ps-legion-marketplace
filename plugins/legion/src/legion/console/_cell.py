@@ -24,6 +24,10 @@ CellRole = Literal[
     "column",
     "section",
     "strong",
+    "goal",
+    "milestone",
+    "task",
+    "backlog",
 ]
 Mark = Literal["account", "pool_member", "current", "running", "review", "done", "waiting", "low", "missing", "add", "bullet", "more", "filled", "unfilled"]
 

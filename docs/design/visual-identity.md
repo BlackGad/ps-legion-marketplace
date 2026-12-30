@@ -118,7 +118,7 @@ Straight lines, right angles and free space. Lines are thin.
 | Arrow | Which way messages go | `⇄` `→` `←` |
 | Dot | An account, in the colour of its tool | `●` |
 | Mark of a state | Where a step or a goal stands. **Not built** in this look | [One set for each place](#marks-of-a-state) |
-| Signs of the four kinds | Goal, milestone, task, backlog item. **Not built** | `◎` `⚑` `☑` `▤` |
+| Signs of the four kinds | Goal, milestone, task, backlog item. **Built** as [icons](#kinds-and-icons) in the browser's History; the signs in the terminal are **not built** | `◎` `⚑` `☑` `▤` |
 | Star | A pinned artifact | `★` |
 | Row of small bars | How much is left | `▰▰▰▰▰▰▰▱▱▱` |
 | Double line | Belongs to the header only | `═══` |
@@ -1008,6 +1008,8 @@ Service ────────────────────────
 
 **Not built.** The page layouts and list and preview changes below include the approved terminal pages All work, Project, Goals, Backlog, Artifacts and History, and the browser pages All work, Project and Goals. The decisions on individual features still apply where a whole drawing is **proposed**. What is undecided stands under [Open points](#open-points).
 
+**Built.** A row, card or heading that lights up under the pointer, when chosen or with keyboard focus has round corners and room around its text, and the text does not move. The line between two rows starts and ends with the text. The lit box is 12 pixels wider on each side, and the lines directly above and below it are hidden. [On a phone](#on-a-phone) the page list and the sections fold.
+
 **Built.** The current layout shows the [milestone in work and the paused and planned goal counts](dashboard.md#one-project), and [what a window on Stand by is waiting for](dashboard.md#each-window).
 
 The dashboard is quiet by default and expressive when something matters. This look replaces the one in [Dashboard](#dashboard), in the browser and in the terminal. [The dashboard document](dashboard.md) owns the facts, the addresses and how the page stays fresh.
@@ -1059,6 +1061,8 @@ A state always has a word or a different shape, not only a colour. In the browse
 ### Kinds and icons
 
 In the browser each kind has one icon. It stands in a column of its own, 18 pixels wide. Hover and screen readers get the word. The terminal has the [signs](#lines-and-shapes) `◎` goal, `⚑` milestone, `☑` task and `▤` backlog item in the colour of the kind. Nothing else uses them, and the preview says the word.
+
+**Built** in History: the browser's four icons and their colours. The terminal's History writes `goal`, `milestone`, `task` or `backlog` in the colour of the kind before the title instead of a sign. The icons on other pages and the terminal's signs are **not built**.
 
 That column holds something else in three places: the state in Goals, the star in Artifacts and the kind of the task in Now.
 
@@ -1132,7 +1136,7 @@ One Row line of 1 pixel separates rows. The last row of a group has none.
 
 ### The overviews: All work and Project
 
-**Built navigation.** The browser starts the page list at 210 pixels and remembers its width across reloads when browser storage is available. Drag its edge or focus the separator and use Left and Right. Double-click the edge to reset it. Home and End move it to the limits. It takes 130 to 480 pixels and leaves at least 300 for the content. At 700 pixels and below it scrolls sideways above the page. The marked page moves into view on a page change. Names wrap between words. A long word ends in an ellipsis, and hovering shows the full name.
+**Built navigation.** The browser starts the page list at 210 pixels and remembers its width across reloads when browser storage is available. Drag its edge or focus the separator and use Left and Right. Double-click the edge to reset it. Home and End move it to the limits. It takes 130 to 480 pixels and leaves at least 300 for the content. At 700 pixels and below the list [folds into one line](#on-a-phone) above the page. Names wrap between words. A long word ends in an ellipsis, and hovering shows the full name.
 
 The browser has no frames around the sections of All work, a project or a Guardian. Only Needs you, the limits boxes and the story of the open chats have one. The terminal has the same sections in the same places, each in a quiet frame with its title in the frame line. In All work, Limits and Now are only headings above their boxes.
 
@@ -1259,7 +1263,17 @@ Today  29 December ────────                 │ Newsletter      
 - **A list that cannot be read closes nothing.** An open item stays on the screen, and a refresh closes it only when it is really gone.
 - **Keys** are those of [the dashboard](dashboard.md#keys). With the focus on a list, Up and Down choose a row, Enter shows it and Esc closes the preview.
 
-In a window up to 700 pixels wide, the list of pages scrolls sideways above the page. The layout inside the page follows the space left for its content:
+#### On a phone
+
+**Built.** In a browser window up to 700 pixels wide:
+
+- The page list is one line with the page you are on and its numbers. A tap opens the list, and choosing a page closes it.
+- A tap on a section heading folds or opens the section. The choice stays after a refresh and a reload.
+- Needs you starts open, and so does the first project or section with running work. A list page opens its first section. The rest starts closed and shows its number or the one thing that matters: Limits shows the lowest one.
+
+Wider windows fold nothing.
+
+The layout inside the page follows the space left for its content:
 
 | Space in the browser | What changes |
 | --- | --- |
@@ -1375,6 +1389,8 @@ shop › Artifacts
 #### History
 
 The browser page as a whole is **proposed**.
+
+**Built,** in the terminal and the browser: one heading for each day of the owner's local time, the newest first: "Today", "Yesterday", then "Saturday, 20 December", with the year only when it is not this year. A row has its kind, its title, any outcome other than done at the right, and what was inside. The browser shows the kind as an [icon](#kinds-and-icons), with the word for hover and screen readers. **Not built:** the filters, the date beside the heading, the time, the line about what came out and the preview beside the list.
 
 ```text
 shop › History

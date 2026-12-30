@@ -1,14 +1,16 @@
 import json
-from calendar import month_name
+from calendar import day_name, month_name
 from collections import Counter
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date, datetime, timedelta
 from itertools import groupby
+from typing import Literal
 
 from legion.console import Cell, Lines, View
 from legion.console._box import Box
 from legion.console._box_row import BoxRow
 from legion.console._cell import CellRole
+from legion.core._strategy_models import ClosedItem
 from legion.reports._dashboard_artifacts import PacksByItem, pack_links, pack_notes
 from legion.services.dashboard._models import ProjectDetails
 from legion.services.strategy import _history
@@ -23,8 +25,7 @@ class MarkdownText:
 @dataclass(frozen=True)
 class HistoryRow:
     id: str
-    day: str
-    kind: str
+    kind: Literal["goal", "milestone", "task", "backlog"]
     title: str
     outcome: str
     when: str
@@ -35,14 +36,40 @@ class HistoryRow:
     packs: list[dict[str, str]]
 
 
-def history_months(details: ProjectDetails, packs: PacksByItem) -> dict[str, list[HistoryRow]]:
-    months: dict[str, list[HistoryRow]] = {}
+@dataclass(frozen=True)
+class HistoryDay:
+    id: str
+    label: str
+    rows: list[HistoryRow]
+
+
+# The day on the owner's clock. A row of an old table has a date only.
+def _day(item: ClosedItem) -> str:
+    return datetime.fromisoformat(item.closed).astimezone().date().isoformat() if item.closed else item.date
+
+
+def _day_words(day: str, today: date) -> tuple[str, str]:
+    try:
+        when = date.fromisoformat(day)
+    except ValueError:
+        return day, day
+    written = f"{when.day} {month_name[when.month]} {when.year}"
+    if when == today:
+        return "Today", written
+    if when == today - timedelta(days=1):
+        return "Yesterday", written
+    year = "" if when.year == today.year else f" {when.year}"
+    return f"{day_name[when.weekday()]}, {when.day} {month_name[when.month]}{year}", written
+
+
+def history_days(details: ProjectDetails, packs: PacksByItem, today: date) -> list[HistoryDay]:
+    days: list[HistoryDay] = []
     if details.history is None:
-        return months
-    for month, items in groupby(details.history.items, key=lambda item: item.date[:7]):
-        year, number = month.split("-")
-        label = f"{month_name[int(number)]} {year}" if 1 <= int(number) <= 12 else month
-        seen: Counter[str] = Counter()
+        return days
+    seen: Counter[str] = Counter()
+    newest = sorted(details.history.items, key=lambda item: (_day(item), item.closed or ""), reverse=True)
+    for day, items in groupby(newest, key=_day):
+        label, written = _day_words(day, today)
         rows = []
         for item in items:
             identity = json.dumps([item.kind, item.id, item.date, item.file, item.title, item.closed, item.parent])
@@ -53,11 +80,10 @@ def history_months(details: ProjectDetails, packs: PacksByItem) -> dict[str, lis
             rows.append(
                 HistoryRow(
                     id=f"{identity}:{seen[identity]}",
-                    day=item.date[8:],
                     kind=item.kind,
                     title=item.title,
                     outcome=item.outcome,
-                    when=f"{int(item.date[8:])} {label}",
+                    when=written,
                     inside=item.inside,
                     why=item.why,
                     address=f"{details.id}/history/{item.file.removeprefix('history/')}" if item.file else "",
@@ -65,8 +91,8 @@ def history_months(details: ProjectDetails, packs: PacksByItem) -> dict[str, lis
                     packs=linked,
                 )
             )
-        months[label] = rows
-    return months
+        days.append(HistoryDay(day, label, rows))
+    return days
 
 
 _FACT_LABELS = {
@@ -179,7 +205,7 @@ def history_detail(details: ProjectDetails) -> list[Cell | MarkdownText]:
     return history_lines(opened.text) if opened and opened.text is not None else []
 
 
-def history_boxes(details: ProjectDetails, packs: PacksByItem) -> list[Box]:
+def history_boxes(details: ProjectDetails, packs: PacksByItem, today: date) -> list[Box]:
     opened = details.history.opened if details.history else None
     content: list[Cell] = []
     for line in history_detail(details):
@@ -188,16 +214,17 @@ def history_boxes(details: ProjectDetails, packs: PacksByItem) -> list[Box]:
         else:
             content.append(line)
     boxes = []
-    for month, rows in history_months(details, packs).items():
+    for day in history_days(details, packs, today):
         entries = []
-        for item in rows:
-            title = f"{item.day}  {item.kind}  {item.title}"
+        for item in day.rows:
+            gone = item.outcome in ("dropped", "removed")
+            title = Cell(parts=[Cell(item.kind, role=item.kind), Cell("  "), Cell(item.title, role="muted" if gone else None)])
             state = Cell(item.outcome, role="muted") if item.outcome != "done" else Cell()
             notes = [Cell(item.inside, role="muted")] if item.inside else []
             notes.extend(pack_notes(item.packs))
             loaded = opened is not None and item.address == f"{details.id}/history/{opened.name}"
             if loaded and opened and opened.problem:
-                entries.append(BoxRow(Cell(title), state, notes, id=item.id))
+                entries.append(BoxRow(title, state, notes, id=item.id))
                 continue
             body = [Cell(item.why)] if item.why and (item.legacy or not loaded) else []
             if loaded:
@@ -211,6 +238,6 @@ def history_boxes(details: ProjectDetails, packs: PacksByItem) -> list[Box]:
                     Lines(body),
                 ]
             )
-            entries.append(BoxRow(Cell(title), state, notes, id=item.id, detail=panel, context=item.address))
-        boxes.append(Box(f"history:{month}", Cell(month), entries))
+            entries.append(BoxRow(title, state, notes, id=item.id, detail=panel, context=item.address))
+        boxes.append(Box(f"history:{day.id}", Cell(day.label), entries))
     return boxes
