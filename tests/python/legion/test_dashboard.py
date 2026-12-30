@@ -3173,7 +3173,7 @@ def test_open_work_items_show_their_artifacts(place: DashboardHome) -> None:
     backlog_panel = drawn_view(backlog_row.detail)
     assert "Consider this later." in backlog_panel
     assert "Artifacts\nGift card notes" in backlog_panel
-    artifacts = browser_read(place, f"{key}/artifacts")["display"]["artifacts"]["packs"]
+    artifacts = browser_read(place, f"{key}/artifacts")["display"]["artifacts"]["rows"]
     assert any(pack["title"] == "Old notes" for pack in artifacts)
 
 
@@ -3209,7 +3209,7 @@ def test_packs_of_items_closed_inside_a_goal_stay_on_the_artifacts_page(place: D
     assert "Task evidence" not in panel
     assert "Milestone evidence" not in panel
     reading = browser_read(place, f"{repo_key(shop)}/artifacts")
-    assert {pack["title"] for pack in reading["display"]["artifacts"]["packs"]} == {"Goal evidence", "Task evidence", "Milestone evidence"}
+    assert {pack["title"] for pack in reading["display"]["artifacts"]["rows"]} == {"Goal evidence", "Task evidence", "Milestone evidence"}
 
 
 def terminal_project(place: DashboardHome, monkeypatch: pytest.MonkeyPatch, check: Callable[[PipeInput, Callable[[str], list[str]]], None], *, columns: int, rows: int, interval: float = 2) -> None:
@@ -3388,7 +3388,7 @@ def test_a_guardian_that_needs_repair_still_shows_its_packs(place: DashboardHome
 
     reading = browser_read(place, "guardian:river/artifacts")
     assert reading["display"]["guardian_repairs"]["ids"] == ["river"]
-    assert reading["display"]["artifacts"]["packs"][0]["title"] == "Evidence"
+    assert reading["display"]["artifacts"]["rows"][0]["title"] == "Evidence"
 
 
 def test_packs_stay_after_a_new_name(place: DashboardHome) -> None:
@@ -3414,7 +3414,7 @@ def test_an_opened_pack_shows_names_and_sizes_and_reads_no_file(place: Dashboard
     read_file = Mock(side_effect=AssertionError("The file was not opened"))
     monkeypatch.setattr(Packs, "read", read_file)
     display = browser_read(place, address)["display"]["artifacts"]
-    assert display["packs"][0]["files"][0]["size"] == 15
+    assert display["rows"][0]["files"][0]["size"] == 15
     view = DashboardPage(report(place), color=False).read(address).view(f"project:{address}")
     (grid,) = (piece for piece in view.pieces if isinstance(piece, BoxGrid))
     detail = grid.columns[0][0].rows[0].detail
@@ -3431,7 +3431,7 @@ def test_the_json_answer_does_not_list_packs(place: DashboardHome) -> None:
     artifact(shop)
     after = report(place, project=shop).read().data.model_dump(exclude={"read_at"})
     assert before == after
-    assert browser_read(place, repo_key(shop))["display"]["artifacts"]["packs"][0]["title"] == "Evidence"
+    assert browser_read(place, repo_key(shop))["display"]["artifacts"]["rows"][0]["title"] == "Evidence"
 
 
 def test_a_removed_file_closes_only_its_panel(place: DashboardHome, monkeypatch: pytest.MonkeyPatch) -> None:

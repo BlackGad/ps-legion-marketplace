@@ -120,6 +120,8 @@ The chosen entry keeps its background. The pointer marks where the arrows act in
 
 From 100 columns the widgets can stand side by side, and the details open from the right. In a narrower window the cards stack and the details cover them. Below 80 columns the scrollable list stands above the widgets. All projects and Guardians can be opened at every width.
 
+In terminal History, Left and Right change the filter. Enter on Custom range edits From then To. Esc cancels an unfinished range.
+
 In terminal Backlog, Up and Down choose a row, Enter shows its preview, Esc closes it, and Left and Right choose a visible filter. The preview follows the row and closes if the filter hides it. Enter again moves to preview actions. At 100 columns or more the preview sits beside the list. From the browser preview’s close button, Up and Down move from the chosen row while the list is visible, or scroll the preview while it covers the list.
 
 ### Rules of the content

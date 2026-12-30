@@ -159,7 +159,7 @@ class WidgetPage:
                 text = "[Enter] Keep date  [Esc] Cancel"
             elif self.range_selected:
                 text = "[←→] Filter  [Enter] Set dates  [↑↓] Choose rows"
-            elif (box := self._box()) and (box.filters or box.searchable) and self._list_has_focus(get_app().output.get_size().columns):
+            elif (box := self._box()) and box.is_list and self._list_has_focus(get_app().output.get_size().columns):
                 escape = "Close" if self.opener else "Clear" if self.query else "Back"
                 text = f"[↑↓] Choose  [Enter] Show  [Esc] {escape}"
                 if box.filters:
@@ -209,10 +209,10 @@ class WidgetPage:
     def _apply_search(self) -> None:
         self.view = self.unfiltered_view
         words = normalize("NFC", self.query.lower()).split()
-        if any(box.filters or box.searchable for box in self._boxes()):
+        if any(box.is_list for box in self._boxes()):
             pieces = []
             for piece in self.view.pieces:
-                if isinstance(piece, BoxGrid) and ((box := piece.columns[0][0]).filters or box.searchable):
+                if isinstance(piece, BoxGrid) and (box := piece.columns[0][0]).is_list:
                     if box.id == "artifacts" and self.filter == "pinned":
                         self._check_pin_filter(box, words)
                     chosen = "custom" if self.range_selected else self.filter
@@ -420,7 +420,7 @@ class WidgetPage:
         self._close_details()
         self.offset = self.panel_offset = 0
         self.focus = "box" if self.box else "list"
-        if (box := self._box()) and (box.filters or box.searchable):
+        if (box := self._box()) and box.is_list:
             self._focus_box(box.id, row=0)
         self.follow = True
         self._refresh()
@@ -506,7 +506,7 @@ class WidgetPage:
     def _arrow(self, event: KeyPressEvent) -> None:
         key = event.key_sequence[0].key
         step = -1 if key == "up" else 1
-        if (box := self._box()) and (box.filters or box.searchable) and self._list_has_focus(event.app.output.get_size().columns):
+        if (box := self._box()) and box.is_list and self._list_has_focus(event.app.output.get_size().columns):
             self._list_arrow(box, key)
             return
         if self.opener:
@@ -584,7 +584,7 @@ class WidgetPage:
             self.searching = False
             return
         if self.opener:
-            if (box := self._box()) and (box.filters or box.searchable) and not self.preview_actions and (self._list_has_focus(event.app.output.get_size().columns) or not self.panel_row):
+            if (box := self._box()) and box.is_list and not self.preview_actions and (self._list_has_focus(event.app.output.get_size().columns) or not self.panel_row):
                 self.preview_actions = True
                 rows = _panel_rows(self._details())
                 self.panel_row = rows[0].id if rows else ""
@@ -694,7 +694,7 @@ class WidgetPage:
             sidebar.append(Text(_style.RULE * width, _style.BORDER))
             height = max(1, height - len(sidebar))
         detail = self._details()
-        split_list = bool((box := self._box()) and (box.filters or box.searchable) and detail is not None)
+        split_list = bool((box := self._box()) and box.is_list and detail is not None)
         content = width - (side + 2 if wide else 0)
         panel = (min(content - 43, content * 57 // 100) if split_list else width * 2 // 5) if detail is not None and width >= _SPLIT_PREVIEW_WIDTH else 0
         selected = self.box if self.focus == "box" else f"{self.box}/{self.row}" if self.focus == "row" else ""

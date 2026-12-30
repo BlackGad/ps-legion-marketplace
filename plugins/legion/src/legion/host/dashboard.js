@@ -10,7 +10,7 @@ const tabKey = "legion-dashboard-tab";
 let key, timer, reading = false, changed = false, attempt = 0;
 let by, selection, data, work, known, display, projectView, historyPage, artifacts, documentsPage, activeFile, roles, guardianRepairs, quietIds, overviewNeeds, overview, workById, previous;
 const addresses = [];
-let packEmpty, packRows = [], packPage;
+let packEmpty, packRows = [];
 let pinFocus;
 let listFilter = "all", previewScroll = 0;
 let rangeDates = [];
@@ -787,8 +787,8 @@ function drawPanel(previousPreview) {
   if (selection.endsWith("/backlog")) return drawListPreview(projectView?.backlog, backlogPreview, previousPreview);
   if (selection.endsWith("/goals")) return drawListPreview(projectView?.goals_page, goalsPreview, previousPreview, goalOpening);
   if (selection.endsWith("/history")) return drawListPreview(historyPage, historyPreview, previousPreview, historyOpening);
-  if (selection.endsWith("/documents")) return drawListPreview(documentsPage, fileListPreview, previousPreview, documentOpening);
-  if (selection.endsWith("/artifacts")) return drawListPreview(packPage, fileListPreview, previousPreview, packOpening);
+  if (selection.endsWith("/documents")) return drawListPreview(documentsPage, fileListPreview, previousPreview, fileOpening);
+  if (selection.endsWith("/artifacts")) return drawListPreview(artifacts, fileListPreview, previousPreview, fileOpening);
   view.querySelector("[data-selected]")?.removeAttribute("data-selected");
   let notice;
   while (addresses.length) {
@@ -813,7 +813,7 @@ function drawPanel(previousPreview) {
 
 function ownerWords(id) {
   const shelf = data.project.id + "/goals";
-  button(details, "show-in-goals", "View in Goals", () => choose("project:" + shelf, {id, place:shelf + "/" + id, source:"goals:" + id}), "work-detail");
+  button(details, "show-in-goals", "View in Goals", () => choose("project:" + shelf, {id, place:shelf + "/" + id, source:id}), "work-detail");
   const words = projectView?.opened_words;
   if (words?.id !== id || readPlace() !== shelf + "/" + id) return;
   if (words.error) element("div", details, words.error, "muted");
@@ -892,9 +892,9 @@ function filterPacks() {
   if (!packEmpty) return;
   const words = searchForm(packSearch.value).split(/[\p{White_Space}\x1c-\x1f]+/u).filter(Boolean);
   for (const [pack, row] of packRows) {
-    const text = searchForm(pack.searchText || pack.title + " " + (pack.description || ""));
+    const text = searchForm(pack.searchText || pack.title + " " + (pack.subtitle || ""));
     row.hidden = !words.every(word =>
-      pack.searchTags && word.startsWith("#") ? pack.searchTags.some(tag => searchForm(tag).startsWith(word.slice(1))) : text.includes(word));
+      pack.tags && word.startsWith("#") ? pack.searchTags?.some(tag => searchForm(tag).startsWith(word.slice(1))) : text.includes(word));
   }
   const noResults = words.length > 0 && !packRows.some(([, row]) => !row.hidden);
   packEmpty.hidden = !noResults || !packRows.length;
@@ -902,9 +902,9 @@ function filterPacks() {
 }
 
 function artifactsView() {
-  const {packs = [], problems = [], filters} = artifacts;
+  const {rows = [], problems = []} = artifacts;
   const tags = element("span", view, null, "pack-tags");
-  for (const tag of [...new Set(packs.flatMap(pack => pack.tags || []))].sort()) {
+  for (const tag of [...new Set(rows.flatMap(pack => pack.searchTags || []))].sort()) {
     button(tags, "tag:" + tag, "#" + tag, () => {
       packSearch.value = "#" + tag;
       packSearch.focus();
@@ -912,13 +912,7 @@ function artifactsView() {
     }, "pack-tag");
   }
   for (const problem of problems) element("div", view, problem.message, "low");
-  packPage = {
-    rows:packs.map(pack => ({...pack, id:"pack:" + pack.address, place:pack.address, value:pack.fileCount,
-      subtitle:pack.description,
-      searchTags:pack.tags || [], tags:pack.pinned ? ["all", "pinned"] : ["all"]})),
-    filters, read_failed:problems.length > 0, empty:"No artifacts yet.",
-  };
-  listView(packPage, "artifacts", (list, pack) => {
+  listView(artifacts, "artifacts", (list, pack) => {
     const row = element("div", list, null, "pack-row");
     const star = button(row, "pin:" + pack.address, null, event => {
       if (event.detail < 2) return pinPack(pack, event.detail === 0);
@@ -1171,11 +1165,10 @@ function listView(page, name, wrap) {
       if (row.day) parent.dataset.day = row.day;
       element("small", element("h2", parent, row.group_label || group), row.group_date || visible.filter(item => item.group === group).length);
     }
-    const source = history || searchable ? row.id : name + ":" + row.id;
-    const node = button(wrap ? wrap(parent, row) : parent, source, null, () => {
+    const node = button(wrap ? wrap(parent, row) : parent, row.id, null, () => {
       if ((addresses[0]?.root || addresses[0]?.id) === row.id) return closePanel();
       previewScroll = 0;
-      openDetail({id:row.id, place:wrap ? undefined : row.place, source});
+      openDetail({id:row.id, place:row.place, source:row.id});
       remember();
       find("close-preview")?.focus({preventScroll:true});
     }, "it" + (wrap ? " pack-open" : name === "goals" ? " goal-state " + row.mark : row.value === "removed" ? " off" : ""));
@@ -1186,7 +1179,7 @@ function listView(page, name, wrap) {
     const text = element("span", node);
     element("b", text, row.title);
     const subtitle = element("small", text, row.subtitle);
-    if (wrap && row.searchTags.length) element("span", subtitle, row.searchTags.map(tag => "#" + tag).join("  "), "pack-row-tags");
+    if (wrap && row.searchTags?.length) element("span", subtitle, row.searchTags.map(tag => "#" + tag).join("  "), "pack-row-tags");
     const state = element("span", node, null, "stt");
     element("span", state, row.value);
     if (row.tally || row.date) element("small", state, row.tally || row.date);
@@ -1206,7 +1199,7 @@ function goalOpening(page, address) {
   const opened = page.requested === address.id ? page.preview : null;
   if (opened) {
     address.root = opened.id;
-    address.source = "goals:" + opened.id;
+    address.source = opened.id;
   }
   return {row:page.rows?.find(row => row.id === (address.root || address.id)), opened,
     waiting:(!opened && (page.read_failed || page.requested !== address.id)),
@@ -1227,15 +1220,10 @@ function historyOpening(page, address) {
     problem:page.failed === address.place ? page.problem : ""};
 }
 
-function documentOpening(page, address) {
+function fileOpening(page, address) {
   const row = page.rows?.find(row => row.id === address.id);
-  return {row, opened:row, waiting:page.failed, unavailable:"The item is no longer shown."};
-}
-
-function packOpening(page, address) {
-  const row = page.rows.find(row => row.id === address.id);
-  if (row && !matchesList(row)) return {unavailable:false};
-  const waiting = artifacts.problems?.some(problem => !problem.id || address.id.endsWith("/" + problem.id));
+  if (page.filters && row && !matchesList(row)) return {unavailable:false};
+  const waiting = page.failed || page.problems?.some(problem => !problem.id || address.id.endsWith("/" + problem.id));
   return {row, opened:row, waiting, unavailable:"The item is no longer shown."};
 }
 
@@ -1687,7 +1675,7 @@ function draw() {
   packSearch.hidden = !group || !(page === "documents" ? documentsPage : page === "artifacts" && artifacts?.owner === groupKey.replace(/^project:/, ""));
   packSearch.placeholder = page === "documents" ? "Find by name" : "Find by name or #tag";
   view.className = "";
-  packPage = packEmpty = null;
+  packEmpty = null;
   packRows = [];
   if (group && page) {
     workProblems();
@@ -1932,7 +1920,7 @@ function followDetail(place) {
     if (page === "goals" && !/^(goal|milestone|task):/.test(path)) return;
     selection = "project:" + shelf;
     const id = page === "history" ? "history:" : page === "backlog" && !path.startsWith("backlog:") ? "backlog:" + path : path;
-    addresses.push({id, place:page === "backlog" ? shelf + "/" + id.slice("backlog:".length) : place, source:page === "history" ? "" : page + ":" + id});
+    addresses.push({id, place:page === "backlog" ? shelf + "/" + id.slice("backlog:".length) : place, source:page === "history" ? "" : id});
   }
 }
 

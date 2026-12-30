@@ -44,7 +44,7 @@ def packs_by_item(rows: ArtifactRows) -> PacksByItem:
     grouped: PacksByItem = {}
     for pack in rows.packs:
         if item := pack.get("workItem"):
-            grouped.setdefault(item, []).append({"title": pack["title"], "address": pack["address"], "file_count": count(len(pack["files"]), "file")})
+            grouped.setdefault(item, []).append({"title": pack["title"], "address": pack["address"], "file_count": pack["value"]})
     return grouped
 
 
@@ -86,14 +86,23 @@ def artifact_rows(data: Dashboard) -> ArtifactRows:
         files = [{**file, "kind": file_kind(file["name"]), "icon": file_icon(file["name"]), "address": f"{address}/{file['name']}", "sizeText": file_size(file["size"])} for file in pack["files"]]
         day = datetime.strptime(identifier[:15], "%Y%m%d-%H%M%S").replace(tzinfo=UTC).astimezone().date()
         date = "today" if day == today else f"{day.day} {day:%B}" + (f" {day.year}" if day.year != today.year else "")
-        rows.append({**pack, "date": date, "address": address, "files": files, "fileCount": count(len(files), "file"), "usedBy": []})
-    reading = ArtifactRows(rows, cast(list[dict[str, str]], data.artifacts.get("problems", [])))
-    by_address = {pack["address"]: pack for pack in rows}
-    for item, links in packs_by_item(reading).items():
-        if title := titles.get(item):
-            for link in links:
-                by_address[link["address"]]["usedBy"].append(title)
-    return reading
+        rows.append(
+            {
+                "id": "pack:" + address,
+                "address": address,
+                "title": pack["title"],
+                "subtitle": pack.get("description") or "",
+                "tags": ("all", "pinned") if pack["pinned"] else ("all",),
+                "searchTags": pack["tags"],
+                "pinned": pack["pinned"],
+                "date": date,
+                "files": files,
+                "value": count(len(files), "file"),
+                "workItem": pack.get("workItem"),
+                "usedBy": [title] if (title := titles.get(pack.get("workItem") or "")) else [],
+            }
+        )
+    return ArtifactRows(rows, cast(list[dict[str, str]], data.artifacts.get("problems", [])))
 
 
 def document_rows(data: Dashboard) -> dict:
@@ -176,18 +185,18 @@ def documents_box(data: Dashboard) -> Box:
 def artifacts_view(data: Dashboard, reading: ArtifactRows) -> list[Piece]:
     rows = []
     for pack in reading.packs:
-        description, tags = pack.get("description") or "", pack["tags"]
+        description, tags = pack["subtitle"], pack["searchTags"]
         tag_line = " ".join("#" + tag for tag in tags)
         summary = "  ".join(filter(None, (" ".join(description.split()), tag_line)))
         title = Cell(pack["title"])
-        meta = f"{pack['fileCount']} · {pack['date']}"
+        meta = f"{pack['value']} · {pack['date']}"
         if pack["usedBy"]:
             meta += " · belongs to " + ", ".join(pack["usedBy"])
         detail = [Lines([Cell(meta, role="muted"), Cell(description), Cell()]), *_file_choices(data, pack["files"])]
         rows.append(
             BoxRow(
                 title,
-                Cell(pack["fileCount"], role="muted"),
+                Cell(pack["value"], role="muted"),
                 id=pack["address"],
                 notes=[Cell("  " + summary, role="muted")],
                 fit_notes=True,
@@ -195,7 +204,7 @@ def artifacts_view(data: Dashboard, reading: ArtifactRows) -> list[Piece]:
                 mark=Cell("★ " if pack["pinned"] else "  "),
                 search_text=normalize("NFC", f"{title.text} {description}".lower()),
                 tags=tuple(normalize("NFC", tag.lower()) for tag in tags),
-                list_tags=("all", "pinned") if pack["pinned"] else ("all",),
+                list_tags=pack["tags"],
                 note_value=Cell(pack["date"], role="muted"),
             )
         )

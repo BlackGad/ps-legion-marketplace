@@ -36,3 +36,7 @@ class Box:
     filters: list[ListFilter] = field(default_factory=list)
     searchable: bool = False
     default_filter: str = "all"
+
+    @property
+    def is_list(self) -> bool:
+        return bool(self.filters) or self.searchable

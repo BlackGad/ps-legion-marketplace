@@ -338,9 +338,11 @@ class DashboardDoor:
         if reading.data.artifact_owner:
             display["artifacts"] = {
                 "owner": reading.data.artifact_owner,
-                "packs": artifacts.packs,
+                "rows": artifacts.packs,
                 "count": artifacts.count,
                 "problems": artifacts.problems,
+                "read_failed": bool(artifacts.problems),
+                "empty": "No artifacts yet.",
                 "filters": [asdict(entry) for entry in artifacts.filters],
             }
         if reading.data.project_documents is not None:

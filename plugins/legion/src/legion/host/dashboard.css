@@ -85,8 +85,7 @@ section > h2 :is(.muted,.quiet) { color:var(--quiet); font-weight:400 }
 .description { margin-top:3px }
 #view .description { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden }
 li > .split > .state { flex:0 1 auto; white-space:normal; overflow-wrap:normal }
-.facts { display:grid; grid-template-columns:minmax(0,1.25fr) minmax(0,1fr); gap:24px; align-items:start }
-.facts { grid-template-columns:repeat(2,minmax(0,1fr)) }
+.facts { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:24px; align-items:start }
 section + section { margin-top:24px }
 .split { display:flex; align-items:baseline; justify-content:space-between; gap:6px }
 .split > :first-child { min-width:0 }
@@ -101,7 +100,8 @@ section + section { margin-top:24px }
 :is(main,dialog) :is(.row, .work, .it, .r, .q, .at-row) {
   position:relative; border-radius:8px; margin:0 -12px; padding:10px 12px; width:calc(100% + 24px);
   &[data-selected] { --row-highlight:#142A3E }
-  &:is([data-selected], :hover, :focus-within) {
+  &[aria-expanded="true"] { --row-highlight:var(--selected) }
+  &:is([data-selected], [aria-expanded="true"], :hover, :focus-within) {
     background:var(--row-highlight,var(--hover));
     &:not(.off) :is(b,.split > :first-child) { color:var(--hint) }
   }
@@ -109,7 +109,7 @@ section + section { margin-top:24px }
   &.q:first-of-type::before { content:""; position:absolute; inset:auto 12px 0; height:1px; background:var(--row-line); pointer-events:none }
   &.q:first-of-type::before { inset-block:0 auto }
   &.q:is([data-selected], :hover, :focus-within)::before { opacity:0 }
-  &:is([data-selected], :hover, :focus-within, :has(+ :is(.row,.work,.it,.r,.q):is([data-selected], :hover, :focus-within)))::after { opacity:0 }
+  &:is([data-selected], [aria-expanded="true"], :hover, :focus-within, :has(+ :is(.row,.work,.it,.r,.q):is([data-selected], [aria-expanded="true"], :hover, :focus-within)))::after { opacity:0 }
   & > button { margin:0; padding:0; width:100%; background:none }
 }
 .row { font-size:15px }
@@ -231,14 +231,10 @@ main .list-filters button { width:auto; margin:0; border-radius:16px; padding:6p
 .list-view { display:grid; grid-template-columns:minmax(0,1fr); gap:44px; align-items:start; margin-top:18px }
 .pack-search + .list-view { margin-top:0 }
 .list-view:has(.list-preview) { grid-template-columns:minmax(260px,5fr) minmax(0,7fr) }
-main .list-rows .it { position:relative; width:calc(100% + 24px); margin:0 -12px; padding:10px 12px }
 .list-rows .it b { white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
-.list-rows .it::after { content:""; position:absolute; inset:auto 12px 0; height:1px; background:var(--row-line) }
-.list-rows :where(.pack-row:is(:hover,:focus-within)) > .it { background:var(--hover) }
-.list-rows .it[aria-expanded="true"] { background:var(--selected) }
-.list-rows :is(.it:not(.off):is(:hover,:focus-within,[aria-expanded="true"]), .pack-row:is(:hover,:focus-within) > .it) b { color:var(--hint) }
-.list-rows :is(.it:is(:hover,:focus-within,[aria-expanded="true"],:has(+ .it:is(:hover,:focus-within,[aria-expanded="true"]))),
-  .pack-row:is(:hover,:focus-within,:has(+ .pack-row:not([hidden]):is(:hover,:focus-within)),:has(+ .pack-row:not([hidden]) > .it[aria-expanded="true"])) > .it)::after { opacity:0 }
+.list-rows :where(.pack-row:is(:hover,:focus-within)) > .it { background:var(--row-highlight,var(--hover)) }
+.list-rows .pack-row:is(:hover,:focus-within) > .it b { color:var(--hint) }
+.list-rows .pack-row:is(:hover,:focus-within,:has(+ .pack-row:not([hidden]):is(:hover,:focus-within)),:has(+ .pack-row:not([hidden]) > .it[aria-expanded="true"])) > .it::after { opacity:0 }
 .list-preview { position:sticky; top:0; border-left:1px solid #1C2C3F; padding:0 16px 10px 28px; min-height:320px; max-height:calc(100dvh - 220px); overflow:auto; scrollbar-width:thin }
 .list-preview h2 { font-size:18px; color:#F2F6FA; margin:4px 34px 12px 0 }
 .list-preview h4 { font-size:13px; color:var(--muted); margin:18px 0 4px }
