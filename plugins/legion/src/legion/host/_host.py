@@ -13,6 +13,7 @@ from secrets import token_hex
 from filelock import Timeout as LockTimeout
 from pydantic import SecretStr, ValidationError
 
+from legion.core._service_contract import PortUnavailableError
 from legion.core._settings_io import service_port
 from legion.host._health import Health
 from legion.host._result import STOPPED, Result
@@ -55,6 +56,9 @@ class Host:
                     log.info("Legion service stopped")
         except LockTimeout:
             return Result(code=1, message="Legion service is already running")
+        except PortUnavailableError as error:
+            # A clean exit tells the login manager to leave the service stopped.
+            return Result(code=0, message=str(error))
         except (OSError, ValidationError):
             return Result(code=1, message="Legion service could not run")
         return STOPPED

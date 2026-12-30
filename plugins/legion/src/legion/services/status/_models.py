@@ -76,7 +76,7 @@ class ServiceReading(BaseModel, frozen=True):
     post_error: str | None = None
     message: str = ""
     channels: list[ChannelHealth] | None = None
-    port_warning: str | None = None
+    port_unavailable: bool = False
 
 
 class KnowledgeStatus(BaseModel, frozen=True):

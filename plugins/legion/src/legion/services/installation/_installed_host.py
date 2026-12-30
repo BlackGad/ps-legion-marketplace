@@ -9,7 +9,7 @@ from legion.core._plugin import packaged_skills
 from legion.core._run import CommandTimeoutError, RunResult, run_command
 from legion.core import _service_contract
 from legion.core._service_directory import ServiceDirectory
-from legion.services.installation._handover import ServiceRegistration
+from legion.services.installation._handover import ServiceRegistration, port_problem
 
 START_SERVICE = "Start the Legion service now and at every login"
 REMOVE_SERVICE = "Stop the Legion service and remove it from login start"
@@ -133,7 +133,7 @@ class InstalledHost:
             progress(_service_contract.SKIP_LOGIN_START)
             return False
         if result is None or result.exit_code:
-            progress(self.warning)
+            progress((port_problem(result.output.strip()) if result else None) or self.warning)
             return False
         if result.output.strip():
             progress(result.output.strip())

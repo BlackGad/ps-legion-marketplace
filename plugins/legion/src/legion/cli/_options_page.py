@@ -1,6 +1,7 @@
 from collections.abc import Callable, Sequence
 from dataclasses import replace
 from functools import partial
+from importlib import import_module
 from pathlib import Path
 from typing import Literal
 
@@ -16,7 +17,7 @@ from legion.console import (
 )
 from legion.console._action_group import ActionGroup
 from legion.console._page import Page
-from legion.core import _settings_io
+from legion.core import _service_contract, _settings_io
 from legion.core._member_mode import (
     FULL_ACCESS,
     LIMITED,
@@ -28,14 +29,11 @@ from legion.core._member_mode import (
 from legion.core._service_contract import BROWSER_BLOCKED_PORTS, MAX_SERVICE_PORT, MIN_SERVICE_PORT
 from legion.core._settings_models import PersonalisationSettings, ToolDescriptor
 from legion.core._tool_options import read_tool_options
-from legion.host._host_client import HostClient
-from legion.host._service_folder import ServiceFolder
 
 
 _ROLES: list[Literal["overseer", "member"]] = ["member", "overseer"]
 _CUSTOM = "Custom"
 _PORT_INPUT = f"Enter a port from {MIN_SERVICE_PORT} to {MAX_SERVICE_PORT}, or leave it empty for automatic."
-_PORT_TIMING = "Counts from the next service start."
 _STORY_HELP = "In new sessions, Guardians use some tokens to explain their work on the dashboard."
 
 
@@ -58,7 +56,6 @@ class OptionsPage:
         self.home = home
         self.tools = tools
         self.finished_letters = finished_letters
-        self.host = HostClient(ServiceFolder(home))
         self.color = color
         self.selected = ""
 
@@ -121,9 +118,7 @@ class OptionsPage:
         row = Action(letters.id, Cell(letters.label.ljust(width), role="hint"), run, [Cell(letters.value(), role="side")], enter="Change", help=letters.hint)
         port = str(settings.service_port) if settings.service_port is not None else "Automatic"
         cells = [Cell(port if readable else "unknown", role="side")]
-        if warning := self.host.port_warning():
-            cells.append(Cell(warning, role="low"))
-        port_row = Action("service-port", Cell("Port".ljust(width), role="hint"), partial(self.run_row, "service-port", self.change_port), cells, enter="Change", help=_PORT_TIMING)
+        port_row = Action("service-port", Cell("Port".ljust(width), role="hint"), partial(self.run_row, "service-port", self.change_port), cells, enter="Change")
         story = settings.guardian_story
         story_row = Action(
             "guardian-story",
@@ -149,19 +144,32 @@ class OptionsPage:
     def change_port(self) -> str:
         try:
             current = _settings_io.load_or_empty(self.home).service_port
-            view = View([Section("Options / Service / Port"), Lines([_PORT_INPUT, _PORT_TIMING])])
+            view = View([Section("Options / Service / Port"), Lines([_PORT_INPUT])])
             typed = Page(view, color=self.color).read("" if current is None else str(current), prefill=True, validate=_parse_port)
             if typed is None:
                 return ""
             port = _parse_port(typed)
             with _settings_io.writer(self.home, require_existing=False):
                 settings = _settings_io.load_or_empty(self.home)
-                if settings.service_port == port:
-                    return ""
-                _settings_io.save_locked(self.home, settings.model_copy(update={"service_port": port}))
+                if settings.service_port != port:
+                    _settings_io.save_locked(self.home, settings.model_copy(update={"service_port": port}))
         except _settings_io.SettingsError as error:
             return str(error)
-        return _PORT_TIMING
+        try:
+            execute = import_module("legion.host._container").execute
+        except ModuleNotFoundError:
+            return _service_contract.PORT_UNCONFIRMED
+        message = _service_contract.PORT_UNCONFIRMED
+
+        def restart() -> bool:
+            nonlocal message
+            result = execute("restart_port", self.home)
+            if result.code in (0, _service_contract.PORT_UNAVAILABLE):
+                message = result.message
+            return True
+
+        Page(View([Section("Options / Service / Port"), Lines(["Restarting the Legion service..."])]), color=self.color).watch(restart, cancellable=False)
+        return message
 
     def change_access(self, access: str) -> str:
         try:

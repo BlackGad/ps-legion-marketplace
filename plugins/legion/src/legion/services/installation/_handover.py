@@ -442,15 +442,21 @@ def recovery_step(outcome: InstallOutcome, works: bool | None, recovery: str | N
 
 def _register_service(register: ServiceRegistration, stream: TextIO, flags: int, *, report: bool) -> None:
     try:
-        code = subprocess.run(register["command"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False, creationflags=flags, timeout=register["timeout"]).returncode
+        result = subprocess.run(register["command"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, check=False, creationflags=flags, timeout=register["timeout"])
     except (OSError, subprocess.TimeoutExpired):
-        code = None
+        result = None
     if not report:
         return
-    if code == register["unavailable_code"]:
+    if result is not None and result.returncode == register["unavailable_code"]:
         print(register["skip"], file=stream, flush=True)
-    elif code != 0:
-        print(register["warning"], file=stream, flush=True)
+    elif result is None or result.returncode:
+        output = result.stdout.decode("utf-8", errors="replace").strip() if result and result.stdout else ""
+        print(port_problem(output) or register["warning"], file=stream, flush=True)
+
+
+def port_problem(output: str) -> str | None:
+    # Only the known diagnostic is safe to forward from the installed process.
+    return output if re.fullmatch(r"Port [0-9]{1,5} is taken or blocked, so Legion is not running\. Choose another port in Options\.", output) else None
 
 
 if __name__ == "__main__":
