@@ -239,6 +239,7 @@ process.once("beforeExit", async () => {
       page.activeElement = find(value);
       page.activeElement.focus();
     } else if (action === "refresh") {
+      await new Promise(resolve => setImmediate(resolve));
       scenario.answer = value;
       await read();
     } else if (action === "compose") {
@@ -255,6 +256,8 @@ process.once("beforeExit", async () => {
       empty: visible.some(node => node.textContent === "Nothing found." && node.hidden !== true),
       allBox: visible.some(node => node.textContent === "All" && node.parentElement.hidden !== true),
       requests: requests.length - before,
+      now: visible.filter(node => String(node.dataset.id).startsWith("now/run:")).map(node => node.dataset.id),
+      nowOpen: visible.find(node => node.dataset.id === "fold:now")?.parentElement.open,
       selection, opened: opened ?? null, focus: focused.at(-1) ?? null,
     });
   }
@@ -360,6 +363,7 @@ process.on("exit", () => {
   const inDay = day => [...made.filter(node => within(node, day)).map(node => node.textContent), ...said.filter(([node]) => within(node, day)).map(([, text]) => text)];
   drawn.windowProjects = made.filter(node => node.className === "window-projects").map(group => made.filter(node => node.parentElement === group).map(node => node.textContent));
   drawn.workerRows = made.filter(node => node.className === "at-row").map(row => inDay(row).filter(text => typeof text === "string" || typeof text === "number"));
+  drawn.overseers = made.filter(node => node.className === "at-own").map(row => inDay(row).filter(text => typeof text === "string"));
   drawn.days = made.filter(node => node.className === "day").map(day => inDay(day).filter(text => typeof text === "string"));
   drawn.released = released;
   drawn.pinRequests = pinRequests;
@@ -552,7 +556,7 @@ def test_an_open_preview_keeps_its_own_details(tmp_path: Path, change: str) -> N
     assert result["detailTitle"] == title
     assert result["panelTitles"] == [title, title]
     assert result["notice"] == ""
-    assert ("Shipping" if change != "task done" else "1 task · done") in result["texts"]
+    assert ("Shipping" if change != "task done" else "1 of 1 done") in result["texts"]
 
 
 @pytest.mark.integration
@@ -656,7 +660,7 @@ def test_a_phone_folds_sections_and_the_page_list_and_keeps_the_choice(tmp_path:
     assert folds["fold:limits"][1] is False
     assert phone["classes"].count("counts") == 0
     section_order = [name for name, *_ in phone["folds"] if name.startswith("fold:")]
-    assert section_order == ["fold:needs-you", "fold:inbox", "fold:limits", "fold:now", "fold:accounts"]
+    assert section_order == ["fold:needs-you", "fold:inbox", "fold:now", "fold:accounts", "fold:limits"]
     assert folds["fold:now"][1] is True
     assert folds["fold:accounts"][1] is False
     address = repo_key(tmp_path / "shop")
@@ -669,6 +673,32 @@ def test_a_phone_folds_sections_and_the_page_list_and_keeps_the_choice(tmp_path:
 
     chosen = opened(tmp_path, stored=stored, answer=reading, viewport=390, focus="all", click=("all",))
     assert chosen["focused"] == "menu"
+
+
+@pytest.mark.integration
+def test_phone_project_now_uses_the_selected_project_before_the_reply(tmp_path: Path) -> None:
+    place = DashboardHome(tmp_path)
+    shop, blog = place.project("shop"), place.project("blog")
+    shop_id, blog_id = repo_key(shop), repo_key(blog)
+    place.run("shop-task", "river", shop, "Checkout")
+    place.run("blog-task", "river", blog, "Release notes")
+    kept = json.dumps({"key": "k", "selection": f"project:{shop_id}"})
+    steps = [("open", f"project:{blog_id}"), ("refresh", browser_read(place, blog_id))]
+    result = opened(tmp_path, stored=kept, answer=browser_read(place, shop_id), viewport=390, findSteps=steps)
+    assert [(step["now"], step["nowOpen"]) for step in result["findResults"]] == [(["now/run:blog-task"], True)] * 2
+
+
+@pytest.mark.integration
+def test_both_views_name_an_unassigned_run(tmp_path: Path) -> None:
+    place = DashboardHome(tmp_path)
+    place.run("receipt", "", place.project("shop"), "Write the receipt")
+    result = opened(tmp_path, stored=json.dumps({"key": "k", "selection": "all", "by": "project"}), answer=browser_read(place))
+    assert result["texts"].count("Unassigned") == 3
+    page = boxes(place, "all")
+    assert page["accounts"].rows[0].label.text == "Unassigned"
+    columns = next(box.rows[0] for name, box in page.items() if name.startswith("card:project:")).columns
+    assert columns is not None
+    assert columns[0].text == "Unassigned"
 
 
 @pytest.mark.integration
@@ -1388,22 +1418,8 @@ def test_the_window_details_keep_its_story_when_now_shows_a_newer_one(tmp_path: 
 
 
 @pytest.mark.integration
-def test_both_views_keep_the_story_of_each_window(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("PATH", str(tmp_path))
-    place, kept, _, readings = two_stories(tmp_path)
-    selection = json.loads(kept)["selection"]
-    rows = boxes(place, selection, selection.removeprefix("project:"))["now"].rows
-
-    result = opened(tmp_path, stored=kept, answer=readings["then"])
-
-    stories = {"Told first.", "Told later."}
-    assert stories <= set(result["texts"])
-    assert stories <= {note.text for row in rows for note in row.notes}
-
-
-@pytest.mark.integration
 @pytest.mark.parametrize("has_windows", [True, False])
-def test_guardian_shows_each_full_window_once_and_counts_only_workers(tmp_path: Path, has_windows: bool) -> None:
+def test_guardian_shows_each_full_window_once_and_labels_its_accounts(tmp_path: Path, has_windows: bool) -> None:
     place = DashboardHome(tmp_path)
     place.guardian("River")
     shop, blog = place.project("shop"), place.project("blog")
@@ -1421,7 +1437,13 @@ def test_guardian_shows_each_full_window_once_and_counts_only_workers(tmp_path: 
         if has_windows:
             assert all(account in texts for account in ("claude-a", "claude-b"))
     assert browser["workerRows"] == [[1, "codex-a"]]
-    assert "claude-" not in terminal.split("Accounts at work", 1)[1]
+    heading, accounts = terminal.split("Accounts at work", 1)
+    assert not heading.startswith("River\nruns on")
+    assert browser["overseers"] == ([["overseer", "claude-a"], ["overseer", "claude-b"]] if has_windows else [])
+    assert accounts.count("overseer") == 2 * has_windows
+    if has_windows:
+        first, second, worker = (accounts.index(name) for name in ("claude-a", "claude-b", "codex-a"))
+        assert first < second < worker
     if has_windows:
         assert set(browser["windowTitles"]) == {"River · Requests", "River · Receipts"}
         [projects] = browser["windowProjects"]
@@ -1433,9 +1455,15 @@ def test_the_browser_heading_of_now_counts_only_runs(tmp_path: Path, monkeypatch
     monkeypatch.setenv("PATH", str(tmp_path))
     place, kept, _, _ = two_stories(tmp_path)
     place.run("cards-1", "river", tmp_path / "shop", "Test cards")
+    selection = json.loads(kept)["selection"]
+    address = selection.removeprefix("project:")
+    rows = boxes(place, selection, address)["now"].rows
 
-    texts = opened(tmp_path, stored=kept, answer=browser_read(place, repo_key(place.root / "shop")))["texts"]
+    texts = opened(tmp_path, stored=kept, answer=browser_read(place, address))["texts"]
 
+    stories = {"Told first.", "Told later."}
+    assert stories <= set(texts)
+    assert stories <= {note.text for row in rows for note in row.notes}
     assert texts[texts.index("Now") + 1] == "1 running"
 
 

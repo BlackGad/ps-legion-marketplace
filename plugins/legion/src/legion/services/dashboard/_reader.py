@@ -368,7 +368,7 @@ class DashboardReader:
         # The ID stands in for a Guardian that is deleted.
         damaged = {problem.id for problem in self.problems if problem.about in ("guardian", "sessions") and problem.id}
         order = sorted(names.keys() | newest.keys() | damaged | {need.guardian for need in needs}, key=lambda identifier: (-newest.get(identifier, 0), names.get(identifier, identifier).casefold()))
-        return [DashboardGuardian(id=identifier, name=names.get(identifier, identifier), conversations=conversations.get(identifier, [])) for identifier in order]
+        return [DashboardGuardian(id=identifier, name=names.get(identifier, identifier or "Unassigned"), conversations=conversations.get(identifier, [])) for identifier in order]
 
     def _letters(self) -> InboxListing | None:
         try:

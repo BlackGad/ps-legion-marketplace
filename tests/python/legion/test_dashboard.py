@@ -548,11 +548,11 @@ def test_the_page_of_one_project_shows_its_parts_in_order(tmp_path: Path, monkey
     assert "Current milestone" in text
     assert "Next milestones" not in text
     assert "Customers order online from March." in text
-    assert "Customers can pay by card." in text
+    assert "Customers can pay by card." not in text
     assert "1 of 10" in text
     assert "waiting · 1 of 10" in text
-    assert re.search(r"1 task +done", text)
-    assert "● Refunds" in text
+    assert "1 of 10 done · 1 active · 1 waiting" in text
+    assert "○ Refunds" in text
     assert text.count("4 more") == 2
     for hidden in ("Prices", "Planned 7", "Backlog item 4", "Old checkout"):
         assert hidden not in text
@@ -669,6 +669,8 @@ def test_live_dashboard_reaches_goal_and_milestone_panels(tmp_path: Path, monkey
                 see("❯ Goal")
                 pipe.send_text("\x1b[A\r")
                 see("┃ Milestone")
+                see("Goal · Open the spring shop")
+                see("1 Prices")
                 pipe.send_text("\x1b\x1b[A\x1b[A")
                 see("❯ Now")
                 pipe.send_text("\x1b[C")
@@ -688,22 +690,16 @@ def test_live_dashboard_reaches_goal_and_milestone_panels(tmp_path: Path, monkey
                 pipe.send_text("\x1b")
                 see("❯■ Build the card form")
                 pipe.send_text("\x1b[C\r")
-                see("Goal · Open the spring shop")
-                see("1 Prices")
-                pipe.send_text("\x1b")
-                see("❯1 task")
-                pipe.send_text("\x1b[B\r")
                 see("┃ Task")
                 pipe.send_text("\x1b")
                 see("❯● Card form")
-                pipe.send_text("\x1b[A")
                 pipe.send_text("\x1b[D\x1b[B")
                 see("❯■ Build the card form")
                 pipe.send_text("\x1b[B")
                 see("❯⬡ Check the login fix")
                 pipe.send_text("\x1b[C")
-                see("❯1 task")
-                pipe.send_text("\x1b[B\r")
+                see("❯● Card form")
+                pipe.send_text("\r")
                 see("┃ Task")
                 # Saved in one step, as Legion does. A reading of a half-written file would close the details.
                 atomic_write_bytes(milestone / "tasks/2.json", json.dumps(item("2", "Card form", "done", goalId=GOAL, milestoneId=MILESTONE)).encode())
@@ -1250,7 +1246,7 @@ def test_live_dashboard_reopens_a_quiet_project_during_an_overview_read(place: D
             try:
                 see("Quiet  garden")
                 pipe.send_text("\x1b[B\r")
-                see("Grow a garden")
+                see("Parts")
                 pipe.send_text("\x1b[B\x1b[B\r")
                 see("◉  Sensors")
                 pipe.send_text("\x1b")
@@ -1261,7 +1257,7 @@ def test_live_dashboard_reopens_a_quiet_project_during_an_overview_read(place: D
                 pipe.send_text("\x1b")
                 see("❯ All work")
                 pipe.send_text("\x1b[B\r")
-                see("Grow a garden")
+                see("Parts")
                 block.set()
                 pipe.send_text("\x1b")
                 eventually(started.is_set, "read held in Inbox", timeout=5)
@@ -2814,7 +2810,7 @@ def test_open_work_items_show_their_artifacts(place: DashboardHome) -> None:
     key = repo_key(shop)
     book = DashboardPage(report(place), color=False).read(key)
     current = next(box for piece in book.view(f"project:{key}").pieces if isinstance(piece, BoxGrid) for column in piece.columns for box in column if box.title.text == "Current milestone")
-    assert any(cell.text == "2 artifacts" for cell in current.intro)
+    assert all(cell.text != "2 artifacts" for cell in current.intro)
     assert current.detail is not None
     current_panel = drawn_view(current.detail)
     assert "Artifacts\nPayment diagram\nPayment notes" in current_panel

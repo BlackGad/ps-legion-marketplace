@@ -156,10 +156,9 @@ def _work_box(
     *,
     badge: Cell = Cell(),
     intro: list[Cell] | None = None,
-    hide_guardian: bool = False,
     now: Now | None = None,
 ) -> Box:
-    rows = cells.now_rows(now) if now is not None else [cells.row(item, hide_guardian=hide_guardian) for item in items]
+    rows = cells.now_rows(now) if now is not None else [cells.row(item) for item in items]
     if not cells.data.known or not rows:
         word = "Not known" if not cells.data.known else "No work"
         rows.append(BoxRow(Cell(word, role="muted")))
@@ -285,11 +284,16 @@ def _all_accounts(cells: WorkCells, quiet: list[str], *, guardian: str = "") -> 
             if group.guardian in repairs:
                 name += f" ({GUARDIAN_REPAIR_MARK})"
             rows.append(BoxRow(Cell(name, role="guardian"), notes=[_runs_on(cells, group.own)] if group.own else [], above="line" if rows else None))
+        else:
+            for account in group.own:
+                label = account_cell(account.name, account.tool, cells.tools.get(account.tool))
+                rows.append(BoxRow(label, Cell("overseer", role="guardian")))
         for account in group.workers:
             label = account_cell(account.name, account.tool, cells.tools.get(account.tool))
             members = [run for run in cells.data.runs or [] if run.guardian == group.guardian and run.tool == account.tool and run.account == account.name and run.state in UNDER_WORK]
             detail = _work_box(cells, "", label, members).detail
-            rows.append(BoxRow(label, Cell(str(account.count), role="running"), id=f"account:{group.guardian}:{account.tool}:{account.name}", detail=detail, above="nothing"))
+            above = "line" if guardian and group.own and account is group.workers[0] else "nothing"
+            rows.append(BoxRow(label, Cell(str(account.count), role="running"), id=f"account:{group.guardian}:{account.tool}:{account.name}", detail=detail, above=above))
     if not rows or not cells.data.known:
         rows.append(BoxRow(Cell("No work" if cells.data.known else "Not known", role="muted")))
     if quiet:
@@ -360,9 +364,6 @@ def _focus(cells: WorkCells, group: Group, packs: PacksByItem, *, printed: bool 
             right = [Box("milestone", Cell("Current milestone"), [BoxRow(status)])]
             after.append(BoxGrid([[Box("goal", Cell("Goal"), [BoxRow(status)])]]))
     else:
-        own = next((entry.own for entry in _account_groups(cells) if entry.guardian == group.id), [])
-        if own:
-            heading_rows.append([_runs_on(cells, own), Cell()])
         if group.id in guardian_repair_ids(data):
             heading_rows.append([Cell(GUARDIAN_REPAIR_DETAIL, role="muted"), Cell()])
         if inbox.badge.text:

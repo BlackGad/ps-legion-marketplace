@@ -182,7 +182,7 @@ def browser_work(data: Dashboard) -> dict[str, JsonValue]:
     for guardian in data.guardians:
         for chat in guardian.conversations:
             value = chat_state(chat, data.read_at)
-            note, waiting = cells.note(chat), cells.waiting(chat)
+            note = cells.note(chat)
             fields: dict[str, JsonValue] = {
                 "label": value.text,
                 "color": "done" if value.role == "recent" else value.role,
@@ -190,8 +190,6 @@ def browser_work(data: Dashboard) -> dict[str, JsonValue]:
                 "note": plain_label(note) if note else "",
                 "noteColor": note.role if note else None,
                 "age": cells.chat_age(chat),
-                "waits": plain_label(waiting) if waiting else "",
-                "waitsColor": waiting.role if waiting else None,
                 "storyLine": cells.story_line(chat),
                 "accountColor": cells.account(chat).tool_color,
                 "storyAge": age_text(chat.story_at, data.read_at) if chat.story_at else "",
@@ -383,7 +381,7 @@ class WorkCells:
             )
         return rows
 
-    def row(self, item: Work, *, hide_guardian: bool = False, details: bool = True) -> BoxRow:
+    def row(self, item: Work, *, details: bool = True) -> BoxRow:
         run = isinstance(item, DashboardRun)
         title = item.title if run else (item.title or "Untitled conversation")
         status = state(item, self.data.read_at) if run else chat_state(item, self.data.read_at)
@@ -393,12 +391,9 @@ class WorkCells:
         label = Cell(parts=[*marks, Cell(title, role="strong")])
         guardian = Cell(self.names.get(self.guardian(item), self.guardian(item)), role="guardian")
         account = self.account(item)
-        meta = [] if hide_guardian else [guardian]
+        meta = [guardian]
         if run and not _kind_in_state(item):
-            meta = [replace(kind, mark=None), *([Cell(" · ", role="muted"), *meta] if meta else [])]
-        # Without its Guardian the row says what it is.
-        if not run and hide_guardian:
-            meta.insert(0, Cell(OPEN_CHAT, role="muted"))
+            meta = [replace(kind, mark=None), Cell(" · ", role="muted"), guardian]
         if item.account:
             if meta:
                 meta.append(Cell(" · ", role="muted"))

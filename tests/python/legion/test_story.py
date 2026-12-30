@@ -390,7 +390,6 @@ def test_the_browser_gets_the_story_and_what_a_window_waits_for(monkeypatch: pyt
     assert chat.story == STORY
     assert "story" not in web
     assert web["storyAge"] == "just now"
-    assert (web["waits"], web["waitsColor"]) == ("We are making Legion easier to follow.", None)
     assert web["note"] == "We are making Legion easier to follow."
     assert web["reasons"] == []
 
@@ -401,7 +400,7 @@ def test_a_window_still_shows_when_a_read_failed(monkeypatch: pytest.MonkeyPatch
     data = read(place)
     chat = next(chat for chat in data.guardians[0].conversations if chat.title == "Receipts")
     web = cast(dict, browser_work(data)[f"chat:{chat.session}:{chat.id}"])
-    assert web["note"] == web["waits"] == "Not known"
+    assert web["note"] == "Not known"
     assert web["reasons"] == [{"title": "Not known", "color": "muted", "items": []}]
     project_data = DashboardReader(place.stores, place.inbox).read(place=data.projects[0].id)
     assert "Not known" in "\n".join(drawn_box(now_box(project_data)))

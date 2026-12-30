@@ -237,7 +237,7 @@ class DashboardLimits(BaseModel):
 
     @property
     def compact(self) -> bool:
-        return len(self.subscriptions or []) >= 7
+        return len(self.subscriptions or []) >= 6
 
 
 def _browser_reason(report: AccountLimits) -> str | None:
