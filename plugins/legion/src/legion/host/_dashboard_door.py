@@ -43,11 +43,8 @@ from legion.reports._limits_view import (
 from legion.reports._report import ReportError
 from legion.services.artifacts._address import artifact_address
 from legion.services.artifacts._file_kinds import (
-    FILE_LIMIT,
     NOT_TEXT,
-    PAGE_LIMIT,
     READ_FAILED,
-    TEXT_LIMIT,
     file_kind,
     file_text,
     media_type,
@@ -265,30 +262,25 @@ class DashboardDoor:
 
     def render_file(self, owner: str, pack: str, name: str) -> Response | bytes:
         kind, mime = file_kind(name), media_type(name)
-        text = None
         try:
             reader = DashboardReader(self.stores, self.letters)
             if pack == "docs":
                 main = reader.project_of(owner)
                 data, problem = list_documents(main).file(name).read(main)
-            elif mime or kind == "page":
-                data, problem = reader.packs_of(owner).read_file_bytes(pack, name, limit=FILE_LIMIT if mime else PAGE_LIMIT)
             else:
-                data = None
-                text, problem = reader.packs_of(owner).read_file(pack, name)
-            if pack == "docs" or mime or kind == "page":
-                if data is None:
-                    return JSONResponse({"problem": problem}, headers=FILE_HEADERS)
-                if pack == "docs" and data.startswith(LFS_POINTER):
-                    name, kind, mime = "", "text", None
-                if mime:
-                    return Response(data, media_type=mime, headers=FILE_HEADERS)
-                if kind == "page":
-                    if name.lower().endswith(".svg"):
-                        return b'<!doctype html><img alt="" src="data:image/svg+xml;base64,' + b64encode(data) + b'">'
-                    value, _ = decode_text(data)
-                    return value.encode()
-                text, problem = file_text(data, limit=TEXT_LIMIT)
+                data, problem = reader.packs_of(owner).read(pack, name)
+            if data is None:
+                return JSONResponse({"problem": problem}, headers=FILE_HEADERS)
+            if pack == "docs" and data.startswith(LFS_POINTER):
+                name, kind, mime = "", "text", None
+            if mime:
+                return Response(data, media_type=mime, headers=FILE_HEADERS)
+            if kind == "page":
+                if name.lower().endswith(".svg"):
+                    return b'<!doctype html><img alt="" src="data:image/svg+xml;base64,' + b64encode(data) + b'">'
+                value, _ = decode_text(data)
+                return value.encode()
+            text, problem = file_text(data)
         except (UnknownDashboardPageError, FileNotFoundError):
             return Response(status_code=404, headers=NO_STORE)
         except OSError:

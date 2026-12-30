@@ -33,16 +33,7 @@ from legion.core._strategy_models import (
     TimestampId,
     Title,
 )
-from legion.services.artifacts._file_kinds import (
-    FILE_LIMIT,
-    FILE_TOO_LARGE,
-    NOT_TEXT,
-    READ_FAILED,
-    TEXT_LIMIT,
-    TOO_LARGE,
-    file_kind,
-    file_text,
-)
+from legion.services.artifacts._file_kinds import FILE_LIMIT, READ_FAILED, size_limit
 from legion.services.repository._guard import GuardBusyError, guard
 from legion.services.strategy._places import new_id
 
@@ -285,14 +276,7 @@ class Packs:
             raise ValueError(_NO_PACK)
         return {"folder": str(self.folder), "packs": [pack[-1] for pack in sorted(packs)], "tagsInUse": sorted(tags), "problems": problems}
 
-    def read_file(self, identifier: str, name: str) -> tuple[str | None, str | None]:
-        limit = TEXT_LIMIT if file_kind(name) in {"text", "markdown"} else None
-        data, problem = self.read_file_bytes(identifier, name, limit=limit)
-        if data is None:
-            return None, problem
-        return file_text(data)
-
-    def read_file_bytes(self, identifier: str, name: str, *, limit: int | None) -> tuple[bytes | None, str | None]:
+    def read(self, identifier: str, name: str) -> tuple[bytes | None, str | None]:
         try:
             self._check_folder()
             folder = next((entry for entry in self._folders() if entry.name == identifier), None)
@@ -304,20 +288,14 @@ class Packs:
             self._index(folder, entries, changing=False)
         except ValueError:
             raise FileNotFoundError from None
-        for listed, info in entries.items():
-            if listed == name and _file_entry(listed) and info is not None:
-                if info.st_nlink != 1:
-                    return None, READ_FAILED
-                target = folder / listed
-                break
-        else:
+        if name not in entries or not _file_entry(name):
             raise FileNotFoundError
-        if limit is None:
-            return None, NOT_TEXT
+        target = folder / name
+        limit, oversized = size_limit(name)
         try:
             with open_regular(target, stop_root=self.boundary) as (source, size):
                 if size > limit:
-                    return None, TOO_LARGE if limit == TEXT_LIMIT else FILE_TOO_LARGE
+                    return None, oversized
                 data = source.read(size)
                 if len(data) != size:
                     return None, READ_FAILED

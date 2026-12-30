@@ -14,7 +14,7 @@ from legion.core._text import text_tag
 from legion.services.artifacts._address import artifact_address
 from legion.services.artifacts._file_kinds import READ_FAILED, file_kind, file_text
 from legion.services.artifacts._packs import Packs, guardian_packs, project_packs
-from legion.services.artifacts._project_docs import ProjectDocuments, list_documents
+from legion.services.artifacts._project_docs import list_documents
 from legion.services.dashboard._item_detail import opened_words
 from legion.services.dashboard._models import (
     Dashboard,
@@ -57,19 +57,6 @@ PROJECT_PAGES = ("goals", "backlog", "artifacts", "history")
 
 class UnknownDashboardPageError(ValueError):
     pass
-
-
-def _opened_document(documents: ProjectDocuments, main: Path, place: str, name: str) -> tuple[str, str | None, str | None] | None:
-    if file_kind(name) not in {"text", "markdown"}:
-        return None
-    try:
-        content, problem = documents.file(name).read(main)
-    except FileNotFoundError:
-        return None
-    except OSError:
-        return place, None, READ_FAILED
-    text, problem = file_text(content) if content is not None else (None, problem)
-    return place, text, problem
 
 
 class DashboardReader:
@@ -122,10 +109,7 @@ class DashboardReader:
             owner = details.id
             packs = self.packs_of(owner)
             if address:
-                main = self.paths[owner]
-                documents = list_documents(main)
-                if address[1] == "docs":
-                    opened = _opened_document(documents, main, place, address[2])
+                documents = list_documents(self.paths[owner])
         if packs is not None:
             try:
                 artifacts = packs.list(versions=True)
@@ -133,9 +117,19 @@ class DashboardReader:
                 artifacts = {"problems": [{"message": str(error)}]}
             except OSError:
                 artifacts = {"problems": [{"message": READ_FAILED}]}
-            if address and address[1] != "docs" and address[2]:
-                with suppress(FileNotFoundError):
-                    opened = (place, *packs.read_file(address[1], address[2]))
+            if address and address[2] and file_kind(address[2]) in {"text", "markdown"}:
+                _, pack, name = address
+                try:
+                    if pack == "docs" and documents is not None:
+                        data, problem = documents.file(name).read(self.paths[owner])
+                    else:
+                        data, problem = packs.read(pack, name)
+                except FileNotFoundError:
+                    pass
+                except OSError:
+                    opened = (place, None, READ_FAILED)
+                else:
+                    opened = (place, *file_text(data)) if data is not None else (place, None, problem)
         return Dashboard(
             read_at=self.now,
             guardians=guardians,

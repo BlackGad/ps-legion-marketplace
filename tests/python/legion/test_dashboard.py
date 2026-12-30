@@ -2813,7 +2813,7 @@ def test_an_opened_pack_shows_names_and_sizes_and_reads_no_file(place: Dashboard
     (artifact(shop) / "note.txt").write_bytes(b"Private fixture")
     address = f"{repo_key(shop)}/artifacts"
     read_file = Mock(side_effect=AssertionError("The file was not opened"))
-    monkeypatch.setattr(Packs, "read_file", read_file)
+    monkeypatch.setattr(Packs, "read", read_file)
     display = browser_read(place, address)["display"]["artifacts"]
     assert display["packs"][0]["files"][0]["size"] == 15
     view = DashboardPage(report(place), color=False).read(address).view(f"project:{address}")

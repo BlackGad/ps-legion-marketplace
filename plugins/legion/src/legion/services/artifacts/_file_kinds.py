@@ -11,8 +11,17 @@ FILE_TOO_LARGE = "This file is too large to show here."
 READ_FAILED = "This file could not be read. Try again."
 
 
-def file_text(data: bytes, *, limit: int | None = None) -> tuple[str | None, str | None]:
-    if limit is not None and len(data) > limit:
+def size_limit(name: str) -> tuple[int, str]:
+    kind = file_kind(name)
+    if kind in {"text", "markdown"}:
+        return TEXT_LIMIT, TOO_LARGE
+    if kind == "page":
+        return PAGE_LIMIT, FILE_TOO_LARGE
+    return FILE_LIMIT, FILE_TOO_LARGE
+
+
+def file_text(data: bytes) -> tuple[str | None, str | None]:
+    if len(data) > TEXT_LIMIT:
         return None, TOO_LARGE
     try:
         value, _ = decode_text(data)

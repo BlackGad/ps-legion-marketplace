@@ -9,15 +9,7 @@ from subprocess import TimeoutExpired
 from legion.core._home import is_reparse, is_reparse_stat
 from legion.core._run import TransferLimitError, launch_environment, receive_bytes
 from legion.services.artifacts._address import valid_document_path
-from legion.services.artifacts._file_kinds import (
-    FILE_LIMIT,
-    FILE_TOO_LARGE,
-    PAGE_LIMIT,
-    READ_FAILED,
-    TEXT_LIMIT,
-    TOO_LARGE,
-    file_kind,
-)
+from legion.services.artifacts._file_kinds import READ_FAILED, size_limit
 
 NO_DOCUMENTS = "No documents are kept in Git here."
 DOCUMENTS_FAILED = "The documents could not be read from the last commit."
@@ -82,9 +74,7 @@ class Document:
     version: str
 
     def read(self, main: Path) -> tuple[bytes | None, str | None]:
-        kind = file_kind(self.path)
-        limit = PAGE_LIMIT if kind == "page" else TEXT_LIMIT if kind in {"text", "markdown"} else FILE_LIMIT
-        oversized = TOO_LARGE if limit == TEXT_LIMIT else FILE_TOO_LARGE
+        limit, oversized = size_limit(self.path)
         if self.size > limit:
             return None, oversized
         try:
