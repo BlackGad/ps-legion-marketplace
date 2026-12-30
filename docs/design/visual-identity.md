@@ -1340,7 +1340,7 @@ The preview holds the whole goal in one scroll: description, why it is paused, m
 
 #### Backlog
 
-**Built** in the browser and terminal. The quiet line shows the first sentence or line of the reason, shortened with an ellipsis when needed. The full reason and words appear in the preview. Dates outside this year include the year.
+**Built** in the browser and terminal. The quiet line shows the first line of the reason, as much as fits. The full reason and words appear in the preview. Dates outside this year include the year.
 
 ```text
 shop › Backlog

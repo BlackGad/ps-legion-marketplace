@@ -2617,10 +2617,9 @@ def test_backlog_filters_preserve_order_and_zero_counts(place: DashboardHome) ->
 @pytest.mark.parametrize(
     ("reason", "line"),
     [
-        ("It saves time. This is the rest of the reason.", "It saves time…"),
-        ("Easier to use\nThis is the rest of the reason.", "Easier to use…"),
-        ("A short reason.", "A short reason."),
-        ("x" * 110, "x" * 95 + "…"),
+        ("It saves time. Customers ask for it.", "It saves time. Customers ask for it."),
+        ("Easier to use\nThis is the rest of the reason.", "Easier to use"),
+        ("x" * 170, "x" * 159 + "…"),
     ],
 )
 def test_backlog_list_shows_one_short_reason(place: DashboardHome, reason: str, line: str) -> None:
@@ -2632,7 +2631,7 @@ def test_backlog_list_shows_one_short_reason(place: DashboardHome, reason: str, 
     assert row["subtitle"] == line
     book = DashboardPage(report(place), color=False).read(address)
     terminal_view = drawn_view(book.view(f"project:{address}"), 130)
-    assert line in terminal_view
+    assert line[:40] in terminal_view
     assert "This is the rest of the reason." not in terminal_view
 
 

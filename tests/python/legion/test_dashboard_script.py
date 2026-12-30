@@ -1036,7 +1036,7 @@ def test_the_script_builds_only_known_tags(tmp_path: Path) -> None:
     place = DashboardHome(tmp_path)
     shop = place.project("shop")
     identifier = "20260501-100200-a004"
-    write_json(shop / f".legion/state/backlog/{identifier}.json", item(identifier, "Idea", "open", origin="owner", reason="**Preview**\n\nFull fixture reason"))
+    write_json(shop / f".legion/state/backlog/{identifier}.json", item(identifier, "Idea", "open", origin="owner", reason="Preview\n\n**Full** fixture reason"))
     address = f"{repo_key(shop)}/backlog"
     reading = browser_read(place, address)
     detail = browser_read(place, f"{address}/{identifier}")
@@ -1060,7 +1060,7 @@ def test_the_script_builds_only_known_tags(tmp_path: Path) -> None:
         click=(f"backlog:backlog:{identifier}",),
     )
 
-    assert "**Preview**" not in result["texts"]
+    assert not any("**Full**" in text for text in result["texts"])
     assert "h4" in result["tags"]
     assert (result["listStarts"], ["h4", "Heading"] in result["textNodes"]) == ([3], True)
     assert "img" not in result["tags"]

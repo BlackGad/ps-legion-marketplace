@@ -1,4 +1,3 @@
-import re
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 
@@ -11,7 +10,7 @@ from legion.reports._dashboard_roadmap import list_badge
 from legion.services.dashboard._models import ProjectDetails
 from legion.services.strategy._read import incomplete_items
 
-_REASON_LINE_LIMIT = 96
+_REASON_LINE_LIMIT = 160
 
 
 @dataclass
@@ -54,14 +53,8 @@ def _write_day(day: date, today: date) -> str:
 
 
 def _reason_line(reason: str) -> str:
-    lines = reason.strip().splitlines()
-    if not lines:
-        return ""
-    line = " ".join(lines[0].split())
-    sentence = re.split(r"(?<=[.!?])\s+", line, maxsplit=1)[0]
-    if len(sentence) <= _REASON_LINE_LIMIT and sentence == line and len(lines) == 1:
-        return sentence
-    return sentence[: _REASON_LINE_LIMIT - 1].rstrip().removesuffix(".").removesuffix("…") + "…"
+    line = " ".join(reason.strip().partition("\n")[0].split())
+    return line if len(line) <= _REASON_LINE_LIMIT else line[: _REASON_LINE_LIMIT - 1].rstrip() + "…"
 
 
 def backlog_page(details: ProjectDetails, today: date) -> ListPage:
