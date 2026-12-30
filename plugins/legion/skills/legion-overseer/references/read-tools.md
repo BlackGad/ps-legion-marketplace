@@ -10,6 +10,8 @@ Read `issues` in the MCP overview or `data.issues` in CLI JSON status. Each item
 
 Read `dispatches.items` in the takeover brief for active runs and finished runs awaiting closure. `recent_dispatches` in the same brief gives up to 20 closed runs from the last 24 hours, newest first. Follow [dispatch recovery](takeover.md#reconcile-running-work) after a disconnect and [settlement](task-loop.md#settle-and-close) for a finished run. When the owner asks what is running across all Guardians and projects, run `legion dashboard --json` yourself. It is a command for the owner and Guardians, so do not ask a member to run it. If the dashboard says the roadmap has damaged files, use this JSON reading for the file names and diagnostics. In the live dashboard, open the project's Goals or Backlog entry to find every open item, or History for finished and dropped work. For plain text, read `legion goals list` or `legion backlog list` from the project. Where it reports `null` or a problem about `runs` or `sessions`, say "not known" and not "quiet".
 
+The live dashboard's page list shows active runs in cyan and marks current Needs you requests with `◆` and a count. A `?` means the run count is unknown.
+
 ## Shell answers
 
 Use native tool discovery for names and input schemas. Successful `legion mcp overseer` calls print text. Other shell answers use the [JSON answer contract](https://github.com/BlackGad/ps-legion-marketplace/blob/main/AI.md#cli) on stdout (`ok`, `data`, `warnings`, `error`) and diagnostics on stderr. Check the answer before you act. For a nested write, [send a file](strategy-writes.md#add).

@@ -97,7 +97,7 @@ def state(run: DashboardRun, now: datetime) -> Cell:
     label = run_label(run)
     if run.state not in ("running", "overdue"):
         return label
-    planned = f", planned {run.expected_minutes}" if run.state == "overdue" else ""
+    planned = f", planned {run.expected_minutes} !" if run.state == "overdue" else ""
     prefix = f"{label.text} " if run.started is None or _kind_in_state(run) else ""
     return replace(label, text=f"{prefix}{duration(run, now)} min{planned}")
 
@@ -364,9 +364,12 @@ class WorkCells:
         if timed:
             elapsed = duration(item, now)
             expected = item.expected_minutes
-            lines.extend(["", Cell(f"{elapsed} min" + (f" of {expected} expected" if expected else " · No estimate"), role="running")])
+            late = item.state == "overdue" or (expected is not None and elapsed > expected)
+            role: CellRole = "low" if late else "running"
+            estimate = f" of {expected} expected" if expected else " · No estimate"
+            lines.extend(["", Cell(f"{elapsed} min{estimate}" + (" !" if late else ""), role=role)])
             if expected:
-                lines.append(progress(elapsed, expected, "running"))
+                lines.append(progress(elapsed, expected, role))
         lines.extend(["", Cell(f"●  Given to {item.account} · {_clock(item.requested, now)}", role="done")])
         if item.started:
             lines.append(Cell(f"◉  Started · {_clock(item.started, now)}", role="running"))

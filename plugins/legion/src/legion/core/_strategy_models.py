@@ -1,7 +1,7 @@
 # Work items under .legion/state: goals, milestones, tasks and backlog items, and what the read commands print.
 # Stored files hold only the fields of the item itself; children and order fields are filled in when an item is read.
 
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from typing import (
     Annotated,
     Literal,
@@ -88,6 +88,11 @@ MilestoneStage = Literal[
     "Close-out",
 ]
 BacklogStatus = Literal["open", "planned"]
+
+
+def _calendar_day(value: str) -> str:
+    date.fromisoformat(value)
+    return value
 
 
 class _Model(BaseModel):
@@ -197,12 +202,14 @@ class ClosedItem(_Model):
     id: str
     kind: Literal["goal", "milestone", "task", "backlog"]
     title: str
-    date: Annotated[str, Field(pattern=r"^\d{4}-\d{2}-\d{2}$")]
+    date: Annotated[str, Field(pattern=r"^\d{4}-\d{2}-\d{2}$"), AfterValidator(_calendar_day)]
     outcome: str
     why: str
     parent: str = ""
     # The full time, known from a history file only.
     closed: SkipJsonSchema[Optional[str]] = Field(default=None, exclude=True)
+    # When the work was finished, or filed if the file does not say. Unknown for a table row.
+    finished: SkipJsonSchema[Optional[datetime]] = Field(default=None, exclude=True)
     # What the history file holds inside the item, such as "5 tasks".
     inside: SkipJsonSchema[str] = Field(default="", exclude=True)
     # State-relative path of the history file, or of the note an old row links.

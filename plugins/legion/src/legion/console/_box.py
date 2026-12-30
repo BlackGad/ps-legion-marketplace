@@ -25,3 +25,4 @@ class Box:
     footer: BoxRow | None = None  # A last row of its own, below the timeline.
     context: str = ""
     read_failed: bool = False
+    framed: bool = True

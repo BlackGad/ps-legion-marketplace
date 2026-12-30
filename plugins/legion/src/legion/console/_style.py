@@ -38,6 +38,8 @@ MARKS = {
     "unfilled": "▱",
 }
 
+SURFACE = "#142334"
+HEADING = "#A9B6C6"
 COLORS = {
     POINTER_ROLE: "bold #8EC5FF",
     "name": "#00FAFE",
@@ -57,13 +59,18 @@ COLORS = {
     "owner": "#F5A524",
     "recent": "#58C98B",
     "done": "#58C98B",
-    "low": "#E6C15A",
+    "low": "#A89878",
     "empty": "#F06474",
     "danger": "#F06474",
     "tool": "",
     "strong": "bold #E8EEF6",
-    "box_title": "bold #A9B6C6",
-    "selected": "bold on #142334",
+    "box_title": f"bold {HEADING}",
+    "selected": f"bold on {SURFACE}",
+    "needs_frame": "#B07A1E",
+    "goal": "#E8EEF6",
+    "milestone": "#B79CF2",
+    "task": "#6FB7E8",
+    "backlog": "#D0A878",
 }
 
 COLORS_16 = {
@@ -92,24 +99,30 @@ COLORS_16 = {
     "strong": "bold bright_white",
     "box_title": "bold white",
     "selected": "bold reverse",
+    "goal": "bright_white",
+    "milestone": "bright_magenta",
+    "task": "bright_blue",
+    "backlog": "yellow",
 }
 
 HTML_WIDTH = 100
 _HTML_BODY = "body { background: #080D18; color: #E4EAF2; }"
 _HTML_PRE = 'pre { font: 14px/1.4 "Cascadia Mono", Consolas, Menlo, monospace; }'
 DASHBOARD_COLORS = {
-    **{role: COLORS[role] for role in ("running", "review", "muted", "line", "guardian", "id", "hint", "owner", "done", "low", "empty", "danger")},
+    **{role: COLORS[role] for role in ("running", "review", "muted", "line", "guardian", "id", "hint", "owner", "done", "low", "empty", "danger", "goal", "milestone", "task", "backlog")},
     "background": "#080C16",
     "text": "#E8EEF6",
-    "sidebar": "#0B1420",
-    "card": "#0F1A28",
-    "border": "#24364B",
-    "selected": "#142334",
+    "frame": "#24364B",
+    "selected": SURFACE,
+    "heading": HEADING,
     "quiet": "#6E7F93",
-    "detail": "#A9B6C6",
-    "panel": "#101D2D",
-    "tile": "#15263A",
-    "shadow": "#000A",
+    "detail": "#D3DBE5",
+    "row-line": "#182638",
+    "hover": "#0F1C2B",
+    "step-done": "#4F9C78",
+    "step-line": "#3B7A5E",
+    "step-next": "#4E5F73",
+    "needs": "#1F1A10",
 }
 HTML_PAGE = (
     """<!DOCTYPE html>
@@ -132,7 +145,6 @@ HTML_PAGE = (
 """
 )
 
-SURFACE = "#142334"
 SURFACE_256 = "#1c1c30"
 COMPACT_TITLE_WIDTH = 24
 TEXT_BOX_STYLE = f"fg:{COLORS[BORDER]}"

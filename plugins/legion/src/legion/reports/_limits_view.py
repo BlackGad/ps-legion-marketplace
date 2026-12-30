@@ -94,8 +94,8 @@ def _percentage(left: str, *, bar: bool = False, below: list[Cell] | None = None
         )
     parts.append(Cell(f"{left:>4}" if bar else left, role=role))
     if role != "done":
-        parts.append(Cell(" ", role="danger"))
-        parts.append(Cell(mark="low", role="danger"))
+        parts.append(Cell(" "))
+        parts.append(Cell(mark="low", role=role))
     return Cell(parts=parts, below=below or [])
 
 

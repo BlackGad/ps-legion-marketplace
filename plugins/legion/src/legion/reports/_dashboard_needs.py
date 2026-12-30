@@ -80,16 +80,25 @@ class _Needs:
         )
 
 
-def needs_box(cells: WorkCells, needs: list[DashboardNeed], *, show_project: bool = True, show_guardian: bool = True, overview: bool = False, printed: bool = False) -> Box:
+def needs_box(cells: WorkCells, needs: list[DashboardNeed], *, has_letters: bool = False, show_project: bool = True, show_guardian: bool = True, overview: bool = False, printed: bool = False) -> Box:
     drawn = _Needs(cells, show_project=show_project, show_guardian=show_guardian, overview=overview, printed=printed)
     current = [need for need in needs if not need.older]
     lines = [drawn.detail(need) for need in current]
     rows = list(map(drawn.row, current, lines))
     detail = _panel(lines)
     amount = len(rows)
-    if not rows:
+    if not rows and not has_letters:
         rows = [BoxRow(Cell("Nothing needs you", role="muted"))]
     footer = None
     if older := [need for need in needs if need.older]:
         footer = BoxRow(Cell(count(len(older), "older line"), role="muted"), id="older", detail=_panel([drawn.detail(need) for need in older]))
-    return Box("needs-you", Cell("Needs you"), rows, Cell(str(amount), role="owner") if amount else Cell(), detail, footer=footer)
+    return Box(
+        "needs-you",
+        Cell("Needs you" if amount else "", role="owner"),
+        rows,
+        Cell(str(amount), role="owner") if amount else Cell(),
+        detail,
+        attention=bool(amount),
+        footer=footer,
+        framed=bool(amount),
+    )

@@ -97,7 +97,7 @@ There is no way to force colour into a file.
 | Selected row | Highlighted | `❯` in front |
 | Creates something | Light blue | `+` in front |
 | Removes something | Red | The word "Delete", in its own group, and a question before it happens |
-| Low or empty | Yellow or red | `!` and the percentage left |
+| Low or empty | Sand or red | `!` and the percentage left |
 | Side action, such as Back or Test | Grey italic | Its own group with an empty row around it |
 | Done, failed | Green, red | `✓`, or a line that starts with `Error:` |
 

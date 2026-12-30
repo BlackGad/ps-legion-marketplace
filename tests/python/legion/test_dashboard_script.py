@@ -20,6 +20,7 @@ from dashboard_home import (
 from legion.cli._dashboard_page import DashboardPage
 from legion.console import ListPiece
 from legion.console._box_grid import BoxGrid
+from legion.console._style import COLORS
 from legion.core._home import repo_key
 from legion.core._launch_writer import publish_launch
 from legion.host._dashboard_door import PAGE
@@ -57,10 +58,13 @@ const status = {textContent: ""}, stored = new Map(Object.entries(scenario.store
 const page = anything();
 const shell = anything();
 const sidebar = anything();
+const edge = {attributes: {}, setAttribute(name, value) { this.attributes[name] = Number(value); }, setPointerCapture() {}, focus() { page.activeElement = this; }};
+const body = {clientWidth: scenario.viewport ?? 1600, style: anything()};
+page.body = body;
 shell.querySelector = () => null;
 const notice = {textContent: ""}, panelStatus = {textContent: ""}, clicked = [], focused = [];
 page.querySelector = selector => selector === "#status" ? status : selector === "#notice" ? notice : selector === "#view" ? shell : anything();
-const made = [], textNodes = [];
+const made = [], textNodes = [], said = [];
 const released = [];
 URL.revokeObjectURL = url => released.push(url);
 let detailsStart = 0;
@@ -74,16 +78,18 @@ dialog.open = false;
 dialog.showModal = () => { dialog.open = true; };
 dialog.close = () => { dialog.open = false; };
 const findPageNode = page.querySelector;
-page.querySelector = selector => ({nav:sidebar, dialog, "#details": detailsNode, "#close": closeButton, "#panel-status": panelStatus}[selector] || findPageNode(selector));
+page.querySelector = selector => selector.startsWith("#kind-") ? {content:{cloneNode: () => "[" + selector.slice(6) + " icon]"}}
+  : ({nav:sidebar, dialog, "#details": detailsNode, "#close": closeButton, "#panel-status": panelStatus, "#nav-edge": edge}[selector] || findPageNode(selector));
 let keydown;
 page.addEventListener = (name, handler) => { if (name === "keydown") keydown = handler; };
 // Only what was made since the page was last emptied is on it.
 let shown = 0, navStart = 0;
 sidebar.replaceChildren = () => { navStart = made.length; };
+sidebar.querySelector = selector => selector === "[aria-current]" ? made.slice(navStart).find(node => node.attributes["aria-current"] === "page") : null;
 shell.replaceChildren = () => { shown = made.length; };
 page.querySelectorAll = selector => {
   if (selector === "[data-id]") return made.slice(navStart);
-  if (selector === "nav button, main button:not(.pack-pin, .pack-tag, [hidden] *)") {
+  if (selector.startsWith("nav summary, nav button")) {
     return made.slice(shown).filter(node => node.tag === "button" && !["pack-pin", "pack-tag"].includes(node.className) && node.parentElement.hidden !== true);
   }
   return [];
@@ -110,7 +116,7 @@ page.createElement = tag => {
   }
   node.append = (...children) => {
     for (const child of children) {
-      if (typeof child === "string") textNodes.push([tag, child]);
+      if (typeof child === "string") { textNodes.push([tag, child]); said.push([node, child]); }
       else if (made.includes(child)) child.parentElement = node;
     }
   };
@@ -120,22 +126,25 @@ page.createElement = tag => {
     focused.push(node.dataset.id);
     if (scenario.findSteps) page.activeElement = node;
   };
-  node.scrollIntoView = options => pinScrolls.push([node.dataset.id, options]);
+  node.scrollIntoView = options => (node.attributes["aria-current"] ? navScrolls : pinScrolls).push([node.dataset.id, options]);
   return node;
 };
 globalThis.document = page;
 page.createElementNS = (_namespace, tag) => page.createElement(tag);
 globalThis.window = anything();
 let hashchange;
-window.addEventListener = (name, handler) => { if (name === "hashchange") hashchange = handler; };
+let resize;
+window.addEventListener = (name, handler) => { if (name === "hashchange") hashchange = handler; if (name === "resize") resize = handler; };
 globalThis.history = anything();
-globalThis.localStorage = anything();
+const local = new Map(Object.entries(scenario.local ?? {}));
+globalThis.localStorage = {getItem: key => local.get(key) ?? null, setItem: (key, value) => local.set(key, value), removeItem: key => local.delete(key)};
 globalThis.sessionStorage = {getItem: key => stored.get(key) ?? null, setItem: (key, value) => stored.set(key, value), removeItem: key => stored.delete(key)};
 globalThis.location = {hash: scenario.hash, pathname: "/dashboard"};
 globalThis.setTimeout = () => 0;
 let releaseFile, releaseView;
 const pinRequests = [];
 const pinScrolls = [];
+const navScrolls = [];
 globalThis.fetch = async (path, options) => {
   requests.push([path, options.headers.Authorization]);
   if (scenario.service === "gone") throw new TypeError("gone");
@@ -302,10 +311,46 @@ process.on("exit", () => {
     parts: made.filter(part => part.parentElement === node).map(part => [part.tag, part.attributes]),
   }));
   drawn.tags = strings("tag");
+  if (scenario.sidebar) {
+    const widths = [];
+    const record = () => widths.push([edge.attributes["aria-valuenow"], edge.hidden === true]);
+    const press = key => edge.onkeydown?.({key, preventDefault() {}});
+    record();
+    press("ArrowRight");
+    record();
+    edge.onpointerdown?.({button:0, pointerId:1, clientX:220, preventDefault() {}});
+    edge.onpointermove?.({pointerId:1, clientX:900});
+    edge.onlostpointercapture?.({pointerId:1});
+    drawn.splitterFocused = page.activeElement === edge;
+    record();
+    body.clientWidth = 750;
+    resize?.();
+    record();
+    body.clientWidth = 700;
+    resize?.();
+    record();
+    body.clientWidth = 1600;
+    resize?.();
+    edge.ondblclick?.();
+    record();
+    press("Home");
+    record();
+    drawn.widths = widths;
+  }
+  drawn.badges = made.filter(node => node.tag === "small" && typeof node.parentElement.dataset.id === "string")
+    .map(node => [node.parentElement.dataset.id, String(node.textContent), node.className]);
+  drawn.folds = made.filter(node => node.tag === "summary").map(node => [node.dataset.id, node.parentElement.className, node.parentElement.open,
+    [node, ...made.filter(child => child.parentElement === node)].map(part => part.textContent).filter(text => typeof text !== "function").join(" ")]);
+  const within = (node, parent) => made.includes(node) && (node === parent || within(node.parentElement, parent));
+  const inDay = day => [...made.filter(node => within(node, day)).map(node => node.textContent), ...said.filter(([node]) => within(node, day)).map(([, text]) => text)];
+  drawn.days = made.filter(node => node.className === "day").map(day => inDay(day).filter(text => typeof text === "string"));
   drawn.released = released;
   drawn.pinRequests = pinRequests;
   drawn.findResults = findResults;
   drawn.pinScrolls = pinScrolls;
+  drawn.navScrolls = navScrolls;
+  drawn.local = Object.fromEntries(local);
+  drawn.navWidth = edge.attributes["aria-valuenow"];
   drawn.stars = made.filter(node => node.className === "pack-pin").map(node => [node.tag, node.attributes["aria-label"], node.attributes["aria-pressed"], node.textContent, node.parentElement.tag]);
   drawn.media = made.filter(node => ["img", "audio", "video", "iframe"].includes(node.tag)).map(node => ({
     tag:node.tag, src:node.src, controls:node.controls === true, autoplay:node.autoplay === true, attributes:node.attributes,
@@ -341,6 +386,78 @@ def opened(tmp_path: Path, *, hash: str = "", stored: str | None = None, service
     found = subprocess.run([NODE, str(script), str(input_path)], capture_output=True, text=True, encoding="utf-8", timeout=30, check=False)
     assert not found.returncode, found.stderr[-1500:]
     return json.loads(found.stdout)
+
+
+def test_browser_uses_the_terminal_warning_colour() -> None:
+    assert f"--low:{COLORS['low']};" in PAGE
+
+
+@pytest.mark.integration
+def test_sidebar_clamps_and_switches_at_700_pixels(tmp_path: Path) -> None:
+    result = opened(tmp_path, sidebar=True)
+    assert isinstance(result["widths"][1][0], int)
+    assert 210 < result["widths"][1][0] < 480
+    assert result["widths"][2] == [480, False]
+    assert 130 <= result["widths"][3][0] <= 450
+    assert result["widths"][4][1] is True
+    assert result["widths"][5:] == [[210, False], [130, False]]
+    assert result["splitterFocused"]
+
+
+@pytest.mark.integration
+def test_page_list_width_is_kept_on_reload(tmp_path: Path) -> None:
+    resized = opened(tmp_path, sidebar=True)
+    reloaded = opened(tmp_path, local=resized["local"])
+    assert reloaded["navWidth"] == resized["widths"][-1][0]
+
+
+@pytest.mark.integration
+def test_the_marked_page_is_brought_into_view_on_narrow_windows(tmp_path: Path) -> None:
+    place = drawn_home(tmp_path)
+    reading = browser_read(place)
+    key = next(project["id"] for project in reading["data"]["projects"] if project["name"] == "shop")
+    selection = f"project:{key}"
+    result = opened(
+        tmp_path,
+        stored=json.dumps({"key": "k", "selection": "all", "by": "project"}),
+        answer=reading,
+        viewport=390,
+        click=(f"card:{selection}",),
+        findSteps=[("refresh", browser_read(place, key))],
+    )
+    assert result["navScrolls"] == [[selection, {"block": "nearest", "inline": "nearest"}]]
+
+
+@pytest.mark.integration
+def test_a_letter_without_a_request_keeps_the_quiet_line_off_its_pages(tmp_path: Path) -> None:
+    place = DashboardHome(tmp_path)
+    place.guardian("River")
+    shop = place.project("shop")
+    place.letter(shop, "Please check the receipt.")
+    place.letters[0] = place.letters[0].model_copy(update={"taken_guardian": "river"})
+    key = repo_key(shop)
+    for selection, address in [("all", ""), (f"project:{key}", key), ("guardian:river", "guardian:river")]:
+        reading = browser_read(place, address)
+        assert not reading["data"]["needs"]
+        browser = opened(tmp_path, stored=json.dumps({"key": "k", "selection": selection}), answer=reading)
+        terminal = drawn_view(DashboardPage(report(place), color=False).read(address).view(selection))
+        for output in (browser["texts"], terminal):
+            assert any(label in output for label in ("Letter in shop", "Letter to River"))
+        assert "Nothing needs you" not in browser["texts"]
+        assert "Nothing needs you" not in terminal
+
+
+@pytest.mark.integration
+def test_sidebar_badges_count_running_work_and_current_requests(tmp_path: Path) -> None:
+    place = drawn_home(tmp_path)
+    result = opened(tmp_path, stored=KEPT, answer=browser_read(place))
+    assert ["guardian:river", "2", "running"] in result["badges"]
+    assert ["guardian:river", "◆ 1", "owner"] in result["badges"]
+    assert "needs attention" in result["classes"]
+    reading = browser_read(DashboardHome(tmp_path / "empty"))
+    empty = opened(tmp_path, stored=KEPT, answer=reading)
+    assert "Nothing needs you" in empty["texts"]
+    assert "needs attention" not in empty["classes"]
 
 
 @pytest.mark.integration
@@ -503,6 +620,34 @@ def test_project_pages_list_every_item_and_survive_a_reload(tmp_path: Path, page
         assert "No milestones yet" in result["texts"]
 
 
+def history_rows(reading: dict) -> list[dict]:
+    return [row for day in reading["display"]["history"]["days"] for row in day["rows"]]
+
+
+@pytest.mark.integration
+def test_a_phone_folds_sections_and_the_page_list_and_keeps_the_choice(tmp_path: Path) -> None:
+    place = drawn_home(tmp_path)
+    reading = browser_read(place)
+    stored = json.dumps({"key": "k", "selection": "all", "by": "project"})
+    wide = opened(tmp_path, stored=stored, answer=reading)
+    assert wide["folds"] == []
+    phone = opened(tmp_path, stored=stored, answer=reading, viewport=390)
+    folds = {name: (style, is_open, words) for name, style, is_open, words in phone["folds"]}
+    assert folds["menu"][:2] == ("top menu", False)
+    assert "All work" in folds["menu"][2]
+    assert folds["fold:needs-you"][:2] == ("fold need", True)
+    assert folds["fold:limits"][1] is False
+    cards = [is_open for name, (_, is_open, _) in folds.items() if name.startswith("fold:card:")]
+    assert cards.count(True) == 1
+
+    closed = opened(tmp_path, stored=stored, answer=reading, viewport=390, click=("fold:needs-you",))
+    again = opened(tmp_path, stored=stored, answer=reading, viewport=390, local=closed["local"])
+    assert ["fold:needs-you", "fold need", False] in [fold[:3] for fold in again["folds"]]
+
+    chosen = opened(tmp_path, stored=stored, answer=reading, viewport=390, focus="all", click=("all",))
+    assert chosen["focused"] == "menu"
+
+
 @pytest.mark.integration
 def test_legacy_rows_with_blank_fields_render_in_the_project_and_history(tmp_path: Path) -> None:
     place = DashboardHome(tmp_path)
@@ -510,9 +655,10 @@ def test_legacy_rows_with_blank_fields_render_in_the_project_and_history(tmp_pat
     folder = shop / ".legion/state/history"
     folder.mkdir(parents=True)
     (folder / "goals-2026.md").write_text(
-        "| a | milestone |  | Spring shop | 2026-01-03 | done | Shipped | - |\n| b | goal |  | - | 2026-01-04 |  | Old result | - |\n",
+        "| a | milestone |  | Spring shop | 2020-01-03 | done | Shipped | - |\n| b | goal |  | - | 2020-01-04 |  | Old result | - |\n",
         encoding="utf-8",
     )
+    (folder / "backlog-2020.md").write_text("| idea | Gift cards | 2020-01-03 | dropped | No |\n", encoding="utf-8")
     key = repo_key(shop)
     project = opened(tmp_path, stored=json.dumps({"key": "k", "by": "project", "selection": f"project:{key}"}), answer=browser_read(place, key), click=(f"goal:{GOAL}",))
     assert project["status"] == ""
@@ -521,17 +667,26 @@ def test_legacy_rows_with_blank_fields_render_in_the_project_and_history(tmp_pat
 
     address = f"{key}/history"
     reading = browser_read(place, address)
-    row = next(row for row in reading["display"]["history"]["months"]["January 2026"] if row["kind"] == "goal")
+    row = next(row for row in history_rows(reading) if row["kind"] == "goal")
     history = opened(
         tmp_path,
         stored=json.dumps({"key": "k", "by": "project", "selection": f"project:{address}"}),
         answer=reading,
-        click=(f"history:January 2026:{row['id']}",),
+        click=(f"history:{row['id']}",),
     )
     assert history["status"] == ""
+    later, earlier = history["days"]
+    assert "Saturday, 4 January 2020" in later
+    assert "[goal icon]" in later
+    assert "Gift cards" not in later
+    assert "Friday, 3 January 2020" in earlier
+    assert "[milestone icon]" in earlier
+    assert "Gift cards" in earlier
+    assert "[backlog icon]" in earlier
+    assert "dropped" in earlier
+    assert "it off" in history["classes"]
     assert history["detailTitle"] == ""
-    assert "04  goal  " in history["texts"]
-    assert " · 4 January 2026" in history["texts"]
+    assert " · 4 January 2020" in history["texts"]
     assert "Old result" in history["texts"]
 
 
@@ -601,15 +756,15 @@ def test_history_rows_sharing_a_note_keep_their_own_identity_on_redraw(tmp_path:
     (folder / "backlog-2026.md").write_text("| idea | Old idea | 2026-07-19 | removed | Moved away |\n", encoding="utf-8")
     address = f"{repo_key(shop)}/history"
     listing = browser_read(place, address)
-    month = listing["display"]["history"]["months"]["July 2026"]
-    assert len({row["id"] for row in month}) == len(month)
-    first = next(row for row in month if row["title"] == "First")
+    rows = history_rows(listing)
+    assert len({row["id"] for row in rows}) == len(rows)
+    first = next(row for row in rows if row["title"] == "First")
     result = opened(
         tmp_path,
         stored=json.dumps({"key": "k", "by": "project", "selection": f"project:{address}"}),
         answer=listing,
         detailAnswer=browser_read(place, first["address"]),
-        click=(f"history:July 2026:{first['id']}",),
+        click=(f"history:{first['id']}",),
     )
     assert result["panelTitles"] == ["First", "First"]
     assert result["texts"].count("First result") == 2
@@ -636,7 +791,7 @@ def test_history_file_opens_as_text_and_late_reads_leave_the_chosen_panel(tmp_pa
     selection = f"project:{address}"
     listing = browser_read(place, address)
     file = f"{address}/first/d001.md"
-    by_title = {row["title"]: f"history:February 2026:{row['id']}" for row in listing["display"]["history"]["months"]["February 2026"]}
+    by_title = {row["title"]: f"history:{row['id']}" for row in history_rows(listing)}
     first, second = by_title["First"], by_title["Second"]
     detail = browser_read(place, file)
     after = None
@@ -1075,7 +1230,7 @@ def test_the_browser_draws_each_page_and_its_older_lines(tmp_path: Path, monkeyp
         assert result["status"] == ""
         assert "An old question" in result["texts"]
         assert result["links"] == ["https://example.com/old"]
-        assert "needs" in result["classes"]  # Its heading keeps the count at the right.
+        assert "needs attention" in result["classes"]
         assert "Merge pull request 612" in result["texts"]
         if selection == "all":
             assert "Quiet · garden, Fern, Moss" in result["texts"]
@@ -1310,8 +1465,8 @@ def test_a_pack_opens_from_its_work_item(tmp_path: Path, monkeypatch: pytest.Mon
     reading = browser_read(place, f"{key}/{page}")
     row = "goals:goal:" + GOAL
     if page == "history":
-        [entry] = reading["display"]["history"]["months"]["July 2026"]
-        row = f"history:July 2026:{entry['id']}"
+        [entry] = history_rows(reading)
+        row = f"history:{entry['id']}"
     pack = f"{key}/artifacts/{PACK}"
     result = opened(
         tmp_path,

@@ -97,13 +97,22 @@ def _body_rows(box: Box, inner: int, selected: str, draw: DrawCell, console: Con
 
 
 def _box(box: Box, width: int, selected: str, draw: DrawCell, console: Console) -> list[Text]:
+    if not box.framed:
+        lines, pointed = _rows(box, width - 2, selected, draw, console)
+        if lines and selected == box.id:
+            pointed = 0
+        if pointed >= 0:
+            lines[pointed] = Text(_style.POINTER, _style.POINTER_ROLE).append(lines[pointed])
+        return lines
     if width < 8:
         cells = [box.title, box.badge, *box.intro, *(cell for row in box.rows for cell in [row.label, row.value, *row.notes])]
         cells.extend([box.footer.label] if box.footer else [])
         return [fitted(text, width) for cell in cells if (text := draw(cell, width)).plain]
     inner = width - 4
     active = bool(selected) and (selected == box.id or selected.startswith(f"{box.id}/"))
-    role = "hint" if active else "owner" if box.attention else _style.BORDER
+    role = _style.BORDER
+    if box.attention:
+        role = "owner" if console.color_system in {"standard", "windows"} else "needs_frame"
     title = draw(box.title, inner)
     title.stylize("bold" if box.title.role else "box_title")
     if active and not box.title.role:
