@@ -35,6 +35,8 @@ from legion.core._strategy_models import (
     Title,
 )
 from legion.services.artifacts._file_kinds import (
+    FILE_LIMIT,
+    FILE_TOO_LARGE,
     NOT_TEXT,
     READ_FAILED,
     TEXT_LIMIT,
@@ -46,7 +48,6 @@ from legion.services.strategy._places import new_id
 
 _INDEX = "index.json"
 _INDEX_LIMIT = 16 * 1024
-_FILE_LIMIT = 100 * 1024**2
 _UNFINISHED = re.compile(r"\..+\.[a-z0-9_]{8}\.tmp")
 _ID = TypeAdapter(TimestampId)
 _NO_PACK = "No pack has this ID. List the packs first."
@@ -280,6 +281,17 @@ class Packs:
         return {"folder": str(self.folder), "packs": [pack[-1] for pack in sorted(packs)], "tagsInUse": sorted(tags), "problems": problems}
 
     def read_file(self, identifier: str, name: str) -> tuple[str | None, str | None]:
+        limit = TEXT_LIMIT if file_kind(name) in {"text", "markdown"} else None
+        data, problem = self.read_file_bytes(identifier, name, limit=limit)
+        if data is None:
+            return None, problem
+        try:
+            value, _ = decode_text(data)
+        except UnicodeError:
+            return None, NOT_TEXT
+        return (None, NOT_TEXT) if "\0" in value else (value, None)
+
+    def read_file_bytes(self, identifier: str, name: str, *, limit: int | None) -> tuple[bytes | None, str | None]:
         try:
             self._check_folder()
             folder = next((entry for entry in self._folders() if entry.name == identifier), None)
@@ -299,12 +311,12 @@ class Packs:
                 break
         else:
             raise FileNotFoundError
-        if file_kind(name) not in {"text", "markdown"}:
+        if limit is None:
             return None, NOT_TEXT
         try:
             with open_regular(target, stop_root=self.boundary) as (source, size):
-                if size > TEXT_LIMIT:
-                    return None, TOO_LARGE
+                if size > limit:
+                    return None, TOO_LARGE if limit == TEXT_LIMIT else FILE_TOO_LARGE
                 data = source.read(size)
                 if len(data) != size:
                     return None, READ_FAILED
@@ -312,11 +324,7 @@ class Packs:
             if not owner_path_safe(target, self.boundary) or not target.is_file():
                 raise FileNotFoundError from None
             return None, READ_FAILED
-        try:
-            value, _ = decode_text(data)
-        except UnicodeError:
-            return None, NOT_TEXT
-        return (None, NOT_TEXT) if "\0" in value else (value, None)
+        return data, None
 
     def create(self, **fields: object) -> dict[str, object]:
         with self._changing():
@@ -413,7 +421,7 @@ class Packs:
         def copy(target: Path) -> None:
             def write(output: IO[bytes]) -> None:
                 with _source(path, text, home, guardian) as (source, size):
-                    if size > _FILE_LIMIT:
+                    if size > FILE_LIMIT:
                         raise ValueError(_LARGE_FILE)
                     _copy(source, output, size)
 

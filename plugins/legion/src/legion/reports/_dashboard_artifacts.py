@@ -60,9 +60,12 @@ def artifacts_view(data: Dashboard, reading: ArtifactRows) -> list[Piece]:
         for file in pack["files"]:
             address = file["address"]
             label, size = Cell(file["name"]), Cell(file["sizeText"], role="muted")
-            opened = data.artifact_file
-            content = Cell(opened[2] or opened[1] or "") if opened and address == opened[0] else Cell("Loading…", role="muted")
-            row = BoxRow(label, size, id=address, detail=View([Lines([label, size, content])]), context=address)
+            file_detail = None
+            if file["kind"] in {"text", "markdown"}:
+                opened = data.artifact_file
+                content = Cell(opened[2] or opened[1] or "") if opened and address == opened[0] else Cell("Loading…", role="muted")
+                file_detail = View([Lines([label, size, content])])
+            row = BoxRow(label, size, id=address, detail=file_detail, context=address)
             detail.append(ListPiece([], [[label, size]], right_state=True, opener=row))
         rows.append(BoxRow(title, Cell(pack["date"], role="muted"), id=pack["address"], notes=[note for note in notes if note.text], detail=View(detail)))
     pieces: list[Piece] = [Lines([Cell(problem["message"], role="low")]) for problem in reading.problems]

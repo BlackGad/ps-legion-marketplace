@@ -37,6 +37,8 @@ h2 button { font-weight:inherit }
 .reason { color:var(--detail) }
 #details .reason { white-space:pre-wrap }
 #details .work-detail:hover { color:var(--hint) }
+#details :is(img,audio,video) { max-width:100% }
+#details iframe { width:100%; height:65vh; border:0; background:white }
 .history-text { white-space:pre-wrap; min-height:1lh }
 .history-text.strong { font-weight:700 }
 .formatted-text { color:var(--detail) }

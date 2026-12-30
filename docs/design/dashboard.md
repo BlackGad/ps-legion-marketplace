@@ -150,7 +150,7 @@ Every widget opens its details in the same place. The panel covers the widgets i
 | --- | --- |
 | Arrows | Up and Down move through the list or widgets. From a widget row they move through its rows and continue into the next widget. Right enters the widgets or rows. From a row, Left and Right move along the Goal timeline or to the neighbouring column when there is one |
 | Enter | On a list entry or a project card, show that project or Guardian. On All work in the list, move into its widgets. On a widget or a row, open its details. In the details of a line with a link, open the link |
-| Esc | Close the details, then go back from Goals or Backlog to the project, then to All work, then leave the page |
+| Esc | Close the details, then go back from Goals or Backlog to the project, then to All work, then leave the page. In the browser, after a click inside an HTML page, click outside it before pressing Esc |
 | Page Up, Page Down | Scroll what is longer than the window |
 | P | **Not built.** On a pack, switch its pin |
 | / | **Not built.** On Artifacts, start the search |
@@ -387,7 +387,7 @@ sequenceDiagram
 - The opening code works once, expires after 30 seconds and opens only the exchange. The service keeps up to eight codes in memory and drops the oldest when it needs space.
 - Another user on the same Linux computer who reads the process list during those 30 seconds could use the code first, in which case the owner's page asks them to run the command again.
 - The script clears the fragment at once and exchanges the code in the Authorization header. It keeps the view key, the chosen project or Guardian and the `--by` grouping in the tab's `sessionStorage`, never in `localStorage` or the address. A reload without an opening code uses them, so the tab shows the same choice again. An opening code in the address wins. A refused view key is removed from the store. A new opening code drops what the tab kept, also when the code is refused. A tab opened on its own starts with an empty store and needs an opening code. A tab that is reopened, duplicated or opened from this one can carry the key, which works while the service that made it runs.
-- The service checks `Host` and `Origin` on all six GET routes. Only the empty page needs no key or code. **Not built.** The service checks those headers on all seven `GET` routes and on `POST /dashboard/pin`. Only the pin accepts an `Origin`, our own. The box needs its one-use address.
+- The service checks `Host` and `Origin` on all seven GET routes. The empty page needs no key or code. The box uses its one-use address. **Not built.** `POST /dashboard/pin` also checks those headers and requires the dashboard's own `Origin`.
 - The browser asks for project details by ID when opening a project or a run with a roadmap task. The service looks this ID up in its own list and accepts no folder path from the browser. An existing folder named by a run can have an overview that says “Roadmap not available”. Project subpages require a folder with `.legion`. An unreadable project record is named on All work.
 - The browser receives dashboard facts with letter summaries and problems that belong on the work page. It looks up goals and milestones in the roadmap by ID. The `display` fields supply the report’s labels, ages, roadmap steps, counts, and previews, omitting empty display fields. The terminal draws those same project facts. The `letters` summaries carry no letter text. The script sets text and attributes. A nonce admits only the bundled script and style. The page may load nothing from elsewhere and may not stand inside another page.
 - All work counts what needs the owner, running work and runs to close, and shows Needs you and Inbox above the cards when there is something to show. Cards group work by project unless opened with `--by guardian`. Work without a project stands separately. Quiet names share a line.
@@ -424,26 +424,26 @@ Needs you and the story keep their own rules for checking and removing links. Th
 
 ## Files
 
-The browser renders text from project packs using the parts of [Formatted text](#formatted-text). The terminal shows the same files as plain text. Both show the name, size and reason when a file is too large or unreadable.
+The browser renders text from project and Guardian packs using the parts of [Formatted text](#formatted-text). The terminal shows the same text files as plain text. Open a picture, sound, video or HTML file in the terminal to jump to it in the browser.
 
 - Files ending in `.md` or `.markdown` are shown as Markdown.
 - For other text, Pygments uses the file name to choose the language. The limits above decide whether it gets colours. A damaged JSON file still shows.
 - A file must be text in UTF-8, or in UTF-16 or UTF-32 with its mark at the start. Up to 256 KiB is shown, never a part of a larger file.
 
-The browser fetches a file when the owner opens it. The file worker reads and colours it separately from the dashboard worker. The browser keeps the open file and its scroll position through refreshes. When a new version is ready it replaces the text in place. If the request fails while text is shown, the browser keeps that text and scroll position and tries again on the next page reading. The service formats each opened Markdown file without putting it in the cache for dashboard words and reasons. The browser fetches the file again when the listed size or modification time changes. A replacement by hand that keeps both is noticed when the file is reopened. A late reply is dropped if the owner has moved on. When the file disappears, the panel returns to the pack and shows “The item is no longer shown.” inside the panel.
+The browser fetches a file when the owner opens it. The file worker reads files separately from the dashboard worker. The browser keeps the open file and its scroll position through refreshes, so a video plays on. It fetches a new version when the listed size or modification time changes and replaces it when ready. If that request fails, the browser keeps what it shows and tries again on the next page reading. The service formats each opened Markdown file without putting it in the cache for dashboard words and reasons. A replacement by hand that keeps both size and modification time is noticed when the file is reopened. A late reply is dropped if the owner has moved on. When the file disappears, the panel returns to the pack and shows “The item is no longer shown.” inside the panel.
 
-**Not built. Pictures, sound and video.** The script fetches the bytes with the view key and gives them to the page as a local copy. A player starts only when the owner presses play. The largest file is 100 MiB.
+**Pictures, sound and video.** The script fetches the bytes with the view key and gives them to the page as a local copy. Closing or changing the file panel frees the copy. A player starts only when the owner presses play. The largest file is 100 MiB. The browser decides which codecs it can play.
 
-**Not built.** The closed box shows HTML up to 5 MiB. The script asks with the view key and gets an address that works once and for 30 seconds. An SVG is a picture in a small page that Legion writes, so its links and scripts do nothing.
+The closed box shows HTML up to 5 MiB. The script asks with the view key and gets an address that works once and for 30 seconds. The service drops expired boxes on dashboard readings and file requests. It keeps up to eight pending boxes in memory and drops the oldest first when it needs space. An SVG is a picture in a small page that Legion writes, so its links and scripts do nothing.
 
 | The box | How |
 | --- | --- |
-| Runs no scripts, sends no forms, opens no windows | The frame and the answer both say `sandbox` without permissions |
+| Runs no scripts, sends no forms | The frame and the answer both say `sandbox` without permissions |
 | Has no key and cannot read the dashboard | It has its own empty origin |
 | Loads no pictures, styles, fonts or media from elsewhere | The answer's policy allows only what is inside the page |
-| Cannot go to another site or another Legion page after a click on a link | The dashboard's policy allows the frame only one path, the box itself. A wrong or used address there gives an empty refusal |
+| A link cannot take the frame to another site or another Legion page | The dashboard's policy allows the frame only one path, the box itself. A wrong or used address there gives an empty refusal |
 
-What the box cannot stop: a page can carry a hint that makes the browser look up or contact a named computer. That tells this computer that the page was opened, and from which network address. The page's writer can choose the computer's name, but the hint carries nothing from Legion. The browser's own menu can still open a link in a new tab, as with any page.
+What the box cannot stop: a page can carry a hint that makes the browser look up or contact a named computer. That tells this computer that the page was opened, and from which network address. The page's writer can choose the computer's name, but the hint carries nothing from Legion. The owner can still open a link in a new tab, with the browser's menu, the middle button, or Ctrl or Shift and a click. That tab is an ordinary page of that site and gets nothing from Legion.
 
 `legion dashboard --json`, `--text` and `--html` do not list packs.
 

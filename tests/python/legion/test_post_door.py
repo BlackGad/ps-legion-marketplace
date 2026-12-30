@@ -5,6 +5,7 @@ import sys
 import tracemalloc
 from collections.abc import AsyncIterator, Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -34,6 +35,7 @@ from legion.host._service_folder import ServiceFolder
 from legion.host._service_state import ServiceState
 from legion.host._skill_channels import SkillChannels
 from legion.services.guardians._guardian_store import GuardianStore
+from legion.services.artifacts import _packs
 from legion.services import limits
 from legion.services.limits.limit_probes import LimitRow, Measurement, ProbeError
 from legion.services.post.channels import (
@@ -1322,16 +1324,163 @@ type ArtifactBrowser = tuple[DashboardHome, Path, Path, TestClient, dict[str, st
 
 
 @pytest.fixture
-def artifact_browser(tmp_path: Path, state: ServiceState) -> Iterator[ArtifactBrowser]:
+def artifact_clock() -> Mock:
+    return Mock(return_value=10.0)
+
+
+@pytest.fixture
+def artifact_browser(tmp_path: Path, state: ServiceState, artifact_clock: Mock) -> Iterator[ArtifactBrowser]:
     place = DashboardHome(tmp_path)
     project = place.project("shop")
     folder = artifact(project)
     with (
-        open_test_app(state, lambda: None, place.stores, None, safe=MissingSafe()) as app,
+        open_test_app(state, lambda: None, place.stores, None, safe=MissingSafe(), clock=artifact_clock) as app,
         TestClient(app, base_url=f"http://{state.address}") as browser,
     ):
         view = {"Authorization": f"Bearer {browser_view_key(browser, {'Authorization': state.authorization})}"}
         yield place, project, folder, browser, view
+
+
+def artifact_reply(fixture: ArtifactBrowser, name: str) -> httpx.Response:
+    _, shop, _, browser, view = fixture
+    return browser.get("/dashboard/file", params={"place": f"{repo_key(shop)}/artifacts/{PACK}/{name}"}, headers=view)
+
+
+def test_media_comes_with_its_fixed_type(artifact_browser: ArtifactBrowser) -> None:
+    _, _, folder, _, _ = artifact_browser
+    for names, mime in (
+        ("png", "image/png"),
+        ("jpg jpeg", "image/jpeg"),
+        ("gif", "image/gif"),
+        ("webp", "image/webp"),
+        ("ogg oga opus", "audio/ogg"),
+        ("mp3", "audio/mpeg"),
+        ("wav", "audio/wav"),
+        ("m4a", "audio/mp4"),
+        ("flac", "audio/flac"),
+        ("mp4", "video/mp4"),
+        ("webm", "video/webm"),
+        ("ogv", "video/ogg"),
+        ("mov", "video/quicktime"),
+    ):
+        for ending in names.split():
+            name = "sample." + ending.upper()
+            content = b"<p>False ending</p>"
+            (folder / name).write_bytes(content)
+            response = artifact_reply(artifact_browser, name)
+            assert response.content == content
+            assert response.headers["content-type"] == mime
+            assert response.headers["x-content-type-options"] == "nosniff"
+            assert response.headers["cache-control"] == "no-store"
+
+
+def test_a_box_address_works_once_and_expires(artifact_browser: ArtifactBrowser, artifact_clock: Mock) -> None:
+    _, _, folder, browser, view = artifact_browser
+    (folder / "sample.htm").write_text("<p>Fixture</p>", encoding="utf-8")
+    route = "/dashboard/box"
+
+    def fresh() -> str:
+        answer = artifact_reply(artifact_browser, "sample.htm").json()
+        assert set(answer) == {"box"}
+        return answer["box"]
+
+    page = fresh()
+    for params in ({}, {"page": "dt-short"}, {"page": "dt-" + "0" * 64}, [("page", page)] * 2, {"page": page, "extra": "one"}):
+        refused = browser.get(route, params=params)
+        assert (refused.status_code, refused.content, refused.headers["cache-control"]) == (403, b"", "no-store")
+    for headers in ({"Origin": "null"}, {"Host": "elsewhere.invalid"}, view):
+        assert browser.get(route, params={"page": page}, headers=headers).status_code == 403
+    with ThreadPoolExecutor(max_workers=2) as worker:
+        first, second = sorted(worker.map(lambda _: browser.get(route, params={"page": page}), range(2)), key=lambda response: response.status_code)
+    assert (first.status_code, first.text) == (200, "<p>Fixture</p>")
+    assert (second.status_code, second.content) == (403, b"")
+    expired = fresh()
+    artifact_clock.return_value = 40.0
+    assert browser.get(route, params={"page": expired}).status_code == 403
+    addresses = [fresh() for _ in range(9)]
+    assert browser.get(route, params={"page": addresses[0]}).status_code == 403
+    assert browser.get(route, params={"page": addresses[1]}).status_code == 200
+
+
+def test_the_box_and_page_policies_are_exact(artifact_browser: ArtifactBrowser, state: ServiceState) -> None:
+    _, _, folder, browser, _ = artifact_browser
+    shell = browser.get("/dashboard")
+    nonce = shell.text.split('<script nonce="', 1)[1].split('"', 1)[0]
+    assert shell.headers["content-security-policy"] == (
+        f"default-src 'none'; script-src 'nonce-{nonce}'; style-src 'nonce-{nonce}'; connect-src 'self'; "
+        f"base-uri 'none'; frame-ancestors 'none'; form-action 'none'; img-src blob:; media-src blob:; "
+        f"frame-src http://{state.address}/dashboard/box"
+    )
+    assert shell.headers["referrer-policy"] == "no-referrer"
+    html = "<style>p{color:red}</style><p>Café</p>"
+    (folder / "sample.html").write_bytes(html.encode("utf-16"))
+    box = browser.get("/dashboard/box", params={"page": artifact_reply(artifact_browser, "sample.html").json()["box"]})
+    assert box.content == html.encode()
+    assert box.headers["content-security-policy"] == (
+        "default-src 'none'; style-src 'unsafe-inline'; img-src data:; media-src data:; font-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'self'; sandbox"
+    )
+    assert box.headers["referrer-policy"] == "no-referrer"
+    assert box.headers["x-dns-prefetch-control"] == "off"
+    assert box.headers["x-content-type-options"] == "nosniff"
+    assert box.headers["cache-control"] == "no-store"
+    assert box.headers["content-type"] == "text/html; charset=utf-8"
+
+
+def test_svg_is_only_a_picture_in_our_page(artifact_browser: ArtifactBrowser) -> None:
+    _, _, folder, browser, _ = artifact_browser
+    (folder / "image.svg").write_bytes(b"<svg/>")
+    answer = artifact_reply(artifact_browser, "image.svg").json()
+    box = browser.get("/dashboard/box", params={"page": answer["box"]})
+    assert box.text == '<!doctype html><img alt="" src="data:image/svg+xml;base64,PHN2Zy8+">'
+
+
+def test_large_files_are_refused_before_they_are_read(artifact_browser: ArtifactBrowser, monkeypatch: pytest.MonkeyPatch) -> None:
+    _, _, folder, _, _ = artifact_browser
+    opened = _packs.open_regular
+    read = Mock(side_effect=AssertionError("An oversized file was read"))
+
+    @contextmanager
+    def large(path: Path, **options: Any) -> Iterator[tuple[Any, int]]:
+        with opened(path, **options) as original:
+            limit = {"oversized.mp4": 100 * 1024**2, "oversized.html": 5 * 1024**2}.get(path.name)
+            yield (Mock(read=read), limit + 1) if limit is not None else original
+
+    monkeypatch.setattr(_packs, "open_regular", large)
+    for name in ("oversized.mp4", "oversized.html"):
+        (folder / name).touch()
+        assert artifact_reply(artifact_browser, name).json() == {"problem": "This file is too large to show here."}
+    read.assert_not_called()
+
+
+def test_a_media_read_leaves_the_dashboard_worker_free(artifact_browser: ArtifactBrowser, monkeypatch: pytest.MonkeyPatch) -> None:
+    _, shop, folder, browser, view = artifact_browser
+    name = "sample.mp4"
+    (folder / name).write_bytes(b"fixture")
+    entered, release = Event(), Event()
+    opened = _packs.open_regular
+
+    @contextmanager
+    def pause(path: Path, **options: Any) -> Iterator[tuple[Any, int]]:
+        with opened(path, **options) as (source, size):
+
+            def read(amount: int) -> bytes:
+                entered.set()
+                assert release.wait(10), "The dashboard read did not finish"
+                return source.read(amount)
+
+            yield (Mock(read=read), size) if path.name == name else (source, size)
+
+    monkeypatch.setattr(_packs, "open_regular", pause)
+    with ThreadPoolExecutor(max_workers=2) as worker:
+        media = worker.submit(artifact_reply, artifact_browser, name)
+        try:
+            eventually(entered.is_set, "the media read started", timeout=5)
+            page = worker.submit(browser.get, "/dashboard/view", params={"place": f"{repo_key(shop)}/artifacts"}, headers=view)
+            assert page.result(timeout=5).status_code == 200
+            assert not media.done()
+        finally:
+            release.set()
+        assert media.result(timeout=5).content == b"fixture"
 
 
 def test_the_file_route_needs_the_view_key_and_a_listed_file(artifact_browser: ArtifactBrowser) -> None:
@@ -1422,7 +1571,6 @@ def test_large_or_binary_text_says_why_it_is_not_shown(artifact_browser: Artifac
         ("large.txt", b"x" * (256 * 1024 + 1), "This text is too large to show here."),
         ("binary.txt", b"x\0y", "This file is not readable text."),
         ("bad.txt", b"\xff", "This file is not readable text."),
-        ("image.svg", b"<svg/>", "This file is not readable text."),
     ):
         (folder / name).write_bytes(data)
         response = browser.get("/dashboard/file", params={"place": f"{repo_key(shop)}/artifacts/{PACK}/{name}"}, headers=view)

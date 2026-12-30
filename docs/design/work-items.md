@@ -146,14 +146,14 @@ The selected project opens its Goals, Backlog, Artifacts and History pages in th
 | --- | --- | --- |
 | Markdown | Formatted | As plain text |
 | Any other readable text: program code, JSON, YAML, XML, TOML, INI, scripts, diffs, logs, CSV | Supported languages get colours within their [length and time limits](dashboard.md#formatted-text). Logs and CSV are plain | As plain text |
-| **Not built.** Pictures, SVG | Shown | Enter opens the browser at the file |
-| **Not built.** Sound, video | A player that waits for play | Enter opens the browser at the file |
-| **Not built.** HTML | Its HTML and CSS, in a closed box | Enter opens the browser at the file |
-| Anything else, or too large | Name, size and the reason | The same |
+| Pictures, SVG | Shown | Enter opens the browser at the file |
+| Sound, video | A player that waits for play | Enter opens the browser at the file |
+| HTML | Its HTML and CSS, in a closed box | Enter opens the browser at the file |
+| Anything else, or too large | Name, size and the reason | The same for text. Pictures, sound, video and pages give the reason in the browser |
 
 Files are read when the owner opens them. The pack details list file names and sizes.
 
-**Not built.** An HTML page runs no scripts and gets no data from Legion, because an agent wrote it and it may hold text from the internet. [Dashboard](dashboard.md#files) says what the box keeps out and what it cannot.
+An HTML page runs no scripts and gets no data from Legion, because an agent wrote it and it may hold text from the internet. [Dashboard](dashboard.md#files) says what the box keeps out and what it cannot.
 
 ## How it looks
 

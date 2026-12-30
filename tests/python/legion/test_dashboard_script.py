@@ -51,9 +51,14 @@ shell.querySelector = () => null;
 const notice = {textContent: ""}, panelStatus = {textContent: ""}, clicked = [], focused = [];
 page.querySelector = selector => selector === "#status" ? status : selector === "#notice" ? notice : selector === "#view" ? shell : anything();
 const made = [], textNodes = [];
+const released = [];
+URL.revokeObjectURL = url => released.push(url);
 let detailsStart = 0;
 const detailsNode = anything();
-detailsNode.replaceChildren = () => { detailsStart = made.length; };
+let hasDetails = false;
+detailsNode.append = () => { hasDetails = true; };
+detailsNode.hasChildNodes = () => hasDetails;
+detailsNode.replaceChildren = () => { detailsStart = made.length; hasDetails = false; };
 const dialog = anything(), closeButton = anything(), actions = [];
 dialog.open = false;
 dialog.showModal = () => { dialog.open = true; };
@@ -72,6 +77,8 @@ globalThis.getSelection = () => ({isCollapsed: true});
 page.createElement = tag => {
   const node = made[made.push(anything()) - 1];
   node.tag = tag;
+  node.attributes = {};
+  node.setAttribute = (name, value) => { node.attributes[name] = value; };
   if (scenario.fileRefresh && tag === "div") {
     let text;
     Object.defineProperty(node, "textContent", {
@@ -93,12 +100,14 @@ page.createElement = tag => {
 };
 globalThis.document = page;
 globalThis.window = anything();
+let hashchange;
+window.addEventListener = (name, handler) => { if (name === "hashchange") hashchange = handler; };
 globalThis.history = anything();
 globalThis.localStorage = anything();
 globalThis.sessionStorage = {getItem: key => stored.get(key) ?? null, setItem: (key, value) => stored.set(key, value), removeItem: key => stored.delete(key)};
 globalThis.location = {hash: scenario.hash, pathname: "/dashboard"};
 globalThis.setTimeout = () => 0;
-let releaseFile;
+let releaseFile, releaseView;
 globalThis.fetch = async (path, options) => {
   requests.push([path, options.headers.Authorization]);
   if (scenario.service === "gone") throw new TypeError("gone");
@@ -109,10 +118,17 @@ globalThis.fetch = async (path, options) => {
       const status = await new Promise(resolve => { releaseFile = resolve; });
       if (status) return {ok: false, status};
     }
+    if (scenario.box) return {ok:true, status:200, headers:{get:() => "application/json"}, json:async () => ({box:scenario.box})};
+    if (scenario.media) return {ok:true, status:200, headers:{get:() => scenario.media}, blob:async () => new Blob(["fixture"], {type:scenario.media})};
     return {ok: true, status: 200, json: async () => ({parts: [["p", null, refresh ? "Updated fixture" : "Opened fixture"]]})};
   }
   const answer = scenario.answer;
-  if (answer && path.startsWith("/dashboard/view")) return {ok: true, status: 200, headers: {get: () => "1"}, json: async () => answer};
+  if (answer && path.startsWith("/dashboard/view")) {
+    if (scenario.reopen && options.headers.Authorization === "Bearer new-key" && !releaseView) {
+      await new Promise(resolve => { releaseView = resolve; });
+    }
+    return {ok: true, status: 200, headers: {get: () => "1"}, json: async () => answer};
+  }
   return {ok: false, status: scenario.service, headers: {get: () => "1"}};
 };
 const projects = () => made.filter(node => node.className === "project").map(node => node.textContent);
@@ -167,10 +183,33 @@ process.once("beforeExit", async () => {
   }
   releaseFile?.();
   if (scenario.flush) setImmediate(() => read());
+  if (scenario.reopen) {
+    await new Promise(resolve => setImmediate(resolve));
+    if (!dialog.open) throw new Error("The first file did not open");
+    location.hash = scenario.reopen;
+    await hashchange();
+    if (!releaseView || dialog.open) throw new Error("The next reading is not waiting on its reply");
+    dialog.onclose();
+    releaseView();
+    await new Promise(resolve => setImmediate(resolve));
+    scenario.reopened = dialog.open;
+    if (dialog.open) {
+      dialog.close();
+      dialog.onclose();
+    }
+  }
+  if (scenario.closeMedia) {
+    await new Promise(resolve => setImmediate(resolve));
+    closePanel();
+  }
 });
 process.on("exit", () => {
   const drawn = {projects: projects(), descriptions: descriptions(), texts: strings("textContent"), links: strings("href"), classes: strings("className")};
   drawn.tags = strings("tag");
+  drawn.released = released;
+  drawn.media = made.filter(node => ["img", "audio", "video", "iframe"].includes(node.tag)).map(node => ({
+    tag:node.tag, src:node.src, controls:node.controls === true, autoplay:node.autoplay === true, attributes:node.attributes,
+  }));
   drawn.textNodes = textNodes;
   drawn.texts.push(...textNodes.map(([, text]) => text));
   drawn.listStarts = made.filter(node => node.tag === "ol").map(node => node.start).filter(Number.isInteger);
@@ -180,7 +219,8 @@ process.on("exit", () => {
     detailTitle: made.slice(detailsStart).findLast(node => node.id === "title")?.textContent ?? null,
     notice: notice.textContent, panelStatus: panelStatus.textContent, detailsKept: scenario.detailsKept, loadingAgain: scenario.loadingAgain,
     scroll: dialog.scrollTop, fileTextAfterFailure: scenario.fileTextAfterFailure, scrollAfterFailure: scenario.scrollAfterFailure,
-    fileRows: made.filter(node => String(node.dataset.id).startsWith("detail:file:")).map(node => node.className), clicked, actions, focused: focused.at(-1) ?? null};
+    fileRows: made.filter(node => String(node.dataset.id).startsWith("detail:file:")).map(node => node.className), clicked, actions, focused: focused.at(-1) ?? null,
+    reopened: scenario.reopened};
   console.log(JSON.stringify({...drawn, ...left, status: status.textContent, stored: Object.fromEntries(stored), requests}));
 });
 """
@@ -1066,6 +1106,51 @@ def artifact_page(tmp_path: Path) -> tuple[DashboardHome, Path, str, str, dict]:
 
 
 @pytest.mark.integration
+@pytest.mark.parametrize(("name", "tag", "mime"), [("sample.png", "img", "image/png"), ("sample.html", "iframe", "application/json")])
+def test_nothing_is_fetched_before_a_file_is_opened(tmp_path: Path, name: str, tag: str, mime: str) -> None:
+    place, source, address, _, steps = artifact_page(tmp_path)
+    source.rename(source.with_name(name))
+    answer = browser_read(place, address)
+    pack = steps["click"][0]
+    result = opened(tmp_path, answer=answer, stored=steps["stored"], click=(pack,))
+    assert not any(path.startswith("/dashboard/file") for path, _ in result["requests"])
+    assert result["media"] == []
+    file = f"{address}/{PACK}/{name}"
+    box = "dt-" + "a" * 64
+    result = opened(tmp_path, hash="#" + urlencode({"code": "fresh", "place": file}), answer=answer, media=mime, box=box if tag == "iframe" else None)
+    assert result["requests"][1] == ["/dashboard/view?" + urlencode({"place": address}), "Bearer new-key"]
+    assert ["/dashboard/file?" + urlencode({"place": file}), "Bearer new-key"] in result["requests"]
+    assert result["detailTitle"] == name
+    [node] = result["media"]
+    assert node["tag"] == tag
+    if tag == "iframe":
+        assert node["src"] == "/dashboard/box?page=" + box
+        assert node["attributes"]["sandbox"] == ""
+    else:
+        assert node["src"].startswith("blob:")
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(("tag", "ending", "mime"), [("audio", "mp3", "audio/mpeg"), ("video", "mp4", "video/mp4")])
+def test_players_wait_for_play_and_survive_a_redraw(tmp_path: Path, tag: str, ending: str, mime: str) -> None:
+    place, source, address, _, steps = artifact_page(tmp_path)
+    name = "sample." + ending
+    source.rename(source.with_name(name))
+    before = browser_read(place, address)
+    after = {**before, "display": {**before["display"], "known": False}}
+    file = f"{address}/{PACK}/{name}"
+    clicks = (steps["click"][0], f"detail:file:{file}")
+    result = opened(tmp_path, answer=before, stored=steps["stored"], click=clicks, then=after, media=mime, closeMedia=True)
+    assert result["requests"].count(["/dashboard/file?" + urlencode({"place": file}), "Bearer k"]) == 1
+    [node] = result["media"]
+    assert node["tag"] == tag
+    assert node["controls"]
+    assert not node["autoplay"]
+    assert node["src"].startswith("blob:")
+    assert result["released"] == [node["src"]]
+
+
+@pytest.mark.integration
 def test_both_views_read_the_same_file(tmp_path: Path) -> None:
     place, _, address, file, steps = artifact_page(tmp_path)
     result = opened(tmp_path, answer=browser_read(place, address), **steps)
@@ -1078,6 +1163,21 @@ def test_both_views_read_the_same_file(tmp_path: Path) -> None:
     (row,) = (piece.opener for piece in pack.pieces if isinstance(piece, ListPiece) and piece.opener is not None)
     assert row.detail is not None
     assert "# Opened fixture" in drawn_view(row.detail)
+
+
+@pytest.mark.integration
+def test_a_late_close_leaves_the_next_file_open_until_the_owner_closes_it(tmp_path: Path) -> None:
+    place, source, address, _, steps = artifact_page(tmp_path)
+    name = "next.txt"
+    source.with_name(name).write_text("Next fixture", encoding="utf-8")
+    file = f"{address}/{PACK}/{name}"
+    reopen = "#" + urlencode({"code": "fresh", "place": file})
+    result = opened(tmp_path, answer=browser_read(place, address), reopen=reopen, **steps)
+    assert result["reopened"]
+    assert result["panelTitle"] == name
+    assert ["/dashboard/file?" + urlencode({"place": file}), "Bearer new-key"] in result["requests"]
+    assert result["opened"] is None
+    assert result["detailTitle"] is None
 
 
 @pytest.mark.integration

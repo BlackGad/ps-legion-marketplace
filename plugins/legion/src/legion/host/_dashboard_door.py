@@ -1,5 +1,6 @@
 import asyncio
 import json
+from base64 import b64encode
 from collections.abc import Callable
 from concurrent.futures import CancelledError, Executor, ThreadPoolExecutor
 from dataclasses import (
@@ -18,6 +19,7 @@ from pydantic import JsonValue
 from starlette.responses import HTMLResponse, JSONResponse, Response
 
 from legion.console._style import DASHBOARD_COLORS
+from legion.core._text import decode_text
 from legion.host._text_parts import file_parts, markdown_parts
 from legion.reports._answer import Answer
 from legion.reports._dashboard import DashboardReport
@@ -40,7 +42,14 @@ from legion.reports._limits_view import (
 )
 from legion.reports._report import ReportError
 from legion.services.artifacts._address import artifact_address
-from legion.services.artifacts._file_kinds import READ_FAILED, file_kind
+from legion.services.artifacts._file_kinds import (
+    FILE_LIMIT,
+    NOT_TEXT,
+    PAGE_LIMIT,
+    READ_FAILED,
+    file_kind,
+    media_type,
+)
 from legion.services.dashboard._reader import DashboardReader, UnknownDashboardPageError
 from legion.services.post.letters import InboxListing
 from legion.services.stores import Stores
@@ -84,7 +93,16 @@ PAGE = (
 )
 
 NO_STORE = {"Cache-Control": "no-store"}
+FILE_HEADERS = NO_STORE | {"X-Content-Type-Options": "nosniff"}
 VIEW_ROUTES = frozenset({"/dashboard/view", "/dashboard/limits", "/dashboard/file"})
+BOX_ROUTE = "/dashboard/box"
+OPENING_LIMIT = 8
+OPENING_TTL = 30
+BOX_HEADERS = FILE_HEADERS | {
+    "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; img-src data:; media-src data:; font-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'self'; sandbox",
+    "Referrer-Policy": "no-referrer",
+    "X-DNS-Prefetch-Control": "off",
+}
 
 
 class DashboardDoor:
@@ -96,6 +114,7 @@ class DashboardDoor:
         self.clock = clock
         self.key = f"dv-{token_hex(32)}"
         self.codes: dict[str, float] = {}
+        self.boxes: dict[str, tuple[float, bytes]] = {}
         self.pending: asyncio.Future[Response] | None = None
         self.limits_worker = limits_worker
         self.limits_stopping = False
@@ -112,6 +131,7 @@ class DashboardDoor:
         app.add_api_route("/dashboard/view", self.view, methods=["GET"], response_class=JSONResponse)
         app.add_api_route("/dashboard/limits", self.limits, methods=["GET"], response_class=JSONResponse)
         app.add_api_route("/dashboard/file", self.file, methods=["GET"], response_class=JSONResponse)
+        app.add_api_route(BOX_ROUTE, self.box, methods=["GET"], response_class=HTMLResponse)
 
     async def limits(self) -> Response:
         if not self.limits_stopping and not self.limits_pending and self.clock() >= self.limits_expires:
@@ -154,10 +174,10 @@ class DashboardDoor:
         self.limits_pending = False
 
     async def grant(self) -> JSONResponse:
-        if len(self.codes) == 8:
+        if len(self.codes) == OPENING_LIMIT:
             del self.codes[next(iter(self.codes))]
         code = f"dc-{token_hex(32)}"
-        self.codes[code] = self.clock() + 30
+        self.codes[code] = self.clock() + OPENING_TTL
         return JSONResponse({"code": code}, headers=NO_STORE)
 
     async def exchange(self, request: Request) -> Response:
@@ -166,12 +186,25 @@ class DashboardDoor:
             return Response(status_code=403, headers=NO_STORE)
         return JSONResponse({"key": self.key}, headers=NO_STORE)
 
-    async def page(self) -> HTMLResponse:
+    async def page(self, request: Request) -> HTMLResponse:
         nonce = token_hex(16)
-        policy = f"default-src 'none'; script-src 'nonce-{nonce}'; style-src 'nonce-{nonce}'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"
+        policy = (
+            f"default-src 'none'; script-src 'nonce-{nonce}'; style-src 'nonce-{nonce}'; connect-src 'self'; "
+            f"base-uri 'none'; frame-ancestors 'none'; form-action 'none'; img-src blob:; media-src blob:; "
+            f"frame-src http://{request.headers['host']}{BOX_ROUTE}"
+        )
         return HTMLResponse(PAGE.replace("{nonce}", nonce), headers=NO_STORE | {"Content-Security-Policy": policy, "Referrer-Policy": "no-referrer"})
 
+    async def box(self, request: Request) -> Response:
+        fields = request.query_params.multi_items()
+        if len(fields) == 1 and fields[0][0] == "page":
+            entry = self.boxes.pop(fields[0][1], None)
+            if entry is not None and entry[0] > self.clock():
+                return HTMLResponse(entry[1], headers=BOX_HEADERS)
+        return Response(status_code=403, headers=NO_STORE)
+
     async def view(self, request: Request) -> Response:
+        self.drop_expired_boxes()
         if self.pending is not None and not self.pending.done():
             # The tab tries on its next tick. No second read waits in the worker.
             return Response(status_code=202, headers=NO_STORE)
@@ -181,25 +214,51 @@ class DashboardDoor:
         response.headers["Dashboard-Read-Ms"] = str(round((self.clock() - started) * 1000))
         return response
 
+    def drop_expired_boxes(self) -> None:
+        now = self.clock()
+        self.boxes = {address: entry for address, entry in self.boxes.items() if entry[0] > now}
+
     async def file(self, request: Request) -> Response:
+        self.drop_expired_boxes()
         fields = request.query_params.multi_items()
         if len(fields) != 1 or fields[0][0] != "place":
             return Response(status_code=404, headers=NO_STORE)
         address = artifact_address(fields[0][1])
         if not address or not address[2]:
             return Response(status_code=404, headers=NO_STORE)
-        return await asyncio.get_running_loop().run_in_executor(self.file_worker, self.render_file, *address)
+        reading = await asyncio.get_running_loop().run_in_executor(self.file_worker, self.render_file, *address)
+        if isinstance(reading, Response):
+            return reading
+        if len(self.boxes) == OPENING_LIMIT:
+            del self.boxes[next(iter(self.boxes))]
+        page = f"dt-{token_hex(32)}"
+        self.boxes[page] = self.clock() + OPENING_TTL, reading
+        return JSONResponse({"box": page}, headers=FILE_HEADERS)
 
-    def render_file(self, owner: str, pack: str, name: str) -> Response:
+    def render_file(self, owner: str, pack: str, name: str) -> Response | bytes:
+        kind = file_kind(name)
         try:
             packs = DashboardReader(self.stores, self.letters).packs_of(owner)
+            mime = media_type(name)
+            if mime or kind == "page":
+                data, problem = packs.read_file_bytes(pack, name, limit=FILE_LIMIT if mime else PAGE_LIMIT)
+                if data is None:
+                    return JSONResponse({"problem": problem}, headers=FILE_HEADERS)
+                if mime:
+                    return Response(data, media_type=mime, headers=FILE_HEADERS)
+                if name.lower().endswith(".svg"):
+                    return b'<!doctype html><img alt="" src="data:image/svg+xml;base64,' + b64encode(data) + b'">'
+                value, _ = decode_text(data)
+                return value.encode()
             text, problem = packs.read_file(pack, name)
         except (UnknownDashboardPageError, FileNotFoundError):
             return Response(status_code=404, headers=NO_STORE)
         except OSError:
             text, problem = None, READ_FAILED
-        body = {"problem": problem} if text is None else {"parts": file_parts(name, text, markdown=file_kind(name) == "markdown")}
-        return JSONResponse(body, headers=NO_STORE | {"X-Content-Type-Options": "nosniff"})
+        except UnicodeError:
+            text, problem = None, NOT_TEXT
+        body = {"problem": problem} if text is None else {"parts": file_parts(name, text, markdown=kind == "markdown")}
+        return JSONResponse(body, headers=FILE_HEADERS)
 
     def render(self, place: str = "") -> Response:
         if (address := artifact_address(place)) and address[1]:

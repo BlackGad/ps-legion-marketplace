@@ -2077,6 +2077,26 @@ def test_guardian_overview_survives_an_unavailable_guardian_list(place: Dashboar
     assert response.status_code == 404
 
 
+def test_a_dashboard_read_drops_expired_box_pages(place: DashboardHome) -> None:
+    shop = place.project("shop")
+    (artifact(shop) / "sample.html").write_text("<p>Fixture</p>", encoding="utf-8")
+    address = f"{repo_key(shop)}/artifacts"
+    file = Request({"type": "http", "query_string": f"place={address}/{PACK}/sample.html".encode()})
+    view = Request({"type": "http", "query_string": f"place={address}".encode()})
+    clock = Mock(return_value=10.0)
+    with ThreadPoolExecutor() as worker:
+        door = DashboardDoor(place.stores, place.inbox, worker, clock, limits_worker=worker, file_worker=worker)
+        assert asyncio.run(door.file(file)).status_code == 200
+        clock.return_value = 39.0
+        assert asyncio.run(door.file(file)).status_code == 200
+        pending = len(door.boxes)
+        assert pending == 2
+        clock.return_value = 40.0
+        assert asyncio.run(door.view(view)).status_code == 200
+        pending = len(door.boxes)
+        assert pending == 1
+
+
 @pytest.mark.parametrize(
     ("damage", "words"),
     [
@@ -2683,6 +2703,58 @@ def test_a_removed_file_closes_only_its_panel(place: DashboardHome, monkeypatch:
         with suppress(KeyboardInterrupt):
             page.show()
         visiting.result()
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("running", [True, False])
+def test_enter_on_a_video_opens_the_browser_at_the_file(place: DashboardHome, monkeypatch: pytest.MonkeyPatch, running: bool) -> None:
+    shop = place.project("shop")
+    name = "walk & look.mp4"
+    (artifact(shop) / name).write_bytes(b"video fixture")
+    opener = Mock(return_value=True)
+    monkeypatch.setattr(webbrowser, "open", opener)
+    code = "dc-" + "b" * 64
+    if running:
+        state = ServiceState(port=9090, health=Health(pid=42, started_at=datetime.now(UTC), version="1.2.3"), key=SecretStr("a" * 64))
+        monkeypatch.setattr(ServiceFolder, "held", lambda _: True)
+        monkeypatch.setattr(ServiceFolder, "read", lambda _: state)
+        monkeypatch.setattr(httpx.HTTPTransport, "handle_request", lambda *_: httpx.Response(200, json={"code": code}))
+    page = DashboardPage(report(place), color=False, interval=0.1)
+    with terminal(monkeypatch, None, columns=116, rows=36) as screen, ThreadPoolExecutor(max_workers=1) as driver:
+        pipe = cast(PipeInput, get_app_session().input)
+
+        def see(words: str) -> None:
+            eventually(lambda: words in "\n".join(shown(screen.getvalue(), 116, 36)), words, timeout=5)
+
+        def visit() -> None:
+            try:
+                see("Quiet  shop")
+                pipe.send_text("\x1b[B\r")
+                see("History")
+                pipe.send_text("\x1b[D" + "\x1b[B" * 3 + "\r")
+                see("shop › Artifacts")
+                pipe.send_text("\x1b[C\x1b[C\r")
+                see(name)
+                pipe.send_text("\x1b[B\r")
+                if running:
+                    eventually(lambda: opener.called, "The browser opened", timeout=5)
+                else:
+                    see("The dashboard needs the Legion service.")
+            finally:
+                pipe.send_text("\x03")
+
+        visiting = driver.submit(visit)
+        with suppress(KeyboardInterrupt):
+            page.show()
+        visiting.result()
+    if running:
+        opener.assert_called_once()
+        url = urlsplit(opener.call_args.args[0])
+        assert url.path == "/dashboard"
+        assert not url.query
+        assert parse_qs(url.fragment) == {"code": [code], "place": [f"{repo_key(shop)}/artifacts/{PACK}/{name}"]}
+    else:
+        opener.assert_not_called()
 
 
 def test_markdown_artifact_files_do_not_use_the_owners_words_cache() -> None:
