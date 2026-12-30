@@ -21,15 +21,13 @@ CHECK_CURRENT = 0
 COMMAND_FAILED = 2
 CHECK_REGISTER = 10
 CHECK_UNAVAILABLE = 11
-PORT_UNAVAILABLE = 12
 SKIP_LOGIN_START = "skip: Legion service login start is unavailable"
 MANUAL_RESTART = "Stop the Legion service in its terminal and start it again using the installed command."
 PORT_UNCONFIRMED = "The port was saved, but Legion couldn't confirm the change. Check service status."
 
 
 class PortUnavailableError(Exception):
-    def __init__(self, port: int) -> None:
-        super().__init__(f"Port {port} is taken or blocked, so Legion is not running. Choose another port in Options.")
+    pass
 
 
 @contextmanager
@@ -37,7 +35,7 @@ def listen(port: int) -> Iterator[socket.socket]:
     # A specific-address bind can succeed even if a wildcard listener already answers.
     if port:
         with suppress(OSError), socket.create_connection((LOOPBACK, port), timeout=0.5):
-            raise PortUnavailableError(port)
+            raise PortUnavailableError
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
         if os.name == "nt":
             listener.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
@@ -48,7 +46,7 @@ def listen(port: int) -> Iterator[socket.socket]:
             listener.listen()
         except OSError:
             if port:
-                raise PortUnavailableError(port) from None
+                raise PortUnavailableError from None
             raise
         yield listener
 

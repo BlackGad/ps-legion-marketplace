@@ -17,9 +17,7 @@ from legion.cli._options_page import OptionsPage, Page
 from legion.core._home import repo_key, settings_path
 from legion.core._stop_event import registered
 from legion.host import _container
-from legion.host._health import Health
 from legion.host._host_client import HostClient
-from legion.host._result import Result
 from legion.services.sessions._session_store import SessionStore
 from post_fixtures import caller, mailbox
 from waiting import eventually
@@ -154,14 +152,10 @@ def test_options_restarts_the_service_on_a_free_port(service_env: dict[str, str]
             container.register(Service, priority=Priority.HIGH).factory(lambda: login)
             return container
 
-        def health(client: HostClient) -> Health | Result:
-            status = command(service_env, "status")
-            return client.folder.read().health if status.returncode == 0 else Result(status.returncode, status.stdout.strip())
-
         monkeypatch.setattr(_container, "build_container", with_fake_login)
-        monkeypatch.setattr(HostClient, "health", health)
+        monkeypatch.setattr(HostClient, "health", lambda client: client.folder.read().health)
         monkeypatch.setattr(Page, "read", lambda *_args, **_kwargs: str(choice))
-        monkeypatch.setattr(Page, "watch", lambda _page, done, **_kwargs: done())
+        monkeypatch.setattr(Page, "watch", lambda _page, done, **_kwargs: eventually(done, "Options to confirm the restart"))
         page = OptionsPage(tmp_path, [], Mock(spec=FinishedLettersOption), color=False)
         assert page.change_port() == f"Legion restarted on port {choice}."
         assert json.loads(settings_path(tmp_path).read_bytes())["service_port"] == choice

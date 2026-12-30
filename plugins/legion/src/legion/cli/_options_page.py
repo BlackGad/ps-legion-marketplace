@@ -3,6 +3,7 @@ from dataclasses import replace
 from functools import partial
 from importlib import import_module
 from pathlib import Path
+from time import monotonic
 from typing import Literal
 
 from legion.cli._finished_letters_option import FinishedLettersOption
@@ -29,6 +30,8 @@ from legion.core._member_mode import (
 from legion.core._service_contract import BROWSER_BLOCKED_PORTS, MAX_SERVICE_PORT, MIN_SERVICE_PORT
 from legion.core._settings_models import PersonalisationSettings, ToolDescriptor
 from legion.core._tool_options import read_tool_options
+from legion.host._host_client import HostClient
+from legion.host._service_folder import ServiceFolder
 
 
 _ROLES: list[Literal["overseer", "member"]] = ["member", "overseer"]
@@ -156,20 +159,32 @@ class OptionsPage:
         except _settings_io.SettingsError as error:
             return str(error)
         try:
-            execute = import_module("legion.host._container").execute
+            host = import_module("legion.host._container")
         except ModuleNotFoundError:
             return _service_contract.PORT_UNCONFIRMED
-        message = _service_contract.PORT_UNCONFIRMED
+        message: str | None = None
+        client = HostClient(ServiceFolder(self.home))
+        deadline: float | None = None
 
         def restart() -> bool:
-            nonlocal message
-            result = execute("restart_port", self.home)
-            if result.code in (0, _service_contract.PORT_UNAVAILABLE):
-                message = result.message
-            return True
+            nonlocal deadline, message
+            try:
+                if deadline is None:
+                    with host.build_container(client.folder.home) as container:
+                        failure = container.require(host.HostCommands).restart_port()
+                    if failure is not None:
+                        message = failure
+                        return True
+                    deadline = monotonic() + 5
+                if client.status().code == 0 and ((active := client.folder.read().port) == port or port is None):
+                    message = f"Legion restarted on port {active}."
+                    return True
+            except (OSError, ValueError):
+                return True
+            return monotonic() >= deadline
 
         Page(View([Section("Options / Service / Port"), Lines(["Restarting the Legion service..."])]), color=self.color).watch(restart, cancellable=False)
-        return message
+        return message or client.port_problem() or _service_contract.PORT_UNCONFIRMED
 
     def change_access(self, access: str) -> str:
         try:

@@ -203,14 +203,13 @@ def test_update_handover_reports_completion_after_recording_the_source(tmp_path:
         assert not _uv_tool.handover_failed(tmp_path)
 
 
-@pytest.mark.parametrize("register_exit", [0, 2, 11, 12])
+@pytest.mark.parametrize("register_exit", [0, 2, 11])
 def test_handover_registers_after_uv(tmp_path: Path, register_exit: int, monkeypatch: pytest.MonkeyPatch) -> None:
     log = tmp_path / "handover.log"
     stopped = tmp_path / "stop"
     stopped.touch()
     warning = "Try legion service register later."
     skip = "skip: Legion service login start is unavailable"
-    port_error = "Port 49152 is taken or blocked, so Legion is not running. Choose another port in Options."
     register = {
         "command": ["installed-python", "-m", "legion.host", "register"],
         "unavailable_code": 11,
@@ -228,7 +227,7 @@ def test_handover_registers_after_uv(tmp_path: Path, register_exit: int, monkeyp
             return subprocess.CompletedProcess(arguments, 0)
         assert not stopped.exists()
         assert "Legion updated." not in log.read_text(encoding="utf-8")
-        return subprocess.CompletedProcess(arguments, register_exit, stdout=port_error.encode() if register_exit == 12 else b"")
+        return subprocess.CompletedProcess(arguments, register_exit)
 
     monkeypatch.setattr(subprocess, "run", run)
     assert _handover.main() == 0
@@ -236,7 +235,6 @@ def test_handover_registers_after_uv(tmp_path: Path, register_exit: int, monkeyp
     lines = log.read_text(encoding="utf-8").splitlines()
     assert (skip in lines) is (register_exit == 11)
     assert (warning in lines) is (register_exit == 2)
-    assert (port_error in lines) is (register_exit == 12)
     assert lines[-1] == "Legion updated."
 
 
@@ -457,6 +455,7 @@ import subprocess
 assert not Path({str(stop)!r}).exists()
 assert subprocess.check_output([{str(launcher)!r}, '--version'], text=True).strip() == {"0.55.1" if state == "child" else "0.55.0"!r}
 Path({str(service)!r}).touch()
+raise SystemExit({2 if state == "child" else 0})
 """,
     ]
     recovery = _uv_tool.bootstrap_recovery(updating=updating)
@@ -482,6 +481,7 @@ Path({str(service)!r}).touch()
         assert launcher.read_bytes() == new_launcher.read_bytes()
         assert not _handover.has_saved_files(tool, launcher)
         assert service.exists()
+        assert registration["warning"] in output
         assert output.splitlines()[-1] == "Legion updated."
         return
     if launcher_fails:

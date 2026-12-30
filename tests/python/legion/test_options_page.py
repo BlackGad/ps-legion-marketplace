@@ -34,9 +34,8 @@ from legion.core import (
 from legion.core._home import settings_path
 from legion.core._launch_record import LAUNCH_ID
 from legion.core._validate import load_descriptors
-from legion.host import _container
+from legion.host._commands import HostCommands
 from legion.host._post_client import PostClient
-from legion.host._result import Result
 from legion.host._service_folder import ServiceFolder
 from legion.host._service_state import ServiceState
 from legion.mcp.server import call
@@ -171,7 +170,7 @@ def walk_options(monkeypatch: pytest.MonkeyPatch, home: Path, keys: str, *, colo
 
 
 def test_options_sets_and_clears_the_service_port(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    monkeypatch.setattr(_container, "execute", Mock(return_value=Result(0, _service_contract.MANUAL_RESTART)))
+    monkeypatch.setattr(HostCommands, "restart_port", Mock(return_value=_service_contract.MANUAL_RESTART))
     monkeypatch.setattr(Page, "watch", lambda _page, done, **_kwargs: done())
     page = options(PostClient(Mock(), tmp_path))
     page.selected = "service-port"

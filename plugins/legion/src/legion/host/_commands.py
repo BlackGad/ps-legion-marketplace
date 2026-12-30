@@ -1,7 +1,6 @@
 import os
 from collections.abc import Callable
 from importlib.metadata import version
-from time import monotonic, sleep
 from typing import Optional
 
 from ps.service import Service, ServiceError, ServiceStatus
@@ -36,10 +35,11 @@ class HostCommands:
     def status(self) -> Result:
         result = self.client.status()
         login_status = self._login_status()
-        message = f"{result.message}\nStart at login: {LOGIN_LABELS[login_status]}"
-        if result.code == 1 and login_status is ServiceStatus.REGISTERED:
+        problem = self.client.port_problem() if result.code == 1 else None
+        message = f"{problem or result.message}\nStart at login: {LOGIN_LABELS[login_status]}"
+        if result.code == 1 and not problem and login_status is ServiceStatus.REGISTERED:
             message += f"\nThe service may have been stopped or may have given up after repeated crashes. Run `{_service_contract.register_hint(self.folder.home)}` to start it again."
-        return Result(code=1 if result.code == _service_contract.PORT_UNAVAILABLE else result.code, message=message)
+        return Result(code=result.code, message=message)
 
     def _login_status(self) -> Optional[ServiceStatus]:
         try:
@@ -76,36 +76,23 @@ class HostCommands:
                 stopped = self.client.stop() if status is ServiceStatus.NOT_REGISTERED else self._stop_login(service)
                 if stopped.code != 0:
                     return stopped
-            if problem := self.client.port_problem():
-                return problem
-            service.register()
+            if not self.client.port_problem():
+                service.register()
+                return Result(code=0, message="Legion service registered to start at login")
         except ValueError:
             return Result(code=failure_code, message="The login manager cannot store the Legion service command. Check the home and Python paths.")
         except ServiceError:
             if failure_code == _service_contract.CHECK_UNAVAILABLE and isinstance(health := self.client.health(), Health) and installed_service_outdated(health.version, version("legion")):
                 return Result(code=failure_code, message=_service_contract.MANUAL_RESTART)
-            return Result(code=failure_code, message="Legion service could not be registered to start at login")
-        return Result(code=0, message="Legion service registered to start at login")
+        return Result(code=failure_code, message="Legion service could not be registered to start at login")
 
-    def restart_port(self) -> Result:
-        unconfirmed = Result(code=_service_contract.COMMAND_FAILED, message=_service_contract.PORT_UNCONFIRMED)
+    def restart_port(self) -> str | None:
         status = self._login_status()
         if status is ServiceStatus.NOT_REGISTERED or (status is None and self.folder.held()):
-            return Result(code=0, message=_service_contract.MANUAL_RESTART)
-        if status is None or self._stop_login().code:
-            return unconfirmed
-        started = self.register()
-        if started.code:
-            return started if started.code == _service_contract.PORT_UNAVAILABLE else unconfirmed
-        deadline = monotonic() + 5
-        while monotonic() < deadline:
-            health = self.client.health()
-            if isinstance(health, Health):
-                return Result(code=0, message=f"Legion restarted on port {self.folder.read().port}.")
-            if health.code == _service_contract.PORT_UNAVAILABLE:
-                return health
-            sleep(0.1)
-        return unconfirmed
+            return _service_contract.MANUAL_RESTART
+        if status is None or self._stop_login().code or self.register().code:
+            return self.client.port_problem() or _service_contract.PORT_UNCONFIRMED
+        return None
 
     def stop(self) -> Result:
         self.folder.check()

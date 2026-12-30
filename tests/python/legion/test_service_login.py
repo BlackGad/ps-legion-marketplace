@@ -16,15 +16,19 @@ from filelock import FileLock
 from ps.service import Service, ServiceError, ServiceStatus
 from pydantic import SecretStr
 
-from legion.core._home import repo_key, settings_path
+from legion.core._home import repo_key
 from legion.core import _service_contract
 from legion.cli import main
+from legion.cli import _options_page
+from legion.cli._finished_letters_option import FinishedLettersOption
+from legion.cli._options_page import OptionsPage, Page
 from legion.host import __main__ as cli
-from legion.host import _commands, _container
+from legion.host import _container
 from legion.host._health import Health
 from legion.host._host_client import HostClient
 from legion.host._service_folder import ServiceFolder
 from legion.host._service_state import ServiceState
+from waiting import eventually
 
 
 @pytest.fixture
@@ -74,26 +78,26 @@ def test_register_starts_a_stopped_host(login: Mock, created: bool, monkeypatch:
 def test_port_change_stops_before_reporting_a_taken_port_then_automatic_starts(
     login: Mock, paths: ServiceFolder, published_lock: FileLock, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    path = settings_path(paths.home)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text('{"schemaVersion":1,"agents":[],"service_port":49152}', encoding="utf-8")
+    page = OptionsPage(paths.home, [], Mock(spec=FinishedLettersOption), color=False)
+    monkeypatch.setattr(Page, "read", Mock(side_effect=["49152", ""]))
+    monkeypatch.setattr(Page, "watch", lambda _page, done, **_kwargs: done())
     login.status.return_value = ServiceStatus.REGISTERED
     login.stop.side_effect = published_lock.release
     monkeypatch.setattr(socket, "create_connection", Mock(return_value=nullcontext()))
     error = "Port 49152 is taken or blocked, so Legion is not running. Choose another port in Options."
 
     with published_lock:
-        assert _container.execute("restart_port", paths.home).message == error
+        assert page.change_port() == error
         assert not paths.held()
         login.stop.assert_called_once()
         login.register.assert_not_called()
-    assert command("register", monkeypatch, capsys) == (_service_contract.PORT_UNAVAILABLE, error)
+    assert command("register", monkeypatch, capsys) == (_service_contract.COMMAND_FAILED, "Legion service could not be registered to start at login")
+    assert command("status", monkeypatch, capsys) == (1, f"{error}\nStart at login: enabled")
 
-    path.write_text('{"schemaVersion":1,"agents":[]}', encoding="utf-8")
     login.register.side_effect = published_lock.acquire
     monkeypatch.setattr(HostClient, "health", lambda client: client.folder.read().health)
     try:
-        assert _container.execute("restart_port", paths.home).message == "Legion restarted on port 9090."
+        assert page.change_port() == "Legion restarted on port 9090."
         login.register.assert_called_once()
     finally:
         published_lock.release()
@@ -103,13 +107,15 @@ def test_port_change_stops_before_reporting_a_taken_port_then_automatic_starts(
 def test_port_change_reports_manual_restart_or_unconfirmed_start(login: Mock, paths: ServiceFolder, monkeypatch: pytest.MonkeyPatch, registered: bool) -> None:
     if registered:
         login.status.return_value = ServiceStatus.REGISTERED
-    monkeypatch.setattr(_commands, "monotonic", Mock(side_effect=[0, 6]))
-    result = _container.execute("restart_port", paths.home)
+    monkeypatch.setattr(_options_page, "monotonic", Mock(side_effect=[0, 1, 6]))
+    monkeypatch.setattr(Page, "read", Mock(return_value=""))
+    monkeypatch.setattr(Page, "watch", lambda _page, done, **_kwargs: eventually(done, "Options to reach its confirmation deadline"))
+    result = OptionsPage(paths.home, [], Mock(spec=FinishedLettersOption), color=False).change_port()
     if registered:
-        assert result.message == "The port was saved, but Legion couldn't confirm the change. Check service status."
+        assert result == "The port was saved, but Legion couldn't confirm the change. Check service status."
         login.register.assert_called_once()
     else:
-        assert result.message == _service_contract.MANUAL_RESTART
+        assert result == _service_contract.MANUAL_RESTART
         login.stop.assert_not_called()
         login.register.assert_not_called()
 

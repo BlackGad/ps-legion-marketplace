@@ -6,9 +6,9 @@ The Legion service is a small background program per user and Legion home. It ho
 
 | Command | Result |
 | --- | --- |
-| `python -m legion.host run` | Runs the host in this terminal until it is stopped. A second copy for the same home refuses with a plain message and exit code 1. A taken or blocked port prints the port error and exits 0 so login managers leave the service stopped |
+| `python -m legion.host run` | Runs the host in this terminal until it is stopped. A second copy for the same home refuses with a plain message and exit code 1. A taken or blocked port ends the run with exit code 0 so login managers leave the service stopped |
 | `legion service status` | Reports the running host, start time, version, process and Post availability, or the saved port error when it is stopped. Exit code 0 when it answers, 1 when it is stopped, 2 when status cannot be confirmed |
-| `legion service register` | Configures start at login and starts the service. Exit code 11 when login start is unavailable, 12 when the saved port is taken or blocked, and 2 for other registration failures |
+| `legion service register` | Configures start at login and starts the service. Exit code 11 when login start is unavailable and 2 for registration failures |
 | `legion service stop` | Asks it to stop, cancels any pending login restart and confirms shutdown. If the host was already down, it prints `skip: Legion service (already stopped, any pending restart is cancelled)` with a login entry or `skip: Legion service (already stopped)` without one. Exit code 2 if it cannot confirm the stop |
 | `legion service unregister` | Stops the host and removes its login entry. If the entry was already absent, it prints `Legion service stopped (login entry already removed)` after stopping the host or `skip: Legion service login entry (already removed)` if it was already down. If removal fails after the host stopped, it prints `Legion service stopped but could not be removed from login start` and exits 2 |
 
@@ -27,7 +27,7 @@ If the lock is held and the state file is missing, status asks you to try again 
 ## Start at login
 
 - `legion service register` enables start at login and starts the service when it is stopped. With an outdated entry it stops the host before replacing the entry. The installed command can also restart a host answering with an older Legion version. That restart needs a working login manager. Status gives manual steps when the login manager is unavailable.
-- Saving a port in Options uses the login stop and start. It reports the port after the new service answers. Without a login entry, Options saves the choice and shows the manual restart hint. Install and update report the same port error as registration, and the installed version stays in place.
+- Saving a port in Options uses the login stop and start. It reports the port after the new service answers, or shows the same port error as Status if the service is stopped and the port cannot be opened. Without a login entry, Options saves the choice and shows the manual restart hint. Install and update show the usual login registration warning if registration fails. The installed version stays in place.
 - With a current or outdated login entry, `stop` and `unregister` use the login manager alone and exit 2 if the lock is still held afterward. `stop` keeps the entry and cancels a pending restart even when the lock is free. The next login or `register` starts the host again. If you run the host by hand while an entry is retained, stop it in its terminal.
 - With no login entry, both commands use authenticated local HTTP to stop a running host. If the login manager is unavailable, `stop` still works for a terminal host and `unregister` exits 2 because removal cannot be confirmed.
 - The entry belongs to one Legion home and uses the Python environment that registered it. Keep that environment available for login start. The entry contains the command and its arguments. The service key stays in the running host's state file.

@@ -12,7 +12,6 @@ from legion.core._service_contract import (
     CHECK_REGISTER,
     CHECK_UNAVAILABLE,
     COMMAND_FAILED,
-    PORT_UNAVAILABLE,
     SHUTDOWN_SECONDS,
     PortUnavailableError,
     listen,
@@ -35,7 +34,7 @@ class HostClient:
         stopped = Result(code=1, message="Legion service is not running")
         state = self._published_state(stopped)
         if isinstance(state, Result):
-            return (self.port_problem() or state) if state is stopped else state
+            return state
         try:
             with httpx.Client(timeout=1, trust_env=False) as client:
                 response = client.get(f"http://{state.address}/status", headers={"Authorization": state.authorization})
@@ -70,15 +69,17 @@ class HostClient:
         lines = [f"Legion service is running since {health.started_at.isoformat()} (version {health.version}, PID {health.pid})", f"Post: {post}"]
         return Result(code=0, message="\n".join(lines))
 
-    def port_problem(self) -> Result | None:
-        if port := service_port(self.folder.home):
-            try:
+    def port_problem(self) -> str | None:
+        port = service_port(self.folder.home)
+        try:
+            self.folder.check()
+            if port is not None and not self.folder.held():
                 with listen(port):
                     pass
-            except PortUnavailableError as error:
-                return Result(code=PORT_UNAVAILABLE, message=str(error))
-            except OSError:
-                pass
+        except PortUnavailableError:
+            return f"Port {port} is taken or blocked, so Legion is not running. Choose another port in Options."
+        except OSError:
+            pass
         return None
 
     def stop(self) -> Result:
@@ -120,7 +121,8 @@ class HostClient:
 
 
 def read_service(home: Path) -> ServiceReading:
-    health = HostClient(ServiceFolder(home)).health()
+    client = HostClient(ServiceFolder(home))
+    health = client.health()
     if isinstance(health, Health):
         return ServiceReading(
             service=ServiceStatus(state="running", started_at=health.started_at, version=health.version),
@@ -129,10 +131,10 @@ def read_service(home: Path) -> ServiceReading:
             post_error=health.post_error,
             channels=health.channels,
         )
-    if health.code == PORT_UNAVAILABLE:
-        return ServiceReading(service=ServiceStatus(state="stopped"), message=health.message, port_unavailable=True)
     if health.code != 1:
         return ServiceReading(service=ServiceStatus(), message=health.message)
+    if problem := client.port_problem():
+        return ServiceReading(service=ServiceStatus(state="stopped"), message=problem, port_unavailable=True)
 
     registration = _login_check(home)
     if registration.code == CHECK_UNAVAILABLE:
