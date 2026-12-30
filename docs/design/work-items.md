@@ -224,7 +224,7 @@ The row of a window opens its details with its own whole story: what was done, w
 
 ### Goals
 
-Every open goal stands here, with its description, progress and where it stopped. The goals in work come first, then paused goals with the newest pause first, then planned goals in the owner's order. **Without a goal** holds milestones without a goal. The filters count goals and standalone milestones together, while navigation counts only goals. Choose a row for its [progress and closing steps](visual-identity.md#a-goal-and-its-progress-line).
+Every open goal stands here, with its description, progress and where it stopped. The goals in work come first, then paused goals with the newest pause first, then planned goals in the owner's order. **Without a goal** holds milestones without a goal. The All filter, list frame and navigation count goals and standalone milestones together. Choose a row for its [progress and closing steps](visual-identity.md#a-goal-and-its-progress-line).
 
 A milestone's **closing steps** follow the tasks.
 

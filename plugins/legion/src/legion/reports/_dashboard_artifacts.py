@@ -49,7 +49,7 @@ def pack_links(packs: list[dict[str, str]], *, file_counts: bool = False) -> lis
     links: list[Lines | ListPiece] = [Lines([Cell("Artifacts", role="muted")])]
     for pack in packs:
         address = pack["address"]
-        label = Cell(pack["title"])
+        label = Cell(pack["title"], word_limit=file_counts)
         row = BoxRow(label, id=address, target=f"project:{address.rsplit('/', 1)[0]}")
         cells = [label, Cell(pack.get("file_count", ""), role="muted")] if file_counts else [label]
         links.append(ListPiece([], [cells], right_state=file_counts, opener=row))

@@ -1222,10 +1222,8 @@ function backlogPreview(preview, id, opened) {
   packLinks(itemPacks(id.slice("backlog:".length)), preview);
 }
 
-const goalStates = {active:"in work", waiting:"waiting", "to come":""};
-
 function goalsPreview(preview, id, opened) {
-  element("p", preview, opened.kind + " · " + (goalStates[opened.status] ?? opened.status), "muted");
+  element("p", preview, opened.kind + " · " + opened.status, "muted");
   if (opened.description) element("p", preview, opened.description);
   for (const [label, text] of [["Why it is paused", opened.pause], ["Waiting for", opened.waiting]]) {
     if (!text) continue;
@@ -1243,7 +1241,7 @@ function goalsPreview(preview, id, opened) {
     element("i", row).setAttribute("aria-hidden", "true");
     const text = element("span", row, title);
     for (const note of notes) element("em", text, note);
-    element("small", row, goalStates[state] ?? state);
+    element("small", row, state);
   }
   const words = projectView.opened_words;
   if (words?.id === id) {
@@ -1581,7 +1579,7 @@ function draw() {
     navigation(list, project);
     const id = groupId(project);
     if (id !== groupKey || data.project?.id !== project.id || !projectView) continue;
-    for (const [name, amount] of [["goals", projectView.goals_box.badge?.text], ["backlog", projectView.backlog.badge?.text], ["artifacts", artifacts?.count], ["history", historyPage?.badge?.text]]) {
+    for (const [name, amount] of [["goals", projectView.goals_page.badge?.text], ["backlog", projectView.backlog.badge?.text], ["artifacts", artifacts?.count], ["history", historyPage?.badge?.text]]) {
       childNavigation(list, id, name, amount);
     }
   }
