@@ -183,7 +183,7 @@ def _goal_detail(details: ProjectDetails, goal: Goal, steps: list[MilestoneStep]
     return pieces
 
 
-def _milestone_box(details: ProjectDetails, goal: Goal | None, current: Milestone, step: MilestoneStep, closing: list[BoxRow], packs: PacksByItem) -> Box:
+def _milestone_box(details: ProjectDetails, goal: Goal | None, current: Milestone, step: MilestoneStep, closing: list[BoxRow], packs: PacksByItem, *, browser: bool) -> Box:
     tasks = current.tasks or []
     active = [task for task in tasks if task.status in ("active", "waiting", "paused")]
     planned = [task for task in tasks if task.status == "planned"]
@@ -203,6 +203,9 @@ def _milestone_box(details: ProjectDetails, goal: Goal | None, current: Mileston
     if details.more_milestones:
         rows.append(BoxRow(Cell(f"{details.more_milestones} more in work", role="muted")))
     badge = step.value if _closing_now(closing) or not step.total else step.tally
+    if browser and step.total and not _closing_now(closing):
+        tally = f"{step.done} of {step.total} done"
+        badge = Cell(f"{tally} · {len(active)} active" if active else tally, role="muted")
     return Box(step.id, Cell("Current milestone"), rows, badge, step.detail, intro=intro, context=step.context)
 
 
@@ -379,7 +382,7 @@ def project_display(details: ProjectDetails, packs: PacksByItem, *, terminal: bo
         state = "now" if goal and current.status in ("active", "planned") else current.status
         steps = closing[work_key(current)]
         step = _milestone_step(details, goal, current, state, "current", steps, packs, terminal=terminal)
-        milestone = _milestone_box(details, goal, current, step, steps, packs)
+        milestone = _milestone_box(details, goal, current, step, steps, packs, browser=not terminal and not printed)
     else:
         milestone = Box("milestone", Cell("Current milestone"), [BoxRow(Cell("Not known" if details.roadmap.problems else "None", role="muted"))])
     rows = [goal.row for goal in goals]

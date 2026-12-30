@@ -329,25 +329,33 @@ class WorkCells:
             account = self.account(chat)
             meta = Cell(parts=[Cell("runs on ", role="muted"), account, Cell(f" · {self.chat_age(chat)}", role="muted")]) if chat.account else Cell(self.chat_age(chat), role="muted")
             notes = [meta]
-            if line := self.story_line(chat):
+            line = self.story_line(chat)
+            if self.story_below and chat.story:
+                waiting = self.waiting(chat, story=False)
+                line = plain_label(waiting) if waiting else ""
+            if line:
                 notes.append(Cell(line))
             if chat.story and not self.story_below:
                 notes.append(Cell("Read the whole story", role="hint"))
-            rows.append(replace(row, label=title, notes=notes, above="line" if rows else None))
+            rows.append(replace(row, label=title, notes=notes, fit_notes=False, above="line" if rows else None))
         for run in page.runs:
             row = self.row(run)
-            reason = [Cell("  " + run.intent, role="muted")] if run.intent and (not short or run.state not in UNDER_WORK) else []
+            compact_run = short and run.state in UNDER_WORK
+            reason = [Cell("  " + run.intent, role="muted")] if run.intent and not compact_run else []
             notes = [*reason, *([Cell(LATE, role="low")] if run.state == "overdue" else [])]
             guardian = Cell(self.names.get(run.guardian, run.guardian), role="guardian")
             account = self.account(run)
+            value = self.now_time(run)
+            if self.story_below:
+                value = row.compact_value if run.ended and compact is not None and row.compact_value is not None else row.value
             rows.append(
                 replace(
                     row,
-                    value=row.value if self.story_below else self.now_time(run),
+                    value=value,
                     notes=notes,
                     columns=(guardian, account),
                     wrap_value=row.wrap_value if self.story_below else False,
-                    above="line" if (rows and run is page.runs[0]) else None,
+                    above="line" if rows and run is page.runs[0] else "nothing" if compact_run else None,
                 )
             )
         return rows
@@ -383,7 +391,7 @@ class WorkCells:
             label,
             status,
             notes,
-            f"{'run' if run else 'chat'}:{item.id}",
+            work_id(item),
             self.detail(item, title, status, guardian, account, project) if details else None,
             project.id if details and run and item.task_key and project else "",
             compact_value=short,

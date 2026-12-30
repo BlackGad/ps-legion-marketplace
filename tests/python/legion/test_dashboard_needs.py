@@ -98,7 +98,6 @@ def test_only_guardian_requests_wait_for_the_owner_newest_first(place: Dashboard
     everything = boxes(place, "all")
     assert rows(everything["needs-you"]) == ["Which of the three hosts do we rent?", "Merge pull request 612, the card form"]
     assert everything["needs-you"].badge.text == "2"
-    assert everything["needs"].rows[0].label.text == "2"
     assert rows(everything["inbox"]) == ["Letter in shop"]
     assert everything["inbox"].badge.text == "1"
     assert "open chats" not in everything
@@ -122,9 +121,8 @@ def test_a_line_that_nobody_confirmed_for_7_days_leaves_the_count(place: Dashboa
 
     assert [need.older for need in read(place).needs] == [older]
     box = boxes(place, "all").get("needs-you")
-    count = boxes(place, "all")["needs"].rows[0].label.text
-    assert count == ("0" if older else "1")
     assert box is not None
+    assert box.badge.text == ("" if older else "1")
     assert (box.footer.label.text if box.footer else "") == ("1 older line" if older else "")
     if older:
         assert box.footer
@@ -243,7 +241,7 @@ def test_every_printed_form_lists_the_lines_with_their_links(place: DashboardHom
         text = capsys.readouterr().out
         assert LINK in text
         assert "Settled long ago" not in text
-        assert "Tests are green." not in text
+        assert "Tests are green." in text
 
 
 def test_the_drawing_follows_the_width(place: DashboardHome) -> None:
@@ -253,9 +251,9 @@ def test_the_drawing_follows_the_width(place: DashboardHome) -> None:
     wide = drawn_view(source.view("all"), 104)
     narrow = drawn_view(source.view("all"), 50)
 
-    assert "chat closed · yesterday" in wide
-    assert "chat closed · yesterday" not in narrow
-    assert "shop · River · chat closed" in narrow
+    for text in (wide, narrow):
+        assert "River  ›" in text
+        assert "shop · Tests are green." in text
 
 
 def test_the_browser_gets_the_lines_and_their_ages(place: DashboardHome) -> None:
@@ -295,7 +293,7 @@ def test_enter_shows_the_question_and_then_opens_its_link(place: DashboardHome, 
         def visit() -> None:
             try:
                 see("Needs you")
-                pipe.send_text("\x1b[C\x1b[B\x1b[B\x1b[B\x1b[C\r")
+                pipe.send_text("\x1b[C\x1b[C\r")
                 see("Last confirmed")
                 see("[Enter] Open link")
                 assert not opened
@@ -341,3 +339,29 @@ def test_project_now_counts_only_runs_and_compacts_reasons(place: DashboardHome,
     assert page.badge.text == f"{amount} running"
     text = drawn_view(book(place, key).view(f"project:{key}"), 160)
     assert ("Let customers pay." in text) == (amount < 10)
+
+
+def test_all_work_groups_running_accounts_by_guardian(place: DashboardHome) -> None:
+    place.guardian("River")
+    place.guardian("Stone")
+    place.guardian("Fern")
+    shop = place.project("shop", "Open the shop", "Payment")
+    blog = place.project("blog")
+    window = place.launch("river", "Payment", shop)
+    place.handoff(window.session_id, "- shop: Approve payment")
+    place.run("pay-1", "river", shop, "Checkout", account="codex-a")
+    place.run("pay-2", "river", shop, "Receipts", account="codex-a")
+    place.run("news", "stone", blog, "News", account="codex-a")
+    place.run("finished", "stone", blog, "Ready", state="done", account="codex-a")
+    for width in (65, 160):
+        text = drawn_view(book(place).view("all"), width)
+        assert text.index("Approve payment") < text.index("Now") < text.index("Accounts at work")
+        assert "to close" not in text
+        assert "Quiet  Fern" in text
+    overview = browser_read(place)["display"]["overview"]
+    projects = {group["name"]: group for group in overview["project"]}
+    assert projects["shop"]["now"]["running"] == 2
+    assert projects["blog"]["now"]["running"] == 1
+    accounts = {group["guardian"]: group for group in overview["accounts"]}
+    assert accounts["river"]["workers"][0]["count"] == 2
+    assert accounts["stone"]["workers"][0]["count"] == 1

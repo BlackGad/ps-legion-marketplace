@@ -1006,7 +1006,7 @@ Service ────────────────────────
 
 **Built.** The live browser shares the terminal palette. Browser sections have quiet headings and row rules. Only current Needs you requests tint their section. When there are no current requests the section starts with one quiet line. The terminal draws the current requests in an amber frame and keeps the other frames grey. The page list counts running work and current requests.
 
-**Built:** the Project overview and the Limits boxes in the browser and terminal. **Not built:** the All work overview and the list and preview changes for Goals, Backlog, Artifacts and History. The decisions on individual features still apply where a whole drawing is **proposed**. What is undecided stands under [Open points](#open-points).
+**Built:** the Project and All work overviews in the browser and terminal. **Not built:** the list and preview changes for Goals, Backlog, Artifacts and History. The decisions on individual features still apply where a whole drawing is **proposed**. What is undecided stands under [Open points](#open-points).
 
 **Built.** The current layout shows the [milestone in work and the paused and planned goal counts](dashboard.md#one-project), and [what a window on Stand by is waiting for](dashboard.md#each-window).
 
@@ -1134,7 +1134,7 @@ One Row line of 1 pixel separates rows. The last row of a group has none.
 
 **Built navigation.** The browser starts the page list at 210 pixels. Drag its edge or focus the separator and use Left and Right. Double-click the edge to reset it. Home and End move it to the limits. It takes 130 to 480 pixels and leaves at least 300 for the content. At 700 pixels and below it scrolls sideways above the page. Names wrap between words. A long word ends in an ellipsis, and hovering shows the full name.
 
-The browser has no frames around the sections of All work, a project or a Guardian. Only Needs you, the limits boxes and the story of the open chats have one. The terminal has the same sections in the same places, each in a quiet frame with its title in the frame line. In All work, Limits and Now are only headings above their boxes.
+The browser has no frames around the sections of All work, a project or a Guardian. Needs you, account limits and Guardian windows have frames. The terminal has the same sections in the same places, each in a quiet frame with its title in the frame line. In All work, Limits and Now are only headings above their boxes.
 
 The planned page order under a project is Goals, Backlog, Documents, Artifacts, History. Beside a name, an amber count after `◆` says how much needs the owner, and a cyan one how much runs. `?` means the running count is unknown. The drawings leave this list out, and Inbox too.
 
@@ -1211,9 +1211,10 @@ Now  3 running
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────────╯
 ```
 
-- **Now** begins with every Guardian that has an open chat or work in the project. Each open chat shows the Guardian, its title, Working or Stand by, its account, the age and the first line of its story. The title is **proposed** in the browser. A Guardian without an open chat shows its name and "No open chat" in Quiet, without a story or an account. The browser puts the chats of a project into one box and adds "Read the whole story" on the project page. Two chats of one Guardian are two lines.
-- **Runs** follow: kind, title, the reason below it, Guardian, account and minutes. The terminal shows the Guardian only in the details of a run. A run past its estimate uses sand and `!` beside the time. A run with a problem, or one that ended and is not closed, keeps [its word and colour](#dashboard) and does not count as running.
-- When many run, only the rows of runs get shorter: the reason goes, and in the browser `!` after the minutes replaces "longer than expected". The Guardians keep both lines.
+- **Now** begins with one box for each Guardian window. Its heading starts with the Guardian's name, followed by the window title. The box shows the state, account and first line of the story with **Read the whole story**.
+- **Runs** follow with a Build or Check sign, title, reason, Guardian, account and time. Late work shows sand, `!` and “longer than expected”. Problems and runs awaiting closure keep their state and stay out of the running count.
+- At ten running tasks, the running rows get shorter and the reason stays in the details.
+
 - **All work** groups Now by project. Below the name stands the goal and its milestone, as in `Open the spring shop › Payment`.
 - **Current milestone** shows its name, the count, finished tasks as one row, the active tasks with a filled cyan dot, then planned ones with an empty dot, how many more there are, and the closing steps as one line.
 - **Goal** shows its name, its description and a horizontal line of milestones: green dots and line for what is done, a cyan dot for now, an empty dot and a grey line for what comes. A last Quiet line names the backlog, paused goals and further goals. Several goals in work stand as [today](dashboard.md#one-project).
@@ -1222,7 +1223,7 @@ Now  3 running
 
 Every account has a box of its own. All boxes have the same width, height, order of rows and distance, for three accounts and for thirteen. With few accounts the boxes only get wider.
 
-- The boxes share the full width, are at least 215 pixels wide with 12 between them, and wrap to the next line. An account with one row keeps the empty space below it. Inside a box there are 8 pixels above and 12 at the sides.
+- The boxes share the full width, are at least 215 pixels wide with 12 between them, and wrap to the next line. An account with one row keeps the empty space below it. From seven accounts, boxes use compact padding and spacing.
 - Accounts stand by provider (Claude, Codex, Copilot), then by name.
 - A box has the dot and the name, then a row for each window: its name, a bar, the percentage left. The bar is 6 pixels high. Below the bar stands the reset, as in `in 4 hrs · 02:50`, or `not started`.
 - A bar and its number are green, sand below 25% and red at 0%, in every box. `!` follows a sand or red number.
@@ -1265,7 +1266,7 @@ In a window up to 700 pixels wide, the list of pages scrolls sideways above the 
 | --- | --- |
 | Two columns do not fit in [their smallest widths](#text-and-space): below 684 for an overview, below 764 for a list with its preview | The columns of an overview stack. The preview covers the list, and × goes back to it |
 | Now is narrower than 700 | The rows of runs leave out Guardian and account |
-| Content up to 700 pixels wide | The preview covers the whole page. In every row of a list the state moves below the text. Needs you leaves out the Guardian. The milestones of the goal stand below each other. All work shows Now and Accounts at work before Limits |
+| Content up to 700 pixels wide | The preview covers the whole page. In every row of a list the state moves below the text. Needs you leaves out the Guardian. The milestones of the goal stand below each other. All work stacks Needs you, Limits, Now and Accounts at work |
 
 In the terminal a list or a left column needs 43 columns, a preview, a right column or a limits box 33, with 2 between them. Beside the list of pages that fits [from 100 columns](dashboard.md#width). Below that the columns stack and the preview covers the list. Filters wrap to the next line. Tight limits boxes and rows use the steps of [Console output](console.md#width). Without colour the tool's name stands before the account, and the text beside it gets shorter.
 

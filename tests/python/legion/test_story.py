@@ -275,12 +275,12 @@ def test_the_list_and_details_show_the_story_or_what_legion_knows(monkeypatch: p
     tell(place, monkeypatch, launch, STORY)
     data = read(place)
     shown = printed(data)
-    assert "Your decision · +2" in shown
+    assert "We are making Legion easier to follow." in shown
     assert "That part is being tested." not in shown
     assert "claude-a · just now" in shown
     chat = next(chat for chat in data.guardians[0].conversations if chat.title == "Requests")
     grids = [piece for piece in dashboard_book(data).view("guardian:river").pieces if isinstance(piece, BoxGrid)]
-    view = next(row.detail for grid in grids for column in grid.columns for box in column for row in box.rows if row.id == f"chat:{chat.id}")
+    view = next(row.detail for grid in grids for column in grid.columns for box in column for row in box.rows if row.id == f"chat:{chat.session}:{chat.id}")
     assert view is not None
     out = io.StringIO()
     Renderer(width=100).write(view, out)
@@ -289,11 +289,9 @@ def test_the_list_and_details_show_the_story_or_what_legion_knows(monkeypatch: p
     for by, project_id in (("project", None), ("guardian", None), ("project", data.projects[0].id)):
         out = io.StringIO()
         Renderer(width=100).write(dashboard_view(DashboardReader(place.stores, place.inbox).read(place=project_id or ""), by=by), out)
-        heading = "Story · River" if project_id else "Story · just now"  # A project's Now names who told it.
-        for text in (heading, "We are making Legion easier to follow.", "That part is being tested.", "Your decision · session", "2 members"):
+        for text in ("Story · just now", "We are making Legion easier to follow.", "That part is being tested.", "Your decision · session", "2 members"):
             assert out.getvalue().count(text) == 1, (by, project_id, text)
-        # Only the row without a story below keeps its age. A project page lists no window that read no project.
-        assert out.getvalue().count("claude-a · just now") == (0 if project_id else 1), (by, project_id)
+        assert "claude-a · just now" in out.getvalue()
     web = cast(dict, browser_work(data)[f"chat:{chat.session}:{chat.id}"])
     assert web["label"] == "Stand by"
     assert '"launch"' not in data.model_dump_json()
@@ -332,26 +330,24 @@ def two_windows(monkeypatch: pytest.MonkeyPatch, place: DashboardHome) -> tuple[
     return shop, first, second
 
 
-def test_now_of_a_project_has_the_newest_story_then_windows_then_runs(monkeypatch: pytest.MonkeyPatch, place: DashboardHome) -> None:
+def test_now_of_a_project_keeps_each_window_story_above_the_runs(monkeypatch: pytest.MonkeyPatch, place: DashboardHome) -> None:
     shop, _, _ = two_windows(monkeypatch, place)
     place.run("cards-1", "river", shop, "Test cards")
     place.run("cards-2", "river", shop, "Test receipts")
     data = read(place)
     box = now_box(data)
     lines = drawn_box(box)
-    story_line, window_line = rules(lines)
+    first, second = rules(lines)
 
-    assert box.badge.text == "4"
-    assert at(lines, "Story · River") < at(lines, "We are making") < at(lines, "That part is being tested.") < story_line
-    assert story_line < at(lines, "Requests · River") < window_line < at(lines, "Test cards") < at(lines, "Test receipts")
-    assert lines[at(lines, "Story · River")].endswith("just now │")
-    assert "The older story." in "\n".join(lines)
-    # Windows stand together, each with what it waits for. Runs keep their gap.
-    assert at(lines, "Receipts · River") - at(lines, "Requests · River") in (2, -2)
-    assert not any("Free" in line for line in lines)
-    assert not lines[at(lines, "Test receipts") - 1].strip("│ ")
-    assert [row.id.partition(":")[0] for row in box.rows] == ["", "chat", "chat", "run", "run"]
-    assert box.rows[0].detail is None
+    assert box.badge.text == "2 running"
+    assert at(lines, "River · Requests") < at(lines, "The older story.") < second
+    assert at(lines, "River · Receipts") < at(lines, "We are making") < second
+    assert first < second
+    assert second < at(lines, "Test cards") < at(lines, "Test receipts")
+    assert "That part is being tested." not in "\n".join(lines)
+    assert "\n".join(lines).count("Read the whole story") == 2
+    assert [row.id.partition(":")[0] for row in box.rows] == ["chat", "chat", "run", "run"]
+    assert all(row.detail for row in box.rows)
 
     out = io.StringIO()
     Renderer(width=100).write(dashboard_view(DashboardReader(place.stores, place.inbox).read(place=data.projects[0].id), by="project"), out)
@@ -372,14 +368,14 @@ def test_the_story_wraps_and_the_lines_fit_the_box(monkeypatch: pytest.MonkeyPat
 
 def test_now_leaves_out_an_empty_block_and_its_line(monkeypatch: pytest.MonkeyPatch, place: DashboardHome) -> None:
     shop, _, _ = two_windows(monkeypatch, place)
-    assert len(rules(drawn_box(now_box(read(place))))) == 1  # Story and windows.
+    assert len(rules(drawn_box(now_box(read(place))))) == 1  # The two windows.
 
     turn_on(place.home, False)
     off = drawn_box(now_box(read(place)))
-    assert not rules(off)
-    assert "Story" not in "\n".join(off)
+    assert len(rules(off)) == 1
+    assert "Read the whole story" not in "\n".join(off)
     place.run("cards-1", "river", shop, "Test cards")
-    assert len(rules(drawn_box(now_box(read(place))))) == 1  # Windows and runs.
+    assert len(rules(drawn_box(now_box(read(place))))) == 2  # Between windows and before runs.
 
 
 def test_now_with_only_runs_has_no_line(place: DashboardHome) -> None:
@@ -436,22 +432,23 @@ def test_the_terminal_skips_the_story_and_opens_the_windows_details(monkeypatch:
             try:
                 see("╭─ shop")
                 pipe.send_text("\x1b[B\r")
-                see("❯ Goal")
-                pipe.send_text("\x1b[B\x1b[B")
                 see("❯ Now")
                 see("The story starts here.")
+                assert "The end of the story." not in screen.getvalue()
+                pipe.send_text("\x1b[C\r")
+                see("┃ Conversation")
                 pipe.send_text("\x1b[6~")
                 see("The end of the story.")
-                pipe.send_text("\x1b[5~")
+                pipe.send_text("\x1b\x1b[D")
                 see("❯ Now")
                 assert not tell(place, monkeypatch, first, "Told first.")[0]
                 see("Told first.")
                 pipe.send_text("\x1b[C")
-                see("❯• Requests")
+                see("❯River · Requests")
                 pipe.send_text("\x1b[B")
-                see("❯• Receipts")
+                see("❯River · Receipts")
                 pipe.send_text("\x1b[A")
-                see("❯• Requests")
+                see("❯River · Requests")
                 pipe.send_text("\r")
                 see("┃ Conversation")
                 assert not tell(place, monkeypatch, second, "Told later.")[0]
@@ -461,7 +458,7 @@ def test_the_terminal_skips_the_story_and_opens_the_windows_details(monkeypatch:
                 assert "┃ Told first." in text
                 assert "no longer shown" not in text
                 pipe.send_text("\x1b")
-                see("❯• Requests")
+                see("❯River · Requests")
             finally:
                 pipe.send_text("\x03")
 

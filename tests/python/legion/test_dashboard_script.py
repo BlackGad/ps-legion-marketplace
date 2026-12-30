@@ -394,11 +394,11 @@ def test_sidebar_badges_count_running_work_and_current_requests(tmp_path: Path) 
     result = opened(tmp_path, stored=KEPT, answer=browser_read(place))
     assert ["guardian:river", "2", "running"] in result["badges"]
     assert ["guardian:river", "◆ 1", "owner"] in result["badges"]
-    assert "needs attention" in result["classes"]
+    assert "ask" in result["classes"]
     reading = browser_read(DashboardHome(tmp_path / "empty"))
     empty = opened(tmp_path, stored=KEPT, answer=reading)
     assert "Nothing needs you" in empty["texts"]
-    assert "needs attention" not in empty["classes"]
+    assert "ask" not in empty["classes"]
 
 
 @pytest.mark.integration
@@ -476,7 +476,7 @@ def test_an_open_preview_keeps_its_own_details(tmp_path: Path, change: str) -> N
     assert result["detailTitle"] == title
     assert result["panelTitles"] == [title, title]
     assert result["notice"] == ""
-    assert ("Shipping" if change != "task done" else "1 task") in result["texts"]
+    assert ("Shipping" if change != "task done" else "1 task · done") in result["texts"]
 
 
 @pytest.mark.integration
@@ -1084,7 +1084,7 @@ def test_the_browser_and_the_terminal_show_the_same_awkward_lines(tmp_path: Path
     reading = browser_read(place)
     needs = reading["data"]["needs"]
     stored = json.dumps({"key": "k", "by": "project", "selection": "all"})
-    result = opened(Path(place.root), stored=stored, answer=reading, click=("needs", f"need:{needs[0]['id']}"))
+    result = opened(Path(place.root), stored=stored, answer=reading, click=("needs-you", f"need:{needs[0]['id']}"))
     printed = drawn(report(place), 200)
 
     assert "secret" not in json.dumps(reading) + printed + " ".join(result["texts"])
@@ -1116,7 +1116,7 @@ def test_the_browser_link_of_a_markdown_like_line_is_the_checked_address(tmp_pat
     place.handoff(session.id, "- Read https://one.example/[go](https://two.example)", "- [https://one.example](https://two.example)")
     reading = browser_read(place)
 
-    result = opened(Path(place.root), stored=json.dumps({"key": "k", "by": "project", "selection": "all"}), answer=reading, click=("needs",))
+    result = opened(Path(place.root), stored=json.dumps({"key": "k", "by": "project", "selection": "all"}), answer=reading, click=("needs-you",))
 
     assert result["links"] == ["https://one.example/[go](https://two.example)", "https://two.example"]
     assert "https://one.example/go" not in " ".join(result["texts"])
@@ -1135,7 +1135,7 @@ def test_the_browser_draws_each_page_and_its_older_lines(tmp_path: Path, monkeyp
         assert result["status"] == ""
         assert "An old question" in result["texts"]
         assert result["links"] == ["https://example.com/old"]
-        assert ("ask" if selection.startswith("project:") else "needs attention") in result["classes"]
+        assert ("needs attention" if selection.startswith("guardian:") else "ask") in result["classes"]
         assert "Merge pull request 612" in result["texts"]
         if selection == "all":
             assert "Quiet · garden, Fern, Moss" in result["texts"]

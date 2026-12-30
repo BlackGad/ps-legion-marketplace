@@ -29,6 +29,7 @@ from legion.reports._dashboard_roadmap import ROLES, list_badge, project_display
 from legion.reports._dashboard_view import (
     GUARDIAN_REPAIR_DETAIL,
     GUARDIAN_REPAIR_MARK,
+    browser_overview,
     guardian_repair_ids,
     quiet_ids,
 )
@@ -318,6 +319,7 @@ class DashboardDoor:
         repairs = {"ids": sorted(guardian_repair_ids(reading.data)), "mark": GUARDIAN_REPAIR_MARK, "detail": GUARDIAN_REPAIR_DETAIL}
         display = {"known": reading.data.known, "work": browser_work(reading.data), "roles": ROLES, "guardian_repairs": repairs, "quiet": sorted(quiet_ids(reading.data))}
         cells = WorkCells(reading.data)
+        display["overview"] = browser_overview(cells)
         if details := reading.data.project:
             project = next((project for project in reading.data.projects if project.id == details.id), None)
             display["now"] = Now.from_items([item for item in cells.work if cells.in_project(item, project)]).browser()

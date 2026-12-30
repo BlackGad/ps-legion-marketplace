@@ -94,10 +94,11 @@ def _body_rows(box: Box, inner: int, selected: str, draw: DrawCell, console: Con
         if row.columns:
             guardian, account = (draw(cell, inner) for cell in row.columns)
             if inner >= 67:
-                label_width = inner - 50
+                meta_width = min(20, inner // 5)
+                label_width = inner - 2 * meta_width - 12
                 columns = padded(fitted(label, label_width - 1), label_width)
-                columns.append(padded(fitted(guardian, 19), 20))
-                columns.append(padded(fitted(account, 19), 20))
+                columns.append(padded(fitted(guardian, meta_width - 1), meta_width))
+                columns.append(padded(fitted(account, meta_width - 1), meta_width))
                 lines[-1] = right_aligned(columns, draw(value, inner), inner)
             elif guardian.plain or account.plain:
                 notes = [*notes, Cell("  ", parts=[row.columns[0], Cell(" · "), row.columns[1]])]
@@ -191,12 +192,14 @@ def _box_rows(grid: BoxGrid, width: int, selected: str, draw: DrawCell, console:
         return []
     count = min(len(boxes), max(1, (width + 2) // (grid.box_width + 2)))
     available = (width - 2 * (count - 1)) // count
+    rendered = [_box(box, available, selected, draw, console) for box in boxes]
+    height = max(map(len, rendered))
+    padding = Text("│", style=_style.BORDER).append(" " * (available - 2)).append("│", style=_style.BORDER)
+    for box in rendered:
+        box[-1:-1] = [padding] * (height - len(box))
     lines: list[Text] = []
     for start in range(0, len(boxes), count):
-        row = [_box(box, available, selected, draw, console) for box in boxes[start : start + count]]
-        height = max(map(len, row))
-        for box in row:
-            box[-1:-1] = [Text("│", style=_style.BORDER).append(" " * (available - 2)).append("│", style=_style.BORDER)] * (height - len(box))
+        row = rendered[start : start + count]
         if lines:
             lines.append(Text())
         lines.extend(Text("  ").join(padded(line, available) for line in cells) for cells in zip(*row, strict=True))

@@ -753,6 +753,7 @@ def test_terminal_returns_to_the_remaining_panel_when_a_nested_task_disappears(p
                 see("Quiet  shop")
                 pipe.send_text("\x1b[B\r")
                 see("❯ Now")
+                see("Refund form")
                 pipe.send_text("\x1b[B" * 2)
                 see("❯ Goal")
                 see("Payment")
@@ -1108,7 +1109,7 @@ def test_live_dashboard_refreshes_and_reports_partial_failures(place: DashboardH
 def test_live_dashboard_keeps_read_failure_above_scrolled_work_and_details(place: DashboardHome, monkeypatch: pytest.MonkeyPatch) -> None:
     place.guardian("River")
     shop = place.project("shop")
-    for number in range(14):
+    for number in range(24):
         place.run(f"run-{number}", "river", shop, f"Long board entry {number:02}", minutes=number)
     failing = Event()
 
@@ -1130,14 +1131,13 @@ def test_live_dashboard_keeps_read_failure_above_scrolled_work_and_details(place
 
         def visit() -> None:
             try:
-                see("to close")
-                labels = next(line for line in current() if "to close" in line)
-                assert all(label in labels for label in ("needs you", "running", "to close"))
+                see("Now")
+                assert "to close" not in "\n".join(current())
                 pipe.send_text("\x1b[B\r")
                 see("❯ Now")
-                pipe.send_text("\x1b[C" + "\x1b[B" * 9)
+                pipe.send_text("\x1b[C" + "\x1b[B" * 19)
                 see("❯■ Long board entry 04")
-                assert "Long board entry 13" not in "\n".join(current())
+                assert "Long board entry 23" not in "\n".join(current())
                 failing.set()
                 see("Read failed.")
                 pipe.send_text("\r")
@@ -1837,7 +1837,10 @@ def test_a_damaged_run_is_named_and_counts_nowhere(place: DashboardHome, stateme
     assert [problem.message for problem in data.problems] == ["The record of run form-2 is damaged"]
     assert {item.name: item.under_work for item in data.projects} == {"shop": True, "blog": None}
     assert [guardian.name for guardian in data.guardians] == ["River", "Fern", "Stone"]
-    assert "Not known  blog · Fern · Stone" in drawn(report(place))
+    text = drawn(report(place))
+    assert "Not known" in text
+    assert "Quiet" not in text
+    assert "1 running" in text
 
 
 def test_a_damaged_run_of_another_project_does_not_reach_the_takeover_brief(place: DashboardHome) -> None:
