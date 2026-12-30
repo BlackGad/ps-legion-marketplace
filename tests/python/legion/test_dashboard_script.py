@@ -1368,7 +1368,8 @@ def test_escape_clears_the_search_before_it_leaves_the_page(tmp_path: Path, monk
 
     def check(pipe: PipeInput, see: Callable[[str], list[str]]) -> None:
         pipe.send_text("/#missing\r")
-        screen = see("[Esc] Clear  [/] Search")
+        see("[Esc] Clear  [/] Search")
+        screen = see("Project documents")
         nothing = next(index for index, line in enumerate(screen) if "Nothing found." in line)
         documents = next(index for index, line in enumerate(screen) if "Project documents" in line)
         assert nothing < documents
