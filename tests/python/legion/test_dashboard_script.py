@@ -400,6 +400,8 @@ process.on("exit", () => {
   drawn.textNodes = textNodes;
   const preview = shell.querySelector(".list-preview");
   drawn.preview = preview ? made.find(node => node.parentElement === preview && node.tag === "h2")?.textContent : null;
+  drawn.goalParts = preview ? made.filter(node => node.parentElement === preview && String(node.className).startsWith("goal-part"))
+    .map(node => [node.dataset.id ? String(node.dataset.id) : "", node.className, made.find(child => child.parentElement === node && child.tag === "span")?.textContent]) : [];
   drawn.listRows = made.slice(shown).filter(node => String(node.dataset.id).startsWith("backlog:backlog:")).map(node => [node.dataset.id, node.attributes["aria-expanded"]]);
   drawn.texts.push(...textNodes.map(([, text]) => text));
   drawn.listStarts = made.filter(node => node.tag === "ol").map(node => node.start).filter(Number.isInteger);
@@ -644,6 +646,9 @@ def test_the_browser_summarizes_damaged_roadmaps(tmp_path: Path, monkeypatch: py
         assert result["status"] == ""
         text = "\n".join(result["texts"])
         assert text.count(summary) == 1
+        if address.endswith("/goals"):
+            assert all(name in text for name in files if name.startswith("goals/"))
+            continue
         assert all(name not in json.dumps(reading) for name in files)
         assert all(f"the order names {Path(name).parent.name}" not in text for name in files if name.endswith("/goal.json"))
         assert stale not in text
@@ -674,18 +679,16 @@ def test_project_pages_list_every_item_and_survive_a_reload(tmp_path: Path, page
     printed = drawn_view(book.view(identity))
     reading = browser_read(place, address)
     click = (f"backlog:backlog:20260501-100200-{43:04x}",) if page == "backlog" else (f"goals:goal:{goal_ids[-1]}",)
-    detail = browser_read(place, f"{address}/{click[0].split(':')[-1]}") if page == "backlog" else None
+    detail = browser_read(place, f"{address}/{click[0].split(':', 1)[1]}")
     result = opened(tmp_path, stored=json.dumps({"key": "k", "by": "project", "selection": identity}), answer=reading, click=click, detailAnswer=detail)
     assert result["status"] == ""
     assert json.loads(result["stored"][TAB])["selection"] == identity
     assert all(name in printed and name in result["texts"] for name in names)
     assert result["opened"] == click[0]
+    assert result["preview"] == names[-1]
     if page == "goals":
-        assert result["projects"] == ["shop › Goals"]
-        assert result["panelTitle"] == names[-1]
         assert "No milestones yet" in result["texts"]
     else:
-        assert result["preview"] == names[-1]
         assert "The whole reason." in result["texts"]
 
 
@@ -1096,7 +1099,7 @@ def test_a_finished_goal_closes_only_its_panel(tmp_path: Path, keep_project: boo
     after = browser_read(place, address)
     if keep_project:
         write_json(shop / f".legion/state/goals/{GOAL}/goal.json", item(GOAL, "Spring shop", "done"))
-        after = browser_read(place, address)
+        after = browser_read(place, f"{address}/goal:{GOAL}")
     else:
         after["data"]["projects"] = []
         after["data"].pop("project")
@@ -1261,22 +1264,27 @@ def test_the_browser_opens_a_nested_task_in_the_same_panel(tmp_path: Path, neste
     address = f"{repo_key(shop)}/goals"
     task = f"task:{GOAL}/{MILESTONE}/1"
     detail = f"{address}/{task}"
-    selection = address if nested else repo_key(shop)
-    before = browser_read(place, selection)
+    selection = repo_key(shop)
+    before = browser_read(place, detail if nested else selection)
     result = opened(
         tmp_path,
+        hash="#" + urlencode({"code": "fresh", "place": detail}) if nested else "",
         stored=json.dumps({"key": "k", "by": "project", "selection": f"project:{selection}"}),
         answer=before,
-        click=(f"goals:goal:{GOAL}", f"detail:{task}") if nested else (f"milestone:{GOAL}/{MILESTONE}:{task}",),
+        click=() if nested else (f"milestone:{GOAL}/{MILESTONE}:{task}",),
         detailAnswer=browser_read(place, detail),
         flush=True,
     )
-    assert result["panelTitle"] == "Refund form"
+    if nested:
+        assert result["preview"] == "Spring shop"
+        assert any(key == f"goal-preview:{task}" and title == "Refund form" for key, _, title in result["goalParts"])
+    else:
+        assert result["panelTitle"] == "Refund form"
     assert "strong" in result["tags"]
     for text in ("Keep", " <this>", "as written."):
         assert text in result["texts"]
     if nested:
-        assert "closing · Simplify" in result["texts"]
+        assert "Close-out" in result["texts"]
     assert any(request == f"/dashboard/view?place={quote_plus(detail)}" for request, _ in result["requests"])
 
 
@@ -1293,7 +1301,7 @@ def test_a_late_browser_read_keeps_goals_open(tmp_path: Path) -> None:
         click=(f"goal:{GOAL}:more-goals",),
     )
     assert json.loads(result["stored"][TAB])["selection"] == f"project:{key}/goals"
-    assert result["projects"][-1] == "shop › Goals"
+    assert "Goals" in result["texts"]
     assert result["notice"] == ""
 
 
@@ -1670,19 +1678,24 @@ def test_a_pack_opens_from_its_work_item(tmp_path: Path, monkeypatch: pytest.Mon
         [entry] = history_rows(reading)
         row = f"history:{entry['id']}"
     pack = f"{key}/artifacts/{PACK}"
+    steps: list[tuple[str, object]] = [("query", "unmatched"), ("open", work), ("open", row)]
+    if page == "goals":
+        steps.append(("refresh", browser_read(place, f"{key}/goals/goal:{GOAL}")))
     result = opened(
         tmp_path,
         stored=json.dumps({"key": "k", "selection": shelf}),
         answer=reading,
-        findSteps=[("query", "unmatched"), ("open", work), ("open", row), ("open", f"work-pack:{pack}")],
+        findSteps=[*steps, ("open", f"work-pack:{pack}")],
         actions=["Escape"],
     )
     assert result["findResults"][0]["packs"] == []
-    assert "1 artifact" in result["texts"]
+    if page == "history":
+        assert "1 artifact" in result["texts"]
     texts = result["texts"]
     heading = next(index for index in range(len(texts) - 1) if texts[index : index + 2] == ["Artifacts", "Evidence"])
     if page == "goals":
-        assert texts.index("Old idea 39") < heading
+        assert "Old idea 39" not in texts
+        assert texts.index("Close-out") < heading
     assert result["panelTitles"][-1] == "Evidence"
     assert result["findResults"][-1]["query"] == ""
     assert result["findResults"][-1]["selection"] == json.loads(result["stored"][TAB])["selection"] == shelf
@@ -1694,11 +1707,17 @@ def test_a_pack_opens_from_its_work_item(tmp_path: Path, monkeypatch: pytest.Mon
         pipe.send_text("\x1b[D" + ("\x1b[A\x1b[A" if page == "goals" else "\x1b[B") + "\r")
         screen = see(f"shop › {page.title()}")
         assert all("Evidence" not in line for line in screen)
-        see("1 artifact")
-        pipe.send_text("\x1b[C" * (2 if page == "history" else 1))
+        if page == "history":
+            see("1 artifact")
+            pipe.send_text("\x1b[C" * 2)
         pipe.send_text("\r")
-        see("┃ Shop work")
-        pipe.send_text("\x1b[B" * (2 if page == "goals" else 1))
+        if page == "goals":
+            see("╭─ Shop work")
+            see("Goal · in work")
+            pipe.send_text("\r")
+        else:
+            see("┃ Shop work")
+            pipe.send_text("\x1b[B")
         see("❯Evidence")
         pipe.send_text("\r")
         see("┃ Evidence")
@@ -2035,7 +2054,30 @@ def test_a_goal_link_opens_the_detail(tmp_path: Path) -> None:
     shop = place.project("shop", "Spring shop")
     address = f"{repo_key(shop)}/goals/goal:{GOAL}"
     result = opened(tmp_path, hash="#" + urlencode({"code": "fresh", "place": address}), answer=browser_read(place, address))
-    assert result["detailTitle"] == "Spring shop"
+    assert result["preview"] == "Spring shop"
+
+
+@pytest.mark.integration
+def test_a_task_link_stays_in_its_goal_after_the_milestone_finishes(tmp_path: Path) -> None:
+    place = DashboardHome(tmp_path)
+    shop = place.project("shop", "Spring shop", "Payment")
+    folder = shop / ".legion/state/goals" / GOAL / "milestones" / MILESTONE
+    task = f"task:{GOAL}/{MILESTONE}/1"
+    address = f"{repo_key(shop)}/goals/{task}"
+    write_tasks(folder, GOAL, MILESTONE, [("1", "Card form", "active", None)])
+    before = browser_read(place, address)
+    write_tasks(folder, GOAL, MILESTONE, [("1", "Card form", "done", None)])
+    write_json(folder / "milestone.json", item(MILESTONE, "Payment", "done", goalId=GOAL))
+    result = opened(
+        tmp_path,
+        hash="#" + urlencode({"code": "fresh", "place": address}),
+        answer=before,
+        findSteps=[("refresh", browser_read(place, address))],
+    )
+    assert result["preview"] == "Spring shop"
+    assert result["opened"] == f"goals:goal:{GOAL}"
+    assert [name for key, _, name in result["goalParts"] if key == f"goal-preview:{task}"] == ["Card form"]
+    assert result["notice"] == ""
 
 
 @pytest.mark.integration

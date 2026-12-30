@@ -1,5 +1,6 @@
 import re
 from collections.abc import Mapping
+from dataclasses import replace
 from io import StringIO
 from math import ceil
 from typing import Literal, TextIO
@@ -13,7 +14,7 @@ from rich.text import Text
 from rich.theme import Theme
 
 from legion.console import _style
-from legion.console._box_drawing import draw_grid
+from legion.console._box_drawing import draw_grid, fitted, padded
 from legion.console._box_grid import BoxGrid
 from legion.console._cell import Cell
 from legion.console._danger_box import DangerBox
@@ -330,6 +331,13 @@ class Renderer:
         return console
 
     def _draw_view(self, view: View, console: Console, *, screen: bool) -> list[Text]:
+        if view.frame_title and self.width and self.width >= 14:
+            width = self.width - 4
+            inner = Renderer(width=width, selected=self.selected)
+            title = fitted(_text(view.frame_title, "box_title"), width - 7)
+            top = Text("╭─ ", _style.BORDER).append(title).append(" " + "─" * (width - title.cell_len - 7) + " Esc ─╮", _style.BORDER)
+            body = inner._draw_view(replace(view, frame_title=""), console, screen=screen)
+            return [top, *(Text("│ ", _style.BORDER).append(padded(line, width)).append(" │", _style.BORDER) for line in body), Text("╰" + "─" * (self.width - 2) + "╯", _style.BORDER)]
         lines: list[Text] = []
         headings: list[Text] = []
         previous = None

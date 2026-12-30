@@ -29,3 +29,4 @@ class View:
     header: bool = False
     read_failed: bool = False
     failed_openers: frozenset[str] = frozenset()
+    frame_title: str = ""

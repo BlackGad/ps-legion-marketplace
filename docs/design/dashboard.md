@@ -20,7 +20,7 @@ The dashboard is about the logical work. [Status](visual-identity.md#status) is 
 | --- | --- |
 | All work | Needs you, Inbox when it has letters or is unavailable, Limits, then Now by project and Accounts at work by Guardian |
 | A project | Needs you, then Now and Current milestone, with the goals in work at the bottom |
-| Goals | Every open goal, plus milestones and tasks on their own |
+| Goals | Counted filters for All, In work, Paused and Planned. Goals come first, followed by milestones without a goal. Choose a row to read its progress, descriptions, closing steps, words and artifacts in one preview. |
 | Backlog | One list in the owner's order, with counted filters for All, New this week and Older. Choose a row to see when it was parked, why, where it came from, its words and artifacts. |
 | A Guardian | Needs you with its letters, Windows, Now by project, Accounts at work, and its Artifacts page |
 
@@ -106,6 +106,8 @@ Every widget opens its details in the same place. The panel covers the widgets i
 | Page Up, Page Down | Scroll what is longer than the window |
 | P | On a pack, switch its pin |
 | / | On Artifacts, start the search |
+
+In the terminal Goals list, Left and Right change the filter. Enter opens the preview, and Page Up or Page Down scrolls it. Press Enter again to select a linked artifact. Esc closes the preview.
 
 The browser star is a button named "Pin <title>" that says pressed or not pressed. Tab reaches it, and Enter or Space switches it. The arrow keys pass over it.
 
@@ -267,7 +269,7 @@ Choose at most one of `--text`, `--html` and `--json`. Use `--width` and `--no-c
 
 The live History page sits below Artifacts. It groups the closed rows under one heading for each local day the work was finished, the newest first (the filing day when a history file has no finish time, the saved day for an old table row); an open page moves "Today" to "Yesterday" at the next reading after midnight. Its read gets the closed rows, exact count, and earlier milestones in one pass. With no readable rows, a read problem gives “Not known” beside the reason. A clean empty list says “No closed items.” A project, Goals or Backlog read opens files named as closed goals or with no recognizable kind only if it needs to resolve a parent's title in an old table. The browser gets row facts and the opened entry's readable text. Old table rows keep their saved result alongside any note. A linked old note is checked only when it is opened. Its request names the whole path relative to the history folder, including any legacy subfolder. A failed read keeps the open details on screen. When the file is confirmed missing, its details close with “The item is no longer shown.” The History page gives the reason when a file cannot be opened.
 
-In the terminal, browser and printed dashboard, roadmap problems give one line per affected project, “The roadmap has damaged files. Ask your Guardian.” Other problems keep their own wording, including damaged History files on the History page. The command's JSON keeps the file names and full diagnostics.
+In the terminal, browser and printed dashboard, roadmap problems give one line per affected project, “The roadmap has damaged files. Ask your Guardian.” The Goals page also names damaged roadmap files. Other problems keep their own wording, including damaged History files on the History page. The command's JSON keeps the file names and full diagnostics.
 
 `--by` leaves the command’s JSON the same. `--project` adds the field `project` with the `roadmap`, the `letters`, the `backlog` count and `backlog_items` with ID, title, status and reason for every open or planned item. The roadmap includes the optional `description` of each goal, milestone and task. The ID starts with the UTC date. `goals_in_work` gives the IDs of goals in work in display order. `milestone_history` holds the `done` titles and any `problems` for each open goal by ID, from one history read. History records the parent title, so a rename can hide earlier work. A matching title shared with another open or closed goal makes that history uncertain. This is the `data` part of the [answer](commands.md#the-answer) that every command shares:
 

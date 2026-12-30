@@ -1279,7 +1279,7 @@ The layout inside the page follows the space left for its content:
 
 | Space in the browser | What changes |
 | --- | --- |
-| Two columns do not fit in [their smallest widths](#text-and-space): below 684 for an overview, below 764 for a list with its preview | The columns of an overview stack. The preview covers the list, and × goes back to it |
+| Two columns do not fit in [their smallest widths](#text-and-space): below 684 for an overview, 640 for Goals and 764 for Backlog | The columns of an overview stack. The preview covers the list, and × goes back to it |
 | Now is narrower than 700 | The rows of runs leave out Guardian and account |
 | Content up to 700 pixels wide | The preview covers the whole page. In every row of a list the state moves below the text. Needs you leaves out the Guardian. The milestones of the goal stand below each other. On a phone, All work stacks Needs you, any Inbox, Now, Accounts at work and Limits |
 
@@ -1294,7 +1294,7 @@ In the terminal a list or a left column needs 43 columns, a preview, a right col
 
 #### A goal and its progress line
 
-The list holds goals. The second line of a goal is its description. A paused goal shows there why it is paused. Milestones without a goal stand below under the heading "Without a goal". The first goals are those in work, then the paused ones, then the planned ones. A waiting goal counts under In work and has the word `Waiting`. **Proposed:** small requests stand under "Without a goal" too.
+The list holds goals and milestones without a goal. The second line shows the description, a pause reason or what the item waits for. Milestones without a goal stand below under the heading "Without a goal". The first goals are those in work, then the paused ones, then the planned ones. A waiting item counts once in In work.
 
 ```text
 shop › Goals

@@ -78,28 +78,31 @@ def _context(details: ProjectDetails, key: str) -> str:
     return f"{details.id}/goals/{key}"
 
 
-def _words(details: ProjectDetails, key: str) -> Lines:
+def _words(details: ProjectDetails, key: str, *, quote: bool = False) -> Lines:
     words = details.opened_words
     if words.get("id") != key:
         return Lines([])
     if "error" in words:
         return Lines([Cell(words["error"], role="low")])
-    return Lines([Cell("Your words", role="strong"), *words["text"].split("\n")])
+    text = f"“{words['text'].strip()}”" if quote else words["text"]
+    return Lines([Cell("Your words", role="strong"), *text.split("\n")])
 
 
-def closing_rows(milestone: Milestone) -> list[BoxRow]:
+def closing_rows(milestone: Milestone, *, show_future: bool = False) -> list[BoxRow]:
     if milestone.id == NO_MILESTONE or milestone.status == "dropped":
         return []
     tasks = milestone.tasks or []
     stage = milestone.stage
-    if milestone.status != "done" and (any(task.status not in ("done", "dropped") for task in tasks) or (not tasks and stage not in CLOSING_STEPS)):
+    before_closing = milestone.status != "done" and (any(task.status not in ("done", "dropped") for task in tasks) or (not tasks and stage not in CLOSING_STEPS))
+    if before_closing and not show_future:
         return [BoxRow(Cell("Closing steps", role="muted"), Cell("after the tasks", role="muted"))]
     steps = list(CLOSING_STEPS)
-    current = len(steps) if milestone.status == "done" else steps.index(stage) if stage in steps else -1
+    current = len(steps) if milestone.status == "done" else steps.index(stage) if not before_closing and stage in steps else -1
     rows = []
     for index, (name, question) in enumerate(CLOSING_STEPS.items()):
         state = "done" if index < current else "now" if index == current else "to come"
-        rows.append(BoxRow(Cell(name), Cell(state, role=ROLES.get(state, "muted")), [Cell(question, role="muted")]))
+        wording = "What can go without losing anything?" if show_future and name == "Simplify" else question
+        rows.append(BoxRow(Cell(name), Cell(state, role=ROLES.get(state, "muted")), [Cell(wording, role="muted")]))
     return rows
 
 

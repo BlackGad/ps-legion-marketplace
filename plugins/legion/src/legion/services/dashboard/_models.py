@@ -121,6 +121,7 @@ class ProjectDetails(BaseModel):
     backlog_problems: list[str] = Field(default_factory=list, exclude=True)
     opened_backlog: BacklogItem | None = Field(default=None, exclude=True)
     opened_words: dict[str, str] = Field(default_factory=dict, exclude=True)
+    opened_work: str = Field(default="", exclude=True)
 
 
 class Dashboard(BaseModel):

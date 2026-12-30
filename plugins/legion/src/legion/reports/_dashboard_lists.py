@@ -20,6 +20,8 @@ class ListRow:
     subtitle: str
     value: str
     tags: tuple[str, ...]
+    tally: str = ""
+    group: str = ""
 
 
 @dataclass
@@ -28,6 +30,10 @@ class ListPage:
     filters: list[ListFilter]
     badge: Cell
     read_failed: bool
+
+
+def list_filters(rows: list[ListRow], labels: dict[str, str]) -> list[ListFilter]:
+    return [ListFilter(key, label, len({row.id for row in rows if key in row.tags})) for key, label in labels.items()]
 
 
 def parked_day(identifier: str) -> date:
@@ -42,7 +48,7 @@ def backlog_page(details: ProjectDetails, today: date) -> ListPage:
         tags = ("all", "new") if 0 <= age < 7 else ("all", "older") if age >= 7 else ("all",)
         value = "today" if age == 0 else f"{day.day} {day:%B}"
         rows.append(ListRow(f"backlog:{item.id}", f"{details.id}/backlog/{item.id}", "backlog", item.title, item.status.capitalize(), value, tags))
-    filters = [ListFilter(key, label, len({row.id for row in rows if key in row.tags})) for key, label in (("all", "All"), ("new", "New this week"), ("older", "Older"))]
+    filters = list_filters(rows, {"all": "All", "new": "New this week", "older": "Older"})
     return ListPage(rows, filters, list_badge(details.backlog, details.backlog_problems), incomplete_items(details.backlog_problems))
 
 

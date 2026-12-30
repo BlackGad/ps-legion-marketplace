@@ -1,0 +1,211 @@
+from dataclasses import dataclass, field
+from datetime import date, datetime
+
+from legion.console import Cell, Lines, ListPiece, View
+from legion.console._box import Box
+from legion.console._box_row import BoxRow
+from legion.console._view import Gutter, Piece
+from legion.core._strategy_models import Goal, Milestone, Task
+from legion.reports._dashboard_artifacts import PacksByItem, pack_links
+from legion.reports._dashboard_lists import ListPage, ListRow, list_filters
+from legion.reports._dashboard_roadmap import NO_MILESTONES, ROLES, UNKNOWN_HISTORY, GoalDisplay, ProjectDisplay, _words, closing_rows, list_badge, project_display
+from legion.services.dashboard._item_detail import work_key
+from legion.services.dashboard._models import ProjectDetails
+from legion.services.strategy._read import incomplete_items
+
+FILTERS = {"all": "All", "work": "In work", "paused": "Paused", "planned": "Planned"}
+BUCKETS = {"active": "work", "waiting": "work", "paused": "paused", "planned": "planned"}
+MARKS = {"work": "◉", "paused": "Ⅱ", "planned": "○"}
+
+
+@dataclass
+class PreviewLine:
+    kind: str
+    title: str
+    state: str = ""
+    notes: list[str] = field(default_factory=list)
+    id: str = ""
+    rail: str = ""
+    tone: str = ""
+
+
+@dataclass
+class WorkPreview:
+    id: str
+    title: str
+    kind: str
+    status: str
+    description: str
+    pause: str
+    waiting: str
+    lines: list[PreviewLine]
+    pack_keys: list[str]
+
+
+def _tally(done: int, total: int, noun: str, *, planned: bool = False) -> str:
+    if not total:
+        return f"no {noun}s yet"
+    return f"{total} {noun}{'' if total == 1 else 's'}" if planned else f"{done} of {total} {noun}{'' if total == 1 else 's'}"
+
+
+def goals_page(details: ProjectDetails, project: ProjectDisplay) -> ListPage:
+    rows = []
+    entries: list[tuple[Goal | Milestone, int, int]] = [(entry.goal, sum(step.stage == "past" for step in entry.timeline), len(entry.timeline)) for entry in project.goals]
+    for milestone in details.roadmap.milestones:
+        tasks = [task for task in milestone.tasks or [] if task.status != "dropped"]
+        entries.append((milestone, sum(task.status == "done" for task in tasks), len(tasks)))
+    for item, done, total in entries:
+        if not (bucket := BUCKETS.get(item.status)):
+            continue
+        key = work_key(item)
+        group, noun = ("Without a goal", "task") if isinstance(item, Milestone) else ("", "milestone")
+        summary = item.pause_note or item.waiting_on or item.description or ""
+        tally = _tally(done, total, noun, planned=bucket == "planned")
+        if isinstance(item, Goal) and details.milestone_history[item.id].problems:
+            tally = "Earlier milestones unknown"
+        value = "Waiting" if item.status == "waiting" else FILTERS[bucket]
+        rows.append(ListRow(key, f"{details.id}/goals/{key}", bucket, item.title, summary.splitlines()[0] if summary else "", value, ("all", bucket), tally, group))
+    return ListPage(rows, list_filters(rows, FILTERS), list_badge(len(rows), details.roadmap.problems), incomplete_items(details.roadmap.problems))
+
+
+def _state_label(item: Milestone | Task, today: date) -> str:
+    if item.status != "done" or not item.finished_at:
+        return item.status
+    try:
+        day = datetime.fromisoformat(item.finished_at).astimezone().date()
+    except ValueError:
+        return "done"
+    age = (today - day).days
+    return "done " + {0: "today", 1: "yesterday"}.get(age, f"{day.day} {day:%B}")
+
+
+def _task_line(task: Task, today: date) -> PreviewLine:
+    notes = [text for text in (task.description, task.pause_note, task.waiting_on, task.result) if text]
+    return PreviewLine("task", task.title, _state_label(task, today), notes, work_key(task), tone=task.status)
+
+
+def _milestone_lines(milestone: Milestone, target: str, today: date) -> list[PreviewLine]:
+    if milestone.status not in ("active", "waiting"):
+        return [_task_line(task, today) for task in milestone.tasks or [] if work_key(task) == target]
+    tasks = [_task_line(task, today) for task in milestone.tasks or [] if task.status != "dropped" or work_key(task) == target]
+    closing = [PreviewLine("closing", row.label.text, row.value.text, [note.text for note in row.notes]) for row in closing_rows(milestone, show_future=True)]
+    return [PreviewLine("heading", "Tasks"), *tasks, PreviewLine("heading", "Closing steps"), *closing]
+
+
+def _goal_lines(entry: GoalDisplay, target: str, today: date) -> list[PreviewLine]:
+    if not entry.timeline:
+        return []
+    lines = [PreviewLine("heading", "Milestones")]
+    milestones = {work_key(item): item for item in entry.goal.milestones or []}
+    for step in entry.timeline:
+        milestone = milestones.get(step.id)
+        status = milestone.status if milestone else "done"
+        tally = _state_label(milestone, today) if milestone else "done"
+        if status in ("active", "waiting"):
+            tally = _tally(step.done, step.total, "task")
+        notes = [text for text in (milestone.description, milestone.pause_note, milestone.waiting_on) if text] if milestone else []
+        lines.append(PreviewLine("milestone", step.label.text, tally, notes, step.id, tone=status))
+        if milestone:
+            lines.extend(_milestone_lines(milestone, target, today))
+    end = max(index for index, line in enumerate(lines) if line.kind in ("closing", "milestone"))
+    for line in lines[1:end]:
+        line.rail = "done" if line.kind == "milestone" and line.tone == "done" else "line"
+    lines[end].rail = "end"
+    return lines
+
+
+def goal_preview(details: ProjectDetails, project: ProjectDisplay, today: date) -> WorkPreview | None:
+    target = details.opened_work
+    if not target:
+        return None
+    kind, _, key = target.partition(":")
+    goal_id = key.split("/")[0]
+    entry = next((entry for entry in project.goals if entry.goal.id == goal_id), None)
+    lines: list[PreviewLine] = []
+    root: Goal | Milestone | Task
+    if entry:
+        root = entry.goal
+        lines = _goal_lines(entry, target, today)
+        history = details.milestone_history[root.id]
+        if history.problems:
+            lines.extend([PreviewLine("note", UNKNOWN_HISTORY), *(PreviewLine("note", problem) for problem in history.problems)])
+        elif not entry.timeline:
+            lines.append(PreviewLine("note", NO_MILESTONES))
+        kind = "Goal"
+    else:
+        milestone_key = "milestone:" + key.rsplit("/", 1)[0] if kind == "task" else target
+        standalone = next((item for item in details.roadmap.milestones if work_key(item) == milestone_key and item.status != "dropped"), None)
+        if standalone:
+            root, kind = standalone, "Milestone without a goal"
+            lines = _milestone_lines(standalone, target, today)
+            if standalone.status == "planned" and not lines:
+                lines.append(PreviewLine("note", "Its tasks are planned when it starts."))
+        elif task := next((item for item in details.roadmap.tasks if work_key(item) == target), None):
+            root, kind = task, "Small request"
+            if task.result:
+                lines.append(PreviewLine("note", task.result))
+        else:
+            return None
+    if target != work_key(root) and not any(line.id == target for line in lines):
+        return None
+    keys = [work_key(root), *(line.id for line in lines if line.id)]
+    pack_keys = [key.partition(":")[2].split("/", 1)[-1] for key in keys]
+    return WorkPreview(work_key(root), root.title, kind, root.status, root.description or "", root.pause_note or "", root.waiting_on or "", lines, pack_keys)
+
+
+def _terminal_preview(details: ProjectDetails, preview: WorkPreview, packs: PacksByItem) -> View:
+    status = "in work" if preview.status == "active" else preview.status
+    pieces: list[Piece] = [Lines([Cell(f"{preview.kind} · {status}", role="muted"), preview.description])]
+    for label, text in (("Why it is paused", preview.pause), ("Waiting for", preview.waiting)):
+        if text:
+            pieces.append(Lines([Cell(label, role="strong"), text]))
+    for line in preview.lines:
+        if line.kind == "heading" or line.kind == "note":
+            body = View([Lines([Cell(line.title, role="strong" if line.kind == "heading" else "muted")], compact=True)])
+        else:
+            tone = line.tone or line.state
+            mark = {"done": "●", "active": "◉", "waiting": "◉"}.get(tone, "○") if line.kind == "milestone" else {"done": "✓", "active": "●", "waiting": "●", "now": "●"}.get(tone, "·")
+            role = ROLES.get(tone, "muted")
+            label = Cell(parts=[Cell(mark + " ", role=role), Cell(line.title)])
+            value = Cell({"to come": "", "active": "in work"}.get(line.state, line.state), role=role)
+            body = View([ListPiece([], [[label, value]], right_state=True), Lines([Cell(note, role="muted") for note in line.notes], compact=True)])
+        if preview.kind != "Goal" or line.title == "Milestones":
+            pieces.extend(body.pieces)
+            continue
+        running = line.rail in ("line", "done")
+        rest = "│  " if running else "   "
+        first = "└─ " if line.rail == "end" and line.kind == "closing" else rest
+        if line.kind == "milestone":
+            first = ""
+        pieces.append(Gutter(body, Cell(first, role="line"), Cell(rest, role="done" if line.rail == "done" else "line")))
+    pieces.append(_words(details, details.opened_work, quote=True))
+    linked = {pack["address"]: pack for key in preview.pack_keys for pack in packs.get(key, [])}
+    return View([*pieces, *pack_links(list(linked.values()), file_counts=True)], frame_title=preview.title)
+
+
+def goals_box(details: ProjectDetails, packs: PacksByItem, today: date) -> Box:
+    project = project_display(details, packs, terminal=False)
+    page = goals_page(details, project)
+    preview = goal_preview(details, project, today)
+    rows = []
+    for row in page.rows:
+        role = "running" if row.mark == "work" else "muted"
+        detail = _terminal_preview(details, preview, packs) if preview and preview.id == row.id else View([Lines(["Loading…"])], frame_title=row.title)
+        rows.append(
+            BoxRow(
+                Cell(row.title),
+                Cell(row.value, role=role),
+                [Cell("  " + row.subtitle, role="muted")],
+                id=row.id,
+                context=row.place,
+                mark=Cell(MARKS[row.mark] + " ", role=role),
+                tags=row.tags,
+                fit_notes=True,
+                detail=detail,
+                group=row.group,
+                note_value=Cell(row.tally, role="muted"),
+            )
+        )
+    empty = "Not known" if details.roadmap.problems else "No open goals"
+    badge = list_badge(sum(not row.group for row in page.rows), details.roadmap.problems)
+    return Box("goals", Cell("Goals"), rows or [BoxRow(Cell(empty, role="muted"))], badge, filters=page.filters, read_failed=page.read_failed)
