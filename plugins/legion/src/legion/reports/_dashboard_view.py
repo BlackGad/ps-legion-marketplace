@@ -209,15 +209,15 @@ def _all(cells: WorkCells, by: str, *, printed: bool = False) -> View:
     repairs = guardian_repair_ids(data)
     needs = needs_box(cells, data.needs, overview=True, printed=printed)
     amount = total(data.needs)
-    row = BoxRow(Cell(str(amount), role="owner" if amount else "strong"), notes=[Cell("needs you", role="muted")])
-    counters = [Box("needs", Cell(), [row], detail=needs.detail, attention=bool(amount))]
+    row = BoxRow(Cell(str(amount), role="owner" if amount else "strong"))
+    counters = [Box("needs", Cell("needs you"), [row], detail=needs.detail)]
     categories = {
         "running": [item for item in cells.work if isinstance(item, DashboardRun) and item.state in UNDER_WORK],
         "to close": [item for item in cells.work if _closing(item)],
     }
     for label, items in categories.items():
         box = _work_box(cells, label, Cell(label, role="id"), items)
-        counters.append(Box(label, Cell(), [BoxRow(Cell(str(len(items)) if data.known or items else "Not known", role="strong"), notes=[Cell(label, role="muted")])], detail=box.detail))
+        counters.append(Box(label, Cell(label), [BoxRow(Cell(str(len(items)) if data.known or items else "Not known", role="strong"))], detail=box.detail))
     groups: Iterable[Group] = data.projects if by == "project" else data.guardians
     boxes = []
     for group in groups:
@@ -245,8 +245,7 @@ def _all(cells: WorkCells, by: str, *, printed: bool = False) -> View:
     quiet = quiet_ids(data)
     names = [_group_name(group, repairs) for group in [*groups, *other] if _id(group) in quiet]
     pieces: list[Piece] = [BoxGrid([[box] for box in counters], minimum_width=65), *_problems(cells, data.work_problems)]
-    if data.needs:
-        pieces.append(BoxGrid([[needs]]))
+    pieces.append(BoxGrid([[needs]]))
     if data.letters or data.letters is None:
         pieces.append(BoxGrid([[_inbox(cells)]]))
     if any(grid.columns):
@@ -354,8 +353,15 @@ def dashboard_book(data: Dashboard) -> WidgetBook:
     artifacts = artifact_rows(data)
     packs = packs_by_item(artifacts)
     artifact_badge = Cell(artifacts.count, role="muted")
-    everything = _shown(cells, None)
-    entries = [PageEntry("all", Cell("All work"), Cell(str(len(everything)) if data.known or everything else "?", role="muted"))]
+
+    def badge_for(items: list[Work], waiting: int) -> Cell:
+        running = sum(isinstance(item, DashboardRun) and item.state in UNDER_WORK for item in items)
+        badge = Cell("?", role="muted") if not data.known else Cell(str(running) if running else "", role="running")
+        if not waiting:
+            return badge
+        return Cell(parts=[badge, Cell(" " if badge.text else ""), Cell(f"◆ {waiting}", role="owner")])
+
+    entries = [PageEntry("all", Cell("All work"), badge_for(cells.work, total(data.needs)))]
     groups: dict[str, Group] = {}
     pages: dict[str, tuple[DashboardProject, str]] = {}
     details = data.project
@@ -370,10 +376,10 @@ def dashboard_book(data: Dashboard) -> WidgetBook:
             key = _id(group)
             project = isinstance(group, DashboardProject)
             groups[key] = group
-            amount = str(len(items)) if items or data.known else "?"
-            active = _under_work(cells, group, _work(cells, group))
+            group_work = _work(cells, group)
+            active = _under_work(cells, group, group_work)
             muted = data.known and not active and not waiting and not any(_closing(item) for item in items)
-            badge = Cell(amount, role="muted" if amount == "?" else "owner" if waiting else "running" if active else "muted") if items or waiting or not data.known else Cell()
+            badge = badge_for(group_work, waiting)
             name = Cell(group.name, role="muted" if muted else None)
             compact = None
             if not project and group.id in repairs:

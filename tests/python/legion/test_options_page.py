@@ -324,8 +324,8 @@ def test_a_lost_choice_is_explained_until_the_next_change_of_its_tool_and_role(m
     choose_options(tmp_path, {"overseer": overseer, "member": {"fixture": {"quiet": "gone", "old": True}, "elsewhere": {"old": True}}})
     output = walk_options(monkeypatch, tmp_path, "", color=True)
     assert "Your earlier choice is gone." in output
-    # Yellow.
-    assert "38;2;230;193;90" in output
+    # Sand.
+    assert "38;2;168;152;120" in output
 
     walk_options(monkeypatch, tmp_path, DOWN * 2 + "\r")
     assert saved_options(tmp_path) == {"overseer": overseer, "member": {"fixture": {"quiet": True}, "elsewhere": {"old": True}}}

@@ -1405,7 +1405,7 @@ def test_a_long_run_shows_its_plan_on_narrow_cards_and_in_the_browser(place: Das
     assert "Running 31" not in narrow
     shown = browser_read(place)
     label = shown["display"]["work"]["run:form-1"]
-    assert (label["label"], label["color"], label["state"]) == ("Running 31 min, planned 25", "low", "Running")
+    assert (label["label"], label["color"], label["state"]) == ("Running 31 min, planned 25 !", "low", "Running")
     assert shown["data"]["runs"][0]["state"] == "overdue"
     place.run("form-2", "river", shop, "Receipts", minutes=15001, expected=15000)
     lines = drawn(report(place), 28).splitlines()

@@ -192,7 +192,7 @@ def history_boxes(details: ProjectDetails, packs: PacksByItem) -> list[Box]:
         entries = []
         for item in rows:
             title = f"{item.day}  {item.kind}  {item.title}"
-            state = Cell(item.outcome, role="low") if item.outcome != "done" else Cell()
+            state = Cell(item.outcome, role="muted") if item.outcome != "done" else Cell()
             notes = [Cell(item.inside, role="muted")] if item.inside else []
             notes.extend(pack_notes(item.packs))
             loaded = opened is not None and item.address == f"{details.id}/history/{opened.name}"

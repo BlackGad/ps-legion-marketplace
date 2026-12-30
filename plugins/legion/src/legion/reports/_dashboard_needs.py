@@ -92,4 +92,13 @@ def needs_box(cells: WorkCells, needs: list[DashboardNeed], *, show_project: boo
     footer = None
     if older := [need for need in needs if need.older]:
         footer = BoxRow(Cell(count(len(older), "older line"), role="muted"), id="older", detail=_panel([drawn.detail(need) for need in older]))
-    return Box("needs-you", Cell("Needs you"), rows, Cell(str(amount), role="owner") if amount else Cell(), detail, footer=footer)
+    return Box(
+        "needs-you",
+        Cell("Needs you" if amount else "", role="owner"),
+        rows,
+        Cell(str(amount), role="owner") if amount else Cell(),
+        detail,
+        attention=bool(amount),
+        footer=footer,
+        framed=bool(amount),
+    )

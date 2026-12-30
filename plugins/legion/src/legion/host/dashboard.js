@@ -184,13 +184,16 @@ function choose(id, openerId = null) {
 }
 
 function navigation(group) {
-  const id = groupId(group), n = shownFor(group).length, amountWaiting = waiting(group);
-  const node = button(nav, id, group ? groupName(group) : "All work", () => choose(id), "split");
+  const id = groupId(group), items = workFor(group), amountWaiting = waiting(group);
+  const n = items.filter(item => !item.session && active(item)).length;
+  const name = group ? groupName(group) : "All work";
+  const node = button(nav, id, null, () => choose(id), "split");
+  element("span", node, name, "nav-name").title = name;
   if (id === selection) node.setAttribute("aria-current", "page");
-  const amount = known || n ? String(n) : "Not known";
-  if (amountWaiting) element("small", node, amount + " · " + needsText(amountWaiting), "owner");
-  else if (n || !known) element("small", node, amount, underWork(group, workFor(group)) ? "running" : "muted");
-  else if (!underWork(group, workFor(group))) node.classList.add("quiet");
+  if (!known) element("small", node, "?", "muted").title = "Work count not known";
+  else if (n) element("small", node, n, "running").title = count(n, "running item");
+  if (amountWaiting) element("small", node, "◆ " + amountWaiting, "owner").title = needsText(amountWaiting);
+  if (known && !n && !amountWaiting && !underWork(group, items)) node.classList.add("quiet");
 }
 
 // Keep the reading address when the opener is a work item.
@@ -299,6 +302,45 @@ panelEdge.ondblclick = () => {
   try { localStorage.removeItem(panelWidthKey); } catch {}
 };
 
+const navEdge = $("#nav-edge");
+const defaultNavWidth = 210;
+let preferredNavWidth = defaultNavWidth, navWidth = defaultNavWidth, navDrag;
+
+function sizeNavigation(width = preferredNavWidth) {
+  preferredNavWidth = Math.min(480, Math.max(130, width));
+  const viewport = document.body.clientWidth;
+  navEdge.hidden = viewport <= 700;
+  const maximum = Math.min(480, viewport - 306);
+  if (navEdge.hidden) return;
+  navWidth = Math.min(preferredNavWidth, maximum);
+  document.body.style.setProperty("--nav-width", navWidth + "px");
+  navEdge.setAttribute("aria-valuemax", maximum);
+  navEdge.setAttribute("aria-valuenow", navWidth);
+}
+
+navEdge.onpointerdown = event => {
+  if (event.button !== 0 || navDrag) return;
+  event.preventDefault();
+  navEdge.focus({preventScroll:true});
+  navDrag = {id:event.pointerId, x:event.clientX, width:navWidth};
+  navEdge.setPointerCapture(event.pointerId);
+};
+navEdge.onpointermove = event => {
+  if (event.pointerId === navDrag?.id) sizeNavigation(navDrag.width + event.clientX - navDrag.x);
+};
+navEdge.onlostpointercapture = event => {
+  if (event.pointerId === navDrag?.id) navDrag = null;
+};
+navEdge.ondblclick = () => sizeNavigation(defaultNavWidth);
+navEdge.onkeydown = event => {
+  const widths = {ArrowLeft:navWidth - 10, ArrowRight:navWidth + 10, Home:130, End:480};
+  if (!Object.hasOwn(widths, event.key)) return;
+  event.preventDefault();
+  sizeNavigation(widths[event.key]);
+};
+window.addEventListener("resize", () => sizeNavigation());
+sizeNavigation();
+
 function title(label, text) {
   element("h2", details, label);
   element("h3", details, text).id = "title";
@@ -406,10 +448,12 @@ function workPanel(item) {
     const timed = active(item) || item.ended;
     if (timed) {
       const elapsed = display[item.uid].elapsed;
+      const late = item.state === "overdue" || (item.expected_minutes && elapsed > item.expected_minutes);
+      const role = late ? "low" : "running";
       const total = element("div", details, null, "total");
-      element("b", total, elapsed + " min", "big running");
+      element("b", total, elapsed + " min" + (late ? " !" : ""), "big " + role);
       element("span", total, item.expected_minutes ? "of " + item.expected_minutes + " expected" : "No estimate", "muted");
-      progress(details, elapsed, item.expected_minutes, "running");
+      progress(details, elapsed, item.expected_minutes, role);
     }
     const line = element("ol", details);
     timeline(line, "Given to " + item.account, date(item.requested), "past");
@@ -499,8 +543,8 @@ function needsPanel(heading, needs) {
 function needsWidget(parent, group, overview = false) {
   const all = itemsOf(data.needs, group), needs = all.filter(need => !need.older), older = all.filter(need => need.older);
   const amount = needs.length;
-  const card = widget(parent, "needs-you", "Needs you", () => needsPanel(needsText(amount), needs));
-  card.className = "needs";
+  const card = amount ? widget(parent, "needs-you", "Needs you", () => needsPanel(needsText(amount), needs)) : element("section", parent);
+  card.className = amount ? "needs attention" : "needs";
   if (amount) element("span", card.querySelector("h2"), amount, "owner");
   for (const need of needs) {
     const row = opener(card, "need:" + need.id, null, () => needsPanel(need.text, [need]), "row");
@@ -508,7 +552,7 @@ function needsWidget(parent, group, overview = false) {
     split(row, need.text, overview && need.chat_closed ? "chat closed · " + age : age, "muted");
     element("span", row, needWhere(need, !group?.path, !group || !!group.path, !overview), "meta");
   }
-  if (!needs.length) element("div", card, "Nothing needs you", "muted");
+  if (!amount) element("div", card, "Nothing needs you", "quiet");
   if (older.length) {
     const text = count(older.length, "older line");
     opener(card, "older", text, () => needsPanel(text, older), "row muted");
@@ -926,7 +970,8 @@ function historyView() {
       const node = row.address && row.address === historyPage?.unavailable
         ? element("div", card, null, "row")
         : opener(card, "history:" + month + ":" + row.id, null, () => historyPanel(row), "row", row.address);
-      split(node, row.day + "  " + row.kind + "  " + row.title, row.outcome === "done" ? "" : row.outcome, "low");
+      if (row.outcome === "dropped") node.classList.add("quiet");
+      split(node, row.day + "  " + row.kind + "  " + row.title, row.outcome === "done" ? "" : row.outcome, "quiet");
       if (row.inside) element("div", node, row.inside, "description muted");
       packCount(node, row.packs);
     }
@@ -1063,7 +1108,8 @@ function quotaBlock(parent, subscription, expanded) {
     const line = element("div", parent, null, "quota-line muted");
     element("span", line, fact.label);
     if (fact.percent !== null) progress(line, fact.percent, 100, fact.role);
-    element(fact.percent === null ? "span" : "b", line, fact.text, "quota-value " + fact.role);
+    const warning = fact.role === "low" || fact.role === "empty";
+    element(fact.percent === null ? "span" : "b", line, fact.text + (warning ? " !" : ""), "quota-value " + fact.role);
     if (fact.reset_at) {
       const when = element("div", line, null, "quota-when");
       showQuotaCountdown(when, fact.reset_at);
@@ -1103,7 +1149,7 @@ function allWork() {
   const counts = element("div", view, null, "counts");
   const amount = waiting(null);
   const needs = () => needsPanel(needsText(amount), data.needs.filter(need => !need.older));
-  const first = opener(counts, "needs", null, needs, amount ? "attention" : "");
+  const first = opener(counts, "needs", null, needs);
   element("b", first, amount);
   first.append("needs you");
   function counter(label, items) {
@@ -1114,7 +1160,7 @@ function allWork() {
   counter("running", work.filter(active));
   counter("to close", work.filter(toClose));
   drawLimits(counts);
-  if (data.needs.length) needsWidget(view, null, true);
+  needsWidget(view, null, true);
   if (!data.letters || data.letters.length) inboxWidget(view);
   const {left, right} = columns(true);
   let index = 0;
@@ -1160,7 +1206,7 @@ function draw() {
   drawPending = false;
   let focus = document.activeElement.dataset.id;
   const caret = focus === "pack-search" ? [packSearch.selectionStart, packSearch.selectionEnd] : null;
-  const top = main.scrollTop, offset = nav.scrollTop;
+  const top = main.scrollTop, offset = nav.scrollTop, horizontal = nav.scrollLeft;
   const [groupKey, page] = selection.split("/");
   const group = [...data.projects, ...data.guardians].find(g => groupId(g) === groupKey);
   if (!group && selection !== "all") {
@@ -1206,10 +1252,11 @@ function draw() {
   }
   main.scrollTop = top;
   nav.scrollTop = offset;
+  nav.scrollLeft = horizontal;
 }
 
 document.addEventListener("keydown", event => {
-  if (event.altKey || event.ctrlKey || event.metaKey || event.isComposing || composingSearch || !data) return;
+  if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.isComposing || composingSearch || !data) return;
   const key = event.key;
   if (panel.open) {
     if (key === "Escape") {

@@ -53,7 +53,7 @@ There is one mark. A command, a Guardian or a provider gets no logo of its own. 
 | Owner | `#F5A524` | `#875000` | The current choice, a question to the owner, a right only the owner gives |
 | Review | `#A79BFF` | `#5145A6` | Work that fresh eyes check |
 | Success | `#58C98B` | `#1B6E42` | Something works or finished well, enough left, recent activity |
-| Warning | `#E6C15A` | `#7A5C00` | Something needs attention, little left |
+| Warning | `#A89878` | `#7A5C00` | A warning, including work past its estimate and a limit below 25% |
 | Error | `#F06474` | `#B3263A` | A failure, nothing left, an action that destroys something |
 | Background | `#080D18` | `#FFFFFF` | Pictures and web pages |
 | Surface | `#142334` | `#E3EBF2` | The row of the current choice, a panel in a picture |
@@ -70,7 +70,7 @@ There is one mark. A command, a Guardian or a provider gets no logo of its own. 
 | Step to come | `#4E5F73` | – | The outline of an empty dot, the small dot of a planned task |
 | Needs you | `#1F1A10`, its frame Owner at 33%, its lines Owner at 17% | – | The only tinted area. In a terminal only its frame, in `#B07A1E` |
 
-The rows from Goal to Needs you are **not built**, except Heading, Quiet and Frame, which the dashboard already uses. A `–` means that no colour for light is decided.
+The Goal, Milestone, Task and Backlog item colours are **not built**. The browser uses Heading through Needs you, and the terminal uses the Heading and Needs you frame colours. A `–` means that no colour for light is decided.
 
 Each tool brings its own colour with its other settings.
 
@@ -177,9 +177,9 @@ Legion views ──────────────────────�
 | Work that runs | Cyan `■`, with a word such as `Running` |
 | Review | Violet `⬡`, with a word such as `In progress` |
 | Handoff | Cyan `≡`, with a word such as `Saved` |
-| Result | Green, yellow or red word |
+| Result | Green, sand or red word |
 | Something to choose, such as `Limits` or `+ New session` | Light blue. A `+` says that it creates something |
-| Words beside a view | Guardians in rose, a count in muted text, a failure in red, a problem in yellow, letters that need the owner in amber |
+| Words beside a view | Guardians in rose, a count in muted text, a failure in red, a warning in sand, letters that need the owner in amber |
 | Side action, such as Back or Show all | Muted and italic. An empty row stands between a list and Show all, and before the next action. Leave one blank line above the rule before Back or Exit |
 | Problem | Red text. `Fix:` is muted and its command is cyan |
 | Question to the owner | Amber `❯` and text |
@@ -206,7 +206,7 @@ Legion views ──────────────────────�
 left, and when it resets · ! below 25%
 ```
 
-- A bar and its number are green, yellow below 25% and red at 0%.
+- A bar and its number are green, sand below 25% and red at 0%. `!` marks sand and red numbers.
 - The reset stands below its bar. The time left is bright, the time itself muted.
 - Time left is rounded up. The last hour uses minutes, the last day uses hours, and longer waits use days. 107 minutes are `2 hrs`.
 - Number, unit, day and time stand in fixed columns, so all rows line up.
@@ -259,7 +259,7 @@ Workers ────────────────────────
 - The Legion group shows one **Repair** row for problems that need install approval, such as a damaged settings file. Other problems without a row of their own appear in that group with their own action.
 - Channels appears below Accounts when Post has channels. If the service is stopped, their state is Unknown and only the service adds a problem. When the service is running and Post is ready, a failed channel read adds a Channels problem. A channel that is connecting, retrying its first connection failure, waiting for its first program call or installing packages adds no problem.
 - Containers appears when an account uses a local container. It has one row for the engine. The row says Not running when Docker reports the daemon is stopped and Not available when another problem prevents a working Linux engine from being confirmed.
-- Ready and Running are green. Signed out, Older version and Older setup are yellow. Errors are red.
+- Ready and Running are green. Signed out, Older version and Older setup are sand. Errors are red.
 - The installed version comes from this computer. A running service also shows its own version when it differs.
 - The title counts the problems. Without any, it is just "Status".
 - Up and Down stop at items with a problem, Refresh and Back. A long page scrolls with them.
@@ -273,7 +273,7 @@ Workers ────────────────────────
 **Built.** [The quiet style](#the-quiet-style-of-the-dashboard) is approved to replace this look. The terminal page, printed text and saved HTML draw the same widgets. [The terminal drawings](dashboard.md#the-page-in-the-terminal) show rounded borders, right-aligned counts and a pointer on the chosen widget. The live browser uses the same work labels and colours. The browser uses dark cards, orange counts of what needs you and a visible focus outline. Details open on the right with dots for sequences and cards for separate items. The style module supplies CSS variables.
 
 - Under work is cyan. Quiet is muted. Runs use `■`, reviews use `⬡` and conversations use `•`.
-- The intention is ordinary text below its run. The words for a run have the colours of [a result](#a-page-in-the-terminal): A run past its estimate, Did not start, No watcher, Stopped and "not closed" yellow, Failed and Lost red.
+- The intention is ordinary text below its run. A run past its estimate is sand and marked with `!`. Did not start, No watcher, Stopped and "not closed" use the warning colour. Failed and Lost are red.
 - The number of letters that need the owner is amber.
 
 ### Guardians
@@ -680,7 +680,7 @@ Actions ────────────────────────
 - The part of a channel outside its topics is called "outside topics". A channel without topics has one row, "all messages". Both are muted, because they are not names that somebody gave. So the key line offers no Rename and no Delete there.
 - The arrow is cyan and shows [what the topic is for](post.md#what-a-topic-is-for). One muted line below the channels explains the three arrows.
 - A long "What to send" ends after a whole word with `…` in the lists. The page of the topic shows it in full, and Enter opens it on the [text page](console.md#the-text-page).
-- The state stands on the right in green, yellow or red. A topic that stopped says what to do.
+- The state stands on the right in green, sand or red. A topic that stopped says what to do.
 - Capabilities show the full list in three groups. What the channel cannot do is muted, with `–` in front. For a channel from a skill the list takes three lines and cannot be changed. For an own program each item has its own line, and Enter changes it.
 - On an own program's page, Change the key is red and opens [the danger box](#the-danger-box). Delete this channel uses the danger box for both kinds.
 - A channel with both modes shows a Mode row. In simple mode it shows “all messages” and a muted count when named topics will come back. If the switch ends order rights, the [danger box](#the-danger-box) names the affected places.
@@ -871,11 +871,11 @@ What is it for? ─────────────────────�
 
 - A key is amber, because it is something that only the owner gets.
 - In a small window the page of a new key scrolls with Up and Down.
-- While Legion waits for the other side, the line is yellow and the page goes on by itself.
+- While Legion waits for the other side, the line is sand and the page goes on by itself.
 
 ### Inbox
 
-**Built.** Inbox shows only [letters that need the owner](post.md#letters-that-need-the-owner). The reason stands below each letter in yellow.
+**Built.** Inbox shows only [letters that need the owner](post.md#letters-that-need-the-owner). The reason stands below each letter in sand.
 
 ```text
 Inbox ─────────────────────────────────────────────────────────────────
@@ -947,7 +947,7 @@ Actions ────────────────────────
 ↑/↓ Move · [Enter] Open · [X] Delete · [Esc] Back
 ```
 
-- For shows a Guardian, a repository, or both with a dot between them. "nobody yet" is yellow.
+- For shows a Guardian, a repository, or both with a dot between them. "nobody yet" is sand.
 - A finished letter shows who finished it and the note, muted.
 - Enter on a line of Show changes that filter. Days starts with the whole kept time and offers shorter ones.
 - "Delete all finished letters" includes the letters hidden by the filters. Its number counts the letters when the page was read.
@@ -998,13 +998,15 @@ Service ────────────────────────
 - The name of a tool has its colour. "No options" is muted, and the pointer skips it.
 - A switch shows `on` or `off`, and Enter turns it. Enter on a choice shows the choices on a page of their own, with the present one selected and the default marked. Esc keeps it.
 - The help line stands below the current row and starts in the same column for every option. After a change of a tool's option the page says "Counts from the next start."
-- A saved choice that the tool no longer knows is shown as its default in yellow, with "Your earlier choice is gone." The next change of that tool and role removes the note. An invalid member mode is a settings error.
+- A saved choice that the tool no longer knows is shown as its default in sand, with "Your earlier choice is gone." The next change of that tool and role removes the note. An invalid member mode is a settings error.
 - Enter on "Keep finished letters" asks for the days with the present number filled in. When fewer days would delete letters, the [red box](#the-danger-box) shows how many and their size.
 - Enter on Port asks for the number for the next service start. Clear it to choose Automatic. If browsers block the number, the editor asks for a different one. If the last service start fell back to another port, the row shows both ports.
 
 ## The quiet style of the dashboard
 
-**Not built.** Approved are the terminal pages All work, Project, Goals, Backlog, Artifacts and History, and the browser pages All work, Project and Goals. The decisions on individual features still apply where a whole drawing is **proposed**. What is undecided stands under [Open points](#open-points).
+**Built.** The live browser shares the terminal palette. Browser sections have quiet headings and row rules. Only current Needs you requests tint their section. When there are no current requests the section starts with one quiet line. The terminal draws the current requests in an amber frame and keeps the other frames grey. The page list counts running work and current requests.
+
+**Not built.** The page layouts and list and preview changes below include the approved terminal pages All work, Project, Goals, Backlog, Artifacts and History, and the browser pages All work, Project and Goals. The decisions on individual features still apply where a whole drawing is **proposed**. What is undecided stands under [Open points](#open-points).
 
 **Built.** The current layout shows the [milestone in work and the paused and planned goal counts](dashboard.md#one-project), and [what a window on Stand by is waiting for](dashboard.md#each-window).
 
@@ -1021,12 +1023,12 @@ A page answers four questions in this order: do I need to act, what happens now,
 | **Needs you**: the only area with a tinted background, a coloured frame and an amber title | Every other area: thin grey frame or none, grey heading |
 | Titles of work, in Text | Second lines, times and counts, in Muted or Quiet |
 | Work that runs: a cyan mark, `Working`, the step that is now | Steps to come and steps that are done |
-| A run past its estimate or with a problem: its yellow or red word | A run in time |
-| Limits: green, yellow and red bars with their numbers | The reset time |
+| A run past its estimate: sand and `!`. A run with a failure: a red word | A run in time |
+| Limits: green, sand and red bars with their numbers | The reset time |
 | A Guardian's name in rose, an account in the colour of its tool | The title and the age of a chat |
 
 - Amber means only that something needs the owner. A pinned star is Text.
-- Removed or dropped work is grey, not yellow. It is a result, not a warning.
+- Removed or dropped work uses the quiet colour.
 - No bar shows time or progress. Time is a number, and progress is a count or a line with real steps.
 - A state may stand in a small label with a faint background of its own colour. A project's name used as a heading is Text.
 
@@ -1090,6 +1092,8 @@ The icons are outlines without a fill, drawn in a box of 16 by 16 with a stroke 
 
 ### Text and space
 
+**Built.** The browser uses the font, page padding, page titles, quiet section headings, row typography and preview headings from this table. The proposed layouts below specify the remaining spacing for their lists, filters and overviews.
+
 These are the browser's values in pixels. The font is `"Segoe UI", system-ui, sans-serif`, 14 pixels with a line height of 1.45. The terminal has one size, so bold and colour carry the roles there.
 
 | Role | Size and weight | Colour |
@@ -1128,9 +1132,11 @@ One Row line of 1 pixel separates rows. The last row of a group has none.
 
 ### The overviews: All work and Project
 
+**Built navigation.** The browser starts the page list at 210 pixels. Drag its edge or focus the separator and use Left and Right. Double-click the edge to reset it. Home and End move it to the limits. It takes 130 to 480 pixels and leaves at least 300 for the content. At 700 pixels and below it scrolls sideways above the page. Names wrap between words. A long word ends in an ellipsis, and hovering shows the full name.
+
 The browser has no frames around the sections of All work, a project or a Guardian. Only Needs you, the limits boxes and the story of the open chats have one. The terminal has the same sections in the same places, each in a quiet frame with its title in the frame line. In All work, Limits and Now are only headings above their boxes.
 
-The list of pages stays on the left, or above on a narrow window. In the browser it is 210 pixels wide, and a bar drags it between 130 and 480, but the content keeps at least 300, the smallest list. A project shows its pages below its name: Goals, Backlog, Artifacts, Documents, History. Beside a name, an amber count after `◆` says how much needs the owner, and a cyan one how much runs. The drawings leave this list out, and Inbox too.
+The planned page order under a project is Goals, Backlog, Documents, Artifacts, History. Beside a name, an amber count after `◆` says how much needs the owner, and a cyan one how much runs. `?` means the running count is unknown. The drawings leave this list out, and Inbox too.
 
 **Needs you** stands directly below the page title over the full width. When nothing waits, one Quiet line "Nothing needs you" stands at the same place, without a frame. The columns below start at the same height as each other in both cases. A row has its title, below it the project and what the Guardian says about it, at the right the Guardian and an amber `›` in the browser. A project's own page leaves the project out. A row opens its full text in the panel at the right, as today.
 
@@ -1206,7 +1212,7 @@ Now  3 running
 ```
 
 - **Now** begins with every Guardian that has an open chat or work in the project. Each open chat shows the Guardian, its title, Working or Stand by, its account, the age and the first line of its story. The title is **proposed** in the browser. A Guardian without an open chat shows its name and "No open chat" in Quiet, without a story or an account. The browser puts the chats of a project into one box and adds "Read the whole story" on the project page. Two chats of one Guardian are two lines.
-- **Runs** follow: kind, title, the reason below it, Guardian, account and minutes. The terminal shows the Guardian only in the details of a run. A run past its estimate has yellow minutes, with "longer than expected" below them in the browser and `!` after them in the terminal. A run with a problem, or one that ended and is not closed, keeps [its word and colour](#dashboard) and does not count as running.
+- **Runs** follow: kind, title, the reason below it, Guardian, account and minutes. The terminal shows the Guardian only in the details of a run. A run past its estimate uses sand and `!` beside the time. A run with a problem, or one that ended and is not closed, keeps [its word and colour](#dashboard) and does not count as running.
 - When many run, only the rows of runs get shorter: the reason goes, and in the browser `!` after the minutes replaces "longer than expected". The Guardians keep both lines.
 - **All work** groups Now by project. Below the name stands the goal and its milestone, as in `Open the spring shop › Payment`.
 - **Current milestone** shows its name, the count, finished tasks as one row, the active tasks with a filled cyan dot, then planned ones with an empty dot, how many more there are, and the closing steps as one line.
@@ -1219,7 +1225,7 @@ Every account has a box of its own. All boxes have the same width, height, order
 - The boxes share the full width, are at least 215 pixels wide with 12 between them, and wrap to the next line. An account with one row keeps the empty space below it. Inside a box there are 8 pixels above and 12 at the sides.
 - Accounts stand by provider (Claude, Codex, Copilot), then by name.
 - A box has the dot and the name, then a row for each window: its name, a bar, the percentage left. The bar is 6 pixels high. Below the bar stands the reset, as in `in 4 hrs · 02:50`, or `not started`.
-- A bar and its number are green, yellow below 25% and red at 0%, in every box. `!` follows a yellow or red number.
+- A bar and its number are green, sand below 25% and red at 0%, in every box. `!` follows a sand or red number.
 - **Paid** is the last row when it is known. It has a bar but no reset. An amount without a percentage stands in place of the bar.
 - The terminal uses the same boxes with the bars `▰▱`. The [Limits page](#limits) keeps its table.
 

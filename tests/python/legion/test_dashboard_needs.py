@@ -14,6 +14,7 @@ from legion.console._box_grid import BoxGrid
 from legion.console._widget_book import WidgetBook
 from legion.core._home import repo_key
 from legion.reports._dashboard import DashboardGroup
+from legion.reports._dashboard_view import dashboard_book
 from prompt_toolkit.application import get_app_session
 from prompt_toolkit.input import PipeInput
 from test_dashboard import (
@@ -51,6 +52,25 @@ def boxes(place: DashboardHome, entry: str, project_id: str = "") -> dict[str, B
 
 def rows(box: Box) -> list[str]:
     return [row.label.text for row in box.rows]
+
+
+def test_needs_you_frames_only_current_requests(place: DashboardHome) -> None:
+    place.guardian("River")
+    session = place.chat("river", "Payment")
+    empty = drawn_view(book(place).view("guardian:river"))
+    assert "Nothing needs you" in empty
+    assert "╭─ Needs you" not in empty
+    place.handoff(session.id, "- Approve payment")
+    assert "╭─ Needs you" in drawn_view(book(place).view("guardian:river"))
+
+
+def test_navigation_keeps_unknown_counts(place: DashboardHome) -> None:
+    place.guardian("River")
+    shop = place.project("shop")
+    place.run("payment", "river", shop, "Payment")
+    damaged = read(place).model_copy(update={"known": False})
+    entry = next(entry for entry in dashboard_book(damaged).entries if entry.id == "guardian:river")
+    assert entry.badge.text == "?"
 
 
 def shop_with_two_sessions(place: DashboardHome) -> Path:

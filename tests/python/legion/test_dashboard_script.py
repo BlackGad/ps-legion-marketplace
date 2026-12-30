@@ -20,6 +20,7 @@ from dashboard_home import (
 from legion.cli._dashboard_page import DashboardPage
 from legion.console import ListPiece
 from legion.console._box_grid import BoxGrid
+from legion.console._style import COLORS
 from legion.core._home import repo_key, settings_path
 from legion.core._launch_writer import publish_launch
 from legion.host._dashboard_door import PAGE
@@ -57,6 +58,9 @@ const status = {textContent: ""}, stored = new Map(Object.entries(scenario.store
 const page = anything();
 const shell = anything();
 const sidebar = anything();
+const edge = {attributes: {}, setAttribute(name, value) { this.attributes[name] = Number(value); }, setPointerCapture() {}, focus() { page.activeElement = this; }};
+const body = {clientWidth: 1600, style: anything()};
+page.body = body;
 shell.querySelector = () => null;
 const notice = {textContent: ""}, panelStatus = {textContent: ""}, clicked = [], focused = [];
 page.querySelector = selector => selector === "#status" ? status : selector === "#notice" ? notice : selector === "#view" ? shell : anything();
@@ -74,7 +78,7 @@ dialog.open = false;
 dialog.showModal = () => { dialog.open = true; };
 dialog.close = () => { dialog.open = false; };
 const findPageNode = page.querySelector;
-page.querySelector = selector => ({nav:sidebar, dialog, "#details": detailsNode, "#close": closeButton, "#panel-status": panelStatus}[selector] || findPageNode(selector));
+page.querySelector = selector => ({nav:sidebar, dialog, "#details": detailsNode, "#close": closeButton, "#panel-status": panelStatus, "#nav-edge": edge}[selector] || findPageNode(selector));
 let keydown;
 page.addEventListener = (name, handler) => { if (name === "keydown") keydown = handler; };
 // Only what was made since the page was last emptied is on it.
@@ -126,7 +130,8 @@ page.createElement = tag => {
 globalThis.document = page;
 globalThis.window = anything();
 let hashchange;
-window.addEventListener = (name, handler) => { if (name === "hashchange") hashchange = handler; };
+let resize;
+window.addEventListener = (name, handler) => { if (name === "hashchange") hashchange = handler; if (name === "resize") resize = handler; };
 globalThis.history = anything();
 globalThis.localStorage = anything();
 globalThis.sessionStorage = {getItem: key => stored.get(key) ?? null, setItem: (key, value) => stored.set(key, value), removeItem: key => stored.delete(key)};
@@ -297,6 +302,34 @@ process.once("beforeExit", async () => {
 process.on("exit", () => {
   const drawn = {projects: projects(), descriptions: descriptions(), texts: strings("textContent"), links: strings("href"), classes: strings("className")};
   drawn.tags = strings("tag");
+  if (scenario.sidebar) {
+    const widths = [];
+    const record = () => widths.push([edge.attributes["aria-valuenow"], edge.hidden === true]);
+    const press = key => edge.onkeydown?.({key, preventDefault() {}});
+    record();
+    press("ArrowRight");
+    record();
+    edge.onpointerdown?.({button:0, pointerId:1, clientX:220, preventDefault() {}});
+    edge.onpointermove?.({pointerId:1, clientX:900});
+    edge.onlostpointercapture?.({pointerId:1});
+    drawn.splitterFocused = page.activeElement === edge;
+    record();
+    body.clientWidth = 750;
+    resize?.();
+    record();
+    body.clientWidth = 700;
+    resize?.();
+    record();
+    body.clientWidth = 1600;
+    resize?.();
+    edge.ondblclick?.();
+    record();
+    press("Home");
+    record();
+    drawn.widths = widths;
+  }
+  drawn.badges = made.filter(node => node.tag === "small" && typeof node.parentElement.dataset.id === "string")
+    .map(node => [node.parentElement.dataset.id, String(node.textContent), node.className]);
   drawn.released = released;
   drawn.pinRequests = pinRequests;
   drawn.findResults = findResults;
@@ -336,6 +369,35 @@ def opened(tmp_path: Path, *, hash: str = "", stored: str | None = None, service
     found = subprocess.run([NODE, str(script), str(input_path)], capture_output=True, text=True, encoding="utf-8", timeout=30, check=False)
     assert not found.returncode, found.stderr[-1500:]
     return json.loads(found.stdout)
+
+
+def test_browser_uses_the_terminal_warning_colour() -> None:
+    assert f"--low:{COLORS['low']};" in PAGE
+
+
+@pytest.mark.integration
+def test_sidebar_clamps_and_switches_at_700_pixels(tmp_path: Path) -> None:
+    result = opened(tmp_path, sidebar=True)
+    assert isinstance(result["widths"][1][0], int)
+    assert 210 < result["widths"][1][0] < 480
+    assert result["widths"][2] == [480, False]
+    assert 130 <= result["widths"][3][0] <= 450
+    assert result["widths"][4][1] is True
+    assert result["widths"][5:] == [[210, False], [130, False]]
+    assert result["splitterFocused"]
+
+
+@pytest.mark.integration
+def test_sidebar_badges_count_running_work_and_current_requests(tmp_path: Path) -> None:
+    place = drawn_home(tmp_path)
+    result = opened(tmp_path, stored=KEPT, answer=browser_read(place))
+    assert ["guardian:river", "2", "running"] in result["badges"]
+    assert ["guardian:river", "◆ 1", "owner"] in result["badges"]
+    assert "needs attention" in result["classes"]
+    reading = browser_read(DashboardHome(tmp_path / "empty"))
+    empty = opened(tmp_path, stored=KEPT, answer=reading)
+    assert "Nothing needs you" in empty["texts"]
+    assert "needs attention" not in empty["classes"]
 
 
 @pytest.mark.integration
@@ -1072,7 +1134,7 @@ def test_the_browser_draws_each_page_and_its_older_lines(tmp_path: Path, monkeyp
         assert result["status"] == ""
         assert "An old question" in result["texts"]
         assert result["links"] == ["https://example.com/old"]
-        assert "needs" in result["classes"]  # Its heading keeps the count at the right.
+        assert "needs attention" in result["classes"]
         assert "Merge pull request 612" in result["texts"]
         if selection == "all":
             assert "Quiet · garden, Fern, Moss" in result["texts"]

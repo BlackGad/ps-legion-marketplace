@@ -290,6 +290,8 @@ The dashboard, Status, Limits and the lists fit the terminal width. Set `--width
 
 For commands with `--json`, read `data` when `ok` is true. A failure exits 1 with the reason in `error.message`. Success can include `warnings`. Usage errors exit 2 with text on stderr. [JSON answer fields](../AI.md#cli)
 
+The browser page list starts at 210 pixels. Drag its edge or focus the separator with Tab and press Left or Right. Double-click the separator to reset it. At 700 pixels and below, scroll the page list sideways. The cyan number counts running work, and the amber number beside `◆` counts current Needs you requests.
+
 ### Give the overseer a request
 
 - "Continue." / "Next milestone."

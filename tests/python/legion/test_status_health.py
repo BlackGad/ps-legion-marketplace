@@ -846,7 +846,7 @@ def test_status_page_keeps_states_and_actions_at_narrow_widths(tmp_path: Path, m
 def test_status_page_uses_the_semantic_colours(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     page = status_with_three_problems(tmp_path, monkeypatch, color=True)
     output = read_status_screen(page, monkeypatch, color=True)
-    for word, colour in [("Running", "88;201;139"), ("Ready", "88;201;139"), ("Signed out", "230;193;90"), ("Older version", "230;193;90"), ("Legion could not finish updating.", "240;100;116")]:
+    for word, colour in [("Running", "88;201;139"), ("Ready", "88;201;139"), ("Signed out", "168;152;120"), ("Older version", "168;152;120"), ("Legion could not finish updating.", "240;100;116")]:
         assert any(f"38;2;{colour}" in line and word in line for line in output.splitlines())
 
 

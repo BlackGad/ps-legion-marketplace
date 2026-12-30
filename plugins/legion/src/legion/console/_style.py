@@ -38,6 +38,7 @@ MARKS = {
     "unfilled": "▱",
 }
 
+SURFACE = "#142334"
 COLORS = {
     POINTER_ROLE: "bold #8EC5FF",
     "name": "#00FAFE",
@@ -57,13 +58,14 @@ COLORS = {
     "owner": "#F5A524",
     "recent": "#58C98B",
     "done": "#58C98B",
-    "low": "#E6C15A",
+    "low": "#A89878",
     "empty": "#F06474",
     "danger": "#F06474",
     "tool": "",
     "strong": "bold #E8EEF6",
     "box_title": "bold #A9B6C6",
-    "selected": "bold on #142334",
+    "selected": f"bold on {SURFACE}",
+    "needs_frame": "#B07A1E",
 }
 
 COLORS_16 = {
@@ -101,15 +103,16 @@ DASHBOARD_COLORS = {
     **{role: COLORS[role] for role in ("running", "review", "muted", "line", "guardian", "id", "hint", "owner", "done", "low", "empty", "danger")},
     "background": "#080C16",
     "text": "#E8EEF6",
-    "sidebar": "#0B1420",
-    "card": "#0F1A28",
-    "border": "#24364B",
-    "selected": "#142334",
+    "frame": "#24364B",
+    "selected": SURFACE,
+    "heading": COLORS["box_title"].split()[-1],
     "quiet": "#6E7F93",
-    "detail": "#A9B6C6",
-    "panel": "#101D2D",
-    "tile": "#15263A",
-    "shadow": "#000A",
+    "detail": "#D3DBE5",
+    "row-line": "#182638",
+    "step-done": "#4F9C78",
+    "step-line": "#3B7A5E",
+    "step-next": "#4E5F73",
+    "needs": "#1F1A10",
 }
 HTML_PAGE = (
     """<!DOCTYPE html>
@@ -132,7 +135,6 @@ HTML_PAGE = (
 """
 )
 
-SURFACE = "#142334"
 SURFACE_256 = "#1c1c30"
 COMPACT_TITLE_WIDTH = 24
 TEXT_BOX_STYLE = f"fg:{COLORS[BORDER]}"

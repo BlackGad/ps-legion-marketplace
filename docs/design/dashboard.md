@@ -27,17 +27,17 @@ The dashboard is about the logical work. [Status](visual-identity.md#status) is 
 ### All work
 
 ```text
- Legion            │ ╭───────────────────────╮  ╭───────────────────────╮  ╭───────────────────────╮
-                   │ │ 2                     │  │ 1                     │  │ 1                     │
-❯ All work       4 │ │ needs you             │  │ running               │  │ to close              │
+ Legion            │ ╭─ needs you ───────────╮  ╭─ running ─────────────╮  ╭─ to close ────────────╮
+❯ All work   1 ◆ 2 │ │ 2                     │  │ 1                     │  │ 1                     │
                    │ ╰───────────────────────╯  ╰───────────────────────╯  ╰───────────────────────╯
+                   │
   Projects         │ ╭─ Needs you ──────────────────────────────────────────────────────────── 2 ─╮
-  shop           2 │ │ • Which of the three hosts do we rent?                          20 min ago │
-  blog           2 │ │   River                                                                    │
+  shop       1 ◆ 1 │ │ • Which of the three hosts do we rent?                          20 min ago │
+  blog             │ │   River                                                                    │
                    │ │ • Merge pull request 612, the card form            chat closed · yesterday │
   Guardians        │ │   shop · River                                                             │
-  River          3 │ │                                                                            │
-  Stone          2 │ │ 2 older lines                                                              │
+  River      1 ◆ 2 │ │                                                                            │
+  Stone            │ │ 2 older lines                                                              │
   Fern             │ ╰────────────────────────────────────────────────────────────────────────────╯
                    │ ╭─ Inbox ──────────────────────────────────────────────────────────────── 1 ─╮
                    │ │ • Letter in shop                                                 needs you │
@@ -76,16 +76,16 @@ Below 80 columns the list stands above and the counts and cards stack. In a box 
 ```text
  Legion            │ shop                                                           1 needs you
                    │ ╭─ ❯ Goal ────────────────────────────────────────── 2 of 5 milestones done ─╮
-  All work       4 │ │ Open the spring shop                                                       │
+  All work   1 ◆ 2 │ │ Open the spring shop                                                       │
                    │ │ Customers order and pay online from March.                                 │
   Projects         │ │                                                                            │
-  shop           2 │ │ ● ━━━━━━━━━━━━━ ● ━━━━━━━━━━━━━ ◉ ━━━━━━━━━━━━━ ○ ━━━━━━━━━━━━━ ○          │
+  shop       1 ◆ 1 │ │ ● ━━━━━━━━━━━━━ ● ━━━━━━━━━━━━━ ◉ ━━━━━━━━━━━━━ ○ ━━━━━━━━━━━━━ ○          │
     Goals        1 │ │ Catalogue       Cart            Payment         Shipping        Spring look│
                    │ │ done            done            now · 5 of 10   next            later      │
     Backlog      7 │ │ 7 backlog items                                                            │
                    │ ╰────────────────────────────────────────────────────────────────────────────╯
-  River          3 │ ╭─ Needs you ───────────────────────── 1 ─╮  ╭─ Current milestone ─ 5 of 10 ─╮
-  Stone          2 │ │ • Merge pull request 612… yesterday     │  │ Payment                       │
+  River      1 ◆ 2 │ ╭─ Needs you ───────────────────────── 1 ─╮  ╭─ Current milestone ─ 5 of 10 ─╮
+  Stone            │ │ • Merge pull request 612… yesterday     │  │ Payment                       │
                    │ │   River · chat closed                   │  │ Customers can pay by card.    │
                    │ ╰─────────────────────────────────────────╯  │                               │
                    │ ╭─ Now ─────────────────────────────── 2 ─╮  │ ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ │
@@ -242,7 +242,7 @@ A conversation that read two projects marks both, because Legion does not know i
 | --- | --- | --- |
 | Starting | Admitted, and the time to claim it is not over | Yes |
 | Running 12 min, or In progress for a review | Its watching process is alive, known by its number and start time | Yes |
-| Running 31 min, planned 25, in yellow. A review says In progress, and a run not yet started says Starting | It takes longer than the minutes that the Guardian expected, if any were given. The state is `overdue`. Narrow cards show "31 min, planned 25", on a line of its own when it does not fit beside the title. The minutes are at least one more than planned | Yes |
+| Running 31 min, planned 25 !, in sand. A review says In progress, and a run not yet started says Starting | It takes longer than the minutes that the Guardian expected, if any were given. The state is `overdue`. Narrow cards show "31 min, planned 25 !", on a line of its own when it does not fit beside the title. The minutes are at least one more than planned | Yes |
 | Did not start | The time to claim it is over | No |
 | No watcher | The watching process is gone. The member may still work or may have finished | No |
 | Done, Failed, Stopped, Lost, with "not closed" | It ended, and its Guardian still has to look at it | No |
@@ -397,7 +397,7 @@ sequenceDiagram
 - If an account is out, both the widget and the panel show the Limits page's `out until` line with a live countdown under the account name. This also covers budgets without a bar. The panel shows the account's pay-per-use status or its sign-in instructions when available.
 - The browser requests limits when it opens and every five minutes while visible. Reset countdowns follow the page clock between readings. Returning to a tab after its next read is due requests limits at once. The service runs one limits check at a time in its own worker and shares the result across tabs for five minutes. A tab that receives 202 tries again in one second. If a check fails, the widget shows the failure and keeps the last values and their age.
 - The service supplies the refresh interval and countdown units to the page. On shutdown it cancels queued limits work and stops before checking another account. The service lock is released while an in-flight probe finishes.
-- The list stays on the left or above the cards at 700 pixels and below. It counts the rows of each entry. The count is cyan while the project is [under work](#under-work), or while a Guardian has a live run or was active in the last hour, and muted otherwise. Orange counts beside projects and Guardians show where a Guardian request is waiting. Each row of `letters` names its destination Guardian and project when known. All work's Inbox also includes unaddressed letters.
+- The page list starts at 210 pixels. Drag the separator or focus it and use the Left and Right keys. It stays between 130 and 480 pixels and leaves at least 300 for the page. Double-click to reset. At 700 pixels and below it scrolls sideways above the page. Both views show a cyan count of active runs and an amber `◆` count of current Needs you requests. A `?` stands for an unknown running count. Each row of `letters` names its destination Guardian and project when known. All work's Inbox also includes unaddressed letters.
 - Choose a project for its goal timelines, Current milestone, Needs you, Now and Inbox. Goals, Backlog, Artifacts and History open below the selected project. Now has the same [three blocks](#each-window) as in the terminal. Click a milestone to see its tasks and closing steps, or click the Goal to see the full timeline. Click a task or milestone row inside the details to open that item in the same panel. Choose a Guardian for Needs you, work by project, Inbox and accounts, with Artifacts below its name. A click on a line shows its full question, with the link opening in a new tab. Arrows and Tab move. Enter or a click opens details on the right, full width on narrow screens. Esc steps back through the open details, then closes the panel. The × button and a click outside close it from any depth. Focus returns to the opener or the selected page. With the panel closed, Esc goes back through the pages to All work.
 - On wide screens drag the panel’s left edge to resize. Double-click that edge to reset. When browser storage is available, the width is kept until the Legion service restarts. The panel fits the window and fills it on narrow screens.
 - The goal panel shows that goal's milestones from done to later and their tasks. It stays open when the goal moves between its timeline and Also in work. A state and its count can wrap at spaces. Work shows account, Guardian, task and related runs. Only active or ended runs show elapsed time and an expected end. Times use the local 24-hour clock with a date outside today. Conversations show their state, story, what they wait for and projects. Inbox gives each letter's reason, backlog gives dates and reasons in the order of the terminal, and an account shows its work across Guardians.
