@@ -1,5 +1,7 @@
 from pathlib import PurePosixPath
 
+from legion.core._text import decode_text
+
 TEXT_LIMIT = 256 * 1024
 PAGE_LIMIT = 5 * 1024**2
 FILE_LIMIT = 100 * 1024**2
@@ -7,6 +9,17 @@ NOT_TEXT = "This file is not readable text."
 TOO_LARGE = "This text is too large to show here."
 FILE_TOO_LARGE = "This file is too large to show here."
 READ_FAILED = "This file could not be read. Try again."
+
+
+def file_text(data: bytes, *, limit: int | None = None) -> tuple[str | None, str | None]:
+    if limit is not None and len(data) > limit:
+        return None, TOO_LARGE
+    try:
+        value, _ = decode_text(data)
+    except UnicodeError:
+        return None, NOT_TEXT
+    return (None, NOT_TEXT) if "\0" in value else (value, None)
+
 
 _MEDIA_TYPES = {
     ".png": "image/png",

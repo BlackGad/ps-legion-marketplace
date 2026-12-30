@@ -81,6 +81,19 @@ def _screen_line(line: Text) -> Text:
     return result.append(line[start:]) if start else line
 
 
+def _nothing_found(view: View) -> View:
+    pieces = []
+    for piece in view.pieces:
+        if isinstance(piece, BoxGrid):
+            pieces.append(Lines([], empty="Nothing found."))
+            others = [[box for box in column if box.id != "artifacts"] for column in piece.columns]
+            if any(others):
+                pieces.append(replace(piece, columns=others))
+        elif not isinstance(piece, Lines) or piece.lines:
+            pieces.append(piece)
+    return replace(view, pieces=pieces)
+
+
 def _search_tail(query: str, width: int) -> str:
     glyphs, cells = split_graphemes(query)
     for start, _, size in glyphs:
@@ -180,7 +193,7 @@ class WidgetPage:
             pieces = []
             for piece in self.view.pieces:
                 if isinstance(piece, BoxGrid):
-                    columns = [[replace(box, rows=[row for row in box.rows if self._matches(row, words)]) for box in column] for column in piece.columns]
+                    columns = [[replace(box, rows=[row for row in box.rows if self._matches(row, words)]) if box.id == "artifacts" else box for box in column] for column in piece.columns]
                     pieces.append(replace(piece, columns=columns))
                 else:
                     pieces.append(piece)
@@ -303,7 +316,8 @@ class WidgetPage:
             return
         self.unfiltered_view = book.view(self.entry)
         self._apply_search()
-        if self.opener:
+        box = self._box()
+        if self.opener and not (box and box.read_failed):
             self.opener = self._locate_panel(self.opener.id)
             if self._details() is None:
                 while self.panel_path and self._details() is None:
@@ -531,9 +545,8 @@ class WidgetPage:
         fixed = board.screen_lines(View([Lines(notices)]))[:height]
         height -= len(fixed)
         view = self.view
-        if self.query.split() and not any(box.rows for box in self._boxes()):
-            pieces = [piece for piece in view.pieces if not isinstance(piece, BoxGrid) and not (isinstance(piece, Lines) and not piece.lines)]
-            view = replace(view, pieces=[*pieces, Lines([], empty="Nothing found.")])
+        if self.query.split() and not any(box.rows for box in self._boxes() if box.id == "artifacts"):
+            view = _nothing_found(view)
         main = board.screen_lines(view)
         at = next((index for index, line in enumerate(main) if any(span.style == _style.POINTER_ROLE for span in line.spans)), None)
         if detail is None:

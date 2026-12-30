@@ -421,6 +421,10 @@ Work item rows show counts such as “1 artifact” or “2 artifacts”. Open a
 
 Press `/` to search the packs while you type. Every word must match. Plain words look in titles and descriptions, and `#res` finds tags that start with `res`. Search treats uppercase and lowercase letters alike and matches equivalent accent forms. In the browser you can click a tag to search for it. Press ↓ in the search field to go to the first result and ↑ on that result to return to the field. In the terminal, Enter keeps the filter. Esc clears the search before leaving Artifacts.
 
+A project's Artifacts page also has a Project documents box. Open a folder to see its files from `docs/` in the main checkout's last commit. Open documents the same way as pack files. Git LFS pointers show as plain text. Changes you make on disk appear after you commit them in the main checkout.
+
+The box requires a real `.git` folder in the main checkout with plain Git metadata. It shows no documents for submodules, checkouts with a separate Git folder, clones that share objects, partial clones, checkouts with Git config includes, or checkouts with links in the Git metadata used to read documents. These checks do not cover a folder changed at the moment it is being read.
+
 Deleting a Guardian counts and deletes its own packs. If a new pack appears after the question, Legion stops so you can review the updated count. Ask the Guardian to copy the files you want to keep into a project first. [Pack details](design/work-items.md#artifacts)
 
 #### Start or reopen a Guardian session

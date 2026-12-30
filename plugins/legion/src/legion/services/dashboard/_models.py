@@ -10,6 +10,7 @@ from legion.core._strategy_models import (
     GoalList,
     Milestone,
 )
+from legion.services.artifacts._project_docs import ProjectDocuments
 from legion.services.dispatch._run_state import RunState
 from legion.services.post.letters import InboxRow
 from legion.services.strategy._read import ClosedList, MilestoneHistory
@@ -132,6 +133,7 @@ class Dashboard(BaseModel):
     artifact_owner: str = Field(default="", exclude=True)
     artifacts: dict[str, object] = Field(default_factory=dict, exclude=True)
     artifact_file: tuple[str, str | None, str | None] | None = Field(default=None, exclude=True)
+    project_documents: ProjectDocuments | None = Field(default=None, exclude=True)
     letter_previews: dict[str, str] = Field(default_factory=dict, exclude=True)
     # Only when one project was asked for.
     project: ProjectDetails | None = Field(default=None, exclude_if=lambda value: value is None)

@@ -23,7 +23,7 @@ from legion.core._text import decode_text
 from legion.host._text_parts import file_parts, markdown_parts
 from legion.reports._answer import Answer
 from legion.reports._dashboard import DashboardReport
-from legion.reports._dashboard_artifacts import artifact_rows, packs_by_item
+from legion.reports._dashboard_artifacts import artifact_rows, document_rows, packs_by_item
 from legion.reports._dashboard_history import MarkdownText, history_detail, history_months
 from legion.reports._dashboard_roadmap import ROLES, list_badge, project_display
 from legion.reports._dashboard_view import (
@@ -47,10 +47,13 @@ from legion.services.artifacts._file_kinds import (
     NOT_TEXT,
     PAGE_LIMIT,
     READ_FAILED,
+    TEXT_LIMIT,
     file_kind,
+    file_text,
     media_type,
 )
 from legion.services.artifacts._packs import PackNotFoundError
+from legion.services.artifacts._project_docs import LFS_POINTER, list_documents
 from legion.services.dashboard._reader import DashboardReader, UnknownDashboardPageError
 from legion.services.post.letters import InboxListing
 from legion.services.stores import Stores
@@ -261,21 +264,31 @@ class DashboardDoor:
         return Response(status_code=204, headers=NO_STORE)
 
     def render_file(self, owner: str, pack: str, name: str) -> Response | bytes:
-        kind = file_kind(name)
+        kind, mime = file_kind(name), media_type(name)
+        text = None
         try:
-            packs = DashboardReader(self.stores, self.letters).packs_of(owner)
-            mime = media_type(name)
-            if mime or kind == "page":
-                data, problem = packs.read_file_bytes(pack, name, limit=FILE_LIMIT if mime else PAGE_LIMIT)
+            reader = DashboardReader(self.stores, self.letters)
+            if pack == "docs":
+                main = reader.project_of(owner)
+                data, problem = list_documents(main).file(name).read(main)
+            elif mime or kind == "page":
+                data, problem = reader.packs_of(owner).read_file_bytes(pack, name, limit=FILE_LIMIT if mime else PAGE_LIMIT)
+            else:
+                data = None
+                text, problem = reader.packs_of(owner).read_file(pack, name)
+            if pack == "docs" or mime or kind == "page":
                 if data is None:
                     return JSONResponse({"problem": problem}, headers=FILE_HEADERS)
+                if pack == "docs" and data.startswith(LFS_POINTER):
+                    name, kind, mime = "", "text", None
                 if mime:
                     return Response(data, media_type=mime, headers=FILE_HEADERS)
-                if name.lower().endswith(".svg"):
-                    return b'<!doctype html><img alt="" src="data:image/svg+xml;base64,' + b64encode(data) + b'">'
-                value, _ = decode_text(data)
-                return value.encode()
-            text, problem = packs.read_file(pack, name)
+                if kind == "page":
+                    if name.lower().endswith(".svg"):
+                        return b'<!doctype html><img alt="" src="data:image/svg+xml;base64,' + b64encode(data) + b'">'
+                    value, _ = decode_text(data)
+                    return value.encode()
+                text, problem = file_text(data, limit=TEXT_LIMIT)
         except (UnknownDashboardPageError, FileNotFoundError):
             return Response(status_code=404, headers=NO_STORE)
         except OSError:
@@ -302,6 +315,8 @@ class DashboardDoor:
         artifacts = artifact_rows(reading.data)
         if reading.data.artifact_owner:
             display["artifacts"] = {"owner": reading.data.artifact_owner, "packs": artifacts.packs, "count": artifacts.count, "problems": artifacts.problems}
+            if (documents := document_rows(reading.data)) is not None:
+                display["artifacts"]["documents"] = documents
         if (details := reading.data.project) is not None:
             packs = packs_by_item(artifacts)
             project = project_display(details, packs, terminal=False)

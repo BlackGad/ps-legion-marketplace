@@ -17,9 +17,9 @@ from dashboard_home import (
     DashboardHome,
     drawn_home,
 )
+from legion.cli._dashboard_page import DashboardPage
 from legion.console import ListPiece
 from legion.console._box_grid import BoxGrid
-from legion.cli._dashboard_page import DashboardPage
 from legion.core._home import repo_key, settings_path
 from legion.core._launch_writer import publish_launch
 from legion.host._dashboard_door import PAGE
@@ -1317,7 +1317,9 @@ def test_escape_clears_the_search_before_it_leaves_the_page(tmp_path: Path, monk
     def check(pipe: PipeInput, see: Callable[[str], list[str]]) -> None:
         pipe.send_text("/#missing\r")
         screen = see("[Esc] Clear  [/] Search")
-        assert any("Nothing found." in line for line in screen)
+        nothing = next(index for index, line in enumerate(screen) if "Nothing found." in line)
+        documents = next(index for index, line in enumerate(screen) if "Project documents" in line)
+        assert nothing < documents
         assert all("Evidence" not in line and "╭─ All" not in line for line in screen)
         assert any("[Esc] Clear" in line and "[Enter] Open" in line for line in screen)
         pipe.send_text("\x1b")
@@ -1506,6 +1508,37 @@ def test_both_views_read_the_same_file(tmp_path: Path) -> None:
     (row,) = (piece.opener for piece in pack.pieces if isinstance(piece, ListPiece) and piece.opener is not None)
     assert row.detail is not None
     assert "# Opened fixture" in drawn_view(row.detail)
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("deep_link", [False, True])
+def test_the_browser_opens_a_committed_document_in_its_folder(tmp_path: Path, deep_link: bool) -> None:
+    place = DashboardHome(tmp_path)
+    shop = place.project("shop")
+    address = f"{repo_key(shop)}/artifacts"
+    name, folder = "Fixture #1.txt", f"{address}/docs/design"
+    file = f"{folder}/{name}"
+    answer = browser_read(place, address)
+    answer["display"]["artifacts"]["documents"] = {
+        "folders": [{"title": "docs/design", "address": folder, "files": [{"name": name, "address": file, "sizeText": "14 B", "kind": "text", "version": "a" * 40}]}]
+    }
+    kept = json.dumps({"key": "k", "selection": f"project:{address}"})
+    if deep_link:
+        result = opened(tmp_path, answer=answer, hash="#" + urlencode({"code": "fresh", "place": file}))
+        key = "new-key"
+    else:
+        failed = browser_read(place, address)
+        failed["display"]["artifacts"]["documents"] = {"folders": [], "message": "The documents could not be read from the last commit."}
+        opened_folder = opened(tmp_path, answer=answer, stored=kept, click=(f"documents:{folder}",), findSteps=[("refresh", failed)])
+        assert opened_folder["findResults"][0]["opened"] == f"documents:{folder}"
+        assert opened_folder["detailTitle"] == "docs/design"
+        assert not any(path.startswith("/dashboard/file") for path, _ in opened_folder["requests"])
+        result = opened(tmp_path, answer=answer, stored=kept, click=(f"documents:{folder}", f"detail:file:{file}"), findSteps=[("refresh", failed)])
+        assert result["findResults"][0]["opened"] == f"documents:{folder}"
+        key = "k"
+    assert result["detailTitle"] == name
+    assert ["/dashboard/file?" + urlencode({"place": file}), f"Bearer {key}"] in result["requests"]
+    assert "Opened fixture" in result["texts"]
 
 
 @pytest.mark.integration

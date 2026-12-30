@@ -8,7 +8,7 @@ from contextlib import contextmanager, suppress
 from io import BytesIO
 from pathlib import Path
 from time import sleep
-from typing import Annotated, IO
+from typing import IO, Annotated
 
 from pydantic import (
     BaseModel,
@@ -27,7 +27,6 @@ from legion.core._home import (
     resolve_directory,
 )
 from legion.core._regular_file import NotRegularFileError, open_regular, plain_local_path
-from legion.core._text import decode_text
 from legion.core._strategy_models import (
     Description,
     TaskKey,
@@ -42,6 +41,7 @@ from legion.services.artifacts._file_kinds import (
     TEXT_LIMIT,
     TOO_LARGE,
     file_kind,
+    file_text,
 )
 from legion.services.repository._guard import GuardBusyError, guard
 from legion.services.strategy._places import new_id
@@ -290,11 +290,7 @@ class Packs:
         data, problem = self.read_file_bytes(identifier, name, limit=limit)
         if data is None:
             return None, problem
-        try:
-            value, _ = decode_text(data)
-        except UnicodeError:
-            return None, NOT_TEXT
-        return (None, NOT_TEXT) if "\0" in value else (value, None)
+        return file_text(data)
 
     def read_file_bytes(self, identifier: str, name: str, *, limit: int | None) -> tuple[bytes | None, str | None]:
         try:
