@@ -115,7 +115,7 @@ The chosen entry keeps its background. The pointer marks where the arrows act in
 
 From 100 columns the widgets can stand side by side, and the details open from the right. In a narrower window the cards stack and the details cover them. Below 80 columns the scrollable list stands above the widgets. All projects and Guardians can be opened at every width.
 
-In Backlog, Left and Right choose a filter, Up and Down choose a row, Enter opens its preview, and Esc closes it. The preview follows the row and closes if the filter hides it. Enter again moves to preview actions. At 100 columns or more the preview sits beside the list.
+In terminal Backlog, Up and Down choose a row, Enter shows its preview, Esc closes it, and Left and Right choose a visible filter. The preview follows the row and closes if the filter hides it. Enter again moves to preview actions. At 100 columns or more the preview sits beside the list. From the browser preview’s close button, Up and Down move from the chosen row while the list is visible, or scroll the preview while it covers the list.
 
 ### Rules of the content
 
@@ -366,7 +366,7 @@ All code in one file shares a one-second colouring budget. The renderer checks t
 | Shown as Markdown | Always plain |
 | --- | --- |
 | “Your words” of a goal, milestone or task | Titles, descriptions, pause notes and what an item waits for |
-| Parked date, reason, origin, words and artifacts of the selected backlog item | Backlog status and date in the list |
+| Parked date, full reason, origin, words and artifacts of the selected backlog item | Date and one short line of the reason in the list |
 | “Your words” and “Why it was parked” in history | What came out, why it was dropped and all other facts in history |
 | An old history note | Rows of the old history tables |
 | | The story, Needs you, Inbox, the reason of a run and problems |

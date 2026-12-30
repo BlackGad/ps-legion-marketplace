@@ -34,3 +34,4 @@ class Box:
     read_failed: bool = False
     framed: bool = True
     filters: list[ListFilter] = field(default_factory=list)
+    repeat_cut_title: bool = False
