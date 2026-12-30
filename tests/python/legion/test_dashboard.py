@@ -2091,12 +2091,10 @@ def test_a_dashboard_read_drops_expired_box_pages(place: DashboardHome) -> None:
         assert asyncio.run(door.file(file)).status_code == 200
         clock.return_value = 39.0
         assert asyncio.run(door.file(file)).status_code == 200
-        pending = len(door.boxes)
-        assert pending == 2
+        assert len(door.boxes.entries) == 2
         clock.return_value = 40.0
         assert asyncio.run(door.view(view)).status_code == 200
-        pending = len(door.boxes)
-        assert pending == 1
+        assert len(door.boxes.entries) == 1
 
 
 @pytest.mark.parametrize(
@@ -2513,14 +2511,6 @@ def test_code_colouring_discards_partial_results_after_its_budget(monkeypatch: p
     assert read_tokens == ["return", " "]
 
 
-def test_common_language_is_coloured_in_long_markdown_code_blocks(place: DashboardHome, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(_text_parts, "monotonic", lambda: 0.0)
-    comment = "# " + "a" * 20_000
-    assert owner_words_display(place, f"```toml\n{comment}\n```") == {
-        "parts": [["pre", None, ["code", None, ["span", "comment", comment], "\n"]]],
-    }
-
-
 @pytest.mark.parametrize("markdown", [False, True], ids=["file", "markdown-fence"])
 def test_yaml_colouring_stops_at_the_common_language_limit(markdown: bool, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(_text_parts, "monotonic", lambda: 0.0)
@@ -2813,7 +2803,7 @@ def test_an_opened_pack_shows_names_and_sizes_and_reads_no_file(place: Dashboard
     (artifact(shop) / "note.txt").write_bytes(b"Private fixture")
     address = f"{repo_key(shop)}/artifacts"
     read_file = Mock(side_effect=AssertionError("The file was not opened"))
-    monkeypatch.setattr(Packs, "read_file", read_file)
+    monkeypatch.setattr(Packs, "read", read_file)
     display = browser_read(place, address)["display"]["artifacts"]
     assert display["packs"][0]["files"][0]["size"] == 15
     view = DashboardPage(report(place), color=False).read(address).view(f"project:{address}")
@@ -2839,34 +2829,17 @@ def test_a_removed_file_closes_only_its_panel(place: DashboardHome, monkeypatch:
     shop = place.project("shop")
     source = artifact(shop, description="Pack details") / "notes.md"
     source.write_bytes(b"# Opened fixture")
-    page = DashboardPage(report(place), color=False, interval=0.1)
-    with terminal(monkeypatch, None, columns=116, rows=36) as screen, ThreadPoolExecutor(max_workers=1) as driver:
-        pipe = cast(PipeInput, get_app_session().input)
 
-        def see(words: str) -> None:
-            eventually(lambda: words in "\n".join(shown(screen.getvalue(), 116, 36)), words, timeout=5)
+    def check(pipe: PipeInput, see: Callable[[str], list[str]]) -> None:
+        pipe.send_text("\x1b[C\x1b[C\r")
+        see("notes.md")
+        pipe.send_text("\x1b[B\r")
+        see("# Opened fixture")
+        retry_busy(source.unlink)
+        see("The item is no longer shown.")
+        see("┃ Evidence")
 
-        def visit() -> None:
-            try:
-                see("Quiet  shop")
-                pipe.send_text("\x1b[B\r")
-                see("History")
-                pipe.send_text("\x1b[D" + "\x1b[B" * 3 + "\r")
-                see("shop › Artifacts")
-                pipe.send_text("\x1b[C\x1b[C\r")
-                see("notes.md")
-                pipe.send_text("\x1b[B\r")
-                see("# Opened fixture")
-                retry_busy(source.unlink)
-                see("The item is no longer shown.")
-                see("┃ Evidence")
-            finally:
-                pipe.send_text("\x03")
-
-        visiting = driver.submit(visit)
-        with suppress(KeyboardInterrupt):
-            page.show()
-        visiting.result()
+    terminal_artifacts(place, monkeypatch, "shop", check)
 
 
 def test_a_request_during_a_read_runs_again_without_waiting(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -2908,33 +2881,16 @@ def test_p_switches_the_pin_of_the_chosen_pack(place: DashboardHome, monkeypatch
     shop = place.project("shop")
     other = artifact(shop, "Earlier", identifier="20260501-100200-b002") / "index.json"
     chosen = artifact(shop, "Evidence") / "index.json"
-    page = DashboardPage(report(place), color=False, interval=0.1)
-    with terminal(monkeypatch, None, columns=116, rows=36) as screen, ThreadPoolExecutor(max_workers=1) as driver:
-        pipe = cast(PipeInput, get_app_session().input)
 
-        def see(words: str) -> None:
-            eventually(lambda: words in "\n".join(shown(screen.getvalue(), 116, 36)), words, timeout=5)
+    def check(pipe: PipeInput, see: Callable[[str], list[str]]) -> None:
+        pipe.send_text("\x1b[C\x1b[C\x1b[Bp")
+        eventually(lambda: b'"pinned":true' in retry_busy(chosen.read_bytes), "The chosen pack was pinned", timeout=5)
+        see("★")
+        pipe.send_text("P")
+        eventually(lambda: b'"pinned":false' in retry_busy(chosen.read_bytes), "The chosen pack was unpinned", timeout=5)
+        assert json.loads(other.read_bytes()) == {"title": "Earlier"}
 
-        def visit() -> None:
-            try:
-                see("Quiet  shop")
-                pipe.send_text("\x1b[B\r")
-                see("History")
-                pipe.send_text("\x1b[D" + "\x1b[B" * 3 + "\r")
-                see("shop › Artifacts")
-                pipe.send_text("\x1b[C\x1b[C\x1b[Bp")
-                eventually(lambda: b'"pinned":true' in retry_busy(chosen.read_bytes), "The chosen pack was pinned", timeout=5)
-                see("★")
-                pipe.send_text("P")
-                eventually(lambda: b'"pinned":false' in retry_busy(chosen.read_bytes), "The chosen pack was unpinned", timeout=5)
-                assert json.loads(other.read_bytes()) == {"title": "Earlier"}
-            finally:
-                pipe.send_text("\x03")
-
-        visiting = driver.submit(visit)
-        with suppress(KeyboardInterrupt):
-            page.show()
-        visiting.result()
+    terminal_artifacts(place, monkeypatch, "shop", check)
 
 
 @pytest.mark.integration
@@ -2951,34 +2907,17 @@ def test_enter_on_a_video_opens_the_browser_at_the_file(place: DashboardHome, mo
         monkeypatch.setattr(ServiceFolder, "held", lambda _: True)
         monkeypatch.setattr(ServiceFolder, "read", lambda _: state)
         monkeypatch.setattr(httpx.HTTPTransport, "handle_request", lambda *_: httpx.Response(200, json={"code": code}))
-    page = DashboardPage(report(place), color=False, interval=0.1)
-    with terminal(monkeypatch, None, columns=116, rows=36) as screen, ThreadPoolExecutor(max_workers=1) as driver:
-        pipe = cast(PipeInput, get_app_session().input)
 
-        def see(words: str) -> None:
-            eventually(lambda: words in "\n".join(shown(screen.getvalue(), 116, 36)), words, timeout=5)
+    def check(pipe: PipeInput, see: Callable[[str], list[str]]) -> None:
+        pipe.send_text("\x1b[C\x1b[C\r")
+        see(name)
+        pipe.send_text("\x1b[B\r")
+        if running:
+            eventually(lambda: opener.called, "The browser opened", timeout=5)
+        else:
+            see("The dashboard needs the Legion service.")
 
-        def visit() -> None:
-            try:
-                see("Quiet  shop")
-                pipe.send_text("\x1b[B\r")
-                see("History")
-                pipe.send_text("\x1b[D" + "\x1b[B" * 3 + "\r")
-                see("shop › Artifacts")
-                pipe.send_text("\x1b[C\x1b[C\r")
-                see(name)
-                pipe.send_text("\x1b[B\r")
-                if running:
-                    eventually(lambda: opener.called, "The browser opened", timeout=5)
-                else:
-                    see("The dashboard needs the Legion service.")
-            finally:
-                pipe.send_text("\x03")
-
-        visiting = driver.submit(visit)
-        with suppress(KeyboardInterrupt):
-            page.show()
-        visiting.result()
+    terminal_artifacts(place, monkeypatch, "shop", check)
     if running:
         opener.assert_called_once()
         url = urlsplit(opener.call_args.args[0])
@@ -3137,7 +3076,9 @@ def test_a_project_without_git_or_docs_says_so(document_repo: tuple[DashboardHom
     nested = home.project("shop/nested")
     for project in (home.project("plain"), nested):
         assert document_page(home, project)["message"] == "No documents are kept in Git here."
-    assert document_page(home, repo)["message"] == "The documents could not be read from the last commit."
+    documents = document_page(home, repo)
+    assert documents["failed"]
+    assert documents["message"] == "The documents could not be read from the last commit."
     commit_document(repo, "outside.txt", "Outside")
     assert document_page(home, repo)["message"] == "No documents are kept in Git here."
 

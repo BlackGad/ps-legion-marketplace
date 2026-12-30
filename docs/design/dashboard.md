@@ -382,7 +382,7 @@ sequenceDiagram
 - Pack lists use `<owner>/artifacts`, with a project ID or `guardian:<id>` as the owner. A pack adds `/<pack>` and a file in it adds `/<file>`. The browser reads the list at the page address and uses the file address for `GET /dashboard/file`, with exactly one `place` parameter. It encodes the address once. Each request resolves the sealed project or the Guardian with a profile again. A Guardian that needs repair can still show its packs. If work still refers to a deleted Guardian, its overview remains available and its Artifacts address returns 404. The file request uses the exact listed file name. A wrong address or missing file returns 404.
 - In the terminal and browser, selecting a pack name in a work item's details or history clears the pack search and opens the pack on the Artifacts page. Esc closes the pack and stays on Artifacts. To return to the work item, use the page list on the left.
 - A project document uses `<project>/artifacts/docs/<path below docs>`. The file route lists the last commit again, looks up the exact path and reads that blob. Its Git object ID is the version. Git has up to three seconds to list files and ten seconds to read a file. The list skips links, submodules and names it cannot decode as UTF-8.
-- Project documents require a real `.git` directory with plain Git metadata. Submodules, checkouts with a separate Git folder, clones that share objects, partial clones, and checkouts with Git config includes show no documents. A mention of `promisor`, `partialClone` or `refStorage` in `config` or `config.worktree` also stops the read. So do links or junctions at `HEAD`, `config`, `config.worktree`, `packed-refs`, `shallow`, or anywhere in `objects`, `refs` or `reftable`. The checks do not cover a folder changed at the moment it is being read. A linked worktree uses its main checkout's documents. If the list cannot be read during a refresh, the browser and terminal keep an open document or folder on screen.
+- Project documents require a real `.git` directory with plain Git metadata. Submodules, checkouts with a separate Git folder, clones that share objects, partial clones, and checkouts with Git config includes show no documents. The service checks for links in Git metadata and for settings that redirect storage before starting Git. The checks do not cover a folder changed at the moment it is being read. A linked worktree uses its main checkout's documents. If the list cannot be read during a refresh, the browser and terminal keep an open document or folder on screen.
 - **The view key** is made new at each start of the service. The service keeps it in memory, and the browser tab keeps a copy. It opens `/dashboard/view`, `/dashboard/limits` and `/dashboard/file` across this Legion home. It cannot stop the service, read a letter's text or act as the owner or a Guardian. It can switch the pin of a pack through `POST /dashboard/pin`.
 - **The star is the only write.** The request takes one pack address in `place` and `true` or `false` in `pinned`. Each appears once in the query and the body is empty. The service finds the pack in its own list and changes only the pin. A repeat with the same state succeeds.
 - The pin request needs the view key, the exact `Host`, and exactly one `Origin`, which must be the dashboard's own address. A foreign page has another origin and no key. The closed box has no origin and no scripts.
@@ -410,7 +410,7 @@ sequenceDiagram
 
 The service turns Markdown into parts for headings, lists, tables, links and code. The browser builds these from a fixed list of tags and displays HTML in Markdown as text. It keeps the owner's line breaks. Only `http` and `https` links can be clicked, and they open in a new tab. A picture inside Markdown shows its description.
 
-Only the languages in the renderer's table can receive colours. Diff, INI, JSON, SQL and TOML go up to 262,144 characters. YAML, Bash, PowerShell and Python go up to 32,768. The remaining listed languages, such as JavaScript, TypeScript, HTML, Go and Markdown, go up to 4,000. Text stays plain when it exceeds the limit or its language is unlisted.
+The renderer colours only listed languages within their individual length limits and leaves the rest plain.
 
 All code in one file shares a one-second colouring budget. The renderer checks the deadline between tokens. A block still being coloured at the deadline and every later block stay plain. Before colouring, the renderer uses LF line endings and supplies a final line break. Inside a Markdown code example, Pygments colours Markdown syntax and treats inner code as literal text.
 
@@ -453,25 +453,9 @@ What the box cannot stop: a page can carry a hint that makes the browser look up
 
 **Text.** The Markdown and colour libraries can write HTML themselves, but then the page would insert foreign HTML beside its key. Parts avoid that.
 
-| Tried on this computer | Result |
-| --- | --- |
-| Raw HTML and a `javascript:` link in Markdown | Stay as text |
-| 256 KiB as JSON, XML, JavaScript, YAML, Python, colours only | 0.04, 0.04, 0.36, 0.37, 0.75 seconds |
-| `.log`, `.csv`, `.env` | Shown as plain text |
-| 256 KiB of plain text drawn by the terminal renderer | 0.1 second for each key press |
+**The box.** A sandbox alone still lets a clicked link move the frame. The dashboard limits `frame-src` to `http://<address>/dashboard/box` so even other Legion pages are out of reach. Connection hints remain possible as described above.
 
-**The box: what each means prevents.**
-
-| Means | Prevents | Does not prevent | Cost |
-| --- | --- | --- | --- |
-| `sandbox` and the answer's policy (in the old plan) | Scripts, forms, new windows, outside content, automatic redirects | A clicked link that moves the frame itself | Small |
-| `frame-src 'self'` on the page (old plan) | A clicked link to another site | A clicked link to any Legion page: the request arrives | One word |
-| **`frame-src http://<address>/dashboard/box`** (chosen) | Both. Only the box path itself can be asked, and it gives an empty refusal without a fresh address | Connection hints | One line |
-| A parser with a list of allowed tags | Links and hints too | Differences between our parser and the browser's | A new library or about 150 lines, plus upkeep |
-
-The parser buys only the last gap, which carries nothing from Legion. So the plan takes the exact path and says the gap openly. These rows follow the web standards and were not tried in a browser. Part 5 has a check that must pass before merge.
-
-**The star's key.** A second key would sit in the same tab store as the view key, so it would protect nothing. The page sends no referrer, and by the fetch rules a `POST` then carries `Origin: null`. So this one request must set `referrerPolicy: "same-origin"`. A test in Node cannot prove it. Part 6 has a check in a real browser.
+**The star.** A second key in the same tab would offer no extra protection. The page sends no referrer, so the pin request sets `referrerPolicy: "same-origin"` to send the dashboard's own `Origin` instead of `null`.
 
 **Terminal.** Formatted text there stays out for now. The page draws again on every key and would need a memory for drawn text and colours for three palettes.
 

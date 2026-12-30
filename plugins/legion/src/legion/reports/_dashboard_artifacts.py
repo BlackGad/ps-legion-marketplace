@@ -15,7 +15,6 @@ from legion.console._box_row import BoxRow
 from legion.reports._dashboard_work import count
 from legion.reports._inbox_view import file_size
 from legion.services.artifacts._file_kinds import file_kind
-from legion.services.artifacts._project_docs import DOCUMENTS_FAILED
 from legion.services.dashboard._models import Dashboard, ProjectDetails
 
 
@@ -92,6 +91,7 @@ def document_rows(data: Dashboard) -> dict | None:
     return {
         "folders": [{"title": name, "address": f"{shelf}/{name}", "files": files} for name, files in sorted(folders.items())],
         "message": documents.message,
+        "failed": documents.failed,
     }
 
 
@@ -109,11 +109,12 @@ def _file_row(data: Dashboard, file: dict) -> ListPiece:
 def artifacts_view(data: Dashboard, reading: ArtifactRows) -> list[Piece]:
     rows = []
     for pack in reading.packs:
-        description, tags = pack.get("description") or "", tuple(pack["tags"])
-        notes = [Cell(description, role="muted"), Cell(" ".join("#" + tag for tag in tags), role="muted")]
+        description, tags = pack.get("description") or "", pack["tags"]
+        tag_line = " ".join("#" + tag for tag in tags)
+        notes = [Cell(text, role="muted") for text in (description, tag_line) if text]
         title = Cell(pack["title"], role="title")
         mark = Cell("★ ", role="owner") if pack["pinned"] else Cell()
-        lines: list[str | Cell] = [title, pack["date"], *(note for note in notes if note.text)]
+        lines: list[str | Cell] = [title, pack["date"], *notes]
         if work := pack["workTitle"]:
             lines.append(Cell(f"Belongs to · {work}", role="muted"))
         detail: list[Piece] = [Lines(lines)]
@@ -123,7 +124,7 @@ def artifacts_view(data: Dashboard, reading: ArtifactRows) -> list[Piece]:
                 title,
                 Cell(pack["date"], role="muted"),
                 id=pack["address"],
-                notes=[note for note in notes if note.text],
+                notes=notes,
                 detail=View(detail),
                 mark=mark,
                 search_text=normalize("NFC", f"{title.text} {description}".lower()),
@@ -143,7 +144,7 @@ def artifacts_view(data: Dashboard, reading: ArtifactRows) -> list[Piece]:
         ]
         message = documents["message"]
         intro = [Cell(message, role="muted")] if message else []
-        boxes.append(Box("project-documents", Cell("Project documents"), folders, intro=intro, read_failed=message == DOCUMENTS_FAILED))
+        boxes.append(Box("project-documents", Cell("Project documents"), folders, intro=intro, read_failed=documents["failed"]))
     if boxes:
         pieces.append(BoxGrid([boxes]))
     return pieces

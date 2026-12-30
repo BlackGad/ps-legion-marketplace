@@ -9,15 +9,7 @@ from subprocess import TimeoutExpired
 from legion.core._home import is_reparse, is_reparse_stat
 from legion.core._run import TransferLimitError, launch_environment, receive_bytes
 from legion.services.artifacts._address import valid_document_path
-from legion.services.artifacts._file_kinds import (
-    FILE_LIMIT,
-    FILE_TOO_LARGE,
-    PAGE_LIMIT,
-    READ_FAILED,
-    TEXT_LIMIT,
-    TOO_LARGE,
-    file_kind,
-)
+from legion.services.artifacts._file_kinds import READ_FAILED, size_limit
 
 NO_DOCUMENTS = "No documents are kept in Git here."
 DOCUMENTS_FAILED = "The documents could not be read from the last commit."
@@ -82,9 +74,7 @@ class Document:
     version: str
 
     def read(self, main: Path) -> tuple[bytes | None, str | None]:
-        kind = file_kind(self.path)
-        limit = PAGE_LIMIT if kind == "page" else TEXT_LIMIT if kind in {"text", "markdown"} else FILE_LIMIT
-        oversized = TOO_LARGE if limit == TEXT_LIMIT else FILE_TOO_LARGE
+        limit, oversized = size_limit(self.path)
         if self.size > limit:
             return None, oversized
         try:
@@ -99,9 +89,10 @@ class Document:
 class ProjectDocuments:
     files: list[Document] = field(default_factory=list)
     message: str = ""
+    failed: bool = False
 
     def file(self, path: str) -> Document:
-        if self.message == DOCUMENTS_FAILED:
+        if self.failed:
             raise OSError
         for entry in self.files:
             if entry.path == path:
@@ -115,7 +106,7 @@ def list_documents(main: Path) -> ProjectDocuments:
             return ProjectDocuments(message=NO_DOCUMENTS)
         listing = _git(main, "ls-tree", "-r", "-z", "--long", "HEAD", "--", "docs", limit=_LIST_LIMIT, timeout=3)
     except (OSError, TimeoutExpired, TransferLimitError):
-        return ProjectDocuments(message=DOCUMENTS_FAILED)
+        return ProjectDocuments(message=DOCUMENTS_FAILED, failed=True)
     documents = ProjectDocuments()
     for record in listing.split(b"\0"):
         metadata, _, name = record.partition(b"\t")

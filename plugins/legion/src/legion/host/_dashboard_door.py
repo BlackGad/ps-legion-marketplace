@@ -43,11 +43,8 @@ from legion.reports._limits_view import (
 from legion.reports._report import ReportError
 from legion.services.artifacts._address import artifact_address
 from legion.services.artifacts._file_kinds import (
-    FILE_LIMIT,
     NOT_TEXT,
-    PAGE_LIMIT,
     READ_FAILED,
-    TEXT_LIMIT,
     file_kind,
     file_text,
     media_type,
@@ -110,6 +107,30 @@ BOX_HEADERS = FILE_HEADERS | {
 }
 
 
+class OneUse[T]:
+    def __init__(self, prefix: str, clock: Callable[[], float]) -> None:
+        self.prefix = prefix
+        self.clock = clock
+        self.entries: dict[str, tuple[float, T]] = {}
+
+    def issue(self, value: T) -> str:
+        if len(self.entries) == OPENING_LIMIT:
+            del self.entries[next(iter(self.entries))]
+        code = self.prefix + token_hex(32)
+        self.entries[code] = self.clock() + OPENING_TTL, value
+        return code
+
+    def take(self, code: str) -> T | None:
+        entry = self.entries.pop(code, None)
+        if entry is None or entry[0] <= self.clock():
+            return None
+        return entry[1]
+
+    def drop_expired(self) -> None:
+        now = self.clock()
+        self.entries = {code: entry for code, entry in self.entries.items() if entry[0] > now}
+
+
 class DashboardDoor:
     def __init__(self, stores: Stores, letters: Callable[[], InboxListing], worker: Executor, clock: Callable[[], float], *, limits_worker: ThreadPoolExecutor, file_worker: Executor) -> None:
         self.stores = stores
@@ -118,8 +139,8 @@ class DashboardDoor:
         self.file_worker = file_worker
         self.clock = clock
         self.key = f"dv-{token_hex(32)}"
-        self.codes: dict[str, float] = {}
-        self.boxes: dict[str, tuple[float, bytes]] = {}
+        self.codes = OneUse[str]("dc-", clock)
+        self.boxes = OneUse[bytes]("dt-", clock)
         self.pending: asyncio.Future[Response] | None = None
         self.limits_worker = limits_worker
         self.limits_stopping = False
@@ -180,17 +201,14 @@ class DashboardDoor:
         self.limits_pending = False
 
     async def grant(self) -> JSONResponse:
-        if len(self.codes) == OPENING_LIMIT:
-            del self.codes[next(iter(self.codes))]
-        code = f"dc-{token_hex(32)}"
-        self.codes[code] = self.clock() + OPENING_TTL
+        code = self.codes.issue(self.key)
         return JSONResponse({"code": code}, headers=NO_STORE)
 
     async def exchange(self, request: Request) -> Response:
-        expires = self.codes.pop(request.headers["authorization"].removeprefix("Bearer "), None)
-        if expires is None or expires <= self.clock():
+        key = self.codes.take(request.headers["authorization"].removeprefix("Bearer "))
+        if key is None:
             return Response(status_code=403, headers=NO_STORE)
-        return JSONResponse({"key": self.key}, headers=NO_STORE)
+        return JSONResponse({"key": key}, headers=NO_STORE)
 
     async def page(self, request: Request) -> HTMLResponse:
         nonce = token_hex(16)
@@ -204,13 +222,13 @@ class DashboardDoor:
     async def box(self, request: Request) -> Response:
         fields = request.query_params.multi_items()
         if len(fields) == 1 and fields[0][0] == "page":
-            entry = self.boxes.pop(fields[0][1], None)
-            if entry is not None and entry[0] > self.clock():
-                return HTMLResponse(entry[1], headers=BOX_HEADERS)
+            page = self.boxes.take(fields[0][1])
+            if page is not None:
+                return HTMLResponse(page, headers=BOX_HEADERS)
         return Response(status_code=403, headers=NO_STORE)
 
     async def view(self, request: Request) -> Response:
-        self.drop_expired_boxes()
+        self.boxes.drop_expired()
         if self.pending is not None and not self.pending.done():
             # The tab tries on its next tick. No second read waits in the worker.
             return Response(status_code=202, headers=NO_STORE)
@@ -220,12 +238,8 @@ class DashboardDoor:
         response.headers["Dashboard-Read-Ms"] = str(round((self.clock() - started) * 1000))
         return response
 
-    def drop_expired_boxes(self) -> None:
-        now = self.clock()
-        self.boxes = {address: entry for address, entry in self.boxes.items() if entry[0] > now}
-
     async def file(self, request: Request) -> Response:
-        self.drop_expired_boxes()
+        self.boxes.drop_expired()
         fields = request.query_params.multi_items()
         if len(fields) != 1 or fields[0][0] != "place":
             return Response(status_code=404, headers=NO_STORE)
@@ -235,10 +249,7 @@ class DashboardDoor:
         reading = await asyncio.get_running_loop().run_in_executor(self.file_worker, self.render_file, *address)
         if isinstance(reading, Response):
             return reading
-        if len(self.boxes) == OPENING_LIMIT:
-            del self.boxes[next(iter(self.boxes))]
-        page = f"dt-{token_hex(32)}"
-        self.boxes[page] = self.clock() + OPENING_TTL, reading
+        page = self.boxes.issue(reading)
         return JSONResponse({"box": page}, headers=FILE_HEADERS)
 
     async def pin(self, request: Request) -> Response:
@@ -265,30 +276,25 @@ class DashboardDoor:
 
     def render_file(self, owner: str, pack: str, name: str) -> Response | bytes:
         kind, mime = file_kind(name), media_type(name)
-        text = None
         try:
             reader = DashboardReader(self.stores, self.letters)
             if pack == "docs":
                 main = reader.project_of(owner)
                 data, problem = list_documents(main).file(name).read(main)
-            elif mime or kind == "page":
-                data, problem = reader.packs_of(owner).read_file_bytes(pack, name, limit=FILE_LIMIT if mime else PAGE_LIMIT)
             else:
-                data = None
-                text, problem = reader.packs_of(owner).read_file(pack, name)
-            if pack == "docs" or mime or kind == "page":
-                if data is None:
-                    return JSONResponse({"problem": problem}, headers=FILE_HEADERS)
-                if pack == "docs" and data.startswith(LFS_POINTER):
-                    name, kind, mime = "", "text", None
-                if mime:
-                    return Response(data, media_type=mime, headers=FILE_HEADERS)
-                if kind == "page":
-                    if name.lower().endswith(".svg"):
-                        return b'<!doctype html><img alt="" src="data:image/svg+xml;base64,' + b64encode(data) + b'">'
-                    value, _ = decode_text(data)
-                    return value.encode()
-                text, problem = file_text(data, limit=TEXT_LIMIT)
+                data, problem = reader.packs_of(owner).read(pack, name)
+            if data is None:
+                return JSONResponse({"problem": problem}, headers=FILE_HEADERS)
+            if pack == "docs" and data.startswith(LFS_POINTER):
+                name, kind, mime = "", "text", None
+            if mime:
+                return Response(data, media_type=mime, headers=FILE_HEADERS)
+            if kind == "page":
+                if name.lower().endswith(".svg"):
+                    return b'<!doctype html><img alt="" src="data:image/svg+xml;base64,' + b64encode(data) + b'">'
+                value, _ = decode_text(data)
+                return value.encode()
+            text, problem = file_text(data)
         except (UnknownDashboardPageError, FileNotFoundError):
             return Response(status_code=404, headers=NO_STORE)
         except OSError:
