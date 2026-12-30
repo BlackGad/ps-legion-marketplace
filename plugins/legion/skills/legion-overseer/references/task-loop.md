@@ -12,6 +12,7 @@ Keep each dispatched worker owned through its report, review and owner update un
 **System coherence**
 
 - To keep fixes inside the design, pause work that would change an approved decision, and get the owner's ruling before a third fix round on one task. Return growth to the split, never to a percentage cut (System Coherence).
+- To keep a small request small, keep its brief short, name how many parts of the system it should change and ask for checks that fit its size. When a builder reports that it spreads, or the work goes far beyond the brief, question the design and simplify it before adding tests or repairs, because they make a doubtful design harder to change (System Coherence).
 
 Carry the approved design decisions that govern each task into its brief as concrete instructions.
 
