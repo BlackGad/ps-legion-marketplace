@@ -29,7 +29,6 @@ main { padding:18px 28px 40px; overflow:auto; container-type:inline-size }
 #status:not(:empty), #notice:not(:empty), #panel-status:not(:empty) { padding:6px 0 }
 #panel-status:not(:empty) { background:var(--background) }
 header { margin-bottom:16px }
-header > div:first-child { display:flex; gap:12px; align-items:baseline }
 header b { font-size:24px }
 header .project { color:var(--text) }
 h2 { font-size:15px; color:var(--heading); margin:0; font-weight:600 }
@@ -102,11 +101,6 @@ section + .grid { margin-top:24px }
 .facts { grid-template-columns:repeat(2,minmax(0,1fr)) }
 .grid { column-gap:44px }
 section + section { margin-top:24px }
-.needs.attention { background:var(--needs); border:1px solid color-mix(in srgb,var(--owner) 33%,transparent); border-radius:10px; padding:14px 18px }
-.needs.attention > h2 { color:var(--owner); justify-content:space-between }
-.needs.attention > h2::after { content:none }
-.needs.attention .row::after { background:color-mix(in srgb,var(--owner) 17%,transparent) }
-.needs .row > .split > :first-child { font-size:16px; font-weight:700 }
 .split { display:flex; align-items:baseline; justify-content:space-between; gap:6px }
 .split > :first-child { min-width:0 }
 .split > .state, .pill { flex:none; white-space:nowrap }
@@ -261,7 +255,7 @@ li.current::before { background:var(--running); border-color:var(--running); box
   .fold.need { border:1px solid color-mix(in srgb,var(--owner) 33%,transparent); background:var(--needs); border-radius:10px; padding:11px 14px; margin:10px 0 }
   .fold.need > summary { color:var(--owner) }
   :is(.fold, .overview .fold) > section { margin:8px 0 0 19px }
-  .fold > :is(.needs.attention,.ask) { background:none; border:0; padding:0 }
+  .overview .fold > .ask { background:none; border:0; padding:0 }
   .fold > section > h2:not(:has(button)) { display:none }
   /* The summary is the heading. Its button stays reachable and shows when it has the keyboard. */
   .fold > section > :is(h2, button[data-id^="card:"]):not(:focus-within, :focus) { position:absolute; width:1px; height:1px; margin:0; padding:0; overflow:hidden; clip-path:inset(50%) }
@@ -313,7 +307,9 @@ li.current::before { background:var(--running); border-color:var(--running); box
 .overview section > h2 { display:block }
 .overview section > h2::after { content:none }
 .overview .ask .gu, .overview :is(.gu,.ac) { overflow:hidden; text-overflow:ellipsis }
+.overview .window-projects { margin-top:4px; font-size:13px }
 .overview .window-projects button { width:auto; margin-right:10px }
+.overview .window-story .story-rest { margin-top:6px; color:#A9B6C6; font-size:14px; white-space:pre-wrap; max-width:900px }
 .overview .whole-story { width:auto; margin-left:6px; color:#8EC5FF; font-size:13px; white-space:nowrap }
 .overview .tx { min-width:0; grid-column:2 }
 .overview .tx > :is(b,small) { display:block }
@@ -351,12 +347,30 @@ li.current::before { background:var(--running); border-color:var(--running); box
 .overview .pr:not(:last-child) { margin-bottom:30px }
 .overview .pr h3 { color:#E8EEF6 }
 .overview .pr .window-story { margin-top:12px }
-.guardian-overview .grid .window-story + section { margin-top:24px }
+.overview .who h1 { margin:0; color:var(--guardian) }
+.guardian-overview .windows + .guardian-now { margin-top:26px }
+.guardian-overview .r { grid-template-columns:18px minmax(0,1fr) 140px 130px }
+#view.guardian-overview .at-row { padding-inline-start:12px }
+.inbox-letter { padding:10px 0; border-bottom:1px solid var(--row-line) }
+.inbox-letter .meta { display:block }
+@container (max-width:1050px) {
+  .guardian-overview .r { grid-template-columns:18px minmax(0,1fr) 120px }
+}
+@media (max-width:700px) {
+  .guardian-overview .r { grid-template-columns:18px minmax(0,1fr) auto }
+  .guardian-overview .fold > .windows { margin-left:0 }
+  .guardian-overview .fold > .ask { margin:10px 0 0 4px }
+  .guardian-overview .fold.need { margin-bottom:26px }
+  .guardian-now .pr { position:relative }
+  .guardian-now > .fold h3:not(:focus-within) { position:absolute; clip-path:inset(50%) }
+}
 .overview .at { padding:2px 0 14px }
 .overview .at + .at { border-top:1px solid #182638; padding-top:12px }
 .overview .at b { color:#E29CD2 }
 .overview .at i { display:inline-block; width:7px; height:7px; border-radius:50%; margin-right:6px }
 .overview .at small i { margin-left:3px }
+.overview .at-own { display:flex; justify-content:space-between; padding:3px 0; color:#C3CEDB }
+.overview .at-own:has(+ .at-row) { border-bottom:1px solid var(--row-line); margin-bottom:6px; padding-bottom:8px }
 :is(main,dialog) .overview .at-row { display:flex; justify-content:space-between; padding-block:3px; padding-inline-start:26px; color:#C3CEDB }
 @media (max-width:700px) {
   .overview .cols { gap:0 }

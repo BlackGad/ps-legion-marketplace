@@ -107,7 +107,6 @@ def test_only_guardian_requests_wait_for_the_owner_newest_first(place: Dashboard
     assert [row.label.text for row in page["now"].rows] == ["River · Hosts"]
     guardian = boxes(place, "guardian:river")
     assert rows(guardian["needs-you"]) == ["Which of the three hosts do we rent?", "Merge pull request 612, the card form"]
-    assert "Open chat · " in drawn_view(book(place).view("guardian:river"))
     text = drawn_view(book(place).view(f"project:{repo_key(shop)}"))
     assert "1 needs you" in text
     assert LINK not in text
@@ -130,16 +129,16 @@ def test_a_line_that_nobody_confirmed_for_7_days_leaves_the_count(place: Dashboa
         assert LINK in drawn_view(box.footer.detail)
 
 
-def test_an_open_chat_makes_no_row_outside_its_guardian(place: DashboardHome) -> None:
+def test_a_chat_without_a_window_is_quiet(place: DashboardHome) -> None:
     place.guardian("River")
     shop = place.project("shop")
     place.chat("river", "Untitled work", shop)
 
     text = drawn(report(place))
     assert "Untitled work" not in text
-    assert "Quiet" not in text
-    assert "Untitled work" in drawn_view(book(place).view("guardian:river"))
-    assert read(place).projects[0].under_work
+    assert "Quiet  shop · River" in text
+    assert "No open window." in drawn_view(book(place).view("guardian:river"))
+    assert not read(place).projects[0].under_work
 
 
 def test_a_name_that_matches_no_project_stays_in_the_text(place: DashboardHome) -> None:
@@ -156,8 +155,8 @@ def test_an_ambiguous_project_name_stays_in_the_text(place: DashboardHome, east_
     place.guardian("River")
     east = place.project("east/work/demo")
     west = place.project("west/work/demo")
-    session = place.chat("river", "Cards", east, minutes=1 if east_first else 5)
-    place.chat("river", "Other work", west, minutes=5 if east_first else 1)
+    session = place.chat("river", "Cards", east)
+    place.run("demo-1", "river", east if east_first else west, "Other work")
     text = "work/demo: Merge cards"
     place.handoff(session.id, f"- {text}")
 

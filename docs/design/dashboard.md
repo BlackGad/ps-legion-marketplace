@@ -22,7 +22,7 @@ The dashboard is about the logical work. [Status](visual-identity.md#status) is 
 | A project | Needs you, then Now and Current milestone, with the goals in work at the bottom |
 | Goals | Every open goal, plus milestones and tasks on their own |
 | Backlog | Every open backlog item in the owner's order |
-| A Guardian | Needs you, its work by project, Inbox, its accounts |
+| A Guardian | Needs you with its letters, Windows, Now by project, Accounts at work, and its Artifacts page |
 
 ### All work
 
@@ -117,9 +117,9 @@ From 100 columns the widgets can stand side by side, and the details open from t
 
 ### Rules of the content
 
-- Every run that is not closed is shown. Build has a `■` and Check has a `⬡` in the terminal. Research and Plan use their names in the ID colour. The browser uses [labelled signs](visual-identity.md#kinds-and-icons) for all four. `•` is an open conversation, a line or a letter. On All work and a project, every window that `legion` opened and that is still running makes a row. An open chat stands only on its Guardian's page, which says "Open chat" on each conversation. An open conversation without a row still keeps its project under work and its Guardian out of Quiet. A work row uses up to three lines; a window in a project's Now is [shorter](#each-window). Its title and right-aligned state share a line, followed by the reason and the Guardian and account. Narrow cards shorten the state. Long titles and reasons end with an ellipsis, and the details show their full text. A run with no recorded kind shows Work in a neutral colour. A run with no usable title shows Untitled run.
+- Every run that is not closed is shown. Build has a `■` and Check has a `⬡` in the terminal. Research and Plan use their names in the ID colour. The browser uses [labelled signs](visual-identity.md#kinds-and-icons) for all four. `•` is an open conversation, a line or a letter. On All work and a project, every window that `legion` opened and that is still running makes a row. A work row uses up to three lines; a window in a project's Now is [shorter](#each-window). Its title and right-aligned state share a line, followed by the reason and the Guardian and account. Narrow cards shorten the state. Long titles and reasons end with an ellipsis, and the details show their full text. A run with no recorded kind shows Work in a neutral colour. A run with no usable title shows Untitled run.
 - All work cards show `failed`, `lost`, `stopped` or `not closed` for ended runs. The project and Guardian names use their usual blue and pink.
-- A conversation stands in each project it has read, or in No project. Without a title it is called "Untitled conversation".
+- A window stands in each project it has read, or in No project. Without a title it is called "Untitled conversation".
 - In the list, projects under work stand first, the one with the newest activity on top. Then come the others by name. Guardians follow the same order. Quiet names are grey. The page list shows an amber count for current Needs you lines and a cyan count for running work.
 - A project has the name of its folder. When two are the same, the folder above is added, as in `work/shop`.
 - Goals with a member working on a task come first, newest run first by start or request time. The first such run for a goal supplies its current milestone.
@@ -175,11 +175,13 @@ Every Guardian window gets the story tool and guidance on when to use it. The st
 A project is **Under work** when at least one of these is true at the moment of reading. Nothing stores this mark.
 
 1. It has a run that counts as starting or running in the table below.
-2. An open conversation was active less than an hour ago and has read the context of this project since it was last started, resumed or shortened.
+2. An open Guardian window was active less than an hour ago and has read the context of this project since it was last started, resumed or shortened.
 
-A conversation is open while the `legion` that started it still runs. A conversation in an open chat has no such process, so it is open while its last activity is less than an hour old. Each conversation counts with its own account, activity and projects. A new conversation of a session does not take over the projects of the one before.
+A conversation is open while the `legion` that started it still runs. A conversation in an open chat has no such process, so it is open while its last activity is less than an hour old. Each window counts with its own account, activity and projects. A chat without a window can still leave requests in Needs you. A new conversation of a session does not take over the projects of the one before.
 
-A conversation that read two projects marks both, because Legion does not know in which one it works. Activity is its start, its last call to Legion or its last end of a turn. So one long turn without such a call can look quiet.
+A window that read two projects marks both, because Legion does not know in which one it works. Activity is its start, its last call to Legion or its last end of a turn. So one long turn without such a call can look quiet.
+
+On its Guardian's page, each open window has one card with its full story and all its project names. In the browser those names open their projects. Accounts at work starts with the distinct window accounts marked overseer. A short rule divides them from the active worker accounts and their run counts.
 
 | Words for a run | When | Under work |
 | --- | --- | --- |
@@ -279,7 +281,7 @@ In the terminal, browser and printed dashboard, roadmap problems give one line p
 }
 ```
 
-`guardians` holds all Guardians, so the quiet ones have no conversations. `title` is the run's ID when the Guardian gave none, and `project` is `null` without a project.
+`guardians` holds all Guardians and their open conversations, including chats without windows. `title` is the run's ID when the Guardian gave none, and `project` is `null` without a project.
 
 - `window` is false for an open chat. `working` is `null` before any hook has spoken. `story` and `story_at` are `null` without a story. `members` holds the IDs of the runs under work that the window started. A need's `project` is `null` when its bullet names none, and `older` marks a line that left the count.
 - `state` is `starting`, `running`, `overdue`, `not_started`, `no_watcher`, `done`, `failed`, `stopped` or `lost`. The first three count as under work.
@@ -341,7 +343,7 @@ sequenceDiagram
 - The browser requests limits when it opens and every five minutes while visible. Reset countdowns follow the page clock between readings. Returning to a tab after its next read is due requests limits at once. The service runs one limits check at a time in its own worker and shares the result across tabs for five minutes. A tab that receives 202 tries again in one second. If a check fails, the widget shows the failure and keeps the last values and their age.
 - The service supplies the refresh interval and countdown units to the page. On shutdown it cancels queued limits work and stops before checking another account. The service lock is released while an in-flight probe finishes.
 - The page list starts at 210 pixels and remembers its width across reloads when browser storage is available. Drag the separator or focus it and use the Left and Right keys. It stays between 130 and 480 pixels and leaves at least 300 for the page. Double-click to reset. At 700 pixels and below it is one line with the current page and its numbers: a tap opens the list, and choosing a page closes it. There the sections [fold](visual-identity.md#on-a-phone), and browser storage keeps what you opened or closed. Both views show a cyan count of active runs and an amber `◆` count of current Needs you requests. A `?` stands for an unknown running count. Each row of `letters` names its destination Guardian and project when known. All work's Inbox also includes unaddressed letters.
-- Choose a project for its goal timelines, Current milestone, Needs you, Now and Inbox. Goals, Backlog, Artifacts and History open below the selected project. Both views put Needs you first, then Now and Current milestone, then Goal. The browser window card shows the Guardian in rose and the window title in the normal text colour, with the account beside the title and the state before the age on the right. Click a milestone to see its tasks and closing steps, or click the Goal to see the full timeline. Click a task or milestone row inside the details to open that item in the same panel. Choose a Guardian for Needs you, work by project, Inbox and accounts, with Artifacts below its name. A click on a line shows its full question, with the link opening in a new tab. Arrows and Tab move. Enter or a click opens details on the right, full width on narrow screens. Esc steps back through the open details, then closes the panel. The × button and a click outside close it from any depth. Focus returns to the opener or the selected page. With the panel closed, Esc goes back through the pages to All work.
+- Choose a project for its goal timelines, Current milestone, Needs you, Now and Inbox. Goals, Backlog, Artifacts and History open below the selected project. Both views put Needs you first, then Now and Current milestone, then Goal. The browser window card shows the Guardian in rose and the window title in the normal text colour, with the account beside the title and the state before the age on the right. Click a milestone to see its tasks and closing steps, or click the Goal to see the full timeline. Click a task or milestone row inside the details to open that item in the same panel. Choose a Guardian for its needs and letters, open windows, runs by project and worker accounts. Artifacts opens below its name. A click on a line shows its full question, with the link opening in a new tab. Arrows and Tab move. Enter or a click opens details on the right, full width on narrow screens. Esc steps back through the open details, then closes the panel. The × button and a click outside close it from any depth. Focus returns to the opener or the selected page. With the panel closed, Esc goes back through the pages to All work.
 - On wide screens drag the panel’s left edge to resize. Double-click that edge to reset. When browser storage is available, the width is kept until the Legion service restarts. The panel fits the window and fills it on narrow screens.
 - The goal panel shows that goal's milestones from done to later and their tasks. It stays open when the goal moves between its timeline and Also in work. A state and its count can wrap at spaces. Work shows account, Guardian, task and related runs. Only active or ended runs show elapsed time and an expected end. Times use the local 24-hour clock with a date outside today. Conversations show their state, story, what they wait for and projects. Inbox gives each letter's reason, backlog gives dates and reasons in the order of the terminal, and an account shows its work across Guardians.
 - An unchanged reading leaves the page alone until the minute changes. Refresh keeps selection, panel, focus and scroll while the entry remains available. A task preview opens that task's own details. The panel stays on the same task when the preview row goes away, and on the same milestone or task when Current milestone changes. A missing item with its own panel closes that panel with an explanation. A missing project, page or Guardian returns to All work.
@@ -406,7 +408,7 @@ What the box cannot stop: a page can carry a hint that makes the browser look up
 
 | Case | What the page does |
 | --- | --- |
-| No runs and no open conversation | "Nothing is running." The list keeps the projects and Guardians |
+| No runs and no open window | "Nothing is running." The list keeps the projects and Guardians |
 | No projects yet | "No projects yet. A project appears when a Guardian has read its whole context or works on it." |
 | The service is stopped | The console page works. Guardian requests still count, and Inbox says "Not known" and the page says "Not available, the Legion service is stopped". `legion dashboard` says how to start the service and offers `legion dashboard --text`. An open browser tab keeps the last view and marks it out of date |
 | The journal cannot be read | The current reading's problem stands on top. Today its fix stands there too. Nothing is called [Quiet](#quiet-or-not-known) |

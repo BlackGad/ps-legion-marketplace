@@ -363,11 +363,12 @@ class DashboardReader:
                 self._problem("guardian", problem["problem"], identifier, problem["fix"])
         newest: dict[str, float] = {}
         active = [(run.guardian, run.ended or run.started or run.requested) for run in runs]
-        for identifier, at in [*active, *((identifier, item.last_activity) for identifier, items in conversations.items() for item in items)]:
+        for identifier, at in [*active, *((identifier, item.last_activity) for identifier, items in conversations.items() for item in items if item.window)]:
             newest[identifier] = max(newest.get(identifier, 0), at.timestamp())
         # The ID stands in for a Guardian that is deleted.
         damaged = {problem.id for problem in self.problems if problem.about in ("guardian", "sessions") and problem.id}
-        order = sorted(names.keys() | newest.keys() | damaged | {need.guardian for need in needs}, key=lambda identifier: (-newest.get(identifier, 0), names.get(identifier, identifier).casefold()))
+        identifiers = names.keys() | newest.keys() | conversations.keys() | damaged | {need.guardian for need in needs}
+        order = sorted(identifiers, key=lambda identifier: (-newest.get(identifier, 0), names.get(identifier, identifier).casefold()))
         return [DashboardGuardian(id=identifier, name=names.get(identifier, identifier or "Unassigned"), conversations=conversations.get(identifier, [])) for identifier in order]
 
     def _letters(self) -> InboxListing | None:
@@ -384,7 +385,7 @@ class DashboardReader:
     ) -> tuple[list[DashboardProject], ProjectDetails | None]:
         # The projects under work and their newest activity.
         busy: dict[Path, datetime] = {}
-        active = [(path, item.last_activity) for guardian in guardians for item in guardian.conversations if self.now - item.last_activity < RECENT for path in item.projects]
+        active = [(path, item.last_activity) for guardian in guardians for item in guardian.conversations if item.window and self.now - item.last_activity < RECENT for path in item.projects]
         active += [(run.project, run.started or run.requested) for run in runs if run.project and run.state in UNDER_WORK]
         task_runs: dict[Path, list[DashboardRun]] = defaultdict(list)
         for run in runs:

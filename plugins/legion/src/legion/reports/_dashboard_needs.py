@@ -29,12 +29,11 @@ def total(needs: list[DashboardNeed]) -> int:
 
 
 class _Needs:
-    def __init__(self, cells: WorkCells, *, show_project: bool, show_guardian: bool, printed: bool, calm: bool) -> None:
+    def __init__(self, cells: WorkCells, *, show_project: bool, show_guardian: bool, printed: bool) -> None:
         self.cells = cells
         self.projects = {project.id: project.name for project in cells.data.projects}
         self.show_project = show_project
         self.show_guardian = show_guardian
-        self.calm = calm
         self.printed = printed  # Printed once, so the link stands in the list.
 
     def _where(self, need: DashboardNeed) -> list[Cell]:
@@ -64,37 +63,28 @@ class _Needs:
         age = age_text(need.confirmed, self.cells.data.read_at)
         link = [Cell(f"  {need.link}", role="muted")] if self.printed and need.link else []
 
-        if self.calm:
-            summary = need_summary(need, self.projects.get(need.project or "", "") if self.show_project else "")
-            guardian = self.cells.names.get(need.guardian, need.guardian)
-            return BoxRow(
-                Cell(need.text, role="strong"),
-                Cell(parts=[Cell(guardian, role="guardian"), Cell("  ›", role="owner")]),
-                [*([Cell(summary, role="muted")] if summary else []), *link],
-                f"need:{need.id}",
-                _panel([detail]),
-                link=need.link or "",
-            )
-        where = self._where(need)
+        summary = need_summary(need, self.projects.get(need.project or "", "") if self.show_project else "")
+        who = Cell(self.cells.names.get(need.guardian, need.guardian), role="guardian") if self.show_guardian else Cell(age, role="muted")
         return BoxRow(
-            Cell(need.text, mark="bullet"),
-            Cell(age, role="muted"),
-            [*([Cell("  ", parts=where)] if where else []), *link],
+            Cell(need.text, role="strong"),
+            Cell(parts=[who, Cell("  ›", role="owner")]),
+            [*([Cell(summary, role="muted")] if summary else []), *link],
             f"need:{need.id}",
             _panel([detail]),
             link=need.link or "",
         )
 
 
-def needs_box(cells: WorkCells, needs: list[DashboardNeed], *, has_letters: bool = False, show_project: bool = True, show_guardian: bool = True, printed: bool = False, calm: bool = False) -> Box:
-    drawn = _Needs(cells, show_project=show_project, show_guardian=show_guardian, printed=printed, calm=calm)
+def needs_box(cells: WorkCells, needs: list[DashboardNeed], *, has_letters: bool | None = False, show_project: bool = True, show_guardian: bool = True, printed: bool = False) -> Box:
+    drawn = _Needs(cells, show_project=show_project, show_guardian=show_guardian, printed=printed)
     current = [need for need in needs if not need.older]
     lines = [drawn.detail(need) for need in current]
     rows = list(map(drawn.row, current, lines))
     detail = _panel(lines)
     amount = len(rows)
     if not rows and not has_letters:
-        rows = [BoxRow(Cell("Nothing needs you", role="muted"))]
+        text = "Nothing needs you · no letters" if not show_guardian and has_letters is False else "Nothing needs you"
+        rows = [BoxRow(Cell(text, role="muted"))]
     footer = None
     if older := [need for need in needs if need.older]:
         footer = BoxRow(Cell(count(len(older), "older line"), role="muted"), id="older", detail=_panel([drawn.detail(need) for need in older]))

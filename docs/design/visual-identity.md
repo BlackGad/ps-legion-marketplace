@@ -1241,7 +1241,7 @@ This section groups the accounts that work now by Guardian. The Guardian's name 
 
 - There is no total, no arrow and no line about shared limits. A remote or container account is a row like any other, by its own name.
 - Guardians without work share one last line, `Quiet · Fern`.
-- On a Guardian's own page the name is left out, because it is the page title. **Proposed:** there the account of each open chat stands first, with a rose label `overseer` in place of a number, and replaces the line `runs on`.
+- On a Guardian's page, Accounts at work starts with each window account once and a rose label `overseer`. A short line comes before the worker rows.
 
 ### Lists
 
@@ -1421,11 +1421,11 @@ Today 3  Yesterday 1  [Week 4]  All 24  Custom range
 
 ### A Guardian and Inbox
 
-The page of a Guardian is **proposed**, not approved: Needs you with the letters that wait for the owner, then at the left Open chats, each in a box with its title, state, account, age and whole story, and below them Now by project, and at the right Accounts at work.
+Needs you spans the Guardian page and includes that Guardian's letters. Below it, Windows uses the same cards as All work, adding project links and the whole story. Now groups the runs by project. Accounts at work lists overseer accounts first, then worker accounts and their active run counts. The Needs you box leaves 26 pixels below it. On a phone the columns stack and the sections fold.
 
-Inbox in the browser is **proposed**, not approved: Needs you with the letters that wait for the owner, then the groups "With a Guardian" and "Waiting", without the text of a letter and with a line that says where to read and answer it.
+Inbox uses quiet headings and the same row spacing, separators and hover as other browser lists. It shows the reason for each letter that needs the owner and says where to read and answer it.
 
-In the terminal both use the same places with quiet frames, also **proposed**.
+The terminal uses the same Guardian sections with quiet frames and separates the Inbox rows with lines.
 
 ### Open points
 
