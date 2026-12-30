@@ -31,13 +31,20 @@ def _check_git_folder(git: Path) -> None:
         raise OSError
     folders = [git / name for name in ("objects", "refs") if (git / name).is_dir()]
     while folders:
-        with os.scandir(folders.pop()) as entries:
-            for entry in entries:
+        # Git tidies up in the background after a commit, so an entry can be gone by now.
+        try:
+            entries = list(os.scandir(folders.pop()))
+        except FileNotFoundError:
+            continue
+        for entry in entries:
+            try:
                 info = entry.stat(follow_symlinks=False)
-                if is_reparse_stat(info):
-                    raise OSError
-                if stat.S_ISDIR(info.st_mode):
-                    folders.append(Path(entry.path))
+            except FileNotFoundError:
+                continue
+            if is_reparse_stat(info):
+                raise OSError
+            if stat.S_ISDIR(info.st_mode):
+                folders.append(Path(entry.path))
     if (git / "objects/info/alternates").exists():
         raise OSError
 

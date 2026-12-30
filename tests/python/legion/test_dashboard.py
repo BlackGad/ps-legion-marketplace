@@ -8,7 +8,7 @@ import sqlite3
 import subprocess
 import sys
 import webbrowser
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing, suppress
 from dataclasses import replace
@@ -3391,6 +3391,29 @@ def test_project_documents_show_in_a_shallow_clone(document_repo: tuple[Dashboar
     make_link(hooks, elsewhere)
     (folder,) = document_page(home, clone)["folders"]
     assert [file["name"] for file in folder["files"]] == ["note.txt"]
+
+
+@pytest.mark.integration
+def test_documents_are_listed_while_git_tidies_up(document_repo: tuple[DashboardHome, Path], monkeypatch: pytest.MonkeyPatch) -> None:
+    _, repo = document_repo
+    commit_document(repo, "docs/note.txt", "Fixture")
+    objects = repo / ".git/objects"
+    (objects / "tidy").mkdir()
+    (objects / "maintenance.lock").touch()
+    scandir = os.scandir
+
+    def tidied(path: str | Path) -> Iterable[os.DirEntry[str]]:
+        if path != objects:
+            return scandir(path)
+        entries = list(scandir(path))
+        (objects / "tidy").rmdir()
+        (objects / "maintenance.lock").unlink()
+        return entries
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "scandir", tidied)
+        documents = _project_docs.list_documents(repo)
+    assert [file.path for file in documents.files] == ["note.txt"]
 
 
 @pytest.mark.integration
