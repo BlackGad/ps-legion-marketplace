@@ -3143,18 +3143,27 @@ def commit_document(repo: Path, name: str, content: str) -> Path:
 
 
 @pytest.fixture
-def document_repo(tmp_path: Path) -> tuple[DashboardHome, Path]:
+def document_repo(tmp_path: Path, request: pytest.FixtureRequest) -> tuple[DashboardHome, Path]:
     home = DashboardHome(tmp_path)
     repo = home.project("shop")
-    document_git(repo, "init", "-q")
+    object_format = getattr(request, "param", "sha1")
+    document_git(repo, "init", "-q", f"--object-format={object_format}")
     return home, repo
 
 
 @pytest.mark.integration
-def test_only_committed_documents_are_listed(document_repo: tuple[DashboardHome, Path]) -> None:
+@pytest.mark.parametrize("head", ["loose", "packed", "packed-with-directory", "detached"])
+def test_only_committed_documents_are_listed(document_repo: tuple[DashboardHome, Path], head: str) -> None:
     home, repo = document_repo
     commit_document(repo, "docs/design/Plan.md", "Committed")
     commit_document(repo, "other.txt", "Outside")
+    if head in {"packed", "packed-with-directory"}:
+        ref = document_git(repo, "symbolic-ref", "HEAD")
+        document_git(repo, "pack-refs", "--all")
+        if head == "packed-with-directory":
+            (repo / ".git" / ref).mkdir(parents=True)
+    elif head == "detached":
+        document_git(repo, "checkout", "--detach", "-q")
     (repo / "docs/design/draft.md").write_text("Draft", encoding="utf-8")
     document_git(repo, "add", "--", "docs/design/draft.md")
     documents = document_page(home, repo)
@@ -3186,6 +3195,7 @@ def test_links_and_submodules_are_not_offered(document_repo: tuple[DashboardHome
 
 
 @pytest.mark.integration
+@pytest.mark.parametrize("document_repo", ["sha1", "sha256"], indirect=True)
 def test_a_document_opens_as_it_was_committed(document_repo: tuple[DashboardHome, Path]) -> None:
     home, repo = document_repo
     name = "docs/design/Plan #1.txt"
@@ -3266,15 +3276,115 @@ def test_project_documents_show_in_a_shallow_clone(document_repo: tuple[Dashboar
 
 
 @pytest.mark.integration
+@pytest.mark.parametrize("kind", ["parent-path", "absolute-path", "long-name", "non-hex", "symbolic-branch"])
+def test_project_documents_refuse_a_crafted_head(document_repo: tuple[DashboardHome, Path], kind: str) -> None:
+    home, repo = document_repo
+    commit_document(repo, "docs/note.txt", "Fixture")
+    document = _project_docs.list_documents(repo).file("note.txt")
+    git = repo / ".git"
+    commit = document_git(repo, "rev-parse", "HEAD") + "\n"
+    branch = document_git(repo, "symbolic-ref", "HEAD")
+    (git / "config").write_text(commit, encoding="ascii")
+    absolute = home.root / "outside-ref"
+    absolute.write_text(commit, encoding="ascii")
+    (git / "refs/heads/alias").write_text(f"ref: {branch}\n", encoding="ascii")
+    heads = {
+        "parent-path": "ref: refs/heads/../../config",
+        "absolute-path": f"ref: {absolute.as_posix()}",
+        "long-name": "ref: refs/heads/" + "a" * 40000,
+        "non-hex": "z" * 40,
+        "symbolic-branch": "ref: refs/heads/alias",
+    }
+    (git / "HEAD").write_text(heads[kind] + "\n", encoding="utf-8")
+    documents = document_page(home, repo)
+    assert documents["failed"]
+    assert documents["message"] == "The documents could not be read from the last commit."
+    assert document.read(repo) == (None, "This file could not be read. Try again.")
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("loose", [False, True], ids=["head", "loose-ref"])
+def test_project_documents_bound_ref_reads(document_repo: tuple[DashboardHome, Path], loose: bool) -> None:
+    home, repo = document_repo
+    commit_document(repo, "docs/note.txt", "Fixture")
+    name = document_git(repo, "symbolic-ref", "HEAD") if loose else "HEAD"
+    ref = repo / ".git" / name
+    data = ref.read_bytes()
+    ref.write_bytes(data.ljust(1024, b" "))
+    assert not document_page(home, repo)["failed"]
+    ref.write_bytes(data.ljust(1025, b" "))
+    assert document_page(home, repo)["failed"]
+
+
+@pytest.mark.integration
+def test_project_documents_ignore_the_callers_git_environment(document_repo: tuple[DashboardHome, Path], monkeypatch: pytest.MonkeyPatch) -> None:
+    home, repo = document_repo
+    commit_document(repo, "docs/note.txt", "Local fixture")
+    other = home.project("other")
+    document_git(other, "init", "-q")
+    commit_document(other, "docs/other.txt", "Other fixture")
+    other_commit = document_git(other, "rev-parse", "HEAD")
+    monkeypatch.setenv("GIT_DIR", str(other / ".git"))
+    monkeypatch.setenv("GIT_WORK_TREE", str(other))
+    monkeypatch.setenv("GIT_OBJECT_DIRECTORY", str(other / ".git/objects"))
+    monkeypatch.setenv("GIT_ALTERNATE_OBJECT_DIRECTORIES", str(other / ".git/objects"))
+    (folder,) = document_page(home, repo)["folders"]
+    assert [file["name"] for file in folder["files"]] == ["note.txt"]
+    document = _project_docs.list_documents(repo).file("note.txt")
+    assert document.read(repo) == (b"Local fixture", None)
+    (repo / ".git/HEAD").write_text(f"{other_commit}\n", encoding="ascii")
+    assert document_page(home, repo)["failed"]
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    ("name", "setting"),
+    [
+        ("config", '[InClUdE]\n\tpath = "../other-config"\n'),
+        ("config.worktree", '[includeIf "gitdir:**"]\n\tpath = "../other-config"\n'),
+        ("config", '[includeIf\r"gitdir:**"]\n\tpath = "../other-config"\n'),
+        ("config", '[remote "fixture"]\n\tPrOmIsOr = true\n'),
+        ("config", "[extensions]\n\tpartialClone = fixture\n"),
+        ("config", "[credential]\n\thelper = fixture\n"),
+        ("config", "[lfs]\n\tfetchexclude = docs/note.txt\n"),
+        ("config", "[broken line\n"),
+    ],
+)
+def test_project_documents_ignore_git_settings(document_repo: tuple[DashboardHome, Path], name: str, setting: str) -> None:
+    home, repo = document_repo
+    commit_document(repo, "docs/note.txt", "Fixture")
+    git = repo / ".git"
+    (repo / "other-config").write_text("[broken include\n", encoding="utf-8")
+    with (git / name).open("ab") as config:
+        config.write(f"\n{setting}".encode())
+    (folder,) = document_page(home, repo)["folders"]
+    assert [file["name"] for file in folder["files"]] == ["note.txt"]
+    with ThreadPoolExecutor() as worker:
+        door = DashboardDoor(home.stores, home.inbox, worker, monotonic, limits_worker=worker, file_worker=worker)
+        response = door.render_file(repo_key(repo), "docs", "note.txt")
+    assert isinstance(response, Response)
+    assert response.status_code == 200
+    assert b"Fixture" in bytes(response.body)
+
+
+@pytest.mark.integration
+def test_project_documents_fail_when_a_blob_is_missing(document_repo: tuple[DashboardHome, Path]) -> None:
+    home, repo = document_repo
+    commit_document(repo, "docs/note.txt", "Fixture")
+    blob = document_git(repo, "rev-parse", "HEAD:docs/note.txt")
+    blob_file = repo / ".git" / "objects" / blob[:2] / blob[2:]
+    blob_file.chmod(0o600)
+    blob_file.unlink()
+    documents = document_page(home, repo)
+    assert documents["failed"]
+    assert documents["message"] == "The documents could not be read from the last commit."
+
+
+@pytest.mark.integration
 @pytest.mark.parametrize(
     ("layout", "entry"),
     [
-        ("config", "include"),
-        ("config.worktree", "includeIf"),
-        ("config", "includeIf CR"),
-        ("config", "promisor"),
-        ("config", "partialClone"),
-        ("config.worktree", "refStorage"),
+        ("reftable", ""),
         ("commondir", ""),
         ("alternates", ""),
         ("gitfile", ""),
@@ -3312,6 +3422,9 @@ def test_project_documents_refuse_redirected_git_storage(document_repo: tuple[Da
         (git / "objects").rename(elsewhere)
         (git / "objects/info").mkdir(parents=True)
         (git / "objects/info/alternates").write_text("../../../elsewhere\n", encoding="utf-8")
+    elif layout == "reftable":
+        (git / layout).mkdir()
+        (git / "config.worktree").write_text("[extensions]\n\trefStorage = reftable\n", encoding="utf-8")
     elif layout == "link":
         link = git / entry
         if link.is_dir():
@@ -3330,18 +3443,6 @@ def test_project_documents_refuse_redirected_git_storage(document_repo: tuple[Da
             if getattr(error, "winerror", None) != 1314:
                 raise
             pytest.skip("This system does not allow creating file symlinks.")
-    else:
-        if entry.startswith("include"):
-            elsewhere.write_text("[fixture]\n\tvalue = harmless\n", encoding="utf-8")
-            separator = "\r" if entry == "includeIf CR" else " "
-            section = "InClUdE" if entry == "include" else f'includeIf{separator}"gitdir:{git.as_posix()}"'
-            setting = f'\n [{section}]\n\tpath = "{elsewhere.as_posix()}"\n'
-        elif entry == "promisor":
-            setting = f'\n[remote "fixture"]\n\tPrOmIsOr = true\n\turl = "{elsewhere.as_posix()}"\n'
-        else:
-            setting = f"\n[extensions]\n\t{entry.swapcase()} = fixture\n"
-        with (git / layout).open("ab") as config:
-            config.write(setting.encode())
 
     start = Mock(side_effect=AssertionError("Document reads must check Git storage before spawning Git"))
     monkeypatch.setattr(subprocess, "Popen", start)
@@ -3402,6 +3503,7 @@ def test_other_pages_start_no_git_for_documents(place: DashboardHome, monkeypatc
 def test_document_listing_is_bounded_and_keeps_exact_readable_names(place: DashboardHome, monkeypatch: pytest.MonkeyPatch, overflow: bool) -> None:
     repo = place.project("shop")
     (repo / ".git").mkdir()
+    (repo / ".git/HEAD").write_text("a" * 40 + "\n", encoding="ascii")
 
     def receive(_command: list[str], _environment: dict[str, str], output: BytesIO, *, limit: int, label: str, **_options: object) -> tuple[int, bytes]:
         names = (b"docs/Plan\tA.txt", b"docs/plan\tA.txt", b"docs/\xff.txt", b"elsewhere.txt")

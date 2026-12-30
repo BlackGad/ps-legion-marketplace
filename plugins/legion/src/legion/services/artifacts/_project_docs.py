@@ -5,6 +5,7 @@ from dataclasses import dataclass, field
 from io import BytesIO
 from pathlib import Path
 from subprocess import TimeoutExpired
+from tempfile import TemporaryDirectory
 
 from legion.core._home import is_reparse, is_reparse_stat
 from legion.core._run import TransferLimitError, launch_environment, receive_bytes
@@ -15,8 +16,10 @@ NO_DOCUMENTS = "No documents are kept in Git here."
 DOCUMENTS_FAILED = "The documents could not be read from the last commit."
 LFS_POINTER = b"version https://git-lfs.github.com/spec/"
 _LIST_LIMIT = 4 * 1024**2
-_BLOB = re.compile(rb"100(?:644|755) blob ([0-9a-f]{40}|[0-9a-f]{64}) +([0-9]+)")
-_REDIRECTED_CONFIG = re.compile(rb'\[\s*include(?:if)?(?=[\s."\]])|\b(?:promisor|partialclone|refstorage)\b', re.IGNORECASE)
+_REF_LIMIT = 1024
+_OBJECT_ID = rb"[0-9a-fA-F]{40}(?:[0-9a-fA-F]{24})?"
+_BLOB = re.compile(rb"100(?:644|755) blob (" + _OBJECT_ID + rb") +(\S+)")
+_BRANCH = re.compile(rb"refs/heads/(?!.*(?:\.\.|@\{))[^\x00-\x20\x7f\\:~^?*\[]+")
 
 
 def _check_git_folder(git: Path) -> None:
@@ -24,9 +27,9 @@ def _check_git_folder(git: Path) -> None:
         raise OSError
     if any(is_reparse(git / name) for name in ("HEAD", "config", "config.worktree", "packed-refs", "shallow", "objects", "refs", "reftable")):
         raise OSError
-    if (git / "commondir").exists(follow_symlinks=False):
+    if (git / "commondir").exists(follow_symlinks=False) or (git / "reftable").is_dir():
         raise OSError
-    folders = [git / name for name in ("objects", "refs", "reftable") if (git / name).is_dir()]
+    folders = [git / name for name in ("objects", "refs") if (git / name).is_dir()]
     while folders:
         with os.scandir(folders.pop()) as entries:
             for entry in entries:
@@ -37,21 +40,59 @@ def _check_git_folder(git: Path) -> None:
                     folders.append(Path(entry.path))
     if (git / "objects/info/alternates").exists():
         raise OSError
-    for name in ("config", "config.worktree"):
-        config = git / name
-        if not config.exists():
-            continue
-        if not stat.S_ISREG(config.lstat().st_mode) or _REDIRECTED_CONFIG.search(config.read_bytes()):
+
+
+def _read_ref(path: Path) -> bytes:
+    with path.open("rb", buffering=0) as source:
+        data = source.read(_REF_LIMIT + 1)
+    if len(data) > _REF_LIMIT:
+        raise OSError
+    return data.strip()
+
+
+def _head_commit(git: Path) -> str:
+    head = git / "HEAD"
+    if not head.is_file():
+        raise OSError
+    commit = _read_ref(head)
+    if commit.startswith(b"ref:"):
+        ref = commit[4:].lstrip()
+        if not _BRANCH.fullmatch(ref) or any(not part or part.startswith(b".") for part in ref.split(b"/")):
             raise OSError
+        loose = git / os.fsdecode(ref)
+        try:
+            mode = loose.stat().st_mode
+            if stat.S_ISDIR(mode) and not any(loose.iterdir()):
+                raise FileNotFoundError
+            if not stat.S_ISREG(mode):
+                raise OSError
+            commit = _read_ref(loose)
+        except ValueError as error:
+            raise OSError from error
+        except FileNotFoundError:
+            packed = git / "packed-refs"
+            if not packed.is_file():
+                raise OSError from None
+            with packed.open("rb") as refs:
+                for line in refs:
+                    if not line.startswith((b"#", b"^")):
+                        candidate, _, name = line.rstrip(b"\r\n").partition(b" ")
+                        if name == ref:
+                            commit = candidate
+                            break
+    if not re.fullmatch(_OBJECT_ID, commit):
+        raise OSError
+    return commit.decode("ascii")
 
 
-def _git(main: Path, *args: str, limit: int, timeout: int = 10) -> bytes:
+def _git(main: Path, version: str = "", *, limit: int, timeout: int = 10) -> bytes:
     git = main / ".git"
     _check_git_folder(git)
+    commit = _head_commit(git)
+    args = ["cat-file", "blob", version] if version else ["ls-tree", "-r", "-z", "--long", commit, "--", "docs"]
     environment = {key: value for key, value in launch_environment().items() if not key.upper().startswith("GIT_")}
     environment.update(
-        GIT_DIR=str(git),
-        GIT_WORK_TREE=str(main),
+        GIT_OBJECT_DIRECTORY=str(git / "objects"),
         GIT_CONFIG_NOSYSTEM="1",
         GIT_CONFIG_GLOBAL=os.devnull,
         GIT_NO_REPLACE_OBJECTS="1",
@@ -59,8 +100,18 @@ def _git(main: Path, *args: str, limit: int, timeout: int = 10) -> bytes:
         GIT_ALLOW_PROTOCOL="",
         GIT_TERMINAL_PROMPT="0",
     )
-    command = ["git", "-C", str(main), "-c", "core.fsmonitor=false", *args]
-    with BytesIO() as output:
+    command = ["git", "-c", "core.fsmonitor=false", *args]
+    with TemporaryDirectory() as folder, BytesIO() as output:
+        isolated = Path(folder)
+        environment["GIT_DIR"] = folder
+        (isolated / "HEAD").write_text("ref: refs/heads/none\n", encoding="ascii")
+        (isolated / "objects").mkdir()
+        (isolated / "refs").mkdir()
+        sha256 = len(commit) == 64
+        config = f"[core]\n\trepositoryformatversion = {int(sha256)}\n\tbare = true\n"
+        if sha256:
+            config += "[extensions]\n\tobjectformat = sha256\n"
+        (isolated / "config").write_text(config, encoding="ascii")
         code, _ = receive_bytes(command, environment, output, limit=limit, timeout=timeout, label="Project documents")
         if code:
             raise OSError
@@ -78,10 +129,10 @@ class Document:
         if self.size > limit:
             return None, oversized
         try:
-            return _git(main, "cat-file", "blob", self.version, limit=limit), None
+            return _git(main, self.version, limit=limit), None
         except TransferLimitError:
             return None, oversized
-        except (OSError, TimeoutExpired):
+        except (OSError, TimeoutExpired, UnicodeError):
             return None, READ_FAILED
 
 
@@ -104,8 +155,8 @@ def list_documents(main: Path) -> ProjectDocuments:
     try:
         if not (main / ".git").exists(follow_symlinks=False):
             return ProjectDocuments(message=NO_DOCUMENTS)
-        listing = _git(main, "ls-tree", "-r", "-z", "--long", "HEAD", "--", "docs", limit=_LIST_LIMIT, timeout=3)
-    except (OSError, TimeoutExpired, TransferLimitError):
+        listing = _git(main, limit=_LIST_LIMIT, timeout=3)
+    except (OSError, TimeoutExpired, TransferLimitError, UnicodeError):
         return ProjectDocuments(message=DOCUMENTS_FAILED, failed=True)
     documents = ProjectDocuments()
     for record in listing.split(b"\0"):
@@ -113,12 +164,14 @@ def list_documents(main: Path) -> ProjectDocuments:
         match = _BLOB.fullmatch(metadata)
         if match is None or not name.startswith(b"docs/"):
             continue
+        version, size = match.groups()
+        if not size.isdigit():
+            return ProjectDocuments(message=DOCUMENTS_FAILED, failed=True)
         try:
             path = name[5:].decode("utf-8")
         except UnicodeDecodeError:
             continue
         if valid_document_path(path):
-            version, size = match.groups()
             documents.files.append(Document(path, int(size), version.decode("ascii")))
     if not documents.files:
         documents.message = NO_DOCUMENTS
