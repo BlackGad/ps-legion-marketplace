@@ -38,6 +38,13 @@ _WORDS = {
     "stopped": Cell("Stopped", role="low"),
     "lost": Cell("Lost", role="danger"),
 }
+_KINDS = {
+    "research": Cell("Research", role="id"),
+    "plan": Cell("Plan", role="id"),
+    "build": Cell("Build", mark="running", role="running"),
+    "check": Cell("Check", mark="review", role="review"),
+    None: Cell("Work", role="muted"),
+}
 
 
 def count(number: int, word: str) -> str:
@@ -71,11 +78,15 @@ def _clock(at: datetime, now: datetime) -> str:
     return activity_text(at, now, clock=True).removeprefix("today ")
 
 
+def _kind_in_state(run: DashboardRun) -> bool:
+    return run.state == "running" or (run.state == "overdue" and run.started is not None and run.kind is not None)
+
+
 def run_label(run: DashboardRun) -> Cell:
     if run.state in ("running", "overdue"):
-        word = Cell("In progress", role="review") if run.review else Cell("Running", role="running")
+        word = _KINDS[run.kind]
         if run.state == "running":
-            return word
+            return replace(word, mark=None)
         # Past its estimate. The colour says so, and the state names the plan.
         return Cell("Starting" if run.started is None else word.text, role="low")
     word = _WORDS[run.state]
@@ -87,7 +98,8 @@ def state(run: DashboardRun, now: datetime) -> Cell:
     if run.state not in ("running", "overdue"):
         return label
     planned = f", planned {run.expected_minutes} !" if run.state == "overdue" else ""
-    return replace(label, text=f"{label.text} {duration(run, now)} min{planned}")
+    prefix = f"{label.text} " if run.started is None or _kind_in_state(run) else ""
+    return replace(label, text=f"{prefix}{duration(run, now)} min{planned}")
 
 
 def chat_state(chat: DashboardConversation, now: datetime) -> Cell:
@@ -99,8 +111,6 @@ def chat_state(chat: DashboardConversation, now: datetime) -> Cell:
 def _short_state(item: Work, status: Cell) -> Cell:
     if isinstance(item, DashboardConversation):
         return replace(status, text=status.text.removeprefix("active "))
-    if item.state in ("running", "overdue"):
-        return replace(status, text=status.text.removeprefix(run_label(item).text + " "))
     if item.ended:
         return Cell("not closed", role="low") if item.state == "done" else replace(status, text=status.text.lower(), parts=[])
     return status
@@ -116,6 +126,7 @@ def browser_work(data: Dashboard) -> dict[str, JsonValue]:
     for run in data.runs or []:
         value = state(run, data.read_at)
         labels: dict[str, JsonValue] = {
+            "runKind": run.kind,
             "label": plain_label(value),
             "color": value.role,
             "state": plain_label(run_label(run)),
@@ -125,6 +136,9 @@ def browser_work(data: Dashboard) -> dict[str, JsonValue]:
         if run.ended:
             short = _short_state(run, value)
             labels.update(endLabel=short.text, endColor=short.role)
+        if not _kind_in_state(run):
+            kind = _KINDS[run.kind]
+            labels.update(kindNote=kind.text, kindColor=kind.role)
         if run.task_key:
             label, milestone = _task_detail(data, run.task_key, projects.get(run.project) if run.project else None)
             labels["taskLabel"] = label.text
@@ -260,7 +274,7 @@ class WorkCells:
         if needs:
             found.append((Cell("Your decision · session", role="owner"), needs))
         if members:
-            found.append((Cell(count(len(members), "member"), role="running"), [f"{'⬡' if run.review else '■'} {run.title}" for run in members]))
+            found.append((Cell(count(len(members), "member"), role="running"), [f"{_KINDS[run.kind].text} · {run.title}" for run in members]))
         if not found and chat.window and chat.working is False and self.waits_unknown():
             found.append((Cell("Not known", role="muted"), []))
         return found
@@ -285,12 +299,12 @@ class WorkCells:
     # On a project's Now a window says who it is, its state and what it waits for. The story stands above.
     def row(self, item: Work, *, hide_guardian: bool = False, details: bool = True, now: bool = False) -> BoxRow:
         run = isinstance(item, DashboardRun)
-        title = (item.title or item.id) if run else (item.title or "Untitled conversation")
+        title = item.title if run else (item.title or "Untitled conversation")
         status = state(item, self.data.read_at) if run else chat_state(item, self.data.read_at)
         short = _short_state(item, status)
-        mark = "review" if run and item.review else "running" if run else "bullet"
-        mark_role = status.role if not run or item.ended else "review" if item.review else "running"
-        label = Cell(parts=[Cell(mark=mark, role=mark_role), Cell(" "), Cell(title, role="strong")])
+        kind = _KINDS[item.kind] if run else Cell(mark="bullet", role=status.role)
+        marks = [Cell(mark=kind.mark, role=status.role if run and item.ended else kind.role), Cell(" ")] if kind.mark else []
+        label = Cell(parts=[*marks, Cell(title, role="strong")])
         guardian = Cell(self.names.get(self.guardian(item), self.guardian(item)), role="guardian")
         account = self.account(item)
         if now and not run:
@@ -299,6 +313,10 @@ class WorkCells:
             notes = [Cell("  ", parts=[waiting])] if waiting else []
         else:
             meta = [] if hide_guardian else [guardian]
+            if run and not _kind_in_state(item):
+                if meta:
+                    meta.insert(0, Cell(" · ", role="muted"))
+                meta.insert(0, replace(kind, mark=None))
             # Without its Guardian the row says what it is.
             if not run and hide_guardian:
                 meta.insert(0, Cell(OPEN_CHAT, role="muted"))
@@ -331,7 +349,7 @@ class WorkCells:
     def detail(self, item: Work, title: str, status: Cell, guardian: Cell, account: Cell, project: DashboardProject | None) -> View:
         now = self.data.read_at
         run = isinstance(item, DashboardRun)
-        lines: list[str | Cell] = [Cell("Work" if run else "Conversation", role="muted"), Cell(title, role="strong"), status]
+        lines: list[str | Cell] = [_KINDS[item.kind] if run else Cell("Conversation", role="muted"), Cell(title, role="strong"), status]
         if not run:
             lines.extend(self.told(item))
         facts = {"Guardian": guardian, "Account": account if item.account else Cell("Not known", role="muted")}

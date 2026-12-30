@@ -174,8 +174,8 @@ Legion views ──────────────────────�
 | Account | `●` and name in the colour of its tool. Other accounts of the same subscription stand below it with `↳`, muted. Without colour the tool's name appears before the account or in the existing Tool column |
 | Warning in a number | A red `!` after it. An emoji is not equally wide in every terminal |
 | Current choice | Amber `❯` and a dark blue row. Every value keeps its colour |
-| Work that runs | Cyan `■`, with a word such as `Running` |
-| Review | Violet `⬡`, with a word such as `In progress` |
+| Build run | Cyan `■` and the word `Build` |
+| Check run | Violet `⬡` and the word `Check` |
 | Handoff | Cyan `≡`, with a word such as `Saved` |
 | Result | Green, sand or red word |
 | Something to choose, such as `Limits` or `+ New session` | Light blue. A `+` says that it creates something |
@@ -1042,7 +1042,6 @@ The dashboard replaces these general rules:
 | The title of a section is cyan | It has the Heading colour |
 | The current choice has an amber `❯` | `❯` and the title have the Action colour, on Surface. A removed row keeps its dimmed colours. In the terminal the pointer marks the row, brackets mark the active filter and `▸` marks the open file |
 | Lists have no frame | In the terminal each area has a quiet frame |
-| Work that runs says `Running`, a review `In progress` | [The kind of the task](#kinds-and-icons) |
 | The name of an account has the colour of its tool | In "Accounts at work" only the dot has it, and the name is Quiet |
 
 ### Marks of a state
@@ -1066,14 +1065,14 @@ In the browser each kind has one icon. It stands in a column of its own, 18 pixe
 
 That column holds something else in three places: the state in Goals, the star in Artifacts and the kind of the task in Now.
 
-A task that runs also has a kind, named after the result the owner gets. Each run names its kind when it starts: the field `kind` of the request is required. It changes only the word and the icon, not what the member may write.
+**Built.** Each run names its kind and gives the outcome a plain one-line title when it starts. The kind gives Now its word and icon. A commit selects a review for any kind. An older run with no kind shows Work in a neutral colour.
 
 | Kind of a task | The owner gets | Browser | Terminal |
 | --- | --- | --- | --- |
-| Research | An answer | [Open](#open-points) | Only the word `Research`, in the ID colour |
-| Plan | A decision | [Open](#open-points) | Only the word `Plan`, in the ID colour |
+| Research | An answer | Magnifying glass in the ID colour | Only the word `Research`, in the ID colour |
+| Plan | Something to decide on | Short list in the ID colour | Only the word `Plan`, in the ID colour |
 | Build | Something that works. Repairs are Build too | Cyan circle with a triangle | `■` and `Build` in cyan |
-| Check | A verdict | Violet eye | `⬡` and `Check` in violet |
+| Check | A verdict from fresh eyes | Violet eye | `⬡` and `Check` in violet |
 
 Research and Plan have no sign in the terminal, because `○` is a step to come and `◇` looks like the owner's diamond.
 
@@ -1086,6 +1085,8 @@ The icons are outlines without a fill, drawn in a box of 16 by 16 with a stroke 
 <!-- milestone: a flag --><path d="M4 14.5V2"/><path d="M4 2.5h8.5l-2.2 3 2.2 3H4"/>
 <!-- task: a square with a tick --><rect x="2.5" y="2.5" width="11" height="11" rx="2.5"/><path d="M5.3 8.2l2 2 3.6-4.2"/>
 <!-- backlog item: a tray with two sheets --><path d="M2.5 9.5v3a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1v-3"/><path d="M2.5 9.5h3.2l1 1.8h2.6l1-1.8h3.2"/><path d="M4 6.5h8M5 3.5h6"/>
+<!-- Research --><circle cx="6.9" cy="6.9" r="4.6"/><path d="M10.4 10.4l3.6 3.6"/>
+<!-- Plan --><path d="M6 4h7.5M6 8h7.5M6 12h5"/><path d="M2.6 4h.3M2.6 8h.3M2.6 12h.3" stroke-width="2"/>
 <!-- Build --><circle cx="8" cy="8" r="6.2"/><path d="M6.6 5.4l4 2.6-4 2.6z"/>
 <!-- Check --><path d="M1.5 8S4 3.8 8 3.8 14.5 8 14.5 8 12 12.2 8 12.2 1.5 8 1.5 8z"/><circle cx="8" cy="8" r="1.9"/>
 <!-- In work --><circle cx="8" cy="8" r="6"/><circle cx="8" cy="8" r="2.6"/>
@@ -1427,7 +1428,6 @@ In the terminal both use the same places with quiet frames, also **proposed**.
 
 ### Open points
 
-- **Browser icons for Research and Plan.** They have none yet. Recommendation: draw one for each, in the ID colour.
 - **Filter keys and a custom range in the terminal.** Left and Right already move between columns, and nothing says how to enter two dates. Recommendation: Left and Right change the filter while the focus is on the list, and Enter on Custom range asks for the dates.
 - **From how many runs the rows get shorter.** Recommendation: from ten on a page.
 - **"From GitHub" in Backlog.** The data of the page does not say it. Recommendation: first settle whether it means asked for there or tracked there, then add the filter.

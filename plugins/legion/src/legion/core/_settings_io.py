@@ -96,14 +96,6 @@ def load_or_empty(home: Path, *, references: bool = True) -> PersonalisationSett
     return _load(home, references=references)
 
 
-# Unreadable settings leave the story off.
-def guardian_story(home: Path) -> bool:
-    try:
-        return load_or_empty(home, references=False).guardian_story
-    except SettingsError:
-        return False
-
-
 def _retired_document(path: Path) -> _validate.PersonalisationDocument | None:
     try:
         if not path.is_file():
