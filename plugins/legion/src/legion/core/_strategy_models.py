@@ -208,7 +208,7 @@ class ClosedItem(_Model):
     parent: str = ""
     # The full time, known from a history file only.
     closed: SkipJsonSchema[Optional[str]] = Field(default=None, exclude=True)
-    # When the work was finished, or filed if the file does not say. Unknown for a table row.
+    # When work was finished. Unknown without a usable timestamp in the file.
     finished: SkipJsonSchema[Optional[datetime]] = Field(default=None, exclude=True)
     # What the history file holds inside the item, such as "5 tasks".
     inside: SkipJsonSchema[str] = Field(default="", exclude=True)

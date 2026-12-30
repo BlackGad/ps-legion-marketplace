@@ -263,7 +263,7 @@ function showPanel(render, file) {
   panel.scrollTop = scroll;
 }
 
-function closePanel(refresh = true) {
+function closePanel(refresh = true, returnFocus = true) {
   const before = readPlace();
   if (panel.open) panel.close();
   const focus = find(addresses[0]?.source);
@@ -277,7 +277,7 @@ function closePanel(refresh = true) {
   view.querySelector("[data-selected]")?.removeAttribute("data-selected");
   details.replaceChildren();
   filterPacks();
-  restoreFocus(focus);
+  if (returnFocus) restoreFocus(focus);
   remember();
   if (refresh && readPlace() !== before) navigate();
 }
@@ -1071,53 +1071,78 @@ function replaceFile(file, answer, node) {
   panel.scrollTop = scroll;
 }
 
-function historyPreview(preview, _id, row) {
+function historyPreview(preview, row) {
   const openedFile = historyPage?.opened;
   const loaded = openedFile && openedFile.address === row.place;
-  const kind = {goal:"Goal", milestone:"Milestone", task:"Task", backlog:"Backlog item"}[row.kind];
-  element("p", preview, [kind, row.outcome, row.time || row.when].join(" · "), "muted");
+  element("p", preview, row.meta, "muted");
   const lines = loaded ? openedFile.lines || [] : [];
-  const label = row.outcome === "removed" ? "Why it was removed" : "What came out";
-  if (row.why && (row.legacy || !lines.some(line => line.text === label))) {
-    element("h4", preview, label);
-    element("p", preview, row.why);
-  }
-  if (!loaded) {
-    if (row.place) element("p", preview, historyPage.failed === row.place ? historyPage.problem : "Loading…", "muted history-loading");
-  }
-  for (const line of lines) {
+  for (const line of [...(row.fallback || []), ...lines]) {
     if (line.parts) formattedText(line.role === "owner" ? element("div", preview, null, "list-quote") : preview, line);
     else element(line.role === "strong" ? "h4" : "div", preview, line.text, "history-text");
   }
+  if (!loaded && row.place) element("p", preview, historyPage.failed === row.place ? historyPage.problem : "Loading…", "muted history-loading");
   packLinks(itemPacks(row.item), preview);
 }
 
-function historyRange(today) {
-  const range = element("div", view, null, "history-range");
-  for (const [i, label] of ["From", "To"].entries()) {
-    const input = element("input", element("label", range, label));
-    input.type = "date";
-    input.min = "0001-01-01";
-    input.max = "9999-12-31";
-    input.dataset.id = "date:" + i;
-    input.value = rangeDates[i] ?? today;
-    input.onchange = () => {
-      rangeDates[i] = input.validity.valid ? input.value : "";
-      if (rangeDates.every(Boolean)) {
-        rangeDates.sort();
-        appliedDates = [...rangeDates];
-        listFilter = "custom";
-        draw();
-      }
-    };
+const rangeEditor = element("div", view, null, "history-range");
+rangeEditor.hidden = true;
+const dateInputs = ["From", "To"].map((label, index) => {
+  const input = element("input", element("label", rangeEditor, label));
+  input.type = "date";
+  input.min = "0001-01-01";
+  input.max = "9999-12-31";
+  input.dataset.id = "date:" + index;
+  let typing = false;
+  input.onkeydown = event => {
+    if (event.key === "Enter" && typing) {
+      event.preventDefault();
+      typing = false;
+      applyRange(false);
+    } else if (/^[0-9]$|^(Backspace|Delete|ArrowUp|ArrowDown)$/.test(event.key)) {
+      typing = true;
+    }
+  };
+  // Native date inputs emit change for intermediate years as the user types.
+  input.onchange = () => { if (!typing) applyRange(!dateInputs.includes(document.activeElement)); };
+  input.onblur = event => {
+    typing = false;
+    applyRange(!dateInputs.includes(event.relatedTarget));
+  };
+  return input;
+});
+
+function matchesList(row) {
+  return listFilter === "custom" ? appliedDates[0] <= row.day && row.day <= appliedDates[1] : row.tags.includes(listFilter);
+}
+
+function closeFilteredPreview(rows, returnFocus = true) {
+  const row = rows.find(row => row.id === (addresses[0]?.root || addresses[0]?.id));
+  if (row && !matchesList(row)) closePanel(true, returnFocus);
+}
+
+function applyRange(sortFields) {
+  if (rangeEditor.hidden || listFilter !== "custom" || !selection.endsWith("/history")) return;
+  rangeDates = dateInputs.map(input => input.validity.valid ? input.value : "");
+  if (!rangeDates.every(Boolean)) return;
+  const sorted = [...rangeDates].sort();
+  const changedRange = sorted.some((day, index) => day !== appliedDates[index]);
+  appliedDates = sorted;
+  if (sortFields) {
+    rangeDates = [...appliedDates];
+    dateInputs.forEach((input, index) => {
+      if (input.value !== rangeDates[index]) input.value = rangeDates[index];
+    });
   }
+  if (changedRange) {
+    closeFilteredPreview(historyPage.rows || [], false);
+    draw();
+  } else remember();
 }
 
 function listView(page, name) {
   const filters = element("div", view, null, "list-filters");
   const rows = page.rows || [];
   const history = name === "history";
-  const matches = row => listFilter === "custom" ? appliedDates[0] <= row.day && row.day <= appliedDates[1] : row.tags.includes(listFilter);
   for (const filter of page.filters) {
     const node = button(filters, "filter:" + filter.id, filter.label, () => {
       if (filter.id === "custom" && !rangeDates.length) {
@@ -1125,19 +1150,22 @@ function listView(page, name) {
         rangeDates = [...appliedDates];
       }
       listFilter = filter.id;
-      const row = rows.find(row => row.id === (addresses[0]?.root || addresses[0]?.id));
-      if (!history && row && !matches(row)) closePanel();
+      closeFilteredPreview(rows);
       draw();
       find("filter:" + filter.id)?.focus({preventScroll:true});
     });
     node.setAttribute("aria-pressed", String(filter.id === listFilter));
     if (filter.count != null) element("span", node, filter.count);
   }
-  if (history && listFilter === "custom") historyRange(page.today);
+  if (history && listFilter === "custom") {
+    if (rangeEditor.hidden) dateInputs.forEach((input, i) => { input.value = rangeDates[i] ?? page.today; });
+    rangeEditor.before(...[...view.children].filter(child => child !== rangeEditor && child !== packSearch));
+    rangeEditor.hidden = false;
+  }
   const layout = element("div", view, null, "list-view");
   if (history) layout.setAttribute("data-history", "");
   const list = element("div", layout, null, "list-rows");
-  const visible = rows.filter(matches);
+  const visible = rows.filter(matchesList);
   if (!visible.length) {
     const unfiltered = history ? !rows.length : listFilter === "all";
     const unknown = page.read_failed && (!history || !rows.length);
@@ -1158,7 +1186,7 @@ function listView(page, name) {
       openDetail({id:row.id, place:row.place, source});
       remember();
       find("close-preview")?.focus({preventScroll:true});
-    }, "it" + (name === "goals" ? " goal-state " + row.mark : row.outcome === "removed" ? " off" : ""));
+    }, "it" + (name === "goals" ? " goal-state " + row.mark : row.value === "removed" ? " off" : ""));
     node.setAttribute("aria-expanded", "false");
     node.append($("#kind-" + row.mark).content.cloneNode(true));
     const text = element("span", node);
@@ -1176,13 +1204,8 @@ function drawListPreview(page, render, previousPreview) {
   const goals = render === goalsPreview;
   const history = render === historyPreview;
   const missing = history && address.place && page.unavailable === address.place;
-  if (history && address.place && page.failed === address.place && previousPreview?.dataset.row === address.id) {
-    list.append(previousPreview);
-    const message = previousPreview.querySelector(".history-loading") || element("p", previousPreview, null, "muted history-loading");
-    message.textContent = page.problem;
-    find(address.source)?.setAttribute("aria-expanded", "true");
-    return true;
-  }
+  const failed = history && address.place && page.failed === address.place;
+  const keepPreview = previousPreview?.dataset.row === address.id;
   const listed = page.preview && (goals ? page.requested === address.id : page.preview.id === address.id) ? page.preview : null;
   const root = goals ? listed?.id || address.root || address.id : address.id;
   if (goals && listed) {
@@ -1197,9 +1220,16 @@ function drawListPreview(page, render, previousPreview) {
     remember();
   }
   const old = list.querySelector(".list-preview");
-  if ((!row && !(goals && opened)) || (goals && page.requested === address.id && !opened)) {
+  if ((failed && keepPreview) || (!row && !(goals && opened)) || (goals && page.requested === address.id && !opened)) {
     if (!missing && (page.read_failed || (goals && page.requested !== address.id))) {
-      if (previousPreview?.dataset.row === address.id) list.append(previousPreview);
+      if (keepPreview) {
+        list.append(previousPreview);
+        if (failed) {
+          const message = previousPreview.querySelector(".history-loading") || element("p", previousPreview, null, "muted history-loading");
+          message.textContent = page.problem;
+          find(address.source)?.setAttribute("aria-expanded", "true");
+        }
+      }
       return true;
     }
     closePanel(false);
@@ -1217,7 +1247,7 @@ function drawListPreview(page, render, previousPreview) {
   preview.setAttribute("aria-label", title);
   button(preview, "close-preview", "×", () => closePanel(), "list-close").setAttribute("aria-label", "Close preview");
   element("h2", preview, title);
-  if (opened) render(preview, address.id, opened);
+  if (opened) render(preview, opened, address.id);
   else element("p", preview, "Loading…", "muted");
   preview.scrollTop = previewScroll;
   if (goals && opened && previousPreview?.dataset.target !== address.id && address.id !== root) {
@@ -1228,7 +1258,7 @@ function drawListPreview(page, render, previousPreview) {
   return true;
 }
 
-function backlogPreview(preview, id, opened) {
+function backlogPreview(preview, opened) {
   element("p", preview, "Parked " + opened.day, "muted");
   for (const {label, text} of opened.sections || []) {
     if (!text?.parts?.length) continue;
@@ -1236,10 +1266,10 @@ function backlogPreview(preview, id, opened) {
     formattedText(label === "Your words" ? element("div", preview, null, "list-quote") : preview, text);
   }
   if (opened.error) element("p", preview, opened.error, "muted");
-  packLinks(itemPacks(id.slice("backlog:".length)), preview);
+  packLinks(itemPacks(opened.id.slice("backlog:".length)), preview);
 }
 
-function goalsPreview(preview, id, opened) {
+function goalsPreview(preview, opened, id) {
   element("p", preview, opened.kind + " · " + opened.status, "muted");
   if (opened.description) element("p", preview, opened.description);
   for (const [label, text] of [["Why it is paused", opened.pause], ["Waiting for", opened.waiting]]) {
@@ -1615,7 +1645,8 @@ function draw() {
     summary.append(...[...current.childNodes].map(child => child.cloneNode(true)));
     summary.setAttribute("aria-label", current.getAttribute("aria-label"));
   }
-  for (const child of [...view.children]) if (child !== packSearch) view.removeChild(child);
+  for (const child of [...view.children]) if (child !== packSearch && child !== rangeEditor) view.removeChild(child);
+  if (page !== "history" || listFilter !== "custom") rangeEditor.hidden = true;
   packSearch.hidden = !(group && page === "artifacts" && artifacts?.owner === groupKey.replace(/^project:/, ""));
   view.className = "";
   packCard = packEmpty = null;
@@ -1626,7 +1657,7 @@ function draw() {
   } else if (group) focusView(group);
   else allWork();
   if (!drawPanel(previousPreview)) focus = selection;
-  if (focus && (focus !== "pack-search" || packSearch.hidden)) restoreFocus(find(focus === "pack-search" ? selection : focus));
+  if (focus && !dateInputs.includes(document.activeElement) && (focus !== "pack-search" || packSearch.hidden)) restoreFocus(find(focus === "pack-search" ? selection : focus));
   main.scrollTop = top;
   nav.scrollTop = offset;
   if (current && current.dataset.id !== markedPage) {
@@ -1822,14 +1853,6 @@ async function read() {
     }
     data = answer.data;
     ({known, work:display = {}, project:projectView, history:historyPage, artifacts, roles, guardian_repairs:guardianRepairs, quiet:quietIds = [], needs:overviewNeeds, overview} = answer.display);
-    if (historyPage) {
-      historyPage.rows = (historyPage.days || []).flatMap(day => day.rows.map(row => ({
-        ...row, day:day.id, group:day.id, group_label:day.label, group_date:day.date,
-        id:"history:" + row.id, place:row.address, mark:row.kind,
-        subtitle:row.why || row.inside, value:row.outcome, tally:row.time, tags:day.tags,
-      })));
-      historyPage.read_failed = Boolean(historyPage.has_problems || historyPage.failed);
-    }
     work = (data.runs || []).map(run => ({...run, uid:"run:" + run.id, projects:run.project ? [run.project] : []}));
     for (const g of data.guardians) {
       for (const chat of g.conversations) if (chat.window) work.push({...chat, uid:"chat:" + chat.session + ":" + chat.id, guardian:g.id});
@@ -1876,6 +1899,7 @@ async function openView() {
   const code = opening.get("code"), current = ++attempt;
   key = null;
   listFilter = "all";
+  rangeEditor.hidden = true;
   packSearch.value = "";
   quota = null;
   quotaDue = 0;

@@ -28,9 +28,9 @@ from legion.reports._dashboard_goals import goal_preview, goals_page
 from legion.reports._dashboard_history import (
     HISTORY_EMPTY,
     MarkdownText,
-    history_days,
     history_detail,
     history_filters,
+    history_rows,
 )
 from legion.reports._dashboard_lists import backlog_page, backlog_preview
 from legion.reports._dashboard_needs import need_summary
@@ -370,20 +370,21 @@ class DashboardDoor:
             }
             if details.history is not None:
                 opened = details.history.opened
-                days = history_days(details, {}, today)
+                content = history_detail(details)
+                rows = history_rows(details, today, content)
                 display["history"] = {
-                    "days": days,
-                    "filters": history_filters(days),
+                    "rows": rows,
+                    "filters": history_filters(rows),
                     "today": today.isoformat(),
                     "empty": HISTORY_EMPTY,
                     "badge": list_badge(len(details.history.items), details.history.problems),
-                    "has_problems": bool(details.history.problems),
+                    "read_failed": bool(details.history.problems or (opened and opened.problem and not opened.missing)),
                     "unavailable": place if opened and opened.missing else None,
                     "failed": place if opened and opened.problem and not opened.missing else None,
                     "problem": opened.problem if opened and not opened.missing else None,
                     "opened": {
                         "address": place,
-                        "lines": history_detail(details),
+                        "lines": content,
                     }
                     if opened and not opened.problem
                     else None,

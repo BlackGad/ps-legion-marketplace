@@ -102,7 +102,7 @@ shell.removeChild = node => {
 };
 const searchInput = () => shellChildren.find(node => node.tag === "input" && !node.hidden);
 page.querySelectorAll = selector => {
-  if (selector === "[data-id]") return [...made.slice(navStart), ...shellChildren];
+  if (selector === "[data-id]") return [...made.slice(navStart), ...shellChildren, ...made.filter(node => node.type === "date" && within(node, shell))];
   if (selector.startsWith("nav summary, nav button")) {
     return made.slice(shown).filter(node => node.tag === "button" && !["pack-pin", "pack-tag"].includes(node.className) && node.parentElement.hidden !== true);
   }
@@ -113,6 +113,7 @@ page.activeElement = {dataset: {id: scenario.focus}, closest: () => null};
 globalThis.getSelection = () => ({isCollapsed: true});
 globalThis.getComputedStyle = () => ({visibility: scenario.coveredList ? "hidden" : "visible"});
 const listScroll = [];
+const dateEditors = new Map();
 page.createElement = tag => {
   const node = made[made.push(anything()) - 1];
   node.tag = tag;
@@ -263,6 +264,21 @@ process.once("beforeExit", async () => {
       const field = find(id);
       field.value = day;
       field.onchange();
+    } else if (action === "date-key") {
+      const [id, key, day] = value;
+      const field = find(id);
+      if (!dateEditors.has(id)) dateEditors.set(id, field);
+      field.focus();
+      field.onkeydown?.({key, preventDefault() {}});
+      if (day !== null) {
+        field.value = day;
+        field.onchange();
+      }
+    } else if (action === "date-blur") {
+      const from = page.activeElement;
+      const next = find(value);
+      next.focus();
+      from.onblur({relatedTarget:next});
     } else if (action === "tag") {
       made.slice(shown).find(node => node.tag === "button" && node.textContent === value)?.onclick();
     } else if (action === "key") {
@@ -297,7 +313,8 @@ process.once("beforeExit", async () => {
       now: visible.filter(node => String(node.dataset.id).startsWith("now/run:")).map(node => node.dataset.id),
       nowOpen: visible.find(node => node.dataset.id === "fold:now")?.parentElement.open,
       days: visible.filter(node => typeof node.dataset.day === "string").map(day => made.find(node => node.parentElement === day && node.tag === "h2")?.textContent),
-      dates: visible.filter(node => node.type === "date").map(node => node.value),
+      dates: ["date:0", "date:1"].map(find).filter(node => node && within(node, shell) && !node.parentElement.parentElement.hidden).map(node => node.value),
+      dateEditing: [...dateEditors].map(([id, node]) => [find(id) === node, page.activeElement === node]),
       selection, opened: addresses[0]?.source ?? null, focus: focused.at(-1) ?? null,
     });
   }
@@ -714,7 +731,39 @@ def test_project_pages_list_every_item_and_survive_a_reload(tmp_path: Path, page
 
 
 def history_rows(reading: dict) -> list[dict]:
-    return [row for day in reading["display"]["history"]["days"] for row in day["rows"]]
+    return reading["display"]["history"]["rows"]
+
+
+@pytest.mark.integration
+def test_history_keeps_the_native_date_editor_during_typing_and_refresh(tmp_path: Path) -> None:
+    place = DashboardHome(tmp_path)
+    shop = place.project("shop")
+    archive_work(shop, "goal", GOAL)
+    address = f"{repo_key(shop)}/history"
+    reading = browser_read(place, address)
+    reading["display"]["history"]["today"] = "2026-07-27"
+    updated = browser_read(place, address)
+    updated["display"]["history"]["today"] = "2026-07-28"
+    steps = [
+        ("open", "filter:custom"),
+        ("date-key", ["date:0", "2", "0002-07-19"]),
+        ("date-key", ["date:0", "0", "0020-07-19"]),
+        ("refresh", updated),
+        ("date-key", ["date:0", "2", "0202-07-19"]),
+        ("date-key", ["date:0", "6", "2026-07-19"]),
+        ("date-key", ["date:0", "Enter", None]),
+        ("date-key", ["date:1", "3", "2026-07-03"]),
+        ("date-key", ["date:1", "Enter", None]),
+        ("date-blur", "filter:custom"),
+    ]
+    result = opened(tmp_path, stored=json.dumps({"key": "k", "selection": f"project:{address}"}), answer=reading, findSteps=steps)
+    first, second, refreshed, third, fourth, committed, _, reversed_range, blurred = result["findResults"][1:]
+    assert all(step["dateEditing"] == [[True, True]] for step in (first, second, refreshed, third, fourth, committed))
+    assert refreshed["dates"] == ["0020-07-19", "2026-07-27"]
+    assert all(step["days"] == [] for step in (first, second, refreshed, third, fourth))
+    assert len(committed["days"]) == 1
+    assert reversed_range["dates"] == ["2026-07-19", "2026-07-03"]
+    assert blurred["dates"] == ["2026-07-03", "2026-07-19"]
 
 
 @pytest.mark.integration
@@ -727,29 +776,38 @@ def test_history_dates_swap_and_a_link_opens_outside_the_week(tmp_path: Path) ->
     address = f"{repo_key(shop)}/history"
     reading = browser_read(place, address)
     reading["display"]["history"]["today"] = "2026-07-27"
-    [first, second] = reading["display"]["history"]["days"]
+    [first, second] = history_rows(reading)
     first["tags"] = second["tags"] = ["all"]
-    [entry] = first["rows"]
+    entry = first
     stored = json.dumps({"key": "k", "selection": f"project:{address}"})
     result = opened(
         tmp_path,
         stored=stored,
         answer=reading,
-        findSteps=[("open", "filter:custom"), ("date", ["date:0", first["id"]]), ("date", ["date:1", second["id"]])],
+        findSteps=[("open", "filter:custom"), ("date", ["date:0", first["day"]]), ("date", ["date:1", second["day"]])],
     )
     empty, _, picked = result["findResults"]
     assert empty["days"] == []
     assert "No matching items" in result["texts"]
-    assert picked["dates"] == [second["id"], first["id"]]
-    assert picked["days"] == [first["label"], second["label"]]
+    assert picked["dates"] == [second["day"], first["day"]]
+    assert picked["days"] == [first["group_label"], second["group_label"]]
     assert all(step["requests"] == 0 for step in result["findResults"])
 
-    detail = browser_read(place, entry["address"])
-    detail["display"]["history"]["days"][0]["tags"] = ["all"]
-    direct = opened(tmp_path, hash="#place=" + entry["address"], stored=stored, answer=detail)
+    detail = browser_read(place, entry["place"])
+    history_rows(detail)[0]["tags"] = ["all"]
+    direct = opened(tmp_path, hash="#place=" + entry["place"], stored=stored, answer=detail)
     assert direct["days"] == []
     assert direct["preview"] == "Shop work"
-    assert direct["opened"] == "history:" + entry["id"]
+    assert direct["opened"] == entry["id"]
+
+    filtered = opened(
+        tmp_path,
+        stored=stored,
+        answer=reading,
+        findSteps=[("open", "filter:all"), ("open", entry["id"]), ("open", "filter:custom")],
+    )
+    assert filtered["findResults"][-2]["opened"] == entry["id"]
+    assert filtered["findResults"][-1]["opened"] is None
 
 
 @pytest.mark.integration
@@ -876,12 +934,12 @@ def test_legacy_rows_with_blank_fields_render_in_the_project_and_history(tmp_pat
 
     address = f"{key}/history"
     reading = browser_read(place, address)
-    row = next(row for row in history_rows(reading) if row["kind"] == "goal")
+    row = next(row for row in history_rows(reading) if row["mark"] == "goal")
     history = opened(
         tmp_path,
         stored=json.dumps({"key": "k", "by": "project", "selection": f"project:{address}", "listFilter": "all"}),
         answer=reading,
-        click=(f"history:{row['id']}",),
+        click=(row["id"],),
     )
     assert history["status"] == ""
     later, earlier = history["days"]
@@ -974,8 +1032,8 @@ def test_history_rows_sharing_a_note_keep_their_own_identity_on_redraw(tmp_path:
         tmp_path,
         stored=json.dumps({"key": "k", "by": "project", "selection": f"project:{address}", "listFilter": "all"}),
         answer=listing,
-        detailAnswer=browser_read(place, first["address"]),
-        click=(f"history:{first['id']}",),
+        detailAnswer=browser_read(place, first["place"]),
+        click=(first["id"],),
     )
     assert result["panelTitles"] == ["First", "First"]
     assert "First result" in result["texts"]
@@ -984,7 +1042,7 @@ def test_history_rows_sharing_a_note_keep_their_own_identity_on_redraw(tmp_path:
     assert "removed" in result["texts"]
     twins = [row for row in rows if row["title"] == "Same task"]
     for twin in twins:
-        key = "history:" + twin["id"]
+        key = twin["id"]
         selected = opened(
             tmp_path,
             stored=json.dumps({"key": "k", "selection": f"project:{address}", "listFilter": "all"}),
@@ -994,7 +1052,7 @@ def test_history_rows_sharing_a_note_keep_their_own_identity_on_redraw(tmp_path:
         restored = opened(tmp_path, stored=selected["stored"][TAB], answer=listing)
         assert restored["opened"] == key
         assert restored["preview"] == "Same task"
-        assert restored["texts"].count(twin["why"]) == 2
+        assert restored["texts"].count(twin["subtitle"]) == 2
 
 
 @pytest.mark.integration
@@ -1015,7 +1073,7 @@ def test_history_file_opens_as_text_and_late_reads_leave_the_chosen_panel(tmp_pa
     selection = f"project:{address}"
     listing = browser_read(place, address)
     file = f"{address}/first/d001.md"
-    by_title = {row["title"]: f"history:{row['id']}" for row in history_rows(listing)}
+    by_title = {row["title"]: row["id"] for row in history_rows(listing)}
     first, second = by_title["First"], by_title["Second"]
     detail = browser_read(place, file)
     after = None
@@ -1027,7 +1085,7 @@ def test_history_file_opens_as_text_and_late_reads_leave_the_chosen_panel(tmp_pa
             after = browser_read(place, file)
     if change == "failed":
         after = browser_read(place, file)
-        after["display"]["history"].update(failed=file, opened=None, days=[])
+        after["display"]["history"].update(failed=file, opened=None, rows=[], read_failed=True)
     if change == "unreadable":
         (folder / "first/d001.md").write_bytes(b"\xff")
         detail = browser_read(place, file)
@@ -1088,7 +1146,7 @@ def test_a_missing_history_file_closes_beside_an_unrelated_bad_file(tmp_path: Pa
         answer=before,
         detailAnswer=detail,
         then=browser_read(place, address),
-        click=(f"history:{row['id']}",),
+        click=(row["id"],),
     )
     assert result["detailTitle"] is None
     assert result["notice"] == "The item is no longer shown."
@@ -1747,7 +1805,7 @@ def test_a_pack_opens_from_its_work_item(tmp_path: Path, monkeypatch: pytest.Mon
     row = "goals:goal:" + GOAL
     if page == "history":
         [entry] = history_rows(reading)
-        row = f"history:{entry['id']}"
+        row = entry["id"]
     pack = f"{key}/artifacts/{PACK}"
     steps: list[tuple[str, object]] = [("query", "unmatched"), ("open", work), ("open", row)]
     if page == "goals":

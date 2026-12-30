@@ -65,7 +65,7 @@ from legion.host._service_state import ServiceState
 from legion.mcp._context_view import read_context
 from legion.mcp._paging import Page
 from legion.reports._dashboard import DashboardGroup, DashboardReport
-from legion.reports._dashboard_history import history_days, history_lines
+from legion.reports._dashboard_history import history_lines, history_rows
 from legion.reports._dashboard_roadmap import CLOSING_STEPS
 from legion.reports._report import ReportError
 from legion.services.artifacts import _project_docs
@@ -201,7 +201,7 @@ def test_history_page_reads_one_list_and_shows_only_the_opened_text(tmp_path: Pa
     assert any(entry.id == f"project:{address}" and entry.badge.text == "2" for entry in book.entries)
     page = book.view(f"project:{address}")
     drawing = drawn_view(page)
-    for text in ("Saturday 14 March 2020", "Saturday 4 January 2020", "◎ Spring shop", "◎ Winter shop", "removed", "1 milestone"):
+    for text in ("├─ Saturday 14 March 2020", "├─ Saturday 4 January 2020", "◎ Spring shop", "◎ Winter shop", "removed", "1 milestone"):
         assert text in drawing
     assert drawing.index("Spring shop") < drawing.index("Winter shop")
     assert "Private words" not in drawing
@@ -294,27 +294,31 @@ def test_history_days_follow_the_day_the_work_was_finished(tmp_path: Path) -> No
             ("Just after midnight", "2020-12-30T00:05", "2021-01-05T12:00"),
             ("Just before midnight", "2020-12-29T23:55", "2020-12-30T10:00"),
             ("No valid finish time", "2020-02-30T12:00:00Z", "2020-12-29T12:00"),
+            ("No finish time", "", "2020-12-29T11:00"),
             ("Seventh day", "2020-12-24T12:00", "2020-12-30T12:00"),
             ("Eighth day", "2020-12-23T12:00", "2020-12-30T12:00"),
             ("Filed late", "2020-12-20T12:00", "2020-12-30T12:00"),
             ("Last year", "2019-12-31T12:00", "2020-12-30T12:00"),
         ]
     ):
-        history_file(folder, number, title, local_time(filed), finished if finished.endswith("Z") else local_time(finished))
+        history_file(folder, number, title, local_time(filed), local_time(finished) if finished and not finished.endswith("Z") else finished)
     (folder / "goals-2020.md").write_text("| old | goal | Older row | - | 2020-12-29 | done | Shipped | - |\n", encoding="utf-8")
 
     reading = closed_list(tmp_path)
     assert not reading.problems
-    days = history_days(ProjectDetails.model_construct(id="shop", history=reading), {}, date(2020, 12, 30))
-    assert [row.time for row in days[1].rows] == ["23:55", "12:00", ""]
-    assert [day.id for day in days if "week" in day.tags] == ["2020-12-30", "2020-12-29", "2020-12-24"]
-    assert [(day.label, [row.title for row in day.rows]) for day in days] == [
-        ("Today", ["Just after midnight"]),
-        ("Yesterday", ["Just before midnight", "No valid finish time", "Older row"]),
-        ("Thursday", ["Seventh day"]),
-        ("Wednesday", ["Eighth day"]),
-        ("Sunday", ["Filed late"]),
-        ("Tuesday", ["Last year"]),
+    rows = history_rows(ProjectDetails.model_construct(id="shop", history=reading), date(2020, 12, 30))
+    assert [row.tally for row in rows if row.day == "2020-12-29"] == ["23:55", "", "", ""]
+    assert list(dict.fromkeys(row.day for row in rows if "week" in row.tags)) == ["2020-12-30", "2020-12-29", "2020-12-24"]
+    assert [(row.group_label, row.title) for row in rows] == [
+        ("Today", "Just after midnight"),
+        ("Yesterday", "Just before midnight"),
+        ("Yesterday", "No valid finish time"),
+        ("Yesterday", "No finish time"),
+        ("Yesterday", "Older row"),
+        ("Thursday", "Seventh day"),
+        ("Wednesday", "Eighth day"),
+        ("Sunday", "Filed late"),
+        ("Tuesday", "Last year"),
     ]
 
 
@@ -326,15 +330,15 @@ def test_history_week_uses_calendar_days_over_the_spring_clock_change(tmp_path: 
             pytest.skip("The local clock does not spring forward at 03:00 on 29 March 2020")
         folder = tmp_path / ".legion/state/history"
         folder.mkdir(parents=True)
-        history_file(folder, 1, "Before the jump", before)
-        history_file(folder, 2, "After the jump", after)
+        history_file(folder, 1, "Before the jump", before, before)
+        history_file(folder, 2, "After the jump", after, after)
         history_file(folder, 3, "One day too old", local_time("2020-03-28T23:59"))
         details = ProjectDetails.model_construct(id="shop", history=closed_list(tmp_path))
-        sunday, saturday = history_days(details, {}, date(2020, 4, 4))
-        assert sunday.id == "2020-03-29"
-        assert "week" in sunday.tags
-        assert [row.time for row in sunday.rows] == ["04:00", "02:59"]
-        assert saturday.id == "2020-03-28"
+        after_jump, before_jump, saturday = history_rows(details, date(2020, 4, 4))
+        assert after_jump.day == before_jump.day == "2020-03-29"
+        assert "week" in after_jump.tags
+        assert [after_jump.tally, before_jump.tally] == ["04:00", "02:59"]
+        assert saturday.day == "2020-03-28"
         assert "week" not in saturday.tags
 
     tzset = getattr(time, "tzset", None)
@@ -2948,14 +2952,14 @@ def test_terminal_history_keeps_an_invalid_date_and_applies_the_sorted_range(pla
         pipe.send_text("\x1b[D\x1b[B\r")
         see("[Week 0]")
         see("All 2")
-        pipe.send_text("\x1b[C\x1b[C\r2020-03-02\r2020-02-30\r")
+        pipe.send_text("\x1b[C\x1b[C\r\x1b[3~2020-03-02\r2020-02-30\r")
         invalid = see("[To 2020-02-30▏]")
         assert any("Out of range" in line for line in invalid)
         pipe.send_text("\x7f\x7f29\r")
         applied = see("From 2020-02-29")
         assert any("In range" in line for line in applied)
         assert not any("Out of range" in line for line in applied)
-        pipe.send_text("\x1b[B\r")
+        pipe.send_text("\r")
         preview = see("What came out")
         assert any("In range" in line and "╭─" in line for line in preview)
 

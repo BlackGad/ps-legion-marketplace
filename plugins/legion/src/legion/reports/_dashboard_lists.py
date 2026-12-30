@@ -1,3 +1,4 @@
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 
@@ -43,7 +44,7 @@ class BacklogPreview:
     error: str
 
 
-def list_filters(rows: list[ListRow], labels: dict[str, str], *, without_count: str = "") -> list[ListFilter]:
+def list_filters(rows: Sequence[ListRow], labels: dict[str, str], *, without_count: str = "") -> list[ListFilter]:
     return [ListFilter(key, label, None if key == without_count else len({row.id for row in rows if key in row.tags})) for key, label in labels.items()]
 
 

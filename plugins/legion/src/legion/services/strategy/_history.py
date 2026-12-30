@@ -168,8 +168,8 @@ def read(name: str, data: bytes) -> Optional[ClosedItem]:
     why = " ".join((first or second or NOT_RECORDED).split())
     inside = _inside(lines[end + 1 :])
     # Parsing refuses an impossible date, so such a file counts as damaged.
-    filed = datetime.fromisoformat(header.closed)
-    finished = filed
+    datetime.fromisoformat(header.closed)
+    finished = None
     if header.finished is not None:
         # Old files can have a filing time without a usable finish time.
         with suppress(ValueError):

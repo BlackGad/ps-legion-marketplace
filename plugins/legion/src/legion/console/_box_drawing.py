@@ -57,33 +57,37 @@ def _timeline(box: Box, width: int, selected: str, draw: DrawCell) -> list[Text]
     return [strip, names, states]
 
 
-def _rows(box: Box, inner: int, selected: str, draw: DrawCell, console: Console) -> tuple[list[Text], int]:
-    lines, pointed = _body_rows(box, inner, selected, draw, console)
+def _rows(box: Box, inner: int, selected: str, draw: DrawCell, console: Console) -> tuple[list[Text], int, set[int]]:
+    lines, pointed, joins = _body_rows(box, inner, selected, draw, console)
     if box.footer:
         if not box.timeline:
             lines.append(Text())
         if selected == f"{box.id}/{box.footer.id}":
             pointed = len(lines)
         lines.append(fitted(draw(box.footer.label, inner), inner))
-    return lines, pointed
+    return lines, pointed, joins
 
 
-def _group_heading(box: Box, row: BoxRow, width: int) -> list[Text]:
+def _append_group(lines: list[Text], box: Box, row: BoxRow, width: int) -> set[int]:
     if row.group_date:
         heading = fitted(Text(row.group, "strong").append(" " + row.group_date, "muted"), width - 4)
-        return [Text("─ ", _style.BORDER).append(heading).append(" " + _style.RULE * (width - heading.cell_len - 3), _style.BORDER)]
-    return [Text(), fitted(Text(f"{row.group} · {sum(item.group == row.group for item in box.rows)}", "muted"), width)]
+        index = len(lines)
+        lines.append(Text("─ ", _style.BORDER).append(heading).append(" " + _style.RULE * (width - heading.cell_len - 3), _style.BORDER))
+        return {index}
+    lines.extend([Text(), fitted(Text(f"{row.group} · {sum(item.group == row.group for item in box.rows)}", "muted"), width)])
+    return set()
 
 
-def _body_rows(box: Box, inner: int, selected: str, draw: DrawCell, console: Console) -> tuple[list[Text], int]:
+def _body_rows(box: Box, inner: int, selected: str, draw: DrawCell, console: Console) -> tuple[list[Text], int, set[int]]:
     if box.timeline and box.rows and inner >= max(74, 15 * len(box.rows), len(box.rows) * (max(len(row.value.text) for row in box.rows) + 1)):
-        return _timeline(box, inner, selected, draw), -1
+        return _timeline(box, inner, selected, draw), -1, set()
     lines: list[Text] = []
     pointed = -1
+    joins: set[int] = set()
     for index, row in enumerate(box.rows):
         new_group = bool(row.group and (not index or (row.group, row.day) != (box.rows[index - 1].group, box.rows[index - 1].day)))
         if new_group:
-            lines.extend(_group_heading(box, row, inner))
+            joins.update(_append_group(lines, box, row, inner))
         between = box.filters and index and row.id and selected not in (f"{box.id}/{row.id}", f"{box.id}/{box.rows[index - 1].id}")
         if (row.above == "line" or between) and not (new_group and row.group_date):
             lines.append(Text(_style.RULE * inner, _style.BORDER))
@@ -116,12 +120,12 @@ def _body_rows(box: Box, inner: int, selected: str, draw: DrawCell, console: Con
                 notes = [*notes, Cell("  ", parts=[row.columns[0], Cell(" · "), row.columns[1]])]
         for note in () if box.timeline else notes:
             lines.extend([right_aligned(draw(note, inner), draw(row.note_value, inner), inner)] if row.fit_notes else _wrapped(note, inner, draw, console))
-    return lines, pointed
+    return lines, pointed, joins
 
 
 def _box(box: Box, width: int, selected: str, draw: DrawCell, console: Console) -> list[Text]:
     if not box.framed:
-        lines, pointed = _rows(box, width - 2, selected, draw, console)
+        lines, pointed, _ = _rows(box, width - 2, selected, draw, console)
         if lines and selected == box.id:
             pointed = 0
         if pointed >= 0:
@@ -159,12 +163,16 @@ def _box(box: Box, width: int, selected: str, draw: DrawCell, console: Console) 
     body = [line for cell in intro for line in _wrapped(cell, inner, draw, console)]
     if box.intro and box.rows:
         body.append(Text())
-    rows, pointed = _rows(box, inner, selected, draw, console)
+    rows, pointed, joins = _rows(box, inner, selected, draw, console)
     if pointed >= 0:
         pointed += len(body)
+    first_row = len(body)
     body.extend(rows)
     lines = [top]
     for index, line in enumerate(body):
+        if index - first_row in joins:
+            lines.append(Text("├", role).append(line).append(_style.RULE * 2 + "┤", role))
+            continue
         # The pointer stands in the padding, so a row keeps its place.
         margin = Text().append(_style.POINTER.strip(), _style.POINTER_ROLE) if index == pointed else Text(" ")
         lines.append(Text().append(_style.VERTICAL, role).append(margin).append(padded(line, inner)).append(" ").append(_style.VERTICAL, role))

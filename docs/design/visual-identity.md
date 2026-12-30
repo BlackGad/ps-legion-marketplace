@@ -1392,7 +1392,7 @@ shop › Artifacts
 
 #### History
 
-**Built** in the terminal and browser. Today, Yesterday and weekday headings show the local date beside them, newest day first. The page uses the finish time, then the filing time, or the saved date of an old table row. Rows show the kind, title, a short line, the outcome and any recorded local time. Removed rows are quiet. The browser [icon](#kinds-and-icons) names the kind for hover and screen readers. Week is selected on arrival and includes today and the previous six days. Custom range includes both dates and sorts them if entered in reverse order. The preview opens beside the list and fills the screen on a phone. The terminal places it beside the list from 100 columns.
+**Built** in the terminal and browser. Today, Yesterday and weekday headings show the local date beside them, newest day first. The page uses the local finish day, the local filing day when the finish is unknown, or the saved date of an old table row. Rows show the kind, title, a short line, the outcome and any recorded local finish time. Removed rows are quiet, with a blue title when selected. The browser [icon](#kinds-and-icons) names the kind for hover and screen readers. Week is selected on arrival and includes today and the previous six days. Custom range includes both dates and sorts them if entered in reverse order. The preview opens beside the list and fills the screen on a phone. The terminal places it beside the list from 100 columns.
 
 ```text
 shop › History

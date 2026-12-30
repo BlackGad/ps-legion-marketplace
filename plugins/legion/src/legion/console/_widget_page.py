@@ -35,6 +35,17 @@ from legion.console._view import Gutter, Piece, View
 from legion.console._widget_book import WidgetBook
 
 
+def _typed_text(text: str, event: KeyPressEvent, *, date_field: bool = False) -> str:
+    if event.key_sequence[0].key == "c-h":
+        return text[:-1]
+    if "\x1b" in event.data:
+        return text
+    if date_field:
+        typed = "".join(char for char in event.data if char in "0123456789-") if event.data.isprintable() else ""
+        return text + typed[: 10 - len(text)]
+    return text + "".join(" " if char.isspace() else char for char in event.data if char.isspace() or category(char) != "Cc")
+
+
 def _offset(start: int, length: int, height: int, at: int | None = None) -> int:
     if at is not None:
         start = min(start, at) if at < start else max(start, at - height + 1)
@@ -199,10 +210,7 @@ class WidgetPage:
             self.searching = True
 
     def _type_search(self, event: KeyPressEvent) -> None:
-        if event.key_sequence[0].key == "c-h":
-            self.query = self.query[:-1]
-        else:
-            self.query += "".join(" " if char.isspace() else char for char in event.data if char.isspace() or category(char) != "Cc")
+        self.query = _typed_text(self.query, event)
         self._search_changed()
 
     def _apply_search(self) -> None:
@@ -255,8 +263,8 @@ class WidgetPage:
         self.panel_row = ""
         self.preview_actions = False
 
-    def _boxes(self) -> list[Box]:
-        return [box for piece in self.view.pieces if isinstance(piece, BoxGrid) for column in piece.columns for box in column]
+    def _boxes(self, view: View | None = None) -> list[Box]:
+        return [box for piece in (view or self.view).pieces if isinstance(piece, BoxGrid) for column in piece.columns for box in column]
 
     def _box(self) -> Box | None:
         return next((box for box in self._boxes() if box.id == self.box), None)
@@ -327,14 +335,17 @@ class WidgetPage:
         if immediate and context != self.book.context:
             self.reading.request()
 
-    def _locate_panel(self, identity: str) -> Box | BoxRow | None:
-        for candidate in sorted(self._boxes(), key=lambda item: item.id != self.box):
+    def _locate_panel(self, identity: str, *, unfiltered: bool = False) -> Box | BoxRow | None:
+        view = self.unfiltered_view if unfiltered else self.view
+        for candidate in sorted(self._boxes(view), key=lambda item: item.id != self.box):
             openers = [item for item in (*candidate.rows, candidate.footer, candidate) if item is not None and item.detail is not None]
             for opener in sorted(openers, key=lambda item: item.id != identity):
                 # Goal and milestone details list their tasks directly.
                 found = opener if opener.id == identity else next((row for row in _panel_rows(opener.detail) if row.id == identity), None)
                 if found is None:
                     continue
+                if unfiltered:
+                    return found
                 if isinstance(opener, BoxRow):
                     self.box, self.row, self.focus = candidate.id, opener.id, "row"
                 elif candidate.id != self.box or found is not opener:
@@ -362,10 +373,7 @@ class WidgetPage:
             identity = self.opener.id
             self.opener = self._locate_panel(identity)
             if self.opener is None and box and box.id == "history":
-                self.opener = next(
-                    (row for piece in self.unfiltered_view.pieces if isinstance(piece, BoxGrid) for row in piece.columns[0][0].rows if row.id == identity and row.detail),
-                    None,
-                )
+                self.opener = self._locate_panel(identity, unfiltered=True)
             if self._details() is None:
                 while self.panel_path and self._details() is None:
                     self.panel_path.pop()
@@ -481,10 +489,7 @@ class WidgetPage:
             self._refresh()
 
     def _type_date(self, event: KeyPressEvent) -> None:
-        if event.key_sequence[0].key == "c-h":
-            self.range_input[-1] = self.range_input[-1][:-1]
-        else:
-            self.range_input[-1] += "".join(char for char in event.data if char in "0123456789-")[: 10 - len(self.range_input[-1])]
+        self.range_input[-1] = _typed_text(self.range_input[-1], event, date_field=True)
         self._apply_search()
 
     def _arrow(self, event: KeyPressEvent) -> None:
@@ -556,6 +561,7 @@ class WidgetPage:
                 first, last = sorted(self.range_input)
                 self.date_range = first, last
                 self.range_input = []
+                self.range_selected = False
                 self._set_filter(box, "custom")
         self._apply_search()
 
