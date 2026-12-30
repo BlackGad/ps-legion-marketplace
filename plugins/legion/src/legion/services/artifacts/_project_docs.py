@@ -1,17 +1,17 @@
 import os
 import re
+import stat
 from dataclasses import dataclass, field
 from io import BytesIO
 from pathlib import Path
 from subprocess import TimeoutExpired
 
+from legion.core._home import is_reparse
 from legion.core._run import TransferLimitError, launch_environment, receive_bytes
-from legion.core._text import decode_text
 from legion.services.artifacts._address import valid_document_path
 from legion.services.artifacts._file_kinds import (
     FILE_LIMIT,
     FILE_TOO_LARGE,
-    NOT_TEXT,
     PAGE_LIMIT,
     READ_FAILED,
     TEXT_LIMIT,
@@ -24,12 +24,35 @@ DOCUMENTS_FAILED = "The documents could not be read from the last commit."
 LFS_POINTER = b"version https://git-lfs.github.com/spec/"
 _LIST_LIMIT = 4 * 1024**2
 _BLOB = re.compile(rb"100(?:644|755) blob ([0-9a-f]{40}|[0-9a-f]{64}) +([0-9]+)")
+_INCLUDE = re.compile(rb'\[\s*include(?:if)?(?=[\s."\]])', re.IGNORECASE)
 
 
-def _git(main: Path, *args: str, limit: int) -> bytes:
+def _check_git_folder(git: Path) -> None:
+    if is_reparse(git) or not git.is_dir():
+        raise OSError
+    # Check parents before looking inside them.
+    for folder in (git, git / "objects", git / "objects/info", git / "objects/pack", git / "refs", git / "reftable"):
+        if folder.is_dir() and any(is_reparse(entry) for entry in folder.iterdir()):
+            raise OSError
+    if (git / "commondir").exists() or (git / "objects/info/alternates").exists():
+        raise OSError
+    for name in ("config", "config.worktree"):
+        config = git / name
+        if not config.exists():
+            continue
+        if not stat.S_ISREG(config.lstat().st_mode):
+            raise OSError
+        for line in config.read_bytes().removeprefix(b"\xef\xbb\xbf").splitlines():
+            if line.lstrip().startswith(b"[") and _INCLUDE.search(line):
+                raise OSError
+
+
+def _git(main: Path, *args: str, limit: int, timeout: int = 10) -> bytes:
+    git = main / ".git"
+    _check_git_folder(git)
     environment = {key: value for key, value in launch_environment().items() if not key.upper().startswith("GIT_")}
     environment.update(
-        GIT_DIR=str(main / ".git"),
+        GIT_DIR=str(git),
         GIT_WORK_TREE=str(main),
         GIT_CONFIG_NOSYSTEM="1",
         GIT_CONFIG_GLOBAL=os.devnull,
@@ -40,7 +63,7 @@ def _git(main: Path, *args: str, limit: int) -> bytes:
     )
     command = ["git", "-C", str(main), "-c", "core.fsmonitor=false", *args]
     with BytesIO() as output:
-        code, _ = receive_bytes(command, environment, output, limit=limit, timeout=10, label="Project documents")
+        code, _ = receive_bytes(command, environment, output, limit=limit, timeout=timeout, label="Project documents")
         if code:
             raise OSError
         return output.getvalue()
@@ -70,9 +93,10 @@ class Document:
 class ProjectDocuments:
     files: list[Document] = field(default_factory=list)
     message: str = ""
-    unreadable_names: int = 0
 
     def file(self, path: str) -> Document:
+        if self.message == DOCUMENTS_FAILED:
+            raise OSError
         for entry in self.files:
             if entry.path == path:
                 return entry
@@ -81,9 +105,9 @@ class ProjectDocuments:
 
 def list_documents(main: Path) -> ProjectDocuments:
     try:
-        if not (main / ".git").exists():
+        if not (main / ".git").exists(follow_symlinks=False):
             return ProjectDocuments(message=NO_DOCUMENTS)
-        listing = _git(main, "ls-tree", "-r", "-z", "--long", "HEAD", "--", "docs", limit=_LIST_LIMIT)
+        listing = _git(main, "ls-tree", "-r", "-z", "--long", "HEAD", "--", "docs", limit=_LIST_LIMIT, timeout=3)
     except (OSError, TimeoutExpired, TransferLimitError):
         return ProjectDocuments(message=DOCUMENTS_FAILED)
     documents = ProjectDocuments()
@@ -95,23 +119,10 @@ def list_documents(main: Path) -> ProjectDocuments:
         try:
             path = name[5:].decode("utf-8")
         except UnicodeDecodeError:
-            documents.unreadable_names += 1
             continue
         if valid_document_path(path):
             version, size = match.groups()
             documents.files.append(Document(path, int(size), version.decode("ascii")))
-    if documents.unreadable_names:
-        documents.message = DOCUMENTS_FAILED
-    elif not documents.files:
+    if not documents.files:
         documents.message = NO_DOCUMENTS
     return documents
-
-
-def document_text(data: bytes) -> tuple[str | None, str | None]:
-    if len(data) > TEXT_LIMIT:
-        return None, TOO_LARGE
-    try:
-        value, _ = decode_text(data)
-    except UnicodeError:
-        return None, NOT_TEXT
-    return (None, NOT_TEXT) if "\0" in value else (value, None)

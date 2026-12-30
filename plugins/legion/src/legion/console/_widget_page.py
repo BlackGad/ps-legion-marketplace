@@ -316,7 +316,8 @@ class WidgetPage:
             return
         self.unfiltered_view = book.view(self.entry)
         self._apply_search()
-        if self.opener:
+        box = self._box()
+        if self.opener and not (box and box.read_failed):
             self.opener = self._locate_panel(self.opener.id)
             if self._details() is None:
                 while self.panel_path and self._details() is None:

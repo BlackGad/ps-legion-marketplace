@@ -423,6 +423,8 @@ Press `/` to search the packs while you type. Every word must match. Plain words
 
 A project's Artifacts page also has a Project documents box. Open a folder to see its files from `docs/` in the main checkout's last commit. Open documents the same way as pack files. Git LFS pointers show as plain text. Changes you make on disk appear after you commit them in the main checkout.
 
+The box requires a real `.git` folder in the main checkout with plain Git metadata, so it shows no documents for submodules, checkouts with a separate Git folder, shared clones, or main checkouts with linked Git metadata or Git config includes.
+
 Deleting a Guardian counts and deletes its own packs. If a new pack appears after the question, Legion stops so you can review the updated count. Ask the Guardian to copy the files you want to keep into a project first. [Pack details](design/work-items.md#artifacts)
 
 #### Start or reopen a Guardian session

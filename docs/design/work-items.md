@@ -284,7 +284,7 @@ Open a folder in Project documents to see its files. Open a file the same way as
 ```text
  Legion            │ shop › Artifacts                                                            Find: words or #tag
                    │
-  All work       3 │ ╭─ Packs ──────────────────────────────────── 7 ─╮  ┏━ Three hosts compared ━━━━━━━━ 4 files ━┓
+  All work       3 │ ╭─ All ──────────────────────────────────────────╮  ┏━ Three hosts compared ━━━━━━━━ 4 files ━┓
                    │ │ ◆ Market position                       20 Dec │  ┃ Which host costs less and makes         ┃
   Projects         │ │   Who else sells this and what we do better.   │  ┃ backups.                                ┃
   shop           2 │ │   #research                                    │  ┃ For the task Compare three hosts        ┃
@@ -295,17 +295,21 @@ Open a folder in Project documents to see its files. Open a file the same way as
   blog             │ │   What the review found in the cart.           │  ┃ Speed test.html                 browser ┃
                    │ │   #review                                      │  ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
   Guardians        │ │   Gift card texts                       26 Dec │
-  River          2 │ │   Mails and texts for gift cards.              │  ╭─ Project documents ──────────────── 12 ─╮
-  Stone          1 │ │   #design                                      │  │                                         │
-                   │ │   Test with real cards                  15 Dec │  │                                         │
-                   │ │   What to try before the shop opens.           │  │ docs/design                           9 │
-                   │ │   #review                                      │  │ docs/guides                           3 │
-                   │ │❯  Three hosts compared                  28 Dec │  ╰─────────────────────────────────────────╯
+  River          2 │ │   Mails and texts for gift cards.              │
+  Stone          1 │ │   #design                                      │
+                   │ │   Test with real cards                  15 Dec │
+                   │ │   What to try before the shop opens.           │
+                   │ │   #review                                      │
+                   │ │❯  Three hosts compared                  28 Dec │
                    │ │   Which host costs less and makes backups.     │
                    │ │   #research                                    │
                    │ │   Voice on the phone                    24 Dec │
                    │ │   Can customers order by voice?                │
                    │ │   #research #voice                             │
+                   │ ╰────────────────────────────────────────────────╯
+                   │ ╭─ Project documents ───────────────────────────╮
+                   │ │ docs/design                                 9 │
+                   │ │ docs/guides                                  3 │
                    │ ╰────────────────────────────────────────────────╯
                    │
 

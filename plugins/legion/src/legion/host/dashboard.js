@@ -586,7 +586,9 @@ function workDetail(id, file) {
 function showWorkPanel(root) {
   let id = panelPath.at(-1)?.id;
   const documents = opened?.startsWith("documents:");
-  const folder = documents ? root?.documentFolder : root?.pack;
+  if (!root && documents && activeFile && id === "file:" + activeFile.address
+      && artifacts?.documents?.message === "The documents could not be read from the last commit.") return true;
+  const folder = root?.fileGroup;
   const file = folder?.files?.find(file => "file:" + file.address === id);
   if (folder && id && !file) {
     panelPath.pop();
@@ -757,7 +759,7 @@ function artifactsView() {
     star.setAttribute("aria-label", "Pin " + pack.title);
     star.setAttribute("aria-pressed", String(pack.pinned));
     const node = opener(row, "pack:" + pack.address, null, () => packPanel(pack), "row");
-    node.pack = pack;
+    node.fileGroup = pack;
     split(node, pack.title, pack.date, "muted");
     description(node, pack.description);
     if (pack.tags?.length) {
@@ -785,7 +787,7 @@ function projectDocumentsView() {
       title("Project documents", folder.title);
       fileRows(folder.files);
     }, "row");
-    node.documentFolder = folder;
+    node.fileGroup = folder;
     split(node, folder.title, String(folder.files.length), "muted");
   }
 }
@@ -1427,20 +1429,14 @@ async function openView() {
   if (!tab) return;
   ({key, by, selection} = tab);
   const place = asked ? opening.get("place") : null;
-  const documentFile = place?.match(/^([^/]+)\/artifacts\/docs\/([\s\S]+)$/);
-  if (documentFile) {
-    const [, owner, path] = documentFile;
+  const file = place?.match(/^([^/]+)\/artifacts\/(docs|[^/]+)\/([\s\S]+)$/);
+  if (file && (file[2] === "docs" || !file[3].includes("/"))) {
+    const [, owner, group, path] = file;
     const shelf = owner + "/artifacts";
-    selection = "project:" + shelf;
-    opened = "documents:" + shelf + "/docs" + (path.includes("/") ? "/" + path.split("/")[0] : "");
-    panelPath.push({id:"file:" + place});
-  }
-  const file = place?.match(/^([^/]+)\/artifacts\/([^/]+)\/([^/]+)$/);
-  if (file && !documentFile) {
-    const [, owner, pack] = file;
-    const shelf = owner + "/artifacts";
-    selection = (owner.startsWith("guardian:") ? "" : "project:") + shelf;
-    opened = "pack:" + shelf + "/" + pack;
+    const documents = group === "docs";
+    selection = (documents || !owner.startsWith("guardian:") ? "project:" : "") + shelf;
+    opened = (documents ? "documents:" : "pack:") + shelf + "/" + group;
+    if (documents && path.includes("/")) opened += "/" + path.split("/")[0];
     panelPath.push({id:"file:" + place});
   }
   previous = null;

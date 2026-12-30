@@ -12,16 +12,16 @@ from legion.core._settings_io import guardian_story
 from legion.core._strategy_models import Goal, GoalList, Milestone
 from legion.core._text import text_tag
 from legion.services.artifacts._address import artifact_address
-from legion.services.artifacts._file_kinds import READ_FAILED, file_kind
+from legion.services.artifacts._file_kinds import READ_FAILED, file_kind, file_text
 from legion.services.artifacts._packs import Packs, guardian_packs, project_packs
-from legion.services.artifacts._project_docs import document_text, list_documents
+from legion.services.artifacts._project_docs import ProjectDocuments, list_documents
 from legion.services.dashboard._item_detail import opened_words
 from legion.services.dashboard._models import (
     Dashboard,
     DashboardBacklogItem,
     DashboardConversation,
-    DashboardLetter,
     DashboardGuardian,
+    DashboardLetter,
     DashboardNeed,
     DashboardProblem,
     DashboardProject,
@@ -49,7 +49,6 @@ from legion.services.strategy._read import (
     history_outline,
 )
 
-
 _CONFIRMED_FOR = timedelta(days=7)
 
 
@@ -58,6 +57,19 @@ PROJECT_PAGES = ("goals", "backlog", "artifacts", "history")
 
 class UnknownDashboardPageError(ValueError):
     pass
+
+
+def _opened_document(documents: ProjectDocuments, main: Path, place: str, name: str) -> tuple[str, str | None, str | None] | None:
+    if file_kind(name) not in {"text", "markdown"}:
+        return None
+    try:
+        content, problem = documents.file(name).read(main)
+    except FileNotFoundError:
+        return None
+    except OSError:
+        return place, None, READ_FAILED
+    text, problem = file_text(content) if content is not None else (None, problem)
+    return place, text, problem
 
 
 class DashboardReader:
@@ -112,11 +124,8 @@ class DashboardReader:
             if address:
                 main = self.paths[owner]
                 documents = list_documents(main)
-                if address[1] == "docs" and file_kind(address[2]) in {"text", "markdown"}:
-                    with suppress(FileNotFoundError):
-                        content, problem = documents.file(address[2]).read(main)
-                        text, problem = document_text(content) if content is not None else (None, problem)
-                        opened = (place, text, problem)
+                if address[1] == "docs":
+                    opened = _opened_document(documents, main, place, address[2])
         if packs is not None:
             try:
                 artifacts = packs.list(versions=True)

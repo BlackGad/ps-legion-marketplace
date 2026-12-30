@@ -15,6 +15,7 @@ from legion.console._box_row import BoxRow
 from legion.reports._dashboard_work import count
 from legion.reports._inbox_view import file_size
 from legion.services.artifacts._file_kinds import file_kind
+from legion.services.artifacts._project_docs import DOCUMENTS_FAILED
 from legion.services.dashboard._models import Dashboard, ProjectDetails
 
 
@@ -91,7 +92,6 @@ def document_rows(data: Dashboard) -> dict | None:
     return {
         "folders": [{"title": name, "address": f"{shelf}/{name}", "files": files} for name, files in sorted(folders.items())],
         "message": documents.message,
-        "unreadableNames": documents.unreadable_names,
     }
 
 
@@ -141,8 +141,9 @@ def artifacts_view(data: Dashboard, reading: ArtifactRows) -> list[Piece]:
             BoxRow(Cell(folder["title"]), Cell(str(len(folder["files"])), role="muted"), id=folder["address"], detail=View([_file_row(data, file) for file in folder["files"]]))
             for folder in documents["folders"]
         ]
-        intro = [Cell(documents["message"], role="muted")] if documents["message"] else []
-        boxes.append(Box("project-documents", Cell("Project documents"), folders, intro=intro))
+        message = documents["message"]
+        intro = [Cell(message, role="muted")] if message else []
+        boxes.append(Box("project-documents", Cell("Project documents"), folders, intro=intro, read_failed=message == DOCUMENTS_FAILED))
     if boxes:
         pieces.append(BoxGrid([boxes]))
     return pieces

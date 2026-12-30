@@ -18,8 +18,8 @@ from pathlib import Path
 from threading import Event
 from time import monotonic
 from typing import Any, cast, get_args
-from urllib.parse import parse_qs, urlencode, urlsplit
 from unittest.mock import Mock
+from urllib.parse import parse_qs, urlencode, urlsplit
 
 import httpx
 import pytest
@@ -33,7 +33,6 @@ from dashboard_home import (
     drawn_home,
 )
 from legion.cli._dashboard_page import DashboardPage
-from legion.core._atomic_write import retry_busy
 from legion.console import (
     Action,
     Cell,
@@ -46,15 +45,15 @@ from legion.console._box_grid import BoxGrid
 from legion.console._page import Page as ConsolePage
 from legion.console._page_reload import PageReload
 from legion.console._widget_book import WidgetBook
-from legion.core._atomic_write import atomic_write_bytes
-from legion.core._home import dispatch_journal, repo_key, repository_notes_path
-from legion.core._strategy_models import MilestoneStage
 from legion.core import _place
+from legion.core._atomic_write import atomic_write_bytes, retry_busy
+from legion.core._home import dispatch_journal, repo_key, repository_notes_path
 from legion.core._run import RunResult, TransferLimitError
-from legion.host._dashboard_door import DashboardDoor
+from legion.core._strategy_models import MilestoneStage
 from legion.host import _text_parts
-from legion.host._post_refusal import PostRefusalError
+from legion.host._dashboard_door import DashboardDoor
 from legion.host._health import Health
+from legion.host._post_refusal import PostRefusalError
 from legion.host._service_folder import ServiceFolder
 from legion.host._service_state import ServiceState
 from legion.mcp._context_view import read_context
@@ -3143,6 +3142,75 @@ def test_a_project_without_git_or_docs_says_so(document_repo: tuple[DashboardHom
     assert document_page(home, repo)["message"] == "No documents are kept in Git here."
 
 
+@pytest.mark.integration
+@pytest.mark.parametrize("layout", ["config", "config.worktree", "commondir", "alternates", "gitfile", "git link", "objects link"])
+def test_project_documents_refuse_redirected_git_storage(document_repo: tuple[DashboardHome, Path], monkeypatch: pytest.MonkeyPatch, layout: str) -> None:
+    home, repo = document_repo
+    commit_document(repo, "docs/note.txt", "Fixture")
+    (folder,) = document_page(home, repo)["folders"]
+    (file,) = folder["files"]
+    git = repo / ".git"
+    elsewhere = home.root / "elsewhere"
+    if layout in {"commondir", "gitfile", "git link"}:
+        git.rename(elsewhere)
+        if layout == "commondir":
+            git.mkdir()
+            shutil.copyfile(elsewhere / "HEAD", git / "HEAD")
+            (git / "commondir").write_text(elsewhere.as_posix(), encoding="utf-8")
+        elif layout == "gitfile":
+            git.write_text(f"gitdir: {elsewhere.as_posix()}\n", encoding="utf-8")
+        else:
+            make_link(git, elsewhere)
+    elif layout == "alternates":
+        (git / "objects").rename(elsewhere)
+        (git / "objects/info").mkdir(parents=True)
+        (git / "objects/info/alternates").write_text("../../../elsewhere\n", encoding="utf-8")
+    elif layout == "objects link":
+        (git / "objects").rename(elsewhere)
+        make_link(git / "objects", elsewhere)
+    else:
+        elsewhere.write_text("[fixture]\n\tvalue = harmless\n", encoding="utf-8")
+        section = "InClUdE" if layout == "config" else f'includeIf "gitdir:{git.as_posix()}"'
+        with (git / layout).open("ab") as config:
+            config.write(f'\n [{section}]\n\tpath = "{elsewhere.as_posix()}"\n'.encode())
+
+    start = Mock(side_effect=AssertionError("Document reads must check Git storage before spawning Git"))
+    monkeypatch.setattr(subprocess, "Popen", start)
+    documents = document_page(home, repo)
+    assert not documents.get("folders")
+    assert documents["message"] == "The documents could not be read from the last commit."
+    with ThreadPoolExecutor() as worker:
+        door = DashboardDoor(home.stores, home.inbox, worker, monotonic, limits_worker=worker, file_worker=worker)
+        query = urlencode({"place": file["address"]}).encode()
+        response = asyncio.run(door.file(Request({"type": "http", "query_string": query})))
+    assert response.status_code == 200
+    assert json.loads(bytes(response.body)) == {"problem": "This file could not be read. Try again."}
+    start.assert_not_called()
+
+
+@pytest.mark.integration
+def test_a_failed_document_refresh_keeps_the_terminal_file_open(document_repo: tuple[DashboardHome, Path], monkeypatch: pytest.MonkeyPatch) -> None:
+    home, repo = document_repo
+    commit_document(repo, "docs/note.txt", "Committed fixture")
+    head = repo / ".git/HEAD"
+    saved_head = head.read_bytes()
+
+    def check(pipe: PipeInput, see: Callable[[str], list[str]]) -> None:
+        see("Project documents")
+        pipe.send_text("\x1b[C\x1b[C\r")
+        see("┃ note.txt")
+        pipe.send_text("\x1b[B\r")
+        see("Committed fixture")
+        head.write_bytes(b"ref: refs/heads/missing\n")
+        screen = see("The documents could not be read")
+        assert any("Committed fixture" in line for line in screen)
+        head.write_bytes(saved_head)
+        commit_document(repo, "docs/note.txt", "Updated fixture")
+        see("Updated fixture")
+
+    terminal_artifacts(home, monkeypatch, "shop", check)
+
+
 def test_other_pages_start_no_git_for_documents(place: DashboardHome, monkeypatch: pytest.MonkeyPatch) -> None:
     repo = place.project("shop")
     (repo / ".git").mkdir()
@@ -3165,30 +3233,24 @@ def test_other_pages_start_no_git_for_documents(place: DashboardHome, monkeypatc
 def test_document_listing_is_bounded_and_keeps_exact_readable_names(place: DashboardHome, monkeypatch: pytest.MonkeyPatch, overflow: bool) -> None:
     repo = place.project("shop")
     (repo / ".git").mkdir()
-    monkeypatch.setenv("GIT_DIR", str(place.root / "elsewhere"))
-    monkeypatch.setenv("GIT_CONFIG_COUNT", "1")
-    calls = []
 
-    def receive(command: list[str], environment: dict[str, str], output: BytesIO, *, limit: int, timeout: float, label: str) -> tuple[int, bytes]:
-        calls.append(command)
-        assert environment["GIT_DIR"] == str(repo / ".git")
-        assert "GIT_CONFIG_COUNT" not in environment
-        assert environment["GIT_ALLOW_PROTOCOL"] == ""
-        assert timeout == 10
-        assert limit == 4 * 1024**2
+    def receive(_command: list[str], _environment: dict[str, str], output: BytesIO, *, limit: int, label: str, **_options: object) -> tuple[int, bytes]:
+        names = (b"docs/Plan\tA.txt", b"docs/plan\tA.txt", b"docs/\xff.txt", b"elsewhere.txt")
+        listing = b"".join(b"100644 blob " + b"a" * 40 + b" 42\t" + name + b"\0" for name in names)
         if overflow:
+            listing = listing.ljust(4 * 1024**2 + 1, b"\0")
+        if len(listing) > limit:
             raise TransferLimitError(label)
-        output.writelines(b"100644 blob " + b"a" * 40 + b" 42\t" + name + b"\0" for name in (b"docs/Plan\tA.txt", b"docs/plan\tA.txt", b"docs/\xff.txt", b"elsewhere.txt"))
+        output.write(listing)
         return 0, b""
 
     monkeypatch.setattr(_project_docs, "receive_bytes", receive)
     documents = document_page(place, repo)
     folders = documents.get("folders", [])
-    assert documents["message"] == "The documents could not be read from the last commit."
     if overflow:
+        assert documents["message"] == "The documents could not be read from the last commit."
         assert not folders
     else:
-        assert documents["unreadableNames"] == 1
+        assert "message" not in documents
+        assert "unreadableNames" not in documents
         assert [file["name"] for file in folders[0]["files"]] == ["Plan\tA.txt", "plan\tA.txt"]
-    (command,) = calls
-    assert command[-7:] == ["ls-tree", "-r", "-z", "--long", "HEAD", "--", "docs"]

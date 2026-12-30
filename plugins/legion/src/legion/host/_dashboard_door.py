@@ -47,11 +47,13 @@ from legion.services.artifacts._file_kinds import (
     NOT_TEXT,
     PAGE_LIMIT,
     READ_FAILED,
+    TEXT_LIMIT,
     file_kind,
+    file_text,
     media_type,
 )
 from legion.services.artifacts._packs import PackNotFoundError
-from legion.services.artifacts._project_docs import LFS_POINTER, document_text, list_documents
+from legion.services.artifacts._project_docs import LFS_POINTER, list_documents
 from legion.services.dashboard._reader import DashboardReader, UnknownDashboardPageError
 from legion.services.post.letters import InboxListing
 from legion.services.stores import Stores
@@ -286,7 +288,7 @@ class DashboardDoor:
                         return b'<!doctype html><img alt="" src="data:image/svg+xml;base64,' + b64encode(data) + b'">'
                     value, _ = decode_text(data)
                     return value.encode()
-                text, problem = document_text(data)
+                text, problem = file_text(data, limit=TEXT_LIMIT)
         except (UnknownDashboardPageError, FileNotFoundError):
             return Response(status_code=404, headers=NO_STORE)
         except OSError:
