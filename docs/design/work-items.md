@@ -124,7 +124,7 @@ A file saved by hand under the same name during an add stays in place when the l
 
 **Which place.** The tool uses the project of the chat. With `scope: guardian` it uses the packs of the Guardian that calls. Legion takes that Guardian from the call ID, so there is no field for another Guardian's name.
 
-**Another Guardian's packs.** A Guardian cannot list or change them with the tool, and cannot add a file from another Guardian's folder. It sends that Guardian a letter, with files if needed. Things for several Guardians go in a project. This keeps things in order. It is not a wall, because an agent can read the owner's files with its own tools. **Not built.** The owner sees all packs on the dashboard.
+**Another Guardian's packs.** A Guardian cannot list or change them with the tool, and cannot add a file from another Guardian's folder. It sends that Guardian a letter, with files if needed. Things for several Guardians go in a project. This keeps things in order. It is not a wall, because an agent can read the owner's files with its own tools. The owner sees all packs on the dashboard.
 
 **Damaged packs.** A pack with a missing or unreadable index, a folder or a link inside is named as a problem. Legion reads again after a short wait before reporting a problem, so a file swap during the first read can finish. The other packs still show. Legion changes or deletes it only after the owner or the Guardian has repaired the folder.
 
@@ -285,10 +285,10 @@ Open a folder in Project documents to see its files. Open a file the same way as
  Legion            │ shop › Artifacts                                                            Find: words or #tag
                    │
   All work       3 │ ╭─ All ──────────────────────────────────────────╮  ┏━ Three hosts compared ━━━━━━━━ 4 files ━┓
-                   │ │ ◆ Market position                       20 Dec │  ┃ Which host costs less and makes         ┃
+                   │ │ ★ Market position                       20 Dec │  ┃ Which host costs less and makes         ┃
   Projects         │ │   Who else sells this and what we do better.   │  ┃ backups.                                ┃
   shop           2 │ │   #research                                    │  ┃ For the task Compare three hosts        ┃
-    Goals        5 │ │ ◆ Payment design                        11 Dec │  ┃                                         ┃
+    Goals        5 │ │ ★ Payment design                        11 Dec │  ┃                                         ┃
     Backlog      7 │ │   How paying by card works.                    │  ┃ Answer and recommendation.md  read here ┃
     Artifacts    7 │ │   #design                                      │  ┃ Prices.json                   read here ┃
     History     24 │ │   Cart review                            9 Dec │  ┃ How the backup works.mp4        browser ┃

@@ -523,7 +523,7 @@ const itemPacks = id => projectView?.packs_by_item?.[id] || [];
 const taskPacks = task => itemPacks(task.milestoneId + "/" + task.id);
 
 function packCount(parent, packs) {
-  if (packs?.length) element("div", parent, packs.length + (packs.length === 1 ? " artifact" : " artifacts"), "muted");
+  if (packs?.length) element("div", parent, count(packs.length, "artifact"), "muted");
 }
 
 function packLinks(packs = []) {

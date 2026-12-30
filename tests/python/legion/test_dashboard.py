@@ -2091,12 +2091,10 @@ def test_a_dashboard_read_drops_expired_box_pages(place: DashboardHome) -> None:
         assert asyncio.run(door.file(file)).status_code == 200
         clock.return_value = 39.0
         assert asyncio.run(door.file(file)).status_code == 200
-        pending = len(door.boxes)
-        assert pending == 2
+        assert len(door.boxes.entries) == 2
         clock.return_value = 40.0
         assert asyncio.run(door.view(view)).status_code == 200
-        pending = len(door.boxes)
-        assert pending == 1
+        assert len(door.boxes.entries) == 1
 
 
 @pytest.mark.parametrize(
