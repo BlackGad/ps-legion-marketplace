@@ -40,7 +40,7 @@ The folders of goals, milestones and tasks stay as they are. Legion gets one fix
 - Numbers of small requests are not used twice. The fixed milestone keeps the last number given.
 - The two are ordinary files like every other goal and milestone, made when the first child needs them. So runs, links and Git work with them as they do today.
 
-The dashboard shows this work and its open count under **On its own** on the Goals page. Takeover lists open small requests, with planned ones marked, alongside started milestones without a goal. The two fixed parents are omitted from goal and milestone counts.
+The dashboard shows this work and its open count under **Without a goal** on the Goals page. Takeover lists open small requests, with planned ones marked, alongside started milestones without a goal. The two fixed parents are omitted from goal and milestone counts.
 
 ## Done
 
@@ -165,7 +165,7 @@ The chosen project unfolds **Goals**, **Backlog**, **Artifacts** and **History**
 
 ### A project
 
-The project's own page shows the first three active or waiting goals as timelines. Every further goal in work has a row in **Also in work**. The first goal supplies **Current milestone**. The last line under the goals shows the backlog count when there are items and opens the full Goals page. When the backlog is the only planned work it opens Backlog. **Needs you**, **Now** and **Inbox** follow the goals. Letters appear in **Inbox**. **Needs you** holds only what a Guardian asks the owner, one short question each, such as what comes next or whether to finish with open work. Its choices, such as the paused goals, stand in the details that open from the row. The owner answers the Guardian in its window or on the phone; the dashboard has no buttons for it.
+The project's own page shows the first three active or waiting goals as timelines. Every further goal in work has a row in **Also in work**. Without a goal in work the page counts paused and planned goals. **Current milestone** shows a milestone in work with or without a goal, and counts any others. See [how the dashboard chooses it](dashboard.md#rules-of-the-content). The last line under the goals shows the backlog count when there are items and opens the full Goals page. When the backlog is the only planned work it opens Backlog. **Needs you**, **Now** and **Inbox** follow the goals. Letters appear in **Inbox**. **Needs you** holds only what a Guardian asks the owner, one short question each, such as what comes next or whether to finish with open work. Its choices, such as the paused goals, stand in the details that open from the row. The owner answers the Guardian in its window or on the phone.
 
 ```text
  Legion            │ shop                                                                                1 needs you
@@ -186,7 +186,7 @@ The project's own page shows the first three active or waiting goals as timeline
                    │ │ ◉ ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ ○                                              │
                    │ │ Smaller pictures                             Measure again                                  │
                    │ │ now · 1 of 3                                 next                                           │
-                   │ │ 3 backlog items · Also paused: Old shop · On its own · 1 open                               │
+                   │ │ 3 backlog items · Also paused: Old shop · Without a goal · 1 open                           │
                    │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
                    │
                    │ ╭─ Needs you ──────────────────────────────────── 1 ─╮  ╭─ Current milestone ──────── 1 of 3 ─╮
@@ -224,14 +224,24 @@ The row of a window opens its details with its own whole story: what was done, w
 
 ### Goals
 
-Every open goal stands here, with its description, progress and where it stopped. The goals in work come first, then paused goals with the newest pause first, then planned goals in the owner's order. **On its own** holds milestones without a goal and small requests.
+Every open goal stands here, with its description, progress and where it stopped. The goals in work come first, then paused goals with the newest pause first, then planned goals in the owner's order. **Without a goal** holds milestones without a goal and small requests.
 
-A milestone is not finished with its last task. Its **closing steps** stand below the tasks: Rethink (anything wrong or missing?), Simplify (remove what is not needed), Judge (an independent verdict), Reflect (what did we learn?) and Close-out (write the history). While active, waiting, paused or planned tasks are open, the steps take one line, *after the tasks*. An empty milestone shows that line until it reaches a closing step. Each step then shows done, now or to come. A done milestone shows five done steps. A dropped milestone shows its outcome. Paused and waiting milestones keep their state beside the stored closing step. Every milestone has them, with or without a goal. The fixed milestone for small requests is only a place and has none. The box Current milestone shows them the same way.
+A milestone's **closing steps** follow the tasks.
+
+| Step | Description |
+| --- | --- |
+| Rethink | Do we need all of it, and does it fit together? |
+| Simplify | Remove what is not needed. |
+| Judge | Fresh eyes decide if the result is good and complete. |
+| Reflect | What did we learn for next time? |
+| Close-out | Write down what came out. |
+
+While active, waiting, paused or planned tasks are open, the steps take one line, *after the tasks*. An empty milestone shows that line until it reaches a closing step. Each step then shows done, now or to come. A done milestone shows five done steps. A dropped milestone shows its outcome. Paused and waiting milestones keep their state beside the stored closing step. Every milestone has them, with or without a goal. The fixed milestone for small requests is only a place and has none. The box Current milestone shows them the same way.
 
 ```text
  Legion            │ shop › Goals                                                           5 goals · 3 on their own
                    │
-  All work       3 │ ╭─ Goals ───────────────────────────────────── 5 ─╮  ╭─ On its own ─────────────────────── 3 ─╮
+  All work       3 │ ╭─ Goals ───────────────────────────────────── 5 ─╮  ╭─ Without a goal ─────────────────── 3 ─╮
                    │ │ Open the spring shop          paused 2 days ago │  │ milestone Gift car… closing · Simplify │
   Projects         │ │ Customers order and pay online from March.      │  │ Customers give the shop as a present.  │
   shop           2 │ │ ━━━━━━━━━━━━━━━━━━━━                            │  │ ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ │

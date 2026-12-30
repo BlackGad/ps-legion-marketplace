@@ -22,7 +22,8 @@ from pydantic.json_schema import SkipJsonSchema
 
 NO_GOAL = "20000101-000000-0000"
 NO_MILESTONE = "20000101-000001-0000"
-NO_GOAL_TITLE = "On its own"
+NO_GOAL_TITLE = "On its own"  # Stored title of the reserved goal record.
+WITHOUT_A_GOAL = "Without a goal"
 NO_MILESTONE_TITLE = "Small requests"
 
 TITLE_LIMIT = 60

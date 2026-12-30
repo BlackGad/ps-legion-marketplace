@@ -110,12 +110,12 @@ flowchart TD
     Goal --> Needs["Needs you"]
     Needs --> Now["Now"]
     Now --> Inbox["Inbox"]
-    Goal --> Goals["Goals page and On its own"]
+    Goal --> Goals["Goals page and Without a goal"]
     Project --> Backlog["Backlog page"]
-    Goal --> Current["Current milestone name, description, progress and task preview"]
+    Project --> Current["Current milestone name, description, progress and task preview"]
 ```
 
-The first three goals in work each span the page with their own timeline. Every remaining goal in work has one row in **Also in work**, with its state or current milestone and progress. A single goal's box also shows its description. When no goal is in work, the first open goal gets its own box, or the box says **None planned**. The last line under the goals shows the backlog count when there are items and opens Goals. If only the backlog holds work, it opens Backlog.
+The first three goals in work each span the page with their own timeline. Every remaining goal in work has one row in **Also in work**, with its state or current milestone and progress. A single goal's box also shows its description. With no active or waiting goal, **No goal in work** gives the paused and planned counts. While a goal is in work, **Also paused** names a known paused goal and gives the count of the other paused goals when the roadmap was read without problems. The last line under the goals shows the backlog count when there are items and opens Goals. If only the backlog holds work, it opens Backlog.
 
 The timeline shows archived and recorded milestones from done through now, next and later. Waiting and paused milestones keep their state. When earlier milestones are uncertain, the goal says so in place of the count. The browser wraps the timeline. The terminal turns it into a list when space is tight.
 
@@ -140,7 +140,7 @@ Needs you, Now and Inbox stand on the left. Now has [three blocks](#each-window)
  ╭─ Now ───────────────────────────────────┃ quote.
 ```
 
-Each goal opens its own panel with its description, milestones and their tasks. The Goals page lists every open goal and its progress, with **On its own** beside it for milestones without a goal and small requests. Backlog lists every open item with its date and a preview of the reason. Open a row for the whole reason. Small request runs show the request number and its title while open, then the number alone after filing. A milestone with a record opens its own panel with the parent goal, any reason it is waiting, and every task. Each open goal lists its finished milestones from history before its recorded milestones. An empty goal says “No milestones yet”. When history is uncertain, the panel says “Earlier milestones · Not known”. Descriptions wrap in full. In the terminal the timeline connects milestones through descriptions and task rows.
+Each goal opens its own panel with its description, milestones and their tasks. The Goals page lists every open goal and its progress, with **Without a goal** beside it for milestones without a goal and small requests. Backlog lists every open item with its date and a preview of the reason. Open a row for the whole reason. Small request runs show the request number and its title while open, then the number alone after filing. A milestone with a record opens its own panel with the parent goal, any reason it is waiting, and every task. Each open goal lists its finished milestones from history before its recorded milestones. An empty goal says “No milestones yet”. When history is uncertain, the panel says “Earlier milestones · Not known”. Descriptions wrap in full. In the terminal the timeline connects milestones through descriptions and task rows.
 
 Every widget opens its details in the same place. The panel covers the widgets in place and dims the visible board when colour is on. The details hold what [the browser](#in-a-browser) shows for that widget. The terminal's Inbox details also show the first words of each letter. From the details of a [line](#needs-you) that has a link, Enter opens the link in the default browser. If that fails, a notice says so and the link stays readable.
 
@@ -172,7 +172,8 @@ From 100 columns the widgets can stand side by side, and the details open from t
 - A project has the name of its folder. When two are the same, the folder above is added, as in `work/shop`.
 - Goals with a member working on a task come first, newest run first by start or request time. The first such run for a goal supplies its current milestone.
 - Without a linked run, the takeover brief's choice leads. It prefers the first active goal with an active milestone, then the first active or waiting goal. The other active goals follow, then waiting goals, both in the owner's order. Within each goal the display looks for an active, waiting or paused milestone, in that order.
-- The first goal supplies Current milestone and the title on the All work card. The Current milestone box and the goal and milestone details show the same closing steps. When no goal is in work, the project shows the first open goal in the owner's order. On Goals, the remaining paused goals come newest pause first, followed by planned goals in the owner's order.
+- Current milestone can come from a goal or be without a goal. It prefers the milestone with the newest linked run under work, then the active or waiting milestone of the leading goal, then another active or waiting milestone. A milestone under a paused goal can be current or count toward the others in work only while one of its tasks has a run under work. The box links to the milestone's details and shows the same closing steps as the goal and milestone details. On Goals, paused goals come newest pause first, followed by planned goals in the owner's order.
+- Project headings use the current milestone and its parent goal, if it has one. When there is no current milestone, the heading uses the first goal in work, if any.
 
 ### Printed once
 
@@ -211,7 +212,7 @@ A handoff that cannot be read or decoded, or is over the size limit, gives no li
 
 A window's row shows its title and **Working** or **Stand by**, as the [hooks](../../DESIGN.md) saw the turn begin and end: the last state Legion saw, so a wake or a cancel without a hook leaves the old one. Before any hook has spoken it shows its last activity instead. A closed window leaves the dashboard.
 
-In a project's Now, a window on Stand by shows below its title what Legion knows: **Your decision** (the session's current [Needs you](#needs-you) lines, shared by all its windows), else the count of runs under work that this window started, else **Free**, or **Not known** when a read failed. `+N` counts what the line leaves out. A working window shows no second line there.
+In a project's Now, a window on Stand by first shows **Your decision** for the session's current [Needs you](#needs-you) lines. Otherwise it shows the count of runs under work that the window started, **Not known** when those reads failed, or the first line of the story if it has one. It leaves the line empty when there is nothing to show. `+N` counts what the decision line leaves out. A working window shows no second line there.
 
 On a project's page Now has up to three blocks with a line between them. A block without rows has no line.
 
@@ -221,7 +222,7 @@ On a project's page Now has up to three blocks with a line between them. A block
 
 The count in the title is the number of windows and runs.
 
-The cards of All work and a Guardian's own page have no story block. There the line below the title is the first line of the story, else what a window on Stand by waits for. The row ends with the Guardian and account, and a window's row also with an age: the story's, or the last activity without one. A Guardian's own page leaves out its own name and says "Open chat" instead.
+The cards of All work and a Guardian's own page have no story block. A window on Stand by follows the same order there. Other conversations show the first line of their story if they have one. The row ends with the Guardian and account, and a window's row also shows the age of the story or last activity. A Guardian's own page leaves out its own name and says "Open chat" instead.
 
 The details of a window show the state, the whole story with its age, and every decision and run that is waited for. The text output and the static page have no details to open, so they show each window's story, its age and all reasons once, after the widgets. A story that stands in Now is not repeated there.
 

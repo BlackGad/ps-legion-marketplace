@@ -409,8 +409,9 @@ def test_goal_order_uses_owner_order_for_work_and_newest_pause_for_the_goals_pag
     for identifier in ids[2:5]:
         write_json(folder / identifier / "goal.json", item(identifier, "Finished work", "done"))
     fallback = drawn(report(place, project=shop))
-    assert "First idea (planned)" in fallback
-    assert "Also paused: Newer pause +1" in fallback
+    assert "No goal in work · 2 paused · 1 planned" in fallback
+    assert "First idea" not in fallback
+    assert "Also paused" not in fallback
     assert "more goal" not in fallback
 
 
@@ -1049,7 +1050,7 @@ def test_live_dashboard_refreshes_and_reports_partial_failures(place: DashboardH
                 try:
                     eventually(lambda: "╭─ shop" in current(), "All work with shop", timeout=5)
                     pipe.send_text("\x1b[B\r\x1b[B\x1b[B")
-                    eventually(lambda: "╭─ ❯ Now" in current() and "None planned" in current(), "project loaded", timeout=5)
+                    eventually(lambda: "╭─ ❯ Now" in current() and "No goal in work" in current(), "project loaded", timeout=5)
                     pipe.send_text("\x1b[C\r")
                     eventually(lambda: "Conversation" in current() and "Last activity" in current(), "first conversation open", timeout=5)
                     output = len(screen.getvalue())
@@ -1317,7 +1318,7 @@ def test_live_dashboard_waits_for_a_busy_journal_with_run_details_open(place: Da
             try:
                 see("╭─ shop")
                 pipe.send_text("\x1b[B\r")
-                see("None planned")
+                see("No goal in work")
                 pipe.send_text("\x1b[B\x1b[B\x1b[C\r")
                 see("Given to codex-a")
                 with closing(sqlite3.connect(dispatch_journal(place.home))) as connection:
@@ -1355,7 +1356,7 @@ def test_empty_project_widgets_say_they_are_empty(place: DashboardHome, goal: st
     assert "Current milestone" in text
     assert "0 of 0 milestones done" not in text
     assert re.search(r"│ None +│", text)
-    assert (goal in text) if goal else "None planned" in text
+    assert (goal in text) if goal else "No goal in work · 0 paused · 0 planned" in text
 
 
 @pytest.mark.parametrize(
@@ -1511,6 +1512,8 @@ def test_the_first_active_goal_and_milestone_count_before_a_waiting_one(place: D
     write_json(folder / first / "goal.json", item(first, "First", "waiting", waitingOn="owner"))
     assert (project(read(place), "shop").goal, project(read(place), "shop").milestone) == ("Second", "Payment")
     write_json(folder / GOAL / "goal.json", item(GOAL, "Second", "planned"))
+    assert (project(read(place), "shop").goal, project(read(place), "shop").milestone) == ("Second", "Payment")
+    write_json(folder / GOAL / "milestones" / MILESTONE / "milestone.json", item(MILESTONE, "Payment", "planned", goalId=GOAL))
     assert (project(read(place), "shop").goal, project(read(place), "shop").milestone) == ("First", None)
 
 
@@ -1608,20 +1611,94 @@ def test_dashboard_shows_small_requests(place: DashboardHome, has_goal: bool) ->
     state = seed_small_request(shop, status="planned")
     folder = (state / SMALL_FOLDER).parent / MILESTONE
     write_json(folder / "milestone.json", item(MILESTONE, "Publish the guide", "waiting", goalId=SMALL_GOAL, waitingOn="Confirm the examples."))
-    footer = "On its own · 2 open"
+    footer = "Without a goal · 2 open"
     source = report(place)
     book = DashboardPage(source, color=False).read(repo_key(shop))
     view = book.view(f"project:{repo_key(shop)}")
+    assert "Publish the guide" in drawn_view(view)
     assert footer in drawn_view(view)
     goals = drawn_view(book.view(f"project:{repo_key(shop)}/goals"))
-    assert "On its own" in goals
+    assert "Without a goal" in goals
     assert "task · Fix the links" in goals
     assert "Confirm the examples." in goals
     display = browser_read(place, repo_key(shop))["display"]["project"]
     first = display["top"][0]
-    assert (first.get("intro") or [first["rows"][0]["label"]])[0]["text"] == ("Shop goal" if has_goal else "None planned")
+    assert (first.get("intro") or [first["rows"][0]["label"]])[0]["text"] == ("Shop goal" if has_goal else "No goal in work · 0 paused · 0 planned")
     assert first["footer"]["label"]["text"] == footer
+    assert display["milestone"]["id"] == f"milestone:{SMALL_GOAL}/{MILESTONE}"
+    heading = project(read(place), "shop")
+    assert (heading.goal, heading.milestone) == (None, "Publish the guide")
+    current = next(box for grid in view.pieces if isinstance(grid, BoxGrid) for column in grid.columns for box in column if box.title.text == "Current milestone")
+    assert current.detail is not None
+    assert "Without a goal" in drawn_view(current.detail)
     assert any(row["label"]["text"] == "task · Fix the links" for row in display["on_its_own"]["rows"])
+
+
+@pytest.mark.parametrize("running", [False, True])
+@pytest.mark.parametrize("active_goal", [False, True])
+def test_current_milestone_prefers_a_running_task_then_the_leading_goal(place: DashboardHome, running: bool, active_goal: bool) -> None:
+    shop = place.project("shop", "Shop goal", "Payment" if active_goal else "")
+    if not active_goal:
+        goals = shop / ".legion/state/goals"
+        write_json(goals / GOAL / "goal.json", item(GOAL, "Shop goal", "paused", pauseNote="Return to rollout."))
+        planned = "20260501-110000-a004"
+        write_json(goals / planned / "goal.json", item(planned, "Later goal", "planned"))
+    separate = "20260501-110000-a003"
+    state = seed_small_request(shop, status="planned")
+    folder = (state / SMALL_FOLDER).parent / separate
+    write_json(folder / "milestone.json", item(separate, "Publish the guide", "active", goalId=SMALL_GOAL))
+    write_tasks(folder, SMALL_GOAL, separate, [("1", "Check the guide", "active", None)])
+    place.guardian("River")
+    if running:
+        place.run("guide", "river", shop, "Check the guide", task_key=f"{separate}/1")
+    else:
+        place.launch("river", "Check progress", shop)
+
+    title = "Payment" if active_goal and not running else "Publish the guide"
+    goal = "Shop goal" if title == "Payment" else None
+    overview = browser_read(place)["data"]["projects"][0]
+    selected = browser_read(place, repo_key(shop))
+    card = selected["data"]["projects"][0]
+    assert (overview.get("goal"), overview.get("milestone")) == (card.get("goal"), card.get("milestone")) == (goal, title)
+    all_work = drawn(report(place))
+    assert title in all_work
+    assert ("Shop goal" in all_work) == (goal is not None)
+    display = selected["display"]["project"]
+    assert display["milestone"]["intro"][0]["text"] == title
+    assert [row["label"]["text"] for row in display["milestone"]["rows"]].count("1 more in work") == int(active_goal)
+    top = display["top"][0]
+    assert (top.get("intro") or [top["rows"][0]["label"]])[0]["text"] == ("Shop goal" if active_goal else "No goal in work · 1 paused · 1 planned")
+    terminal = drawn(report(place, project=shop))
+    assert title in terminal
+    assert ("1 more in work" in terminal) == active_goal
+
+
+@pytest.mark.parametrize("other_milestone", [False, True])
+@pytest.mark.parametrize("running", [False, True])
+def test_milestone_under_a_paused_goal_requires_a_running_task(place: DashboardHome, other_milestone: bool, running: bool) -> None:
+    shop = place.project("shop", "Spring shop", "Payment")
+    goals = shop / ".legion/state/goals"
+    write_json(goals / GOAL / "goal.json", item(GOAL, "Spring shop", "paused", pauseNote="Return to rollout."))
+    if other_milestone:
+        other = "20260501-110000-a002"
+        alternate = "20260501-110100-a002"
+        write_json(goals / other / "goal.json", item(other, "Release goal", "active"))
+        write_json(goals / other / "milestones" / alternate / "milestone.json", item(alternate, "Packaging", "active", goalId=other))
+    if running:
+        write_tasks(goals / GOAL / "milestones" / MILESTONE, GOAL, MILESTONE, [("1", "Check refunds", "active", None)])
+        place.guardian("River")
+        place.run("refunds", "river", shop, "Check refunds", task_key=f"{MILESTONE}/1")
+
+    browser = browser_read(place, repo_key(shop))
+    box = browser["display"]["project"]["milestone"]
+    title = "Payment" if running else "Packaging" if other_milestone else None
+    assert (box["intro"][0]["text"] if box.get("intro") else None) == title
+    rows = [row["label"]["text"] for row in box["rows"]]
+    assert ("None" in rows) == (title is None)
+    assert ("1 more in work" in rows) == (running and other_milestone)
+    goal = "Spring shop" if running else "Release goal" if other_milestone else None
+    overview = project(read(place), "shop")
+    assert (overview.goal, overview.milestone) == (goal, title)
 
 
 def test_dashboard_shows_a_paused_task(place: DashboardHome) -> None:
@@ -1636,19 +1713,16 @@ def test_dashboard_shows_a_paused_task(place: DashboardHome) -> None:
     write_json(other / f"milestones/{MILESTONE}/milestone.json", item(MILESTONE, "Mail", "planned", goalId=other.name))
     view = DashboardPage(report(place), color=False).read(repo_key(shop)).view(f"project:{repo_key(shop)}")
     terminal = drawn_view(view)
-    assert all(line in terminal for line in ("paused", "Return to rollout.", "Check the payment form.", "Check the total.", "Review the receipt."))
+    assert "No goal in work · 2 paused · 0 planned" in terminal
     panel = drawn_view(goal_panel(place, shop))
-    assert all(line in panel for line in ("Return to rollout.", "Check the payment form."))
+    assert all(line in panel for line in ("paused", "Return to rollout.", "Check the payment form.", "Check the total.", "Review the receipt."))
     detail = next(box.detail for group in view.pieces if isinstance(group, BoxGrid) for column in group.columns for box in column if box.title.text == "Current milestone")
-    assert detail
-    assert "Check the payment form." in drawn_view(detail)
+    assert detail is None
     browser = browser_read(place, repo_key(shop))
     project_view = browser["display"]["project"]
-    row, closing = project_view["milestone"]["rows"]
+    assert project_view["milestone"]["rows"][0]["label"]["text"] == "None"
+    [closing] = project_view["closing"][f"milestone:{GOAL}/{MILESTONE}"]
     assert closing["value"]["text"] == "after the tasks"
-    assert (row["label"]["text"], row["value"]["text"]) == ("1 Check refunds", "paused")
-    assert [note["text"].strip() for note in row["notes"]] == ["Check the total.", "Review the receipt."]
-    assert "Return to rollout." in [cell["text"] for cell in project_view["top"][0]["intro"]]
     goals = browser["data"]["project"]["roadmap"]["goals"]
     assert next(goal["pauseNote"] for goal in goals if goal["id"] == other.name) == "Resume the translation."
 
@@ -1892,7 +1966,7 @@ def test_damaged_roadmaps_stand_at_their_own_projects(place: DashboardHome) -> N
         assert f"{project.name} · {summary}" in page
         assert page.count(summary) == 1
         assert "Roadmap not available" in page
-        assert "None planned" not in page
+        assert "No goal in work" not in page
 
 
 def test_only_the_full_session_list_warns_about_old_damage(place: DashboardHome) -> None:
@@ -2346,6 +2420,14 @@ def test_dashboard_closing_steps(place: DashboardHome, standalone: bool, status:
     reading = browser_read(place, address)
     closing = reading["display"]["project"].get("closing", {}).get(key, [])
     assert [row["value"]["text"] for row in closing] == expected
+    if len(closing) == 5:
+        assert [row["notes"][0]["text"] for row in closing] == [
+            "Do we need all of it, and does it fit together?",
+            "Remove what is not needed.",
+            "Fresh eyes decide if the result is good and complete.",
+            "What did we learn for next time?",
+            "Write down what came out.",
+        ]
     if standalone:
         book = DashboardPage(report(place), color=False).read(address)
         grid = next(piece for piece in book.view(f"project:{address}").pieces if isinstance(piece, BoxGrid))

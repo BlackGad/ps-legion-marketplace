@@ -225,23 +225,28 @@ class WorkCells:
         needs = [need.text for need in self.data.needs if need.session == chat.session and not need.older]
         return needs, [run for run in self.data.runs or [] if run.id in chat.members]
 
-    def nothing_waits(self) -> Cell:
-        complete = self.data.known and self.data.runs is not None and not any(problem.about == "sessions" for problem in self.data.problems)
-        return Cell("Free" if complete else "Not known", role="muted")
+    def waits_unknown(self) -> bool:
+        return not self.data.known or self.data.runs is None or any(problem.about == "sessions" for problem in self.data.problems)
 
     # The line below the title: the story's first line, or what the window waits for.
     def note(self, chat: DashboardConversation) -> Cell | None:
-        return Cell(chat.story.split("\n")[0]) if chat.story else self.waiting(chat)
+        if chat.window and chat.working is False:
+            return self.waiting(chat)
+        return Cell(chat.story.split("\n")[0]) if chat.story else None
 
     # What a window that stands by waits for.
-    def waiting(self, chat: DashboardConversation) -> Cell | None:
+    def waiting(self, chat: DashboardConversation, *, story: bool = True) -> Cell | None:
         if not chat.window or chat.working is not False:
             return None
         needs, members = self.waits(chat)
         if needs:
             more = len(needs) - 1 + len(members)
             return Cell("Your decision", role="owner", parts=[Cell(f" · +{more}", role="muted")] if more else [])
-        return Cell(count(len(members), "member"), role="running") if members else self.nothing_waits()
+        if members:
+            return Cell(count(len(members), "member"), role="running")
+        if self.waits_unknown():
+            return Cell("Not known", role="muted")
+        return Cell(chat.story.split("\n")[0]) if story and chat.story else None
 
     # The story's age where a story stands, so it never shows without one.
     def chat_age(self, chat: DashboardConversation) -> str:
@@ -256,8 +261,8 @@ class WorkCells:
             found.append((Cell("Your decision · session", role="owner"), needs))
         if members:
             found.append((Cell(count(len(members), "member"), role="running"), [f"{'⬡' if run.review else '■'} {run.title}" for run in members]))
-        if not found and chat.window and chat.working is False:
-            found.append((self.nothing_waits(), []))
+        if not found and chat.window and chat.working is False and self.waits_unknown():
+            found.append((Cell("Not known", role="muted"), []))
         return found
 
     # The story and every reason, for the details and the printed forms.
@@ -290,7 +295,7 @@ class WorkCells:
         account = self.account(item)
         if now and not run:
             label = Cell(parts=[*label.parts, Cell(" · ", role="muted"), guardian])
-            waiting = self.waiting(item)
+            waiting = self.waiting(item, story=not self.story_below)
             notes = [Cell("  ", parts=[waiting])] if waiting else []
         else:
             meta = [] if hide_guardian else [guardian]

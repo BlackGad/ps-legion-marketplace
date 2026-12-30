@@ -18,7 +18,7 @@ from legion.core._strategy_models import (
     GoalShow,
     Milestone,
     MilestoneStage,
-    NO_GOAL_TITLE,
+    WITHOUT_A_GOAL,
     Task,
 )
 from legion.services.strategy._read import small_request_label
@@ -116,7 +116,7 @@ def goal_list_view(report: GoalList, *, title: str = "Goals", below: Mapping[str
         for task in report.tasks:
             lines.append(_label(task, small_request_label(task.id, task.title), indent=2, state="planned" if task.status == "planned" else ""))
             lines.extend(attached.get(f"{task.milestone_id}/{task.id}", []))
-        pieces.extend([Section(NO_GOAL_TITLE), Lines(lines)])
+        pieces.extend([Section(WITHOUT_A_GOAL), Lines(lines)])
     return View([*pieces, *_closed_pieces(report.closed)])
 
 

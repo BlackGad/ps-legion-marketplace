@@ -355,6 +355,8 @@ class ChangePlanner:
         else:
             parent = self._places.place("goal" if kind == "milestone" else "milestone", target.goal_id if kind == "milestone" else target.milestone_id, target.goal_id)
             title = self._places.stored(parent).title
+            if kind == "milestone" and parent.id == NO_GOAL:
+                title = "Without a goal"
         if not place.order.is_file():
             self._change.created.add(place.order)
         self._change.writes[place.order] = _order_bytes(order)

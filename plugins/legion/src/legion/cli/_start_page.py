@@ -99,7 +99,7 @@ class StartPage:
             choices = [Action("new", Cell("New session", mark="add", role="add"), new, enter="Open")]
             if shown:
                 choices.append(Action(ACCOUNT, Cell(ACCOUNT, role="hint"), partial(self._open_sessions, ACCOUNT), enter="Open"))
-            groups.insert(0, ActionGroup(choices))
+            groups.insert(0, ActionGroup(choices, separate_rows=True))
         if more:
             groups.append(ActionGroup([Action(ALL, Cell("Show all", role="side"), partial(self._open_sessions, ALL), enter="Open")]))
         if not self.session_page:

@@ -59,6 +59,7 @@ _STORY = (
     "When you start a piece of work, when something important changes, and before you wait for a new reason, call `story` with your call ID as session and the new text. "
     "Skip quick replies, and do not call it every turn. "
     "Write simple English for a reader who is not technical: where the work is going, what is done, what you do now and why, and what you wait for. "
+    "In the story, call the people who check the work fresh eyes. "
     "The first line must make sense alone. No ids, counts, file names or tool names, and no secrets or private details. At most about 120 words."
 )
 _MEMBER_DEFAULT = "Work within the assigned task and checkout. Follow the repository checks and report the result to the overseer."

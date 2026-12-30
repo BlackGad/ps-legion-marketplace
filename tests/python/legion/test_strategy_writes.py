@@ -2833,8 +2833,17 @@ def test_pick_up_and_reorder_small_requests(plain: Path) -> None:
     assert result["note"] == "Added as a small request, without a milestone."
     assert result["item"]["id"] == "2"
     assert "Please document it." in (plain / ".legion/state" / SMALL_FOLDER / "tasks/2.md").read_text(encoding="utf-8")
-    assert write(plain, "goals_write", action="reorder", target={"kind": "task", "order": ["2", "1"]})["order"] == ["2", "1"]
+    reordered = act(plain, "goals_write", action="reorder", target={"kind": "task", "order": ["2", "1"]})
+    assert data(reordered)["order"] == ["2", "1"]
+    assert reordered.subject == 'goals: reorder "Small requests"'
     assert [task.id for task in goals_list(plain).tasks] == ["2", "1"]
+
+
+def test_reorder_milestones_without_a_goal_names_the_group(plain: Path) -> None:
+    added = write(plain, "goals_write", **{**SMALL_INPUT, "target": {"kind": "milestone"}})
+    order = [added["item"]["id"]]
+    reordered = act(plain, "goals_write", action="reorder", target={"kind": "milestone", "order": order})
+    assert reordered.subject == 'goals: reorder "Without a goal"'
 
 
 @pytest.mark.integration

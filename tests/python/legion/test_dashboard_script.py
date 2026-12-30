@@ -24,7 +24,12 @@ from legion.core._home import repo_key, settings_path
 from legion.core._launch_writer import publish_launch
 from legion.host._dashboard_door import PAGE
 from prompt_toolkit.input import PipeInput
-from strategy_fixtures import item, write_json, write_tasks
+from strategy_fixtures import (
+    SMALL_GOAL,
+    item,
+    write_json,
+    write_tasks,
+)
 from test_dashboard import (
     ARTIFACT_NAME,
     PACK,
@@ -793,6 +798,24 @@ def test_a_project_run_panel_reads_its_milestone_while_open(tmp_path: Path, clos
 
 
 @pytest.mark.integration
+def test_the_current_milestone_without_a_goal_opens_its_details(tmp_path: Path) -> None:
+    place = DashboardHome(tmp_path)
+    shop = place.project("shop")
+    parent = shop / f".legion/state/goals/{SMALL_GOAL}"
+    write_json(parent / "goal.json", item(SMALL_GOAL, "On its own", "planned"))
+    write_json(parent / f"milestones/{MILESTONE}/milestone.json", item(MILESTONE, "Publish the guide", "active", goalId=SMALL_GOAL))
+    key = repo_key(shop)
+    result = opened(
+        tmp_path,
+        stored=json.dumps({"key": "k", "by": "project", "selection": f"project:{key}"}),
+        answer=browser_read(place, key),
+        click=(f"milestone:{SMALL_GOAL}/{MILESTONE}",),
+    )
+    assert result["detailTitle"] == "Publish the guide"
+    assert "Without a goal" in result["texts"]
+
+
+@pytest.mark.integration
 @pytest.mark.parametrize("moves", [False, True])
 def test_an_open_milestone_closes_when_it_is_dropped(tmp_path: Path, moves: bool) -> None:
     place = DashboardHome(tmp_path)
@@ -1071,7 +1094,8 @@ def test_the_browser_draws_now_as_story_windows_and_runs(tmp_path: Path, monkeyp
 
     texts = result["texts"]
     assert result["status"] == ""
-    assert texts.index("Story · ") < texts.index("First.\nSecond.") < texts.index("Requests") < texts.index("Free") < texts.index("Test cards")
+    assert texts.index("Story · ") < texts.index("First.\nSecond.") < texts.index("Requests") < texts.index("First.") < texts.index("Test cards")
+    assert "Free" not in texts
 
 
 def two_stories(tmp_path: Path, *, apart: float = 60) -> tuple[DashboardHome, str, list[str], dict]:
