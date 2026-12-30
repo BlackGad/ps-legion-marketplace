@@ -249,6 +249,8 @@ class Ssh(Placement):
             id=id,
             account=ACCOUNT,
             intent="Verify dispatch through the run lifecycle.",
+            kind="check",
+            task="Check the run lifecycle",
             commit=commit,
             brief=self.temp / "brief.md",
             report=self.report,

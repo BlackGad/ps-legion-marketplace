@@ -62,7 +62,7 @@ def _blocked_reset(at: datetime, now: datetime) -> BlockedReset:
     return BlockedReset(reset_at=at, until=f" until {when}{SEPARATOR.rstrip()}")
 
 
-def _reset(at: datetime, now: datetime, *, clock_only: bool = False, blocked: bool = False) -> Cell:
+def _reset(at: datetime, now: datetime, *, clock_only: bool = False, blocked: bool = False, dashboard: bool = False) -> Cell:
     seconds = max(0, (at - now).total_seconds())
     unit = next((unit for unit in RESET_UNITS if seconds >= unit.seconds), RESET_UNITS[-1])
     count = ceil(seconds / unit.seconds)
@@ -75,6 +75,8 @@ def _reset(at: datetime, now: datetime, *, clock_only: bool = False, blocked: bo
             group_message=True,
         )
     when = _reset_clock(at, now, clock_only=clock_only)
+    if dashboard:
+        return Cell(RESET_COUNTDOWN.format(count=count, unit=word) + SEPARATOR + when, role="muted")
     return Cell(parts=[countdown, Cell(f" {when}", role="muted", hide_when_tight=True)])
 
 
@@ -311,7 +313,7 @@ def dashboard_limits_view(reading: DashboardLimits, now: datetime) -> list[Lines
             rows.append(BoxRow(Cell(item.status, role="muted")))
         for fact in [*item.windows, *([item.paid] if item.paid else [])]:
             value = _percentage(f"{fact.percent}%", bar=True) if fact.percent is not None else Cell(fact.text)
-            note = _reset(fact.reset_at, now, clock_only=fact.label == "5 hours") if fact.reset_at else Cell(fact.reset_note or "", role="muted")
+            note = _reset(fact.reset_at, now, clock_only=fact.label == "5 hours", dashboard=True) if fact.reset_at else Cell(fact.reset_note or "", role="muted")
             notes = [note] if fact.reset_at or fact.reset_note else []
             rows.append(BoxRow(Cell(fact.label, role="muted"), value, notes))
         details.extend(Cell(f"↳ {mate}", role="muted") for mate in item.mates)

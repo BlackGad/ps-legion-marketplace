@@ -24,7 +24,7 @@ from legion.host._text_parts import file_parts, markdown_parts
 from legion.reports._answer import Answer
 from legion.reports._dashboard import DashboardReport
 from legion.reports._dashboard_artifacts import artifact_rows, document_rows, packs_by_item
-from legion.reports._dashboard_history import MarkdownText, history_detail, history_months
+from legion.reports._dashboard_history import MarkdownText, history_days, history_detail
 from legion.reports._dashboard_roadmap import ROLES, list_badge, project_display
 from legion.reports._dashboard_view import (
     GUARDIAN_REPAIR_DETAIL,
@@ -352,7 +352,7 @@ class DashboardDoor:
             if details.history is not None:
                 opened = details.history.opened
                 display["history"] = {
-                    "months": history_months(details, packs),
+                    "days": history_days(details, packs, reading.data.read_at.astimezone().date()),
                     "badge": list_badge(len(details.history.items), details.history.problems),
                     "has_problems": bool(details.history.problems),
                     "unavailable": place if opened and opened.problem else None,

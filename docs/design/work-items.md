@@ -26,7 +26,7 @@ Most work follows one goal and one milestone in it. But random ideas come all th
 6. **Big idea**: a milestone without a goal. It has the same closing steps as every milestone.
 7. **Big idea that interrupts**: the same, and the work in hand is paused.
 
-Questions and quick actions leave no work item, so only the Guardian's state and story show them. **Now** begins with what the Guardian does and why in simple words when the story option is on, and then shows each window as **Working** or **Stand by**. [Dashboard](dashboard.md) owns the state and the story.
+Questions and quick actions leave no work item, so only the Guardian's state and story show them. **Now** begins with what the Guardian does and why in simple words when the window has told its story, and then shows each window as **Working** or **Stand by**. [Dashboard](dashboard.md) owns the state and the story.
 
 ## Work items without a parent
 
@@ -202,7 +202,7 @@ The project's own page shows the first three active or waiting goals as timeline
                    │ │ • Payment page · River                    Stand by │
                    │ │   Your decision                                    │
                    │ │ ────────────────────────────────────────────────── │
-                   │ │ ■ Build the card form               Running 12 min │
+                   │ │ ■ Build the card form                 Build 12 min │
                    │ │   Customers can pay by card.                       │
                    │ │   River · Codex codex-a                            │
                    │ ╰────────────────────────────────────────────────────╯
@@ -329,7 +329,7 @@ Open a folder in Project documents to see its files. Open a file the same way as
 
 ### History
 
-What is finished or dropped, the newest first, in one box per month. Rows give the kind, title, any outcome other than done and what was inside. An entry shows the closed work's outcome, result, words and contents in plain text. The browser formats the owner's words, the reason for parking and old notes. A legacy row keeps its stored result above a readable note. If a file is missing or damaged, its details close and the page shows the reason. Old notes keep their original text. History shows the exact count of the rows it could read.
+What is finished or dropped, the newest first, in one box per local day: Today, Yesterday, then the date. Rows give the kind, title, any outcome other than done and what was inside. An entry shows the closed work's outcome, result, words and contents in plain text. The browser formats the owner's words, the reason for parking and old notes. A legacy row keeps its stored result above a readable note. If a file is missing or damaged, its details close and the page shows the reason. Old notes keep their original text. History shows the exact count of the rows it could read.
 
 ```text
  Legion            │ shop › History                                   ┃ Milestone

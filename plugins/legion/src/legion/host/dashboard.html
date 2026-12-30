@@ -8,7 +8,7 @@
 <body>
 <nav id="page-list" aria-label="Dashboard"><h1>Legion</h1></nav>
 <div id="nav-edge" role="separator" aria-label="Page list width" aria-orientation="vertical"
-     aria-controls="page-list" aria-valuemin="130" aria-valuemax="480" aria-valuenow="210" tabindex="0"></div>
+     aria-controls="page-list" aria-valuemin="130" tabindex="0"></div>
 <main>
   <div id="page-status">
     <div id="status" role="status"></div>
@@ -22,6 +22,10 @@
   <div id="panel-status" role="status"></div>
   <div id="details"></div>
 </dialog>
+<template id="kind-goal"><svg class="kd goal" viewBox="0 0 16 16"><title>goal</title><circle cx="8" cy="8" r="6"/><circle cx="8" cy="8" r="2.4"/></svg></template>
+<template id="kind-milestone"><svg class="kd milestone" viewBox="0 0 16 16"><title>milestone</title><path d="M4 14.5V2"/><path d="M4 2.5h8.5l-2.2 3 2.2 3H4"/></svg></template>
+<template id="kind-task"><svg class="kd task" viewBox="0 0 16 16"><title>task</title><rect x="2.5" y="2.5" width="11" height="11" rx="2.5"/><path d="M5.3 8.2l2 2 3.6-4.2"/></svg></template>
+<template id="kind-backlog"><svg class="kd backlog" viewBox="0 0 16 16"><title>backlog item</title><path d="M2.5 9.5v3a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1v-3"/><path d="M2.5 9.5h3.2l1 1.8h2.6l1-1.8h3.2"/><path d="M4 6.5h8M5 3.5h6"/></svg></template>
 <footer><kbd>↑ ↓ ← →</kbd> Move <kbd>Enter</kbd> Open <kbd>Esc</kbd> Back</footer>
 <script nonce="{nonce}">{script}</script>
 </body>

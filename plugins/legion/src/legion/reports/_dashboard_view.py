@@ -73,7 +73,7 @@ def _problems(cells: WorkCells, found: Iterable[DashboardProblem]) -> list[Piece
     for problem in found:
         name = names.get(problem.id or "")
         message = f"{name} · {problem.message}" if name else problem.message
-        pieces.append(Problem(message, problem.fix) if problem.fix else Lines([Cell(message, role="danger")]))
+        pieces.append(Problem(f"! {message}", problem.fix) if problem.fix else Lines([Cell(f"! {message}", role="danger")]))
     return pieces
 
 
@@ -284,11 +284,16 @@ def _all_accounts(cells: WorkCells, quiet: list[str]) -> Box:
     return Box("accounts", Cell("Accounts at work"), rows)
 
 
+def needs_pieces(box: Box) -> list[Piece]:
+    if box.framed or box.footer:
+        return [BoxGrid([[box]])]
+    return [Lines([box.rows[0].label])] if box.rows else []
+
+
 def _all(cells: WorkCells, by: str, *, printed: bool = False, limits: DashboardLimits | None = None) -> View:
     data = cells.data
-    needs = needs_box(cells, data.needs, overview=True, printed=printed, calm=True)
-    first: Piece = BoxGrid([[needs]]) if needs.framed or needs.footer else Lines([needs.rows[0].label])
-    pieces: list[Piece] = [first, *_problems(cells, data.work_problems)]
+    needed = needs_box(cells, data.needs, has_letters=bool(data.letters), printed=printed, calm=True)
+    pieces = [*needs_pieces(needed), *_problems(cells, data.work_problems)]
     if data.letters or data.letters is None:
         pieces.append(BoxGrid([[_inbox(cells)]]))
     if limits is not None:
@@ -336,15 +341,14 @@ def _focus(cells: WorkCells, group: Group, packs: PacksByItem, *, printed: bool 
     status = needs_text(waiting) if waiting else ""
     title = Cell(group.name, role="id" if project else "guardian")
     heading_rows = [[title, Cell(status, role="owner")]]
-    needed = needs_box(cells, needs, show_project=not project, show_guardian=project, printed=printed)
+    needed = needs_box(cells, needs, has_letters=bool(_of(data.letters or [], group)), show_project=not project, show_guardian=project, printed=printed, calm=project)
     problems = _problems(cells, (problem for problem in data.work_problems if problem.id in (None, group.id) or problem.about in ("runs", "sessions", "letters")))
     inbox = _inbox(cells, group)
     before: list[Piece] = []
     after: list[Piece] = []
     if project:
         now = Now.from_items(items)
-        needed = needs_box(cells, needs, show_project=False, printed=printed, calm=True)
-        before.append(BoxGrid([[needed]]) if needed.framed or needed.footer else Lines([needed.rows[0].label]))
+        before.extend(needs_pieces(needed))
         badge = Cell(f"{now.running} running") if now.running else Cell()
         left = [_work_box(cells, "now", Cell("Now"), items, badge=badge, now=now)]
         if inbox.badge.text or data.letters is None:
@@ -361,13 +365,13 @@ def _focus(cells: WorkCells, group: Group, packs: PacksByItem, *, printed: bool 
             right = [Box("milestone", Cell("Current milestone"), [BoxRow(status)])]
             after.append(BoxGrid([[Box("goal", Cell("Goal"), [BoxRow(status)])]]))
     else:
+        left = [needed] if needed.rows or needed.footer else []
         if group.id in guardian_repair_ids(data):
             heading_rows.append([Cell(GUARDIAN_REPAIR_DETAIL, role="muted"), Cell()])
         projects = [item for item in data.projects if any(cells.in_project(work, item) for work in items)]
         closing = sum(_closing(item) for item in items)
         summary = f"{len(items) - closing} running or open · {closing} to close · {count(len(projects), 'project')}"
         heading_rows.append([Cell(summary if items or data.known else "Not known", role="muted"), Cell()])
-        left = [needed]
         for item in [*projects, None]:
             group_items = [work for work in items if cells.in_project(work, item)]
             if group_items:
@@ -393,7 +397,7 @@ def dashboard_view(data: Dashboard, *, by: str) -> View:
 
 def _page(cells: WorkCells, project: DashboardProject, page: str, details: ProjectDetails, packs: PacksByItem) -> View:
     if page == "history":
-        boxes = history_boxes(details, packs)
+        boxes = history_boxes(details, packs, cells.data.read_at.astimezone().date())
         empty = "Loading…" if details.history is None else "Not known" if details.history.problems else "No closed items."
         body = BoxGrid([boxes]) if boxes else Lines([empty])
     else:

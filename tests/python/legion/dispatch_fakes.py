@@ -42,6 +42,7 @@ def reserve(
     claim_seconds: float = 60,
     launch: dict[str, object] | None = None,
     streams: dict[str, str] | None = None,
+    kind: _journal.RunKind = "build",
 ) -> bool:
     worktree = home / "wt"
     temp = worktree / ".legion" / "temp"
@@ -53,6 +54,7 @@ def reserve(
         worktree_key="wt",
         brief=str(temp / "brief.md"),
         task="Task 4 · Journal",
+        kind=kind,
         intent=JOURNAL_INTENT,
         report=str(temp / "report.md"),
         stdout=str(temp / "report.md.stdout.md"),

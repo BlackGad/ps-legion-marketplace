@@ -24,7 +24,7 @@ from legion.services.dashboard._item_detail import work_key
 from legion.services.dashboard._models import ProjectDetails
 from legion.services.strategy._read import MilestoneHistory, current_milestone
 
-ROLES: dict[str, CellRole] = {"active": "running", "now": "running", "done": "done", "waiting": "owner", "paused": "muted", "planned": "muted", "dropped": "muted"}
+ROLES: dict[str, CellRole] = {"active": "running", "now": "running", "done": "done", "waiting": "muted", "paused": "muted", "planned": "muted", "dropped": "muted"}
 STAGES: dict[str, tuple[str, CellRole | None]] = {"past": ("●", None), "current": ("◉", "strong"), "": ("○", "muted")}
 NO_MILESTONES = "No milestones yet"
 UNKNOWN_HISTORY = "Earlier milestones · Not known"
@@ -118,7 +118,7 @@ def _milestone_state(milestone: Milestone, rows: list[BoxRow], state: str, tally
 def _task_row(details: ProjectDetails, task: Task, packs: PacksByItem, *, terminal: bool = True, preview: bool = False) -> BoxRow:
     notes = _description(task.description, indent="  ")
     if task.status == "waiting" and task.waiting_on:
-        notes.append(Cell("  " + task.waiting_on, role="owner"))
+        notes.append(Cell("  " + task.waiting_on, role="muted"))
     notes.extend(_description(task.pause_note, indent="  "))
     key = work_key(task)
     linked = packs.get(f"{task.milestone_id}/{task.id}", [])
@@ -159,7 +159,7 @@ def _milestone_detail(details: ProjectDetails, goal: Goal | None, step: Mileston
             ),
             ListPiece([], [[Cell(f"Goal · {goal.title}" if goal else WITHOUT_A_GOAL, role="muted"), step.tally]], right_state=True),
             Lines([progress(step.done, step.total)] if step.total else []),
-            Lines([Cell(milestone.waiting_on, role="owner")] if milestone.status == "waiting" and milestone.waiting_on else [], compact=True),
+            Lines([Cell(milestone.waiting_on, role="muted")] if milestone.status == "waiting" and milestone.waiting_on else [], compact=True),
             _words(details, step.id),
             *pack_links(packs.get(milestone.id, [])),
             *_detail_rows([*(_task_row(details, task, packs) for task in milestone.tasks or []), *closing]),
@@ -197,7 +197,7 @@ def _milestone_box(details: ProjectDetails, goal: Goal | None, current: Mileston
     intro = [Cell(current.title, role="strong", line_limit=1), *_description(current.description, preview=True), *_description(current.pause_note, preview=True)]
     intro.append(Cell(f"Goal · {goal.title}" if goal else WITHOUT_A_GOAL, role="muted"))
     if current.waiting_on:
-        intro.append(Cell(current.waiting_on, role="owner"))
+        intro.append(Cell(current.waiting_on, role="muted"))
     intro.extend(pack_notes(packs.get(current.id, [])))
     rows.extend(closing)
     if details.more_milestones:
@@ -222,7 +222,7 @@ def _milestone_step(details: ProjectDetails, goal: Goal | None, milestone: Miles
         else [
             *_description(milestone.description),
             *_description(milestone.pause_note),
-            *([Cell(milestone.waiting_on, role="owner")] if milestone.waiting_on else []),
+            *([Cell(milestone.waiting_on, role="muted")] if milestone.waiting_on else []),
             *pack_notes(packs.get(milestone.id, [])),
         ]
     )
@@ -263,7 +263,7 @@ def _goal(details: ProjectDetails, goal: Goal, current: Milestone | None, histor
         notes.append(Cell(NO_MILESTONES, role="muted"))
     notes.extend(Cell(problem, role="low") for problem in history.problems)
     if goal.waiting_on:
-        notes.insert(0, Cell(goal.waiting_on, role="owner"))
+        notes.insert(0, Cell(goal.waiting_on, role="muted"))
     detail = View(_goal_detail(details, goal, steps, badge, notes, closing, packs)) if terminal else None
     location = next((step for step in timeline if step.stage != "past"), None)
     where = f"{location.label.text} · {location.value.text if _closing_now(closing.get(location.id, [])) else location.tally.text or location.value.text}" if location else ""

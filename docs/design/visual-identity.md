@@ -118,7 +118,7 @@ Straight lines, right angles and free space. Lines are thin.
 | Arrow | Which way messages go | `⇄` `→` `←` |
 | Dot | An account, in the colour of its tool | `●` |
 | Mark of a state | Where a step or a goal stands. **Not built** in this look | [One set for each place](#marks-of-a-state) |
-| Signs of the four kinds | Goal, milestone, task, backlog item. **Not built** | `◎` `⚑` `☑` `▤` |
+| Signs of the four kinds | Goal, milestone, task, backlog item. **Built** as [icons](#kinds-and-icons) in the browser's History; the signs in the terminal are **not built** | `◎` `⚑` `☑` `▤` |
 | Star | A pinned artifact | `★` |
 | Row of small bars | How much is left | `▰▰▰▰▰▰▰▱▱▱` |
 | Double line | Belongs to the header only | `═══` |
@@ -174,8 +174,8 @@ Legion views ──────────────────────�
 | Account | `●` and name in the colour of its tool. Other accounts of the same subscription stand below it with `↳`, muted. Without colour the tool's name appears before the account or in the existing Tool column |
 | Warning in a number | A red `!` after it. An emoji is not equally wide in every terminal |
 | Current choice | Amber `❯` and a dark blue row. Every value keeps its colour |
-| Work that runs | Cyan `■`, with a word such as `Running` |
-| Review | Violet `⬡`, with a word such as `In progress` |
+| Build run | Cyan `■` and the word `Build` |
+| Check run | Violet `⬡` and the word `Check` |
 | Handoff | Cyan `≡`, with a word such as `Saved` |
 | Result | Green, sand or red word |
 | Something to choose, such as `Limits` or `+ New session` | Light blue. A `+` says that it creates something |
@@ -270,7 +270,7 @@ Workers ────────────────────────
 
 ### Dashboard
 
-**Built.** [The quiet style](#the-quiet-style-of-the-dashboard) is approved to replace this look. The terminal page, printed text and saved HTML draw the same widgets. [The terminal drawings](dashboard.md#the-page-in-the-terminal) show rounded borders, right-aligned counts and a pointer on the chosen widget. The live browser uses the same work labels and colours. The browser uses dark cards, orange counts of what needs you and a visible focus outline. Details open on the right with dots for sequences and cards for separate items. The style module supplies CSS variables.
+**Built.** The dashboard uses [the quiet style](#the-quiet-style-of-the-dashboard). The terminal page, printed text and saved HTML draw the same widgets. [The terminal drawings](dashboard.md#the-page-in-the-terminal) show rounded borders, right-aligned counts and a pointer on the chosen widget. The live browser uses the same work labels and colours. Details open on the right with dots for sequences and cards for separate items. The style module supplies CSS variables.
 
 - Under work is cyan. Quiet is muted. Runs use `■`, reviews use `⬡` and conversations use `•`.
 - The intention is ordinary text below its run. A run past its estimate is sand and marked with `!`. Did not start, No watcher, Stopped and "not closed" use the warning colour. Failed and Lost are red.
@@ -1004,9 +1004,11 @@ Service ────────────────────────
 
 ## The quiet style of the dashboard
 
-**Built.** The live browser shares the terminal palette. Browser sections have quiet headings and row rules. Only current Needs you requests tint their section. When there are no current requests the section starts with one quiet line. The terminal draws the current requests in an amber frame and keeps the other frames grey. The page list counts running work and current requests.
+**Built.** The live browser shares the terminal palette. Browser sections have quiet headings and row rules. Only current Needs you requests tint their section. The quiet line appears when the page has neither current requests nor letters that need the owner. The terminal draws the current requests in an amber frame and keeps the other frames grey. The page list counts running work and current requests.
 
 **Built:** the Project and All work overviews in the browser and terminal. **Not built:** the list and preview changes for Goals, Backlog, Artifacts and History. The decisions on individual features still apply where a whole drawing is **proposed**. What is undecided stands under [Open points](#open-points).
+
+**Built.** A row, card or heading that lights up under the pointer, when chosen or with keyboard focus has round corners and room around its text, and the text does not move. The line between two rows starts and ends with the text. The lit box is 12 pixels wider on each side, and the lines directly above and below it are hidden. [On a phone](#on-a-phone) the page list and the sections fold.
 
 **Built.** The current layout shows the [milestone in work and the paused and planned goal counts](dashboard.md#one-project), and [what a window on Stand by is waiting for](dashboard.md#each-window).
 
@@ -1040,7 +1042,6 @@ The dashboard replaces these general rules:
 | The title of a section is cyan | It has the Heading colour |
 | The current choice has an amber `❯` | `❯` and the title have the Action colour, on Surface. A removed row keeps its dimmed colours. In the terminal the pointer marks the row, brackets mark the active filter and `▸` marks the open file |
 | Lists have no frame | In the terminal each area has a quiet frame |
-| Work that runs says `Running`, a review `In progress` | [The kind of the task](#kinds-and-icons) |
 | The name of an account has the colour of its tool | In "Accounts at work" only the dot has it, and the name is Quiet |
 
 ### Marks of a state
@@ -1060,16 +1061,18 @@ A state always has a word or a different shape, not only a colour. In the browse
 
 In the browser each kind has one icon. It stands in a column of its own, 18 pixels wide. Hover and screen readers get the word. The terminal has the [signs](#lines-and-shapes) `◎` goal, `⚑` milestone, `☑` task and `▤` backlog item in the colour of the kind. Nothing else uses them, and the preview says the word.
 
+**Built** in History: the browser's four icons and their colours. The terminal's History writes `goal`, `milestone`, `task` or `backlog` in the colour of the kind before the title instead of a sign. The icons on other pages and the terminal's signs are **not built**.
+
 That column holds something else in three places: the state in Goals, the star in Artifacts and the kind of the task in Now.
 
-A task that runs also has a kind, named after the result the owner gets. Each run names its kind when it starts: the field `kind` of the request is required. It changes only the word and the icon, not what the member may write.
+**Built.** Each run names its kind and gives the outcome a plain one-line title when it starts. The kind gives Now its word and icon. A commit selects a review for any kind. An older run with no kind shows Work in a neutral colour.
 
 | Kind of a task | The owner gets | Browser | Terminal |
 | --- | --- | --- | --- |
-| Research | An answer | [Open](#open-points) | Only the word `Research`, in the ID colour |
-| Plan | A decision | [Open](#open-points) | Only the word `Plan`, in the ID colour |
+| Research | An answer | Magnifying glass in the ID colour | Only the word `Research`, in the ID colour |
+| Plan | Something to decide on | Short list in the ID colour | Only the word `Plan`, in the ID colour |
 | Build | Something that works. Repairs are Build too | Cyan circle with a triangle | `■` and `Build` in cyan |
-| Check | A verdict | Violet eye | `⬡` and `Check` in violet |
+| Check | A verdict from fresh eyes | Violet eye | `⬡` and `Check` in violet |
 
 Research and Plan have no sign in the terminal, because `○` is a step to come and `◇` looks like the owner's diamond.
 
@@ -1082,6 +1085,8 @@ The icons are outlines without a fill, drawn in a box of 16 by 16 with a stroke 
 <!-- milestone: a flag --><path d="M4 14.5V2"/><path d="M4 2.5h8.5l-2.2 3 2.2 3H4"/>
 <!-- task: a square with a tick --><rect x="2.5" y="2.5" width="11" height="11" rx="2.5"/><path d="M5.3 8.2l2 2 3.6-4.2"/>
 <!-- backlog item: a tray with two sheets --><path d="M2.5 9.5v3a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1v-3"/><path d="M2.5 9.5h3.2l1 1.8h2.6l1-1.8h3.2"/><path d="M4 6.5h8M5 3.5h6"/>
+<!-- Research --><circle cx="6.9" cy="6.9" r="4.6"/><path d="M10.4 10.4l3.6 3.6"/>
+<!-- Plan --><path d="M6 4h7.5M6 8h7.5M6 12h5"/><path d="M2.6 4h.3M2.6 8h.3M2.6 12h.3" stroke-width="2"/>
 <!-- Build --><circle cx="8" cy="8" r="6.2"/><path d="M6.6 5.4l4 2.6-4 2.6z"/>
 <!-- Check --><path d="M1.5 8S4 3.8 8 3.8 14.5 8 14.5 8 12 12.2 8 12.2 1.5 8 1.5 8z"/><circle cx="8" cy="8" r="1.9"/>
 <!-- In work --><circle cx="8" cy="8" r="6"/><circle cx="8" cy="8" r="2.6"/>
@@ -1132,7 +1137,7 @@ One Row line of 1 pixel separates rows. The last row of a group has none.
 
 ### The overviews: All work and Project
 
-**Built navigation.** The browser starts the page list at 210 pixels. Drag its edge or focus the separator and use Left and Right. Double-click the edge to reset it. Home and End move it to the limits. It takes 130 to 480 pixels and leaves at least 300 for the content. At 700 pixels and below it scrolls sideways above the page. Names wrap between words. A long word ends in an ellipsis, and hovering shows the full name.
+**Built navigation.** The browser starts the page list at 210 pixels and remembers its width across reloads when browser storage is available. Drag its edge or focus the separator and use Left and Right. Double-click the edge to reset it. Home and End move it to the limits. It takes 130 to 480 pixels and leaves at least 300 for the content. At 700 pixels and below the list [folds into one line](#on-a-phone) above the page. Names wrap between words. A long word ends in an ellipsis, and hovering shows the full name.
 
 The browser has no frames around the sections of All work, a project or a Guardian. Needs you, account limits and Guardian windows have frames. The terminal has the same sections in the same places, each in a quiet frame with its title in the frame line. In All work, Limits and Now are only headings above their boxes.
 
@@ -1211,7 +1216,7 @@ Now  3 running
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────────╯
 ```
 
-- **Now** begins with one box for each Guardian window. Its heading starts with the Guardian's name, followed by the window title. The box shows the state, account and first line of the story with **Read the whole story**.
+- **Now** begins with one box for each Guardian window. Its heading gives the Guardian in rose and the window title in the normal text colour, both at 15 pixels. The account follows, and the state sits before the age on the right. The first line of the story follows with **Read the whole story**.
 - **Runs** follow with a Build or Check sign, title, reason, Guardian, account and time. Late work shows sand, `!` and “longer than expected”. Problems and runs awaiting closure keep their state and stay out of the running count.
 - At ten running tasks, the running rows get shorter and the reason stays in the details.
 
@@ -1221,11 +1226,11 @@ Now  3 running
 
 ### Boxes for limits
 
-Every account has a box of its own. All boxes have the same width, height, order of rows and distance, for three accounts and for thirteen. With few accounts the boxes only get wider.
+Every account has a box of its own. The boxes share a width, row order and spacing. Each row of boxes is as high as its tallest account box. With few accounts the boxes only get wider.
 
 - The boxes share the full width, are at least 215 pixels wide with 12 between them, and wrap to the next line. An account with one row keeps the empty space below it. From seven accounts, boxes use compact padding and spacing.
 - Accounts stand by provider (Claude, Codex, Copilot), then by name.
-- A box has the dot and the name, then a row for each window: its name, a bar, the percentage left. The bar is 6 pixels high. Below the bar stands the reset, as in `in 4 hrs · 02:50`, or `not started`.
+- A box has the dot and the name, then a row for each window: its name, a bar, the percentage left. The bar is 6 pixels high. Below the bar the countdown and reset share one muted line, as in `in 4 hrs · 02:50`, or the window says `not started`.
 - A bar and its number are green, sand below 25% and red at 0%, in every box. `!` follows a sand or red number.
 - **Paid** is the last row when it is known. It has a bar but no reset. An amount without a percentage stands in place of the bar.
 - The terminal uses the same boxes with the bars `▰▱`. The [Limits page](#limits) keeps its table.
@@ -1260,7 +1265,17 @@ Today  29 December ────────                 │ Newsletter      
 - **A list that cannot be read closes nothing.** An open item stays on the screen, and a refresh closes it only when it is really gone.
 - **Keys** are those of [the dashboard](dashboard.md#keys). With the focus on a list, Up and Down choose a row, Enter shows it and Esc closes the preview.
 
-In a window up to 700 pixels wide, the list of pages scrolls sideways above the page. The layout inside the page follows the space left for its content:
+#### On a phone
+
+**Built.** In a browser window up to 700 pixels wide:
+
+- The page list is one line with the page you are on and its numbers. A tap opens the list, and choosing a page closes it.
+- A tap on a section heading folds or opens the section. The choice stays after a refresh and a reload.
+- Needs you starts open, and so does the first project or section with running work. A list page opens its first section. The rest starts closed and shows its number or the one thing that matters: Limits shows the lowest one.
+
+Wider windows fold nothing.
+
+The layout inside the page follows the space left for its content:
 
 | Space in the browser | What changes |
 | --- | --- |
@@ -1377,6 +1392,8 @@ shop › Artifacts
 
 The browser page as a whole is **proposed**.
 
+**Built,** in the terminal and the browser: one heading for each day of the owner's local time, the newest first: "Today", "Yesterday", then "Saturday, 20 December", with the year only when it is not this year. A row has its kind, its title, any outcome other than done at the right, and what was inside. The browser shows the kind as an [icon](#kinds-and-icons), with the word for hover and screen readers. **Not built:** the filters, the date beside the heading, the time, the line about what came out and the preview beside the list.
+
 ```text
 shop › History
 Today 3  Yesterday 1  [Week 4]  All 24  Custom range
@@ -1412,7 +1429,6 @@ In the terminal both use the same places with quiet frames, also **proposed**.
 
 ### Open points
 
-- **Browser icons for Research and Plan.** They have none yet. Recommendation: draw one for each, in the ID colour.
 - **Filter keys and a custom range in the terminal.** Left and Right already move between columns, and nothing says how to enter two dates. Recommendation: Left and Right change the filter while the focus is on the list, and Enter on Custom range asks for the dates.
 - **From how many runs the rows get shorter.** Recommendation: from ten on a page.
 - **"From GitHub" in Backlog.** The data of the page does not say it. Recommendation: first settle whether it means asked for there or tracked there, then add the filter.

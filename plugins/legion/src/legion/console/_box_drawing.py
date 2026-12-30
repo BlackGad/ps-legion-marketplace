@@ -193,13 +193,13 @@ def _box_rows(grid: BoxGrid, width: int, selected: str, draw: DrawCell, console:
     count = min(len(boxes), max(1, (width + 2) // (grid.box_width + 2)))
     available = (width - 2 * (count - 1)) // count
     rendered = [_box(box, available, selected, draw, console) for box in boxes]
-    height = max(map(len, rendered))
     padding = Text("│", style=_style.BORDER).append(" " * (available - 2)).append("│", style=_style.BORDER)
-    for box in rendered:
-        box[-1:-1] = [padding] * (height - len(box))
     lines: list[Text] = []
     for start in range(0, len(boxes), count):
         row = rendered[start : start + count]
+        height = max(map(len, row))
+        for box in row:
+            box[-1:-1] = [padding] * (height - len(box))
         if lines:
             lines.append(Text())
         lines.extend(Text("  ").join(padded(line, available) for line in cells) for cells in zip(*row, strict=True))

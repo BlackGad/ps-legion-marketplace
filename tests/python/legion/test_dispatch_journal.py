@@ -44,6 +44,22 @@ print(reserve(Path(sys.argv[1]), "same-id"))
 HERE = str(Path(__file__).parent)
 
 
+def test_kind_round_trip_and_repeat(tmp_path: Path) -> None:
+    assert reserve(tmp_path, kind="plan")
+    (run,) = _journal.read_dispatches(tmp_path)
+    assert run.kind == "plan"
+    with sqlite3.connect(_home.dispatch_journal(tmp_path)) as db:
+        db.execute("UPDATE dispatches SET request = json_remove(request, '$.kind')")
+    (old,) = _journal.read_dispatches(tmp_path)
+    assert old.kind is None
+    for value in ("review", None):
+        with sqlite3.connect(_home.dispatch_journal(tmp_path)) as db:
+            db.execute("UPDATE dispatches SET request = json_set(request, '$.kind', ?)", (value,))
+        damaged: list[str] = []
+        assert _journal.read_dispatches(tmp_path, damaged=damaged) == []
+        assert damaged
+
+
 def test_unsettled_lists_an_accounts_remote_runs_and_keeps_cleanup_until_cleared(tmp_path: Path) -> None:
     assert _journal.unsettled(tmp_path, account="claude-a") == []
     assert reserve(tmp_path, "first", account="claude-a", launch={"worker": "worker-a", "remote": "pending"})
@@ -228,6 +244,7 @@ def test_the_request_record_carries_the_fields_a_dashboard_shows(tmp_path: Path)
         "worktree": str(tmp_path / "wt"),
         "brief": str(temp_file(tmp_path, "brief.md")),
         "task": "Task 4 · Journal",
+        "kind": "build",
         "intent": JOURNAL_INTENT,
         "report": str(temp_file(tmp_path, "report.md")),
         "stdout": str(temp_file(tmp_path, "report.md.stdout.md")),

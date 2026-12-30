@@ -33,8 +33,6 @@ def publish_launch(home: Path, launch: GuardianLaunch) -> Path:
             receipt["workingAt"] = launch.working_at
         if launch.turn:
             receipt["turn"] = launch.turn
-        if launch.story_on:
-            receipt["storyOn"] = True
         if launch.story:
             receipt.update(story=launch.story, storyAt=launch.story_at)
     path = launch_path(home, launch.launch_id)
