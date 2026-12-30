@@ -1,14 +1,34 @@
 from dataclasses import dataclass, field
 from datetime import date, datetime
 
-from legion.console import Cell, Lines, ListPiece, View
+from legion.console import (
+    Cell,
+    Lines,
+    ListPiece,
+    View,
+)
 from legion.console._box import Box
 from legion.console._box_row import BoxRow
 from legion.console._view import Gutter, Piece
 from legion.core._strategy_models import Goal, Milestone, Task
 from legion.reports._dashboard_artifacts import PacksByItem, pack_links
-from legion.reports._dashboard_lists import ListPage, ListRow, list_filters, write_day
-from legion.reports._dashboard_roadmap import NO_MILESTONES, ROLES, UNKNOWN_HISTORY, GoalDisplay, ProjectDisplay, _words, closing_rows, list_badge, project_display
+from legion.reports._dashboard_lists import (
+    ListPage,
+    ListRow,
+    list_filters,
+    write_day,
+)
+from legion.reports._dashboard_roadmap import (
+    NO_MILESTONES,
+    ROLES,
+    UNKNOWN_HISTORY,
+    GoalDisplay,
+    ProjectDisplay,
+    _words,
+    closing_rows,
+    list_badge,
+    project_display,
+)
 from legion.services.dashboard._item_detail import work_key
 from legion.services.dashboard._models import ProjectDetails
 from legion.services.strategy._read import incomplete_items
