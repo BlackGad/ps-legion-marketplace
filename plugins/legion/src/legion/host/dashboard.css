@@ -29,7 +29,6 @@ main { padding:18px 28px 40px; overflow:auto; container-type:inline-size }
 #status:not(:empty), #notice:not(:empty), #panel-status:not(:empty) { padding:6px 0 }
 #panel-status:not(:empty) { background:var(--background) }
 header { margin-bottom:16px }
-header > div:first-child { display:flex; gap:12px; align-items:baseline }
 header b { font-size:24px }
 header .project { color:var(--text) }
 h2 { font-size:15px; color:var(--heading); margin:0; font-weight:600 }

@@ -372,6 +372,7 @@ process.on("exit", () => {
   drawn.folds = made.slice(navStart).filter(node => node.tag === "summary").map(node => [node.dataset.id, node.parentElement.className, node.parentElement.open,
     [node, ...made.filter(child => child.parentElement === node)].map(part => part.textContent).filter(text => typeof text !== "function").join(" ")]);
   drawn.windowTitles = made.filter(node => node.className === "window-title").map(node => node.title);
+  drawn.needsHeading = made.filter(node => node.parentElement?.tag === "h2" && node.parentElement.parentElement?.className === "ask").map(node => [node.dataset.id ?? null, String(node.textContent)]);
   const inDay = day => [...made.filter(node => within(node, day)).map(node => node.textContent), ...said.filter(([node]) => within(node, day)).map(([, text]) => text)];
   drawn.windowProjects = made.filter(node => node.className === "window-projects").map(group => made.filter(node => node.parentElement === group).map(node => node.textContent));
   drawn.workerRows = made.filter(node => node.className === "at-row").map(row => inDay(row).filter(text => typeof text === "string" || typeof text === "number"));
@@ -476,8 +477,27 @@ def test_a_letter_without_a_request_keeps_the_quiet_line_off_its_pages(tmp_path:
         terminal = drawn_view(DashboardPage(report(place), color=False).read(address).view(selection))
         assert any(label.startswith(("Letter in ", "Letter to ", "Letter from ")) for label in browser["texts"])
         assert any(label in terminal for label in ("Letter in shop", "Letter to River", "Letter from "))
+        if selection.startswith("guardian:"):
+            assert any("Letter from " in line and "›" in line for line in terminal.splitlines())
         assert "Nothing needs you" not in browser["texts"]
         assert "Nothing needs you" not in terminal
+
+
+@pytest.mark.integration
+def test_guardian_needs_heading_counts_letters_and_requests(tmp_path: Path) -> None:
+    place = DashboardHome(tmp_path)
+    place.guardian("River")
+    shop = place.project("shop")
+    chat = place.chat("river", "Receipts", shop)
+    place.handoff(chat.id, "- shop: Approve the receipt")
+    place.letter(shop, "Please check the receipt.")
+    place.letters[0] = place.letters[0].model_copy(update={"taken_guardian": "river"})
+    selection = "guardian:river"
+    result = opened(tmp_path, stored=json.dumps({"key": "k", "selection": selection}), answer=browser_read(place, selection))
+    assert result["needsHeading"] == [[None, "2"]]
+    needed = boxes(place, selection, selection)["needs-you"]
+    assert needed.badge.text == "2"
+    assert needed.detail is None
 
 
 @pytest.mark.integration
@@ -1351,7 +1371,7 @@ def test_the_browser_draws_each_page_and_its_older_lines(tmp_path: Path, monkeyp
         assert "ask" in result["classes"]
         assert "Merge pull request 612" in result["texts"]
         if selection == "all":
-            assert "Quiet · garden, Fern, Moss" in result["texts"]
+            assert "Quiet · blog, garden, Fern, Moss, Stone" in result["texts"]
 
 
 @pytest.mark.integration
@@ -1442,13 +1462,14 @@ def test_guardian_shows_each_full_window_once_and_labels_its_accounts(tmp_path: 
     if has_windows:
         first = place.launch("river", "Requests", shop, blog)
         place.launch("river", "Receipts", pid=os.getppid(), account="claude-b")
-        publish_launch(place.home, replace(first, story="First line.\nSecond line.", story_at=time.time()))
+        publish_launch(place.home, replace(first, story="First line.\nSecond line.\nThird line.", story_at=time.time()))
     place.run("cards-1", "river", shop, "Test cards")
     selection = "guardian:river"
     browser = opened(tmp_path, stored=json.dumps({"key": "k", "selection": selection}), answer=browser_read(place, selection))
     terminal = drawn_view(DashboardPage(report(place), color=False).read(selection).view(selection))
     for texts in ("\n".join(browser["texts"]), terminal):
         assert ("No open window." in texts) is not has_windows
+        assert "Nothing needs you · no letters" in texts
         assert texts.count("Second line.") == int(has_windows)
         if has_windows:
             assert all(account in texts for account in ("claude-a", "claude-b"))
@@ -1458,9 +1479,9 @@ def test_guardian_shows_each_full_window_once_and_labels_its_accounts(tmp_path: 
     assert browser["overseers"] == ([["overseer", "claude-a"], ["overseer", "claude-b"]] if has_windows else [])
     assert accounts.count("overseer") == 2 * has_windows
     if has_windows:
+        assert {"Second line.", "Third line."} <= set(browser["texts"])
         first, second, worker = (accounts.index(name) for name in ("claude-a", "claude-b", "codex-a"))
         assert first < second < worker
-    if has_windows:
         assert set(browser["windowTitles"]) == {"River · Requests", "River · Receipts"}
         [projects] = browser["windowProjects"]
         assert set(projects) == {"shop", "blog"}

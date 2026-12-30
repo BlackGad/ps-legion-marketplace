@@ -29,7 +29,6 @@ type Work = DashboardRun | DashboardConversation
 
 NO_PROJECT = "No project"
 LATE = "longer than expected"
-OPEN_CHAT = "Open chat"  # Says that a row is a conversation and not a piece of work.
 _WORDS = {
     "starting": Cell("Starting", role="running"),
     "not_started": Cell("Did not start", role="low"),
@@ -68,11 +67,6 @@ def duration(run: DashboardRun, now: datetime) -> int:
 
 def age_text(at: datetime, now: datetime) -> str:
     return activity_text(at, now).removeprefix("active ")
-
-
-def listed(item: Work) -> bool:
-    # An open chat has no window to draw.
-    return isinstance(item, DashboardRun) or item.window
 
 
 def _clock(at: datetime, now: datetime) -> str:
@@ -186,7 +180,6 @@ def browser_work(data: Dashboard) -> dict[str, JsonValue]:
             fields: dict[str, JsonValue] = {
                 "label": value.text,
                 "color": "done" if value.role == "recent" else value.role,
-                "kind": OPEN_CHAT,
                 "note": plain_label(note) if note else "",
                 "noteColor": note.role if note else None,
                 "age": cells.chat_age(chat),
@@ -250,7 +243,7 @@ class WorkCells:
         self.story_below = story_below  # The printed forms tell each story in full below the rows.
         self.names = {guardian.id: guardian.name for guardian in data.guardians}
         self.projects = {project.path: project for project in data.projects}
-        self.work: list[Work] = [*(data.runs or []), *(chat for guardian in data.guardians for chat in guardian.conversations)]
+        self.work: list[Work] = [*(data.runs or []), *(chat for guardian in data.guardians for chat in guardian.conversations if chat.window)]
         self.owners = {work_id(chat): guardian.id for guardian in data.guardians for chat in guardian.conversations}
         self.tools = account_tools(item.tool for item in self.work)
 
@@ -356,7 +349,7 @@ class WorkCells:
                     notes.extend(Cell(line) for line in chat.story.split("\n")[1:])
             elif chat.story and not self.story_below:
                 notes.append(Cell("Read the whole story", role="hint"))
-            rows.append(replace(row, label=title, notes=notes, fit_notes=False, above="line" if rows else None))
+            rows.append(replace(row, label=title, notes=notes, fit_notes=False, above="line" if rows and not guardian_page else None))
         for run in page.runs:
             row = self.row(run)
             compact_run = short and run.state in UNDER_WORK
