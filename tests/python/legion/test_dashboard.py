@@ -3246,7 +3246,9 @@ def test_packs_of_items_closed_inside_a_goal_stay_on_the_artifacts_page(place: D
     assert {pack["title"] for pack in reading["display"]["artifacts"]["packs"]} == {"Goal evidence", "Task evidence", "Milestone evidence"}
 
 
-def terminal_artifacts(place: DashboardHome, monkeypatch: pytest.MonkeyPatch, owner: str, check: Callable[[PipeInput, Callable[[str], list[str]]], None], *, columns: int = 116, page_name: str = "Artifacts") -> None:
+def terminal_artifacts(
+    place: DashboardHome, monkeypatch: pytest.MonkeyPatch, owner: str, check: Callable[[PipeInput, Callable[[str], list[str]]], None], *, columns: int = 116, page_name: str = "Artifacts"
+) -> None:
     page = DashboardPage(report(place), color=False, interval=0.1)
     with terminal(monkeypatch, None, columns=columns, rows=36) as screen, ThreadPoolExecutor(max_workers=1) as driver:
         pipe = cast(PipeInput, get_app_session().input)

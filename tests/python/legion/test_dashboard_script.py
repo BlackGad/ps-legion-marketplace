@@ -270,23 +270,11 @@ process.once("beforeExit", async () => {
     } else if (action === "date") {
       const [id, day] = value;
       const field = find(id);
-      field.value = day;
-      field.onchange();
-    } else if (action === "date-key") {
-      const [id, key, day] = value;
-      const field = find(id);
       if (!dateEditors.has(id)) dateEditors.set(id, field);
       field.focus();
-      field.onkeydown?.({key, preventDefault() {}});
-      if (day !== null) {
-        field.value = day;
-        field.onchange();
-      }
-    } else if (action === "date-blur") {
-      const from = page.activeElement;
-      const next = find(value);
-      next.focus();
-      from.onblur({relatedTarget:next});
+      field.value = day;
+      field.validity = {valid:day >= field.min && day <= field.max};
+      field.oninput();
     } else if (action === "tag") {
       made.slice(shown).find(node => node.tag === "button" && node.textContent === value)?.onclick();
     } else if (action === "key") {
@@ -761,28 +749,24 @@ def test_history_keeps_the_native_date_editor_during_typing_and_refresh(tmp_path
     updated["display"]["history"]["today"] = "2026-07-28"
     steps = [
         ("open", "filter:custom"),
-        ("date-key", ["date:0", "2", "0002-07-19"]),
-        ("date-key", ["date:0", "0", "0020-07-19"]),
+        ("date", ["date:0", "0002-07-19"]),
+        ("date", ["date:0", "0020-07-19"]),
         ("refresh", updated),
-        ("date-key", ["date:0", "2", "0202-07-19"]),
-        ("date-key", ["date:0", "6", "2026-07-19"]),
-        ("date-key", ["date:0", "Enter", None]),
-        ("date-key", ["date:1", "3", "2026-07-03"]),
-        ("date-key", ["date:1", "Enter", None]),
-        ("date-blur", "filter:custom"),
+        ("date", ["date:0", "0202-07-19"]),
+        ("date", ["date:0", "2026-07-19"]),
+        ("date", ["date:1", "2026-07-03"]),
     ]
     result = opened(tmp_path, stored=json.dumps({"key": "k", "selection": f"project:{address}"}), answer=reading, findSteps=steps)
-    first, second, refreshed, third, fourth, committed, _, reversed_range, blurred = result["findResults"][1:]
-    assert all(step["dateEditing"] == [[True, True]] for step in (first, second, refreshed, third, fourth, committed))
-    assert refreshed["dates"] == ["0020-07-19", "2026-07-27"]
-    assert all(step["days"] == [] for step in (first, second, refreshed, third, fourth))
-    assert len(committed["days"]) == 1
+    *typing, whole, reversed_range = result["findResults"][1:]
+    assert all(step["dateEditing"] == [[True, True]] for step in [*typing, whole])
+    assert typing[2]["dates"] == ["0020-07-19", "2026-07-27"]
+    assert all(step["days"] == [] for step in typing)
+    assert len(whole["days"]) == 1
     assert reversed_range["dates"] == ["2026-07-19", "2026-07-03"]
-    assert blurred["dates"] == ["2026-07-03", "2026-07-19"]
 
 
 @pytest.mark.integration
-def test_history_dates_swap_and_a_link_opens_outside_the_week(tmp_path: Path) -> None:
+def test_history_takes_dates_in_either_order_and_a_link_opens_outside_the_week(tmp_path: Path) -> None:
     place = DashboardHome(tmp_path)
     shop = place.project("shop")
     archive_work(shop, "goal", GOAL)
@@ -804,7 +788,7 @@ def test_history_dates_swap_and_a_link_opens_outside_the_week(tmp_path: Path) ->
     empty, _, picked = result["findResults"]
     assert empty["days"] == []
     assert "No matching items" in result["texts"]
-    assert picked["dates"] == [second["day"], first["day"]]
+    assert picked["dates"] == [first["day"], second["day"]]
     assert picked["days"] == [first["group_label"], second["group_label"]]
     assert all(step["requests"] == 0 for step in result["findResults"])
 

@@ -13,7 +13,7 @@ const addresses = [];
 let packEmpty, packRows = [], packPage;
 let pinFocus;
 let listFilter = "all", previewScroll = 0;
-let rangeDates = [], appliedDates = [];
+let rangeDates = [];
 const limitsInterval = "{limitsInterval}";
 const resetCountdown = "{resetCountdown}";
 const resetUnits = ["{resetUnits}"];
@@ -23,7 +23,7 @@ function remember() {
   const first = addresses[0];
   const place = first?.id.startsWith("pack:") ? addresses.at(-1).id.replace(/^(pack|file):/, "")
     : /\/(backlog|goals|history)$/.test(selection) ? first?.place : undefined;
-  const filters = selection?.endsWith("/history") ? {row:addresses[0]?.id, listFilter, rangeDates, appliedDates} : {};
+  const filters = selection?.endsWith("/history") ? {row:addresses[0]?.id, listFilter, rangeDates} : {};
   if (key) try { sessionStorage.setItem(tabKey, JSON.stringify({key, by, selection, place, ...filters})); } catch {}
 }
 
@@ -203,7 +203,7 @@ function choose(id, detail = null) {
   if (id !== selection) {
     packSearch.value = "";
     listFilter = id.endsWith("/history") ? "week" : "all";
-    rangeDates = appliedDates = [];
+    rangeDates = [];
   }
   selection = id;
   if (detail) addresses.push(detail);
@@ -1141,30 +1141,18 @@ rangeEditor.hidden = true;
 const dateInputs = ["From", "To"].map((label, index) => {
   const input = element("input", element("label", rangeEditor, label));
   input.type = "date";
-  input.min = "0001-01-01";
+  // Typing a year passes 0002, 0020 and 0202. They are not valid yet, so the list waits for the whole year.
+  input.min = "1000-01-01";
   input.max = "9999-12-31";
   input.dataset.id = "date:" + index;
-  let typing = false;
-  input.onkeydown = event => {
-    if (event.key === "Enter" && typing) {
-      event.preventDefault();
-      typing = false;
-      applyRange(false);
-    } else if (/^[0-9]$|^(Backspace|Delete|ArrowUp|ArrowDown)$/.test(event.key)) {
-      typing = true;
-    }
-  };
-  // Native date inputs emit change for intermediate years as the user types.
-  input.onchange = () => { if (!typing) applyRange(!dateInputs.includes(document.activeElement)); };
-  input.onblur = event => {
-    typing = false;
-    applyRange(!dateInputs.includes(event.relatedTarget));
-  };
+  input.oninput = applyRange;
   return input;
 });
 
 function matchesList(row) {
-  return listFilter === "custom" ? appliedDates[0] <= row.day && row.day <= appliedDates[1] : row.tags.includes(listFilter);
+  if (listFilter !== "custom") return row.tags.includes(listFilter);
+  const [from, to] = [...rangeDates].sort();
+  return from <= row.day && row.day <= to;
 }
 
 function closeFilteredPreview(rows, returnFocus = true) {
@@ -1172,23 +1160,12 @@ function closeFilteredPreview(rows, returnFocus = true) {
   if (row && !matchesList(row)) closePanel(true, returnFocus);
 }
 
-function applyRange(sortFields) {
-  if (rangeEditor.hidden || listFilter !== "custom" || !selection.endsWith("/history")) return;
-  rangeDates = dateInputs.map(input => input.validity.valid ? input.value : "");
-  if (!rangeDates.every(Boolean)) return;
-  const sorted = [...rangeDates].sort();
-  const changedRange = sorted.some((day, index) => day !== appliedDates[index]);
-  appliedDates = sorted;
-  if (sortFields) {
-    rangeDates = [...appliedDates];
-    dateInputs.forEach((input, index) => {
-      if (input.value !== rangeDates[index]) input.value = rangeDates[index];
-    });
-  }
-  if (changedRange) {
-    closeFilteredPreview(historyPage.rows || [], false);
-    draw();
-  } else remember();
+function applyRange() {
+  const dates = dateInputs.map(input => input.validity.valid ? input.value : "");
+  if (!dates.every(Boolean)) return;
+  rangeDates = dates;
+  closeFilteredPreview(historyPage.rows || [], false);
+  draw();
 }
 
 function listView(page, name, wrap) {
@@ -1202,10 +1179,7 @@ function listView(page, name, wrap) {
   }
   for (const filter of page.filters) {
     const node = button(filters, "filter:" + filter.id, filter.label, () => {
-      if (filter.id === "custom" && !rangeDates.length) {
-        appliedDates = [page.today, page.today];
-        rangeDates = [...appliedDates];
-      }
+      if (filter.id === "custom" && !rangeDates.length) rangeDates = [page.today, page.today];
       listFilter = filter.id;
       closeFilteredPreview(rows);
       draw();
@@ -2027,7 +2001,6 @@ async function openView() {
   }
   listFilter = tab.listFilter || (selection.endsWith("/history") ? "week" : "all");
   rangeDates = tab.rangeDates || [];
-  appliedDates = tab.appliedDates || [];
   previous = null;
   remember();
   setStatus("Loading…");
