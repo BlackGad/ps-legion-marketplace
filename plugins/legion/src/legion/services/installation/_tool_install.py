@@ -90,13 +90,15 @@ def installed_version(recipe: InstallRecipe, *, program: Path | None = None) -> 
     try:
         with ExitStack() as scope:
             environment = None
+            scratch = None
             tool = next((tool for tool in load_tools() if tool.command == name), None)
             if tool is not None:
+                found = str(Path(found).absolute())
                 scratch = Path(scope.enter_context(tempfile.TemporaryDirectory(prefix=f"legion-{tool.id}-")))
                 environment = tool_environment(os.environ, tool, probe=scratch) | {tool.config_env: str(scratch)}
                 if program is not None:
                     arguments = [*tool.version_check_args, *arguments]
-            result = run_command(found, arguments, timeout=60, env=environment)
+            result = run_command(found, arguments, timeout=60, env=environment, cwd=scratch)
     except OSError:
         return None
     if result.exit_code != 0:

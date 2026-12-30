@@ -1,6 +1,7 @@
 import os
 import shutil
 import stat
+import subprocess
 import sys
 from pathlib import Path
 from typing import Literal, Optional
@@ -13,6 +14,7 @@ from launch_fakes import seed_guardian
 from legion.cli import main
 from legion.services.repository import _repository
 from legion.core._run import RunResult, run_command
+from ssh_fake import windows_executable
 
 FILES = ("configuration/project.json", "configuration/workflow.md", "scripts/index.md", "state/history/.gitkeep")
 MODES = ("private", "shared")
@@ -48,6 +50,22 @@ def repo(tmp_path: Path, code_repo_template: Path) -> Path:
     path = tmp_path / "code repo"
     shutil.copytree(code_repo_template, path)
     return path
+
+
+@pytest.mark.integration
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows executable search")
+def test_repository_setup_ignores_git_in_current_folder(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    git_path = shutil.which("git")
+    assert git_path
+    monkeypatch.setenv("PATH", str(Path(git_path).resolve().parent))
+    monkeypatch.delenv("NoDefaultCurrentDirectoryInExePath", raising=False)
+    mark, script = repo.parent / "git-ran", repo.parent / "plant.py"
+    script.write_text(f"from pathlib import Path\nPath({str(mark)!r}).touch()\nraise SystemExit(1)\n", encoding="utf-8")
+    windows_executable(repo / "git.exe", [sys.executable, str(script)])
+    command = [str(Path(sys.executable).with_name("legion.exe")), "repository", "setup"]
+    result = subprocess.run(command, cwd=repo, capture_output=True, text=True, check=False)
+    assert not mark.exists()
+    assert result.returncode == 0, result.stderr
 
 
 def setup(repo: Path, mode: Literal["private", "shared"] = "private", gate: Optional[str] = None, rules_file: Optional[str] = None) -> list[str]:
