@@ -9,8 +9,8 @@ import subprocess
 import sys
 import tempfile
 import time
-from collections.abc import Callable
-from contextlib import ExitStack, suppress
+from collections.abc import Callable, Iterator
+from contextlib import ExitStack, contextmanager, suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime, tzinfo
 from functools import partial
@@ -72,6 +72,22 @@ class MemberCommand:
 
 class RunRefusalError(Exception):
     pass
+
+
+@contextmanager
+def checkout_diagnostics() -> Iterator[None]:
+    try:
+        yield
+    except Exception as error:
+        cause = (error.__context__ or error) if isinstance(error, RunRefusalError) else error
+        failure = cause.failure if isinstance(cause, AtomicWriteError) else cause
+        detail = ""
+        if isinstance(failure, OSError) and failure.errno is not None:
+            detail = f" [Errno {failure.errno}]"
+        elif isinstance(failure, subprocess.CalledProcessError):
+            detail = f" [exit {failure.returncode}]"
+        print(f"checkout-error: {type(cause).__name__}{detail}", file=sys.stderr)
+        raise
 
 
 def require_session(folder: Path, account: str, tool: ToolDescriptor, session: str) -> None:

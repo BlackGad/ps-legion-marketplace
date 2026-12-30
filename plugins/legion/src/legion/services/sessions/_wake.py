@@ -56,4 +56,4 @@ def _run_wake_command(agent: Agent, home: Path, arguments: list[str]) -> bool:
         return False
     command = account_command(agent, home, token_check=lambda: check_token(login=False, timeout=WAKE_TIMEOUT_SECONDS))
     words = command.words(arguments)
-    return run_command(words[0], words[1:], timeout=WAKE_TIMEOUT_SECONDS, env=command.environment()).exit_code == 0
+    return run_command(words[0], words[1:], timeout=WAKE_TIMEOUT_SECONDS, env=command.environment(), cwd=home).exit_code == 0
