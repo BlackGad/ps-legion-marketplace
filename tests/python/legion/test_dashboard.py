@@ -44,6 +44,7 @@ from legion.console import (
 from legion.console._action_group import ActionGroup
 from legion.console._box_grid import BoxGrid
 from legion.console._page import Page as ConsolePage
+from legion.console._page_reload import PageReload
 from legion.console._widget_book import WidgetBook
 from legion.core._atomic_write import atomic_write_bytes
 from legion.core._home import dispatch_journal, repo_key, repository_notes_path
@@ -75,7 +76,7 @@ from legion.services.post.letters import (
 from legion.services.sessions._reads import Reads
 from legion.services.takeover.brief import takeover_brief
 from legion.services.takeover.dispatches import dispatch_status
-from prompt_toolkit.application import get_app_session
+from prompt_toolkit.application import Application, get_app_session
 from prompt_toolkit.input import PipeInput
 from pydantic import SecretStr
 from pygments.lexer import Lexer
@@ -2747,6 +2748,41 @@ def test_a_removed_file_closes_only_its_panel(place: DashboardHome, monkeypatch:
         visiting.result()
 
 
+def test_a_request_during_a_read_runs_again_without_waiting(monkeypatch: pytest.MonkeyPatch) -> None:
+    started, release = Event(), Event()
+    seen: list[str] = []
+
+    def load() -> str:
+        if started.is_set():
+            return "Second read"
+        started.set()
+        eventually(release.is_set, "the second request arrived", timeout=5)
+        return "First read"
+
+    def publish(value: str) -> None:
+        seen.append(value)
+        if len(seen) == 2:
+            app.exit()
+
+    async def request() -> None:
+        await asyncio.to_thread(eventually, started.is_set, "the first read started", timeout=5)
+        reading.request()
+        release.set()
+
+    def start() -> None:
+        reading.watch(app)
+        app.create_background_task(request())
+
+    async def run_page() -> None:
+        await asyncio.wait_for(app.run_async(pre_run=start), timeout=5)
+
+    with terminal(monkeypatch, None):
+        app = Application[None]()
+        reading = PageReload(load, publish, interval=60, initial=True)
+        asyncio.run(run_page())
+    assert seen == ["First read", "Second read"]
+
+
 def test_p_switches_the_pin_of_the_chosen_pack(place: DashboardHome, monkeypatch: pytest.MonkeyPatch) -> None:
     shop = place.project("shop")
     other = artifact(shop, "Earlier", identifier="20260501-100200-b002") / "index.json"
@@ -2766,10 +2802,10 @@ def test_p_switches_the_pin_of_the_chosen_pack(place: DashboardHome, monkeypatch
                 pipe.send_text("\x1b[D" + "\x1b[B" * 3 + "\r")
                 see("shop › Artifacts")
                 pipe.send_text("\x1b[C\x1b[C\x1b[Bp")
-                eventually(lambda: b'"pinned":true' in chosen.read_bytes(), "The chosen pack was pinned", timeout=5)
+                eventually(lambda: b'"pinned":true' in retry_busy(chosen.read_bytes), "The chosen pack was pinned", timeout=5)
                 see("★")
                 pipe.send_text("P")
-                eventually(lambda: b'"pinned":false' in chosen.read_bytes(), "The chosen pack was unpinned", timeout=5)
+                eventually(lambda: b'"pinned":false' in retry_busy(chosen.read_bytes), "The chosen pack was unpinned", timeout=5)
                 assert json.loads(other.read_bytes()) == {"title": "Earlier"}
             finally:
                 pipe.send_text("\x03")

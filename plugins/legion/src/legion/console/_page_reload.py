@@ -26,6 +26,7 @@ class PageReload[T]:
         self.interval = interval
         self.attempted = not initial
         self.pending: Future[T] | None = None
+        self.requested = False
         self.failed = False
         self.elapsed = 0.0
         self.pause: asyncio.Task[None] | None = None
@@ -35,7 +36,10 @@ class PageReload[T]:
         return self.pending is not None and (self.interval is None or not self.attempted)
 
     def request(self, _event: KeyPressEvent | None = None) -> None:
-        if self.load is None or self.pending is not None:
+        if self.load is None:
+            return
+        if self.pending is not None:
+            self.requested = True
             return
         if self.pause is not None:
             self.pause.cancel()
@@ -71,10 +75,13 @@ class PageReload[T]:
         result, self.pending = self.pending, None
         self.attempted = True
         self.failed = result.exception() is not None
-        if self.interval is not None:
-            self.pause = app.create_background_task(self._after_pause(max(self.interval, 10 * self.elapsed)))
         if not self.failed:
             self.publish(result.result())
+        if self.requested:
+            self.requested = False
+            self.request()
+        elif self.interval is not None:
+            self.pause = app.create_background_task(self._after_pause(max(self.interval, 10 * self.elapsed)))
 
     async def _after_pause(self, seconds: float) -> None:
         await asyncio.sleep(seconds)
