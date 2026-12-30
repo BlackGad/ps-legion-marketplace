@@ -106,6 +106,10 @@ section + section { margin-top:14px }
 .row, .work { display:block; border-top:1px solid var(--border); padding:7px 0; margin-top:7px }
 .row + .row { margin-top:0 }
 .pack-row { display:grid; grid-template-columns:24px minmax(0,1fr); gap:4px }
+.pack-row[hidden] { display:none }
+.pack-search { color:inherit; background:transparent; border:1px solid var(--line); padding:4px 8px; margin-bottom:8px }
+.pack-tags { grid-column:2; display:flex; flex-wrap:wrap; gap:8px }
+.pack-tag { color:var(--muted); font-size:inherit }
 .pack-row > .row { border:0; margin:0; padding:0 }
 .pack-pin { align-self:start; text-align:center; opacity:0 }
 .pack-pin[aria-pressed="true"] { color:var(--owner) }

@@ -153,7 +153,7 @@ Every widget opens its details in the same place. The panel covers the widgets i
 | Esc | Close the details, then go back from Goals or Backlog to the project, then to All work, then leave the page. In the browser, after a click inside an HTML page, click outside it before pressing Esc |
 | Page Up, Page Down | Scroll what is longer than the window |
 | P | On a pack, switch its pin |
-| / | **Not built.** On Artifacts, start the search |
+| / | On Artifacts, start the search |
 
 The browser star is a button named "Pin <title>" that says pressed or not pressed. Tab reaches it, and Enter or Space switches it. The arrow keys pass over it.
 

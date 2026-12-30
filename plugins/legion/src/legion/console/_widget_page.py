@@ -1,9 +1,12 @@
 import webbrowser
 from collections.abc import Callable
+from dataclasses import replace
 from functools import partial
 from typing import Literal
+from unicodedata import category, normalize
 
 from prompt_toolkit.application import Application, get_app
+from prompt_toolkit.filters import Condition
 from prompt_toolkit.formatted_text import ANSI
 from prompt_toolkit.key_binding import KeyPressEvent
 from prompt_toolkit.layout import (
@@ -13,7 +16,7 @@ from prompt_toolkit.layout import (
     Window,
 )
 from prompt_toolkit.utils import get_cwidth
-from rich.cells import cell_len, chop_cells
+from rich.cells import cell_len, chop_cells, split_graphemes
 from rich.text import Text
 
 from legion.console import _style
@@ -78,6 +81,15 @@ def _screen_line(line: Text) -> Text:
     return result.append(line[start:]) if start else line
 
 
+def _search_tail(query: str, width: int) -> str:
+    glyphs, cells = split_graphemes(query)
+    for start, _, size in glyphs:
+        if cells < width:
+            return "/" + query[start:]
+        cells -= size
+    return "/"
+
+
 class WidgetPage:
     def __init__(
         self, book: WidgetBook, load: Callable[[str], WidgetBook], *, color: bool, interval: float = 2, browse: Callable[[str], str] | None = None, pin: Callable[[str, bool], str] | None = None
@@ -96,7 +108,9 @@ class WidgetPage:
         self.offset = self.nav_offset = self.panel_offset = 0
         self.follow = True
         self.notice = ""
-        self.view = book.view(self.entry)
+        self.query = ""
+        self.searching = False
+        self.view = self.unfiltered_view = book.view(self.entry)
         self.reading = PageReload(partial(load, ""), self._publish, interval, initial=True)
 
     def show(self) -> None:
@@ -105,6 +119,9 @@ class WidgetPage:
         keys.bind(["pageup", "pagedown"], "Scroll", self._page, hint=False)
         keys.bind("enter", "Open", self._open, hint=False)
         keys.bind("escape", "Back", self._back, eager=True, hint=False)
+        keys.bind("/", "Search", self._search, hint=False)
+        keys.bindings.add("<any>", filter=Condition(lambda: self.searching))(self._type_search)
+        keys.bindings.add("backspace", filter=Condition(lambda: self.searching))(self._type_search)
         if self.pin:
             keys.bind("p", "Pin", self._toggle_pin, hint=False)
         keys.cancel()
@@ -121,9 +138,14 @@ class WidgetPage:
                     if self._link():
                         text = "[Enter] Open link  " + text
             else:
-                text = "[↑↓←→] Move  [Enter] Open  [Esc] Back"
+                escape = "Clear" if self.query else "Back"
+                text = f"[↑↓←→] Move  [Enter] Open  [Esc] {escape}"
                 if self._pin_row():
                     text += "  [P] Pin"
+            if self.searching:
+                text = "[Enter] Keep  [Esc] Clear"
+            elif self.entry.endswith("/artifacts") and not self.opener:
+                text += "  [/] Search"
             return [Cell(text, role="hint"), Cell()]
 
         keys.hints.append(hints)
@@ -138,6 +160,41 @@ class WidgetPage:
 
     def _clear_notice(self) -> None:
         self.notice = ""
+
+    def _search(self, event: KeyPressEvent) -> None:
+        if self.searching:
+            self._type_search(event)
+        elif self.entry.endswith("/artifacts") and not self.opener:
+            self.searching = True
+
+    def _type_search(self, event: KeyPressEvent) -> None:
+        if event.key_sequence[0].key == "c-h":
+            self.query = self.query[:-1]
+        else:
+            self.query += "".join(" " if char.isspace() else char for char in event.data if char.isspace() or category(char) != "Cc")
+        self._search_changed()
+
+    def _apply_search(self) -> None:
+        self.view = self.unfiltered_view
+        if words := normalize("NFC", self.query.lower()).split():
+            pieces = []
+            for piece in self.view.pieces:
+                if isinstance(piece, BoxGrid):
+                    columns = [[replace(box, rows=[row for row in box.rows if self._matches(row, words)]) for box in column] for column in piece.columns]
+                    pieces.append(replace(piece, columns=columns))
+                else:
+                    pieces.append(piece)
+            self.view = replace(self.view, pieces=pieces)
+
+    def _matches(self, row: BoxRow, words: list[str]) -> bool:
+        return (self.opener is not None and row.id == self.opener.id) or all(any(tag.startswith(word[1:]) for tag in row.tags) if word.startswith("#") else word in row.search_text for word in words)
+
+    def _search_changed(self) -> None:
+        self._apply_search()
+        if self.focus == "row" and self._row() is None:
+            self._focus_box(self.box, row=0)
+        self.offset = 0
+        self.follow = True
 
     def _close_details(self) -> None:
         self.opener = None
@@ -162,8 +219,10 @@ class WidgetPage:
             return self._row()
         return None
 
-    def _toggle_pin(self, _event: KeyPressEvent) -> None:
-        if self.pin and (row := self._pin_row()):
+    def _toggle_pin(self, event: KeyPressEvent) -> None:
+        if self.searching:
+            self._type_search(event)
+        elif self.pin and (row := self._pin_row()):
             self.notice = self.pin(row.id, not row.mark.text)
             if not self.notice:
                 self.reading.request()
@@ -242,7 +301,8 @@ class WidgetPage:
             self._choose(book.entries[0].id)
             self.notice = "The entry is no longer shown."
             return
-        self.view = book.view(self.entry)
+        self.unfiltered_view = book.view(self.entry)
+        self._apply_search()
         if self.opener:
             self.opener = self._locate_panel(self.opener.id)
             if self._details() is None:
@@ -266,7 +326,9 @@ class WidgetPage:
 
     def _choose(self, identity: str) -> None:
         self.entry = self.nav = identity
-        self.view = self.book.view(identity)
+        self.query = ""
+        self.searching = False
+        self.view = self.unfiltered_view = self.book.view(identity)
         self.box = next((box.id for box in self._boxes()), "")
         self.row = self.notice = ""
         self._close_details()
@@ -368,6 +430,9 @@ class WidgetPage:
             self.follow = False
 
     def _open(self, _event: KeyPressEvent) -> None:
+        if self.searching:
+            self.searching = False
+            return
         if self.opener:
             child = next((row for row in _panel_rows(self._details()) if row.id == self.panel_row), None) if self.panel_row else None
             if child and child.context and child.detail is None and self.browse:
@@ -399,7 +464,13 @@ class WidgetPage:
                 self.panel_offset = 0
             else:
                 self._close_details()
+                if self.query:
+                    self._search_changed()
             self._refresh()
+        elif self.searching or self.query:
+            self.query = ""
+            self.searching = False
+            self._search_changed()
         elif self.entry != self.book.entries[0].id:
             entry = self._entry()
             self._choose(entry.parent if entry and entry.parent else self.book.entries[0].id)
@@ -451,9 +522,15 @@ class WidgetPage:
         selected = self.box if self.focus == "box" else f"{self.box}/{self.row}" if self.focus == "row" else ""
         board = page_renderer(content, self.color, selected=selected, layout_width=width)
         notices = [Cell(text, role="danger") for text in ("Read failed." if self.reading.failed else "", self.notice) if text]
+        if self.searching or self.query:
+            notices.append(Cell(_search_tail(self.query, content), role="hint"))
         fixed = board.screen_lines(View([Lines(notices)]))[:height]
         height -= len(fixed)
-        main = board.screen_lines(self.view)
+        view = self.view
+        if self.query.split() and not any(box.rows for box in self._boxes()):
+            pieces = [piece for piece in view.pieces if not isinstance(piece, BoxGrid) and not (isinstance(piece, Lines) and not piece.lines)]
+            view = replace(view, pieces=[*pieces, Lines([], empty="Nothing found.")])
+        main = board.screen_lines(view)
         at = next((index for index, line in enumerate(main) if any(span.style == _style.POINTER_ROLE for span in line.spans)), None)
         if detail is None:
             self.offset = _offset(self.offset, len(main), height, at if self.follow else None)

@@ -4,6 +4,7 @@ import os
 import shutil
 import subprocess
 import time
+from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
 from urllib.parse import quote_plus, urlencode
@@ -22,6 +23,7 @@ from legion.cli._dashboard_page import DashboardPage
 from legion.core._home import repo_key, settings_path
 from legion.core._launch_writer import publish_launch
 from legion.host._dashboard_door import PAGE
+from prompt_toolkit.input import PipeInput
 from strategy_fixtures import item, write_json, write_tasks
 from test_dashboard import (
     ARTIFACT_NAME,
@@ -34,6 +36,7 @@ from test_dashboard import (
     drawn_view,
     moving_goals,
     report,
+    terminal_artifacts,
 )
 from test_dashboard_needs import boxes
 
@@ -47,6 +50,7 @@ const scenario = JSON.parse(require("node:fs").readFileSync(process.argv[2], "ut
 const status = {textContent: ""}, stored = new Map(Object.entries(scenario.stored)), requests = [];
 const page = anything();
 const shell = anything();
+const sidebar = anything();
 shell.querySelector = () => null;
 const notice = {textContent: ""}, panelStatus = {textContent: ""}, clicked = [], focused = [];
 page.querySelector = selector => selector === "#status" ? status : selector === "#notice" ? notice : selector === "#view" ? shell : anything();
@@ -64,15 +68,18 @@ dialog.open = false;
 dialog.showModal = () => { dialog.open = true; };
 dialog.close = () => { dialog.open = false; };
 const findPageNode = page.querySelector;
-page.querySelector = selector => ({dialog, "#details": detailsNode, "#close": closeButton, "#panel-status": panelStatus}[selector] || findPageNode(selector));
+page.querySelector = selector => ({nav:sidebar, dialog, "#details": detailsNode, "#close": closeButton, "#panel-status": panelStatus}[selector] || findPageNode(selector));
 let keydown;
 page.addEventListener = (name, handler) => { if (name === "keydown") keydown = handler; };
 // Only what was made since the page was last emptied is on it.
-let shown = 0;
+let shown = 0, navStart = 0;
+sidebar.replaceChildren = () => { navStart = made.length; };
 shell.replaceChildren = () => { shown = made.length; };
 page.querySelectorAll = selector => {
-  if (selector === "[data-id]") return made.slice(shown);
-  if (selector === "nav button, main button:not(.pack-pin)") return made.slice(shown).filter(node => node.tag === "button" && node.className !== "pack-pin");
+  if (selector === "[data-id]") return made.slice(navStart);
+  if (selector === "nav button, main button:not(.pack-pin, .pack-tag, [hidden] *)") {
+    return made.slice(shown).filter(node => node.tag === "button" && !["pack-pin", "pack-tag"].includes(node.className) && node.parentElement.hidden !== true);
+  }
   return [];
 };
 page.hidden = false;
@@ -102,7 +109,11 @@ page.createElement = tag => {
     }
   };
   node.nextElementSibling = null;
-  node.focus = () => focused.push(node.dataset.id);
+  node.closest = selector => selector === ".pack-row" && node.parentElement.className === "row pack-row" ? node.parentElement : null;
+  node.focus = () => {
+    focused.push(node.dataset.id);
+    if (scenario.findSteps) page.activeElement = node;
+  };
   node.scrollIntoView = options => pinScrolls.push([node.dataset.id, options]);
   return node;
 };
@@ -152,6 +163,7 @@ globalThis.fetch = async (path, options) => {
 const projects = () => made.filter(node => node.className === "project").map(node => node.textContent);
 const strings = name => made.map(node => node[name]).filter(value => typeof value === "string");
 const descriptions = () => made.filter(node => node.className === "description muted").map(node => node.textContent);
+const findResults = [];
 // The clicks follow the first drawing, in the order given.
 process.once("beforeExit", async () => {
   if (scenario.late) {
@@ -176,6 +188,43 @@ process.once("beforeExit", async () => {
     }
   }
   for (const id of scenario.click) made.findLast(node => node.dataset.id === id).onclick();
+  for (const [action, value] of scenario.findSteps || []) {
+    const input = made.slice(shown).find(node => node.tag === "input");
+    const before = requests.length;
+    if (action === "query" && input) {
+      input.focus();
+      page.activeElement = input;
+      input.value = value;
+      input.oninput();
+    } else if (action === "tag") {
+      made.slice(shown).find(node => node.tag === "button" && node.textContent === value)?.onclick();
+    } else if (action === "key") {
+      keydown({key:value, preventDefault:() => {}});
+    } else if (action === "open") {
+      find(value).onclick();
+    } else if (action === "focus") {
+      page.activeElement = find(value);
+      page.activeElement.focus();
+    } else if (action === "refresh") {
+      scenario.answer = value;
+      await read();
+    } else if (action === "compose") {
+      input.oncompositionstart();
+    } else if (action === "commit") {
+      input.value = value;
+      input.oncompositionend();
+    }
+    const visible = made.slice(shown);
+    findResults.push({
+      query: visible.find(node => node.tag === "input")?.value ?? null,
+      sameInput: visible.includes(input),
+      packs: visible.filter(node => String(node.dataset.id).startsWith("pack:") && node.parentElement.hidden !== true).map(node => node.dataset.id.split("/").at(-1)),
+      empty: visible.some(node => node.textContent === "Nothing found." && node.hidden !== true),
+      allBox: visible.some(node => node.textContent === "All" && node.parentElement.hidden !== true),
+      requests: requests.length - before,
+      selection, opened: opened ?? null, focus: focused.at(-1) ?? null,
+    });
+  }
   for (const action of scenario.actions || []) {
     let prevented = false;
     const event = {key:"Escape", preventDefault:() => { prevented = true; }};
@@ -242,6 +291,7 @@ process.on("exit", () => {
   drawn.tags = strings("tag");
   drawn.released = released;
   drawn.pinRequests = pinRequests;
+  drawn.findResults = findResults;
   drawn.pinScrolls = pinScrolls;
   drawn.stars = made.filter(node => node.className === "pack-pin").map(node => [node.tag, node.attributes["aria-label"], node.attributes["aria-pressed"], node.textContent, node.parentElement.tag]);
   drawn.media = made.filter(node => ["img", "audio", "video", "iframe"].includes(node.tag)).map(node => ({
@@ -1129,6 +1179,154 @@ def test_both_views_show_pinned_by_name_then_the_rest_with_files(tmp_path: Path)
     assert "Belongs to · Spring shop" in drawn_view(pack_detail)
     assert "2 KB" in drawn_view(pack_detail)
     assert not any(path.startswith("/dashboard/file") for path, _ in result["requests"])
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("owner", ["shop", "River"])
+def test_words_and_tags_find_the_same_packs_in_both_views(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, owner: str) -> None:
+    place = DashboardHome(tmp_path)
+    ids = [PACK, "20260502-100200-a002", "20260503-100200-a003"]
+    titles = ["Apple notes", "Pear notes", "Заметки CAFE\u0301"]
+    if owner == "shop":
+        folder = place.project("shop")
+        address = f"{repo_key(folder)}/artifacts"
+        selection = "project:" + address
+        docs = folder / ".legion/docs"
+    else:
+        place.guardian(owner)
+        selection = address = "guardian:river/artifacts"
+        docs = place.home / ".legion/guardians/river/docs"
+    fields = [
+        {"description": "Kitchen trial", "tags": ["Research"], "pinned": True},
+        {"description": "Orchard trial", "tags": ["review"]},
+        {"description": "Kitchen trial, THÉ", "tags": ["field-research", "café"]},
+    ]
+    for identifier, title, extra in zip(ids, titles, fields, strict=True):
+        write_json(docs / identifier / "index.json", {"title": title, **extra})
+    cases = [
+        ("NOTES", [0, 1]),
+        ("trial\u00a0#RE", [0, 1]),
+        ("notes  kitchen #res", [0]),
+        ("#res", [0]),
+        ("#cafe\u0301", [2]),
+        ("CAFÉ", [2]),
+        ("cafe\u0301", [2]),
+        ("the\u0301", [2]),
+        ("ЗАМЕТКИ", [2]),
+        ("FIELD", []),
+        ("research", []),
+        ("#", [0, 1, 2]),
+    ]
+    kept = json.dumps({"key": "k", "selection": selection})
+    reading = browser_read(place, address)
+    steps = [("query", query) for query, _ in cases] + [("tag", "#Research")]
+    results = opened(tmp_path, answer=reading, stored=kept, findSteps=steps)["findResults"]
+    assert [result["query"] for result in results] == [query for query, _ in cases] + ["#Research"]
+    assert [result["packs"] for result in results] == [[ids[i] for i in matches] for _, matches in cases] + [[ids[0]]]
+    assert all(result["requests"] == 0 and result["opened"] is None for result in results)
+
+    def check(pipe: PipeInput, see: Callable[[str], list[str]]) -> None:
+        for query, matches in cases:
+            pipe.send_text("/" + query)
+            screen = see("/" + query.replace("\u00a0", " "))
+            assert [i for i, title in enumerate(titles) if any(title in line for line in screen)] == matches
+            pipe.send_text("\x1b")
+            see("Apple notes")
+
+    terminal_artifacts(place, monkeypatch, owner, check)
+
+
+@pytest.mark.integration
+def test_escape_clears_the_search_before_it_leaves_the_page(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    place, _, address, _, steps = artifact_page(tmp_path)
+    result = opened(tmp_path, answer=browser_read(place, address), stored=steps["stored"], findSteps=[("query", "#missing"), ("key", "Escape"), ("key", "Escape")])["findResults"]
+    assert [(step["query"], step["selection"]) for step in result] == [
+        ("#missing", f"project:{address}"),
+        ("", f"project:{address}"),
+        (None, "project:" + address.split("/")[0]),
+    ]
+    assert result[1]["packs"] == [PACK]
+    assert result[1]["requests"] == 0
+    assert [(step["empty"], step["allBox"]) for step in result[:2]] == [(True, False), (False, True)]
+
+    def check(pipe: PipeInput, see: Callable[[str], list[str]]) -> None:
+        pipe.send_text("/#missing\r")
+        screen = see("[Esc] Clear  [/] Search")
+        assert any("Nothing found." in line for line in screen)
+        assert all("Evidence" not in line and "╭─ All" not in line for line in screen)
+        assert any("[Esc] Clear" in line and "[Enter] Open" in line for line in screen)
+        pipe.send_text("\x1b")
+        assert any("shop › Artifacts" in line for line in see("Evidence"))
+        pipe.send_text("\x1b")
+        assert all("shop › Artifacts" not in line for line in see("❯ shop"))
+
+    terminal_artifacts(place, monkeypatch, "shop", check)
+
+
+@pytest.mark.integration
+def test_search_arrows_move_between_the_field_and_the_first_shown_pack(tmp_path: Path) -> None:
+    place, source, address, _, steps = artifact_page(tmp_path)
+    write_json(source.parent.parent / "20260502-100200-a002" / "index.json", {"title": "Other pack", "pinned": True})
+    actions = [("query", "evidence"), ("key", "ArrowDown"), ("key", "ArrowUp")]
+    result = opened(tmp_path, answer=browser_read(place, address), stored=steps["stored"], findSteps=actions)["findResults"]
+    assert [step["focus"] for step in result] == ["pack-search", f"pack:{address}/{PACK}", "pack-search"]
+
+
+@pytest.mark.integration
+def test_search_composition_defers_a_pending_redraw(tmp_path: Path) -> None:
+    place, source, address, _, steps = artifact_page(tmp_path)
+    reading = browser_read(place, address)
+    write_json(source.parent / "index.json", {"title": "Поиск"})
+    updated = browser_read(place, address)
+    actions = [("query", ""), ("compose", None), ("query", "по"), ("refresh", updated), ("commit", "поиск")]
+    result = opened(tmp_path, answer=reading, stored=steps["stored"], findSteps=actions)["findResults"]
+    assert result[3]["sameInput"]
+    assert result[3]["query"] == "по"
+    assert not result[4]["sameInput"]
+    assert result[4]["query"] == "поиск"
+    assert result[4]["packs"] == [PACK]
+    assert result[4]["focus"] == "pack-search"
+
+
+@pytest.mark.integration
+def test_a_refresh_keeps_the_search_the_pointer_and_the_open_pack(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    place, source, address, _, steps = artifact_page(tmp_path)
+    index = source.parent / "index.json"
+    other = "20260502-100200-a002"
+    write_json(index, {"title": "Evidence", "tags": ["review"]})
+    write_json(index.parent.parent / other / "index.json", {"title": "Another pack", "tags": ["review"]})
+    reading = browser_read(place, address)
+    write_json(index, {"title": "Evidence updated", "tags": ["review"]})
+    updated = browser_read(place, address)
+    write_json(index, {"title": "Evidence kept open"})
+    unmatched = browser_read(place, address)
+    pack = f"pack:{address}/{PACK}"
+    actions = [("query", "#rev"), ("focus", pack), ("refresh", updated), ("open", pack), ("refresh", unmatched), ("key", "Escape")]
+    result = opened(tmp_path, answer=reading, stored=steps["stored"], findSteps=actions)["findResults"]
+    assert result[2]["query"] == "#rev"
+    assert result[2]["focus"] == pack
+    assert result[4]["packs"] == [other, PACK]
+    assert result[4]["opened"] == pack
+    assert result[5]["packs"] == [other]
+    assert result[5]["requests"] == 0
+
+    write_json(index, {"title": "Evidence", "tags": ["review"]})
+
+    def check(pipe: PipeInput, see: Callable[[str], list[str]]) -> None:
+        pipe.send_text("/#rev\r\x1b[C\x1b[C\x1b[B")
+        see("❯Evidence")
+        write_json(index, {"title": "Evidence updated", "tags": ["review"]})
+        assert any("/#rev" in line for line in see("❯Evidence updated"))
+        pipe.send_text("\r")
+        see("┃ Evidence updated")
+        write_json(index, {"title": "Evidence kept open"})
+        assert any("/#rev" in line for line in see("┃ Evidence kept open"))
+        pipe.send_text("\x1b")
+        screen = see("❯Another pack")
+        assert any("/#rev" in line for line in screen)
+        assert all("Evidence kept open" not in line for line in screen)
+
+    terminal_artifacts(place, monkeypatch, "shop", check)
 
 
 def artifact_page(tmp_path: Path) -> tuple[DashboardHome, Path, str, str, dict]:

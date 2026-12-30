@@ -1,5 +1,6 @@
 from dataclasses import dataclass
 from typing import cast
+from unicodedata import normalize
 
 from legion.console import (
     Cell,
@@ -51,7 +52,8 @@ def artifact_rows(data: Dashboard) -> ArtifactRows:
 def artifacts_view(data: Dashboard, reading: ArtifactRows) -> list[Piece]:
     rows = []
     for pack in reading.packs:
-        notes = [Cell(pack.get("description", ""), role="muted"), Cell(" ".join("#" + tag for tag in pack["tags"]), role="muted")]
+        description, tags = pack.get("description") or "", tuple(pack["tags"])
+        notes = [Cell(description, role="muted"), Cell(" ".join("#" + tag for tag in tags), role="muted")]
         title = Cell(pack["title"], role="title")
         mark = Cell("★ ", role="owner") if pack["pinned"] else Cell()
         lines: list[str | Cell] = [title, pack["date"], *(note for note in notes if note.text)]
@@ -68,10 +70,21 @@ def artifacts_view(data: Dashboard, reading: ArtifactRows) -> list[Piece]:
                 file_detail = View([Lines([label, size, content])])
             row = BoxRow(label, size, id=address, detail=file_detail, context=address)
             detail.append(ListPiece([], [[label, size]], right_state=True, opener=row))
-        rows.append(BoxRow(title, Cell(pack["date"], role="muted"), id=pack["address"], notes=[note for note in notes if note.text], detail=View(detail), mark=mark))
+        rows.append(
+            BoxRow(
+                title,
+                Cell(pack["date"], role="muted"),
+                id=pack["address"],
+                notes=[note for note in notes if note.text],
+                detail=View(detail),
+                mark=mark,
+                search_text=normalize("NFC", f"{title.text} {description}".lower()),
+                tags=tuple(normalize("NFC", tag.lower()) for tag in tags),
+            )
+        )
     pieces: list[Piece] = [Lines([Cell(problem["message"], role="low")]) for problem in reading.problems]
     if rows:
         pieces.append(BoxGrid([[Box("artifacts", Cell("All"), rows)]]))
     elif not pieces:
-        pieces.append(Lines([Cell("No artifacts yet.", role="muted")]))
+        pieces.append(Lines([], empty="No artifacts yet."))
     return pieces
