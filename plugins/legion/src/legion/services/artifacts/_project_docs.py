@@ -16,6 +16,7 @@ NO_DOCUMENTS = "No documents are kept in Git here."
 DOCUMENTS_FAILED = "The documents could not be read from the last commit."
 LFS_POINTER = b"version https://git-lfs.github.com/spec/"
 _LIST_LIMIT = 4 * 1024**2
+_REF_LIMIT = 1024
 _OBJECT_ID = rb"[0-9a-fA-F]{40}(?:[0-9a-fA-F]{24})?"
 _BLOB = re.compile(rb"100(?:644|755) blob (" + _OBJECT_ID + rb") +(\S+)")
 _BRANCH = re.compile(rb"refs/heads/(?!.*(?:\.\.|@\{))[^\x00-\x20\x7f\\:~^?*\[]+")
@@ -41,20 +42,33 @@ def _check_git_folder(git: Path) -> None:
         raise OSError
 
 
+def _read_ref(path: Path) -> bytes:
+    with path.open("rb", buffering=0) as source:
+        data = source.read(_REF_LIMIT + 1)
+    if len(data) > _REF_LIMIT:
+        raise OSError
+    return data.strip()
+
+
 def _head_commit(git: Path) -> str:
     head = git / "HEAD"
     if not head.is_file():
         raise OSError
-    commit = head.read_bytes().strip()
+    commit = _read_ref(head)
     if commit.startswith(b"ref:"):
         ref = commit[4:].lstrip()
         if not _BRANCH.fullmatch(ref) or any(not part or part.startswith(b".") for part in ref.split(b"/")):
             raise OSError
         loose = git / os.fsdecode(ref)
         try:
-            if not stat.S_ISREG(loose.stat().st_mode):
+            mode = loose.stat().st_mode
+            if stat.S_ISDIR(mode) and not any(loose.iterdir()):
+                raise FileNotFoundError
+            if not stat.S_ISREG(mode):
                 raise OSError
-            commit = loose.read_bytes().strip()
+            commit = _read_ref(loose)
+        except ValueError as error:
+            raise OSError from error
         except FileNotFoundError:
             packed = git / "packed-refs"
             if not packed.is_file():
@@ -90,12 +104,13 @@ def _git(main: Path, version: str = "", *, limit: int, timeout: int = 10) -> byt
     with TemporaryDirectory() as folder, BytesIO() as output:
         isolated = Path(folder)
         environment["GIT_DIR"] = folder
-        (isolated / "HEAD").write_text(f"{commit}\n", encoding="ascii")
+        (isolated / "HEAD").write_text("ref: refs/heads/none\n", encoding="ascii")
         (isolated / "objects").mkdir()
         (isolated / "refs").mkdir()
-        config = "[core]\n\trepositoryformatversion = 0\n\tbare = true\n"
-        if len(commit) == 64:
-            config = "[core]\n\trepositoryformatversion = 1\n\tbare = true\n[extensions]\n\tobjectformat = sha256\n"
+        sha256 = len(commit) == 64
+        config = f"[core]\n\trepositoryformatversion = {int(sha256)}\n\tbare = true\n"
+        if sha256:
+            config += "[extensions]\n\tobjectformat = sha256\n"
         (isolated / "config").write_text(config, encoding="ascii")
         code, _ = receive_bytes(command, environment, output, limit=limit, timeout=timeout, label="Project documents")
         if code:

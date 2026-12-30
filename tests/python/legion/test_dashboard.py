@@ -3146,13 +3146,16 @@ def document_repo(tmp_path: Path, request: pytest.FixtureRequest) -> tuple[Dashb
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize("head", ["loose", "packed", "detached"])
+@pytest.mark.parametrize("head", ["loose", "packed", "packed-with-directory", "detached"])
 def test_only_committed_documents_are_listed(document_repo: tuple[DashboardHome, Path], head: str) -> None:
     home, repo = document_repo
     commit_document(repo, "docs/design/Plan.md", "Committed")
     commit_document(repo, "other.txt", "Outside")
-    if head == "packed":
+    if head in {"packed", "packed-with-directory"}:
+        ref = document_git(repo, "symbolic-ref", "HEAD")
         document_git(repo, "pack-refs", "--all")
+        if head == "packed-with-directory":
+            (repo / ".git" / ref).mkdir(parents=True)
     elif head == "detached":
         document_git(repo, "checkout", "--detach", "-q")
     (repo / "docs/design/draft.md").write_text("Draft", encoding="utf-8")
@@ -3264,6 +3267,67 @@ def test_project_documents_show_in_a_shallow_clone(document_repo: tuple[Dashboar
     make_link(hooks, elsewhere)
     (folder,) = document_page(home, clone)["folders"]
     assert [file["name"] for file in folder["files"]] == ["note.txt"]
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("kind", ["parent-path", "absolute-path", "long-name", "non-hex", "symbolic-branch"])
+def test_project_documents_refuse_a_crafted_head(document_repo: tuple[DashboardHome, Path], kind: str) -> None:
+    home, repo = document_repo
+    commit_document(repo, "docs/note.txt", "Fixture")
+    document = _project_docs.list_documents(repo).file("note.txt")
+    git = repo / ".git"
+    commit = document_git(repo, "rev-parse", "HEAD") + "\n"
+    branch = document_git(repo, "symbolic-ref", "HEAD")
+    (git / "config").write_text(commit, encoding="ascii")
+    absolute = home.root / "outside-ref"
+    absolute.write_text(commit, encoding="ascii")
+    (git / "refs/heads/alias").write_text(f"ref: {branch}\n", encoding="ascii")
+    heads = {
+        "parent-path": "ref: refs/heads/../../config",
+        "absolute-path": f"ref: {absolute.as_posix()}",
+        "long-name": "ref: refs/heads/" + "a" * 40000,
+        "non-hex": "z" * 40,
+        "symbolic-branch": "ref: refs/heads/alias",
+    }
+    (git / "HEAD").write_text(heads[kind] + "\n", encoding="utf-8")
+    documents = document_page(home, repo)
+    assert documents["failed"]
+    assert documents["message"] == "The documents could not be read from the last commit."
+    assert document.read(repo) == (None, "This file could not be read. Try again.")
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("loose", [False, True], ids=["head", "loose-ref"])
+def test_project_documents_bound_ref_reads(document_repo: tuple[DashboardHome, Path], loose: bool) -> None:
+    home, repo = document_repo
+    commit_document(repo, "docs/note.txt", "Fixture")
+    name = document_git(repo, "symbolic-ref", "HEAD") if loose else "HEAD"
+    ref = repo / ".git" / name
+    data = ref.read_bytes()
+    ref.write_bytes(data.ljust(1024, b" "))
+    assert not document_page(home, repo)["failed"]
+    ref.write_bytes(data.ljust(1025, b" "))
+    assert document_page(home, repo)["failed"]
+
+
+@pytest.mark.integration
+def test_project_documents_ignore_the_callers_git_environment(document_repo: tuple[DashboardHome, Path], monkeypatch: pytest.MonkeyPatch) -> None:
+    home, repo = document_repo
+    commit_document(repo, "docs/note.txt", "Local fixture")
+    other = home.project("other")
+    document_git(other, "init", "-q")
+    commit_document(other, "docs/other.txt", "Other fixture")
+    other_commit = document_git(other, "rev-parse", "HEAD")
+    monkeypatch.setenv("GIT_DIR", str(other / ".git"))
+    monkeypatch.setenv("GIT_WORK_TREE", str(other))
+    monkeypatch.setenv("GIT_OBJECT_DIRECTORY", str(other / ".git/objects"))
+    monkeypatch.setenv("GIT_ALTERNATE_OBJECT_DIRECTORIES", str(other / ".git/objects"))
+    (folder,) = document_page(home, repo)["folders"]
+    assert [file["name"] for file in folder["files"]] == ["note.txt"]
+    document = _project_docs.list_documents(repo).file("note.txt")
+    assert document.read(repo) == (b"Local fixture", None)
+    (repo / ".git/HEAD").write_text(f"{other_commit}\n", encoding="ascii")
+    assert document_page(home, repo)["failed"]
 
 
 @pytest.mark.integration
