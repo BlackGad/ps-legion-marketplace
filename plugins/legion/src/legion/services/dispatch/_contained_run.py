@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import subprocess
 import sys
 import tarfile
@@ -58,6 +59,28 @@ from legion.services.runs._named_run import RESULT
 GUEST_HELPER = "/opt/legion/guest.py"
 GUEST_PYTHON = "/opt/legion/uv/bin/python"
 UP_WAIT_SECONDS = _contained.CHECK_SECONDS + UP_SECONDS + 15
+
+_CHECKOUT_ERROR = re.compile(
+    rb"(?:[\w.]+\.)?((?:AssertionError|AtomicWriteError|BrokenPipeError|CalledProcessError|FileExistsError|FileNotFoundError|"
+    rb"ImportError|IsADirectoryError|JSONDecodeError|KeyError|ModuleNotFoundError|NotADirectoryError|"
+    rb"OSError|PermissionError|RunRefusalError|TimeoutError|ValidationError|ValueError)"
+    rb":(?: \[(?:Errno|WinError|exit) -?[0-9]{1,10}\])?)"
+)
+
+
+def _log_checkout_failure(code: int, stderr: bytes) -> None:
+    print(f"Contained checkout exited with code {code}.", file=sys.stderr, flush=True)
+    # Docker and Python error messages can include paths, command arguments or input values.
+    lines = []
+    for line in stderr.splitlines():
+        if line in {b"could not stage the run", b"run path contains a link", b"run path is not a directory", b"Access is denied.", b"The system cannot find the path specified."}:
+            lines.append(line)
+        elif error := _CHECKOUT_ERROR.match(line):
+            lines.append(error[1].removesuffix(b":"))
+    for line in lines[-4:]:
+        print(line.decode("ascii"), file=sys.stderr, flush=True)
+    if stderr and not lines:
+        print("Contained checkout stderr has no recognized diagnostics.", file=sys.stderr, flush=True)
 
 
 def guest_probe_words(agent: Agent, token: str, deadline: float) -> list[str]:
@@ -178,7 +201,15 @@ class ContainedRun:
         deadline = _exchange.send_archive(home, command, archive, environment=owner.environment(), label=f"{inputs} to the Contained member")
         command = self._helper(owner, container, "checkout", launch["run_token"], commit)
         with tempfile.TemporaryFile(dir=self._scratch) as empty:
-            _exchange.send_archive(home, command, empty, environment=owner.environment(), label="the Contained checkout plan", finish_seconds=deadline - time.monotonic())
+            _exchange.send_archive(
+                home,
+                command,
+                empty,
+                environment=owner.environment(),
+                label="the Contained checkout plan",
+                finish_seconds=deadline - time.monotonic(),
+                explain=_log_checkout_failure,
+            )
 
     def _call(self, action: str, *args: str, timeout: float = 30, stdin: bytes | None = None) -> bytes:
         launch, owner, container = self._destination()

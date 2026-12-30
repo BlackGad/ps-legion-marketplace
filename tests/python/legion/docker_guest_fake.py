@@ -222,6 +222,8 @@ def helper() -> None:
     elif action == "checkout":
         assert user == "member"
         (commit,) = options
+        if (state / "fail-checkout").exists():
+            raise PermissionError(13, "private checkout detail")
         stage_checkout(root, commit)
     elif action == "start":
         assert user == "member"

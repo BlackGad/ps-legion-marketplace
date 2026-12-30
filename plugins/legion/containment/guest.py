@@ -120,7 +120,18 @@ def main(base: Path = Path("/work/runs")) -> None:
             # Let the member create entries while the root-owned inputs stay protected.
             root.chmod(0o1777)
         case ("checkout", [commit]):
-            NamedRun(root, within=within).checkout(commit)
+            try:
+                NamedRun(root, within=within).checkout(commit)
+            except RunRefusalError as error:
+                # Keep the checkout failure kind without printing the suppressed exception text.
+                if (cause := error.__context__) is not None:
+                    detail = ""
+                    if isinstance(cause, OSError) and cause.errno is not None:
+                        detail = f" [Errno {cause.errno}]"
+                    elif isinstance(cause, subprocess.CalledProcessError):
+                        detail = f" [exit {cause.returncode}]"
+                    print(f"{type(cause).__name__}:{detail}", file=sys.stderr)
+                raise
         case ("supervise", [tool]):
             supervise(context, token, tool)
         case ("probe", [deadline, program]):
