@@ -1,5 +1,6 @@
 from dataclasses import dataclass
 from typing import cast
+from unicodedata import normalize
 
 from legion.console import (
     Cell,
@@ -51,7 +52,7 @@ def artifact_rows(data: Dashboard) -> ArtifactRows:
 def artifacts_view(data: Dashboard, reading: ArtifactRows) -> list[Piece]:
     rows = []
     for pack in reading.packs:
-        description, tags = pack.get("description", ""), tuple(pack["tags"])
+        description, tags = pack.get("description") or "", tuple(pack["tags"])
         notes = [Cell(description, role="muted"), Cell(" ".join("#" + tag for tag in tags), role="muted")]
         title = Cell(pack["title"], role="title")
         mark = Cell("★ ", role="owner") if pack["pinned"] else Cell()
@@ -77,13 +78,13 @@ def artifacts_view(data: Dashboard, reading: ArtifactRows) -> list[Piece]:
                 notes=[note for note in notes if note.text],
                 detail=View(detail),
                 mark=mark,
-                search_text=f"{title.text} {description}".lower(),
-                tags=tags,
+                search_text=normalize("NFC", f"{title.text} {description}".lower()),
+                tags=tuple(normalize("NFC", tag.lower()) for tag in tags),
             )
         )
     pieces: list[Piece] = [Lines([Cell(problem["message"], role="low")]) for problem in reading.problems]
     if rows:
         pieces.append(BoxGrid([[Box("artifacts", Cell("All"), rows)]]))
     elif not pieces:
-        pieces.append(Lines([Cell("No artifacts yet.", role="muted")]))
+        pieces.append(Lines([], empty="No artifacts yet."))
     return pieces

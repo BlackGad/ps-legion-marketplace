@@ -2659,6 +2659,29 @@ def test_typing_p_in_a_search_does_not_pin(place: DashboardHome, monkeypatch: py
     terminal_artifacts(place, monkeypatch, "shop", check)
 
 
+def test_pasted_search_keeps_words_and_emoji(place: DashboardHome, monkeypatch: pytest.MonkeyPatch) -> None:
+    artifact(place.project("shop"), "Report 08", description="👩‍💻")
+
+    def check(pipe: PipeInput, see: Callable[[str], list[str]]) -> None:
+        pipe.send_text("/\x1b[200~Report\n\t\u00a008\x01 👩‍💻\x1b[201~")
+        screen = see("/Report   08")
+        assert any("Report 08" in line for line in screen)
+
+    terminal_artifacts(place, monkeypatch, "shop", check)
+
+
+def test_long_search_shows_its_end_on_one_line(place: DashboardHome, monkeypatch: pytest.MonkeyPatch) -> None:
+    artifact(place.project("shop"))
+
+    def check(pipe: PipeInput, see: Callable[[str], list[str]]) -> None:
+        pipe.send_text("/\x1b[200~" + "x" * 150 + " tail\x1b[201~")
+        screen = see(" tail")
+        [line] = [line for line in screen if "xxx" in line]
+        assert " tail" in line
+
+    terminal_artifacts(place, monkeypatch, "shop", check)
+
+
 def test_a_guardian_that_needs_repair_still_shows_its_packs(place: DashboardHome) -> None:
     place.guardian("River")
     guardian = place.home / ".legion/guardians/river"
