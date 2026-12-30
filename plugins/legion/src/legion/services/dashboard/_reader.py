@@ -14,7 +14,7 @@ from legion.core._text import text_tag
 from legion.services.artifacts._address import artifact_address
 from legion.services.artifacts._file_kinds import READ_FAILED, file_kind, file_text
 from legion.services.artifacts._packs import Packs, guardian_packs, project_packs
-from legion.services.artifacts._project_docs import list_documents
+from legion.services.artifacts._project_docs import ProjectDocuments, list_documents
 from legion.services.dashboard._item_detail import opened_words
 from legion.services.dashboard._models import (
     Dashboard,
@@ -117,19 +117,8 @@ class DashboardReader:
                 artifacts = {"problems": [{"message": str(error)}]}
             except OSError:
                 artifacts = {"problems": [{"message": READ_FAILED}]}
-            if address and address[2] and file_kind(address[2]) in {"text", "markdown"}:
-                _, pack, name = address
-                try:
-                    if pack == "docs" and documents is not None:
-                        data, problem = documents.file(name).read(self.paths[owner])
-                    else:
-                        data, problem = packs.read(pack, name)
-                except FileNotFoundError:
-                    pass
-                except OSError:
-                    opened = (place, None, READ_FAILED)
-                else:
-                    opened = (place, *file_text(data)) if data is not None else (place, None, problem)
+            if address:
+                opened = self._opened_file(place, address, packs, documents)
         return Dashboard(
             read_at=self.now,
             guardians=guardians,
@@ -146,6 +135,23 @@ class DashboardReader:
             artifact_file=opened,
             project_documents=documents,
         )
+
+    def _opened_file(self, place: str, address: tuple[str, str, str], packs: Packs, documents: ProjectDocuments | None) -> tuple[str, str | None, str | None] | None:
+        owner, pack, name = address
+        if not name or file_kind(name) not in {"text", "markdown"}:
+            return None
+        try:
+            if pack == "docs" and documents is not None:
+                data, problem = documents.file(name).read(self.paths[owner])
+            else:
+                data, problem = packs.read(pack, name)
+        except FileNotFoundError:
+            return None
+        except OSError:
+            return place, None, READ_FAILED
+        if data is None:
+            return place, None, problem
+        return place, *file_text(data)
 
     def _places(self) -> tuple[list[DashboardRun] | None, dict[str, list[DashboardConversation]], bool]:
         self.launched: dict[str, str] = {}  # The launch IDs stay private.

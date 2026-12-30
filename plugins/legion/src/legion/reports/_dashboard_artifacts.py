@@ -109,11 +109,12 @@ def _file_row(data: Dashboard, file: dict) -> ListPiece:
 def artifacts_view(data: Dashboard, reading: ArtifactRows) -> list[Piece]:
     rows = []
     for pack in reading.packs:
-        description, tags = pack.get("description") or "", tuple(pack["tags"])
-        notes = [Cell(description, role="muted"), Cell(" ".join("#" + tag for tag in tags), role="muted")]
+        description, tags = pack.get("description") or "", pack["tags"]
+        tag_line = " ".join("#" + tag for tag in tags)
+        notes = [Cell(text, role="muted") for text in (description, tag_line) if text]
         title = Cell(pack["title"], role="title")
         mark = Cell("★ ", role="owner") if pack["pinned"] else Cell()
-        lines: list[str | Cell] = [title, pack["date"], *(note for note in notes if note.text)]
+        lines: list[str | Cell] = [title, pack["date"], *notes]
         if work := pack["workTitle"]:
             lines.append(Cell(f"Belongs to · {work}", role="muted"))
         detail: list[Piece] = [Lines(lines)]
@@ -123,7 +124,7 @@ def artifacts_view(data: Dashboard, reading: ArtifactRows) -> list[Piece]:
                 title,
                 Cell(pack["date"], role="muted"),
                 id=pack["address"],
-                notes=[note for note in notes if note.text],
+                notes=notes,
                 detail=View(detail),
                 mark=mark,
                 search_text=normalize("NFC", f"{title.text} {description}".lower()),
