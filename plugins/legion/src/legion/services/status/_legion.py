@@ -26,8 +26,6 @@ def legion_status(home: Path, settings: PersonalisationSettings | None, tools: l
     service = reading.service if reading else ServiceStatus()
     post = "Unknown"
     if reading and service.state == "running":
-        if reading.port_warning:
-            checks.issues.append(Issue(code=IssueCode.SERVICE_PORT_UNAVAILABLE, item="Port", message=reading.port_warning))
         if installed_service_outdated(service.version, installed):
             message = f"{outdated_service(installed, service.version)}."
             if reading.login_start_available:
@@ -40,7 +38,10 @@ def legion_status(home: Path, settings: PersonalisationSettings | None, tools: l
     elif reading and service.state == "unknown":
         checks.issues.append(Issue(code=IssueCode.CHECK_FAILED, item="Service", message=reading.message))
     elif reading and service.state == "stopped":
-        checks.repair(IssueCode.SERVICE_STOPPED, "Service", reading.message, "service register")
+        if reading.port_unavailable:
+            checks.issues.append(Issue(code=IssueCode.SERVICE_PORT_UNAVAILABLE, item="Port", message=reading.message))
+        else:
+            checks.repair(IssueCode.SERVICE_STOPPED, "Service", reading.message, "service register")
         post = "Waiting for the service"
     knowledge = checks.read("Knowledge", lambda: _knowledge(home, settings, tools, checks)) if settings_known else None
     return LegionStatus(

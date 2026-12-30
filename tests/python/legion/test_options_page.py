@@ -23,12 +23,18 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from legion.cli._finished_letters_option import FinishedLettersOption
 from legion.cli._inbox_page import InboxPage
-from legion.cli._options_page import OptionsPage
+from legion.cli._options_page import OptionsPage, Page
 from legion.cli._page_builders import start_page
-from legion.core import _member_mode, _plugin, _validate
+from legion.core import (
+    _member_mode,
+    _plugin,
+    _service_contract,
+    _validate,
+)
 from legion.core._home import settings_path
 from legion.core._launch_record import LAUNCH_ID
 from legion.core._validate import load_descriptors
+from legion.host._commands import HostCommands
 from legion.host._post_client import PostClient
 from legion.host._service_folder import ServiceFolder
 from legion.host._service_state import ServiceState
@@ -164,12 +170,14 @@ def walk_options(monkeypatch: pytest.MonkeyPatch, home: Path, keys: str, *, colo
 
 
 def test_options_sets_and_clears_the_service_port(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setattr(HostCommands, "restart_port", Mock(return_value=_service_contract.MANUAL_RESTART))
+    monkeypatch.setattr(Page, "watch", lambda _page, done, **_kwargs: done())
     page = options(PostClient(Mock(), tmp_path))
     page.selected = "service-port"
     with terminal(monkeypatch, "\r49152\r" + ESC, rows=40) as screen:
         page.show()
     assert "Automatic" in screen.getvalue()
-    assert "Counts from the next service start." in screen.getvalue()
+    assert _service_contract.MANUAL_RESTART in screen.getvalue()
     assert "Guardian story" not in screen.getvalue()
     path = settings_path(tmp_path)
     assert json.loads(path.read_bytes())["service_port"] == 49152
@@ -195,22 +203,6 @@ def test_options_refuses_an_invalid_service_port(monkeypatch: pytest.MonkeyPatch
         page.show()
     assert message in screen.getvalue()
     assert not settings_path(tmp_path).exists()
-
-
-def test_options_shows_the_previous_fallback_beside_the_new_choice(monkeypatch: pytest.MonkeyPatch, owner: PostClient) -> None:
-    path = settings_path(owner.home)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text('{"schemaVersion":1,"agents":[],"service_port":50000}', encoding="utf-8")
-    folder = ServiceFolder(owner.home)
-    published = folder.read()
-    warning = f"At the last start port 49152 was taken or blocked. Using port {published.port}."
-    folder.publish(published.model_copy(update={"health": published.health.model_copy(update={"port_warning": warning})}))
-    page = options(owner)
-    page.selected = "service-port"
-    with terminal(monkeypatch, ESC, columns=120, rows=40) as screen:
-        page.show()
-    assert "50000" in screen.getvalue()
-    assert warning in screen.getvalue()
 
 
 @pytest.mark.usefixtures("quill")

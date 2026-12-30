@@ -455,6 +455,7 @@ import subprocess
 assert not Path({str(stop)!r}).exists()
 assert subprocess.check_output([{str(launcher)!r}, '--version'], text=True).strip() == {"0.55.1" if state == "child" else "0.55.0"!r}
 Path({str(service)!r}).touch()
+raise SystemExit({2 if state == "child" else 0})
 """,
     ]
     recovery = _uv_tool.bootstrap_recovery(updating=updating)
@@ -480,6 +481,7 @@ Path({str(service)!r}).touch()
         assert launcher.read_bytes() == new_launcher.read_bytes()
         assert not _handover.has_saved_files(tool, launcher)
         assert service.exists()
+        assert registration["warning"] in output
         assert output.splitlines()[-1] == "Legion updated."
         return
     if launcher_fails:
