@@ -27,11 +27,19 @@ from legion.core._home import (
     resolve_directory,
 )
 from legion.core._regular_file import NotRegularFileError, open_regular, plain_local_path
+from legion.core._text import decode_text
 from legion.core._strategy_models import (
     Description,
     TaskKey,
     TimestampId,
     Title,
+)
+from legion.services.artifacts._file_kinds import (
+    NOT_TEXT,
+    READ_FAILED,
+    TEXT_LIMIT,
+    TOO_LARGE,
+    file_kind,
 )
 from legion.services.repository._guard import GuardBusyError, guard
 from legion.services.strategy._places import new_id
@@ -128,7 +136,7 @@ def _entry_problem(folder: Path) -> NotRegularFileError:
     return NotRegularFileError(f"Pack {folder.name} holds something that is not a plain file with a readable name.")
 
 
-def _entries(folder: Path) -> dict[str, int | None]:
+def _entries(folder: Path) -> dict[str, os.stat_result | None]:
     files = {}
     try:
         entries = list(folder.iterdir())
@@ -140,14 +148,18 @@ def _entries(folder: Path) -> dict[str, int | None]:
         for entry in entries:
             info = entry.lstat()
             entry.name.encode()
-            files[entry.name] = None if is_reparse_stat(info) or not stat.S_ISREG(info.st_mode) else info.st_size
+            files[entry.name] = None if is_reparse_stat(info) or not stat.S_ISREG(info.st_mode) else info
     except (OSError, UnicodeError):
         raise _entry_problem(folder) from None
     return files
 
 
-def _populated(entries: dict[str, int | None]) -> bool:
-    return any(size is None or not _UNFINISHED.fullmatch(name) for name, size in entries.items())
+def _file_entry(name: str) -> bool:
+    return name != _INDEX and not _UNFINISHED.fullmatch(name)
+
+
+def _populated(entries: dict[str, os.stat_result | None]) -> bool:
+    return any(info is None or not _UNFINISHED.fullmatch(name) for name, info in entries.items())
 
 
 class Packs:
@@ -201,7 +213,7 @@ class Packs:
             raise ValueError(_NO_PACK)
         return path
 
-    def _index(self, folder: Path, entries: dict[str, int | None], *, changing: bool) -> _Index:
+    def _index(self, folder: Path, entries: dict[str, os.stat_result | None], *, changing: bool) -> _Index:
         try:
             if _INDEX not in entries:
                 raise NotRegularFileError
@@ -220,13 +232,20 @@ class Packs:
         return index
 
     @staticmethod
-    def _pack(folder: Path, index: _Index, entries: dict[str, int | None]) -> dict[str, object]:
+    def _pack(folder: Path, index: _Index, entries: dict[str, os.stat_result | None], *, versions: bool = False) -> dict[str, object]:
         if None in entries.values():
             raise _entry_problem(folder)
-        files = [{"name": name, "size": size} for name, size in sorted(entries.items(), key=lambda entry: _key(entry[0])) if name != _INDEX and not _UNFINISHED.fullmatch(name)]
+        files = []
+        for name, info in sorted(entries.items(), key=lambda entry: _key(entry[0])):
+            if info is None or not _file_entry(name):
+                continue
+            file: dict[str, object] = {"name": name, "size": info.st_size}
+            if versions:
+                file["version"] = f"{info.st_size}:{info.st_mtime_ns}"
+            files.append(file)
         return {"id": folder.name, **index.model_dump(exclude_none=True), "files": files}
 
-    def list(self, identifier: str | None = None) -> dict[str, object]:
+    def list(self, identifier: str | None = None, *, versions: bool = False) -> dict[str, object]:
         self._check_folder()
         if identifier is not None:
             self._path(identifier)
@@ -244,7 +263,7 @@ class Packs:
                     if not _populated(entries):
                         break
                     index = self._index(folder, entries, changing=False)
-                    pack = self._pack(folder, index, entries)
+                    pack = self._pack(folder, index, entries, versions=versions)
                     if identifier is None or folder.name == identifier:
                         packs.append((not index.pinned, _key(index.title), folder.name, pack))
                 except ValueError as error:
@@ -259,6 +278,45 @@ class Packs:
         if identifier is not None and not found:
             raise ValueError(_NO_PACK)
         return {"folder": str(self.folder), "packs": [pack[-1] for pack in sorted(packs)], "tagsInUse": sorted(tags), "problems": problems}
+
+    def read_file(self, identifier: str, name: str) -> tuple[str | None, str | None]:
+        try:
+            self._check_folder()
+            folder = next((entry for entry in self._folders() if entry.name == identifier), None)
+            if folder is None or not owner_path_safe(folder, self.boundary):
+                raise FileNotFoundError
+            entries = _entries(folder)
+            if None in entries.values():
+                raise FileNotFoundError
+            self._index(folder, entries, changing=False)
+        except ValueError:
+            raise FileNotFoundError from None
+        for listed, info in entries.items():
+            if listed == name and _file_entry(listed) and info is not None:
+                if info.st_nlink != 1:
+                    return None, READ_FAILED
+                target = folder / listed
+                break
+        else:
+            raise FileNotFoundError
+        if file_kind(name) not in {"text", "markdown"}:
+            return None, NOT_TEXT
+        try:
+            with open_regular(target, stop_root=self.boundary) as (source, size):
+                if size > TEXT_LIMIT:
+                    return None, TOO_LARGE
+                data = source.read(size)
+                if len(data) != size:
+                    return None, READ_FAILED
+        except (NotRegularFileError, OSError):
+            if not owner_path_safe(target, self.boundary) or not target.is_file():
+                raise FileNotFoundError from None
+            return None, READ_FAILED
+        try:
+            value, _ = decode_text(data)
+        except UnicodeError:
+            return None, NOT_TEXT
+        return (None, NOT_TEXT) if "\0" in value else (value, None)
 
     def create(self, **fields: object) -> dict[str, object]:
         with self._changing():
@@ -293,7 +351,7 @@ class Packs:
             field = str(error.errors()[0]["loc"][0])
             raise ValueError(_INVALID_FIELDS[field]) from None
 
-    def _save(self, folder: Path, index: _Index, entries: dict[str, int | None], fields: dict[str, object]) -> dict[str, object]:
+    def _save(self, folder: Path, index: _Index, entries: dict[str, os.stat_result | None], fields: dict[str, object]) -> dict[str, object]:
         _write(folder / _INDEX, lambda target: target.write(index.model_dump_json(exclude_none=True).encode()))
         result: dict[str, object] = {"pack": self._pack(folder, index, entries)}
         if fields.get("tags") is not None:
@@ -337,7 +395,7 @@ class Packs:
                     raise ValueError("Give the file a name.")
                 target = _new_name(folder, name)
             else:
-                if name is None or name == _INDEX or name not in entries or _UNFINISHED.fullmatch(name):
+                if name is None or name not in entries or not _file_entry(name):
                     raise ValueError("The pack has no file with this name.")
                 target = folder / name
             try:

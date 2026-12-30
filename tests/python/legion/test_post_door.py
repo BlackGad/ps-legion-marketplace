@@ -15,6 +15,7 @@ from unittest.mock import Mock
 
 import httpx
 import pytest
+from app_fakes import make_link
 from dashboard_home import DashboardHome
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -74,6 +75,7 @@ from post_fixtures import (
 )
 from pydantic import SecretStr
 from starlette.types import Message, Receive
+from test_dashboard import ARTIFACT_NAME, PACK, artifact
 from waiting import eventually
 
 
@@ -259,7 +261,7 @@ def test_browser_dashboard_has_its_own_view_key(tmp_path: Path, app: FastAPI, st
         assert "first_line" not in details.text
         assert "is deleted" in details.text
         assert "Fixture private first line" not in details.text
-        for page in ("goals", "backlog"):
+        for page in ("goals", "backlog", "artifacts"):
             child = browser.get("/dashboard/view", params={"place": f"{repo_key(project)}/{page}"}, headers=view)
             assert child.status_code == 200
             assert child.json()["data"]["project"] == details.json()["data"]["project"]
@@ -1313,3 +1315,114 @@ def test_a_session_asks_before_the_action_that_an_order_names(tmp_path: Path, cl
     assert client.get(letter, headers=keeper).json()["envelope"]["authority"] == "information"
     answer = client.post(f"{letter}/order", content=b"null", headers=keeper).json()
     assert answer == {"allowed": False, "answer": "This letter is not an order. Ask the owner before you act."}
+
+
+type ArtifactBrowser = tuple[DashboardHome, Path, Path, TestClient, dict[str, str]]
+
+
+@pytest.fixture
+def artifact_browser(tmp_path: Path, state: ServiceState) -> Iterator[ArtifactBrowser]:
+    place = DashboardHome(tmp_path)
+    project = place.project("shop")
+    folder = artifact(project)
+    with (
+        open_test_app(state, lambda: None, place.stores, None, safe=MissingSafe()) as app,
+        TestClient(app, base_url=f"http://{state.address}") as browser,
+    ):
+        view = {"Authorization": f"Bearer {browser_view_key(browser, {'Authorization': state.authorization})}"}
+        yield place, project, folder, browser, view
+
+
+def test_the_file_route_needs_the_view_key_and_a_listed_file(artifact_browser: ArtifactBrowser) -> None:
+    place, shop, folder, browser, view = artifact_browser
+    route = "/dashboard/file"
+    (folder / "note.txt").write_bytes(b"A note.")
+    address = f"{repo_key(shop)}/artifacts"
+    listed = f"{address}/{PACK}/note.txt"
+    assert browser.get(route, params={"place": listed}).status_code == 403
+    assert browser.get(route, params={"place": listed}, headers=view | {"Origin": str(browser.base_url)}).status_code == 403
+    response = browser.get(route, params={"place": listed}, headers=view)
+    assert response.status_code == 200
+    assert response.headers["cache-control"] == "no-store"
+    (folder / ARTIFACT_NAME).write_bytes(b"# Opened fixture")
+    formatted = browser.get(route, params={"place": f"{address}/{PACK}/{ARTIFACT_NAME}"}, headers=view)
+    assert formatted.json() == {"parts": [["h4", None, "Opened fixture"]]}
+    other_id = "20260502-100200-a002"
+    other = artifact(place.project("other"), identifier=other_id)
+    (other / "note.txt").write_bytes(b"Other project")
+    unsealed = place.root / "unsealed"
+    unsealed.mkdir()
+    place.run("form", "river", unsealed, "Build form")
+    for value in (
+        f"{address}/{PACK}/../note.txt",
+        f"{address}/{other_id}/note.txt",
+        f"{address}/wrong/note.txt",
+        f"{address}/{PACK}/NOTE.txt",
+        f"{repo_key(unsealed)}/artifacts/{PACK}/note.txt",
+    ):
+        assert browser.get(route, params={"place": value}, headers=view).status_code == 404
+    make_link(folder / "link", other)
+    assert browser.get(route, params={"place": f"{address}/{PACK}/link"}, headers=view).status_code == 404
+    for params in ([], [("place", listed), ("place", listed)], [("place", listed), ("extra", "one")]):
+        assert browser.get(route, params=params, headers=view).status_code == 404
+
+
+@pytest.mark.parametrize(
+    ("name", "source", "colored"),
+    [
+        ("sample.py", "return 3", True),
+        ("sample.toml", 'color = "blue"', True),
+        ("sample.ini", "[sample]\ncount=3", True),
+        ("sample.xml", '<x attr="value"/>', True),
+        ("sample.sh", '#!/bin/sh\necho "hello"', True),
+        ("sample.diff", "-removed\n+added\n", True),
+        ("sample.log", "return 3", False),
+        ("sample.csv", "return,3", False),
+        ("sample.json", '{"unfinished": 3', True),
+    ],
+)
+def test_readable_files_are_coloured_by_name_and_others_stay_plain(artifact_browser: ArtifactBrowser, name: str, source: str, colored: bool) -> None:
+    _, shop, folder, browser, view = artifact_browser
+    (folder / name).write_text(source, encoding="utf-8")
+    response = browser.get("/dashboard/file", params={"place": f"{repo_key(shop)}/artifacts/{PACK}/{name}"}, headers=view)
+    assert response.status_code == 200
+    code = response.json()["parts"][0][2]
+    assert code[:2] == ["code", None]
+    assert any(isinstance(part, list) and part[0] == "span" for part in code[2:]) is colored
+
+
+def test_large_or_binary_text_says_why_it_is_not_shown(artifact_browser: ArtifactBrowser) -> None:
+    _, shop, folder, browser, view = artifact_browser
+    for name, data, message in (
+        ("large.txt", b"x" * (256 * 1024 + 1), "This text is too large to show here."),
+        ("binary.txt", b"x\0y", "This file is not readable text."),
+        ("bad.txt", b"\xff", "This file is not readable text."),
+        ("image.svg", b"<svg/>", "This file is not readable text."),
+    ):
+        (folder / name).write_bytes(data)
+        response = browser.get("/dashboard/file", params={"place": f"{repo_key(shop)}/artifacts/{PACK}/{name}"}, headers=view)
+        assert response.json() == {"problem": message}
+    (folder / "wide.md").write_bytes("# A heading".encode("utf-16"))
+    response = browser.get("/dashboard/file", params={"place": f"{repo_key(shop)}/artifacts/{PACK}/wide.md"}, headers=view)
+    assert response.json() == {"parts": [["h4", None, "A heading"]]}
+
+
+def test_a_listed_hard_link_returns_the_read_error(artifact_browser: ArtifactBrowser) -> None:
+    _, shop, folder, browser, view = artifact_browser
+    source = folder / "source.txt"
+    source.write_bytes(b"Fixture")
+    source.with_name("linked.txt").hardlink_to(source)
+    response = browser.get("/dashboard/file", params={"place": f"{repo_key(shop)}/artifacts/{PACK}/linked.txt"}, headers=view)
+    assert response.status_code == 200
+    assert response.json() == {"problem": "This file could not be read. Try again."}
+
+
+@pytest.mark.parametrize(("name", "source"), [("sample.yaml", 'name: "fixture"\ncount: 1\n'), ("sample.diff", "+added\n-removed\n")])
+def test_file_colours_survive_windows_line_endings_and_a_missing_final_break(artifact_browser: ArtifactBrowser, name: str, source: str) -> None:
+    _, shop, folder, browser, view = artifact_browser
+    address = f"{repo_key(shop)}/artifacts/{PACK}/{name}"
+    (folder / name).write_bytes(source.encode())
+    expected = browser.get("/dashboard/file", params={"place": address}, headers=view).json()
+    assert "span" in str(expected)
+    (folder / name).write_bytes(source.rstrip("\n").replace("\n", "\r\n").encode())
+    assert browser.get("/dashboard/file", params={"place": address}, headers=view).json() == expected

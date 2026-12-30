@@ -227,7 +227,12 @@ class WidgetPage:
         if self.opener:
             self.opener = self._locate_panel(self.opener.id)
             if self._details() is None:
-                self._close_details()
+                while self.panel_path and self._details() is None:
+                    self.panel_path.pop()
+                if self._details() is None:
+                    self._close_details()
+                self.panel_row = ""
+                self.panel_offset = 0
                 self.notice = "The item is no longer shown."
         if (self.box and self._box() is None) or (self.row and self._row() is None):
             if self.row and self.opener is None:

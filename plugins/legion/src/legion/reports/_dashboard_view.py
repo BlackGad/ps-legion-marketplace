@@ -15,6 +15,7 @@ from legion.console._box_grid import BoxGrid
 from legion.console._box_row import BoxRow
 from legion.console._page_entry import PageEntry
 from legion.console._widget_book import WidgetBook
+from legion.reports._dashboard_artifacts import ArtifactRows, artifact_rows, artifacts_view
 from legion.reports._dashboard_history import history_boxes
 from legion.reports._dashboard_needs import needs_box, needs_text, total
 from legion.reports._dashboard_roadmap import list_badge, project_display
@@ -330,7 +331,9 @@ def dashboard_view(data: Dashboard, *, by: str) -> View:
     return View(pieces)
 
 
-def _page(cells: WorkCells, project: DashboardProject, page: str, details: ProjectDetails) -> View:
+def _page(cells: WorkCells, project: DashboardProject, page: str, details: ProjectDetails, artifacts: ArtifactRows) -> View:
+    if page == "artifacts":
+        return View([Lines([Cell(f"{project.name} › Artifacts", role="id")]), *artifacts_view(cells.data, artifacts)])
     if page == "history":
         boxes = history_boxes(details)
         empty = "Loading…" if details.history is None else "Not known" if details.history.problems else "No closed items."
@@ -345,6 +348,7 @@ def _page(cells: WorkCells, project: DashboardProject, page: str, details: Proje
 def dashboard_book(data: Dashboard) -> WidgetBook:
     cells = WorkCells(data)
     repairs = guardian_repair_ids(data)
+    artifacts = artifact_rows(data)
     everything = _shown(cells, None)
     entries = [PageEntry("all", Cell("All work"), Cell(str(len(everything)) if data.known or everything else "?", role="muted"))]
     groups: dict[str, Group] = {}
@@ -374,6 +378,7 @@ def dashboard_book(data: Dashboard) -> WidgetBook:
                 badges = (
                     list_badge(len(details.milestone_history), details.roadmap.problems),
                     list_badge(details.backlog, details.backlog_problems),
+                    Cell(artifacts.count, role="muted"),
                     list_badge(len(details.history.items), details.history.problems) if details.history else Cell(),
                 )
                 for page, badge in zip(PROJECT_PAGES, badges, strict=True):
@@ -385,7 +390,7 @@ def dashboard_book(data: Dashboard) -> WidgetBook:
     def view(selected: str) -> View:
         if details and selected in pages:
             project, page = pages[selected]
-            return _page(cells, project, page, details)
+            return _page(cells, project, page, details, artifacts)
         return _focus(cells, groups[selected]) if selected in groups else _all(cells, "project")
 
     return WidgetBook(entries, view)

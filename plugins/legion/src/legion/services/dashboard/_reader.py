@@ -1,5 +1,6 @@
 from collections import Counter, defaultdict
 from collections.abc import Callable
+from contextlib import suppress
 from datetime import UTC, datetime, timedelta
 from functools import cache, partial
 from pathlib import Path
@@ -10,6 +11,9 @@ from legion.core._place import Place, find_place
 from legion.core._settings_io import guardian_story
 from legion.core._strategy_models import Goal, GoalList, Milestone
 from legion.core._text import text_tag
+from legion.services.artifacts._address import artifact_address
+from legion.services.artifacts._file_kinds import READ_FAILED
+from legion.services.artifacts._packs import Packs, project_packs
 from legion.services.dashboard._item_detail import opened_words
 from legion.services.dashboard._models import (
     Dashboard,
@@ -48,7 +52,7 @@ from legion.services.strategy._read import (
 _CONFIRMED_FOR = timedelta(days=7)
 
 
-PROJECT_PAGES = ("goals", "backlog", "history")
+PROJECT_PAGES = ("goals", "backlog", "artifacts", "history")
 
 
 class UnknownDashboardPageError(ValueError):
@@ -65,12 +69,7 @@ class DashboardReader:
         self.paths: dict[str, Path] = {}  # The main checkout of each project by its ID.
 
     def read(self, selected: Path | None = None, *, place: str = "") -> Dashboard:
-        self.launched: dict[str, str] = {}  # The launch ID of each run; it stays private.
-        runs = self._runs()
-        conversations = self._conversations()
-        # So far a problem is a run, a session or a read that is damaged. It may hide work of any Guardian and project.
-        known = not self.problems
-        self._find_projects(runs or [], [item for items in conversations.values() for item in items])
+        runs, conversations, known = self._places()
         key = self._selected_id(selected) if selected is not None else self._project_id(place)
         self._members(conversations, runs or [])
         needs = self._handoffs(conversations)
@@ -100,9 +99,49 @@ class DashboardReader:
             details.opened_words = opened_words(self.paths[details.id], details.roadmap, parts[2])
         self._name_projects(needs, projects)
         previews = {row.letter_id: row.first_line for row in inbox.letters if row.first_line} if inbox is not None else {}
+        artifacts: dict[str, object] = {}
+        opened = None
+        if details is not None:
+            packs = self.packs_of(details.id)
+            try:
+                artifacts = packs.list(versions=True)
+            except ValueError as error:
+                artifacts = {"problems": [{"message": str(error)}]}
+            except OSError:
+                artifacts = {"problems": [{"message": READ_FAILED}]}
+            if (address := artifact_address(place)) and address[2]:
+                with suppress(FileNotFoundError):
+                    opened = (place, *packs.read_file(address[1], address[2]))
         return Dashboard(
-            read_at=self.now, guardians=guardians, needs=needs, letters=summaries, projects=projects, runs=runs, problems=self.problems, known=known, project=details, letter_previews=previews
+            read_at=self.now,
+            guardians=guardians,
+            needs=needs,
+            letters=summaries,
+            projects=projects,
+            runs=runs,
+            problems=self.problems,
+            known=known,
+            project=details,
+            letter_previews=previews,
+            artifacts=artifacts,
+            artifact_file=opened,
         )
+
+    def _places(self) -> tuple[list[DashboardRun] | None, dict[str, list[DashboardConversation]], bool]:
+        self.launched: dict[str, str] = {}  # The launch IDs stay private.
+        runs = self._runs()
+        conversations = self._conversations()
+        known = not self.problems
+        self._find_projects(runs or [], [item for items in conversations.values() for item in items])
+        return runs, conversations, known
+
+    def packs_of(self, owner: str) -> Packs:
+        if not self.paths:
+            self._places()
+        path = self.paths.get(owner)
+        if path is None or not self._sealed(path):
+            raise UnknownDashboardPageError("This page is no longer available.")
+        return project_packs(path)
 
     def _problem(self, about: ProblemPlace, message: str, identifier: str | None = None, fix: str | None = None, *, roadmap: bool = False) -> None:
         problem = DashboardProblem(about=about, id=identifier, message=message, fix=fix, roadmap=roadmap)
@@ -368,7 +407,7 @@ class DashboardReader:
         key, *page = place.split("/", 2)
         path = self.paths.get(key)
         opened = len(page) == 2 and (page[0] == "history" or (page[0] == "goals" and page[1].startswith(("goal:", "milestone:", "task:"))))
-        if page and not opened and (len(page) != 1 or page[0] not in PROJECT_PAGES):
+        if page and not opened and not artifact_address(place) and (len(page) != 1 or page[0] not in PROJECT_PAGES):
             raise UnknownDashboardPageError("This page is no longer available.")
         if path is not None:
             if self._sealed(path):
