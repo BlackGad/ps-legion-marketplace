@@ -22,7 +22,7 @@ from legion.reports._dashboard_artifacts import PacksByItem, pack_links, pack_no
 from legion.reports._dashboard_work import count, progress
 from legion.services.dashboard._item_detail import work_key
 from legion.services.dashboard._models import ProjectDetails
-from legion.services.strategy._read import MilestoneHistory, current_milestone
+from legion.services.strategy._read import MilestoneHistory, current_milestone, incomplete_items
 
 ROLES: dict[str, CellRole] = {"active": "running", "now": "running", "done": "done", "waiting": "muted", "paused": "muted", "planned": "muted", "dropped": "muted"}
 STAGES: dict[str, tuple[str, CellRole | None]] = {"past": ("●", None), "current": ("◉", "strong"), "": ("○", "muted")}
@@ -316,7 +316,7 @@ def _backlog_box(details: ProjectDetails, packs: PacksByItem, *, terminal: bool,
         rows.append(BoxRow(Cell(f"{details.backlog - len(rows)} more", role="muted")))
     empty = "Not known" if details.backlog_problems else "No open items"
     badge = list_badge(details.backlog, details.backlog_problems)
-    return Box("backlog", Cell("Backlog"), rows or [BoxRow(Cell(empty, role="muted"))], badge)
+    return Box("backlog", Cell("Backlog"), rows or [BoxRow(Cell(empty, role="muted"))], badge, read_failed=incomplete_items(details.backlog_problems))
 
 
 def project_display(details: ProjectDetails, packs: PacksByItem, *, terminal: bool = True, printed: bool = False) -> ProjectDisplay:
@@ -387,6 +387,8 @@ def project_display(details: ProjectDetails, packs: PacksByItem, *, terminal: bo
         milestone = Box("milestone", Cell("Current milestone"), [BoxRow(Cell("Not known" if details.roadmap.problems else "None", role="muted"))])
     rows = [goal.row for goal in goals]
     empty = "Not known" if details.roadmap.problems else "No open goals"
-    goals_box = Box("goals", Cell("Goals"), rows or [BoxRow(Cell(empty, role="muted"))], list_badge(len(rows), details.roadmap.problems))
+    failed = incomplete_items(details.roadmap.problems)
+    goals_box = Box("goals", Cell("Goals"), rows or [BoxRow(Cell(empty, role="muted"))], list_badge(len(rows), details.roadmap.problems), read_failed=failed)
+    standalone = replace(standalone, read_failed=failed)
     states = {key: _milestone_state(milestone, closing[key], milestone.status) for key, milestone in milestones.items()} if not terminal else {}
     return ProjectDisplay(goals, goals_box, top, milestone, standalone, _backlog_box(details, packs, terminal=terminal, preview=printed), closing if not terminal else {}, states)

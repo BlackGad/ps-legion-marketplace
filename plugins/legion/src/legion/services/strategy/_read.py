@@ -19,6 +19,7 @@ from collections.abc import (
 )
 from dataclasses import dataclass
 from pathlib import Path
+from stat import S_ISDIR, S_ISREG
 from typing import (
     Any,
     Optional,
@@ -166,10 +167,20 @@ class _Reader:
         return os.path.normcase(path.relative_to(self.root).as_posix())
 
     def _is_file(self, path: Path) -> bool:
-        return self._key(path) in self.data if self.snapshot else not self._linked(path) and path.is_file()
+        return self._key(path) in self.data if self.snapshot else S_ISREG(self._mode(path))
 
     def _is_dir(self, path: Path) -> bool:
-        return self._key(path) in self.dirs if self.snapshot else not self._linked(path) and path.is_dir()
+        return self._key(path) in self.dirs if self.snapshot else S_ISDIR(self._mode(path))
+
+    def _mode(self, path: Path) -> int:
+        try:
+            if not self._linked(path):
+                return path.stat().st_mode
+        except (FileNotFoundError, NotADirectoryError):
+            pass
+        except OSError as error:
+            self._problem(path, _first_line(error))
+        return 0
 
     def _linked(self, path: Path) -> bool:
         linked = not owner_path_safe(path, self.root.parent.parent)
@@ -183,7 +194,9 @@ class _Reader:
         if self._linked(folder):
             return []
         try:
-            return sorted(child.name for child in folder.iterdir()) if folder.is_dir() else []
+            return sorted(child.name for child in folder.iterdir())
+        except (FileNotFoundError, NotADirectoryError):
+            return []
         except OSError as error:
             self._problem(folder, _first_line(error))
             return []
@@ -201,7 +214,11 @@ class _Reader:
     def check_history_file(self, path: Path) -> None:
         if self._linked(path):
             raise ValueError("links are not followed")
-        if not path.is_file():
+        try:
+            mode = path.stat().st_mode
+        except (FileNotFoundError, NotADirectoryError) as error:
+            raise FileNotFoundError("the file is missing or is not a regular file") from error
+        if not S_ISREG(mode):
             raise ValueError("the file is missing or is not a regular file")
 
     def _problem(self, path: Path, text: str) -> None:
@@ -382,6 +399,7 @@ class HistoryFile:
     name: str
     text: str | None = None
     problem: str | None = None
+    missing: bool = False
 
 
 @dataclass(frozen=True)
@@ -395,6 +413,11 @@ class ClosedList:
 def _age(row: ClosedItem) -> tuple[str, str]:
     # A history file is newer than a table row of its day.
     return row.date, row.closed or ""
+
+
+def incomplete_items(problems: Iterable[str]) -> bool:
+    # The order can be wrong even when every item was read.
+    return any(not problem.partition(": ")[0].endswith("/order.json") for problem in problems)
 
 
 def history_outline(repo: Path, roadmap: GoalList) -> dict[str, MilestoneHistory]:
@@ -440,12 +463,12 @@ def _open_history(reader: _Reader, items: list[ClosedItem], name: str) -> Histor
     matches = [item for item in items if item.file == file]
     legacy = any(item.closed is None for item in matches)
     if not name.endswith(".md") or re.search(r"[:\\\x00-\x1f]", name) or any(not part or part.endswith((".", " ")) for part in name.split("/")):
-        return HistoryFile(name, problem=old_note if legacy else missing)
+        return HistoryFile(name, problem=old_note if legacy else missing, missing=True)
     problem = next((problem for problem in reader.problems if problem.startswith(file + ": ")), None)
     if not matches or problem is not None:
         if legacy and problem is not None:
             problem = f"{old_note} {problem.removeprefix(file + ': ')}"
-        return HistoryFile(name, problem=problem or missing)
+        return HistoryFile(name, problem=problem or missing, missing=not reader.problems)
     path = reader.root / file
     try:
         if path in reader.read:
@@ -456,7 +479,7 @@ def _open_history(reader: _Reader, items: list[ClosedItem], name: str) -> Histor
         return HistoryFile(name, text=data.decode("utf-8"))
     except (OSError, ValueError) as error:
         message = f"{old_note} {_first_line(error)}" if legacy else f"{file}: {_first_line(error)}"
-        return HistoryFile(name, problem=message)
+        return HistoryFile(name, problem=message, missing=isinstance(error, FileNotFoundError))
 
 
 def goals_list(repo: Path, all_items: bool = False, state: StateFiles | None = None) -> GoalList:

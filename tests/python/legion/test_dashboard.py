@@ -328,7 +328,7 @@ def test_history_text_changed_by_hand_is_still_shown() -> None:
 
 
 @pytest.mark.integration
-def test_live_history_closes_an_open_panel_when_its_file_is_damaged(place: DashboardHome, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_live_history_keeps_failed_details_until_the_file_is_deleted(place: DashboardHome, monkeypatch: pytest.MonkeyPatch) -> None:
     shop = place.project("shop")
     folder = shop / ".legion/state/history"
     folder.mkdir(parents=True)
@@ -367,8 +367,10 @@ def test_live_history_closes_an_open_panel_when_its_file_is_damaged(place: Dashb
                 pipe.send_text("\x1b[C\x1b[C\r")
                 see("Prices are up to date.")
                 file.write_text("---\nlegion-history: broken\n", encoding="utf-8")
+                see("History 3")
+                see("Prices are up to date.")
+                file.unlink()
                 see("The item is no longer shown.")
-                see("not a history header")
                 see("Receipts")
                 pipe.send_text("\x1b[C\x1b[B\x1b[B\r")
                 see("Signed at the end")
@@ -2229,12 +2231,16 @@ def test_guardian_overview_survives_an_unavailable_guardian_list(place: Dashboar
     book = DashboardPage(report(place), color=False).read(owner)
     assert "Build the card form" in drawn_view(book.view(owner))
     assert all(entry.id != f"{owner}/artifacts" for entry in book.entries)
+    browser_read(place, f"{owner}/artifacts", status=500)
+    with pytest.raises(ReportError):
+        DashboardPage(report(place), color=False).read(f"{owner}/artifacts")
 
     with ThreadPoolExecutor() as worker:
         door = DashboardDoor(place.stores, place.inbox, worker, monotonic, limits_worker=worker, file_worker=worker)
         request = Request({"type": "http", "query_string": f"place={owner}/artifacts/{PACK}/note.md".encode()})
         response = asyncio.run(door.file(request))
-    assert response.status_code == 404
+    assert response.status_code == 200
+    assert "problem" in json.loads(bytes(response.body))
 
 
 def test_a_dashboard_read_drops_expired_box_pages(place: DashboardHome) -> None:
@@ -2285,7 +2291,9 @@ def test_a_damaged_entry_of_the_list_is_named_inside_the_home(place: DashboardHo
     assert problem.fix == "Look at it"
     assert str(place.home) not in problem.message
     assert [item.name for item in data.projects] == ([] if damage == "list link" else ["blog"])
-    browser_read(place, f"{repo_key(shop)}/goals", status=404)
+    browser_read(place, f"{repo_key(shop)}/goals", status=500)
+    with pytest.raises(ReportError):
+        DashboardPage(report(place), color=False).read(f"{repo_key(shop)}/goals")
 
 
 @pytest.mark.parametrize("page", ["goals", "backlog"])
@@ -2932,6 +2940,32 @@ def test_long_search_shows_its_end_on_one_line(place: DashboardHome, monkeypatch
         screen = see(" tail")
         [line] = [line for line in screen if "xxx" in line]
         assert " tail" in line
+
+    terminal_artifacts(place, monkeypatch, "shop", check)
+
+
+@pytest.mark.integration
+def test_terminal_keeps_a_file_through_a_failed_pack_list(place: DashboardHome, monkeypatch: pytest.MonkeyPatch) -> None:
+    shop = place.project("shop")
+    pack = artifact(shop, "Evidence")
+    note = pack / "note.txt"
+    note.write_text("Opened evidence", encoding="utf-8")
+    index = pack / "index.json"
+    second = artifact(shop, "Other", identifier="20260501-100200-a002")
+    assert second != pack
+
+    def check(pipe: PipeInput, see: Callable[[str], list[str]]) -> None:
+        pipe.send_text("\x1b[C\x1b[C\r")
+        see("┃ Evidence")
+        pipe.send_text("\x1b[B\r")
+        see("Opened evidence")
+        index.write_text("{", encoding="utf-8")
+        assert any("Opened evidence" in line for line in see("Artifacts    1"))
+        note.unlink()
+        write_json(index, {"title": "Evidence"})
+        lines = see("The item is no longer shown.")
+        assert any("┃ Evidence" in line for line in lines)
+        assert all("Opened evidence" not in line for line in lines)
 
     terminal_artifacts(place, monkeypatch, "shop", check)
 

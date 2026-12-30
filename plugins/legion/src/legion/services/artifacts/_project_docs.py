@@ -102,7 +102,9 @@ class ProjectDocuments:
 
 def list_documents(main: Path) -> ProjectDocuments:
     try:
-        if not (main / ".git").exists(follow_symlinks=False):
+        try:
+            (main / ".git").lstat()
+        except FileNotFoundError:
             return ProjectDocuments(message=NO_DOCUMENTS)
         listing = _git(main, "ls-tree", "-r", "-z", "--long", "HEAD", "--", "docs", limit=_LIST_LIMIT, timeout=3)
     except (OSError, TimeoutExpired, TransferLimitError):

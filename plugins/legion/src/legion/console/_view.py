@@ -27,3 +27,4 @@ class View:
     pieces: Sequence[Piece]
     note: str | Cell = ""
     header: bool = False
+    read_failed: bool = False
