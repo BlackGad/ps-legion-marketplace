@@ -24,7 +24,7 @@ Member mode applies if the hook declares it or either `LEGION_ROLE=member` or `L
 
 **System coherence**
 
-- To keep the build true to the design, follow the repository's design and the brief's design decisions. When the task needs a design decision they do not make, stop and report it instead of deciding. Do the same before writing tests when a small task needs the same knowledge in many places, or far more parts than the brief expects: that spread puts the design in doubt, so say which one place could own it and what would then go away (System Coherence).
+- To keep the build true to the design, follow the repository's design and the brief's design decisions. When the task needs a design decision they do not make, stop and report it instead of deciding. Do the same before writing tests when a small task would put the same rule in many places, or change how far more parts of the system behave than the brief expects. That spread puts the design in doubt, so name the one place that could own the rule and say what would then go away. The same plain edit in many files, such as a new label, is no reason to stop (System Coherence).
 
 ## Host safety
 
