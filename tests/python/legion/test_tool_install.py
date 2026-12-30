@@ -4,6 +4,7 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 import zipfile
 from collections.abc import Callable
 from pathlib import Path
@@ -585,6 +586,23 @@ def test_detection_runs_the_declared_check(tmp_path: Path, monkeypatch: pytest.M
     assert version is not None
     assert version.startswith("fixture-version")
     assert "space value" in version
+
+
+@pytest.mark.integration
+def test_tool_version_check_runs_in_its_config_scratch_folder(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("PATH", str(tmp_path))
+    bin_folder = tmp_path / "bin"
+    bin_folder.mkdir()
+    if sys.platform == "win32":
+        program = bin_folder / "codex.cmd"
+        program.write_text('@echo off\nif /i "%CD%"=="%CODEX_HOME%" echo fixture-version\n', encoding="utf-8")
+    else:
+        program = bin_folder / "codex"
+        program.write_text('#!/bin/sh\nif [ "$(pwd -P)" = "$CODEX_HOME" ]; then echo fixture-version; fi\n', encoding="utf-8")
+        program.chmod(0o755)
+    assert _tool_install.installed_version(recipe("codex"), program=program.relative_to(tmp_path)) == "fixture-version"
 
 
 @pytest.mark.integration
