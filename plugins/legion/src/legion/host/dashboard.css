@@ -1,5 +1,6 @@
 * { box-sizing:border-box; scrollbar-color:var(--line) transparent }
 body {
+  --panel-width:clamp(320px,var(--preferred-panel-width,34vw),85vw);
   margin:0; background:var(--background); color:var(--text); font:14px/1.45 "Segoe UI",system-ui,sans-serif;
   display:grid; grid-template-columns:var(--nav-width,210px) 6px minmax(300px,1fr); grid-template-rows:minmax(0,1fr) auto; height:100dvh;
   overflow-wrap:anywhere; color-scheme:dark;
@@ -114,18 +115,22 @@ section + section { margin-top:24px }
 .split:has(> .pill) { flex-wrap:wrap }
 .split > b { flex:1 1 130px }
 .pill { border-radius:20px; border:0; font-size:12px; font-weight:600; padding:1px 9px; background:color-mix(in srgb,currentColor 15%,transparent) }
-.row, .work { display:block; margin:0 -12px; padding:10px 12px }
-:is(main,dialog) :is(button.row, button.work, .it, .overview .r, .overview .q, .overview .at-row) { margin:0 -12px; padding:10px 12px; width:calc(100% + 24px) }
 /* The line is as wide as the text and hides next to a highlighted row. */
-:is(.row, .work, .it, .overview .r, .overview .q, .overview .at-row) { position:relative; border-radius:8px }
-:is(.row, .work, .it, .overview .r, .overview .q)::after { content:""; position:absolute; left:12px; right:12px; bottom:0; height:1px; background:var(--row-line) }
-:is(.row, .work, .overview .r, .overview .q):last-child::after { content:none }
-:is(.row, .work, .it, .overview .r, .overview .q):is(button:hover, button:focus-visible)::after,
-:is(.row, .work, .it, .overview .r, .overview .q):has(+ button:hover, + button:focus-visible)::after { opacity:0 }
+.row, .work { display:block }
+:is(main,dialog) :is(.row, .work, .it, .r, .q, .at-row) {
+  position:relative; border-radius:8px; margin:0 -12px; padding:10px 12px; width:calc(100% + 24px);
+  &[data-selected] { --row-highlight:#142A3E }
+  &:is([data-selected], :hover, :focus-within) {
+    background:var(--row-highlight,var(--hover));
+    & :is(b,.split > :first-child) { color:var(--hint) }
+  }
+  &:not(:last-child,.at-row)::after { content:""; position:absolute; inset:auto 12px 0; height:1px; background:var(--row-line); pointer-events:none }
+  &:is([data-selected], :hover, :focus-within, :has(+ :is(.row,.work,.it,.r,.q):is([data-selected], :hover, :focus-within)))::after,
+  &.pack-row:has(~ .pack-row:is([data-selected], :hover, :focus-within)):not(:has(~ .pack-row:not([hidden]) ~ .pack-row:is([data-selected], :hover, :focus-within)))::after { opacity:0 }
+  & > button { margin:0; padding:0; width:100%; background:none }
+}
 .row { font-size:15px }
-.row > .split > :first-child, .work > .split > :first-child { font-weight:600 }
-.row:hover > .split > :first-child { color:var(--hint) }
-.row.quiet:hover > .split > :first-child { color:inherit }
+:is(.row,.work,.pack-open) > .split > :first-child { font-weight:600 }
 .row > .muted { font-size:13px }
 .state { font-size:14px }
 :where(.state) { color:var(--heading) }
@@ -135,8 +140,6 @@ section + section { margin-top:24px }
 .pack-search { color:inherit; background:transparent; border:1px solid var(--line); padding:4px 8px; margin-bottom:8px }
 .pack-tags { grid-column:2; display:flex; flex-wrap:wrap; gap:8px }
 .pack-tag { color:var(--muted); font-size:inherit; width:auto }
-main .pack-row > button.row { margin:-4px; padding:4px; width:calc(100% + 8px); min-height:0 }
-.pack-row > .row::after { content:none }
 .pack-pin { align-self:start; text-align:center; opacity:0 }
 .pack-pin[aria-pressed="true"] { color:var(--text) }
 .pack-pin[aria-pressed="true"], .pack-row:hover .pack-pin, .pack-row:focus-within .pack-pin { opacity:1 }
@@ -149,7 +152,6 @@ main .pack-row > button.row { margin:-4px; padding:4px; width:calc(100% + 8px); 
 .story { font-size:16px; white-space:pre-wrap; overflow-wrap:anywhere }
 .need-details { white-space:pre-wrap; margin:8px 0; color:var(--detail) }
 a { color:var(--hint) }
-.selected { color:var(--hint); background:var(--selected); border-radius:8px; margin:0 -6px; padding:0 6px }
 section:has(h2 button) { cursor:pointer }
 .bar { height:6px; background:var(--frame); border-radius:5px; overflow:hidden; margin:8px 0 }
 .bar span { display:block; height:100%; background:currentColor; border-radius:inherit }
@@ -183,10 +185,12 @@ footer { padding:9px 28px; border-top:1px solid var(--frame); color:var(--muted)
 kbd { color:var(--text); border:1px solid var(--line); border-radius:5px; padding:0 7px; font:inherit; font-weight:600 }
 kbd + kbd { margin-left:16px }
 dialog {
-  --panel-width:clamp(320px,var(--preferred-panel-width,34vw),85vw);
   margin:0 0 0 auto; height:calc(100% - 38px); max-height:none; width:var(--panel-width); max-width:100%;
   background:var(--background); color:var(--detail); border:0; border-left:1px solid var(--frame); padding:18px 28px;
   overflow:auto;
+}
+@media (min-width:701px) {
+  body:has(dialog[open]) main:has([data-selected]) { margin-inline-end:min(var(--panel-width),max(0px,calc(100vw - var(--nav-width,210px) - 306px))) }
 }
 #panel-edge {
   position:fixed; inset:0 calc(var(--panel-width) - 14px) 38px auto; width:14px;
@@ -194,7 +198,6 @@ dialog {
 }
 body:has(dialog.resizing) { cursor:ew-resize; user-select:none }
 dialog::backdrop { background:transparent }
-body:has(dialog[open]) main { opacity:.45 }
 #close:focus:not(:focus-visible) { outline:none }
 #close { float:right; width:26px; text-align:center; color:var(--muted); font-size:18px }
 h3 { margin:2px 0; font-size:18px; font-weight:600; color:var(--text) }
@@ -211,19 +214,17 @@ li:last-child { border-color:transparent; padding-bottom:0 }
 li::before { content:""; position:absolute; left:-7px; top:4px; width:12px; height:12px; border-radius:50%; background:var(--background); border:2px solid var(--step-next); box-sizing:border-box }
 li.past::before { background:var(--step-done); border-color:var(--step-done) }
 li.current::before { background:var(--running); border-color:var(--running); box-shadow:0 0 0 4px color-mix(in srgb,var(--running) 20%,transparent) }
-li .row { margin:0 -12px; padding:3px 12px; font-size:13.5px }
-li .row::after { content:none }
+:is(main,dialog) li .row { padding-block:3px; font-size:13.5px }
 .day { margin-bottom:30px }
 .day + .day { margin-top:0 }
 .day > h2 { gap:0; margin-bottom:6px }
 .day > h2::after { flex:0 1 45%; margin-left:16px; background:linear-gradient(90deg,#34485E,#34485E00) }
-.it { display:grid; min-height:66px; grid-template-columns:18px minmax(0,1fr) 128px; gap:14px; align-items:center; border-radius:8px }
+.it { display:grid; min-height:66px; grid-template-columns:18px minmax(0,1fr) 128px; gap:14px; align-items:center }
 .it > span { min-width:0 }
 .it b { display:block; font-weight:600; font-size:15px }
 .it > span > small { display:block; color:var(--muted); font-size:13px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
 .it .stt span { display:block; color:var(--heading) }
-button.it:hover b { color:var(--hint) }
-.it.off b, button.it.off:hover b { color:var(--quiet); font-weight:400 }
+.it.off b { color:var(--quiet); font-weight:400 }
 .it.off small { color:var(--quiet) }
 .kd { width:18px; height:18px; fill:none; stroke-width:1.3; stroke-linecap:round; stroke-linejoin:round }
 .kd.goal { stroke:var(--goal) }
@@ -244,26 +245,25 @@ button.it:hover b { color:var(--hint) }
   nav button { display:flex; padding:9px 18px 9px 28px; border-radius:0 }
   nav .child-page { padding-left:40px }
   nav small { margin-left:8px }
-  nav .nav-name { flex:0 1 auto; margin-right:auto }
-  .top > summary { padding:14px 18px; color:var(--text) }
+  .nav-name { flex:0 1 auto; margin-right:auto; white-space:nowrap }
+  .top > summary { display:flex; gap:9px; align-items:center; padding:14px 18px; color:var(--text) }
   .fold { border-bottom:1px solid var(--row-line); padding:11px 0 }
   .fold > summary { display:flex; gap:9px; align-items:center }
   summary { list-style:none; cursor:pointer; font-weight:600; color:var(--heading) }
   summary::-webkit-details-marker { display:none }
-  summary::before { content:"›"; font-size:20px; line-height:1; color:var(--quiet); width:10px; transition:.1s }
+  summary::before { content:"›" / ""; font-size:20px; line-height:1; color:var(--quiet); flex:0 0 10px; transition:.1s }
   details[open] > summary::before { transform:rotate(90deg) }
-  .top > summary { display:flex; gap:9px; align-items:center }
-  summary :is(i,small) { font-style:normal; font-weight:400; margin-left:auto }
+  summary small { flex:none; max-width:55%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-weight:400 }
+  .fold summary small { font-size:inherit }
   .top summary small ~ small { margin-left:0 }
-  .top summary .nav-name { margin-right:auto }
   .fold.need { border:1px solid color-mix(in srgb,var(--owner) 33%,transparent); background:var(--needs); border-radius:10px; padding:11px 14px; margin:10px 0 }
   .fold.need > summary { color:var(--owner) }
-  .fold > section { margin:8px 0 0 }
+  :is(.fold, .overview .fold) > section { margin:8px 0 0 19px }
   .fold > :is(.needs.attention,.ask) { background:none; border:0; padding:0 }
+  .fold > section > h2:not(:has(button)) { display:none }
   /* The summary is the heading. Its button stays reachable and shows when it has the keyboard. */
   .fold > section > :is(h2, button[data-id^="card:"]):not(:focus-within, :focus) { position:absolute; width:1px; height:1px; margin:0; padding:0; overflow:hidden; clip-path:inset(50%) }
   .day { margin:0 }
-  .day > .it:last-child::after { content:none }
   :is(main,dialog) .it { grid-template-columns:18px minmax(0,1fr) }
   .it .stt { grid-column:2; grid-row:2; display:flex; gap:10px; align-items:baseline; margin-top:-8px }
   #nav-edge { display:none }
@@ -357,8 +357,7 @@ button.it:hover b { color:var(--hint) }
 :is(main,dialog) .overview .at-row { display:flex; justify-content:space-between; padding-block:3px; padding-inline-start:26px; color:#C3CEDB }
 @media (max-width:700px) {
   .overview .cols { gap:0 }
-  .overview .fold > :is(.ask,.goal,.limits) { margin:8px 0 0; padding-top:0; border-top:0 }
-  .overview .fold > .ask { padding-inline:0 }
+  .overview .fold > :is(.ask,.goal,.limits) { padding:0; border-top:0 }
   .overview .fold > .limits .quota-status { display:block; margin-bottom:8px }
 }
 .overview .rest { color:#6E7F93; border-top:1px solid #182638; padding-top:14px }

@@ -174,23 +174,27 @@ function groupId(group) {
 
 const narrow = () => document.body.clientWidth <= 700;
 const foldsKey = "legion-dashboard-folds";
+const countNouns = {"needs-you":"request", inbox:"letter", goals:"goal", backlog:"backlog item", artifacts:"artifact", documents:"folder", history:"closed item"};
+const spokenCount = (value, noun) => /^\d+$/.test(value) ? count(Number(value), noun || "item") : value === "?" ? "Count not known" : value;
 let folds = {};
 try { folds = JSON.parse(localStorage.getItem(foldsKey)) || {}; } catch {}
 
 // On a phone a section folds under a line with its name and its number. Wider windows get the parent back.
 function folding(parent, id, name, value, role, first = false) {
-  if (!narrow()) return parent;
+  if (!folded) return parent;
   const key = selection + "|" + id;
   const box = element("details", parent, null, id === "needs-you" ? "fold need" : "fold");
-  box.open = folds[key] ?? (id === "needs-you" || first && !firstShown);
+  box.open = folds[key] ??= id === "needs-you" || first && !firstShown;
   firstShown ||= first;
-  const summary = element("summary", box, name);
+  const summary = element("summary", box);
   summary.dataset.id = "fold:" + id;
-  element("i", summary, value, role);
-  summary.onclick = () => {
-    folds[key] = !box.open;
+  const noun = id === "accounts" ? selection === "all" ? "Guardian" : "account" : countNouns[id.split(":")[0]];
+  pageName(summary, name, value == null ? [] : [[value, role, spokenCount(value, noun)]]);
+  box.setOpen = open => {
+    box.open = folds[key] = open;
     try { localStorage.setItem(foldsKey, JSON.stringify(folds)); } catch {}
   };
+  summary.onclick = event => { event.preventDefault(); box.setOpen(!box.open); };
   return box;
 }
 
@@ -214,6 +218,7 @@ function choose(id, openerId = null) {
 }
 
 function pageName(parent, name, counts) {
+  parent.setAttribute("aria-label", [name, ...counts.map(([, , hint]) => hint)].join(", "));
   element("span", parent, name, "nav-name").title = name;
   for (const [text, style, hint] of counts) element("small", parent, text, style).title = hint || "";
 }
@@ -228,10 +233,7 @@ function navigation(list, group) {
   else if (n) counts.push([n, "running", count(n, "running item")]);
   if (amountWaiting) counts.push(["◆ " + amountWaiting, "owner", needsText(amountWaiting)]);
   pageName(node, name, counts);
-  if (id === selection) {
-    node.setAttribute("aria-current", "page");
-    here = [name, counts];
-  }
+  if (id === selection) node.setAttribute("aria-current", "page");
   if (known && !n && !amountWaiting && !underWork(group, items)) node.classList.add("quiet");
 }
 
@@ -243,14 +245,16 @@ function opener(parent, id, text, render, style, address) {
     opened = id;
     openedProject = address;
     panelPath.length = 0;
-    showPanel(node);
+    showPanel(node, node);
     if (readPlace() !== before) navigate();
   }, style);
   node.render = render;
   return node;
 }
 
-function showPanel(node) {
+function showPanel(node, source) {
+  view.querySelector("[data-selected]")?.removeAttribute("data-selected");
+  (find(returnTo) || source)?.closest(".row, .work, .it, .r, .q")?.setAttribute("data-selected", "");
   if (node.file && activeFile?.address === node.file.address) {
     if (activeFile.retry || activeFile.version !== node.file.version) {
       activeFile = {...activeFile, ...node.file};
@@ -271,13 +275,14 @@ function showPanel(node) {
 function closePanel(refresh = true) {
   const before = readPlace();
   if (panel.open) panel.close();
-  const focus = find(returnTo) || find(opened) || find(selection);
+  const focus = find(returnTo) || find(opened);
   releaseFileCopy(activeFile);
   opened = openedProject = returnTo = activeFile = null;
   panelPath.length = 0;
+  view.querySelector("[data-selected]")?.removeAttribute("data-selected");
   details.replaceChildren();
   filterPacks();
-  (focus?.closest(".pack-row")?.hidden === true ? packSearch : focus)?.focus({preventScroll:true});
+  restoreFocus(focus);
   if (refresh && readPlace() !== before) navigate();
 }
 
@@ -310,7 +315,7 @@ const panelEdge = $("#panel-edge");
 const panelWidthKey = "legion-dashboard-panel-width";
 try {
   const width = Number(localStorage.getItem(panelWidthKey));
-  if (Number.isFinite(width) && width > 0) panel.style.setProperty("--preferred-panel-width", width + "px");
+  if (Number.isFinite(width) && width > 0) document.body.style.setProperty("--preferred-panel-width", width + "px");
 } catch {}
 
 let panelDrag;
@@ -324,20 +329,20 @@ panelEdge.onpointerdown = event => {
 panelEdge.onpointermove = event => {
   if (event.pointerId !== panelDrag?.id || (event.clientX === panelDrag.x && !panelDrag.moved)) return;
   panelDrag.moved = true;
-  panel.style.setProperty("--preferred-panel-width", (panelDrag.width + panelDrag.x - event.clientX) + "px");
+  document.body.style.setProperty("--preferred-panel-width", (panelDrag.width + panelDrag.x - event.clientX) + "px");
 };
 panelEdge.onlostpointercapture = event => {
   if (event.pointerId !== panelDrag?.id) return;
   if (panelDrag.moved && panel.open) {
     const width = panel.getBoundingClientRect().width;
-    panel.style.setProperty("--preferred-panel-width", width + "px");
+    document.body.style.setProperty("--preferred-panel-width", width + "px");
     try { localStorage.setItem(panelWidthKey, String(width)); } catch {}
   }
   panelDrag = null;
   panel.classList.remove("resizing");
 };
 panelEdge.ondblclick = () => {
-  panel.style.removeProperty("--preferred-panel-width");
+  document.body.style.removeProperty("--preferred-panel-width");
   try { localStorage.removeItem(panelWidthKey); } catch {}
 };
 
@@ -733,8 +738,8 @@ function childOpener(parent, id, text, place = data.project.id + "/goals/" + id,
 function taskRow(parent, task, selected) {
   const row = element("div", parent, null, "row");
   const node = childOpener(row, taskKey(task), null);
-  const line = split(node, task.id + " " + task.title, task.status, roles[task.status]);
-  if (selected === task.id) line.firstChild.className = "selected";
+  split(node, task.id + " " + task.title, task.status, roles[task.status]);
+  if (selected === task.id) row.setAttribute("data-selected", "");
   taskNotes(row, task);
   packCount(row, taskPacks(task));
 }
@@ -781,7 +786,7 @@ function showWorkPanel(root) {
   id ||= openedProject?.match(/^[^/]+\/goals\/(.+)$/)?.[1];
   const render = id ? workDetail(id, file) : root?.render;
   if (render) {
-    showPanel({render, file});
+    showPanel({render, file}, root);
     return true;
   }
   const history = opened?.startsWith("history:"), openedPack = opened?.startsWith("pack:");
@@ -887,7 +892,7 @@ function projectCard(parent, box, rowPanel = row => workDetail(row.id), first = 
     const render = rowPanel?.(row);
     const node = row.target ? button(card, id, null, () => choose(row.target), style)
       : render ? opener(card, id, null, render, style, row.context)
-      : headingPanel && row.id ? button(card, id, null, () => { heading.querySelector("button").click(); returnTo = id; }, style)
+      : headingPanel && row.id ? button(card, id, null, () => { returnTo = id; heading.querySelector("button").click(); }, style)
       : element("div", card, null, style);
     split(node, row.label.text, row.value?.text, row.value?.role);
     for (const note of row.notes || []) element("div", node, note.text.trimStart(), "description " + (note.role || "muted"));
@@ -919,7 +924,7 @@ function artifactsView() {
   packSearch.placeholder = "Search";
   packSearch.value = packQuery;
   packSearch.oninput = () => {
-    packCard?.closest("details")?.setAttribute("open", "");
+    if (folded) packCard?.parentElement.setOpen(true);
     packQuery = packSearch.value;
     filterPacks();
   };
@@ -942,7 +947,7 @@ function artifactsView() {
     }, "pack-pin");
     star.setAttribute("aria-label", "Pin " + pack.title);
     star.setAttribute("aria-pressed", String(pack.pinned));
-    const node = opener(row, "pack:" + pack.address, null, () => packPanel(pack), "row");
+    const node = opener(row, "pack:" + pack.address, null, () => packPanel(pack), "pack-open");
     node.fileGroup = pack;
     split(node, pack.title, pack.date, "muted");
     description(node, pack.description);
@@ -1105,7 +1110,7 @@ function historyView() {
   if (!days.length) element("p", view, historyPage?.has_problems ? "Not known" : "No closed items.", "muted");
   for (const day of days) {
     const card = element("section", folding(view, "history:" + day.id, day.label, day.rows.length, "muted", true), null, "day");
-    element("h2", card, day.label);
+    if (!folded) element("h2", card, day.label);
     for (const row of day.rows) {
       const style = ["dropped", "removed"].includes(row.outcome) ? "it off" : "it";
       const node = row.address && row.address === historyPage?.unavailable
@@ -1330,7 +1335,7 @@ function drawLimits(place) {
   place.hidden = subscriptions?.length === 0 && !quotaFailed;
   if (place.hidden) {
     if (opened === "limits") closePanel();
-    if (focused) find(selection).focus({preventScroll:true});
+    if (focused) restoreFocus();
     return;
   }
   const fold = folding(place, "limits", "Limits", ...lowestLimit(subscriptions ?? []));
@@ -1346,7 +1351,7 @@ function drawLimits(place) {
   element("span", fold === place ? heading : card, quotaStatus(), "quiet quota-status");
   const boxes = element("div", card, null, "lims");
   for (const subscription of subscriptions || []) quotaBlock(element("div", boxes, null, quota.compact ? "ab sm" : "ab"), subscription, false);
-  if (focused) find(focused)?.focus({preventScroll:true});
+  if (focused) restoreFocus(find(focused));
 }
 
 function accountsAtWork(parent, groups) {
@@ -1408,12 +1413,9 @@ function allWork() {
 
 function childNavigation(list, id, page, amount) {
   const target = id + "/" + page;
-  const node = button(list, target, pageNames[page], () => choose(target), "split child-page");
-  if (amount) element("small", node, amount, "muted");
-  if (target === selection) {
-    node.setAttribute("aria-current", "page");
-    here = [pageNames[page], amount ? [[amount, "muted"]] : []];
-  }
+  const node = button(list, target, null, () => choose(target), "split child-page");
+  pageName(node, pageNames[page], amount ? [[amount, "muted", spokenCount(amount, countNouns[page])]] : []);
+  if (target === selection) node.setAttribute("aria-current", "page");
 }
 
 function workProblems() {
@@ -1423,7 +1425,17 @@ function workProblems() {
   }
 }
 
-let markedPage = "all", menuOpen = false, folded, firstShown, here;
+let markedPage = "all", menuOpen = false, folded, firstShown;
+
+const closedContent = "details:not([open]) > :not(summary), details:not([open]) > :not(summary) *";
+const pageFocus = () => find(folded ? "menu" : selection) || nav.querySelector("[aria-current]");
+
+function restoreFocus(node) {
+  if (node?.closest(".pack-row")?.hidden === true) node = packSearch;
+  if (!node || node.closest(closedContent)) node = pageFocus();
+  node?.focus({preventScroll:true});
+}
+
 function draw() {
   if (composingSearch) {
     drawPending = true;
@@ -1465,13 +1477,13 @@ function draw() {
     const id = groupId(guardian);
     if (id === groupKey && id === artifacts?.owner) childNavigation(list, id, "artifacts", artifacts.count);
   }
+  const current = nav.querySelector("[aria-current]") || find(groupKey) || find("all");
   if (summary) {
     list.open = menuOpen;
     summary.dataset.id = "menu";
     summary.onclick = () => { menuOpen = !list.open; };
-    pageName(summary, ...here);
-    // A page chosen in the list closes it, so the keyboard goes to its line.
-    if (!menuOpen && find(focus)?.parentElement === list) focus = "menu";
+    summary.append(...[...current.childNodes].map(child => child.cloneNode(true)));
+    summary.setAttribute("aria-label", current.getAttribute("aria-label"));
   }
   view.replaceChildren();
   view.className = "";
@@ -1484,13 +1496,11 @@ function draw() {
   else allWork();
   if (opened && !showWorkPanel(find(opened))) focus = selection;
   if (focus) {
-    const node = find(focus) || find(selection);
-    (node.closest(".pack-row")?.hidden === true ? packSearch : node).focus({preventScroll:true});
+    restoreFocus(find(focus));
     if (caret && packSearch) packSearch.setSelectionRange(...caret);
   }
   main.scrollTop = top;
   nav.scrollTop = offset;
-  const current = nav.querySelector("[aria-current]");
   if (current && current.dataset.id !== markedPage) {
     markedPage = current.dataset.id;
     current.scrollIntoView({block:"nearest", inline:"nearest"});
@@ -1537,21 +1547,21 @@ document.addEventListener("keydown", event => {
   }
   if (key === "Escape" && selection !== "all") {
     choose(selection.includes("/") ? selection.split("/")[0] : "all");
-    find(selection).focus();
+    restoreFocus();
   }
   if (!key.startsWith("Arrow")) return;
   event.preventDefault();
   const active = document.activeElement;
-  const current = active.closest(".pack-row")?.querySelector(".row") || active;
-  const openButton = "button:not(.pack-pin, .pack-tag, [hidden] *, details:not([open]) > :not(summary), details:not([open]) > :not(summary) *)";
+  const current = active.closest(".pack-row")?.querySelector(".pack-open") || active;
+  const openButton = `button:not(.pack-pin, .pack-tag, [hidden] *, ${closedContent})`;
   const buttons = [...document.querySelectorAll(`nav summary, nav ${openButton}, main summary, main ${openButton}`)];
   const index = buttons.indexOf(current);
   const column = current.closest(".grid > div, .cols > div");
   const row = current.closest(".goal-summary, .line");
   let next;
-  if (index < 0) next = find(selection);
+  if (index < 0) next = pageFocus();
   else if (key === "ArrowRight") next = nav.contains(current) ? main.querySelector("summary, " + openButton) : column?.nextElementSibling?.querySelector(openButton) || buttons[index+1];
-  else if (key === "ArrowLeft") next = column?.previousElementSibling?.querySelector(openButton) || (row?.contains(buttons[index-1]) && buttons[index-1]) || find(selection);
+  else if (key === "ArrowLeft") next = column?.previousElementSibling?.querySelector(openButton) || (row?.contains(buttons[index-1]) && buttons[index-1]) || pageFocus();
   else next = buttons[index + (key === "ArrowDown" ? 1 : -1)];
   next?.focus();
 });

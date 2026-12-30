@@ -102,6 +102,13 @@ page.createElement = tag => {
   node.tag = tag;
   node.attributes = {};
   node.setAttribute = (name, value) => { node.attributes[name] = value; };
+  node.getAttribute = name => node.attributes[name];
+  node.cloneNode = () => {
+    const copy = page.createElement(tag);
+    copy.textContent = node.textContent;
+    copy.className = node.className;
+    return copy;
+  };
   if (scenario.fileRefresh && tag === "div") {
     let text;
     Object.defineProperty(node, "textContent", {
@@ -121,7 +128,14 @@ page.createElement = tag => {
     }
   };
   node.nextElementSibling = null;
-  node.closest = selector => selector === ".pack-row" && node.parentElement.className === "row pack-row" ? node.parentElement : null;
+  Object.defineProperty(node, "childNodes", {get: () => made.filter(child => child.parentElement === node)});
+  node.closest = selector => {
+    if (selector === ".pack-row" && node.parentElement.className === "row pack-row") return node.parentElement;
+    if (selector.startsWith("details:not") && node.tag !== "summary") {
+      return made.find(parent => parent.tag === "details" && parent.open === false && within(node, parent));
+    }
+    return null;
+  };
   node.focus = () => {
     focused.push(node.dataset.id);
     if (scenario.findSteps) page.activeElement = node;
@@ -180,6 +194,7 @@ const projects = () => made.filter(node => node.className === "project").map(nod
 const strings = name => made.map(node => node[name]).filter(value => typeof value === "string");
 const descriptions = () => made.filter(node => node.className === "description muted").map(node => node.textContent);
 const findResults = [];
+const within = (node, parent) => made.includes(node) && (node === parent || within(node.parentElement, parent));
 // The clicks follow the first drawing, in the order given.
 process.once("beforeExit", async () => {
   if (scenario.late) {
@@ -193,7 +208,7 @@ process.once("beforeExit", async () => {
       page.activeElement = button;
       button.closest = selector => selector === ".pack-row" ? button.parentElement : null;
       button.parentElement.querySelector = selector => made.find(node => node.parentElement === button.parentElement && node.className === selector.slice(1));
-      const row = button.parentElement.querySelector(".row");
+      const row = button.parentElement.querySelector(".pack-open");
       if (row) row.closest = () => null;
       if (scenario.pin) {
         await button.onclick({detail: scenario.pinDetail});
@@ -203,7 +218,7 @@ process.once("beforeExit", async () => {
       else keydown({key:"ArrowDown", preventDefault:() => {}});
     }
   }
-  for (const id of scenario.click) made.findLast(node => node.dataset.id === id).onclick();
+  for (const id of scenario.click) made.findLast(node => node.dataset.id === id).onclick({preventDefault() {}});
   for (const [action, value] of scenario.findSteps || []) {
     const input = made.slice(shown).find(node => node.tag === "input");
     const before = requests.length;
@@ -339,10 +354,9 @@ process.on("exit", () => {
   }
   drawn.badges = made.filter(node => node.tag === "small" && typeof node.parentElement.dataset.id === "string")
     .map(node => [node.parentElement.dataset.id, String(node.textContent), node.className]);
-  drawn.folds = made.filter(node => node.tag === "summary").map(node => [node.dataset.id, node.parentElement.className, node.parentElement.open,
+  drawn.folds = made.slice(navStart).filter(node => node.tag === "summary").map(node => [node.dataset.id, node.parentElement.className, node.parentElement.open,
     [node, ...made.filter(child => child.parentElement === node)].map(part => part.textContent).filter(text => typeof text !== "function").join(" ")]);
   drawn.windowTitles = made.filter(node => node.className === "window-title").map(node => node.title);
-  const within = (node, parent) => made.includes(node) && (node === parent || within(node.parentElement, parent));
   const inDay = day => [...made.filter(node => within(node, day)).map(node => node.textContent), ...said.filter(([node]) => within(node, day)).map(([, text]) => text)];
   drawn.days = made.filter(node => node.className === "day").map(day => inDay(day).filter(text => typeof text === "string"));
   drawn.released = released;
@@ -653,6 +667,55 @@ def test_a_phone_folds_sections_and_the_page_list_and_keeps_the_choice(tmp_path:
 
     chosen = opened(tmp_path, stored=stored, answer=reading, viewport=390, focus="all", click=("all",))
     assert chosen["focused"] == "menu"
+
+
+@pytest.mark.integration
+def test_phone_folds_keep_their_first_state_when_projects_move(tmp_path: Path) -> None:
+    place = drawn_home(tmp_path)
+    shop, blog = tmp_path / "shop", tmp_path / "blog"
+    place.run("blog-work", "river", blog, "Check the release")
+    reading = browser_read(place, "guardian:river")
+    projects = [repo_key(shop), repo_key(blog)]
+    order = {key: index for index, key in enumerate(projects)}
+    reading["data"]["projects"].sort(key=lambda project: order.get(project["id"], len(order)))
+    changed = {**reading, "data": {**reading["data"], "projects": reading["data"]["projects"][::-1]}}
+    result = opened(tmp_path, stored=json.dumps({"key": "k", "selection": "guardian:river"}), answer=reading, viewport=390, findSteps=[("refresh", changed)])
+    folds = {name: is_open for name, _, is_open, _ in result["folds"]}
+    assert [folds[f"fold:group:{key}"] for key in projects] == [True, False]
+
+
+@pytest.mark.integration
+def test_phone_search_keeps_artifacts_open_after_refresh(tmp_path: Path) -> None:
+    place, _, address, _, fixture = artifact_page(tmp_path)
+    reading = browser_read(place, address)
+    changed = {**reading, "data": {**reading["data"], "read_at": "2026-01-01T00:00:00Z"}}
+    result = opened(
+        tmp_path,
+        stored=fixture["stored"],
+        answer=reading,
+        viewport=390,
+        click=("fold:artifacts",),
+        findSteps=[("query", "#"), ("refresh", changed)],
+    )
+    assert next(is_open for name, _, is_open, _ in result["folds"] if name == "fold:artifacts") is True
+
+
+@pytest.mark.integration
+def test_phone_focus_returns_to_page_list_on_redraw_and_back(tmp_path: Path) -> None:
+    place = drawn_home(tmp_path)
+    reading = browser_read(place)
+    changed = {**reading, "data": {**reading["data"], "letters": []}}
+    kept = json.dumps({"key": "k", "selection": "all"})
+    steps = [("focus", "fold:inbox"), ("refresh", changed)]
+    result = opened(tmp_path, stored=kept, answer=reading, viewport=390, findSteps=steps)
+    assert result["findResults"][-1]["focus"] == "menu"
+
+    key = repo_key(tmp_path / "shop")
+    address = f"{key}/history"
+    kept = json.dumps({"key": "k", "selection": f"project:{address}"})
+    result = opened(tmp_path, stored=kept, answer=browser_read(place, address), viewport=390, findSteps=[("key", "Escape")])
+    assert result["findResults"][-1]["selection"] == f"project:{key}"
+    assert result["findResults"][-1]["focus"] == "menu"
 
 
 @pytest.mark.integration

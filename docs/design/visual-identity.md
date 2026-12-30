@@ -1008,7 +1008,7 @@ Service ────────────────────────
 
 **Built:** the Project and All work overviews in the browser and terminal. **Not built:** the list and preview changes for Goals, Backlog, Artifacts and History. The decisions on individual features still apply where a whole drawing is **proposed**. What is undecided stands under [Open points](#open-points).
 
-**Built.** A row, card or heading that lights up under the pointer, when chosen or with keyboard focus has round corners and room around its text, and the text does not move. The line between two rows starts and ends with the text. The lit box is 12 pixels wider on each side, and the lines directly above and below it are hidden. [On a phone](#on-a-phone) the page list and the sections fold.
+**Built.** A row, card or heading that lights up under the pointer, when chosen or with keyboard focus has round corners and room around its text, and the text does not move. The line between two rows starts and ends with the text. The lit box is 12 pixels wider on each side, and the lines directly above and below it are hidden. An artifact's star shares its row's highlight. On wide screens, the details leave room for the highlighted row. [On a phone](#on-a-phone) the page list and the sections fold.
 
 **Built.** The current layout shows the [milestone in work and the paused and planned goal counts](dashboard.md#one-project), and [what a window on Stand by is waiting for](dashboard.md#each-window).
 
@@ -1269,8 +1269,8 @@ Today  29 December ────────                 │ Newsletter      
 
 **Built.** In a browser window up to 700 pixels wide:
 
-- The page list is one line with the page you are on and its numbers. A tap opens the list, and choosing a page closes it.
-- A tap on a section heading folds or opens the section. The choice stays after a refresh and a reload.
+- The page list is one line with the current page and its counts. Long names shorten with an ellipsis and keep their full spoken name. Choosing a page closes the list. Keyboard Back and refreshes that remove the focused item return focus to that line.
+- A tap on a section heading folds or opens the section. Its contents line up with the heading text. The open or closed state stays through a refresh, even if sections move. A tap or an artifact search saves the new state across reloads.
 - Needs you starts open, and so does the first project or section with running work. A list page opens its first section. The rest starts closed and shows its number or the one thing that matters: Limits shows the lowest one.
 
 Wider windows fold nothing.
