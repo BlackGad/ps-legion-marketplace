@@ -402,16 +402,17 @@ class DashboardReader:
             linked = task_runs.get(path, [])
             roadmap = goals_list(path) if key == selected or linked else None
             reading = roadmap or headings(path)
-            standalone = roadmap.milestones if roadmap else []
+            standalone = reading.milestones
             running = self._running_milestones(reading.goals, standalone, linked)
             work = self._goals_in_work(reading.goals, running)
-            goal, milestone = work[0] if work else current_roadmap(reading.goals)
+            lead, milestone = work[0] if work else (None, None)
+            opened = [*standalone, *(item for parent in reading.goals if parent.status not in ("done", "dropped", "paused") for item in parent.milestones or [])]
+            candidates = [item for item in opened if item.status in ("active", "waiting")]
+            current = next(iter(running), None) or (milestone if milestone in candidates else in_work(candidates))
+            goal = next((parent for parent in reading.goals if parent.id == current.goal_id), None) if current else lead
             for problem in reading.problems:
                 self._problem("project", problem, key, roadmap=True)
             if key == selected and roadmap is not None:
-                opened = [*standalone, *(item for parent in roadmap.goals if parent.status not in ("done", "dropped") for item in parent.milestones or [])]
-                candidates = [item for item in opened if item.status in ("active", "waiting")]
-                current = next(iter(running), None) or (milestone if work and milestone in candidates else in_work(candidates))
                 more = len({(item.goal_id, item.id) for item in [*candidates, *running]}) - bool(current)
                 details = self._details(key, roadmap, current, more, work, letters, place)
             projects.append(
@@ -421,7 +422,7 @@ class DashboardReader:
                     name=f"{path.parent.name}/{path.name}" if same_name[path.name.casefold()] > 1 else path.name,
                     under_work=True if path in busy else False if known else None,
                     goal=goal.title if goal else None,
-                    milestone=milestone.title if milestone else None,
+                    milestone=current.title if current else None,
                     letters=len(letters[key]) if letters is not None else None,
                 )
             )

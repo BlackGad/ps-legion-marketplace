@@ -696,9 +696,17 @@ def current_milestone(goal: Goal) -> Milestone | None:
 @dataclass(frozen=True)
 class StrategyHeadings:
     goals: list[Goal]
+    milestones: list[Milestone]
     problems: list[str]
 
 
 def headings(repo: Path) -> StrategyHeadings:
     reader = _Reader(repo)
-    return StrategyHeadings([reader.with_children(goal, tasks=False) for goal in reader.goals()[0] if goal.id != NO_GOAL], reader.problems)
+    goals = []
+    standalone = []
+    for goal in reader.goals()[0]:
+        if goal.id == NO_GOAL:
+            standalone = [item for item in reader.milestones(goal)[0] if item.id != NO_MILESTONE]
+        else:
+            goals.append(reader.with_children(goal, tasks=False))
+    return StrategyHeadings(goals, standalone, reader.problems)

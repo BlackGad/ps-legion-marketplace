@@ -172,7 +172,8 @@ From 100 columns the widgets can stand side by side, and the details open from t
 - A project has the name of its folder. When two are the same, the folder above is added, as in `work/shop`.
 - Goals with a member working on a task come first, newest run first by start or request time. The first such run for a goal supplies its current milestone.
 - Without a linked run, the takeover brief's choice leads. It prefers the first active goal with an active milestone, then the first active or waiting goal. The other active goals follow, then waiting goals, both in the owner's order. Within each goal the display looks for an active, waiting or paused milestone, in that order.
-- Current milestone can come from any goal or be without a goal. It prefers the milestone with the newest linked run under work, then the active or waiting milestone of the leading goal, then another active or waiting milestone. The box links to the milestone's details and counts any others in work. The box and the goal and milestone details show the same closing steps. On Goals, paused goals come newest pause first, followed by planned goals in the owner's order.
+- Current milestone can come from a goal or be without a goal. It prefers the milestone with the newest linked run under work, then the active or waiting milestone of the leading goal, then another active or waiting milestone. A milestone under a paused goal can be current or count toward the others in work only while one of its tasks has a run under work. The box links to the milestone's details and shows the same closing steps as the goal and milestone details. On Goals, paused goals come newest pause first, followed by planned goals in the owner's order.
+- Project headings use the current milestone and its parent goal, if it has one. When there is no current milestone, the heading uses the first goal in work, if any.
 
 ### Printed once
 
