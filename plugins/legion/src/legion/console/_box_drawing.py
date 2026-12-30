@@ -91,6 +91,16 @@ def _body_rows(box: Box, inner: int, selected: str, draw: DrawCell, console: Con
         else:
             lines.append(right_aligned(label, draw(value, inner), inner))
         notes = row.compact_notes if compact and row.compact_notes is not None else row.notes
+        if row.columns:
+            guardian, account = (draw(cell, inner) for cell in row.columns)
+            if inner >= 67:
+                label_width = inner - 50
+                columns = padded(fitted(label, label_width - 1), label_width)
+                columns.append(padded(fitted(guardian, 19), 20))
+                columns.append(padded(fitted(account, 19), 20))
+                lines[-1] = right_aligned(columns, draw(value, inner), inner)
+            elif guardian.plain or account.plain:
+                notes = [*notes, Cell("  ", parts=[row.columns[0], Cell(" · "), row.columns[1]])]
         for note in () if box.timeline else notes:
             lines.extend([fitted(draw(note, inner), inner)] if row.fit_notes else _wrapped(note, inner, draw, console))
     return lines, pointed

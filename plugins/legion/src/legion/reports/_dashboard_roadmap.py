@@ -189,15 +189,15 @@ def _milestone_box(details: ProjectDetails, goal: Goal | None, current: Mileston
     planned = [task for task in tasks if task.status == "planned"]
     rows = [BoxRow(Cell(count(step.done, "task")), Cell("done", role="done"), id="done")] if step.done else []
     for task in [*active, *planned[:3]]:
-        rows.append(_task_row(details, task, packs, terminal=step.detail is not None, preview=True))
+        row = _task_row(details, task, packs, terminal=step.detail is not None, preview=True)
+        dot = Cell("○ " if task.status == "planned" else "● ", role=row.value.role, fallback=task.status)
+        rows.append(replace(row, label=Cell(task.title), mark=dot, value=Cell()))
     if len(planned) > 3:
         rows.append(BoxRow(Cell(f"{len(planned) - 3} more", role="muted"), id="more"))
     intro = [Cell(current.title, role="strong", line_limit=1), *_description(current.description, preview=True), *_description(current.pause_note, preview=True)]
     intro.append(Cell(f"Goal · {goal.title}" if goal else WITHOUT_A_GOAL, role="muted"))
     if current.waiting_on:
         intro.append(Cell(current.waiting_on, role="owner"))
-    if step.total:
-        intro.append(progress(step.done, step.total))
     intro.extend(pack_notes(packs.get(current.id, [])))
     rows.extend(closing)
     if details.more_milestones:

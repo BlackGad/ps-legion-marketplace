@@ -127,6 +127,7 @@ page.createElement = tag => {
   node.scrollIntoView = options => pinScrolls.push([node.dataset.id, options]);
   return node;
 };
+page.createElementNS = (_namespace, tag) => page.createElement(tag);
 globalThis.document = page;
 globalThis.window = anything();
 let hashchange;
@@ -1134,7 +1135,7 @@ def test_the_browser_draws_each_page_and_its_older_lines(tmp_path: Path, monkeyp
         assert result["status"] == ""
         assert "An old question" in result["texts"]
         assert result["links"] == ["https://example.com/old"]
-        assert "needs attention" in result["classes"]
+        assert ("ask" if selection.startswith("project:") else "needs attention") in result["classes"]
         assert "Merge pull request 612" in result["texts"]
         if selection == "all":
             assert "Quiet · garden, Fern, Moss" in result["texts"]
@@ -1156,7 +1157,8 @@ def test_the_browser_draws_now_as_story_windows_and_runs(tmp_path: Path, monkeyp
 
     texts = result["texts"]
     assert result["status"] == ""
-    assert texts.index("Story · ") < texts.index("First.\nSecond.") < texts.index("Requests") < texts.index("First.") < texts.index("Test cards")
+    assert texts.index("River · Requests") < texts.index("First.") < texts.index("Read the whole story") < texts.index("Test cards")
+    assert "First.\nSecond." not in texts
     assert "Free" not in texts
 
 
@@ -1191,51 +1193,28 @@ def test_the_window_details_keep_its_story_when_now_shows_a_newer_one(tmp_path: 
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize(("older", "newer"), [("10:00:00.000200Z", "10:00:00.000900Z"), ("10:00:00Z", "10:00:00.000200Z")])
-def test_the_browser_takes_the_newest_story_to_the_microsecond(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, older: str, newer: str) -> None:
+def test_both_views_keep_the_story_of_each_window(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("PATH", str(tmp_path))
-    _, kept, uids, readings = two_stories(tmp_path)
-    answer = readings["then"]
-    for chat in answer["data"]["guardians"][0]["conversations"]:
-        chat["story_at"] = "2026-05-04T" + (older if uids[0].endswith(chat["id"]) else newer)
-
-    for _ in range(2):  # Whichever window the page lists first.
-        result = opened(tmp_path, stored=kept, answer=answer)
-        assert "Told later." in result["texts"]
-        assert "Told first." not in result["texts"]
-        answer["data"]["guardians"][0]["conversations"].reverse()
-
-
-@pytest.mark.integration
-def test_the_browser_and_the_terminal_take_the_same_of_two_stories_of_one_moment(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("PATH", str(tmp_path))
-    place, kept, _, readings = two_stories(tmp_path, apart=0)
+    place, kept, _, readings = two_stories(tmp_path)
     selection = json.loads(kept)["selection"]
-    terminal_story = boxes(place, selection, selection.removeprefix("project:"))["now"].rows[0]
+    rows = boxes(place, selection, selection.removeprefix("project:"))["now"].rows
 
     result = opened(tmp_path, stored=kept, answer=readings["then"])
 
-    assert {"Told first.", "Told later."} & set(result["texts"]) == {terminal_story.notes[0].text}
+    stories = {"Told first.", "Told later."}
+    assert stories <= set(result["texts"])
+    assert stories <= {note.text for row in rows for note in row.notes}
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize(("tag", "opens"), [("hr", []), (".story-preview", []), ("div", ["now"])])
-def test_only_a_tap_outside_the_story_or_line_opens_now(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tag: str, opens: list[str]) -> None:
-    monkeypatch.setenv("PATH", str(tmp_path))
-    _, kept, _, readings = two_stories(tmp_path)
-
-    assert opened(tmp_path, stored=kept, answer=readings["then"], tap=tag)["clicked"] == opens
-
-
-@pytest.mark.integration
-def test_the_browser_heading_of_now_counts_windows_and_runs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_browser_heading_of_now_counts_only_runs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("PATH", str(tmp_path))
     place, kept, _, _ = two_stories(tmp_path)
     place.run("cards-1", "river", tmp_path / "shop", "Test cards")
 
     texts = opened(tmp_path, stored=kept, answer=browser_read(place, repo_key(place.root / "shop")))["texts"]
 
-    assert texts[texts.index("Now") + 1] == "3"
+    assert texts[texts.index("Now") + 1] == "1 running"
 
 
 @pytest.mark.integration

@@ -10,6 +10,11 @@ from legion.services.sessions._session import activity_text
 _WIDE = 56
 
 
+def need_summary(need: DashboardNeed, project: str = "") -> str:
+    line = need.details.splitlines()[0] if need.details else ""
+    return " · ".join(filter(None, [project, line]))
+
+
 def needs_text(amount: int) -> str:
     return f"{amount} need{'s' if amount == 1 else ''} you"
 
@@ -27,11 +32,12 @@ def total(needs: list[DashboardNeed]) -> int:
 
 
 class _Needs:
-    def __init__(self, cells: WorkCells, *, show_project: bool, show_guardian: bool, overview: bool, printed: bool) -> None:
+    def __init__(self, cells: WorkCells, *, show_project: bool, show_guardian: bool, overview: bool, printed: bool, calm: bool) -> None:
         self.cells = cells
         self.projects = {project.id: project.name for project in cells.data.projects}
         self.show_project = show_project
         self.show_guardian = show_guardian
+        self.calm = calm
         self.overview = overview  # All work, where a wide line says beside its age that the chat is closed.
         self.printed = printed  # Printed once, so the link stands in the list.
 
@@ -66,6 +72,17 @@ class _Needs:
             where = self._where(need, closed=closed)
             return [*([Cell("  ", parts=where)] if where else []), *link]
 
+        if self.calm:
+            summary = need_summary(need, self.projects.get(need.project or "", "") if self.show_project else "")
+            guardian = self.cells.names.get(need.guardian, need.guardian)
+            return BoxRow(
+                Cell(need.text, role="strong"),
+                Cell(parts=[Cell(guardian, role="guardian"), Cell("  ›", role="owner")]),
+                [*([Cell(summary, role="muted")] if summary else []), *link],
+                f"need:{need.id}",
+                _panel([detail]),
+                link=need.link or "",
+            )
         wide_value = f"chat closed · {age}" if self.overview and need.chat_closed else age
         return BoxRow(
             Cell(need.text, mark="bullet"),
@@ -80,8 +97,8 @@ class _Needs:
         )
 
 
-def needs_box(cells: WorkCells, needs: list[DashboardNeed], *, show_project: bool = True, show_guardian: bool = True, overview: bool = False, printed: bool = False) -> Box:
-    drawn = _Needs(cells, show_project=show_project, show_guardian=show_guardian, overview=overview, printed=printed)
+def needs_box(cells: WorkCells, needs: list[DashboardNeed], *, show_project: bool = True, show_guardian: bool = True, overview: bool = False, printed: bool = False, calm: bool = False) -> Box:
+    drawn = _Needs(cells, show_project=show_project, show_guardian=show_guardian, overview=overview, printed=printed, calm=calm)
     current = [need for need in needs if not need.older]
     lines = [drawn.detail(need) for need in current]
     rows = list(map(drawn.row, current, lines))

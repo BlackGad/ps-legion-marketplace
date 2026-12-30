@@ -8,7 +8,7 @@ const silent = "If Legion was restarted, open Dashboard in Legion or run legion 
 // The browser gives each tab its own store, so a reload finds the view key and the choice again.
 const tabKey = "legion-dashboard-tab";
 let key, timer, reading = false, changed = false, attempt = 0;
-let by, selection, opened, openedProject, returnTo, data, work, known, display, projectView, historyPage, artifacts, activeFile, roles, guardianRepairs, quietIds, previous;
+let by, selection, opened, openedProject, returnTo, data, work, known, display, projectView, historyPage, artifacts, activeFile, roles, guardianRepairs, quietIds, overviewNow, overviewNeeds, previous;
 const panelPath = [];
 let packQuery = "", packSearch, packCard, packEmpty, packRows = [];
 let composingSearch = false, drawPending = false;
@@ -374,47 +374,88 @@ function workRows(card, items, prefix, hideGuardian = false, overview = false) {
   if (!items.length) element("div", card, known ? "No work" : "Not known", "muted");
 }
 
-function windowCard(parent, item) {
-  const {label, color, waits, waitsColor} = display[item.uid];
-  const name = split(parent, itemTitle(item), label, color, true).firstChild;
-  name.append(" · ");
-  element("i", name, guardian(item.guardian), "guardian");
-  if (waits) element("div", parent, waits, waitsColor);
+function accountDot(parent, color) {
+  if (!color) return;
+  const dot = element("i", parent);
+  dot.style.backgroundColor = color;
+  dot.setAttribute("aria-hidden", "true");
 }
 
-function storyCard(parent, item) {
-  const {storyAge} = display[item.uid];
-  const line = element("span", parent, null, "split");
-  element("i", element("span", line, "Story · ", "muted"), guardian(item.guardian), "guardian");
-  element("span", line, storyAge, "muted");
-  element("div", parent, item.story, "story");
+function runSign(parent, review) {
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("class", review ? "ic e" : "ic b");
+  svg.setAttribute("viewBox", "0 0 16 16");
+  svg.setAttribute("role", "img");
+  svg.setAttribute("aria-label", review ? "Check" : "Build");
+  const circle = document.createElementNS(ns, "circle");
+  circle.setAttribute("cx", "8");
+  circle.setAttribute("cy", "8");
+  circle.setAttribute("r", review ? "1.9" : "6.2");
+  const path = document.createElementNS(ns, "path");
+  path.setAttribute("d", review ? "M1.5 8S4 3.8 8 3.8 14.5 8 14.5 8 12 12.2 8 12.2 1.5 8 1.5 8z" : "M6.6 5.4l4 2.6-4 2.6z");
+  svg.append(circle, path);
+  parent.append(svg);
 }
 
-// A project's Now: the newest story, the windows and the runs, with a line between those that have rows.
-function nowBlocks(parent, items, box, storyClass = "work story-preview") {
-  const windows = items.filter(item => item.session);
-  // The times are UTC text to the microsecond. Without the Z they sort as text. Equal times keep their order, as in the terminal.
-  const told = windows.filter(item => item.story).sort((a, b) => { const x = a.story_at.slice(0, -1), y = b.story_at.slice(0, -1); return x < y ? 1 : x > y ? -1 : 0; })[0];
-  const blocks = [
-    told ? [() => storyCard(element("div", parent, null, storyClass), told)] : [],
-    windows.map(item => () => windowCard(box(item.uid, item, "work window"), item)),
-    items.filter(item => !item.session).map(item => () => workCard(box(item.uid, item, "work"), item)),
-  ];
-  blocks.filter(block => block.length).forEach((block, index) => {
-    if (index) element("hr", parent);
-    for (const draw of block) draw();
-  });
-  if (!items.length) element("div", parent, known ? "No work" : "Not known", "muted");
+function windowStory(parent, item, prefix, showProjects = false) {
+  const {label, color, storyLine, accountColor, age} = display[item.uid];
+  const card = element("div", parent, null, "story");
+  const box = element("div", card, null, "gs");
+  const top = element("div", box, null, "top");
+  const name = guardian(item.guardian) + " · " + itemTitle(item);
+  const open = opener(top, prefix + item.uid, name, () => workPanel(item), "window-title");
+  open.title = name;
+  element("span", top, label, "pill " + (color === "running" ? "wk" : "sb"));
+  if (item.account) {
+    const account = element("span", top, "runs on ", "window-account");
+    accountDot(account, accountColor);
+    account.append(item.account);
+  }
+  element("span", top, age, "window-age");
+  if (showProjects && item.projects.length) {
+    const projects = element("div", box, null, "window-projects");
+    for (const path of item.projects) {
+      const p = project(path);
+      if (p) button(projects, prefix + item.uid + ":" + p.id, p.name, () => choose(groupId(p)), "project");
+    }
+  }
+  if (storyLine || item.story) {
+    const p = element("p", box, storyLine);
+    if (item.story) opener(p, prefix + item.uid + ":story", "Read the whole story", () => workPanel(item), "whole-story");
+  }
 }
 
-function nowWidget(parent, items) {
-  const card = widget(parent, "now", "Now", () => {
-    title("Now", known || items.length ? count(items.length, "item") : "Not known");
-    nowBlocks(details, items, () => element("div", details, null, "tile"), "tile");
-  });
-  card.className = "now";
-  if (items.length || known) element("span", card.querySelector("h2"), String(items.length), "muted");
-  nowBlocks(card, items, (id, item, style) => opener(card, "now/" + id, null, () => workPanel(item), style, item.task_key ? project(item.project)?.id : null));
+function nowRows(parent, page, prefix, compact = page?.compact, showProjects = false) {
+  const items = new Map(work.map(item => [item.uid, item]));
+  if (!page?.items?.length || !known) element("small", parent, known ? "No work" : "Not known");
+  for (const id of page?.items || []) {
+    const item = items.get(id);
+    if (!item) continue;
+    if (item.session) {
+      windowStory(parent, item, prefix, showProjects);
+      continue;
+    }
+    const {time, late, accountColor, active} = display[id];
+    const row = opener(parent, prefix + id, null, () => workPanel(item), "r" + (compact && active ? " short" : ""), item.task_key ? project(item.project)?.id : null);
+    runSign(row, item.review);
+    const text = element("span", row, null, "tx");
+    element("b", text, itemTitle(item)).title = itemTitle(item);
+    if (item.intent && !(compact && active)) element("small", text, item.intent).title = item.intent;
+    element("span", row, guardian(item.guardian), "gu");
+    const account = element("span", row, null, "ac");
+    accountDot(account, accountColor);
+    account.append(item.account || "");
+    const clock = element("span", row, time, late ? "tm late" : "tm");
+    if (late) element("small", clock, late);
+  }
+}
+
+function nowWidget(parent, page) {
+  const card = element("section", parent);
+  const heading = element("h2", card, "Now");
+  if (page?.running) element("span", heading, page.running + " running");
+  nowRows(card, page, "now/");
 }
 
 function workList(label, items) {
@@ -556,6 +597,32 @@ function needsWidget(parent, group, overview = false) {
   if (older.length) {
     const text = count(older.length, "older line");
     opener(card, "older", text, () => needsPanel(text, older), "row muted");
+  }
+}
+
+function overviewNeedsWidget(parent, group) {
+  const lines = itemsOf(data.needs, group);
+  const needs = lines.filter(need => !need.older);
+  const older = lines.filter(need => need.older);
+  if (!needs.length) element("p", parent, "Nothing needs you", "calm");
+  else {
+    const card = element("section", parent, null, "ask");
+    const heading = element("h2", card);
+    opener(heading, "needs-you", "Needs you", () => needsPanel(needsText(needs.length), needs));
+    element("span", heading, needs.length);
+    for (const need of needs) {
+      const row = opener(card, "need:" + need.id, null, () => needsPanel(need.text, [need]), "q");
+      const text = element("span", row);
+      element("b", text, need.text);
+      const summary = overviewNeeds?.[need.id]?.[group ? "summary" : "all"];
+      if (summary) element("small", text, summary);
+      element("span", row, guardian(need.guardian), "gu");
+      element("span", row, "›", "ch").setAttribute("aria-hidden", "true");
+    }
+  }
+  if (older.length) {
+    const text = count(older.length, "older line");
+    opener(parent, "older", text, () => needsPanel(text, older), "row muted");
   }
 }
 
@@ -1028,6 +1095,34 @@ function accountWidget(parent, items) {
   if (!items.length) element("div", card, known ? "No work" : "Not known", "muted");
 }
 
+function roadmapOverview(parent, box, goal = false) {
+  const card = element("section", parent, null, goal ? "goal" : "current-milestone");
+  const heading = element("h2", card);
+  const render = workDetail(box.id);
+  if (render) opener(heading, box.id, box.title.text, render, undefined, box.context);
+  else heading.textContent = box.title.text;
+  if (box.badge?.text && goal) element("span", heading, box.badge.text);
+  for (const intro of box.intro || []) element(intro.role === "strong" ? "h3" : "small", card, intro.text);
+  if (box.badge?.text && !goal) element("small", card, box.badge.text);
+  const line = box.timeline ? element("div", card, null, "line") : element("ul", card);
+  if (box.timeline) line.style.gridTemplateColumns = "repeat(" + box.rows.length + ",minmax(0,1fr))";
+  for (const row of box.rows) {
+    const detail = workDetail(row.id);
+    const style = box.timeline ? "m " + (row.stage === "current" ? "now" : row.stage) : row.mark?.text ? "task " + (row.mark.fallback === "planned" ? "" : "on") : "milestone-note";
+    const slot = element(box.timeline ? "div" : "li", line, null, style);
+    const label = detail ? opener(slot, box.id + ":" + row.id, row.label.text, detail, undefined, row.context)
+      : row.id === "more" && render ? opener(slot, box.id + ":more", row.label.text, render, undefined, box.context)
+      : element("span", slot, row.label.text);
+    if (row.mark?.fallback || (box.timeline && row.value?.text)) label.setAttribute("aria-label", row.label.text + " · " + (row.mark?.fallback || row.value.text));
+    else if (row.value?.text) element("small", slot, row.value.text);
+    for (const note of row.notes || []) element("small", slot, note.text.trimStart(), "description " + (note.role || "muted"));
+  }
+  if (box.footer) {
+    const footer = element("div", card, null, "foot");
+    button(footer, box.id + ":" + box.footer.id, box.footer.label.text, () => choose(box.footer.target));
+  }
+}
+
 function columns(all = false) {
   const grid = element("div", view, null, all ? "grid all" : "grid");
   return {left:element("div", grid), right:element("div", grid)};
@@ -1039,16 +1134,24 @@ function focusView(group) {
   const name = element("div", head);
   element("b", name, group.name, group.path ? "project" : "guardian");
   const amountWaiting = waiting(group);
-  if (amountWaiting) element("span", name, needsText(amountWaiting), "pill owner");
+  if (amountWaiting && !group.path) element("span", name, needsText(amountWaiting), "pill owner");
   if (group.path) {
     const projectDetails = data.project?.id === group.id && projectView;
-    for (const box of projectDetails?.top || []) projectCard(view, box);
-    const {left, right} = columns();
-    needsWidget(left, group);
-    nowWidget(left, items);
-    inboxWidget(left, group);
-    if (!projectDetails) return void element("div", right, roadmapStatus(group.id), "muted");
-    projectCard(right, projectDetails.milestone);
+    view.className = "overview";
+    overviewNeedsWidget(view, group);
+    const grid = element("div", view, null, "cols");
+    const left = element("div", grid), right = element("div", grid);
+    nowWidget(left, overviewNow);
+    if (!data.letters || lettersFor(group).length) inboxWidget(left, group);
+    if (projectDetails) {
+      roadmapOverview(right, projectDetails.milestone);
+      for (const box of projectDetails.top) roadmapOverview(view, box, true);
+    } else {
+      element("h2", right, "Current milestone");
+      element("small", right, roadmapStatus(group.id));
+      element("h2", element("section", view, null, "goal"), "Goal");
+      element("small", view, roadmapStatus(group.id));
+    }
   } else {
     if (guardianRepairs.ids?.includes(group.id)) element("div", head, guardianRepairs.detail, "muted");
     const {left, right} = columns();
@@ -1235,6 +1338,7 @@ function draw() {
     if (id === groupKey && id === artifacts?.owner) childNavigation(id, "artifacts", artifacts.count);
   }
   view.replaceChildren();
+  view.className = "";
   packSearch = packCard = packEmpty = null;
   packRows = [];
   for (const issue of data.problems) {
@@ -1304,7 +1408,7 @@ document.addEventListener("keydown", event => {
   const openButton = "button:not(.pack-pin, .pack-tag, [hidden] *)";
   const buttons = [...document.querySelectorAll(`nav button, main ${openButton}`)];
   const index = buttons.indexOf(current);
-  const column = current.closest(".grid > div");
+  const column = current.closest(".grid > div, .cols > div");
   const row = current.closest(".counts, .goal-summary");
   let next;
   if (index < 0) next = find(selection);
@@ -1428,7 +1532,7 @@ async function read() {
       return;
     }
     data = answer.data;
-    ({known, work:display = {}, project:projectView, history:historyPage, artifacts, roles, guardian_repairs:guardianRepairs, quiet:quietIds = []} = answer.display);
+    ({known, work:display = {}, project:projectView, history:historyPage, artifacts, roles, guardian_repairs:guardianRepairs, quiet:quietIds = [], now:overviewNow, needs:overviewNeeds} = answer.display);
     work = (data.runs || []).map(run => ({...run, uid:"run:" + run.id, projects:run.project ? [run.project] : []}));
     for (const g of data.guardians) {
       for (const chat of g.conversations) work.push({...chat, uid:"chat:" + chat.session + ":" + chat.id, guardian:g.id});

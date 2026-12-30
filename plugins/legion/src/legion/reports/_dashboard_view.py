@@ -26,6 +26,7 @@ from legion.reports._dashboard_needs import needs_box, needs_text, total
 from legion.reports._dashboard_roadmap import list_badge, project_display
 from legion.reports._dashboard_work import (
     NO_PROJECT,
+    Now,
     Work,
     WorkCells,
     count,
@@ -143,23 +144,6 @@ def quiet_ids(data: Dashboard) -> set[str]:
     return {_id(group) for group in [*data.projects, *data.guardians] if _quiet(cells, group)}
 
 
-def _newest_story(items: list[Work]) -> DashboardConversation | None:
-    told = [item for item in items if isinstance(item, DashboardConversation) and item.story and item.story_at]
-    return max(told, key=lambda chat: chat.story_at or chat.last_activity, default=None)
-
-
-# A project's Now: the newest story, the windows and the runs, with a line between those that have rows.
-def _now_rows(cells: WorkCells, items: list[Work]) -> list[BoxRow]:
-    windows = [cells.row(item, now=True) for item in items if isinstance(item, DashboardConversation)]
-    told = _newest_story(items)
-    story = [cells.story_row(told)] if told else []
-    runs = [cells.row(item) for item in items if isinstance(item, DashboardRun)]
-    rows: list[BoxRow] = []
-    for block in filter(None, [story, windows, runs]):
-        rows.extend([replace(block[0], above="line") if rows else block[0], *block[1:]])
-    return rows
-
-
 def _work_box(
     cells: WorkCells,
     id: str,
@@ -171,9 +155,9 @@ def _work_box(
     target: str = "",
     hide_guardian: bool = False,
     overview: bool = False,
-    now: bool = False,
+    now: Now | None = None,
 ) -> Box:
-    rows = _now_rows(cells, items) if now else [cells.row(item, hide_guardian=hide_guardian) for item in items]
+    rows = cells.now_rows(now) if now is not None else [cells.row(item, hide_guardian=hide_guardian) for item in items]
     if not cells.data.known or not rows:
         word = "Not known" if not cells.data.known else "No work"
         rows.append(BoxRow(Cell(word, role="muted")))
@@ -290,19 +274,27 @@ def _focus(cells: WorkCells, group: Group, packs: PacksByItem, *, printed: bool 
     needed = needs_box(cells, needs, show_project=not project, show_guardian=project, printed=printed)
     problems = _problems(cells, (problem for problem in data.work_problems if problem.id in (None, group.id) or problem.about in ("runs", "sessions", "letters")))
     inbox = _inbox(cells, group)
-    top: list[Piece] = []
+    before: list[Piece] = []
+    after: list[Piece] = []
     if project:
-        left = [needed, _work_box(cells, "now", Cell("Now"), items, badge=Cell(str(len(items)) if items or data.known else ""), now=True), inbox]
+        now = Now.from_items(items)
+        needed = needs_box(cells, needs, show_project=False, printed=printed, calm=True)
+        before.append(BoxGrid([[needed]]) if needed.framed or needed.footer else Lines([needed.rows[0].label]))
+        badge = Cell(f"{now.running} running") if now.running else Cell()
+        left = [_work_box(cells, "now", Cell("Now"), items, badge=badge, now=now)]
+        if inbox.badge.text or data.letters is None:
+            left.append(inbox)
         details = data.project
-        right = []
         if details and details.id == group.id:
             display = project_display(details, packs, terminal=not printed, printed=printed)
-            top.append(BoxGrid([display.top]))
             if printed:
                 left.append(display.backlog)
-            right.append(display.milestone)
+            right = [display.milestone]
+            after.append(BoxGrid([display.top]))
         else:
-            top.append(BoxGrid([[Box("goal", Cell("Goal"), [BoxRow(Cell(roadmap_status(data, group.id), role="muted"))])]]))
+            status = Cell(roadmap_status(data, group.id), role="muted")
+            right = [Box("milestone", Cell("Current milestone"), [BoxRow(status)])]
+            after.append(BoxGrid([[Box("goal", Cell("Goal"), [BoxRow(status)])]]))
     else:
         if group.id in guardian_repair_ids(data):
             heading_rows.append([Cell(GUARDIAN_REPAIR_DETAIL, role="muted"), Cell()])
@@ -317,7 +309,7 @@ def _focus(cells: WorkCells, group: Group, packs: PacksByItem, *, printed: bool 
                 intro = [Cell(heading(item), role="muted")] if item and heading(item) else []
                 left.append(_work_box(cells, f"group:{item.id if item else 'none'}", Cell(item.name if item else NO_PROJECT, role="id"), group_items, intro=intro, hide_guardian=True))
         right = [inbox, _account_box(cells, items)]
-    return View([ListPiece([], heading_rows, right_state=True), *problems, *top, BoxGrid([left, right] if left and right else [left or right], left_percent=59 if project else 50)])
+    return View([ListPiece([], heading_rows, right_state=True), *before, *problems, BoxGrid([left, right] if left and right else [left or right], left_percent=59 if project else 50), *after])
 
 
 def dashboard_view(data: Dashboard, *, by: str) -> View:
@@ -326,12 +318,11 @@ def dashboard_view(data: Dashboard, *, by: str) -> View:
     view = _focus(cells, project, {}, printed=True) if project else _all(cells, by, printed=True)
     # Print has no details to open, so each window's story and reasons follow, once.
     pieces = list(view.pieces)
-    above = _newest_story(_shown(cells, project)) if project else None  # Its story already stands in Now.
     for chat in _work(cells, project) if project else cells.work:
-        if isinstance(chat, DashboardConversation) and ((chat.story and chat is not above) or any(cells.waits(chat))):
+        if isinstance(chat, DashboardConversation) and (chat.story or any(cells.waits(chat))):
             guardian = Cell(cells.names.get(cells.guardian(chat), cells.guardian(chat)), role="guardian")
             name = Cell(parts=[Cell(chat.title or "Untitled conversation", role="strong"), Cell(" · "), guardian])
-            pieces.append(Lines([name, *cells.told(chat, story=chat is not above)]))
+            pieces.append(Lines([name, *cells.told(chat)]))
     return View(pieces)
 
 

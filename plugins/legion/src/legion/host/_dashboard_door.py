@@ -32,7 +32,8 @@ from legion.reports._dashboard_view import (
     guardian_repair_ids,
     quiet_ids,
 )
-from legion.reports._dashboard_work import browser_work
+from legion.reports._dashboard_work import Now, WorkCells, browser_work
+from legion.reports._dashboard_needs import need_summary
 from legion.reports._limits import LimitsReport
 from legion.reports._limits_view import (
     RESET_COUNTDOWN,
@@ -318,6 +319,12 @@ class DashboardDoor:
         answer = Answer(ok=True, data=data, warnings=reading.warnings)
         repairs = {"ids": sorted(guardian_repair_ids(reading.data)), "mark": GUARDIAN_REPAIR_MARK, "detail": GUARDIAN_REPAIR_DETAIL}
         display = {"known": reading.data.known, "work": browser_work(reading.data), "roles": ROLES, "guardian_repairs": repairs, "quiet": sorted(quiet_ids(reading.data))}
+        cells = WorkCells(reading.data)
+        if details := reading.data.project:
+            project = next((project for project in reading.data.projects if project.id == details.id), None)
+            display["now"] = Now.from_items([item for item in cells.work if cells.in_project(item, project)]).browser()
+        names = {project.id: project.name for project in reading.data.projects}
+        display["needs"] = {need.id: {"summary": need_summary(need), "all": need_summary(need, names.get(need.project or "", ""))} for need in reading.data.needs}
         artifacts = artifact_rows(reading.data)
         if reading.data.artifact_owner:
             display["artifacts"] = {"owner": reading.data.artifact_owner, "packs": artifacts.packs, "count": artifacts.count, "problems": artifacts.problems}

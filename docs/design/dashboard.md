@@ -19,7 +19,7 @@ The dashboard is about the logical work. [Status](visual-identity.md#status) is 
 | Entry in the list | Its widgets |
 | --- | --- |
 | All work | Three counts: needs you, running, to close. Then Needs you, Inbox when it has letters or is unavailable, one card for each project with work, and one for work without a project |
-| A project | Goals in work above Needs you, Now, Inbox and Current milestone |
+| A project | Needs you, then Now and Current milestone, with the goals in work at the bottom |
 | Goals | Every open goal, plus milestones and tasks on their own |
 | Backlog | Every open backlog item in the owner's order |
 | A Guardian | Needs you, its work by project, Inbox, its accounts |
@@ -106,10 +106,10 @@ Below 80 columns the list stands above and the counts and cards stack. In a box 
 
 ```mermaid
 flowchart TD
-    Project["Project name and how many need you"] --> Goal["Goal name, description, progress and milestones"]
-    Goal --> Needs["Needs you"]
+    Project["Project name"] --> Needs["Needs you"]
     Needs --> Now["Now"]
     Now --> Inbox["Inbox"]
+    Project --> Goal["Goal name, description and milestones"]
     Goal --> Goals["Goals page and Without a goal"]
     Project --> Backlog["Backlog page"]
     Project --> Current["Current milestone name, description, progress and task preview"]
@@ -121,7 +121,7 @@ The timeline shows archived and recorded milestones from done through now, next 
 
 Open details follow their work item between its goal box and Also in work. If the item or its parent leaves the dashboard, the details close and a notice says the item is gone. A dropped milestone's outcome stays visible in its goal details.
 
-Needs you, Now and Inbox stand on the left. Now has [three blocks](#each-window). The current milestone stands on the right. It groups finished tasks into one row, then shows each active, waiting or paused task with its description and any pause line and up to three planned tasks. Dropped tasks appear in details and are outside the progress count. A “more” row opens the full list. Cards stack at narrow widths. Goal, milestone and task descriptions are optional. Where shown on the page, they take up to two lines.
+Needs you spans the page. Now stands on the left above Inbox, with a box for each Guardian window followed by the runs. Current milestone stands on the right. Goal timelines span the bottom. It groups finished tasks into one row, then shows each active, waiting or paused task with its description and any pause line and up to three planned tasks. Dropped tasks appear in details and are outside the progress count. A “more” row opens the full list. Cards stack at narrow widths. Goal, milestone and task descriptions are optional. Where shown on the page, they take up to two lines.
 
 ### The details of a widget
 
@@ -212,19 +212,9 @@ A handoff that cannot be read or decoded, or is over the size limit, gives no li
 
 A window's row shows its title and **Working** or **Stand by**, as the [hooks](../../DESIGN.md) saw the turn begin and end: the last state Legion saw, so a wake or a cancel without a hook leaves the old one. Before any hook has spoken it shows its last activity instead. A closed window leaves the dashboard.
 
-In a project's Now, a window on Stand by first shows **Your decision** for the session's current [Needs you](#needs-you) lines. Otherwise it shows the count of runs under work that the window started, **Not known** when those reads failed, or the first line of the story if it has one. It leaves the line empty when there is nothing to show. `+N` counts what the decision line leaves out. A working window shows no second line there.
+On a project, Now starts with one box per Guardian window. Its heading names the Guardian and window, and the box shows its state, account and the first line of its story. Read the whole story opens the story with its age and the decisions and runs the window is waiting for. Without a story, the box shows what the window is waiting for when known. The runs follow with their sign, title, reason, Guardian, account and time. When ten or more runs are under work, their reasons move into the details. Windows and ended runs do not count toward that threshold.
 
-On a project's page Now has up to three blocks with a line between them. A block without rows has no line.
-
-1. The story, whole and long lines wrapped: "Story · Guardian", its age, then the text. It is the newest story of the windows in this project. Read it in place or scroll through it in a small terminal. Open the window’s row for its details.
-2. One row for each window: title, Guardian and state, then what it waits for.
-3. The runs.
-
-The count in the title is the number of windows and runs.
-
-The cards of All work and a Guardian's own page have no story block. A window on Stand by follows the same order there. Other conversations show the first line of their story if they have one. The row ends with the Guardian and account, and a window's row also shows the age of the story or last activity. A Guardian's own page leaves out its own name and says "Open chat" instead.
-
-The details of a window show the state, the whole story with its age, and every decision and run that is waited for. The text output and the static page have no details to open, so they show each window's story, its age and all reasons once, after the widgets. A story that stands in Now is not repeated there.
+The printed forms include each window’s whole story and reasons after the widgets.
 
 The story exists only for windows opened with the `guardian_story` option on. The launch receipt keeps that answer, and the tool list and the instruction both read it. The story is saved on the window's launch receipt, stays over the end of a turn until the next one replaces it, and is hidden when the option is off.
 
@@ -399,7 +389,7 @@ sequenceDiagram
 - The browser requests limits when it opens and every five minutes while visible. Reset countdowns follow the page clock between readings. Returning to a tab after its next read is due requests limits at once. The service runs one limits check at a time in its own worker and shares the result across tabs for five minutes. A tab that receives 202 tries again in one second. If a check fails, the widget shows the failure and keeps the last values and their age.
 - The service supplies the refresh interval and countdown units to the page. On shutdown it cancels queued limits work and stops before checking another account. The service lock is released while an in-flight probe finishes.
 - The page list starts at 210 pixels. Drag the separator or focus it and use the Left and Right keys. It stays between 130 and 480 pixels and leaves at least 300 for the page. Double-click to reset. At 700 pixels and below it scrolls sideways above the page. Both views show a cyan count of active runs and an amber `◆` count of current Needs you requests. A `?` stands for an unknown running count. Each row of `letters` names its destination Guardian and project when known. All work's Inbox also includes unaddressed letters.
-- Choose a project for its goal timelines, Current milestone, Needs you, Now and Inbox. Goals, Backlog, Artifacts and History open below the selected project. Now has the same [three blocks](#each-window) as in the terminal. Click a milestone to see its tasks and closing steps, or click the Goal to see the full timeline. Click a task or milestone row inside the details to open that item in the same panel. Choose a Guardian for Needs you, work by project, Inbox and accounts, with Artifacts below its name. A click on a line shows its full question, with the link opening in a new tab. Arrows and Tab move. Enter or a click opens details on the right, full width on narrow screens. Esc steps back through the open details, then closes the panel. The × button and a click outside close it from any depth. Focus returns to the opener or the selected page. With the panel closed, Esc goes back through the pages to All work.
+- Choose a project for its goal timelines, Current milestone, Needs you, Now and Inbox. Goals, Backlog, Artifacts and History open below the selected project. Both views put Needs you first, then Now and Current milestone, then Goal. Click a milestone to see its tasks and closing steps, or click the Goal to see the full timeline. Click a task or milestone row inside the details to open that item in the same panel. Choose a Guardian for Needs you, work by project, Inbox and accounts, with Artifacts below its name. A click on a line shows its full question, with the link opening in a new tab. Arrows and Tab move. Enter or a click opens details on the right, full width on narrow screens. Esc steps back through the open details, then closes the panel. The × button and a click outside close it from any depth. Focus returns to the opener or the selected page. With the panel closed, Esc goes back through the pages to All work.
 - On wide screens drag the panel’s left edge to resize. Double-click that edge to reset. When browser storage is available, the width is kept until the Legion service restarts. The panel fits the window and fills it on narrow screens.
 - The goal panel shows that goal's milestones from done to later and their tasks. It stays open when the goal moves between its timeline and Also in work. A state and its count can wrap at spaces. Work shows account, Guardian, task and related runs. Only active or ended runs show elapsed time and an expected end. Times use the local 24-hour clock with a date outside today. Conversations show their state, story, what they wait for and projects. Inbox gives each letter's reason, backlog gives dates and reasons in the order of the terminal, and an account shows its work across Guardians.
 - An unchanged reading leaves the page alone until the minute changes. Refresh keeps selection, panel, focus and scroll while the entry remains available. A task preview opens that task's own details. The panel stays on the same task when the preview row goes away, and on the same milestone or task when Current milestone changes. A missing item with its own panel closes that panel with an explanation. A missing project, page or Guardian returns to All work.

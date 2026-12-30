@@ -105,7 +105,7 @@ def test_only_guardian_requests_wait_for_the_owner_newest_first(place: Dashboard
     page = boxes(place, f"project:{repo_key(shop)}", repo_key(shop))
     assert rows(page["needs-you"]) == ["Merge pull request 612, the card form"]
     assert rows(page["inbox"]) == ["Letter in shop"]
-    assert ["".join(part.text for part in row.label.parts).strip() for row in page["now"].rows] == ["Hosts · River"]
+    assert [row.label.text for row in page["now"].rows] == ["River · Hosts"]
     guardian = boxes(place, "guardian:river")
     assert rows(guardian["needs-you"]) == ["Which of the three hosts do we rent?", "Merge pull request 612, the card form"]
     assert "Open chat · " in drawn_view(book(place).view("guardian:river"))
@@ -172,7 +172,7 @@ def test_an_ambiguous_project_name_stays_in_the_text(place: DashboardHome, east_
         assert rows(boxes(place, entry)["needs-you"]) == [text]
     for project in (east, west):
         key = repo_key(project)
-        assert rows(boxes(place, f"project:{key}", key)["needs-you"]) == ["Nothing needs you"]
+        assert "Nothing needs you" in drawn_view(book(place, key).view(f"project:{key}"))
 
 
 @pytest.mark.parametrize("damage", ["binary", "cut", "long now", "folder"])
@@ -312,3 +312,32 @@ def test_enter_shows_the_question_and_then_opens_its_link(place: DashboardHome, 
         with suppress(KeyboardInterrupt):
             page.show()
         visiting.result()
+
+
+@pytest.mark.parametrize("width", [68, 130])
+@pytest.mark.parametrize("busy", [False, True])
+def test_project_overview_puts_goal_last(place: DashboardHome, width: int, busy: bool) -> None:
+    place.guardian("River")
+    shop = place.project("shop", "Open the shop", "Payment")
+    key = repo_key(shop)
+    if busy:
+        chat = place.launch("river", "Payment", shop)
+        place.handoff(chat.session_id, "- shop: Approve payment")
+        place.run("payment", "river", shop, "Build checkout")
+    text = drawn_view(book(place, key).view(f"project:{key}"), width)
+    first = "Approve payment" if busy else "Nothing needs you"
+    assert text.index(first) < text.index("Now") < text.index("Current milestone") < text.index("Goal")
+
+
+@pytest.mark.parametrize("amount", [1, 5, 12])
+def test_project_now_counts_only_runs_and_compacts_reasons(place: DashboardHome, amount: int) -> None:
+    place.guardian("River")
+    shop = place.project("shop")
+    key = repo_key(shop)
+    place.launch("river", "Payment", shop)
+    for number in range(amount):
+        place.run(f"pay-{number}", "river", shop, f"Checkout {number}", intent="Let customers pay.")
+    page = boxes(place, f"project:{key}", key)["now"]
+    assert page.badge.text == f"{amount} running"
+    text = drawn_view(book(place, key).view(f"project:{key}"), 160)
+    assert ("Let customers pay." in text) == (amount < 10)
