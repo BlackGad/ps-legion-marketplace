@@ -3078,7 +3078,9 @@ def test_a_project_without_git_or_docs_says_so(document_repo: tuple[DashboardHom
     nested = home.project("shop/nested")
     for project in (home.project("plain"), nested):
         assert document_page(home, project)["message"] == "No documents are kept in Git here."
-    assert document_page(home, repo)["message"] == "The documents could not be read from the last commit."
+    documents = document_page(home, repo)
+    assert documents["failed"]
+    assert documents["message"] == "The documents could not be read from the last commit."
     commit_document(repo, "outside.txt", "Outside")
     assert document_page(home, repo)["message"] == "No documents are kept in Git here."
 

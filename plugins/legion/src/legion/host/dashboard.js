@@ -587,7 +587,7 @@ function showWorkPanel(root) {
   let id = panelPath.at(-1)?.id;
   const documents = opened?.startsWith("documents:");
   if (!root && documents && panel.open
-      && artifacts?.documents?.message === "The documents could not be read from the last commit.") return true;
+      && artifacts?.documents?.failed) return true;
   const folder = root?.fileGroup;
   const file = folder?.files?.find(file => "file:" + file.address === id);
   if (folder && id && !file) {

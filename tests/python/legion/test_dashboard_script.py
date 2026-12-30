@@ -1513,7 +1513,7 @@ def test_the_browser_opens_a_committed_document_in_its_folder(tmp_path: Path, de
         key = "new-key"
     else:
         failed = browser_read(place, address)
-        failed["display"]["artifacts"]["documents"] = {"folders": [], "message": "The documents could not be read from the last commit."}
+        failed["display"]["artifacts"]["documents"] = {"folders": [], "message": "Fixture failure", "failed": True}
         opened_folder = opened(tmp_path, answer=answer, stored=kept, click=(f"documents:{folder}",), findSteps=[("refresh", failed)])
         assert opened_folder["findResults"][0]["opened"] == f"documents:{folder}"
         assert opened_folder["detailTitle"] == "docs/design"
