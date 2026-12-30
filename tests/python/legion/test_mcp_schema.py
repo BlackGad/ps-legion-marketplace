@@ -36,6 +36,8 @@ def test_dispatch_action_arguments(tmp_path: Path, monkeypatch: pytest.MonkeyPat
         "repo": str(tmp_path),
         "worktree": str(tmp_path),
         "intent": "Verify dispatch argument validation through both entry points.",
+        "kind": "check",
+        "task": "Check dispatch argument validation",
         "attachments": [str(tmp_path / "input.txt")],
     }
     receipt = Receipt(
@@ -59,7 +61,9 @@ def test_dispatch_action_arguments(tmp_path: Path, monkeypatch: pytest.MonkeyPat
         return receipt
 
     monkeypatch.setattr("legion.mcp._dispatch_tool.start", record)
+    missing_fields = [{"action": "start", "request": {key: value for key, value in request.items() if key != field}} for field in ("kind", "task")]
     invalid = [
+        *missing_fields,
         {"request": request},
         {"action": "start"},
         {"action": "start", "request": None},
@@ -79,11 +83,15 @@ def test_dispatch_action_arguments(tmp_path: Path, monkeypatch: pytest.MonkeyPat
                 result = await session.call_tool("dispatch", arguments)
                 assert result.isError, arguments
                 assert "Input validation error" in result.content[0].model_dump().get("text", "")
+            for title in ("", " \t ", "First\nSecond", "Title\n", "First\u2028Second"):
+                result = await session.call_tool("dispatch", {"action": "start", "request": {**request, "task": title}})
+                assert result.isError
+                assert "Give the title as one line with words in it." in result.content[0].model_dump().get("text", "")
 
     anyio.run(check)
     command = ["--home", str(tmp_path), "mcp", "dispatch"]
     file = tmp_path / "start.json"
-    for arguments in ({"request": request}, {"action": "start", "request": request, "id": None}):
+    for arguments in (*missing_fields, {"request": request}, {"action": "start", "request": request, "id": None}):
         file.write_text(json.dumps(arguments), encoding="utf-8")
         assert run([*command, "--input", str(file)]) == 2
         assert json.loads(capsys.readouterr().out)["error"]["code"] == "usage"
@@ -108,6 +116,11 @@ def test_dispatch_lists_optional_attachments(tmp_path: Path) -> None:
             assert schema["required"] == ["action"]
             assert {"$ref": "#/$defs/Request"} in schema["properties"]["request"]["anyOf"]
             request = schema["$defs"]["Request"]
+            assert request["properties"]["task"] == {
+                "description": "The outcome the owner gets, in one nonblank line of plain words.",
+                "title": "Task",
+                "type": "string",
+            }
             attachments = request["properties"]["attachments"]
             assert attachments["type"] == "array"
             assert attachments["items"]["type"] == "string"
@@ -162,6 +175,8 @@ def test_dispatch_accepts_request_object(tmp_path: Path, monkeypatch: pytest.Mon
         "repo": str(tmp_path),
         "worktree": str(tmp_path),
         "intent": "Verify dispatch accepts a request object.",
+        "kind": "check",
+        "task": "Check the dispatch request",
     }
 
     async def check() -> None:

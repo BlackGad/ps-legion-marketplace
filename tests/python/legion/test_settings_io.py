@@ -385,6 +385,17 @@ def older_settings(home: Path, data: bytes = OLD_SETTINGS) -> Path:
     return path
 
 
+@pytest.mark.parametrize("value", [False, True])
+def test_repair_retires_either_story_setting_once(tmp_path: Path, value: bool) -> None:
+    original = json.dumps({"schemaVersion": 1, "agents": [], "guardian_story": value}).encode()
+    path = older_settings(tmp_path, original)
+    assert _settings_io.repair_home(tmp_path) == ("The Guardian story is now always on. Legion removed the old option and kept a copy.",)
+    assert "guardian_story" not in json.loads(path.read_bytes())
+    [copy] = (tmp_path / ".legion/backup").glob("*-personalisation.json")
+    assert copy.read_bytes() == original
+    assert _settings_io.repair_home(tmp_path) == ()
+
+
 @pytest.mark.parametrize("blocked", [False, True])
 def test_ordinary_save_keeps_a_copy_or_keeps_the_retired_setting(tmp_path: Path, capsys: pytest.CaptureFixture[str], blocked: bool) -> None:
     path = older_settings(tmp_path)

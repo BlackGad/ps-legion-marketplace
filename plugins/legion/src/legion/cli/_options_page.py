@@ -36,7 +36,6 @@ _ROLES: list[Literal["overseer", "member"]] = ["member", "overseer"]
 _CUSTOM = "Custom"
 _PORT_INPUT = f"Enter a port from {MIN_SERVICE_PORT} to {MAX_SERVICE_PORT}, or leave it empty for automatic."
 _PORT_TIMING = "Counts from the next service start."
-_STORY_HELP = "In new sessions, Guardians use some tokens to explain their work on the dashboard."
 
 
 def _parse_port(value: str) -> int | None:
@@ -124,27 +123,8 @@ class OptionsPage:
         if warning := self.host.port_warning():
             cells.append(Cell(warning, role="low"))
         port_row = Action("service-port", Cell("Port".ljust(width), role="hint"), partial(self.run_row, "service-port", self.change_port), cells, enter="Change", help=_PORT_TIMING)
-        story = settings.guardian_story
-        story_row = Action(
-            "guardian-story",
-            Cell("Guardian story".ljust(width), role="hint"),
-            partial(self.run_row, "guardian-story", self.change_story),
-            [Cell(("on" if story else "off") if readable else "unknown", role="side")],
-            enter="Change",
-            help=_STORY_HELP,
-        )
-
-        groups.extend([ActionGroup([row], "Letters"), ActionGroup([story_row, port_row], "Service")])
+        groups.extend([ActionGroup([row], "Letters"), ActionGroup([port_row], "Service")])
         return [replace(group, actions=[replace(action, help=f"    {action.help.lstrip()}") if action.help else action for action in group.actions]) for group in groups]
-
-    def change_story(self) -> str:
-        try:
-            with _settings_io.writer(self.home, require_existing=False):
-                settings = _settings_io.load_or_empty(self.home)
-                _settings_io.save_locked(self.home, settings.model_copy(update={"guardian_story": not settings.guardian_story}))
-        except _settings_io.SettingsError as error:
-            return str(error)
-        return "Counts for sessions opened afterwards."
 
     def change_port(self) -> str:
         try:

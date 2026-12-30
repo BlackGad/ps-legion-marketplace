@@ -54,7 +54,7 @@ _OVERSEER_DEFAULT = (
     "Dispatch tasks through Legion where the folder has .legion and review the results before delivery. "
     "Before the first change in a repository with no .legion, offer setup once per session for that repository and, if the owner declines, continue without project memory."
 )
-# Only when the owner turned the option on, together with the story tool.
+# Guardian windows get these instructions with the story tool.
 _STORY = (
     "When you start a piece of work, when something important changes, and before you wait for a new reason, call `story` with your call ID as session and the new text. "
     "Skip quick replies, and do not call it every turn. "
@@ -250,7 +250,7 @@ def _pack(text: str, parts: list[_Source], *, content: list[str]) -> ContextPack
     return ContextPack(text, warning, text_tag(json.dumps(content)), sources, unreadable)
 
 
-def build_base_pack(guardians: GuardianStore, guardian: str, *, tool: str | None, session: str = "", handoff: str = "", knowledge: str = "", reread: str = "", story: bool = False) -> ContextPack:
+def build_base_pack(guardians: GuardianStore, guardian: str, *, tool: str | None, session: str = "", handoff: str = "", knowledge: str = "", reread: str = "", window: bool = False) -> ContextPack:
     home = guardians.home
     if tool is not None:
         _require_packaged_tool(tool)
@@ -277,7 +277,7 @@ def build_base_pack(guardians: GuardianStore, guardian: str, *, tool: str | None
         _section("Guardian profile", identity, problem, profile.display(profile.text)),
         "\n\n".join(part for part in (state, knowledge) if part),
         *([handoff] if handoff else []),
-        *([_section("Dashboard story", _STORY)] if story else []),
+        *([_section("Dashboard story", _STORY)] if window else []),
         skills,
     ]
     base = "\n\n".join(sections) + "\n"

@@ -262,7 +262,7 @@ or `legion mcp status -p view takeover` from a Guardian shell.
 
 Read the activity log through MCP or `legion mcp activity -p since <tag>`.
 
-Start a member with the `dispatch` tool. Use `collect` for manual
+Start a member with the `dispatch` tool and include `kind` and `task` in the request. Use `collect` for manual
 settlement. Printed recovery hints include the action and dispatch ID.
 
 ```sh

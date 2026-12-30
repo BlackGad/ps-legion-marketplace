@@ -113,6 +113,7 @@ class DashboardHome:
         account: str = "codex-a",
         tool: str = "codex",
         mode: str = "build",
+        kind: _journal.RunKind = "build",
         minutes: float = 0,
         state: str = "running",
         expected: int | None = None,
@@ -128,7 +129,8 @@ class DashboardHome:
             id,
             repo=str(project or ""),
             worktree_key=id,
-            task=title,
+            task=title or "",
+            kind=kind,
             intent=intent,
             account=account,
             tool=tool,
@@ -188,7 +190,7 @@ def drawn_home(root: Path) -> DashboardHome:
     place.chat("stone", "Write the release notes", blog, minutes=9)
     place.handoff(payment.session_id, "- shop: Merge pull request 612 <https://example.com/shop/pull/612>", "  Tests are green.")
     place.run("card-form-1", "river", shop, "Build the card form", "Customers cannot pay by card. This adds the form.", minutes=12, expected=30)
-    place.run("login-1", "river", shop, "Check the login fix", "Confirms that the login fix can be merged.", account="claude-a", tool="claude", mode="review", minutes=4)
+    place.run("login-1", "river", shop, "Check the login fix", "Confirms that the login fix can be merged.", account="claude-a", tool="claude", mode="review", kind="check", minutes=4)
     place.run("hosts-1", "river", None, "Compare three hosts", "The owner chooses a host this week. This finds the facts.", state="done", minutes=2)
     place.letter(shop, "Which card brands do we accept?")
     return place

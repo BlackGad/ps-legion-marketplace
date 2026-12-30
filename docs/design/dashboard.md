@@ -165,7 +165,7 @@ From 100 columns the widgets can stand side by side, and the details open from t
 
 ### Rules of the content
 
-- Every run that is not closed is shown. `■` is a run. `⬡` is a run that only reads a commit, which is a review. `•` is an open conversation, a line or a letter. On All work and a project, every window that `legion` opened and that is still running makes a row. An open chat stands only on its Guardian's page, which says "Open chat" on each conversation. An open conversation without a row still keeps its project under work and its Guardian out of Quiet. A work row uses up to three lines; a window in a project's Now is [shorter](#each-window). Its title and right-aligned state share a line, followed by the reason and the Guardian and account. Narrow cards shorten the state. Long titles and reasons end with an ellipsis, and the details show their full text. A run without a title shows its ID.
+- Every run that is not closed is shown. Build has a `■` and Check has a `⬡` in the terminal. Research and Plan use their names in the ID colour. The browser uses [labelled signs](visual-identity.md#kinds-and-icons) for all four. `•` is an open conversation, a line or a letter. On All work and a project, every window that `legion` opened and that is still running makes a row. An open chat stands only on its Guardian's page, which says "Open chat" on each conversation. An open conversation without a row still keeps its project under work and its Guardian out of Quiet. A work row uses up to three lines; a window in a project's Now is [shorter](#each-window). Its title and right-aligned state share a line, followed by the reason and the Guardian and account. Narrow cards shorten the state. Long titles and reasons end with an ellipsis, and the details show their full text. A run with no recorded kind shows Work in a neutral colour. A run with no usable title shows Untitled run.
 - All work cards show `failed`, `lost`, `stopped` or `not closed` for ended runs. The project and Guardian names use their usual blue and pink.
 - A conversation stands in each project it has read, or in No project. Without a title it is called "Untitled conversation".
 - In the list, projects under work stand first, the one with the newest activity on top. Then come the others by name. Guardians follow the same order. Quiet names are grey. Each group shows a work count in orange if a Guardian request needs the owner, cyan while the group is under work, or grey otherwise.
@@ -226,7 +226,7 @@ The cards of All work and a Guardian's own page have no story block. A window on
 
 The details of a window show the state, the whole story with its age, and every decision and run that is waited for. The text output and the static page have no details to open, so they show each window's story, its age and all reasons once, after the widgets. A story that stands in Now is not repeated there.
 
-The story exists only for windows opened with the `guardian_story` option on. The launch receipt keeps that answer, and the tool list and the instruction both read it. The story is saved on the window's launch receipt, stays over the end of a turn until the next one replaces it, and is hidden when the option is off.
+Every Guardian window gets the story tool and guidance on when to use it. The story stays on the window’s launch receipt until the next story replaces it or the window closes.
 
 ## Under work
 
@@ -242,8 +242,8 @@ A conversation that read two projects marks both, because Legion does not know i
 | Words for a run | When | Under work |
 | --- | --- | --- |
 | Starting | Admitted, and the time to claim it is not over | Yes |
-| Running 12 min, or In progress for a review | Its watching process is alive, known by its number and start time | Yes |
-| Running 31 min, planned 25, in yellow. A review says In progress, and a run not yet started says Starting | It takes longer than the minutes that the Guardian expected, if any were given. The state is `overdue`. Narrow cards show "31 min, planned 25", on a line of its own when it does not fit beside the title. The minutes are at least one more than planned | Yes |
+| The kind and elapsed time, such as Build 12 min | Its watching process is alive, known by its number and start time | Yes |
+| Build 31 min, planned 25, in yellow. A run still waiting to start says Starting | It takes longer than the minutes that the Guardian expected, if any were given. The state is `overdue`. Narrow cards wrap the state and timing below the title when needed. The minutes are at least one more than planned | Yes |
 | Did not start | The time to claim it is over | No |
 | No watcher | The watching process is gone. The member may still work or may have finished | No |
 | Done, Failed, Stopped, Lost, with "not closed" | It ended, and its Guardian still has to look at it | No |
@@ -330,7 +330,7 @@ In the terminal, browser and printed dashboard, roadmap problems give one line p
   "read_at": "2026-05-04T10:12:00Z",
   "guardians": [{"id": "river", "name": "River", "conversations": [{"id": "5f0c", "session": "7c1e", "title": "Payment page", "account": "claude-a", "last_activity": "2026-05-04T10:11:48Z", "projects": ["/work/shop"], "window": true, "working": null, "story": null, "story_at": null, "members": []}]}],
   "projects": [{"id": "shop-1a2b3c4d5e6f", "path": "/work/shop", "name": "shop", "under_work": true, "goal": "Open the spring shop", "milestone": "Payment", "letters": 1}],
-  "runs": [{"id": "card-form-1", "guardian": "river", "project": "/work/shop", "task_key": null, "title": "Build the card form", "intent": "Customers cannot pay by card. This adds the form.", "account": "codex-a", "review": false, "state": "running", "requested": "2026-05-04T09:59:00Z", "started": "2026-05-04T10:00:00Z", "ended": null, "expected_minutes": 30}],
+  "runs": [{"id": "card-form-1", "guardian": "river", "project": "/work/shop", "task_key": null, "title": "Build the card form", "intent": "Customers cannot pay by card. This adds the form.", "account": "codex-a", "state": "running", "requested": "2026-05-04T09:59:00Z", "started": "2026-05-04T10:00:00Z", "ended": null, "expected_minutes": 30}],
   "letters": [{"id": "00000000000000000000000000000000", "project": "shop-1a2b3c4d5e6f", "guardian": null, "sender": "Stone", "saved_at": 1777881600.0, "reason": "Waiting 2 days"}],
   "needs": [{"id": "7c1e:9a41c0d2e5f7", "session": "7c1e", "guardian": "river", "project": "shop-1a2b3c4d5e6f", "text": "Merge pull request 612", "details": "Tests are green.", "link": "https://example.com/shop/pull/612", "confirmed": "2026-05-04T10:00:00Z", "chat_closed": false, "older": false}],
   "problems": []
@@ -339,7 +339,7 @@ In the terminal, browser and printed dashboard, roadmap problems give one line p
 
 `guardians` holds all Guardians, so the quiet ones have no conversations. `title` is the run's ID when the Guardian gave none, and `project` is `null` without a project.
 
-- `window` is false for an open chat. `working` is `null` before any hook has spoken. `story` and `story_at` are `null` without a story or with the option off. `members` holds the IDs of the runs under work that the window started. A need's `project` is `null` when its bullet names none, and `older` marks a line that left the count.
+- `window` is false for an open chat. `working` is `null` before any hook has spoken. `story` and `story_at` are `null` without a story. `members` holds the IDs of the runs under work that the window started. A need's `project` is `null` when its bullet names none, and `older` marks a line that left the count.
 - `state` is `starting`, `running`, `overdue`, `not_started`, `no_watcher`, `done`, `failed`, `stopped` or `lost`. The first three count as under work.
 - What cannot be read is `null`: `runs` without a readable journal, `letters` without the service. `under_work` is `null` for a project that is Not known.
 - Problems reading runs or conversations can leave a Guardian's work Not known. An unreadable handoff is named on the page and leaves the work counts and Quiet as they are.

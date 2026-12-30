@@ -427,7 +427,7 @@ def test_dashboard_prints_widgets_for_project_work(tmp_path: Path, monkeypatch: 
 
     text = drawn(report(place, by="project"), 104)
 
-    for word in ("active 14 hours ago", "untitled-run", "No project", "needs you", "Letter", "Waiting for tests", "Payment page"):
+    for word in ("active 14 hours ago", "Untitled run", "No project", "needs you", "Letter", "Waiting for tests", "Payment page"):
         assert word in text
     # The Guardian page leaves out its own name.
     guardian_page = drawn_view(DashboardPage(report(place), color=True).read("").view("guardian:river"))
@@ -1359,16 +1359,36 @@ def test_empty_project_widgets_say_they_are_empty(place: DashboardHome, goal: st
     assert (goal in text) if goal else "No goal in work · 0 paused · 0 planned" in text
 
 
+def test_plan_can_review_a_commit(place: DashboardHome) -> None:
+    place.guardian("River")
+    shop = place.project("shop")
+    place.run("plan-1", "river", shop, "Decide how filters work", mode="review", kind="plan")
+    place.run("old-1", "river", shop, "Existing work")
+    place.run("old-2", "river", shop, "Unused title")
+    place.run("old-3", "river", shop, "Overdue work", minutes=12, expected=10)
+    place.change("UPDATE dispatches SET request = json_remove(request, '$.kind') WHERE id LIKE 'old-%'")
+    place.change("UPDATE dispatches SET request = json_remove(request, '$.task') WHERE id = 'old-2'")
+
+    text = drawn(report(place, project=shop))
+    assert any("Decide how filters work" in line and "Plan" in line for line in text.splitlines())
+    assert any("Existing work" in line and "Work" in line for line in text.splitlines())
+    assert any("Untitled run" in line and "Work" in line for line in text.splitlines())
+    assert "In progress" not in text
+    overdue = browser_read(place, repo_key(shop))["display"]["work"]["run:old-3"]
+    assert (overdue["kindNote"], overdue["kindColor"]) == ("Work", "muted")
+    assert (overdue["label"], overdue["color"]) == ("12 min, planned 10", "low")
+
+
 @pytest.mark.parametrize(
     ("words", "under_work", "options"),
     [
         ("Starting", True, {"state": "starting"}),
-        ("Running 12 min", True, {"minutes": 12}),
-        ("In progress 12 min", True, {"minutes": 12, "mode": "review"}),
-        ("Running 12 min", True, {"minutes": 12, "expected": 30}),
-        ("Running 12 min, planned 10", True, {"minutes": 12, "expected": 10}),
-        ("In progress 12 min, planned 10", True, {"minutes": 12, "expected": 10, "mode": "review"}),
-        ("Running 26 min, planned 25", True, {"minutes": 25.01, "expected": 25}),
+        ("Build 12 min", True, {"minutes": 12}),
+        ("Check 12 min", True, {"minutes": 12, "mode": "review", "kind": "check"}),
+        ("Build 12 min", True, {"minutes": 12, "expected": 30}),
+        ("Build 12 min, planned 10", True, {"minutes": 12, "expected": 10}),
+        ("Check 12 min, planned 10", True, {"minutes": 12, "expected": 10, "mode": "review", "kind": "check"}),
+        ("Build 26 min, planned 25", True, {"minutes": 25.01, "expected": 25}),
         ("Starting 12 min, planned 10", True, {"state": "starting", "minutes": 12, "expected": 10, "claim_seconds": 3600}),
         ("Did not start", False, {"state": "starting", "minutes": 12}),
         ("No watcher", False, {"watched": False}),
@@ -1401,15 +1421,14 @@ def test_a_long_run_shows_its_plan_on_narrow_cards_and_in_the_browser(place: Das
     place.run("form-1", "river", shop, "Build the card form", minutes=31, expected=25)
 
     narrow = drawn(report(place), 36)
-    assert "31 min, planned 25" in narrow
-    assert "Running 31" not in narrow
+    assert "Build 31 min, planned 25" in narrow
     shown = browser_read(place)
     label = shown["display"]["work"]["run:form-1"]
-    assert (label["label"], label["color"], label["state"]) == ("Running 31 min, planned 25", "low", "Running")
+    assert (label["label"], label["color"], label["state"]) == ("Build 31 min, planned 25", "low", "Build")
     assert shown["data"]["runs"][0]["state"] == "overdue"
     place.run("form-2", "river", shop, "Receipts", minutes=15001, expected=15000)
     lines = drawn(report(place), 28).splitlines()
-    assert any("15001 min, planned 15000" in line for line in lines)
+    assert "Build 15001 min, planned 15000" in " ".join(line.strip("│ ") for line in lines)
     assert any("■ Receipts" in line for line in lines)
 
 

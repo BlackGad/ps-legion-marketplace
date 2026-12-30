@@ -469,22 +469,24 @@ def test_print_guardian_launch_has_no_receipt(tmp_path: Path, monkeypatch: pytes
     assert start_launch(launch, stores=Stores(tmp_path)) == 0
 
 
-@pytest.mark.parametrize("on", [False, True])
-def test_the_launch_receipt_keeps_whether_the_story_was_on(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, on: bool) -> None:
+@pytest.mark.parametrize("on", [None, False, True])
+def test_receipt_has_no_story_switch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, on: bool | None) -> None:
     save_agents(tmp_path, agent("claude-a", tmp_path / "config", tool_id="claude", command=sys.executable))
     path = settings_path(tmp_path)
-    path.write_text(json.dumps({**json.loads(path.read_text(encoding="utf-8")), "guardian_story": on}), encoding="utf-8")
+    if on is not None:
+        path.write_text(json.dumps({**json.loads(path.read_text(encoding="utf-8")), "guardian_story": on}), encoding="utf-8")
     launch = guardian_launch(tmp_path, "claude-a", [])
     opened = []
 
     def account(*_args: object, before_start: Callable[[dict[str, str]], None], **_kwargs: object) -> int:
         before_start({LAUNCH_ID: launch.launch_id})
-        opened.append(read_guardian_launch(tmp_path, launch.launch_id))
+        opened.append(json.loads(launch_path(tmp_path, launch.launch_id).read_bytes()))
         return 0
 
     monkeypatch.setattr(_start, "run_account", account)
     assert start_launch(launch, stores=Stores(tmp_path)) == 0
-    assert [receipt.story_on for receipt in opened if receipt] == [on]
+    assert len(opened) == 1
+    assert "storyOn" not in opened[0]
 
 
 @pytest.mark.integration

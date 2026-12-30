@@ -20,7 +20,7 @@ from dashboard_home import (
 from legion.cli._dashboard_page import DashboardPage
 from legion.console import ListPiece
 from legion.console._box_grid import BoxGrid
-from legion.core._home import repo_key, settings_path
+from legion.core._home import repo_key
 from legion.core._launch_writer import publish_launch
 from legion.host._dashboard_door import PAGE
 from prompt_toolkit.input import PipeInput
@@ -124,6 +124,7 @@ page.createElement = tag => {
   return node;
 };
 globalThis.document = page;
+page.createElementNS = (_namespace, tag) => page.createElement(tag);
 globalThis.window = anything();
 let hashchange;
 window.addEventListener = (name, handler) => { if (name === "hashchange") hashchange = handler; };
@@ -296,6 +297,10 @@ process.once("beforeExit", async () => {
 });
 process.on("exit", () => {
   const drawn = {projects: projects(), descriptions: descriptions(), texts: strings("textContent"), links: strings("href"), classes: strings("className")};
+  drawn.signs = made.slice(shown).filter(node => node.tag === "svg").map(node => ({
+    ...node.attributes,
+    parts: made.filter(part => part.parentElement === node).map(part => [part.tag, part.attributes]),
+  }));
   drawn.tags = strings("tag");
   drawn.released = released;
   drawn.pinRequests = pinRequests;
@@ -715,9 +720,7 @@ def test_titles_descriptions_story_and_needs_stay_plain(tmp_path: Path, monkeypa
     (folder / "goal.md").write_text("> # Real heading\n", encoding="utf-8")
     launch = place.launch("river", "Requests", shop)
     place.handoff(launch.session_id, "- shop: **Need**")
-    settings_path(place.home).parent.mkdir(parents=True, exist_ok=True)
-    settings_path(place.home).write_text('{"schemaVersion": 1, "agents": [], "guardian_story": true}', "utf-8")
-    publish_launch(place.home, replace(launch, story_on=True, story="**The story**", story_at=time.time()))
+    publish_launch(place.home, replace(launch, story="**The story**", story_at=time.time()))
     key = repo_key(shop)
     result = opened(
         tmp_path,
@@ -1079,15 +1082,42 @@ def test_the_browser_draws_each_page_and_its_older_lines(tmp_path: Path, monkeyp
 
 
 @pytest.mark.integration
+def test_plan_can_review_a_commit(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("PATH", str(tmp_path))
+    place = DashboardHome(tmp_path)
+    place.guardian("River")
+    shop = place.project("shop")
+    place.run("plan-1", "river", shop, "Decide how filters work", mode="review", kind="plan")
+    place.run("build-1", "river", shop, "Add the filters", kind="build")
+    place.run("check-1", "river", shop, "Fresh eyes on the filters", kind="check")
+    place.run("old-1", "river", shop, None)
+    place.change("UPDATE dispatches SET request = json_remove(request, '$.kind', '$.task') WHERE id = 'old-1'")
+    address = repo_key(shop)
+
+    reading = browser_read(place, address)
+    result = opened(tmp_path, stored=json.dumps({"key": "k", "by": "project", "selection": f"project:{address}"}), answer=reading)
+    assert "Decide how filters work" in result["texts"]
+    assert any(word.startswith("Plan ") for word in result["texts"])
+    assert "Untitled run" in result["texts"]
+    assert any(word.startswith("Work ") for word in result["texts"])
+    signs = {sign["aria-label"]: (sign["class"], sign["parts"]) for sign in result["signs"]}
+    assert all(sign["viewBox"] == "0 0 16 16" and sign["role"] == "img" for sign in result["signs"])
+    assert signs == {
+        "Plan": ("run-kind-sign id", [["path", {"d": "M6 4h7.5M6 8h7.5M6 12h5"}], ["path", {"d": "M2.6 4h.3M2.6 8h.3M2.6 12h.3", "stroke-width": 2}]]),
+        "Build": ("run-kind-sign running", [["circle", {"cx": 8, "cy": 8, "r": 6.2}], ["path", {"d": "M6.6 5.4l4 2.6-4 2.6z", "fill": "currentColor", "stroke": "none"}]]),
+        "Check": ("run-kind-sign review", [["path", {"d": "M1.5 8S4 3.8 8 3.8 14.5 8 14.5 8 12 12.2 8 12.2 1.5 8 1.5 8z"}], ["circle", {"cx": 8, "cy": 8, "r": 1.9}]]),
+    }
+    assert "In progress" not in result["texts"]
+
+
+@pytest.mark.integration
 def test_the_browser_draws_now_as_story_windows_and_runs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("PATH", str(tmp_path))
     place = DashboardHome(tmp_path)
     place.guardian("River")
     shop = place.project("shop")
     launch = place.launch("river", "Requests", shop)
-    settings_path(place.home).parent.mkdir(parents=True, exist_ok=True)
-    settings_path(place.home).write_text('{"schemaVersion": 1, "agents": [], "guardian_story": true}', "utf-8")
-    publish_launch(place.home, replace(launch, story_on=True, story="First.\nSecond.", story_at=time.time(), working=False))
+    publish_launch(place.home, replace(launch, story="First.\nSecond.", story_at=time.time(), working=False))
     place.run("cards-1", "river", shop, "Test cards")
 
     result = opened(tmp_path, stored=json.dumps({"key": "k", "by": "project", "selection": f"project:{repo_key(shop)}"}), answer=browser_read(place, repo_key(shop)))
@@ -1103,15 +1133,13 @@ def two_stories(tmp_path: Path, *, apart: float = 60) -> tuple[DashboardHome, st
     place = DashboardHome(tmp_path)
     place.guardian("River")
     shop = place.project("shop")
-    settings_path(place.home).parent.mkdir(parents=True, exist_ok=True)
-    settings_path(place.home).write_text('{"schemaVersion": 1, "agents": [], "guardian_story": true}', "utf-8")
     windows = [place.launch("river", "Requests", shop), place.launch("river", "Receipts", shop, pid=os.getppid())]
     now = time.time()
-    publish_launch(place.home, replace(windows[0], story_on=True, story="Told first.", story_at=now - apart))
+    publish_launch(place.home, replace(windows[0], story="Told first.", story_at=now - apart))
     uids = [f"chat:{window.session_id}:{window.conversation_id}" for window in windows]
     kept = json.dumps({"key": "k", "by": "project", "selection": f"project:{repo_key(shop)}"})
     before = browser_read(place, repo_key(shop))
-    publish_launch(place.home, replace(windows[1], story_on=True, story="Told later.", story_at=now))
+    publish_launch(place.home, replace(windows[1], story="Told later.", story_at=now))
     return place, kept, uids, {"answer": before, "then": browser_read(place, repo_key(shop))}
 
 

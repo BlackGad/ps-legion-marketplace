@@ -34,6 +34,7 @@ from uuid import uuid4
 from pydantic import (
     BaseModel,
     Field,
+    field_validator,
     model_validator,
 )
 
@@ -106,7 +107,6 @@ DispatchId = Annotated[str, Field(pattern=f"^{NAME_PATTERN}$", max_length=64)]
 AccountName = Annotated[str, Field(pattern=f"^{NAME_PATTERN}$")]
 ExpectedMinutes = Annotated[int, Field(gt=0)]
 ONE_LINE_PATTERN = r"^[^\r\n]+$"
-TaskTitle = Annotated[str, Field(pattern=ONE_LINE_PATTERN)]
 Intent = Annotated[
     str,
     Field(max_length=200, pattern=ONE_LINE_PATTERN, description="One or two plain sentences on why the run is needed and what it changes."),
@@ -126,9 +126,18 @@ class Request(BaseModel, extra="forbid"):
     commit: Annotated[str, Field(min_length=1, description="Commit to review. Omit for a build.")] | None = None
     resume: DispatchId | None = None
     expected_minutes: ExpectedMinutes | None = None
-    task: TaskTitle | None = None
+    kind: _journal.RunKind = Field(description="Research gives an answer. Plan gives something to decide on. Build gives a working change or repair. Check gives a verdict from fresh eyes.")
+    task: str = Field(description="The outcome the owner gets, in one nonblank line of plain words.")
     task_key: TaskKey | None = None
     attachments: list[Path] = Field(default=[], description="Absolute host paths of files to supply in the member's inbox.")
+
+    @field_validator("task")
+    @classmethod
+    def check_title(cls, value: str) -> str:
+        title = value.strip()
+        if not title or value.splitlines() != [value]:
+            raise ValueError("Give the title as one line with words in it.")
+        return title
 
     @model_validator(mode="after")
     def check_worktree_requirement(self) -> Self:
@@ -656,7 +665,7 @@ def _limited_launch(plan: _Plan, request: Request, layout: RunLayout, destinatio
             "GIT_CONFIG_KEY_0": "commit.gpgsign",
             "GIT_CONFIG_VALUE_0": "false",
         }
-        fields["commit_title"] = request.task or request.id
+        fields["commit_title"] = request.task
     return fields
 
 
@@ -767,6 +776,7 @@ def _reserve_and_spawn(
             worktree_key=key,
             brief=str(request.brief),
             task=request.task,
+            kind=request.kind,
             task_key=request.task_key,
             intent=request.intent,
             report=str(report),

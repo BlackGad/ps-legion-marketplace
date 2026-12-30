@@ -48,6 +48,7 @@ DESCRIPTOR_PROBLEM = finding(
     "Replace this Legion installation with a clean copy from a trusted release and restart the session",
 )
 RETIRED_SETTINGS = {
+    "guardian_story": "The Guardian story is now always on. Legion removed the old option and kept a copy.",
     "channels": "Legion removed the old channel settings and kept a copy. To connect Telegram again, open Channels.",
 }
 UPDATE_SETTINGS = "Update Legion to a release that supports this settings format"
