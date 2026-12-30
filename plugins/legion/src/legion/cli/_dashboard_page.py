@@ -13,8 +13,9 @@ from legion.reports._dashboard import DashboardReport
 from legion.reports._dashboard_view import dashboard_book
 from legion.reports._report import ReportError
 from legion.services.artifacts._address import artifact_address
-from legion.services.artifacts._packs import PIN_FAILED
 from legion.services.dashboard._reader import DashboardReader, UnknownDashboardPageError
+
+_PIN_FAILED = "The pin could not be saved. Try again."
 
 
 class DashboardPage:
@@ -30,12 +31,12 @@ class DashboardPage:
     def pin(self, place: str, pinned: bool) -> str:
         address = artifact_address(place)
         if not address or not address[1] or address[2]:
-            return PIN_FAILED
+            return _PIN_FAILED
         owner, pack, _ = address
         try:
             DashboardReader(self.report.stores, self.report.letters).packs_of(owner).change(pack, pinned=pinned)
         except (ValueError, OSError):
-            return PIN_FAILED
+            return _PIN_FAILED
         return ""
 
     def browse(self, place: str) -> str:

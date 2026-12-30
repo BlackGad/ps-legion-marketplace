@@ -62,7 +62,6 @@ _INDEX_NAME = "This name belongs to the pack itself. Choose another one."
 _TAKEN = "The pack already has a file with this name. Replace that file or choose another name."
 _GUARDIAN_WORK = "A Guardian's own pack belongs to no project, so it has no work item."
 BUSY = "Another session is changing files here. Try again."
-PIN_FAILED = "The pin could not be saved. Try again."
 _INVALID_FIELDS = {
     "title": "Give the pack a title of 1 to 60 characters on one line.",
     "description": "Keep the description on one line, up to 200 characters. Put longer text in a file.",
@@ -93,25 +92,20 @@ def _key(name: str) -> str:
     return unicodedata.normalize("NFC", name).casefold()
 
 
-class PackError(ValueError):
-    # The message is safe to show to the owner.
-    pass
-
-
-class PackNotFoundError(PackError):
+class PackNotFoundError(ValueError):
     # The pack or its owner is gone.
     pass
 
 
-def _busy(name: str) -> PackError:
-    return PackError(f"{name} is open in another program. Close it and try again.")
+def _busy(name: str) -> ValueError:
+    return ValueError(f"{name} is open in another program. Close it and try again.")
 
 
 def _write(target: Path, write: Callable[[IO[bytes]], object], *, verify: Callable[[], bool] | None = None) -> None:
     try:
         retry_busy(lambda: atomic_write(target, write, verify=verify))
     except FileChangedError:
-        raise PackError(_TAKEN) from None
+        raise ValueError(_TAKEN) from None
     except PermissionError:
         raise _busy(target.name) from None
 
@@ -183,7 +177,7 @@ class Packs:
 
     def _check_folder(self) -> None:
         if not owner_path_safe(self.folder, self.boundary):
-            raise PackError(_LINK)
+            raise ValueError(_LINK)
 
     @contextmanager
     def _changing(self) -> Iterator[None]:
@@ -199,7 +193,7 @@ class Packs:
                 check_anchor()
                 yield
         except GuardBusyError:
-            raise PackError(BUSY) from None
+            raise ValueError(BUSY) from None
 
     def _folders(self) -> Iterator[Path]:
         if owner_path_safe(self.folder, self.boundary) and self.folder.is_dir():
@@ -220,7 +214,7 @@ class Packs:
             raise PackNotFoundError(_NO_PACK)
         path = self.folder / identifier
         if not owner_path_safe(path, self.boundary):
-            raise PackError(_LINK)
+            raise ValueError(_LINK)
         if not path.is_dir():
             raise PackNotFoundError(_NO_PACK)
         return path
@@ -238,7 +232,7 @@ class Packs:
                 raise ValueError
         except (OSError, ValueError):
             note = " Look at the file before you change this pack." if changing else ""
-            raise PackError(f"The index of pack {folder.name} is damaged.{note}") from None
+            raise ValueError(f"The index of pack {folder.name} is damaged.{note}") from None
         if changing and None in entries.values():
             raise _entry_problem(folder)
         return index
@@ -349,12 +343,8 @@ class Packs:
             folder = self._path(identifier)
             entries = _entries(folder)
             index = self._index(folder, entries, changing=True)
-            if not any(value is not None for value in fields.values()):
-                return {"pack": self._pack(folder, index, entries)}
             updated = self._updated(index.model_dump(), fields)
-            if fields.keys() == {"pinned"} and updated == index:
-                return {"pack": self._pack(folder, index, entries)}
-            return self._save(folder, updated, entries, fields)
+            return self._save(folder, updated, entries, fields, changed=updated != index)
 
     def _updated(self, values: dict[str, object], fields: dict[str, object]) -> _Index:
         if fields.get("workItem") not in (None, "") and self.guardian:
@@ -372,8 +362,9 @@ class Packs:
             field = str(error.errors()[0]["loc"][0])
             raise ValueError(_INVALID_FIELDS[field]) from None
 
-    def _save(self, folder: Path, index: _Index, entries: dict[str, os.stat_result | None], fields: dict[str, object]) -> dict[str, object]:
-        _write(folder / _INDEX, lambda target: target.write(index.model_dump_json(exclude_none=True).encode()))
+    def _save(self, folder: Path, index: _Index, entries: dict[str, os.stat_result | None], fields: dict[str, object], *, changed: bool = True) -> dict[str, object]:
+        if changed:
+            _write(folder / _INDEX, lambda target: target.write(index.model_dump_json(exclude_none=True).encode()))
         result: dict[str, object] = {"pack": self._pack(folder, index, entries)}
         if fields.get("tags") is not None:
             result["tagsInUse"] = self.list()["tagsInUse"]

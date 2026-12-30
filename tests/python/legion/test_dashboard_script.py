@@ -103,6 +103,7 @@ page.createElement = tag => {
   };
   node.nextElementSibling = null;
   node.focus = () => focused.push(node.dataset.id);
+  node.scrollIntoView = options => pinScrolls.push([node.dataset.id, options]);
   return node;
 };
 globalThis.document = page;
@@ -116,6 +117,7 @@ globalThis.location = {hash: scenario.hash, pathname: "/dashboard"};
 globalThis.setTimeout = () => 0;
 let releaseFile, releaseView;
 const pinRequests = [];
+const pinScrolls = [];
 globalThis.fetch = async (path, options) => {
   requests.push([path, options.headers.Authorization]);
   if (scenario.service === "gone") throw new TypeError("gone");
@@ -165,7 +167,11 @@ process.once("beforeExit", async () => {
       button.parentElement.querySelector = selector => made.find(node => node.parentElement === button.parentElement && node.className === selector.slice(1));
       const row = button.parentElement.querySelector(".row");
       if (row) row.closest = () => null;
-      if (scenario.pin) await button.onclick();
+      if (scenario.pin) {
+        await button.onclick({detail: scenario.pinDetail});
+        await new Promise(resolve => setImmediate(resolve));
+        if (scenario.secondPin) await find(scenario.secondPin).onclick({detail: 2});
+      }
       else keydown({key:"ArrowDown", preventDefault:() => {}});
     }
   }
@@ -236,6 +242,7 @@ process.on("exit", () => {
   drawn.tags = strings("tag");
   drawn.released = released;
   drawn.pinRequests = pinRequests;
+  drawn.pinScrolls = pinScrolls;
   drawn.stars = made.filter(node => node.className === "pack-pin").map(node => [node.tag, node.attributes["aria-label"], node.attributes["aria-pressed"], node.textContent, node.parentElement.tag]);
   drawn.media = made.filter(node => ["img", "audio", "video", "iframe"].includes(node.tag)).map(node => ({
     tag:node.tag, src:node.src, controls:node.controls === true, autoplay:node.autoplay === true, attributes:node.attributes,
@@ -1136,8 +1143,8 @@ def artifact_page(tmp_path: Path) -> tuple[DashboardHome, Path, str, str, dict]:
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize("saved", [True, False])
-def test_the_star_says_its_name_and_state_and_keeps_focus(tmp_path: Path, saved: bool) -> None:
+@pytest.mark.parametrize(("saved", "keyboard"), [(True, True), (False, False), (True, False)])
+def test_the_star_says_its_name_and_state_and_keeps_focus(tmp_path: Path, saved: bool, keyboard: bool) -> None:
     place, source, address, _, steps = artifact_page(tmp_path)
     other = "20260501-100200-b002"
     write_json(source.parent.parent / other / "index.json", {"title": "Later", "pinned": True})
@@ -1146,10 +1153,19 @@ def test_the_star_says_its_name_and_state_and_keeps_focus(tmp_path: Path, saved:
     after = browser_read(place, address)
     pack = f"{address}/{PACK}"
     star = f"pin:{pack}"
-    result = opened(tmp_path, answer=before, stored=steps["stored"], pin=star, pinAnswer=after if saved else None)
+    result = opened(
+        tmp_path,
+        answer=before,
+        stored=steps["stored"],
+        pin=star,
+        pinDetail=0 if keyboard else 1,
+        pinAnswer=after if saved else None,
+        secondPin=f"pin:{address}/{other}" if saved and not keyboard else None,
+    )
     assert result["stars"][:2] == [["button", "Pin Later", "true", "★", "div"], ["button", "Pin Evidence", "false", "☆", "div"]]
     route = "/dashboard/pin?" + urlencode({"place": pack, "pinned": "true"})
     assert result["pinRequests"] == [[route, "POST", "same-origin", None]]
+    assert result["pinScrolls"] == ([[star, {"block": "nearest"}]] if keyboard else [])
     assert [route, "Bearer k"] in result["requests"]
     if saved:
         assert result["stars"][2] == ["button", "Pin Evidence", "true", "★", "div"]

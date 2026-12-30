@@ -17,8 +17,8 @@ nav small { font-size:12px; flex-shrink:0; max-width:65% }
 .quiet { color:var(--quiet) }
 main { padding:18px 20px; overflow:auto }
 #status, #panel-status, #notice, .low { color:var(--low) }
-/* A read failure stays in sight while the page or the panel scrolls. */
-#status:not(:empty), #panel-status:not(:empty) { position:sticky; top:-18px; z-index:2; padding:6px 0; background:var(--background) }
+#page-status, #panel-status:not(:empty) { position:sticky; top:-18px; z-index:2; background:var(--background) }
+#status:not(:empty), #notice:not(:empty), #panel-status:not(:empty) { padding:6px 0 }
 #panel-status:not(:empty) { background:var(--panel) }
 header { margin-bottom:14px }
 header > div:first-child { display:flex; gap:12px; align-items:baseline }
@@ -188,5 +188,5 @@ li .row { border:0; margin:0; padding:3px 0; font-size:13.5px }
   dialog { width:100% }
   #panel-edge { display:none }
   main, footer { padding:10px }
-  #status:not(:empty) { top:-10px }
+  #page-status { top:-10px }
 }
