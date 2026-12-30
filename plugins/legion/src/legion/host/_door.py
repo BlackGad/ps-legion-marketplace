@@ -88,6 +88,7 @@ def open_app(
         dashboard = DashboardDoor(stores, letters, dashboard_worker, clock, limits_worker=limits_worker, file_worker=file_worker)
         resources.callback(dashboard.stop_limits)
         dashboard.mount(app)
+        app.add_api_route("/limits", dashboard.limits, methods=["GET"], response_class=JSONResponse)
 
         def stop_events() -> None:
             dashboard.stop_limits()

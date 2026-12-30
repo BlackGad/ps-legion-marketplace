@@ -17,6 +17,9 @@ from legion.console import (
     Table,
     View,
 )
+from legion.console._box import Box
+from legion.console._box_grid import BoxGrid
+from legion.console._box_row import BoxRow
 from legion.console._style import SEPARATOR
 from legion.core._skill_limits import load_limits
 from legion.core._settings_models import ToolDescriptor
@@ -215,6 +218,7 @@ class BrowserLimitLine(BaseModel):
 
 class BrowserSubscription(BaseModel):
     name: str
+    tool: str
     color: str | None
     mates: list[str]
     status: str | None
@@ -222,6 +226,16 @@ class BrowserSubscription(BaseModel):
     windows: list[BrowserLimitLine]
     paid: BrowserLimitLine | None
     blocked: BlockedReset | None
+
+
+class DashboardLimits(BaseModel):
+    read_at: datetime | None = None
+    subscriptions: list[BrowserSubscription] | None = None
+    failed: bool = False
+
+    @property
+    def compact(self) -> bool:
+        return len(self.subscriptions or []) >= 7
 
 
 def _browser_reason(report: AccountLimits) -> str | None:
@@ -248,7 +262,10 @@ def _browser_line(label: str, row: LimitRow, now: datetime, *, clock_only: bool 
 def browser_limits(reports: list[AccountLimits], now: datetime) -> list[BrowserSubscription]:
     tools = account_tools(report.tool for report in reports)
     subscriptions = []
-    for report in _subscriptions(reports):
+    accounts: dict[tuple[str, str], AccountLimits] = {}
+    for report in reports:
+        accounts.setdefault((report.tool, report.account), report)
+    for report in sorted(accounts.values(), key=lambda item: (item.tool, item.account.casefold(), item.account)):
         descriptor = tools.get(report.tool)
         status = _subscription_status(report)
         windows = []
@@ -259,6 +276,7 @@ def browser_limits(reports: list[AccountLimits], now: datetime) -> list[BrowserS
         subscriptions.append(
             BrowserSubscription(
                 name=report.account,
+                tool=report.tool,
                 color=descriptor.account_color if descriptor else None,
                 mates=_mates(report),
                 status=status,
@@ -269,6 +287,43 @@ def browser_limits(reports: list[AccountLimits], now: datetime) -> list[BrowserS
             )
         )
     return subscriptions
+
+
+def dashboard_limits_view(reading: DashboardLimits, now: datetime) -> list[Lines | BoxGrid]:
+    subscriptions = reading.subscriptions or []
+    if not subscriptions and not reading.failed:
+        return []
+    heading = "Limits"
+    if reading.read_at:
+        minutes = max(0, int((now - reading.read_at).total_seconds() // 60))
+        heading += f" · read {minutes} min ago" if minutes else " · read just now"
+    if reading.failed:
+        heading += " · Limits read failed."
+    tools = account_tools(item.tool for item in subscriptions)
+    boxes = []
+    for item in subscriptions:
+        title = account_cell(item.name, item.tool, tools.get(item.tool))
+        rows = []
+        details: list[Cell] = [title]
+        if item.blocked:
+            rows.append(BoxRow(_reset(item.blocked.reset_at, now, blocked=True)))
+        if item.status:
+            rows.append(BoxRow(Cell(item.status, role="muted")))
+        for fact in [*item.windows, *([item.paid] if item.paid else [])]:
+            value = _percentage(f"{fact.percent}%", bar=True) if fact.percent is not None else Cell(fact.text)
+            note = _reset(fact.reset_at, now, clock_only=fact.label == "5 hours") if fact.reset_at else Cell(fact.reset_note or "", role="muted")
+            notes = [note] if fact.reset_at or fact.reset_note else []
+            rows.append(BoxRow(Cell(fact.label, role="muted"), value, notes))
+        details.extend(Cell(f"↳ {mate}", role="muted") for mate in item.mates)
+        if item.reason:
+            details.append(Cell(item.reason, role="muted"))
+        for row in rows:
+            details.extend([Cell(parts=[row.label, Cell(" "), row.value]), *row.notes])
+        boxes.append(Box(f"limit:{item.tool}:{item.name}", title, rows, detail=View([Lines(details)]), separate=not reading.compact))
+    pieces: list[Lines | BoxGrid] = [Lines([Cell(heading, role="muted")])]
+    if boxes:
+        pieces.append(BoxGrid([boxes], box_width=33))
+    return pieces
 
 
 _DETAIL_HEADERS = ["Account", "Tool", "Plan", "Window", "Left", "Resets at", "Status"]

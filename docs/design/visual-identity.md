@@ -1006,7 +1006,7 @@ Service ────────────────────────
 
 **Built.** The live browser shares the terminal palette. Browser sections have quiet headings and row rules. Only current Needs you requests tint their section. When there are no current requests the section starts with one quiet line. The terminal draws the current requests in an amber frame and keeps the other frames grey. The page list counts running work and current requests.
 
-**Built:** the Project overview in the browser and terminal. **Not built:** the All work overview and the list and preview changes for Goals, Backlog, Artifacts and History. The decisions on individual features still apply where a whole drawing is **proposed**. What is undecided stands under [Open points](#open-points).
+**Built:** the Project overview and the Limits boxes in the browser and terminal. **Not built:** the All work overview and the list and preview changes for Goals, Backlog, Artifacts and History. The decisions on individual features still apply where a whole drawing is **proposed**. What is undecided stands under [Open points](#open-points).
 
 **Built.** The current layout shows the [milestone in work and the paused and planned goal counts](dashboard.md#one-project), and [what a window on Stand by is waiting for](dashboard.md#each-window).
 

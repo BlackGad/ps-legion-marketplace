@@ -497,6 +497,8 @@ When you dispatch from the same checkout again, Legion moves a settled and close
 
 #### Account limits
 
+In the live dashboard, All work shows one Limits box per account in provider order. The browser and terminal share the service reading. Open Limits for pool details and reasons when capacity is unknown.
+
 `legion limits [--id <id>]... [--details] [--json] [--no-color] [--width <columns>]` checks quota. Repeat `--id` to select accounts. Bare text selects all configured accounts. JSON requires explicit IDs when accounts exist and puts the readings in `data`. A bare read with no accounts gives the add-account hint in text and an empty array in JSON. `--details` applies to text output. Limits JSON carries the count of running members per account.
 
 The default table shows Account, 5 hours, Week, Month and Paid. The dot and account name use the tool's colour when available. The tool name identifies the account in plain text or beside an uncoloured dot. Each quota window shows a bar and percentage left, with `!` below 25%. A countdown rounded up and the local reset sit below the bar. Shared accounts begin on the next line, beside the reset. The five-hour reset shows 24-hour time. Other windows show the weekday with the time, or the weekday with the date when the reset is over a week away. A narrow table drops the local reset first and then the bar. A known percentage with no reset shows `not started`, and a missing window shows `–`. Paid shows the percentage left, a credit balance, or a muted status such as `off` or `no credits`. An account-wide restriction shows its own countdown. A block without a reading shows `unknown` and points to `legion limits --details`.

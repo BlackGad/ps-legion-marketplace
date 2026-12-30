@@ -1193,58 +1193,62 @@ function showQuotaCountdown(parent, at) {
 }
 
 function quotaBlock(parent, subscription, expanded) {
-  const name = element("b", parent, "● " + subscription.name);
-  if (subscription.color) name.style.color = subscription.color;
+  const name = element("div", parent, null, "an");
+  accountDot(name, subscription.color);
+  name.append(subscription.name);
   if (subscription.blocked) {
     const blocked = subscription.blocked;
-    const when = element("div", parent, null, "quota-when muted");
+    const when = element("small", parent, null, "quota-when");
     element("span", when, blocked.out, blocked.role);
     when.append(blocked.until + " ");
     showQuotaCountdown(when, blocked.reset_at);
   }
   if (expanded) {
-    for (const mate of subscription.mates) element("div", parent, "↳ " + mate, "quota-mate meta");
+    for (const mate of subscription.mates) element("small", parent, "↳ " + mate);
   }
-  if (subscription.status) element("div", parent, subscription.status, "meta");
-  if (expanded && subscription.reason) element("div", parent, subscription.reason, "meta");
+  if (subscription.status) element("small", parent, subscription.status);
+  if (expanded && subscription.reason) element("small", parent, subscription.reason);
   for (const fact of [...subscription.windows, subscription.paid].filter(Boolean)) {
-    const line = element("div", parent, null, "quota-line muted");
+    const style = fact.role === "low" ? " low" : fact.role === "empty" ? " out" : "";
+    const line = element("div", parent, null, "lb" + style);
     element("span", line, fact.label);
-    if (fact.percent !== null) progress(line, fact.percent, 100, fact.role);
-    const warning = fact.role === "low" || fact.role === "empty";
-    element(fact.percent === null ? "span" : "b", line, fact.text + (warning ? " !" : ""), "quota-value " + fact.role);
+    if (fact.percent !== null) {
+      const bar = element("u", line);
+      element("i", bar).style.width = Math.max(0, Math.min(100, fact.percent)) + "%";
+      bar.setAttribute("aria-hidden", "true");
+    }
+    element(fact.percent === null ? "span" : "b", line, fact.text + (style ? " !" : ""), "quota-value");
     if (fact.reset_at) {
-      const when = element("div", line, null, "quota-when");
+      const when = element("small", line);
       showQuotaCountdown(when, fact.reset_at);
       when.append(" · " + fact.reset);
     } else if (fact.reset_note) {
-      element("div", line, fact.reset_note, "quota-when");
+      element("small", line, fact.reset_note);
     }
   }
 }
 
-function drawLimits(counts) {
-  const old = counts.nextElementSibling;
-  const focused = old?.classList.contains("quota") && old.contains(document.activeElement);
-  if (old?.classList.contains("quota")) old.remove();
+function drawLimits(card) {
+  const focused = card.contains(document.activeElement);
   const subscriptions = quota?.subscriptions;
-  if (subscriptions?.length === 0 && !quotaFailed) {
+  card.replaceChildren();
+  card.hidden = subscriptions?.length === 0 && !quotaFailed;
+  if (card.hidden) {
     if (opened === "limits") closePanel();
-    if (focused) counts.querySelector("button").focus({preventScroll:true});
+    if (focused) find(selection).focus({preventScroll:true});
     return;
   }
-  const card = widget(view, "limits", "Limits", () => {
+  const heading = element("h2", card, null, "lh");
+  const render = () => {
     title("Limits", "What is left on each account");
-    element("div", details, quotaStatus(), "meta quota-status");
-    for (const subscription of subscriptions || []) quotaBlock(element("div", details, null, "tile quota-tile"), subscription, true);
-  });
-  card.className = "quota";
-  counts.after(card);
-  const header = card.querySelector("h2");
-  header.classList.add("split");
-  element("span", header, quotaStatus(), "quota-status");
-  const blocks = element("div", card, null, "quota-blocks");
-  for (const subscription of subscriptions || []) quotaBlock(element("div", blocks), subscription, false);
+    const limits = element("div", details, null, "limits");
+    element("small", limits, quotaStatus(), "quota-status");
+    for (const subscription of subscriptions || []) quotaBlock(element("div", limits, null, "ab"), subscription, true);
+  };
+  opener(heading, "limits", "Limits", render);
+  element("span", heading, quotaStatus(), "quota-status");
+  const boxes = element("div", card, null, "lims");
+  for (const subscription of subscriptions || []) quotaBlock(element("div", boxes, null, quota.compact ? "ab sm" : "ab"), subscription, false);
   if (focused) find("limits").focus({preventScroll:true});
 }
 
@@ -1262,7 +1266,7 @@ function allWork() {
   }
   counter("running", work.filter(active));
   counter("to close", work.filter(toClose));
-  drawLimits(counts);
+  drawLimits(element("section", view, null, "limits"));
   needsWidget(view, null, true);
   if (!data.letters || data.letters.length) inboxWidget(view);
   const {left, right} = columns(true);
@@ -1454,9 +1458,9 @@ async function readLimits() {
     quotaReading = false;
     if (attempt === opening) {
       quotaDue = performance.now() + delay;
-      const counts = view.querySelector(".counts");
-      if (delay === limitsInterval && counts) {
-        drawLimits(counts);
+      const card = view.querySelector(".limits");
+      if (delay === limitsInterval && card) {
+        drawLimits(card);
         if (opened === "limits") showPanel(find("limits"));
       }
     }

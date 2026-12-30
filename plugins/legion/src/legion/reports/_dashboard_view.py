@@ -35,6 +35,7 @@ from legion.reports._dashboard_work import (
     roadmap_status,
 )
 from legion.reports._inbox_view import count_text
+from legion.reports._limits_view import DashboardLimits, dashboard_limits_view
 from legion.reports._name_cells import activity_cell
 from legion.services.dashboard._models import (
     Dashboard,
@@ -188,7 +189,7 @@ def _under_work(cells: WorkCells, group: Group, items: list[Work]) -> bool | Non
     return any(item.state in UNDER_WORK if isinstance(item, DashboardRun) else activity_cell(item.last_activity, cells.data.read_at).role == "recent" for item in items)
 
 
-def _all(cells: WorkCells, by: str, *, printed: bool = False) -> View:
+def _all(cells: WorkCells, by: str, *, printed: bool = False, limits: DashboardLimits | None = None) -> View:
     data = cells.data
     repairs = guardian_repair_ids(data)
     needs = needs_box(cells, data.needs, overview=True, printed=printed)
@@ -232,6 +233,8 @@ def _all(cells: WorkCells, by: str, *, printed: bool = False) -> View:
     pieces.append(BoxGrid([[needs]]))
     if data.letters or data.letters is None:
         pieces.append(BoxGrid([[_inbox(cells)]]))
+    if limits is not None:
+        pieces.extend(dashboard_limits_view(limits, data.read_at))
     if any(grid.columns):
         pieces.append(grid)
     if not cells.work and data.known:
@@ -338,7 +341,7 @@ def _page(cells: WorkCells, project: DashboardProject, page: str, details: Proje
     return View([Lines([Cell(f"{project.name} › {page.title()}", role="id")]), *problems, body])
 
 
-def dashboard_book(data: Dashboard) -> WidgetBook:
+def dashboard_book(data: Dashboard, *, limits: DashboardLimits | None = None) -> WidgetBook:
     cells = WorkCells(data)
     repairs = guardian_repair_ids(data)
     artifacts = artifact_rows(data)
@@ -399,6 +402,6 @@ def dashboard_book(data: Dashboard) -> WidgetBook:
         if details and selected in pages:
             project, page = pages[selected]
             return _page(cells, project, page, details, packs)
-        return _focus(cells, groups[selected], packs) if selected in groups else _all(cells, "project")
+        return _focus(cells, groups[selected], packs) if selected in groups else _all(cells, "project", limits=limits)
 
     return WidgetBook(entries, view)

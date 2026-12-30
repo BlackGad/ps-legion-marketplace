@@ -39,6 +39,7 @@ from legion.reports._limits_view import (
     RESET_COUNTDOWN,
     RESET_UNITS,
     BrowserSubscription,
+    DashboardLimits,
     browser_limits,
 )
 from legion.reports._report import ReportError
@@ -168,12 +169,9 @@ class DashboardDoor:
             pending.add_done_callback(self.finish_limits)
         if self.limits_pending:
             return Response(status_code=202, headers=NO_STORE)
+        reading = DashboardLimits(read_at=self.limits_read_at, subscriptions=self.subscriptions, failed=self.limits_failed)
         return JSONResponse(
-            {
-                "read_at": self.limits_read_at.isoformat() if self.limits_read_at else None,
-                "subscriptions": [item.model_dump(mode="json") for item in self.subscriptions] if self.subscriptions is not None else None,
-                "failed": self.limits_failed,
-            },
+            reading.model_dump(mode="json") | {"compact": reading.compact},
             headers=NO_STORE | {"X-Content-Type-Options": "nosniff"},
         )
 

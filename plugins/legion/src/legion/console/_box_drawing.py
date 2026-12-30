@@ -164,6 +164,8 @@ def grid_columns(grid: BoxGrid, width: int, layout_width: int) -> list[list[Box]
 
 
 def draw_grid(grid: BoxGrid, width: int, layout_width: int, selected: str, draw: DrawCell, console: Console) -> list[Text]:
+    if grid.box_width:
+        return _box_rows(grid, width, selected, draw, console)
     columns = grid_columns(grid, width, layout_width)
     if not columns:
         return []
@@ -181,3 +183,21 @@ def draw_grid(grid: BoxGrid, width: int, layout_width: int, selected: str, draw:
             lane.extend(_box(box, available, selected, draw, console))
         lanes.append(lane)
     return [Text("  ").join(padded(line or Text(), available) for line, available in zip(row, widths, strict=True)) for row in zip_longest(*lanes)]
+
+
+def _box_rows(grid: BoxGrid, width: int, selected: str, draw: DrawCell, console: Console) -> list[Text]:
+    boxes = [box for column in grid.columns for box in column]
+    if not boxes:
+        return []
+    count = min(len(boxes), max(1, (width + 2) // (grid.box_width + 2)))
+    available = (width - 2 * (count - 1)) // count
+    lines: list[Text] = []
+    for start in range(0, len(boxes), count):
+        row = [_box(box, available, selected, draw, console) for box in boxes[start : start + count]]
+        height = max(map(len, row))
+        for box in row:
+            box[-1:-1] = [Text("│", style=_style.BORDER).append(" " * (available - 2)).append("│", style=_style.BORDER)] * (height - len(box))
+        if lines:
+            lines.append(Text())
+        lines.extend(Text("  ").join(padded(line, available) for line in cells) for cells in zip(*row, strict=True))
+    return lines

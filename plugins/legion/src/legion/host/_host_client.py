@@ -19,6 +19,7 @@ from legion.host._health import Health
 from legion.host._result import ALREADY_STOPPED, STOPPED, Result
 from legion.host._service_folder import ServiceFolder
 from legion.host._service_state import ServiceState
+from legion.reports._limits_view import DashboardLimits
 from legion.services.installation._update import installed_service_outdated
 from legion.services.status._models import ServiceReading, ServiceStatus
 
@@ -39,6 +40,21 @@ class HostClient:
                 return Health.model_validate_json(response.content)
         except (OSError, ValueError, httpx.HTTPError):
             return self._unanswered(stopped)
+
+    def dashboard_limits(self) -> DashboardLimits | None:
+        unavailable = DashboardLimits(failed=True)
+        state = self._published_state(ALREADY_STOPPED)
+        if isinstance(state, Result):
+            return unavailable
+        try:
+            with httpx.Client(timeout=1, trust_env=False) as client:
+                response = client.get(f"http://{state.address}/limits", headers={"Authorization": state.authorization})
+                if response.status_code == 202:
+                    return None
+                response.raise_for_status()
+                return DashboardLimits.model_validate_json(response.content)
+        except (OSError, ValueError, httpx.HTTPError):
+            return unavailable
 
     def dashboard_url(self) -> str | Result:
         stopped = Result(code=1, message=f"The dashboard needs the Legion service. Run `{register_hint(self.folder.home)}` to start it.")
