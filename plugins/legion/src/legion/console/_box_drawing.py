@@ -91,6 +91,17 @@ def _body_rows(box: Box, inner: int, selected: str, draw: DrawCell, console: Con
         else:
             lines.append(right_aligned(label, draw(value, inner), inner))
         notes = row.compact_notes if compact and row.compact_notes is not None else row.notes
+        if row.columns:
+            guardian, account = (draw(cell, inner) for cell in row.columns)
+            if inner >= 67:
+                meta_width = min(20, inner // 5)
+                label_width = inner - 2 * meta_width - 12
+                columns = padded(fitted(label, label_width - 1), label_width)
+                columns.append(padded(fitted(guardian, meta_width - 1), meta_width))
+                columns.append(padded(fitted(account, meta_width - 1), meta_width))
+                lines[-1] = right_aligned(columns, draw(value, inner), inner)
+            elif guardian.plain or account.plain:
+                notes = [*notes, Cell("  ", parts=[row.columns[0], Cell(" · "), row.columns[1]])]
         for note in () if box.timeline else notes:
             lines.extend([fitted(draw(note, inner), inner)] if row.fit_notes else _wrapped(note, inner, draw, console))
     return lines, pointed
@@ -154,6 +165,8 @@ def grid_columns(grid: BoxGrid, width: int, layout_width: int) -> list[list[Box]
 
 
 def draw_grid(grid: BoxGrid, width: int, layout_width: int, selected: str, draw: DrawCell, console: Console) -> list[Text]:
+    if grid.box_width:
+        return _box_rows(grid, width, selected, draw, console)
     columns = grid_columns(grid, width, layout_width)
     if not columns:
         return []
@@ -171,3 +184,23 @@ def draw_grid(grid: BoxGrid, width: int, layout_width: int, selected: str, draw:
             lane.extend(_box(box, available, selected, draw, console))
         lanes.append(lane)
     return [Text("  ").join(padded(line or Text(), available) for line, available in zip(row, widths, strict=True)) for row in zip_longest(*lanes)]
+
+
+def _box_rows(grid: BoxGrid, width: int, selected: str, draw: DrawCell, console: Console) -> list[Text]:
+    boxes = [box for column in grid.columns for box in column]
+    if not boxes:
+        return []
+    count = min(len(boxes), max(1, (width + 2) // (grid.box_width + 2)))
+    available = (width - 2 * (count - 1)) // count
+    rendered = [_box(box, available, selected, draw, console) for box in boxes]
+    padding = Text("│", style=_style.BORDER).append(" " * (available - 2)).append("│", style=_style.BORDER)
+    lines: list[Text] = []
+    for start in range(0, len(boxes), count):
+        row = rendered[start : start + count]
+        height = max(map(len, row))
+        for box in row:
+            box[-1:-1] = [padding] * (height - len(box))
+        if lines:
+            lines.append(Text())
+        lines.extend(Text("  ").join(padded(line, available) for line in cells) for cells in zip(*row, strict=True))
+    return lines

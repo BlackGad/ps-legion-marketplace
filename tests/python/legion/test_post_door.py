@@ -357,6 +357,7 @@ def test_browser_limits_share_a_read_and_keep_last_values_on_failure(tmp_path: P
         owner = {"Authorization": state.authorization}
         headers = {"Authorization": f"Bearer {browser_view_key(browser, owner)}"}
         assert browser.get(route, headers=owner).status_code == 403
+        assert browser.get("/limits", headers=headers).status_code == 403
         assert browser.get(route, headers=headers | {"Origin": f"http://{state.address}"}).status_code == 403
 
         def read() -> httpx.Response:
@@ -366,6 +367,7 @@ def test_browser_limits_share_a_read_and_keep_last_values_on_failure(tmp_path: P
             assert read().status_code == 202
             assert entered.wait(5)
             assert read().status_code == 202
+            assert browser.get("/limits", headers=owner).status_code == 202
             assert browser.get("/dashboard/view", headers=headers).status_code == 200
         finally:
             release.set()
@@ -373,9 +375,11 @@ def test_browser_limits_share_a_read_and_keep_last_values_on_failure(tmp_path: P
         first = read()
         assert first.headers["cache-control"] == "no-store"
         answer = first.json()
-        shared, separate, unknown = answer["subscriptions"]
+        assert browser.get("/limits", headers=owner).json() == answer
+        shared, mate, separate, unknown = answer["subscriptions"]
         assert shared["name"] == "codex-a"
         assert shared["mates"] == ["codex-b"]
+        assert (mate["name"], mate["mates"]) == ("codex-b", ["codex-a"])
         (week,) = shared["windows"]
         assert (week["label"], week["percent"], week["role"]) == ("Week", 18, "low")
         assert datetime.fromisoformat(week["reset_at"]) == reset_at

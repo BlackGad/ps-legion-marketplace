@@ -652,6 +652,18 @@ def test_cli_limits_displays_copilot_session_weekly_and_included_budgets(bench: 
     assert cells[2][1:4] == ["not started"] * 3
 
 
+@pytest.mark.parametrize("amount", [1, 6, 13])
+def test_dashboard_limits_keep_one_box_per_account_in_provider_order(amount: int) -> None:
+    tools = ("copilot", "codex", "claude")
+    pool = [f"account-{number:02}" for number in range(amount)]
+    reports = [AccountLimits(account=name, tool=tools[number % len(tools)], running=0, state="current", rows=[], pool=pool) for number, name in enumerate(pool)]
+    boxes = browser_limits([*reversed(reports), reports[0]], datetime.now(UTC))
+    expected = sorted((report.tool, report.account) for report in reports)
+    assert len(boxes) == amount
+    assert [(box.tool, box.name) for box in boxes] == expected
+    assert reports[0].account in boxes[-1].mates or boxes[-1].name == reports[0].account
+
+
 def test_browser_limits_shows_block_for_an_exhausted_budget_without_a_column() -> None:
     now = datetime(2026, 12, 20, 0, 49, tzinfo=UTC)
     reset = now + timedelta(days=5)

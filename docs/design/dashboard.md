@@ -18,101 +18,53 @@ The dashboard is about the logical work. [Status](visual-identity.md#status) is 
 
 | Entry in the list | Its widgets |
 | --- | --- |
-| All work | Three counts: needs you, running, to close. Then Needs you, Inbox when it has letters or is unavailable, one card for each project with work, and one for work without a project |
-| A project | Goals in work above Needs you, Now, Inbox and Current milestone |
+| All work | Needs you, Inbox when it has letters or is unavailable, Limits, then Now by project and Accounts at work by Guardian |
+| A project | Needs you, then Now and Current milestone, with the goals in work at the bottom |
 | Goals | Every open goal, plus milestones and tasks on their own |
 | Backlog | Every open backlog item in the owner's order |
 | A Guardian | Needs you, its work by project, Inbox, its accounts |
 
 ### All work
 
-```text
- Legion            │ ╭─ needs you ───────────╮  ╭─ running ─────────────╮  ╭─ to close ────────────╮
-❯ All work   1 ◆ 2 │ │ 2                     │  │ 1                     │  │ 1                     │
-                   │ ╰───────────────────────╯  ╰───────────────────────╯  ╰───────────────────────╯
-                   │
-  Projects         │ ╭─ Needs you ──────────────────────────────────────────────────────────── 2 ─╮
-  shop       1 ◆ 1 │ │ • Which of the three hosts do we rent?                          20 min ago │
-  blog             │ │   River                                                                    │
-                   │ │ • Merge pull request 612, the card form            chat closed · yesterday │
-  Guardians        │ │   shop · River                                                             │
-  River      1 ◆ 2 │ │                                                                            │
-  Stone            │ │ 2 older lines                                                              │
-  Fern             │ ╰────────────────────────────────────────────────────────────────────────────╯
-                   │ ╭─ Inbox ──────────────────────────────────────────────────────────────── 1 ─╮
-                   │ │ • Letter in shop                                                 needs you │
-                   │ ╰────────────────────────────────────────────────────────────────────────────╯
-                   │ ╭─ shop ─────────────── 1 needs you ─╮  ╭─ blog ─────────────────────────────╮
-                   │ │ Open the spring shop › Payment     │  │ Release 2 › Notes                  │
-                   │ │                                    │  │                                    │
-                   │ │ ■ Build the card form       12 min │  │ ■ Check the links           failed │
-                   │ │   Customers cannot pay by card.    │  │   Customers need it.               │
-                   │ │   River · ● codex-a                │  │   Stone · ● codex-a                │
-                   │ │                                    │  │                                    │
-                   │ │ • Waiting for hosted…    4 min ago │  │ • Writing release notes  9 min ago │
-                   │ │   River · ● claude-a               │  │   Stone · ● claude-a               │
-                   │ ╰────────────────────────────────────╯  ╰────────────────────────────────────╯
-                   │
-                   │ Quiet  Fern
-────────────────────────────────────────────────────────────────────────────────────────────────────────
-[↑↓←→] Move  [Enter] Open  [Esc] Back
-```
-
-Below 80 columns the list stands above and the counts and cards stack. In a box narrower than 56 columns a line keeps only its age beside the text:
-
-```text
-╭─ Needs you ──────────────────────────────── 2 ─╮
-│ • Which of the three hosts do we r… 20 min ago │
-│   River                                        │
-│ • Merge pull request 612, the card … yesterday │
-│   shop · River · chat closed                   │
-│                                                │
-│ 2 older lines                                  │
-╰────────────────────────────────────────────────╯
-```
+Needs you spans the page. Each row gives its title and context, with the Guardian on the right. Inbox follows when a letter needs the owner or the Inbox read failed. Limits comes next, one box per account. The left column groups Now by project and shows work without a project separately. The right column lists accounts by Guardian, with the Guardian's window accounts above its worker accounts and run counts. Quiet names share a line when the read is complete. The two columns stack when space is tight.
 
 ### One project
 
 ```text
- Legion            │ shop                                                           1 needs you
-                   │ ╭─ ❯ Goal ────────────────────────────────────────── 2 of 5 milestones done ─╮
-  All work   1 ◆ 2 │ │ Open the spring shop                                                       │
-                   │ │ Customers order and pay online from March.                                 │
-  Projects         │ │                                                                            │
-  shop       1 ◆ 1 │ │ ● ━━━━━━━━━━━━━ ● ━━━━━━━━━━━━━ ◉ ━━━━━━━━━━━━━ ○ ━━━━━━━━━━━━━ ○          │
-    Goals        1 │ │ Catalogue       Cart            Payment         Shipping        Spring look│
-                   │ │ done            done            now · 5 of 10   next            later      │
-    Backlog      7 │ │ 7 backlog items                                                            │
-                   │ ╰────────────────────────────────────────────────────────────────────────────╯
-  River      1 ◆ 2 │ ╭─ Needs you ───────────────────────── 1 ─╮  ╭─ Current milestone ─ 5 of 10 ─╮
-  Stone            │ │ • Merge pull request 612… yesterday     │  │ Payment                       │
-                   │ │   River · chat closed                   │  │ Customers can pay by card.    │
-                   │ ╰─────────────────────────────────────────╯  │                               │
-                   │ ╭─ Now ─────────────────────────────── 2 ─╮  │ ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ │
-                   │ │ Story · River                 2 min ago │  │ 5 tasks                  done │
-                   │ │ The card form is being built.           │  │ 6 Card form            active │
-                   │ │ ─────────────────────────────────────── │  │   Customers enter a card.     │
-                   │ │ • Payment page · River         Stand by │  │ 7 Refunds             waiting │
-                   │ │   1 member                              │  │ 8 Receipts            planned │
-                   │ │ ─────────────────────────────────────── │  │ 9 Bank transfer       planned │
-                   │ │ ■ Build the card form            12 min │  │ 10 Test with a card   planned │
-                   │ │   Customers cannot pay by card.         │  ╰───────────────────────────────╯
-                   │ │   River · ● codex-a                     │
-                   │ ╰─────────────────────────────────────────╯
-                   │ ╭─ Inbox ───────────────────────────── 1 ─╮
-                   │ │ • Letter in shop              needs you │
-                   │ ╰─────────────────────────────────────────╯
+shop
+
+╭─ Needs you ─────────────────────────────────────────────────────── 1 ─╮
+│ Merge the card form                                           River  › │
+│ Tests are green.                                                       │
+╰────────────────────────────────────────────────────────────────────────╯
+
+╭─ Now ────────────────────── 1 running ─╮  ╭─ Current milestone ──────────╮
+│ River · Payment               Stand by │  │ Payment                      │
+│ runs on ● claude-a · 2 min ago          │  │ 1 of 3 done · 1 active        │
+│ The card form is being built.           │  │ ● Card form                  │
+│ Read the whole story                    │  │ ○ Refunds                    │
+│ ─────────────────────────────────────── │  │ Closing steps after the tasks│
+│ ■ Build the card form            12 min │  ╰──────────────────────────────╯
+│   Customers cannot pay by card.         │
+│   River · ● codex-a                     │
+╰─────────────────────────────────────────╯
+
+╭─ Goal ────────────────────────────────────── 1 of 3 milestones done ─╮
+│ Open the spring shop                                                 │
+│ ● ━━━━━━━━━━━━━━━━ ◉ ──────────────── ○                              │
+│ Catalogue          Payment            Shipping                      │
+╰───────────────────────────────────────────────────────────────────────╯
 ```
 
 ```mermaid
 flowchart TD
-    Project["Project name and how many need you"] --> Goal["Goal name, description, progress and milestones"]
-    Goal --> Needs["Needs you"]
+    Project["Project name"] --> Needs["Needs you"]
     Needs --> Now["Now"]
     Now --> Inbox["Inbox"]
+    Project --> Goal["Goal name, description and milestones"]
     Goal --> Goals["Goals page and Without a goal"]
     Project --> Backlog["Backlog page"]
-    Project --> Current["Current milestone name, description, progress and task preview"]
+    Project --> Current["Current milestone name, progress and open tasks"]
 ```
 
 The first three goals in work each span the page with their own timeline. Every remaining goal in work has one row in **Also in work**, with its state or current milestone and progress. A single goal's box also shows its description. With no active or waiting goal, **No goal in work** gives the paused and planned counts. While a goal is in work, **Also paused** names a known paused goal and gives the count of the other paused goals when the roadmap was read without problems. The last line under the goals shows the backlog count when there are items and opens Goals. If only the backlog holds work, it opens Backlog.
@@ -121,7 +73,7 @@ The timeline shows archived and recorded milestones from done through now, next 
 
 Open details follow their work item between its goal box and Also in work. If the item or its parent leaves the dashboard, the details close and a notice says the item is gone. A dropped milestone's outcome stays visible in its goal details.
 
-Needs you, Now and Inbox stand on the left. Now has [three blocks](#each-window). The current milestone stands on the right. It groups finished tasks into one row, then shows each active, waiting or paused task with its description and any pause line and up to three planned tasks. Dropped tasks appear in details and are outside the progress count. A “more” row opens the full list. Cards stack at narrow widths. Goal, milestone and task descriptions are optional. Where shown on the page, they take up to two lines.
+Needs you spans the page. Now stands on the left above Inbox, with a box for each Guardian window followed by the runs. Current milestone stands on the right. Goal timelines span the bottom. Current milestone shows progress and counts active, waiting and paused tasks separately. It lists those tasks and up to three planned tasks. Pause and waiting notes stay with their work. Finished and dropped tasks can be read in the details. Dropped tasks are outside the progress count. A “more” row opens the full list. Cards stack at narrow widths.
 
 ### The details of a widget
 
@@ -161,14 +113,14 @@ The chosen entry keeps its background. The pointer marks where the arrows act in
 
 ### Width
 
-From 100 columns the widgets can stand side by side, and the details open from the right. In a narrower window the cards stack and the details cover them. The three overview counts share a row where they fit. Below 80 columns the scrollable list stands above the widgets. All projects and Guardians can be opened at every width.
+From 100 columns the widgets can stand side by side, and the details open from the right. In a narrower window the cards stack and the details cover them. Below 80 columns the scrollable list stands above the widgets. All projects and Guardians can be opened at every width.
 
 ### Rules of the content
 
 - Every run that is not closed is shown. Build has a `■` and Check has a `⬡` in the terminal. Research and Plan use their names in the ID colour. The browser uses [labelled signs](visual-identity.md#kinds-and-icons) for all four. `•` is an open conversation, a line or a letter. On All work and a project, every window that `legion` opened and that is still running makes a row. An open chat stands only on its Guardian's page, which says "Open chat" on each conversation. An open conversation without a row still keeps its project under work and its Guardian out of Quiet. A work row uses up to three lines; a window in a project's Now is [shorter](#each-window). Its title and right-aligned state share a line, followed by the reason and the Guardian and account. Narrow cards shorten the state. Long titles and reasons end with an ellipsis, and the details show their full text. A run with no recorded kind shows Work in a neutral colour. A run with no usable title shows Untitled run.
 - All work cards show `failed`, `lost`, `stopped` or `not closed` for ended runs. The project and Guardian names use their usual blue and pink.
 - A conversation stands in each project it has read, or in No project. Without a title it is called "Untitled conversation".
-- In the list, projects under work stand first, the one with the newest activity on top. Then come the others by name. Guardians follow the same order. Quiet names are grey. Each group shows a work count in orange if a Guardian request needs the owner, cyan while the group is under work, or grey otherwise.
+- In the list, projects under work stand first, the one with the newest activity on top. Then come the others by name. Guardians follow the same order. Quiet names are grey. The page list shows an amber count for current Needs you lines and a cyan count for running work.
 - A project has the name of its folder. When two are the same, the folder above is added, as in `work/shop`.
 - Goals with a member working on a task come first, newest run first by start or request time. The first such run for a goal supplies its current milestone.
 - Without a linked run, the takeover brief's choice leads. It prefers the first active goal with an active milestone, then the first active or waiting goal. The other active goals follow, then waiting goals, both in the owner's order. Within each goal the display looks for an active, waiting or paused milestone, in that order.
@@ -210,21 +162,11 @@ A handoff that cannot be read or decoded, or is over the size limit, gives no li
 
 ## Each window
 
-A window's row shows its title and **Working** or **Stand by**, as the [hooks](../../DESIGN.md) saw the turn begin and end: the last state Legion saw, so a wake or a cancel without a hook leaves the old one. Before any hook has spoken it shows its last activity instead. A closed window leaves the dashboard.
+A window's row shows its title and **Working** or **Stand by**, as the [hooks](../../DESIGN.md) saw the turn begin and end. A wake or a cancel without a hook leaves the last known state. The browser shows the window's age and adds the state pill once a hook has reported. A closed window leaves the dashboard.
 
-In a project's Now, a window on Stand by first shows **Your decision** for the session's current [Needs you](#needs-you) lines. Otherwise it shows the count of runs under work that the window started, **Not known** when those reads failed, or the first line of the story if it has one. It leaves the line empty when there is nothing to show. `+N` counts what the decision line leaves out. A working window shows no second line there.
+On a project, Now starts with one box per Guardian window. Its heading names the Guardian and window, and the box shows its state, account and the first line of its story. Read the whole story opens the story with its age and the decisions and runs the window is waiting for. Without a story, the box shows what the window is waiting for when known. The runs follow with their sign, title, reason, Guardian, account and time. When ten or more runs are under work, their reasons move into the details. Windows and ended runs do not count toward that threshold.
 
-On a project's page Now has up to three blocks with a line between them. A block without rows has no line.
-
-1. The story, whole and long lines wrapped: "Story · Guardian", its age, then the text. It is the newest story of the windows in this project. Read it in place or scroll through it in a small terminal. Open the window’s row for its details.
-2. One row for each window: title, Guardian and state, then what it waits for.
-3. The runs.
-
-The count in the title is the number of windows and runs.
-
-The cards of All work and a Guardian's own page have no story block. A window on Stand by follows the same order there. Other conversations show the first line of their story if they have one. The row ends with the Guardian and account, and a window's row also shows the age of the story or last activity. A Guardian's own page leaves out its own name and says "Open chat" instead.
-
-The details of a window show the state, the whole story with its age, and every decision and run that is waited for. The text output and the static page have no details to open, so they show each window's story, its age and all reasons once, after the widgets. A story that stands in Now is not repeated there.
+The printed forms include each window’s whole story and reasons after the widgets.
 
 Every Guardian window gets the story tool and guidance on when to use it. The story stays on the window’s launch receipt until the next story replaces it or the window closes.
 
@@ -393,13 +335,13 @@ sequenceDiagram
 - The service checks `Host` and `Origin` on all seven GET routes and on `POST /dashboard/pin`. Only the pin accepts an `Origin`. The empty page needs no key or code. The box uses its one-use address.
 - The browser asks for project details by ID when opening a project or a run with a roadmap task. The service looks this ID up in its own list and accepts no folder path from the browser. An existing folder named by a run can have an overview that says “Roadmap not available”. Project subpages require a folder with `.legion`. An unreadable project record is named on All work.
 - The browser receives dashboard facts with letter summaries and problems that belong on the work page. It looks up goals and milestones in the roadmap by ID. The `display` fields supply the report’s labels, ages, roadmap steps, counts, and previews, omitting empty display fields. The terminal draws those same project facts. The `letters` summaries carry no letter text. The script sets text and attributes. A nonce admits only the bundled script and style. The page may load nothing from elsewhere and may not stand inside another page.
-- All work counts what needs the owner, running work and runs to close, and shows Needs you and Inbox above the cards when there is something to show. Cards group work by project unless opened with `--by guardian`. Work without a project stands separately. Quiet names share a line.
-- Limits sits below the three counts in All work. It shows the age of the reading and fits as many subscriptions on each row as space allows. Each subscription uses the tool's account colour and shows the available windows with their remaining capacity. Below each bar, the brighter countdown precedes the local reset time, or the window says `not started` when its reset time is missing. The widget and panel use the Limits page wording. Paid appears on one line when a percentage or amount is known. The panel also shows the other accounts sharing the subscription and reasons for unknown limits. Without accounts the widget is hidden. The terminal dashboard and the text, HTML and JSON command output omit limits.
-- If an account is out, both the widget and the panel show the Limits page's `out until` line with a live countdown under the account name. This also covers budgets without a bar. The panel shows the account's pay-per-use status or its sign-in instructions when available.
+- All work starts with Needs you and any Inbox entries. On a phone, Now and Accounts at work come next, then Limits. At wider browser widths and in the terminal, Limits comes before Now. Now groups work by project unless opened with `--by guardian`. Work without a project stands separately. Accounts at work groups window and worker accounts by Guardian, counting only active runs. On a phone the section heading counts distinct worker accounts. Runs without a Guardian say Unassigned. Quiet names share a line when the reading is complete.
+- Limits in All work shows the age of the reading and fits as many equal-width account boxes on each row as space allows. A row is as tall as the account with the most to show in it. Boxes are ordered by Claude, Codex and Copilot, then by account name. Six accounts or more use compact boxes. Each box uses the tool's account colour and shows the available windows with their remaining capacity. Below each bar, the countdown and local reset time share one muted line, or the window says `not started` when its reset time is missing. The closed Limits section on a phone shows the account with the lowest remaining percentage. Paid appears on one line when a percentage or amount is known. The panel also shows the other accounts sharing the subscription and reasons for unknown limits. Without accounts the widget is hidden. The live terminal dashboard uses the same service reading. Text, HTML and JSON command output omit limits.
+- If an account is out, its Limits panel shows `out until` with a live countdown. The browser widget shows that line when a window has not already shown the same reset. The panel shows the account's pay-per-use status or its sign-in instructions when available.
 - The browser requests limits when it opens and every five minutes while visible. Reset countdowns follow the page clock between readings. Returning to a tab after its next read is due requests limits at once. The service runs one limits check at a time in its own worker and shares the result across tabs for five minutes. A tab that receives 202 tries again in one second. If a check fails, the widget shows the failure and keeps the last values and their age.
 - The service supplies the refresh interval and countdown units to the page. On shutdown it cancels queued limits work and stops before checking another account. The service lock is released while an in-flight probe finishes.
 - The page list starts at 210 pixels and remembers its width across reloads when browser storage is available. Drag the separator or focus it and use the Left and Right keys. It stays between 130 and 480 pixels and leaves at least 300 for the page. Double-click to reset. At 700 pixels and below it is one line with the current page and its numbers: a tap opens the list, and choosing a page closes it. There the sections [fold](visual-identity.md#on-a-phone), and browser storage keeps what you opened or closed. Both views show a cyan count of active runs and an amber `◆` count of current Needs you requests. A `?` stands for an unknown running count. Each row of `letters` names its destination Guardian and project when known. All work's Inbox also includes unaddressed letters.
-- Choose a project for its goal timelines, Current milestone, Needs you, Now and Inbox. Goals, Backlog, Artifacts and History open below the selected project. Now has the same [three blocks](#each-window) as in the terminal. Click a milestone to see its tasks and closing steps, or click the Goal to see the full timeline. Click a task or milestone row inside the details to open that item in the same panel. Choose a Guardian for Needs you, work by project, Inbox and accounts, with Artifacts below its name. A click on a line shows its full question, with the link opening in a new tab. Arrows and Tab move. Enter or a click opens details on the right, full width on narrow screens. Esc steps back through the open details, then closes the panel. The × button and a click outside close it from any depth. Focus returns to the opener or the selected page. With the panel closed, Esc goes back through the pages to All work.
+- Choose a project for its goal timelines, Current milestone, Needs you, Now and Inbox. Goals, Backlog, Artifacts and History open below the selected project. Both views put Needs you first, then Now and Current milestone, then Goal. The browser window card shows the Guardian in rose and the window title in the normal text colour, with the account beside the title and the state before the age on the right. Click a milestone to see its tasks and closing steps, or click the Goal to see the full timeline. Click a task or milestone row inside the details to open that item in the same panel. Choose a Guardian for Needs you, work by project, Inbox and accounts, with Artifacts below its name. A click on a line shows its full question, with the link opening in a new tab. Arrows and Tab move. Enter or a click opens details on the right, full width on narrow screens. Esc steps back through the open details, then closes the panel. The × button and a click outside close it from any depth. Focus returns to the opener or the selected page. With the panel closed, Esc goes back through the pages to All work.
 - On wide screens drag the panel’s left edge to resize. Double-click that edge to reset. When browser storage is available, the width is kept until the Legion service restarts. The panel fits the window and fills it on narrow screens.
 - The goal panel shows that goal's milestones from done to later and their tasks. It stays open when the goal moves between its timeline and Also in work. A state and its count can wrap at spaces. Work shows account, Guardian, task and related runs. Only active or ended runs show elapsed time and an expected end. Times use the local 24-hour clock with a date outside today. Conversations show their state, story, what they wait for and projects. Inbox gives each letter's reason, backlog gives dates and reasons in the order of the terminal, and an account shows its work across Guardians.
 - An unchanged reading leaves the page alone until the minute changes. Refresh keeps selection, panel, focus and scroll while the entry remains available. A task preview opens that task's own details. The panel stays on the same task when the preview row goes away, and on the same milestone or task when Current milestone changes. A missing item with its own panel closes that panel with an explanation. A missing project, page or Guardian returns to All work.
