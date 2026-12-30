@@ -1218,17 +1218,17 @@ Now  3 running
 
 - **Now** begins with one box for each Guardian window. Its heading gives the Guardian in rose and the window title in the normal text colour, both at 15 pixels. The account follows, and the state sits before the age on the right. The first line of the story follows with **Read the whole story**.
 - **Runs** follow with a Build or Check sign, title, reason, Guardian, account and time. Late work shows sand, `!` and “longer than expected”. Problems and runs awaiting closure keep their state and stay out of the running count.
-- At ten running tasks, the running rows get shorter and the reason stays in the details.
+- At ten running tasks, the browser rows get shorter and leave the reasons and the late explanation in the details. The late time keeps its sand colour and `!`.
 
 - **All work** groups Now by project. Below the name stands the goal and its milestone, as in `Open the spring shop › Payment`.
-- **Current milestone** shows its name, the count, finished tasks as one row, the active tasks with a filled cyan dot, then planned ones with an empty dot, how many more there are, and the closing steps as one line.
+- **Current milestone** shows its name and progress, with separate counts for active, waiting and paused tasks. Only active tasks get a filled cyan dot. Waiting and paused work keeps its notes. Planned tasks have empty dots. The list ends with any extra task count and the closing steps.
 - **Goal** shows its name, its description and a horizontal line of milestones: green dots and line for what is done, a cyan dot for now, an empty dot and a grey line for what comes. A last Quiet line names the backlog, paused goals and further goals. Several goals in work stand as [today](dashboard.md#one-project).
 
 ### Boxes for limits
 
 Every account has a box of its own. The boxes share a width, row order and spacing. Each row of boxes is as high as its tallest account box. With few accounts the boxes only get wider.
 
-- The boxes share the full width, are at least 215 pixels wide with 12 between them, and wrap to the next line. An account with one row keeps the empty space below it. From seven accounts, boxes use compact padding and spacing.
+- The boxes share the full width, are at least 215 pixels wide with 12 between them, and wrap to the next line. An account with one row keeps the empty space below it. From six accounts, the rows and their labels are more compact.
 - Accounts stand by provider (Claude, Codex, Copilot), then by name.
 - A box has the dot and the name, then a row for each window: its name, a bar, the percentage left. The bar is 6 pixels high. Below the bar the countdown and reset share one muted line, as in `in 4 hrs · 02:50`, or the window says `not started`.
 - A bar and its number are green, sand below 25% and red at 0%, in every box. `!` follows a sand or red number.
@@ -1281,7 +1281,7 @@ The layout inside the page follows the space left for its content:
 | --- | --- |
 | Two columns do not fit in [their smallest widths](#text-and-space): below 684 for an overview, below 764 for a list with its preview | The columns of an overview stack. The preview covers the list, and × goes back to it |
 | Now is narrower than 700 | The rows of runs leave out Guardian and account |
-| Content up to 700 pixels wide | The preview covers the whole page. In every row of a list the state moves below the text. Needs you leaves out the Guardian. The milestones of the goal stand below each other. All work stacks Needs you, Limits, Now and Accounts at work |
+| Content up to 700 pixels wide | The preview covers the whole page. In every row of a list the state moves below the text. Needs you leaves out the Guardian. The milestones of the goal stand below each other. On a phone, All work stacks Needs you, any Inbox, Now, Accounts at work and Limits |
 
 In the terminal a list or a left column needs 43 columns, a preview, a right column or a limits box 33, with 2 between them. Beside the list of pages that fits [from 100 columns](dashboard.md#width). Below that the columns stack and the preview covers the list. Filters wrap to the next line. Tight limits boxes and rows use the steps of [Console output](console.md#width). Without colour the tool's name stands before the account, and the text beside it gets shorter.
 

@@ -180,7 +180,7 @@ def browser_work(data: Dashboard) -> dict[str, JsonValue]:
     for guardian in data.guardians:
         for chat in guardian.conversations:
             value = chat_state(chat, data.read_at)
-            note, waiting = cells.note(chat), cells.waiting(chat)
+            note = cells.note(chat)
             fields: dict[str, JsonValue] = {
                 "label": value.text,
                 "color": "done" if value.role == "recent" else value.role,
@@ -188,8 +188,6 @@ def browser_work(data: Dashboard) -> dict[str, JsonValue]:
                 "note": plain_label(note) if note else "",
                 "noteColor": note.role if note else None,
                 "age": cells.chat_age(chat),
-                "waits": plain_label(waiting) if waiting else "",
-                "waitsColor": waiting.role if waiting else None,
                 "storyLine": cells.story_line(chat),
                 "accountColor": cells.account(chat).tool_color,
                 "storyAge": age_text(chat.story_at, data.read_at) if chat.story_at else "",
