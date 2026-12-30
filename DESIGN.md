@@ -55,7 +55,7 @@ Each tool declares in its skill's `tool.json` whether it can take the overseer r
 
 ### Python app and CLI
 
-On Windows, the Legion Python package disables implicit executable search in the current folder. The shared tool environment drops the setting when Legion added it and preserves the caller's own setting.
+On Windows, the Legion Python package disables implicit executable search in the current folder. The shared tool environment drops the setting when Legion added it and preserves the caller's own setting. Tools Legion opens keep the normal Windows search, including a `.cmd` start file that calls `node`.
 
 The package in `plugins/legion/src/legion/` has entry points (`cli/`, `mcp/`, `hook/`, `host/`), domain services in `services/` and shared helpers in `core/`. Dependencies point downwards only. The [service host](docs/design/service.md) keeps its process lock while the HTTP app owns the live [Post](docs/design/post.md#service-boundary-and-extension) store and workers. Local programs use their own Post keys, which the store keeps as fingerprints. The public address file can be replaced independently of private service state.
 

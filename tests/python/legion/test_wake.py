@@ -20,6 +20,7 @@ from legion.core._settings_models import Agent
 from legion.services.foundry._az import AzAccessToken
 from legion.services.sessions import _wake
 from settings_fakes import save_settings, settings_for
+from ssh_fake import windows_executable
 
 
 def launch(home: Path) -> GuardianLaunch:
@@ -72,6 +73,30 @@ def test_foundry_wake_allows_fifteen_seconds_per_step_and_never_logs_in(tmp_path
     token.assert_called_once_with(login=False, timeout=15)
     assert command.call_args.kwargs["timeout"] == 15
     assert warnings == ["message saved; Codex wake failed."]
+
+
+@pytest.mark.integration
+@pytest.mark.skipif(not WINDOWS, reason="Windows executable search")
+def test_wake_shim_looks_for_node_from_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    project = tmp_path / "project"
+    project.mkdir()
+    home = tmp_path / "legion-home"
+    home.mkdir()
+    bin_folder = tmp_path / "bin"
+    bin_folder.mkdir()
+    shim = bin_folder / "codex.cmd"
+    shim.write_text("@echo off\nnode\n", encoding="utf-8")
+    (bin_folder / "node.cmd").write_text("@exit /b 0\n", encoding="utf-8")
+    script = tmp_path / "unexpected_node.py"
+    script.write_text("raise SystemExit(7)\n", encoding="utf-8")
+    save_settings(home, settings_for(agent("codex-a", home / "profile", command=str(shim))))
+    only_on_path(monkeypatch, bin_folder)
+    monkeypatch.chdir(project)
+    warnings: list[str] = []
+
+    assert _wake.wake(launch(home), "Read Post.", home, warnings.append), warnings
+    windows_executable(project / "node.exe", [sys.executable, str(script)])
+    assert _wake.wake(launch(home), "Read Post.", home, warnings.append), warnings
 
 
 @pytest.mark.integration
