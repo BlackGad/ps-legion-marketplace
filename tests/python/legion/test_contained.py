@@ -1248,6 +1248,22 @@ def test_contained_attachment_transfer_failure_is_sanitized_and_discards_the_arc
     assert not snapshot.exists()
 
 
+def test_contained_checkout_failure_logs_the_error_kind_without_private_detail(dispatch: DispatchBench, containers: Containers) -> None:
+    configure_guest(dispatch)
+    (containers.state / "fail-checkout").touch()
+    receipt = dispatch.admit("boxed", account="claude-g")
+
+    result = dispatch.wait("boxed", CONTAINED_WAIT)
+
+    assert result.returncode == 1, result.stdout
+    assert "Could not send the Contained checkout plan." in result.stdout
+    assert "PermissionError" not in result.stdout
+    log = Path(receipt.log).read_text(encoding="utf-8")
+    assert "Contained checkout exited with code 1" in log
+    assert "checkout-error: PermissionError [Errno 13]" in log
+    assert "private checkout detail" not in log
+
+
 def guest_input(*members: tuple[tarfile.TarInfo, bytes], objects: bytes = b"pack", launch: bytes | None = None) -> bytes:
     output = io.BytesIO()
     if launch is None:
@@ -1310,6 +1326,24 @@ main(base)
         creationflags=hidden_creation_flags(),
         check=False,
     )
+
+
+@pytest.mark.parametrize("blocked", ["repo", "staged"])
+def test_stock_guest_reports_the_checkout_error_kind(packaged_guest: Path, tmp_path: Path, blocked: str) -> None:
+    commit, objects = pack_guest_commit(tmp_path)
+    root = tmp_path / GUEST_TOKEN
+    staged = run_stock_helper(packaged_guest, "stage-inputs", root, archive=guest_input(objects=objects), uid=0)
+    assert staged.returncode == 0, staged.stderr
+    (root / blocked).mkdir()
+
+    result = run_stock_helper(packaged_guest, "checkout", root, commit)
+
+    assert result.returncode != 0
+    lines = result.stderr.decode().splitlines()
+    kind = "FileExistsError" if blocked == "repo" else "AtomicWriteError"
+    assert re.fullmatch(rf"checkout-error: {kind} \[Errno [0-9]+\]", lines[0])
+    assert lines[-1].endswith(": could not stage the run")
+    assert str(root / blocked) not in result.stderr.decode()
 
 
 @pytest.mark.parametrize(
@@ -1763,9 +1797,9 @@ def test_contained_codex_review_uses_guest_paths_and_can_resume(
     source, prior_only = tmp_path / "review.txt", tmp_path / "prior.txt"
     source.write_bytes(b"first turn")
     prior_only.touch()
-    dispatch.admit("review", attachments=[source, prior_only], **options)
+    receipt = dispatch.admit("review", attachments=[source, prior_only], **options)
     result = dispatch.wait("review", CONTAINED_WAIT)
-    assert result.returncode == 0, result.stdout
+    assert result.returncode == 0, result.stdout + Path(receipt.log).read_text(encoding="utf-8", errors="replace")
     assert "checkout: unchanged" in result.stdout
     assert (dispatch.temp / "review.md.last.md").read_text(encoding="utf-8") == "guest fallback\n"
     member = json.loads((containers.state / "member.json").read_text(encoding="utf-8"))
@@ -1795,9 +1829,9 @@ def test_contained_codex_review_uses_guest_paths_and_can_resume(
     monkeypatch.setattr(_contained, "DEFINITION", revised)
     # A fresh resume keeps the selected placement and proves today's host lock.
     monkeypatch.setenv("DOCKER_HOST", "tcp://unrelated.example.invalid:2375")
-    dispatch.admit("again", brief=second_brief, resume="review", attachments=[source], **options)
+    receipt = dispatch.admit("again", brief=second_brief, resume="review", attachments=[source], **options)
     result = dispatch.wait("again", CONTAINED_WAIT)
-    assert result.returncode == 0, result.stdout
+    assert result.returncode == 0, result.stdout + Path(receipt.log).read_text(encoding="utf-8", errors="replace")
     member = json.loads((containers.state / "member.json").read_text(encoding="utf-8"))
     assert member["grants"] == {grant: hashlib.sha256(b"rotated").hexdigest()}
     assert dict(journal_rows(dispatch))["again"]["image"] != recorded["image"]
@@ -1816,9 +1850,10 @@ def test_contained_codex_review_uses_guest_paths_and_can_resume(
     monkeypatch.setenv("LEGION_INBOX", member["inbox"])
     third_brief = dispatch.temp / "third-brief.md"
     third_brief.write_bytes(b"This turn uses the checkout only.")
-    assert dispatch.admit("empty", brief=third_brief, resume="again", **options).warning is None
+    receipt = dispatch.admit("empty", brief=third_brief, resume="again", **options)
+    assert receipt.warning is None
     result = dispatch.wait("empty", CONTAINED_WAIT)
-    assert result.returncode == 0, result.stdout
+    assert result.returncode == 0, result.stdout + Path(receipt.log).read_text(encoding="utf-8", errors="replace")
     member = json.loads((containers.state / "member.json").read_text(encoding="utf-8"))
     assert member["container"] != container
     assert member["inbox"] is None

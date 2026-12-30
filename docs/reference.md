@@ -745,6 +745,8 @@ Root protects the admitted commit and tree, brief, launch plan and optional read
 
 A successful build can return checked commits from `legion-result`. Import refuses new ignored paths, changes under `.legion/`, added or changed symlinks, changed files with Git filters and paths with `~` followed by a digit in any component. [Private checkout inputs and outputs](../plugins/legion/skills/legion-member/references/task.md#private-checkout-members)
 
+If the Contained checkout command fails, the run log records its exit code and any recognized error details from its last output.
+
 #### Recover a container result
 
 1. After settlement Legion removes the stopped container. The account mount persists. If interrupted or Docker cannot confirm stop, reservations remain. Bring the recorded engine online and run `legion mcp dispatch -p action collect -p id <id>` from a Guardian session with current base context and, for a named project, current repository context. A completed transfer can reuse the saved spool.
