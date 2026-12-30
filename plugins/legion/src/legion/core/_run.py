@@ -20,6 +20,7 @@ from typing import IO, Iterator, Optional
 
 from pydantic import BaseModel, ConfigDict
 
+from legion import ADDED_NO_CWD_EXE, NO_CWD_EXE
 from legion.core._home import resolve_directory, same_path
 from legion.core._settings_models import ToolDescriptor
 from legion.core._validate import identity_controls
@@ -71,6 +72,10 @@ def tool_environment(
 ) -> dict[str, str]:
     names, prefixes = identity_controls(account_probe=account_probe)
     names.add("LEGION_BOOTSTRAP_PATH")
+    if sys.platform == "win32":
+        names.add(ADDED_NO_CWD_EXE)
+        if ADDED_NO_CWD_EXE in inherited:
+            names.add(NO_CWD_EXE)
     names.update(name.upper() for name in clear)
     defaults: dict[str, str] = {}
     if probe is not None:

@@ -342,6 +342,24 @@ def test_cli_run_reaches_the_account_program_with_its_folder(tmp_path: Path) -> 
     assert readout(result.stdout) == [f"var={home / 'config'}", "arg=--version", "arg=two words"]
 
 
+@pytest.mark.integration
+@pytest.mark.skipif(not WINDOWS, reason="Windows executable search")
+@pytest.mark.parametrize("setting", [None, "owner-value"])
+def test_cli_run_preserves_current_folder_search_setting(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, setting: str | None) -> None:
+    key = "NoDefaultCurrentDirectoryInExePath"
+    monkeypatch.delenv(key, raising=False)
+    monkeypatch.delenv("LEGION_ADDED_NO_CWD_EXE", raising=False)
+    if setting is not None:
+        monkeypatch.setenv(key, setting)
+    script = tmp_path / "show.py"
+    script.write_text(f"import os\nprint(repr(os.getenv({key!r})))\n", encoding="utf-8")
+    save_agents(tmp_path, agent("codex-a", tmp_path / "config", command=sys.executable))
+    command = [str(Path(sys.executable).with_name("legion.exe")), "--home", str(tmp_path), "run", "--account", "codex-a", "--", str(script)]
+    result = subprocess.run(command, capture_output=True, text=True, check=False)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == repr(setting)
+
+
 @pytest.mark.usefixtures("stock")
 def test_cli_run_reports_an_unknown_account(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     save_agents(tmp_path, agent("codex-a", tmp_path / "config"))

@@ -103,6 +103,9 @@ def worker(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[tuple[Pa
         for path in expected.values():
             Path(path).mkdir()
         expected.update(PATHEXT=".COM;.EXE;.BAT;.CMD", COMSPEC=str(Path(os.environ["SYSTEMROOT"]) / "System32" / "cmd.exe"))
+        monkeypatch.delenv("LEGION_ADDED_NO_CWD_EXE", raising=False)
+        monkeypatch.delenv("NoDefaultCurrentDirectoryInExePath", raising=False)
+        expected["NoDefaultCurrentDirectoryInExePath"] = "worker-value"
         for name, value in expected.items():
             monkeypatch.setenv(name, value)
         temp = {name: os.environ.get(name) for name in ("TEMP", "TMP")}
