@@ -332,7 +332,10 @@ def test_integration_process_matrix_and_gate() -> None:
     assert selected
     assert len(selected) == len(set(selected))
     assert all((REPO / path).is_file() for path in selected)
-    assert "uv run --project plugins/legion --frozen --extra mcp --extra host --group dev pytest -n $env:PYTEST_WORKERS -m integration @selection" in process
+    assert (
+        "uv run --project plugins/legion --frozen --extra mcp --extra host --group dev pytest -n $env:PYTEST_WORKERS -m integration "
+        "-o faulthandler_timeout=600 -o faulthandler_exit_on_timeout=true @selection"
+    ) in process
     assert "name: process-${{ runner.os }}-${{ matrix.shard }}" in process
     assert "path: .legion/temp/python/junit.xml" in process
     report = jobs["report-process"]
