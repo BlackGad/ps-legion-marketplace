@@ -25,6 +25,7 @@ from legion.reports._answer import Answer
 from legion.reports._dashboard import DashboardReport
 from legion.reports._dashboard_artifacts import artifact_rows, document_rows, packs_by_item
 from legion.reports._dashboard_history import MarkdownText, history_days, history_detail
+from legion.reports._dashboard_lists import backlog_page, parked_day
 from legion.reports._dashboard_roadmap import ROLES, list_badge, project_display
 from legion.reports._dashboard_view import (
     GUARDIAN_REPAIR_DETAIL,
@@ -313,7 +314,7 @@ class DashboardDoor:
         except ReportError as error:
             status = 404 if isinstance(error.__cause__, UnknownDashboardPageError) else 500
             return Response(status_code=status, headers=NO_STORE)
-        data = reading.data.model_dump(mode="json", by_alias=True, exclude_none=True, exclude={"project": {"letters": True, "roadmap": {"problems"}}, "problems": True})
+        data = reading.data.model_dump(mode="json", by_alias=True, exclude_none=True, exclude={"project": {"letters": True, "roadmap": {"problems"}, "backlog_items": True}, "problems": True})
         data["problems"] = [problem.model_dump(mode="json", exclude_none=True) for problem in reading.data.work_problems]
         answer = Answer(ok=True, data=data, warnings=reading.warnings)
         repairs = {"ids": sorted(guardian_repair_ids(reading.data)), "mark": GUARDIAN_REPAIR_MARK, "detail": GUARDIAN_REPAIR_DETAIL}
@@ -332,18 +333,33 @@ class DashboardDoor:
             words: dict[str, str | MarkdownText] = dict(details.opened_words)
             if (text := details.opened_words.get("text")) is not None:
                 words["text"] = MarkdownText(text)
+            today = reading.data.read_at.astimezone().date()
+            backlog = backlog_page(details, today)
+            preview = {}
+            if opened := details.opened_backlog:
+                day = parked_day(opened.id)
+                note = details.opened_words
+                preview = {
+                    "id": f"backlog:{opened.id}",
+                    "day": "today" if day == today else f"{day.day} {day:%B %Y}",
+                    "reason": MarkdownText(opened.reason),
+                    "origin": MarkdownText(opened.origin),
+                    "words_label": note.get("label", "Notes"),
+                    "words": MarkdownText(note.get("text") or note.get("notes", "")),
+                    "notes": MarkdownText(note["notes"]) if note.get("text") and note.get("notes") else None,
+                    "error": note.get("error"),
+                }
             display["project"] = {
                 "goals": {entry.goal.id: {"steps": entry.steps, "notes": entry.notes, "badge": entry.badge} for entry in project.goals},
                 "goals_box": project.goals_box,
                 "top": project.top,
                 "milestone": project.milestone,
                 "on_its_own": project.on_its_own,
-                "backlog": project.backlog,
+                "backlog": {**vars(backlog), "preview": preview},
                 "closing": project.closing,
                 "milestone_states": project.milestone_states,
-                "opened_words": words,
+                "opened_words": words if not preview else {},
                 "packs_by_item": packs,
-                "backlog_reasons": {item.id: MarkdownText(item.reason) for item in details.backlog_items} if place == f"{details.id}/backlog" else {},
             }
             if details.history is not None:
                 opened = details.history.opened

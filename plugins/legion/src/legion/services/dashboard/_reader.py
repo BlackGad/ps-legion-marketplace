@@ -1,3 +1,4 @@
+import re
 from collections import Counter, defaultdict
 from collections.abc import Callable
 from contextlib import suppress
@@ -8,13 +9,13 @@ from stat import S_ISDIR
 
 from legion.core._home import repo_key, resolve_directory, same_path
 from legion.core._place import Place, find_place
-from legion.core._strategy_models import Goal, GoalList, Milestone
+from legion.core._strategy_models import TIMESTAMP_ID_PATTERN, Goal, GoalList, Milestone
 from legion.core._text import text_tag
 from legion.services.artifacts._address import artifact_address
 from legion.services.artifacts._file_kinds import READ_FAILED, file_kind, file_text
 from legion.services.artifacts._packs import Packs, guardian_packs, project_packs
 from legion.services.artifacts._project_docs import ProjectDocuments, list_documents
-from legion.services.dashboard._item_detail import opened_words
+from legion.services.dashboard._item_detail import backlog_words, opened_words
 from legion.services.dashboard._models import (
     Dashboard,
     DashboardBacklogItem,
@@ -459,7 +460,11 @@ class DashboardReader:
             return None
         key, *page = place.split("/", 2)
         path = self.paths.get(key)
-        opened = len(page) == 2 and (page[0] == "history" or (page[0] == "goals" and page[1].startswith(("goal:", "milestone:", "task:"))))
+        opened = len(page) == 2 and (
+            page[0] == "history"
+            or (page[0] == "goals" and page[1].startswith(("goal:", "milestone:", "task:")))
+            or (page[0] == "backlog" and re.fullmatch(TIMESTAMP_ID_PATTERN, page[1].removeprefix("backlog:")))
+        )
         if page and not opened and not artifact_address(place) and (len(page) != 1 or page[0] not in PROJECT_PAGES):
             raise UnknownDashboardPageError("This page is no longer available.")
         if path is not None:
@@ -494,6 +499,7 @@ class DashboardReader:
             self._problem("project", problem, key, roadmap=True)
         _, _, page = place.partition("/")
         page, separator, name = page.partition("/")
+        opened_backlog = next((item for item in backlog.items if item.id == name.removeprefix("backlog:")), None) if page == "backlog" and separator else None
         history = closed_list(path, roadmap, name=name if separator else None) if page == "history" else None
         if history:
             for problem in history.problems:
@@ -518,4 +524,6 @@ class DashboardReader:
             history_count=len(history.items) if history else None,
             history=history,
             backlog_problems=backlog.problems,
+            opened_backlog=opened_backlog,
+            opened_words=backlog_words(path, opened_backlog) if opened_backlog else {},
         )

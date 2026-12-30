@@ -118,7 +118,7 @@ Straight lines, right angles and free space. Lines are thin.
 | Arrow | Which way messages go | `⇄` `→` `←` |
 | Dot | An account, in the colour of its tool | `●` |
 | Mark of a state | Where a step or a goal stands. **Not built** in this look | [One set for each place](#marks-of-a-state) |
-| Signs of the four kinds | Goal, milestone, task, backlog item. **Built** as [icons](#kinds-and-icons) in the browser's History; the signs in the terminal are **not built** | `◎` `⚑` `☑` `▤` |
+| Signs of the four kinds | Goal, milestone, task, backlog item. **Built** as [icons](#kinds-and-icons) in browser History. The backlog sign appears in both Backlog views. | `◎` `⚑` `☑` `▤` |
 | Star | A pinned artifact | `★` |
 | Row of small bars | How much is left | `▰▰▰▰▰▰▰▱▱▱` |
 | Double line | Belongs to the header only | `═══` |
@@ -1061,7 +1061,7 @@ A state always has a word or a different shape, not only a colour. In the browse
 
 In the browser each kind has one icon. It stands in a column of its own, 18 pixels wide. Hover and screen readers get the word. The terminal has the [signs](#lines-and-shapes) `◎` goal, `⚑` milestone, `☑` task and `▤` backlog item in the colour of the kind. Nothing else uses them, and the preview says the word.
 
-**Built** in History: the browser's four icons and their colours. The terminal's History writes `goal`, `milestone`, `task` or `backlog` in the colour of the kind before the title instead of a sign. The icons on other pages and the terminal's signs are **not built**.
+**Built** in browser History with all four icons and their colours, and in Backlog with its tray icon or terminal sign. Terminal History writes `goal`, `milestone`, `task` or `backlog` in the colour of the kind before the title.
 
 That column holds something else in three places: the state in Goals, the star in Artifacts and the kind of the task in Now.
 
@@ -1340,25 +1340,25 @@ The preview holds the whole goal in one scroll: description, why it is paused, m
 
 #### Backlog
 
-The browser page as a whole is **proposed**.
+**Built** in the browser and terminal. The quiet line shows the item’s saved state. Its reason and words appear in the preview.
 
 ```text
 shop › Backlog
 [All 3]  New this week 1  Older 2
 ╭─ Backlog ──────────────────────────────────────────────────────────────────────────────────────── 3 ─╮
 │ ▤ Gift wrapping                                                                                today │
-│   Customers ask for it before every holiday.                                                         │
+│   Open                                                                                              │
 ├──────────────────────────────────────────────────────────────────────────────────────────────────────┤
 │ ▤ Pay in two parts                                                                        8 December │
-│   Expensive orders stop at the payment page.                                                         │
+│   Open                                                                                              │
 ├──────────────────────────────────────────────────────────────────────────────────────────────────────┤
 │ ▤ Quiet hours for mails                                                                   2 December │
-│   At night only urgent mails should go out.                                                          │
+│   Planned                                                                                           │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────────╯
 ↑/↓ Choose · [Enter] Show · [Esc] Close
 ```
 
-Items keep the owner's order. New this week holds what was parked in the last seven days, Older the rest.
+Items keep the owner's order. New this week holds today and the six preceding days in local time. Older holds items parked earlier. All includes future-dated items.
 
 #### Artifacts and Documents
 
@@ -1431,7 +1431,7 @@ The terminal uses the same Guardian sections with quiet frames and separates the
 
 - **Filter keys and a custom range in the terminal.** Left and Right already move between columns, and nothing says how to enter two dates. Recommendation: Left and Right change the filter while the focus is on the list, and Enter on Custom range asks for the dates.
 - **From how many runs the rows get shorter.** Recommendation: from ten on a page.
-- **"From GitHub" in Backlog.** The data of the page does not say it. Recommendation: first settle whether it means asked for there or tracked there, then add the filter.
+- **Backlog filters.** The owner chose All, New this week and Older.
 - **Search and filters on Documents.** Recommendation: the search field and no filters.
 - **Colours for light and for 16 colours.** The new roles have none. Recommendation: choose them together with the light colours of the dashboard. Until then words and signs carry the meaning.
 

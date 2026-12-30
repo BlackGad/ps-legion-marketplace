@@ -66,7 +66,6 @@ class ProjectDisplay:
     top: list[Box]
     milestone: Box
     on_its_own: Box
-    backlog: Box
     closing: dict[str, list[BoxRow]]
     milestone_states: dict[str, str]
 
@@ -299,20 +298,12 @@ def _on_its_own(details: ProjectDetails, closing: dict[str, list[BoxRow]], packs
     return Box("on-its-own", Cell(WITHOUT_A_GOAL), rows or [BoxRow(Cell("Not known" if details.roadmap.problems else "No open items", role="muted"))], list_badge(len(rows), details.roadmap.problems))
 
 
-def _backlog_box(details: ProjectDetails, packs: PacksByItem, *, terminal: bool, preview: bool) -> Box:
+def printed_backlog(details: ProjectDetails) -> Box:
     rows = []
-    items = details.backlog_items[:3] if preview else details.backlog_items
-    for item in items:
+    for item in details.backlog_items[:3]:
         day = date.fromisoformat(item.id[:8])
-        linked = packs.get(item.id, [])
-        detail = (
-            View([Lines([Cell("Backlog", role="muted"), Cell(item.title, role="strong"), Cell(f"{day.day} {day:%b %Y}", role="muted")]), *pack_links(linked), Lines([item.reason])])
-            if terminal
-            else None
-        )
-        notes = [] if preview else _description(item.reason, preview=True)
-        rows.append(BoxRow(Cell(item.title), Cell(f"{day.day} {day:%b}", role="muted"), [*notes, *pack_notes(linked)], id=f"backlog:{item.id}", detail=detail))
-    if preview and details.backlog > len(rows):
+        rows.append(BoxRow(Cell(item.title), Cell(f"{day.day} {day:%b}", role="muted")))
+    if details.backlog > len(rows):
         rows.append(BoxRow(Cell(f"{details.backlog - len(rows)} more", role="muted")))
     empty = "Not known" if details.backlog_problems else "No open items"
     badge = list_badge(details.backlog, details.backlog_problems)
@@ -391,4 +382,4 @@ def project_display(details: ProjectDetails, packs: PacksByItem, *, terminal: bo
     goals_box = Box("goals", Cell("Goals"), rows or [BoxRow(Cell(empty, role="muted"))], list_badge(len(rows), details.roadmap.problems), read_failed=failed)
     standalone = replace(standalone, read_failed=failed)
     states = {key: _milestone_state(milestone, closing[key], milestone.status) for key, milestone in milestones.items()} if not terminal else {}
-    return ProjectDisplay(goals, goals_box, top, milestone, standalone, _backlog_box(details, packs, terminal=terminal, preview=printed), closing if not terminal else {}, states)
+    return ProjectDisplay(goals, goals_box, top, milestone, standalone, closing if not terminal else {}, states)

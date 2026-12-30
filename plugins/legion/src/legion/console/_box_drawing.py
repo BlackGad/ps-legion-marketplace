@@ -73,7 +73,8 @@ def _body_rows(box: Box, inner: int, selected: str, draw: DrawCell, console: Con
     lines: list[Text] = []
     pointed = -1
     for index, row in enumerate(box.rows):
-        if row.above == "line":
+        between = box.filters and index and row.id and selected not in (f"{box.id}/{row.id}", f"{box.id}/{box.rows[index - 1].id}")
+        if row.above == "line" or between:
             lines.append(Text(_style.RULE * inner, _style.BORDER))
         elif index and box.separate and row.above != "nothing":
             lines.append(Text())
