@@ -48,7 +48,7 @@ Sessions of one Guardian can work at the same time. Two windows can open separat
 | Thing | Home | Only writer |
 | --- | --- | --- |
 | Guardian: name, character, notes, duties | `guardians/<id>/` in the Legion home. `guardian.json` holds the name and duties, `profile.md` the character, and `notes.md` the notes. | Legion, or the owner by hand |
-| Packs of a Guardian | `guardians/<id>/docs/` in the Legion home, in [the same form as in a project](work-items.md#artifacts) | That Guardian through Legion, or the owner. **Not built.** The owner's star or `P` changes only the pin |
+| Packs of a Guardian | `guardians/<id>/docs/` in the Legion home, in [the same form as in a project](work-items.md#artifacts) | That Guardian through Legion, or the owner. The owner's star or `P` changes only the pin |
 | Session: its record and handoff part | `sessions/<short id>/` in the Legion home holds `session.json` and one JSON file per conversation in `conversations/`. The session's handoff is `handoff.md`. Completed context reads belong to each live launch. | Legion writes the session record and the start hook can update the conversation ID. The calling session saves its handoff through `overseer`. |
 | Personal notes for a repository | One file per repository in the Legion home | Legion, or the owner by hand |
 | [List of projects](dashboard.md#the-list-of-projects) | One small file per sealed repository, in the folder for the personal notes on it | Legion, when a Guardian has read the whole context of the place |

@@ -112,6 +112,12 @@ def test_set_changes_only_the_given_fields_and_clears_empty_ones(project: Projec
     assert cleared["tagsInUse"] == []
     assert project.index(identifier) == {"title": "Report", "tags": [], "pinned": False}
     assert project.call("set", id=identifier) == {"pack": cleared["pack"]}
+    index = project.folder / identifier / "index.json"
+    index.write_bytes(index.read_bytes() + b"\n")
+    before = index.read_bytes()
+    assert project.call("set", id=identifier, title="Report", pinned=False) == {"pack": cleared["pack"]}
+    assert project.call("set", id=identifier, tags=[]) == cleared
+    assert index.read_bytes() == before
     project.call("set", id=identifier, title="", error="Give the pack a title of 1 to 60 characters on one line.")
 
 

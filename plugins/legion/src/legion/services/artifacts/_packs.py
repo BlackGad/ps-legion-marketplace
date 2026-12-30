@@ -92,6 +92,11 @@ def _key(name: str) -> str:
     return unicodedata.normalize("NFC", name).casefold()
 
 
+class PackNotFoundError(ValueError):
+    # The pack or its owner is gone.
+    pass
+
+
 def _busy(name: str) -> ValueError:
     return ValueError(f"{name} is open in another program. Close it and try again.")
 
@@ -180,7 +185,7 @@ class Packs:
             self._check_folder()
             exists = self.anchor.is_file() if self.guardian else self.anchor.is_dir()
             if not exists or not owner_path_safe(self.anchor, self.boundary):
-                raise ValueError(_GONE)
+                raise PackNotFoundError(_GONE)
 
         check_anchor()
         try:
@@ -206,12 +211,12 @@ class Packs:
 
     def _path(self, identifier: str) -> Path:
         if not _id_ok(identifier):
-            raise ValueError(_NO_PACK)
+            raise PackNotFoundError(_NO_PACK)
         path = self.folder / identifier
         if not owner_path_safe(path, self.boundary):
             raise ValueError(_LINK)
         if not path.is_dir():
-            raise ValueError(_NO_PACK)
+            raise PackNotFoundError(_NO_PACK)
         return path
 
     def _index(self, folder: Path, entries: dict[str, os.stat_result | None], *, changing: bool) -> _Index:
@@ -338,10 +343,8 @@ class Packs:
             folder = self._path(identifier)
             entries = _entries(folder)
             index = self._index(folder, entries, changing=True)
-            if not any(value is not None for value in fields.values()):
-                return {"pack": self._pack(folder, index, entries)}
             updated = self._updated(index.model_dump(), fields)
-            return self._save(folder, updated, entries, fields)
+            return self._save(folder, updated, entries, fields, changed=updated != index)
 
     def _updated(self, values: dict[str, object], fields: dict[str, object]) -> _Index:
         if fields.get("workItem") not in (None, "") and self.guardian:
@@ -359,8 +362,9 @@ class Packs:
             field = str(error.errors()[0]["loc"][0])
             raise ValueError(_INVALID_FIELDS[field]) from None
 
-    def _save(self, folder: Path, index: _Index, entries: dict[str, os.stat_result | None], fields: dict[str, object]) -> dict[str, object]:
-        _write(folder / _INDEX, lambda target: target.write(index.model_dump_json(exclude_none=True).encode()))
+    def _save(self, folder: Path, index: _Index, entries: dict[str, os.stat_result | None], fields: dict[str, object], *, changed: bool = True) -> dict[str, object]:
+        if changed:
+            _write(folder / _INDEX, lambda target: target.write(index.model_dump_json(exclude_none=True).encode()))
         result: dict[str, object] = {"pack": self._pack(folder, index, entries)}
         if fields.get("tags") is not None:
             result["tagsInUse"] = self.list()["tagsInUse"]

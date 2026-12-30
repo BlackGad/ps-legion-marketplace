@@ -12,7 +12,10 @@ from legion.host._service_folder import ServiceFolder
 from legion.reports._dashboard import DashboardReport
 from legion.reports._dashboard_view import dashboard_book
 from legion.reports._report import ReportError
-from legion.services.dashboard._reader import UnknownDashboardPageError
+from legion.services.artifacts._address import artifact_address
+from legion.services.dashboard._reader import DashboardReader, UnknownDashboardPageError
+
+_PIN_FAILED = "The pin could not be saved. Try again."
 
 
 class DashboardPage:
@@ -23,7 +26,18 @@ class DashboardPage:
 
     def show(self) -> None:
         initial = WidgetBook([PageEntry("all", Cell("All work"))], lambda _entry: View([Lines(["Dashboard"])]))
-        WidgetPage(initial, self.read, color=self.color, interval=self.interval, browse=self.browse).show()
+        WidgetPage(initial, self.read, color=self.color, interval=self.interval, browse=self.browse, pin=self.pin).show()
+
+    def pin(self, place: str, pinned: bool) -> str:
+        address = artifact_address(place)
+        if not address or not address[1] or address[2]:
+            return _PIN_FAILED
+        owner, pack, _ = address
+        try:
+            DashboardReader(self.report.stores, self.report.letters).packs_of(owner).change(pack, pinned=pinned)
+        except (ValueError, OSError):
+            return _PIN_FAILED
+        return ""
 
     def browse(self, place: str) -> str:
         url = HostClient(ServiceFolder(self.report.stores.home)).dashboard_url()

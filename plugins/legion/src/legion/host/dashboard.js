@@ -10,6 +10,7 @@ const tabKey = "legion-dashboard-tab";
 let key, timer, reading = false, changed = false, attempt = 0;
 let by, selection, opened, openedProject, returnTo, data, work, known, display, projectView, historyPage, artifacts, activeFile, roles, guardianRepairs, quietIds, previous;
 const panelPath = [];
+let pinFocus;
 const limitsInterval = "{limitsInterval}";
 const resetCountdown = "{resetCountdown}";
 const resetUnits = ["{resetUnits}"];
@@ -694,11 +695,30 @@ function artifactsView() {
   const card = element("section", view, null, "project-box");
   element("h2", card, "All");
   for (const pack of artifacts?.packs || []) {
-    const node = opener(card, "pack:" + pack.address, null, () => packPanel(pack), "row");
+    const row = element("div", card, null, "row pack-row");
+    const star = button(row, "pin:" + pack.address, pack.pinned ? "★" : "☆", event => {
+      if (event.detail < 2) return pinPack(pack, event.detail === 0);
+    }, "pack-pin");
+    star.setAttribute("aria-label", "Pin " + pack.title);
+    star.setAttribute("aria-pressed", String(pack.pinned));
+    const node = opener(row, "pack:" + pack.address, null, () => packPanel(pack), "row");
     node.pack = pack;
-    split(node, (pack.pinned ? "◆ " : "") + pack.title, pack.date, "muted");
+    split(node, pack.title, pack.date, "muted");
     description(node, pack.description);
     description(node, tagsText(pack));
+  }
+}
+
+async function pinPack(pack, keyboard) {
+  const query = new URLSearchParams({place:pack.address, pinned:String(!pack.pinned)});
+  try {
+    const reply = await request("/dashboard/pin?" + query, key, {method:"POST", referrerPolicy:"same-origin"});
+    if (reply.status !== 204) throw new Error();
+    setNotice("");
+    pinFocus = keyboard ? "pin:" + pack.address : null;
+    navigate();
+  } catch {
+    setNotice("The pin could not be saved. Try again.");
   }
 }
 
@@ -1105,21 +1125,23 @@ document.addEventListener("keydown", event => {
   }
   if (!key.startsWith("Arrow")) return;
   event.preventDefault();
-  const current = document.activeElement;
-  const buttons = [...document.querySelectorAll("nav button, main button")];
+  const active = document.activeElement;
+  const current = active.closest(".pack-row")?.querySelector(".row") || active;
+  const openButton = "button:not(.pack-pin)";
+  const buttons = [...document.querySelectorAll(`nav button, main ${openButton}`)];
   const index = buttons.indexOf(current);
   const column = current.closest(".grid > div");
   const row = current.closest(".counts, .goal-summary");
   let next;
   if (index < 0) next = find(selection);
-  else if (key === "ArrowRight") next = nav.contains(current) ? main.querySelector("button") : column?.nextElementSibling?.querySelector("button") || buttons[index+1];
-  else if (key === "ArrowLeft") next = column?.previousElementSibling?.querySelector("button") || (row?.contains(buttons[index-1]) && buttons[index-1]) || find(selection);
+  else if (key === "ArrowRight") next = nav.contains(current) ? main.querySelector(openButton) : column?.nextElementSibling?.querySelector(openButton) || buttons[index+1];
+  else if (key === "ArrowLeft") next = column?.previousElementSibling?.querySelector(openButton) || (row?.contains(buttons[index-1]) && buttons[index-1]) || find(selection);
   else next = buttons[index + (key === "ArrowDown" ? 1 : -1)];
   next?.focus();
 });
 
-function request(path, bearer) {
-  return fetch(path, {headers:{Authorization:"Bearer " + bearer}, mode:"same-origin", credentials:"omit", redirect:"error", signal:AbortSignal.timeout(15000)});
+function request(path, bearer, options = {}) {
+  return fetch(path, {headers:{Authorization:"Bearer " + bearer}, mode:"same-origin", credentials:"omit", redirect:"error", signal:AbortSignal.timeout(15000), ...options});
 }
 
 async function readLimits() {
@@ -1227,7 +1249,7 @@ async function read() {
     if (!current()) return;
     setStatus("");
     const snapshot = JSON.stringify({...answer.data, read_at:answer.data.read_at.slice(0, 16), display:answer.display});
-    if (previous === snapshot) {
+    if (previous === snapshot && !pinFocus) {
       if (activeFile?.retry) readFile(activeFile);
       return;
     }
@@ -1237,7 +1259,10 @@ async function read() {
     for (const g of data.guardians) {
       for (const chat of g.conversations) work.push({...chat, uid:"chat:" + chat.session + ":" + chat.id, guardian:g.id});
     }
+    const scrollToPin = pinFocus && document.activeElement.dataset.id === pinFocus;
     draw();
+    if (scrollToPin) find(pinFocus)?.scrollIntoView({block:"nearest"});
+    pinFocus = null;
     previous = snapshot;
   } catch {
     if (current()) setStatus("Read failed. " + stale + " " + silent);

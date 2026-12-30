@@ -79,10 +79,13 @@ def _screen_line(line: Text) -> Text:
 
 
 class WidgetPage:
-    def __init__(self, book: WidgetBook, load: Callable[[str], WidgetBook], *, color: bool, interval: float = 2, browse: Callable[[str], str] | None = None) -> None:
+    def __init__(
+        self, book: WidgetBook, load: Callable[[str], WidgetBook], *, color: bool, interval: float = 2, browse: Callable[[str], str] | None = None, pin: Callable[[str, bool], str] | None = None
+    ) -> None:
         self.book = book
         self.load = load
         self.browse = browse
+        self.pin = pin
         self.color = color
         self.entry = self.nav = book.entries[0].id
         self.focus: Literal["list", "box", "row"] = "list"
@@ -102,6 +105,8 @@ class WidgetPage:
         keys.bind(["pageup", "pagedown"], "Scroll", self._page, hint=False)
         keys.bind("enter", "Open", self._open, hint=False)
         keys.bind("escape", "Back", self._back, eager=True, hint=False)
+        if self.pin:
+            keys.bind("p", "Pin", self._toggle_pin, hint=False)
         keys.cancel()
 
         def hints() -> list[Cell]:
@@ -117,6 +122,8 @@ class WidgetPage:
                         text = "[Enter] Open link  " + text
             else:
                 text = "[↑↓←→] Move  [Enter] Open  [Esc] Back"
+                if self._pin_row():
+                    text += "  [P] Pin"
             return [Cell(text, role="hint"), Cell()]
 
         keys.hints.append(hints)
@@ -149,6 +156,17 @@ class WidgetPage:
 
     def _row(self) -> BoxRow | None:
         return next((row for row in self._rows() if row.id == self.row), None)
+
+    def _pin_row(self) -> BoxRow | None:
+        if self.pin and not self.opener and self.focus == "row" and self.box == "artifacts":
+            return self._row()
+        return None
+
+    def _toggle_pin(self, _event: KeyPressEvent) -> None:
+        if self.pin and (row := self._pin_row()):
+            self.notice = self.pin(row.id, not row.mark.text)
+            if not self.notice:
+                self.reading.request()
 
     def _panel(self) -> tuple[View | None, str]:
         if self.opener is None:

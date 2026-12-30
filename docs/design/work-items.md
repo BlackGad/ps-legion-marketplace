@@ -136,7 +136,7 @@ The selected project opens its Goals, Backlog, Artifacts and History pages in th
 - Small requests and milestones without a goal stand in the open, beside the goals.
 - **Not built.** A work item shows its packs. A pack's name there opens it on the Artifacts page. A closed item shows them in its history entry, and a closed milestone also those of its tasks. A closed goal shows only its own. All others stay on the Artifacts page.
 - All lists the project's packs with their dates, descriptions and tags. Pinned packs come first, with each group sorted by title.
-- **Not built.** The owner pins and unpins. In the terminal `P` switches the pin of the chosen pack. In the browser each pack has a star. A pinned star always shows. The others appear when the mouse is over the row or the keyboard is in it, and always on a touch screen. A Guardian pins when the owner says so.
+- The owner pins and unpins. In the terminal `P` switches the pin of the chosen pack. In the browser each pack has a star. A pinned star always shows. The others appear when the mouse is over the row or the keyboard is in it, and always on a touch screen. A Guardian pins when the owner says so.
 - **Not built.** Search works while you type. Plain words look at title and description, `#research` looks at tags.
 - **Not built.** The documents in `docs/` have their own list with their folders. They have no tags and no pins.
 
@@ -275,7 +275,9 @@ Enter or a click opens a pack in the side panel with its description, tags, open
 
 The Guardian page shows the same pack list and file details. Work item titles appear only in project packs.
 
-**Not built.** The project's documents have a separate list. `[/]` starts the search and `[P]` switches the pin. In the browser the tags can also be clicked. The drawing includes these planned controls.
+`[P]` switches the pin of the selected pack. In the browser, click its star.
+
+**Not built.** The project's documents have a separate list. `[/]` starts the search. In the browser the tags can also be clicked. The drawing includes these planned controls.
 
 ```text
  Legion            │ shop › Artifacts                                                            Find: words or #tag
