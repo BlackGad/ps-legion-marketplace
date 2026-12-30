@@ -1,5 +1,6 @@
 from dataclasses import dataclass
 from typing import cast
+from unicodedata import normalize
 
 from legion.console import (
     Cell,
@@ -11,6 +12,7 @@ from legion.console import (
 from legion.console._box import Box
 from legion.console._box_grid import BoxGrid
 from legion.console._box_row import BoxRow
+from legion.reports._dashboard_work import count
 from legion.reports._inbox_view import file_size
 from legion.services.artifacts._file_kinds import file_kind
 from legion.services.dashboard._models import Dashboard, ProjectDetails
@@ -24,6 +26,33 @@ class ArtifactRows:
     @property
     def count(self) -> str:
         return "Not known" if self.problems and not self.packs else str(len(self.packs))
+
+
+PacksByItem = dict[str, list[dict[str, str]]]
+
+
+def packs_by_item(rows: ArtifactRows) -> PacksByItem:
+    grouped: PacksByItem = {}
+    for pack in rows.packs:
+        if item := pack.get("workItem"):
+            grouped.setdefault(item, []).append({"title": pack["title"], "address": pack["address"]})
+    return grouped
+
+
+def pack_notes(packs: list[dict[str, str]]) -> list[Cell]:
+    return [Cell(count(len(packs), "artifact"), role="muted")] if packs else []
+
+
+def pack_links(packs: list[dict[str, str]]) -> list[Lines | ListPiece]:
+    if not packs:
+        return []
+    links: list[Lines | ListPiece] = [Lines([Cell("Artifacts", role="muted")])]
+    for pack in packs:
+        address = pack["address"]
+        label = Cell(pack["title"])
+        row = BoxRow(label, id=address, target=f"project:{address.rsplit('/', 1)[0]}")
+        links.append(ListPiece([], [[label]], opener=row))
+    return links
 
 
 def _work_titles(project: ProjectDetails) -> dict[str, str]:
@@ -80,7 +109,7 @@ def _file_row(data: Dashboard, file: dict) -> ListPiece:
 def artifacts_view(data: Dashboard, reading: ArtifactRows) -> list[Piece]:
     rows = []
     for pack in reading.packs:
-        description, tags = pack.get("description", ""), tuple(pack["tags"])
+        description, tags = pack.get("description") or "", tuple(pack["tags"])
         notes = [Cell(description, role="muted"), Cell(" ".join("#" + tag for tag in tags), role="muted")]
         title = Cell(pack["title"], role="title")
         mark = Cell("★ ", role="owner") if pack["pinned"] else Cell()
@@ -97,8 +126,8 @@ def artifacts_view(data: Dashboard, reading: ArtifactRows) -> list[Piece]:
                 notes=[note for note in notes if note.text],
                 detail=View(detail),
                 mark=mark,
-                search_text=f"{title.text} {description}".lower(),
-                tags=tags,
+                search_text=normalize("NFC", f"{title.text} {description}".lower()),
+                tags=tuple(normalize("NFC", tag.lower()) for tag in tags),
             )
         )
     pieces: list[Piece] = [Lines([Cell(problem["message"], role="low")]) for problem in reading.problems]
@@ -106,7 +135,7 @@ def artifacts_view(data: Dashboard, reading: ArtifactRows) -> list[Piece]:
     if rows:
         boxes.append(Box("artifacts", Cell("All"), rows))
     elif not pieces:
-        pieces.append(Lines([Cell("No artifacts yet.", role="muted")]))
+        pieces.append(Lines([], empty="No artifacts yet."))
     if (documents := document_rows(data)) is not None:
         folders = [
             BoxRow(Cell(folder["title"]), Cell(str(len(folder["files"])), role="muted"), id=folder["address"], detail=View([_file_row(data, file) for file in folder["files"]]))

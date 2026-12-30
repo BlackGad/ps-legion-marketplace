@@ -19,12 +19,11 @@ from pydantic import JsonValue
 from starlette.responses import HTMLResponse, JSONResponse, Response
 
 from legion.console._style import DASHBOARD_COLORS
-from legion.core._regular_file import NotRegularFileError
 from legion.core._text import decode_text
 from legion.host._text_parts import file_parts, markdown_parts
 from legion.reports._answer import Answer
 from legion.reports._dashboard import DashboardReport
-from legion.reports._dashboard_artifacts import artifact_rows, document_rows
+from legion.reports._dashboard_artifacts import artifact_rows, document_rows, packs_by_item
 from legion.reports._dashboard_history import MarkdownText, history_detail, history_months
 from legion.reports._dashboard_roadmap import ROLES, list_badge, project_display
 from legion.reports._dashboard_view import (
@@ -51,7 +50,7 @@ from legion.services.artifacts._file_kinds import (
     file_kind,
     media_type,
 )
-from legion.services.artifacts._packs import PIN_FAILED, PackError, PackNotFoundError
+from legion.services.artifacts._packs import PackNotFoundError
 from legion.services.artifacts._project_docs import LFS_POINTER, document_text, list_documents
 from legion.services.dashboard._reader import DashboardReader, UnknownDashboardPageError
 from legion.services.post.letters import InboxListing
@@ -258,10 +257,8 @@ class DashboardDoor:
             DashboardReader(self.stores, self.letters).packs_of(owner).change(pack, pinned=pinned)
         except (UnknownDashboardPageError, PackNotFoundError, FileNotFoundError):
             return Response(status_code=404, headers=NO_STORE)
-        except (PackError, NotRegularFileError) as error:
-            return JSONResponse({"message": str(error)}, status_code=409, headers=NO_STORE)
         except (OSError, ValueError):
-            return JSONResponse({"message": PIN_FAILED}, status_code=409, headers=NO_STORE)
+            return Response(status_code=409, headers=NO_STORE)
         return Response(status_code=204, headers=NO_STORE)
 
     def render_file(self, owner: str, pack: str, name: str) -> Response | bytes:
@@ -313,13 +310,14 @@ class DashboardDoor:
         answer = Answer(ok=True, data=data, warnings=reading.warnings)
         repairs = {"ids": sorted(guardian_repair_ids(reading.data)), "mark": GUARDIAN_REPAIR_MARK, "detail": GUARDIAN_REPAIR_DETAIL}
         display = {"known": reading.data.known, "work": browser_work(reading.data), "roles": ROLES, "guardian_repairs": repairs, "quiet": sorted(quiet_ids(reading.data))}
+        artifacts = artifact_rows(reading.data)
         if reading.data.artifact_owner:
-            artifacts = artifact_rows(reading.data)
             display["artifacts"] = {"owner": reading.data.artifact_owner, "packs": artifacts.packs, "count": artifacts.count, "problems": artifacts.problems}
             if (documents := document_rows(reading.data)) is not None:
                 display["artifacts"]["documents"] = documents
         if (details := reading.data.project) is not None:
-            project = project_display(details, terminal=False)
+            packs = packs_by_item(artifacts)
+            project = project_display(details, packs, terminal=False)
             words: dict[str, str | MarkdownText] = dict(details.opened_words)
             if (text := details.opened_words.get("text")) is not None:
                 words["text"] = MarkdownText(text)
@@ -333,12 +331,13 @@ class DashboardDoor:
                 "closing": project.closing,
                 "milestone_states": project.milestone_states,
                 "opened_words": words,
+                "packs_by_item": packs,
                 "backlog_reasons": {item.id: MarkdownText(item.reason) for item in details.backlog_items} if place == f"{details.id}/backlog" else {},
             }
             if details.history is not None:
                 opened = details.history.opened
                 display["history"] = {
-                    "months": history_months(details),
+                    "months": history_months(details, packs),
                     "badge": list_badge(len(details.history.items), details.history.problems),
                     "has_problems": bool(details.history.problems),
                     "unavailable": place if opened and opened.problem else None,

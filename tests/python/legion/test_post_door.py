@@ -1644,12 +1644,12 @@ def test_the_star_changes_only_the_pin(artifact_browser: ArtifactBrowser, monkey
     with guard(shop):
         response = pin_pack(artifact_browser)
     assert response.status_code == 409
-    assert response.json() == {"message": "Another session is changing files here. Try again."}
+    assert response.content == b""
     assert json.loads(index.read_bytes()) == values | {"pinned": False}
     index.write_bytes(b"{")
     response = pin_pack(artifact_browser)
     assert response.status_code == 409
-    assert response.json() == {"message": f"The index of pack {PACK} is damaged. Look at the file before you change this pack."}
+    assert response.content == b""
     assert index.read_bytes() == b"{"
     index.unlink()
     sample.unlink()

@@ -9,6 +9,7 @@ from legion.console import Cell, Lines, View
 from legion.console._box import Box
 from legion.console._box_row import BoxRow
 from legion.console._cell import CellRole
+from legion.reports._dashboard_artifacts import PacksByItem, pack_links, pack_notes
 from legion.services.dashboard._models import ProjectDetails
 from legion.services.strategy import _history
 
@@ -31,9 +32,10 @@ class HistoryRow:
     why: str
     address: str
     legacy: bool
+    packs: list[dict[str, str]]
 
 
-def history_months(details: ProjectDetails) -> dict[str, list[HistoryRow]]:
+def history_months(details: ProjectDetails, packs: PacksByItem) -> dict[str, list[HistoryRow]]:
     months: dict[str, list[HistoryRow]] = {}
     if details.history is None:
         return months
@@ -45,6 +47,9 @@ def history_months(details: ProjectDetails) -> dict[str, list[HistoryRow]]:
         for item in items:
             identity = json.dumps([item.kind, item.id, item.date, item.file, item.title, item.closed, item.parent])
             seen[identity] += 1
+            linked = packs.get(item.id, [])
+            if item.kind == "milestone":
+                linked = [*linked, *(pack for key, group in packs.items() if key.startswith(f"{item.id}/") for pack in group)]
             rows.append(
                 HistoryRow(
                     id=f"{identity}:{seen[identity]}",
@@ -57,6 +62,7 @@ def history_months(details: ProjectDetails) -> dict[str, list[HistoryRow]]:
                     why=item.why,
                     address=f"{details.id}/history/{item.file.removeprefix('history/')}" if item.file else "",
                     legacy=item.closed is None,
+                    packs=linked,
                 )
             )
         months[label] = rows
@@ -173,7 +179,7 @@ def history_detail(details: ProjectDetails) -> list[Cell | MarkdownText]:
     return history_lines(opened.text) if opened and opened.text is not None else []
 
 
-def history_boxes(details: ProjectDetails) -> list[Box]:
+def history_boxes(details: ProjectDetails, packs: PacksByItem) -> list[Box]:
     opened = details.history.opened if details.history else None
     content: list[Cell] = []
     for line in history_detail(details):
@@ -182,12 +188,13 @@ def history_boxes(details: ProjectDetails) -> list[Box]:
         else:
             content.append(line)
     boxes = []
-    for month, rows in history_months(details).items():
+    for month, rows in history_months(details, packs).items():
         entries = []
         for item in rows:
             title = f"{item.day}  {item.kind}  {item.title}"
             state = Cell(item.outcome, role="low") if item.outcome != "done" else Cell()
             notes = [Cell(item.inside, role="muted")] if item.inside else []
+            notes.extend(pack_notes(item.packs))
             loaded = opened is not None and item.address == f"{details.id}/history/{opened.name}"
             if loaded and opened and opened.problem:
                 entries.append(BoxRow(Cell(title), state, notes, id=item.id))
@@ -200,6 +207,7 @@ def history_boxes(details: ProjectDetails) -> list[Box]:
             panel = View(
                 [
                     Lines([Cell(item.kind.title(), role="muted"), Cell(item.title, role="strong"), Cell(f"{item.outcome} · {item.when}", role="muted")]),
+                    *pack_links(item.packs),
                     Lines(body),
                 ]
             )

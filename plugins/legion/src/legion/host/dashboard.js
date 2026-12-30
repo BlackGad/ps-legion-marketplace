@@ -10,7 +10,9 @@ const tabKey = "legion-dashboard-tab";
 let key, timer, reading = false, changed = false, attempt = 0;
 let by, selection, opened, openedProject, returnTo, data, work, known, display, projectView, historyPage, artifacts, activeFile, roles, guardianRepairs, quietIds, previous;
 const panelPath = [];
-let packQuery = "", packSearch, packRows = [];
+let packQuery = "", packSearch, packCard, packEmpty, packRows = [];
+let composingSearch = false, drawPending = false;
+let pinFocus;
 const limitsInterval = "{limitsInterval}";
 const resetCountdown = "{resetCountdown}";
 const resetUnits = ["{resetUnits}"];
@@ -170,10 +172,11 @@ function groupId(group) {
   return group ? (group.path ? "project:" : "guardian:") + group.id : "all";
 }
 
-function choose(id) {
-  if (opened) closePanel();
+function choose(id, openerId = null) {
+  if (opened) closePanel(false);
   if (id !== selection) packQuery = "";
   selection = id;
+  opened = openerId;
   setNotice("");
   main.scrollTop = 0;
   draw();
@@ -516,6 +519,20 @@ function description(parent, text) {
   if (text) element("div", parent, text, "description muted");
 }
 
+const itemPacks = id => projectView?.packs_by_item?.[id] || [];
+const taskPacks = task => itemPacks(task.milestoneId + "/" + task.id);
+
+function packCount(parent, packs) {
+  if (packs?.length) element("div", parent, packs.length + (packs.length === 1 ? " artifact" : " artifacts"), "muted");
+}
+
+function packLinks(packs = []) {
+  if (packs.length) element("div", details, "Artifacts", "muted");
+  for (const {title, address} of packs) {
+    button(details, "work-pack:" + address, title, () => choose("project:" + address.slice(0, address.lastIndexOf("/")), "pack:" + address), "work-detail");
+  }
+}
+
 function taskKey(task) {
   return "task:" + task.goalId + "/" + task.milestoneId + "/" + task.id;
 }
@@ -537,6 +554,7 @@ function taskRow(parent, task, selected) {
   const line = split(node, task.id + " " + task.title, task.status, roles[task.status]);
   if (selected === task.id) line.firstChild.className = "selected";
   taskNotes(row, task);
+  packCount(row, taskPacks(task));
 }
 
 function taskNotes(parent, task) {
@@ -612,6 +630,7 @@ function taskPanel(task) {
   taskNotes(details, task);
   if (task.result) element("div", details, task.result, "reason");
   ownerWords(taskKey(task));
+  packLinks(taskPacks(task));
 }
 
 function goalPanel(goal, {steps = [], notes = [], badge}) {
@@ -624,8 +643,7 @@ function goalPanel(goal, {steps = [], notes = [], badge}) {
     else element("div", details, cell.text, cell.role === "muted" ? "meta" : cell.role);
   }
   ownerWords("goal:" + goal.id);
-  if (!steps.length) return;
-  const line = element("ol", details);
+  const line = steps.length ? element("ol", details) : null;
   for (const {id, label, value, notes = [], stage = ""} of steps) {
     const milestone = goal.milestones?.find(item => milestoneKey(item) === id);
     const row = milestone ? element("li", line, null, stage) : timeline(line, label.text, value.text, stage, value.role);
@@ -635,6 +653,7 @@ function goalPanel(goal, {steps = [], notes = [], badge}) {
     for (const task of milestone?.tasks || []) taskRow(row, task);
     if (milestone) closingRows(row, milestone);
   }
+  packLinks(itemPacks(goal.id));
 }
 
 function milestonePanel(goal, milestone) {
@@ -648,6 +667,7 @@ function milestonePanel(goal, milestone) {
   progress(details, done, tasks.length);
   if (milestone.status === "waiting") element("div", details, milestone.waitingOn, "owner");
   ownerWords(milestoneKey(milestone));
+  packLinks(itemPacks(milestone.id));
   for (const task of milestone.tasks || []) taskRow(details, task);
   closingRows(details, milestone);
 }
@@ -673,6 +693,7 @@ function projectCard(parent, box, rowPanel = row => workDetail(row.id)) {
       const label = step.label.text ?? "";
       element("b", node, label).title = label;
       element("span", node, step.value.text, "state " + step.value.role);
+      if (step.id) packCount(node, itemPacks(step.id.split("/").at(-1)));
     }
   }
   for (const row of [...(box.timeline ? [] : box.rows), ...(box.footer ? [box.footer] : [])]) {
@@ -690,14 +711,20 @@ function projectCard(parent, box, rowPanel = row => workDetail(row.id)) {
 
 const pageNames = {goals:"Goals", backlog:"Backlog", artifacts:"Artifacts", history:"History"};
 const tagsText = pack => (pack.tags || []).map(tag => "#" + tag).join(" ");
+const searchForm = text => text.toLowerCase().normalize("NFC");
 
 function filterPacks() {
-  const words = packQuery.toLowerCase().split(/[\p{White_Space}\x1c-\x1f]+/u).filter(Boolean);
+  if (!packEmpty) return;
+  const words = searchForm(packQuery).split(/[\p{White_Space}\x1c-\x1f]+/u).filter(Boolean);
   for (const [pack, row] of packRows) {
-    const text = (pack.title + " " + (pack.description || "")).toLowerCase();
+    const text = searchForm(pack.title + " " + (pack.description || ""));
     row.hidden = opened !== "pack:" + pack.address && !words.every(word =>
-      word.startsWith("#") ? (pack.tags || []).some(tag => tag.startsWith(word.slice(1))) : text.includes(word));
+      word.startsWith("#") ? (pack.tags || []).some(tag => searchForm(tag).startsWith(word.slice(1))) : text.includes(word));
   }
+  const noResults = words.length > 0 && !packRows.some(([, row]) => !row.hidden);
+  if (packCard) packCard.hidden = noResults;
+  packEmpty.hidden = !noResults && artifacts?.count !== "0";
+  packEmpty.textContent = noResults ? "Nothing found." : packEmpty.hidden ? "" : "No artifacts yet.";
 }
 
 function artifactsView() {
@@ -710,17 +737,23 @@ function artifactsView() {
     packQuery = packSearch.value;
     filterPacks();
   };
+  packSearch.oncompositionstart = () => { composingSearch = true; };
+  packSearch.oncompositionend = () => {
+    composingSearch = false;
+    packSearch.oninput();
+    if (drawPending) draw();
+  };
   for (const problem of artifacts?.problems || []) element("div", view, problem.message, "low");
-  if (!artifacts?.packs?.length) {
-    if (artifacts?.count === "0") element("p", view, "No artifacts yet.", "muted");
-    projectDocumentsView();
-    return;
+  packEmpty = element("p", view, null, "muted");
+  if (artifacts?.packs?.length) {
+    packCard = element("section", view, null, "project-box");
+    element("h2", packCard, "All");
   }
-  const card = element("section", view, null, "project-box");
-  element("h2", card, "All");
   for (const pack of artifacts?.packs || []) {
-    const row = element("div", card, null, "row pack-row");
-    const star = button(row, "pin:" + pack.address, pack.pinned ? "★" : "☆", () => pinPack(pack), "pack-pin");
+    const row = element("div", packCard, null, "row pack-row");
+    const star = button(row, "pin:" + pack.address, pack.pinned ? "★" : "☆", event => {
+      if (event.detail < 2) return pinPack(pack, event.detail === 0);
+    }, "pack-pin");
     star.setAttribute("aria-label", "Pin " + pack.title);
     star.setAttribute("aria-pressed", String(pack.pinned));
     const node = opener(row, "pack:" + pack.address, null, () => packPanel(pack), "row");
@@ -735,7 +768,7 @@ function artifactsView() {
         packSearch.oninput();
       }, "pack-tag");
     }
-    packRows.push([pack, row]);
+    packRows.push([pack, row, node]);
   }
   filterPacks();
   projectDocumentsView();
@@ -757,12 +790,13 @@ function projectDocumentsView() {
   }
 }
 
-async function pinPack(pack) {
+async function pinPack(pack, keyboard) {
   const query = new URLSearchParams({place:pack.address, pinned:String(!pack.pinned)});
   try {
     const reply = await request("/dashboard/pin?" + query, key, {method:"POST", referrerPolicy:"same-origin"});
     if (reply.status !== 204) throw new Error();
     setNotice("");
+    pinFocus = keyboard ? "pin:" + pack.address : null;
     navigate();
   } catch {
     setNotice("The pin could not be saved. Try again.");
@@ -864,6 +898,7 @@ function historyPanel(row) {
   const loaded = openedFile && openedFile.address === openedProject;
   title(row.kind[0].toUpperCase() + row.kind.slice(1), row.title);
   element("div", details, row.outcome + " · " + row.when, "muted");
+  packLinks(row.packs);
   if (row.why && (row.legacy || !loaded)) element("div", details, row.why, "reason");
   if (!loaded) {
     if (row.address) element("div", details, "Loading…", "muted");
@@ -891,6 +926,7 @@ function historyView() {
         : opener(card, "history:" + month + ":" + row.id, null, () => historyPanel(row), "row", row.address);
       split(node, row.day + "  " + row.kind + "  " + row.title, row.outcome === "done" ? "" : row.outcome, "low");
       if (row.inside) element("div", node, row.inside, "description muted");
+      packCount(node, row.packs);
     }
   }
 }
@@ -913,6 +949,7 @@ function pageView(group, page) {
       if (!item) return;
       return () => {
         title("Backlog · " + row.value.text, item.title);
+        packLinks(itemPacks(item.id));
         formattedText(details, projectView.backlog_reasons?.[item.id]);
       };
     });
@@ -1114,6 +1151,11 @@ function childNavigation(id, page, amount) {
 }
 
 function draw() {
+  if (composingSearch) {
+    drawPending = true;
+    return;
+  }
+  drawPending = false;
   let focus = document.activeElement.dataset.id;
   const caret = focus === "pack-search" ? [packSearch.selectionStart, packSearch.selectionEnd] : null;
   const top = main.scrollTop, offset = nav.scrollTop;
@@ -1145,7 +1187,7 @@ function draw() {
     if (id === groupKey && id === artifacts?.owner) childNavigation(id, "artifacts", artifacts.count);
   }
   view.replaceChildren();
-  packSearch = null;
+  packSearch = packCard = packEmpty = null;
   packRows = [];
   for (const issue of data.problems) {
     const target = projectById(issue.id)?.name || (issue.id && guardian(issue.id));
@@ -1165,7 +1207,7 @@ function draw() {
 }
 
 document.addEventListener("keydown", event => {
-  if (event.altKey || event.ctrlKey || event.metaKey || !data) return;
+  if (event.altKey || event.ctrlKey || event.metaKey || event.isComposing || composingSearch || !data) return;
   const key = event.key;
   if (panel.open) {
     if (key === "Escape") {
@@ -1184,7 +1226,18 @@ document.addEventListener("keydown", event => {
       packSearch.oninput();
       return;
     }
-    if (key !== "Escape" && document.activeElement === packSearch) return;
+    if (key !== "Escape" && document.activeElement === packSearch) {
+      if (key === "ArrowDown") {
+        event.preventDefault();
+        packRows.find(([, row]) => !row.hidden)?.[2].focus();
+      }
+      return;
+    }
+    if (key === "ArrowUp" && document.activeElement === packRows.find(([, row]) => !row.hidden)?.[2]) {
+      event.preventDefault();
+      packSearch.focus();
+      return;
+    }
     if (key === "/") {
       event.preventDefault();
       packSearch.focus();
@@ -1321,7 +1374,7 @@ async function read() {
     if (!current()) return;
     setStatus("");
     const snapshot = JSON.stringify({...answer.data, read_at:answer.data.read_at.slice(0, 16), display:answer.display});
-    if (previous === snapshot) {
+    if (previous === snapshot && !pinFocus) {
       if (activeFile?.retry) readFile(activeFile);
       return;
     }
@@ -1331,7 +1384,10 @@ async function read() {
     for (const g of data.guardians) {
       for (const chat of g.conversations) work.push({...chat, uid:"chat:" + chat.session + ":" + chat.id, guardian:g.id});
     }
+    const scrollToPin = pinFocus && document.activeElement.dataset.id === pinFocus;
     draw();
+    if (scrollToPin) find(pinFocus)?.scrollIntoView({block:"nearest"});
+    pinFocus = null;
     previous = snapshot;
   } catch {
     if (current()) setStatus("Read failed. " + stale + " " + silent);
