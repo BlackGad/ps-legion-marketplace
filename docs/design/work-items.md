@@ -234,7 +234,7 @@ A milestone's **closing steps** follow the tasks.
 | Step | Description |
 | --- | --- |
 | Rethink | Do we need all of it, and does it fit together? |
-| Simplify | Remove what is not needed. |
+| Simplify | What can go without losing anything? |
 | Judge | Fresh eyes decide if the result is good and complete. |
 | Reflect | What did we learn for next time? |
 | Close-out | Write down what came out. |

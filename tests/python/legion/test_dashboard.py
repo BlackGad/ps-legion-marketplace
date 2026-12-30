@@ -2592,7 +2592,7 @@ def test_dashboard_closing_steps(place: DashboardHome, standalone: bool, status:
     if len(closing) == 5:
         assert [row["notes"][0]["text"] for row in closing] == [
             "Do we need all of it, and does it fit together?",
-            "Remove what is not needed.",
+            "What can go without losing anything?",
             "Fresh eyes decide if the result is good and complete.",
             "What did we learn for next time?",
             "Write down what came out.",
@@ -2894,6 +2894,7 @@ def test_terminal_goal_preview_at_100_columns(place: DashboardHome, monkeypatch:
         see("[All 1]")
         pipe.send_text("\r")
         rows = see("Close-out")
+        assert any("• Card form" in row for row in rows)
         assert any(re.search(r"Catalogue +done │", row) for row in rows)
         assert any(re.search(r"Payment.+0 of 1 task │", row) for row in rows)
         assert any("┃  Customers see the products." in row for row in rows)
@@ -3996,9 +3997,12 @@ def test_terminal_document_preview_opens_the_selected_file(document_repo: tuple[
     home, repo = document_repo
     for name in ("first", "second", "third"):
         commit_document(repo, f"docs/design/{name}.txt", f"Contents of the {name} file")
+    for name in ("reference", "setups"):
+        commit_document(repo, f"docs/{name}.md", f"# {name}")
 
     def check(pipe: PipeInput, see: Callable[[str], list[str]]) -> None:
-        see("design")
+        rows = see("setups.md")
+        assert re.search(r"│ {3,}Folder in the project's documents.*\n.*reference\.md.*\n.*Document of the project.*\n.*─{8,}.*\n.*setups\.md", "\n".join(rows))
         pipe.send_text("\x1b[D\x1b[C\r")
         hint = see("[Enter] Show")
         assert all("[←→] Filter" not in line for line in hint)
