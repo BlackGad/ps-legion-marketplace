@@ -145,7 +145,10 @@ class WidgetPage:
             if not self.reading.attempted:
                 text = "[Esc] Back"
             elif (box := self._box()) and box.filters and not self.preview_actions and self.focus != "list":
-                text = "[↑↓] Choose  [←→] Filter  [Enter] Open  [Esc] Back"
+                escape = "Close" if self.opener else "Back"
+                text = f"[↑↓] Choose  [Enter] Show  [Esc] {escape}"
+                if not self.opener or get_app().output.get_size().columns >= 100:
+                    text += "  [←→] Filter"
             elif self.opener:
                 escape = "Back" if self.panel_path else "Close"
                 if _panel_rows(self._details()):
@@ -414,8 +417,10 @@ class WidgetPage:
         if (box := _move(boxes, self.box, step)) != self.box:
             self._focus_box(box, row=0 if step > 0 else -1)
 
-    def _list_arrow(self, box: Box, key: str) -> None:
+    def _list_arrow(self, box: Box, key: str, width: int) -> None:
         if key in ("left", "right"):
+            if self.opener and width < 100:
+                return
             self.filter = _move([entry.id for entry in box.filters], self.filter, -1 if key == "left" else 1)
             self._apply_search()
             if self._row() is None:
@@ -435,7 +440,7 @@ class WidgetPage:
         key = event.key_sequence[0].key
         step = -1 if key == "up" else 1
         if self.focus != "list" and (box := self._box()) and box.filters and not self.preview_actions:
-            self._list_arrow(box, key)
+            self._list_arrow(box, key, event.app.output.get_size().columns)
             return
         if self.opener:
             if key in ("up", "down"):

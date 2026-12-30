@@ -7,7 +7,7 @@ from legion.console._box_row import BoxRow
 from legion.console._view import Gutter, Piece
 from legion.core._strategy_models import Goal, Milestone, Task
 from legion.reports._dashboard_artifacts import PacksByItem, pack_links
-from legion.reports._dashboard_lists import ListPage, ListRow, list_filters
+from legion.reports._dashboard_lists import ListPage, ListRow, list_filters, write_day
 from legion.reports._dashboard_roadmap import NO_MILESTONES, ROLES, UNKNOWN_HISTORY, GoalDisplay, ProjectDisplay, _words, closing_rows, list_badge, project_display
 from legion.services.dashboard._item_detail import work_key
 from legion.services.dashboard._models import ProjectDetails
@@ -75,8 +75,7 @@ def _state_label(item: Milestone | Task, today: date) -> str:
         day = datetime.fromisoformat(item.finished_at).astimezone().date()
     except ValueError:
         return "done"
-    age = (today - day).days
-    return "done " + {0: "today", 1: "yesterday"}.get(age, f"{day.day} {day:%B}")
+    return "done yesterday" if (today - day).days == 1 else f"done {write_day(day, today)}"
 
 
 def _task_line(task: Task, today: date) -> PreviewLine:

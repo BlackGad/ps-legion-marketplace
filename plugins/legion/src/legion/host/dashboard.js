@@ -1213,10 +1213,10 @@ function drawListPreview(page, render, previousPreview) {
 
 function backlogPreview(preview, id, opened) {
   element("p", preview, "Parked " + opened.day, "muted");
-  for (const [label, content] of [["Why it matters", opened.reason], [opened.words_label, opened.words], ["Notes", opened.notes], ["Where it comes from", opened.origin]]) {
-    if (!content?.parts?.length) continue;
+  for (const {label, text} of opened.sections || []) {
+    if (!text?.parts?.length) continue;
     element("h4", preview, label);
-    formattedText(label === "Your words" ? element("div", preview, null, "list-quote") : preview, content);
+    formattedText(label === "Your words" ? element("div", preview, null, "list-quote") : preview, text);
   }
   if (opened.error) element("p", preview, opened.error, "muted");
   packLinks(itemPacks(id.slice("backlog:".length)), preview);
@@ -1622,9 +1622,18 @@ function draw() {
 document.addEventListener("keydown", event => {
   if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.isComposing || !data) return;
   const key = event.key;
-  if (key === "Escape" && view.querySelector(".list-preview")) {
+  const preview = view.querySelector(".list-preview");
+  if (key === "Escape" && preview) {
     event.preventDefault();
     closePanel();
+    return;
+  }
+  if (preview && document.activeElement.dataset.id === "close-preview" && (key === "ArrowUp" || key === "ArrowDown")) {
+    event.preventDefault();
+    const row = find(addresses[0]?.source), down = key === "ArrowDown";
+    if (row && getComputedStyle(row).visibility === "visible") {
+      (down ? row.nextElementSibling : row.previousElementSibling)?.focus();
+    } else preview.scrollBy(0, down ? 65 : -65);
     return;
   }
   if (panel.open) {
@@ -1848,6 +1857,7 @@ async function openView() {
   quotaDue = 0;
   quotaFailed = false;
   closePanel();
+  setNotice("");
   setStatus(reopen);
   const asked = opening.has("code");
   // A new opening replaces what the tab kept, also when its code is refused.

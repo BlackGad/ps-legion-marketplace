@@ -235,7 +235,7 @@ main .list-filters button { width:auto; margin:0; border-radius:16px; padding:6p
 .list-filters button span { color:var(--quiet); margin-left:7px }
 .list-filters button[aria-pressed="true"] { background:var(--selected); color:var(--text); font-weight:600 }
 .list-view { display:grid; grid-template-columns:minmax(0,1fr); gap:44px; align-items:start; margin-top:18px }
-.list-view:has(.list-preview) { grid-template-columns:minmax(300px,5fr) minmax(420px,7fr) }
+.list-view:has(.list-preview) { grid-template-columns:minmax(260px,5fr) minmax(0,7fr) }
 main .list-rows .it { position:relative; width:calc(100% + 24px); margin:0 -12px; padding:10px 12px }
 .list-rows .it b { white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
 .list-rows .it::after { content:""; position:absolute; inset:auto 12px 0; height:1px; background:var(--row-line) }
@@ -284,19 +284,16 @@ main .goal-preview .goal-pack { display:grid; grid-template-columns:16px minmax(
 .goal-part:is(.rail-line,.rail-done) + .goal-part::before { top:0; height:var(--dot-top) }
 .goal-part.rail-done + .goal-part::before { background:#3B7A5E }
 .goal-part.rail-end.closing::before { width:25px; height:calc(var(--dot-top) + 1px); background:none; border:solid #24364B; border-width:0 0 2px 2px; border-bottom-left-radius:5px }
-@container (width < 764px) {
+@container (width < 600px) {
   .list-view:has(.list-preview) { grid-template-columns:minmax(0,1fr) }
   .list-view:has(.list-preview) .list-rows { grid-area:1/1; visibility:hidden }
   .list-preview { grid-area:1/1; border:0; padding-left:0; background:var(--background) }
 }
-@container (width >= 640px) {
-  .list-view:has(.goal-preview) { grid-template-columns:minmax(250px,5fr) minmax(340px,7fr) }
-  .list-view:has(.goal-preview) .list-rows { grid-area:auto; visibility:visible }
-  .list-preview.goal-preview { grid-area:auto; top:18px; border-left:1px solid #1C2C3F; padding-left:28px; max-height:calc(100dvh - 220px) }
-}
 @media (max-width:700px) {
   body:has(.list-preview) :is(nav, footer, #view > header, .list-filters) { visibility:hidden }
-  .list-preview { position:fixed; inset:0; z-index:3; padding:16px; background:var(--background); max-height:none }
+  .list-view:has(.list-preview) { grid-template-columns:minmax(0,1fr) }
+  .list-view:has(.list-preview) .list-rows { visibility:hidden }
+  .list-preview { position:fixed; inset:0; z-index:3; border:0; padding:16px; background:var(--background); max-height:none }
   main .list-close { right:12px; top:12px; font-size:28px }
   main .list-filters button { padding:6px 10px }
   .list-filters { margin-left:-10px }

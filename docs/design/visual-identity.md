@@ -1340,25 +1340,27 @@ The preview holds the whole goal in one scroll: description, why it is paused, m
 
 #### Backlog
 
-**Built** in the browser and terminal. The quiet line shows the item’s saved state. Its reason and words appear in the preview.
+**Built** in the browser and terminal. The quiet line shows the first line of the reason, as much as fits. The full reason and words appear in the preview. Dates outside this year include the year.
 
 ```text
 shop › Backlog
 [All 3]  New this week 1  Older 2
 ╭─ Backlog ──────────────────────────────────────────────────────────────────────────────────────── 3 ─╮
 │ ▤ Gift wrapping                                                                                today │
-│   Open                                                                                              │
+│   Customers ask for it before every holiday.                                                         │
 ├──────────────────────────────────────────────────────────────────────────────────────────────────────┤
 │ ▤ Pay in two parts                                                                        8 December │
-│   Open                                                                                              │
+│   Expensive orders stop at the payment page.                                                         │
 ├──────────────────────────────────────────────────────────────────────────────────────────────────────┤
 │ ▤ Quiet hours for mails                                                                   2 December │
-│   Planned                                                                                           │
+│   At night only urgent mails should go out.                                                          │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────────╯
 ↑/↓ Choose · [Enter] Show · [Esc] Close
 ```
 
 Items keep the owner's order. New this week holds today and the six preceding days in local time. Older holds items parked earlier. All includes future-dated items.
+
+In Backlog the browser preview covers the list below 600 pixels of available content and fills the screen at window widths up to 700 pixels.
 
 #### Artifacts and Documents
 

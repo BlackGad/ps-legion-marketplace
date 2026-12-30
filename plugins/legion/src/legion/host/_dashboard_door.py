@@ -26,7 +26,7 @@ from legion.reports._dashboard import DashboardReport
 from legion.reports._dashboard_artifacts import artifact_rows, document_rows, packs_by_item
 from legion.reports._dashboard_history import MarkdownText, history_days, history_detail
 from legion.reports._dashboard_goals import goal_preview, goals_page
-from legion.reports._dashboard_lists import backlog_page, parked_day
+from legion.reports._dashboard_lists import backlog_page, backlog_preview
 from legion.reports._dashboard_roadmap import ROLES, list_badge, project_display
 from legion.reports._dashboard_view import (
     GUARDIAN_REPAIR_DETAIL,
@@ -337,18 +337,12 @@ class DashboardDoor:
             today = reading.data.read_at.astimezone().date()
             backlog = backlog_page(details, today)
             preview = {}
-            if opened := details.opened_backlog:
-                day = parked_day(opened.id)
-                note = details.opened_words
+            if opened := backlog_preview(details, today):
                 preview = {
-                    "id": f"backlog:{opened.id}",
-                    "day": "today" if day == today else f"{day.day} {day:%B %Y}",
-                    "reason": MarkdownText(opened.reason),
-                    "origin": MarkdownText(opened.origin),
-                    "words_label": note.get("label", "Notes"),
-                    "words": MarkdownText(note.get("text") or note.get("notes", "")),
-                    "notes": MarkdownText(note["notes"]) if note.get("text") and note.get("notes") else None,
-                    "error": note.get("error"),
+                    "id": opened.id,
+                    "day": opened.day,
+                    "sections": [{"label": label, "text": MarkdownText(text)} for label, text in opened.sections],
+                    "error": opened.error,
                 }
             display["project"] = {
                 "goals": {entry.goal.id: {"steps": entry.steps, "notes": entry.notes, "badge": entry.badge} for entry in project.goals},

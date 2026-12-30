@@ -8,7 +8,7 @@ import sqlite3
 import subprocess
 import sys
 import webbrowser
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing, suppress
 from dataclasses import replace
@@ -2632,13 +2632,53 @@ def test_backlog_filters_preserve_order_and_zero_counts(place: DashboardHome) ->
     assert [(entry["id"], entry["count"]) for entry in backlog["filters"]] == [("all", 3), ("new", 1), ("older", 1)]
 
 
-@pytest.mark.parametrize(("companion", "label"), [("> Owner idea\n\n**Open reason**\n", "Your words"), ("Plain note\n", "Notes")])
+@pytest.mark.parametrize(
+    ("reason", "line"),
+    [
+        ("It saves time. Customers ask for it.", "It saves time. Customers ask for it."),
+        ("Easier to use\nThis is the rest of the reason.", "Easier to use"),
+        ("x" * 170, "x" * 159 + "…"),
+    ],
+)
+def test_backlog_list_shows_one_short_reason(place: DashboardHome, reason: str, line: str) -> None:
+    shop = place.project("shop")
+    identifier = "20260501-100200-a004"
+    write_json(shop / f".legion/state/backlog/{identifier}.json", item(identifier, "Idea", "planned", origin="owner", reason=reason))
+    address = f"{repo_key(shop)}/backlog"
+    row = browser_read(place, address)["display"]["project"]["backlog"]["rows"][0]
+    assert row["subtitle"] == line
+    book = DashboardPage(report(place), color=False).read(address)
+    terminal_view = drawn_view(book.view(f"project:{address}"), 130)
+    assert line[:40] in terminal_view
+    assert "This is the rest of the reason." not in terminal_view
+
+
+@pytest.mark.parametrize("years_ago", [0, 1])
+def test_backlog_date_shows_year_only_for_another_year(place: DashboardHome, years_ago: int) -> None:
+    shop = place.project("shop")
+    today = datetime.now().astimezone().date()
+    day = date(today.year - years_ago, 1, 12 if (today.month, today.day) != (1, 12) else 13)
+    identifier = datetime(day.year, day.month, day.day, 12).astimezone(UTC).strftime("%Y%m%d-%H%M%S") + "-a004"
+    write_json(shop / f".legion/state/backlog/{identifier}.json", item(identifier, "Idea", "open", origin="owner", reason="Fixture reason"))
+    page = f"{repo_key(shop)}/backlog"
+    address = f"{page}/{identifier}"
+    expected = f"{day.day} January" + (f" {day.year}" if years_ago else "")
+    backlog = browser_read(place, address)["display"]["project"]["backlog"]
+    assert backlog["rows"][0]["value"] == backlog["preview"]["day"] == expected
+    view = DashboardPage(report(place), color=False).read(address).view(f"project:{page}")
+    [row] = [row for piece in view.pieces if isinstance(piece, BoxGrid) for row in piece.columns[0][0].rows]
+    assert row.detail is not None
+    assert f"Parked {expected}" in drawn_view(row.detail)
+
+
+@pytest.mark.parametrize(("companion", "label"), [("> Owner idea\n> Second line\n\n**Open reason**\n\nMore detail.\n", "Your words"), ("Plain note\n", "Notes")])
 def test_backlog_words_only_on_selection(place: DashboardHome, monkeypatch: pytest.MonkeyPatch, companion: str, label: str) -> None:
     shop = place.project("shop")
     key = repo_key(shop)
     identifier = "20260501-100200-a004"
     path = shop / f".legion/state/backlog/{identifier}.json"
-    write_json(path, item(identifier, "Idea", "open", origin="owner", reason="**Open reason**"))
+    title = "A long backlog title that contains a distinctive ending"
+    write_json(path, item(identifier, title, "open", origin="owner", reason="**Open reason**\n\nMore detail."))
     path.with_suffix(".md").write_text(companion, encoding="utf-8")
     read = Mock(side_effect=Places.companion)
 
@@ -2646,16 +2686,31 @@ def test_backlog_words_only_on_selection(place: DashboardHome, monkeypatch: pyte
         return read(self, target)
 
     monkeypatch.setattr(Places, "companion", read_companion)
-    listing = browser_read(place, f"{key}/backlog")
-    assert "Open reason" not in json.dumps(listing)
+    page = f"{key}/backlog"
+    listing = browser_read(place, page)
+    assert "More detail." not in json.dumps(listing)
+    assert "Second line" not in json.dumps(listing)
+    assert "Plain note" not in json.dumps(listing)
     assert "preview" not in listing["display"]["project"]["backlog"]
     read.assert_not_called()
-    opened = browser_read(place, f"{key}/backlog/{identifier}")["display"]["project"]["backlog"]["preview"]
+    address = f"{page}/{identifier}"
+    opened = browser_read(place, address)["display"]["project"]["backlog"]["preview"]
     read.assert_called_once()
-    assert opened["reason"] == {"parts": [["p", None, ["strong", None, "Open reason"]]]}
-    assert opened["origin"] == {"parts": [["p", None, "owner"]]}
-    assert opened["words_label"] == label
-    assert opened["words"] == {"parts": [["p", None, "Owner idea" if label == "Your words" else "Plain note"]]}
+    sections = {section["label"]: section["text"]["parts"] for section in opened["sections"]}
+    assert sections["Why it matters"] == [["p", None, ["strong", None, "Open reason"]], ["p", None, "More detail."]]
+    assert sections["Where it comes from"] == [["p", None, "owner"]]
+    assert label in sections
+    assert ("Owner idea" if label == "Your words" else "Plain note") in json.dumps(sections[label])
+    view = DashboardPage(report(place), color=False).read(address).view(f"project:{page}")
+    [row] = [row for piece in view.pieces if isinstance(piece, BoxGrid) for row in piece.columns[0][0].rows]
+    assert row.detail is not None
+    terminal = drawn_view(row.detail, 34)
+    assert "distinctive ending" in terminal
+    assert "More detail." in terminal
+    assert not any("Open reason" in line and "More detail." in line for line in terminal.splitlines())
+    if label == "Your words":
+        assert "“Owner idea" in terminal
+        assert "Second line”" in terminal
 
 
 @pytest.mark.parametrize("width", [99, 100])
@@ -2663,7 +2718,7 @@ def test_terminal_backlog_preview_follows_rows_and_closes_on_filter(place: Dashb
     shop = place.project("shop")
     for suffix, name in (("0001", "First idea"), ("0002", "Next idea")):
         identifier = f"20260501-100200-{suffix}"
-        write_json(shop / f".legion/state/backlog/{identifier}.json", item(identifier, name, "open", origin="owner", reason=f"Reason for {name}"))
+        write_json(shop / f".legion/state/backlog/{identifier}.json", item(identifier, name, "open", origin="owner", reason=f"Fixture summary.\n\nReason for {name}"))
     write_json(shop / ".legion/state/backlog/order.json", ["20260501-100200-0001", "20260501-100200-0002"])
     height = 28
     with terminal(monkeypatch, None, columns=width, rows=height) as screen, ThreadPoolExecutor(max_workers=1) as driver:
@@ -2691,9 +2746,13 @@ def test_terminal_backlog_preview_follows_rows_and_closes_on_filter(place: Dashb
                 pipe.send_text("\x1b[B")
                 see("Reason for Next idea")
                 pipe.send_text("\x1b[C")
-                filtered = see("No matching items")
-                assert "[New this week 0]" in "\n".join(filtered)
-                assert "Reason for" not in "\n".join(filtered)
+                if width == 99:
+                    pipe.send_text("\x1b")
+                    see("[All 2]")
+                else:
+                    filtered = see("No matching items")
+                    assert "[New this week 0]" in "\n".join(filtered)
+                    assert "Reason for" not in "\n".join(filtered)
             finally:
                 pipe.send_text("\x03")
 
@@ -3440,6 +3499,29 @@ def test_project_documents_show_in_a_shallow_clone(document_repo: tuple[Dashboar
     make_link(hooks, elsewhere)
     (folder,) = document_page(home, clone)["folders"]
     assert [file["name"] for file in folder["files"]] == ["note.txt"]
+
+
+@pytest.mark.integration
+def test_documents_are_listed_while_git_tidies_up(document_repo: tuple[DashboardHome, Path], monkeypatch: pytest.MonkeyPatch) -> None:
+    _, repo = document_repo
+    commit_document(repo, "docs/note.txt", "Fixture")
+    objects = repo / ".git/objects"
+    (objects / "tidy").mkdir()
+    (objects / "maintenance.lock").touch()
+    scandir = os.scandir
+
+    def tidied(path: str | Path) -> Iterable[os.DirEntry[str]]:
+        if path != objects:
+            return scandir(path)
+        entries = list(scandir(path))
+        (objects / "tidy").rmdir()
+        (objects / "maintenance.lock").unlink()
+        return entries
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "scandir", tidied)
+        documents = _project_docs.list_documents(repo)
+    assert [file.path for file in documents.files] == ["note.txt"]
 
 
 @pytest.mark.integration

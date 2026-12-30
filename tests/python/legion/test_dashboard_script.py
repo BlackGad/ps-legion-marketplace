@@ -109,6 +109,8 @@ page.querySelectorAll = selector => {
 page.hidden = false;
 page.activeElement = {dataset: {id: scenario.focus}, closest: () => null};
 globalThis.getSelection = () => ({isCollapsed: true});
+globalThis.getComputedStyle = () => ({visibility: scenario.coveredList ? "hidden" : "visible"});
+const listScroll = [];
 page.createElement = tag => {
   const node = made[made.push(anything()) - 1];
   node.tag = tag;
@@ -143,7 +145,15 @@ page.createElement = tag => {
   node.removeChild = child => { child.parentElement = null; };
   node.querySelector = selector => node.className === "list-view" ? made.findLast(child => child.parentElement === node && child.className === selector.slice(1))
     || (selector.includes("aria-expanded") && made.slice(shown).find(child => within(child, node) && child.attributes["aria-expanded"] === "true")) : anything();
-  node.nextElementSibling = null;
+  for (const [name, step] of [["nextElementSibling", 1], ["previousElementSibling", -1]]) {
+    Object.defineProperty(node, name, {get: () => {
+      const parent = node.parentElement;
+      if (parent?.className !== "list-rows") return null;
+      const siblings = parent.childNodes;
+      return siblings[siblings.indexOf(node) + step];
+    }});
+  }
+  node.scrollBy = (x, y) => { if (node.className === "list-preview") listScroll.push(y); };
   Object.defineProperty(node, "childNodes", {get: () => made.filter(child => child.parentElement === node)});
   node.closest = selector => {
     if (selector === ".pack-row" && node.parentElement.className === "row pack-row") return node.parentElement;
@@ -403,6 +413,7 @@ process.on("exit", () => {
   drawn.goalParts = preview ? made.filter(node => node.parentElement === preview && String(node.className).startsWith("goal-part"))
     .map(node => [node.dataset.id ? String(node.dataset.id) : "", node.className, made.find(child => child.parentElement === node && child.tag === "span")?.textContent]) : [];
   drawn.listRows = made.slice(shown).filter(node => String(node.dataset.id).startsWith("backlog:backlog:")).map(node => [node.dataset.id, node.attributes["aria-expanded"]]);
+  drawn.listScroll = listScroll;
   drawn.texts.push(...textNodes.map(([, text]) => text));
   drawn.listStarts = made.filter(node => node.tag === "ol").map(node => node.start).filter(Number.isInteger);
   drawn.anchors = made.filter(node => node.tag === "a").map(node => [node.href, node.target, node.rel]);
@@ -1028,11 +1039,11 @@ def test_the_script_builds_only_known_tags(tmp_path: Path) -> None:
     place = DashboardHome(tmp_path)
     shop = place.project("shop")
     identifier = "20260501-100200-a004"
-    write_json(shop / f".legion/state/backlog/{identifier}.json", item(identifier, "Idea", "open", origin="owner", reason="**Preview**"))
+    write_json(shop / f".legion/state/backlog/{identifier}.json", item(identifier, "Idea", "open", origin="owner", reason="Preview\n\n**Full** fixture reason"))
     address = f"{repo_key(shop)}/backlog"
     reading = browser_read(place, address)
     detail = browser_read(place, f"{address}/{identifier}")
-    detail["display"]["project"]["backlog"]["preview"]["reason"] = {
+    detail["display"]["project"]["backlog"]["preview"]["sections"][0]["text"] = {
         "parts": [
             ["h4", None, "Heading"],
             ["ol", 3, ["li", None, "First"]],
@@ -1052,7 +1063,7 @@ def test_the_script_builds_only_known_tags(tmp_path: Path) -> None:
         click=(f"backlog:backlog:{identifier}",),
     )
 
-    assert "**Preview**" not in result["texts"]
+    assert not any("**Full**" in text for text in result["texts"])
     assert "h4" in result["tags"]
     assert (result["listStarts"], ["h4", "Heading"] in result["textNodes"]) == ([3], True)
     assert "img" not in result["tags"]
@@ -2108,6 +2119,31 @@ def test_preview_tracks_rows_and_closes_on_filter(tmp_path: Path, close: str) ->
     assert result["listRows"] == ([] if close == "filter:new" else [[row, "false" if close else "true"]])
     assert json.loads(result["stored"][TAB]).get("place") == (None if close else selected)
     assert result["notice"] == ""
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("covered", [False, True])
+def test_backlog_arrows_after_opening_a_row(tmp_path: Path, covered: bool) -> None:
+    place = DashboardHome(tmp_path)
+    shop = place.project("shop")
+    identifiers = [f"20260501-100200-{number:04x}" for number in range(1, 4)]
+    for identifier in identifiers:
+        write_json(shop / f".legion/state/backlog/{identifier}.json", item(identifier, "Idea", "open", origin="owner", reason="Fixture reason"))
+    write_json(shop / ".legion/state/backlog/order.json", identifiers)
+    address = f"{repo_key(shop)}/backlog"
+    first, middle, last = [f"backlog:backlog:{identifier}" for identifier in identifiers]
+    result = opened(
+        tmp_path,
+        stored=json.dumps({"key": "k", "selection": f"project:{address}"}),
+        answer=browser_read(place, address),
+        detailAnswer=browser_read(place, f"{address}/{identifiers[1]}"),
+        click=(middle,),
+        coveredList=covered,
+        findSteps=[("key", "ArrowDown"), ("focus", "close-preview"), ("key", "ArrowUp")],
+    )
+    assert [result["findResults"][index]["focus"] for index in (0, 2)] == (["close-preview"] * 2 if covered else [last, first])
+    assert result["listScroll"] == ([65, -65] if covered else [])
+    assert result["opened"] == middle
 
 
 @pytest.mark.integration
