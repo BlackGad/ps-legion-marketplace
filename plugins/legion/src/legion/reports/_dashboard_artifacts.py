@@ -113,7 +113,7 @@ def artifacts_view(data: Dashboard, reading: ArtifactRows) -> list[Piece]:
         tag_line = " ".join("#" + tag for tag in tags)
         notes = [Cell(text, role="muted") for text in (description, tag_line) if text]
         title = Cell(pack["title"], role="title")
-        mark = Cell("★ ", role="owner") if pack["pinned"] else Cell()
+        mark = Cell("★ ", role="strong") if pack["pinned"] else Cell()
         lines: list[str | Cell] = [title, pack["date"], *notes]
         if work := pack["workTitle"]:
             lines.append(Cell(f"Belongs to · {work}", role="muted"))

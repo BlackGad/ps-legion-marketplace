@@ -10,6 +10,7 @@ button:hover { background:var(--selected) }
 nav { grid-row:1/3; overflow:auto; padding:18px 8px 18px 10px }
 #nav-edge { grid-row:1/3; cursor:ew-resize; touch-action:none; border-inline-start:1px solid var(--frame) }
 #nav-edge:is(:hover,:focus-visible,:active) { background:var(--selected); border-color:var(--hint) }
+#nav-edge:focus-visible { outline:none }
 h1 { padding:0 10px 12px; margin:0; color:var(--running); font-size:18px }
 nav h2 { padding:14px 10px 4px; font-weight:400 }
 nav button { padding:6px 8px; border-radius:8px }
@@ -113,7 +114,7 @@ section + section { margin-top:24px }
 .split > b { flex:1 1 130px }
 .group { font-size:20px; font-weight:600 }
 .group.project { color:var(--text) }
-.pill { border-radius:20px; border:1px solid; font-size:12px; padding:1px 9px }
+.pill { border-radius:20px; border:0; font-size:12px; font-weight:600; padding:1px 9px; background:color-mix(in srgb,currentColor 15%,transparent) }
 .row, .work { display:block; border-bottom:1px solid var(--row-line); padding:10px 0 }
 .row:last-child, .work:last-child { border-bottom:0 }
 .row { font-size:15px }
@@ -128,10 +129,10 @@ section + section { margin-top:24px }
 .pack-row[hidden] { display:none }
 .pack-search { color:inherit; background:transparent; border:1px solid var(--line); padding:4px 8px; margin-bottom:8px }
 .pack-tags { grid-column:2; display:flex; flex-wrap:wrap; gap:8px }
-.pack-tag { color:var(--muted); font-size:inherit }
-.pack-row > .row { border:0; margin:0; padding:0 }
+.pack-tag { color:var(--muted); font-size:inherit; width:auto }
+.pack-row > .row { border:0; margin:0; padding:0; min-height:0 }
 .pack-pin { align-self:start; text-align:center; opacity:0 }
-.pack-pin[aria-pressed="true"] { color:var(--owner) }
+.pack-pin[aria-pressed="true"] { color:var(--text) }
 .pack-pin[aria-pressed="true"], .pack-row:hover .pack-pin, .pack-row:focus-within .pack-pin { opacity:1 }
 @media (hover: none) { .pack-pin { opacity:1 } }
 .work > .meta, .work > .reason, button > .muted, .tile > .meta, .tile > .reason, .facts small { display:block }
@@ -201,6 +202,7 @@ li.current::before { background:var(--running); border-color:var(--running); box
 li .row { border:0; margin:0; padding:3px 0; font-size:13.5px }
 @container (max-width:640px) {
   .grid { grid-template-columns:minmax(0,1fr) }
+  .counts { grid-template-columns:repeat(2,minmax(0,1fr)) }
   .row > .split { flex-wrap:wrap }
   .row > .split > :first-child { flex-basis:100% }
 }
@@ -211,7 +213,6 @@ li .row { border:0; margin:0; padding:3px 0; font-size:13.5px }
   nav button { flex:0 0 auto; width:max-content; max-width:220px }
   nav .child-page { padding-left:8px }
   #nav-edge { display:none }
-  .counts { grid-template-columns:repeat(2,minmax(0,1fr)) }
   dialog { width:100% }
   #panel-edge { display:none }
   main, footer { padding:16px }

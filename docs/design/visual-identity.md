@@ -270,7 +270,7 @@ Workers ────────────────────────
 
 ### Dashboard
 
-**Built.** [The quiet style](#the-quiet-style-of-the-dashboard) is approved to replace this look. The terminal page, printed text and saved HTML draw the same widgets. [The terminal drawings](dashboard.md#the-page-in-the-terminal) show rounded borders, right-aligned counts and a pointer on the chosen widget. The live browser uses the same work labels and colours. The browser uses dark cards, orange counts of what needs you and a visible focus outline. Details open on the right with dots for sequences and cards for separate items. The style module supplies CSS variables.
+**Built.** The dashboard uses [the quiet style](#the-quiet-style-of-the-dashboard). The terminal page, printed text and saved HTML draw the same widgets. [The terminal drawings](dashboard.md#the-page-in-the-terminal) show rounded borders, right-aligned counts and a pointer on the chosen widget. The live browser uses the same work labels and colours. Details open on the right with dots for sequences and cards for separate items. The style module supplies CSS variables.
 
 - Under work is cyan. Quiet is muted. Runs use `■`, reviews use `⬡` and conversations use `•`.
 - The intention is ordinary text below its run. A run past its estimate is sand and marked with `!`. Did not start, No watcher, Stopped and "not closed" use the warning colour. Failed and Lost are red.
@@ -1004,7 +1004,7 @@ Service ────────────────────────
 
 ## The quiet style of the dashboard
 
-**Built.** The live browser shares the terminal palette. Browser sections have quiet headings and row rules. Only current Needs you requests tint their section. When there are no current requests the section starts with one quiet line. The terminal draws the current requests in an amber frame and keeps the other frames grey. The page list counts running work and current requests.
+**Built.** The live browser shares the terminal palette. Browser sections have quiet headings and row rules. Only current Needs you requests tint their section. The quiet line appears when the page has neither current requests nor letters that need the owner. The terminal draws the current requests in an amber frame and keeps the other frames grey. The page list counts running work and current requests.
 
 **Not built.** The page layouts and list and preview changes below include the approved terminal pages All work, Project, Goals, Backlog, Artifacts and History, and the browser pages All work, Project and Goals. The decisions on individual features still apply where a whole drawing is **proposed**. What is undecided stands under [Open points](#open-points).
 
@@ -1132,7 +1132,7 @@ One Row line of 1 pixel separates rows. The last row of a group has none.
 
 ### The overviews: All work and Project
 
-**Built navigation.** The browser starts the page list at 210 pixels. Drag its edge or focus the separator and use Left and Right. Double-click the edge to reset it. Home and End move it to the limits. It takes 130 to 480 pixels and leaves at least 300 for the content. At 700 pixels and below it scrolls sideways above the page. Names wrap between words. A long word ends in an ellipsis, and hovering shows the full name.
+**Built navigation.** The browser starts the page list at 210 pixels and remembers its width across reloads when browser storage is available. Drag its edge or focus the separator and use Left and Right. Double-click the edge to reset it. Home and End move it to the limits. It takes 130 to 480 pixels and leaves at least 300 for the content. At 700 pixels and below it scrolls sideways above the page. The marked page moves into view on a page change. Names wrap between words. A long word ends in an ellipsis, and hovering shows the full name.
 
 The browser has no frames around the sections of All work, a project or a Guardian. Only Needs you, the limits boxes and the story of the open chats have one. The terminal has the same sections in the same places, each in a quiet frame with its title in the frame line. In All work, Limits and Now are only headings above their boxes.
 

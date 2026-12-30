@@ -39,6 +39,7 @@ MARKS = {
 }
 
 SURFACE = "#142334"
+HEADING = "#A9B6C6"
 COLORS = {
     POINTER_ROLE: "bold #8EC5FF",
     "name": "#00FAFE",
@@ -63,7 +64,7 @@ COLORS = {
     "danger": "#F06474",
     "tool": "",
     "strong": "bold #E8EEF6",
-    "box_title": "bold #A9B6C6",
+    "box_title": f"bold {HEADING}",
     "selected": f"bold on {SURFACE}",
     "needs_frame": "#B07A1E",
 }
@@ -105,7 +106,7 @@ DASHBOARD_COLORS = {
     "text": "#E8EEF6",
     "frame": "#24364B",
     "selected": SURFACE,
-    "heading": COLORS["box_title"].split()[-1],
+    "heading": HEADING,
     "quiet": "#6E7F93",
     "detail": "#D3DBE5",
     "row-line": "#182638",

@@ -303,8 +303,13 @@ panelEdge.ondblclick = () => {
 };
 
 const navEdge = $("#nav-edge");
+const navWidthKey = "legion-dashboard-nav-width";
 const defaultNavWidth = 210;
 let preferredNavWidth = defaultNavWidth, navWidth = defaultNavWidth, navDrag;
+try {
+  const width = Number(localStorage.getItem(navWidthKey));
+  if (Number.isFinite(width) && width > 0) preferredNavWidth = width;
+} catch {}
 
 function sizeNavigation(width = preferredNavWidth) {
   preferredNavWidth = Math.min(480, Math.max(130, width));
@@ -329,14 +334,20 @@ navEdge.onpointermove = event => {
   if (event.pointerId === navDrag?.id) sizeNavigation(navDrag.width + event.clientX - navDrag.x);
 };
 navEdge.onlostpointercapture = event => {
-  if (event.pointerId === navDrag?.id) navDrag = null;
+  if (event.pointerId !== navDrag?.id) return;
+  navDrag = null;
+  try { localStorage.setItem(navWidthKey, String(preferredNavWidth)); } catch {}
 };
-navEdge.ondblclick = () => sizeNavigation(defaultNavWidth);
+navEdge.ondblclick = () => {
+  sizeNavigation(defaultNavWidth);
+  try { localStorage.removeItem(navWidthKey); } catch {}
+};
 navEdge.onkeydown = event => {
   const widths = {ArrowLeft:navWidth - 10, ArrowRight:navWidth + 10, Home:130, End:480};
   if (!Object.hasOwn(widths, event.key)) return;
   event.preventDefault();
   sizeNavigation(widths[event.key]);
+  try { localStorage.setItem(navWidthKey, String(preferredNavWidth)); } catch {}
 };
 window.addEventListener("resize", () => sizeNavigation());
 sizeNavigation();
@@ -543,6 +554,8 @@ function needsPanel(heading, needs) {
 function needsWidget(parent, group, overview = false) {
   const all = itemsOf(data.needs, group), needs = all.filter(need => !need.older), older = all.filter(need => need.older);
   const amount = needs.length;
+  const quiet = !amount && !lettersFor(group)?.length;
+  if (!amount && !older.length && !quiet) return;
   const card = amount ? widget(parent, "needs-you", "Needs you", () => needsPanel(needsText(amount), needs)) : element("section", parent);
   card.className = amount ? "needs attention" : "needs";
   if (amount) element("span", card.querySelector("h2"), amount, "owner");
@@ -552,7 +565,7 @@ function needsWidget(parent, group, overview = false) {
     split(row, need.text, overview && need.chat_closed ? "chat closed · " + age : age, "muted");
     element("span", row, needWhere(need, !group?.path, !group || !!group.path, !overview), "meta");
   }
-  if (!amount) element("div", card, "Nothing needs you", "quiet");
+  if (quiet) element("div", card, "Nothing needs you", "quiet");
   if (older.length) {
     const text = count(older.length, "older line");
     opener(card, "older", text, () => needsPanel(text, older), "row muted");
@@ -604,7 +617,7 @@ function taskRow(parent, task, selected) {
 function taskNotes(parent, task) {
   description(parent, task.description);
   description(parent, task.pauseNote);
-  if (task.status === "waiting") element("div", parent, task.waitingOn, "owner");
+  if (task.status === "waiting") element("div", parent, task.waitingOn, "muted");
 }
 
 function milestoneKey(item) {
@@ -711,7 +724,7 @@ function milestonePanel(goal, milestone) {
   const done = tasks.filter(task => task.status === "done").length;
   split(element("div", details, null, "label"), goal ? "Goal · " + goal.title : "Without a goal", tasks.length ? done + " of " + tasks.length : "", roles[milestone.status]);
   progress(details, done, tasks.length);
-  if (milestone.status === "waiting") element("div", details, milestone.waitingOn, "owner");
+  if (milestone.status === "waiting") element("div", details, milestone.waitingOn, "muted");
   ownerWords(milestoneKey(milestone));
   packLinks(itemPacks(milestone.id));
   for (const task of milestone.tasks || []) taskRow(details, task);
@@ -1137,9 +1150,7 @@ function drawLimits(counts) {
   });
   card.className = "quota";
   counts.after(card);
-  const header = card.querySelector("h2");
-  header.classList.add("split");
-  element("span", header, quotaStatus(), "quota-status");
+  element("span", card.querySelector("h2"), quotaStatus(), "quiet quota-status");
   const blocks = element("div", card, null, "quota-blocks");
   for (const subscription of subscriptions || []) quotaBlock(element("div", blocks), subscription, false);
   if (focused) find("limits").focus({preventScroll:true});
@@ -1198,6 +1209,7 @@ function childNavigation(id, page, amount) {
   if (amount) element("small", node, amount, "muted");
 }
 
+let markedPage = "all";
 function draw() {
   if (composingSearch) {
     drawPending = true;
@@ -1239,7 +1251,7 @@ function draw() {
   packRows = [];
   for (const issue of data.problems) {
     const target = projectById(issue.id)?.name || (issue.id && guardian(issue.id));
-    element("div", view, [target, issue.message, issue.fix].filter(Boolean).join(" · "), "low");
+    element("div", view, "! " + [target, issue.message, issue.fix].filter(Boolean).join(" · "), "low");
   }
   if (group && page) pageView(group, page);
   else if (group) focusView(group);
@@ -1253,6 +1265,11 @@ function draw() {
   main.scrollTop = top;
   nav.scrollTop = offset;
   nav.scrollLeft = horizontal;
+  const current = nav.querySelector("[aria-current]");
+  if (current && current.dataset.id !== markedPage) {
+    markedPage = current.dataset.id;
+    current.scrollIntoView({block:"nearest", inline:"nearest"});
+  }
 }
 
 document.addEventListener("keydown", event => {

@@ -59,7 +59,7 @@ const page = anything();
 const shell = anything();
 const sidebar = anything();
 const edge = {attributes: {}, setAttribute(name, value) { this.attributes[name] = Number(value); }, setPointerCapture() {}, focus() { page.activeElement = this; }};
-const body = {clientWidth: 1600, style: anything()};
+const body = {clientWidth: scenario.viewport ?? 1600, style: anything()};
 page.body = body;
 shell.querySelector = () => null;
 const notice = {textContent: ""}, panelStatus = {textContent: ""}, clicked = [], focused = [];
@@ -84,6 +84,7 @@ page.addEventListener = (name, handler) => { if (name === "keydown") keydown = h
 // Only what was made since the page was last emptied is on it.
 let shown = 0, navStart = 0;
 sidebar.replaceChildren = () => { navStart = made.length; };
+sidebar.querySelector = selector => selector === "[aria-current]" ? made.slice(navStart).find(node => node.attributes["aria-current"] === "page") : null;
 shell.replaceChildren = () => { shown = made.length; };
 page.querySelectorAll = selector => {
   if (selector === "[data-id]") return made.slice(navStart);
@@ -124,7 +125,7 @@ page.createElement = tag => {
     focused.push(node.dataset.id);
     if (scenario.findSteps) page.activeElement = node;
   };
-  node.scrollIntoView = options => pinScrolls.push([node.dataset.id, options]);
+  node.scrollIntoView = options => (node.attributes["aria-current"] ? navScrolls : pinScrolls).push([node.dataset.id, options]);
   return node;
 };
 globalThis.document = page;
@@ -133,13 +134,15 @@ let hashchange;
 let resize;
 window.addEventListener = (name, handler) => { if (name === "hashchange") hashchange = handler; if (name === "resize") resize = handler; };
 globalThis.history = anything();
-globalThis.localStorage = anything();
+const local = new Map(Object.entries(scenario.local ?? {}));
+globalThis.localStorage = {getItem: key => local.get(key) ?? null, setItem: (key, value) => local.set(key, value), removeItem: key => local.delete(key)};
 globalThis.sessionStorage = {getItem: key => stored.get(key) ?? null, setItem: (key, value) => stored.set(key, value), removeItem: key => stored.delete(key)};
 globalThis.location = {hash: scenario.hash, pathname: "/dashboard"};
 globalThis.setTimeout = () => 0;
 let releaseFile, releaseView;
 const pinRequests = [];
 const pinScrolls = [];
+const navScrolls = [];
 globalThis.fetch = async (path, options) => {
   requests.push([path, options.headers.Authorization]);
   if (scenario.service === "gone") throw new TypeError("gone");
@@ -334,6 +337,9 @@ process.on("exit", () => {
   drawn.pinRequests = pinRequests;
   drawn.findResults = findResults;
   drawn.pinScrolls = pinScrolls;
+  drawn.navScrolls = navScrolls;
+  drawn.local = Object.fromEntries(local);
+  drawn.navWidth = edge.attributes["aria-valuenow"];
   drawn.stars = made.filter(node => node.className === "pack-pin").map(node => [node.tag, node.attributes["aria-label"], node.attributes["aria-pressed"], node.textContent, node.parentElement.tag]);
   drawn.media = made.filter(node => ["img", "audio", "video", "iframe"].includes(node.tag)).map(node => ({
     tag:node.tag, src:node.src, controls:node.controls === true, autoplay:node.autoplay === true, attributes:node.attributes,
@@ -385,6 +391,49 @@ def test_sidebar_clamps_and_switches_at_700_pixels(tmp_path: Path) -> None:
     assert result["widths"][4][1] is True
     assert result["widths"][5:] == [[210, False], [130, False]]
     assert result["splitterFocused"]
+
+
+@pytest.mark.integration
+def test_page_list_width_is_kept_on_reload(tmp_path: Path) -> None:
+    resized = opened(tmp_path, sidebar=True)
+    reloaded = opened(tmp_path, local=resized["local"])
+    assert reloaded["navWidth"] == resized["widths"][-1][0]
+
+
+@pytest.mark.integration
+def test_the_marked_page_is_brought_into_view_on_narrow_windows(tmp_path: Path) -> None:
+    place = drawn_home(tmp_path)
+    reading = browser_read(place)
+    key = next(project["id"] for project in reading["data"]["projects"] if project["name"] == "shop")
+    selection = f"project:{key}"
+    result = opened(
+        tmp_path,
+        stored=json.dumps({"key": "k", "selection": "all", "by": "project"}),
+        answer=reading,
+        viewport=390,
+        click=(f"card:{selection}",),
+        findSteps=[("refresh", browser_read(place, key))],
+    )
+    assert result["navScrolls"] == [[selection, {"block": "nearest", "inline": "nearest"}]]
+
+
+@pytest.mark.integration
+def test_a_letter_without_a_request_keeps_the_quiet_line_off_its_pages(tmp_path: Path) -> None:
+    place = DashboardHome(tmp_path)
+    place.guardian("River")
+    shop = place.project("shop")
+    place.letter(shop, "Please check the receipt.")
+    place.letters[0] = place.letters[0].model_copy(update={"taken_guardian": "river"})
+    key = repo_key(shop)
+    for selection, address in [("all", ""), (f"project:{key}", key), ("guardian:river", "guardian:river")]:
+        reading = browser_read(place, address)
+        assert not reading["data"]["needs"]
+        browser = opened(tmp_path, stored=json.dumps({"key": "k", "selection": selection}), answer=reading)
+        terminal = drawn_view(DashboardPage(report(place), color=False).read(address).view(selection))
+        for output in (browser["texts"], terminal):
+            assert any(label in output for label in ("Letter in shop", "Letter to River"))
+        assert "Nothing needs you" not in browser["texts"]
+        assert "Nothing needs you" not in terminal
 
 
 @pytest.mark.integration
@@ -1402,7 +1451,8 @@ def test_escape_clears_the_search_before_it_leaves_the_page(tmp_path: Path, monk
 
     def check(pipe: PipeInput, see: Callable[[str], list[str]]) -> None:
         pipe.send_text("/#missing\r")
-        screen = see("[Esc] Clear  [/] Search")
+        see("[Esc] Clear  [/] Search")
+        screen = see("Project documents")
         nothing = next(index for index, line in enumerate(screen) if "Nothing found." in line)
         documents = next(index for index, line in enumerate(screen) if "Project documents" in line)
         assert nothing < documents

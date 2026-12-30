@@ -74,7 +74,7 @@ def _problems(cells: WorkCells, found: Iterable[DashboardProblem]) -> list[Piece
     for problem in found:
         name = names.get(problem.id or "")
         message = f"{name} · {problem.message}" if name else problem.message
-        pieces.append(Problem(message, problem.fix) if problem.fix else Lines([Cell(message, role="danger")]))
+        pieces.append(Problem(f"! {message}", problem.fix) if problem.fix else Lines([Cell(f"! {message}", role="danger")]))
     return pieces
 
 
@@ -207,7 +207,7 @@ def _under_work(cells: WorkCells, group: Group, items: list[Work]) -> bool | Non
 def _all(cells: WorkCells, by: str, *, printed: bool = False) -> View:
     data = cells.data
     repairs = guardian_repair_ids(data)
-    needs = needs_box(cells, data.needs, overview=True, printed=printed)
+    needs = needs_box(cells, data.needs, has_letters=bool(data.letters), overview=True, printed=printed)
     amount = total(data.needs)
     row = BoxRow(Cell(str(amount), role="owner" if amount else "strong"))
     counters = [Box("needs", Cell("needs you"), [row], detail=needs.detail)]
@@ -245,7 +245,8 @@ def _all(cells: WorkCells, by: str, *, printed: bool = False) -> View:
     quiet = quiet_ids(data)
     names = [_group_name(group, repairs) for group in [*groups, *other] if _id(group) in quiet]
     pieces: list[Piece] = [BoxGrid([[box] for box in counters], minimum_width=65), *_problems(cells, data.work_problems)]
-    pieces.append(BoxGrid([[needs]]))
+    if needs.rows or needs.footer:
+        pieces.append(BoxGrid([[needs]]))
     if data.letters or data.letters is None:
         pieces.append(BoxGrid([[_inbox(cells)]]))
     if any(grid.columns):
@@ -287,12 +288,13 @@ def _focus(cells: WorkCells, group: Group, packs: PacksByItem, *, printed: bool 
     status = needs_text(waiting) if waiting else ""
     title = Cell(group.name, role="id" if project else "guardian")
     heading_rows = [[title, Cell(status, role="owner")]]
-    needed = needs_box(cells, needs, show_project=not project, show_guardian=project, printed=printed)
+    needed = needs_box(cells, needs, has_letters=bool(_of(data.letters or [], group)), show_project=not project, show_guardian=project, printed=printed)
     problems = _problems(cells, (problem for problem in data.work_problems if problem.id in (None, group.id) or problem.about in ("runs", "sessions", "letters")))
     inbox = _inbox(cells, group)
     top: list[Piece] = []
+    left = [needed] if needed.rows or needed.footer else []
     if project:
-        left = [needed, _work_box(cells, "now", Cell("Now"), items, badge=Cell(str(len(items)) if items or data.known else ""), now=True), inbox]
+        left.extend([_work_box(cells, "now", Cell("Now"), items, badge=Cell(str(len(items)) if items or data.known else ""), now=True), inbox])
         details = data.project
         right = []
         if details and details.id == group.id:
@@ -310,7 +312,6 @@ def _focus(cells: WorkCells, group: Group, packs: PacksByItem, *, printed: bool 
         closing = sum(_closing(item) for item in items)
         summary = f"{len(items) - closing} running or open · {closing} to close · {count(len(projects), 'project')}"
         heading_rows.append([Cell(summary if items or data.known else "Not known", role="muted"), Cell()])
-        left = [needed]
         for item in [*projects, None]:
             group_items = [work for work in items if cells.in_project(work, item)]
             if group_items:

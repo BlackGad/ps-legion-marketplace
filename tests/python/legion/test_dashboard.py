@@ -1959,11 +1959,11 @@ def test_damaged_roadmaps_stand_at_their_own_projects(place: DashboardHome) -> N
     problems = browser_read(place)["data"]["problems"]
     assert sorted((problem["id"], problem["message"]) for problem in problems) == sorted((repo_key(project), summary) for project in projects)
     for project in projects:
-        assert lines.count(f"{project.name} · {summary}") == 1
+        assert lines.count(f"! {project.name} · {summary}") == 1
         key = repo_key(project)
         book = DashboardPage(report(place), color=False).read(key)
         page = drawn_view(book.view(f"project:{key}"), 160)
-        assert f"{project.name} · {summary}" in page
+        assert f"! {project.name} · {summary}" in page
         assert page.count(summary) == 1
         assert "Roadmap not available" in page
         assert "No goal in work" not in page
