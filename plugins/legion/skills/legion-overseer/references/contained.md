@@ -14,6 +14,8 @@ After the owner locks the base, run `legion container info <name>` in the host c
 
 Choose a dedicated container account and submit host paths. Runs on separate targets can share the account in separate containers. The dedicated account folder persists across runs. If the request needs an image and the engine is already building one, Legion shows a wait message and checks for a matching image when the build ends. Cancelling the start during this wait ends it before a run is reserved. Check [the named base approval](#container-environments) before retrying a refusal. Review the imported diff before running the worktree on the host, and follow [settlement](task-loop.md#settle-and-close) before closing a lost or stopped run or reusing its target.
 
+If the checkout command fails, read the run log for its exit code and any recognized error details.
+
 ## Pending container cleanup
 
 If closure reports pending container cleanup, retry shortly while startup finishes or once the same Docker engine is available. If the recorded engine and its containers are permanently gone, ask the owner to clear the named dispatch from a host terminal with `legion forget-container <id> --engine-gone`. Settle the result separately before retrying closure.
