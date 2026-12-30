@@ -169,7 +169,7 @@ def documents_box(data: Dashboard) -> Box:
                 title,
                 Cell(row["value"], role="muted"),
                 id=row["id"],
-                notes=[subtitle],
+                notes=[Cell("  " + row["subtitle"], role="muted")],
                 fit_notes=True,
                 note_value=Cell(row["date"], role="muted"),
                 mark=Cell("▱ " if row["mark"] == "folder" else "▤ "),

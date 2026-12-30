@@ -33,7 +33,7 @@ UNKNOWN_HISTORY = "Earlier milestones · Not known"
 TIMELINE_GOALS = 3
 CLOSING_STEPS = {
     "Rethink": "Do we need all of it, and does it fit together?",
-    "Simplify": "Remove what is not needed.",
+    "Simplify": "What can go without losing anything?",
     "Judge": "Fresh eyes decide if the result is good and complete.",
     "Reflect": "What did we learn for next time?",
     "Close-out": "Write down what came out.",
@@ -99,8 +99,7 @@ def closing_rows(milestone: Milestone, *, show_future: bool = False) -> list[Box
     rows = []
     for index, (name, question) in enumerate(CLOSING_STEPS.items()):
         state = "done" if index < current else "now" if index == current else "to come"
-        wording = "What can go without losing anything?" if show_future and name == "Simplify" else question
-        rows.append(BoxRow(Cell(name), Cell(state, role=ROLES.get(state, "muted")), [Cell(wording, role="muted")]))
+        rows.append(BoxRow(Cell(name), Cell(state, role=ROLES.get(state, "muted")), [Cell(question, role="muted")]))
     return rows
 
 

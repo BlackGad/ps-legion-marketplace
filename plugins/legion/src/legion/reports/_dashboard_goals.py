@@ -207,7 +207,7 @@ def _terminal_preview(details: ProjectDetails, preview: WorkPreview, packs: Pack
             body = View([Lines([Cell(line.title, role="strong" if line.kind == "heading" else "muted")], compact=True)])
         else:
             milestone = line.kind == "milestone"
-            mark = {"done": "●", "active": "◉", "waiting": "◉"}.get(line.tone, "○") if milestone else {"done": "✓", "active": "●", "waiting": "●", "now": "●"}.get(line.tone, "·")
+            mark = {"done": "●", "active": "◉", "waiting": "◉"}.get(line.tone, "○") if milestone else {"done": "✓", "active": "•", "waiting": "•", "now": "•"}.get(line.tone, "·")
             role = ROLES.get(line.tone, "muted")
             closing = line.kind == "closing"
             title = Cell(f"{line.title:<11}" if closing else line.title)

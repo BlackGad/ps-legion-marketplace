@@ -105,7 +105,7 @@ def _body_rows(box: Box, inner: int, selected: str, draw: DrawCell, console: Con
         new_group = bool(row.group and (not index or (row.group, row.day) != (box.rows[index - 1].group, box.rows[index - 1].day)))
         if new_group:
             joins.update(_append_group(lines, box, row, inner))
-        between = box.filters and index and row.id and selected not in (f"{box.id}/{row.id}", f"{box.id}/{box.rows[index - 1].id}")
+        between = box.is_list and index and row.id and selected not in (f"{box.id}/{row.id}", f"{box.id}/{box.rows[index - 1].id}")
         if (row.above == "line" or between) and not (new_group and row.group_date):
             lines.append(Text(_style.RULE * inner, _style.BORDER))
         elif index and box.separate and row.above != "nothing":
