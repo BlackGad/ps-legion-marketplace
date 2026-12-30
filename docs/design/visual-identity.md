@@ -1391,7 +1391,7 @@ shop › Artifacts
 
 The browser page as a whole is **proposed**.
 
-**Built,** in the terminal and the browser: one heading for each day of the owner's local time, the newest first: "Today", "Yesterday", then "Saturday, 20 December", with the year only when it is not this year. A row has its kind, its title, any outcome other than done at the right, and what was inside. The browser shows the kind as an [icon](#kinds-and-icons), with the word for hover and screen readers. **Not built:** the filters, the date beside the heading, the time, the line about what came out and the preview beside the list.
+**Built,** in the terminal and the browser: one heading for each day of the owner's local time on which work was finished (the filing day when a history file has no finish time, the saved day for an old table row), the newest first: "Today", "Yesterday", then "Saturday, 20 December", with the year only when it is not this year. A row has its kind, its title, any outcome other than done at the right, and what was inside. The browser shows the kind as an [icon](#kinds-and-icons), with the word for hover and screen readers. **Not built:** the filters, the date beside the heading, the time, the line about what came out and the preview beside the list.
 
 ```text
 shop › History

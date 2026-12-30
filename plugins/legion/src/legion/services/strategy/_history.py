@@ -109,6 +109,7 @@ class _Header(BaseModel):  # Unknown names are ignored.
     title: str
     outcome: str
     closed: UtcTime
+    finished: Optional[UtcTime] = None
     result: str = ""
     reason: str = ""
 
@@ -164,4 +165,9 @@ def read(name: str, data: bytes) -> Optional[ClosedItem]:
         raise ValueError(f"the file name does not fit a closed {header.kind}")
     why = " ".join((header.result or header.reason or NOT_RECORDED).split())
     inside = _inside(lines[end + 1 :])
-    return ClosedItem(id=header.id, kind=header.kind, title=header.title, date=header.closed[:10], outcome=header.outcome, why=why, closed=header.closed, file=f"history/{name}", inside=inside)
+    # Parsing refuses an impossible date, so such a file counts as damaged.
+    filed = datetime.fromisoformat(header.closed)
+    finished = datetime.fromisoformat(header.finished) if header.finished else filed
+    return ClosedItem(
+        id=header.id, kind=header.kind, title=header.title, date=header.closed[:10], outcome=header.outcome, why=why, closed=header.closed, finished=finished, file=f"history/{name}", inside=inside
+    )

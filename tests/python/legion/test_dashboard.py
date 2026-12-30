@@ -49,7 +49,7 @@ from legion.core import _place
 from legion.core._atomic_write import atomic_write_bytes, retry_busy
 from legion.core._home import dispatch_journal, repo_key, repository_notes_path
 from legion.core._run import RunResult, TransferLimitError
-from legion.core._strategy_models import ClosedItem, MilestoneStage
+from legion.core._strategy_models import MilestoneStage
 from legion.host import _text_parts
 from legion.host._dashboard_door import DashboardDoor
 from legion.host._health import Health
@@ -74,7 +74,7 @@ from legion.services.post.letters import (
     PostError,
 )
 from legion.services.sessions._reads import Reads
-from legion.services.strategy._read import ClosedList
+from legion.services.strategy._read import closed_list
 from legion.services.takeover.brief import takeover_brief
 from legion.services.takeover.dispatches import dispatch_status
 from prompt_toolkit.application import Application, get_app_session
@@ -159,10 +159,14 @@ def test_history_page_reads_one_list_and_shows_only_the_opened_text(tmp_path: Pa
     (folder / "goals-2026/d001.md").write_bytes(b"## Old note\n\n<img> https://example.invalid\n")
     modern = "20260314-1553-goal-a.md"
     (folder / modern).write_text(
-        '---\nlegion-history: 1\nkind: "goal"\nid: "' + GOAL + '"\ntitle: "Spring shop"\noutcome: "dropped"\nclosed: "2026-03-14T15:53:00Z"\n---\n## Inside\n### Milestone: Shop\n> Private words\n',
+        '---\nlegion-history: 1\nkind: "goal"\nid: "'
+        + GOAL
+        + '"\ntitle: "Spring shop"\noutcome: "dropped"\nclosed: "'
+        + local_time("2020-03-14T12:00")
+        + '"\n---\n## Inside\n### Milestone: Shop\n> Private words\n',
         encoding="utf-8",
     )
-    (folder / "goals-2026.md").write_text("| old | goal | Winter shop | - | 2026-01-04 | done | Old result | goals-2026/d001.md |\n", encoding="utf-8")
+    (folder / "goals-2026.md").write_text("| old | goal | Winter shop | - | 2020-01-04 | done | Old result | goals-2026/d001.md |\n", encoding="utf-8")
     real = Path.read_bytes
     opened: list[str] = []
 
@@ -190,7 +194,7 @@ def test_history_page_reads_one_list_and_shows_only_the_opened_text(tmp_path: Pa
     assert any(entry.id == f"project:{address}" and entry.badge.text == "2" for entry in book.entries)
     page = book.view(f"project:{address}")
     drawing = drawn_view(page)
-    for text in ("Saturday, 14 March", "Sunday, 4 January", "goal  Spring shop", "goal  Winter shop", "dropped", "1 milestone"):
+    for text in ("Saturday, 14 March 2020", "Saturday, 4 January 2020", "goal  Spring shop", "goal  Winter shop", "dropped", "1 milestone"):
         assert text in drawing
     assert drawing.index("Spring shop") < drawing.index("Winter shop")
     assert "Private words" not in drawing
@@ -263,30 +267,59 @@ def test_history_goal_reads_in_plain_words(place: DashboardHome) -> None:
     assert all(label not in panel for label in ("---", "legion-history", GOAL, "not recorded", "2026-07-19T10"))
 
 
-def test_history_days_follow_the_owners_local_time() -> None:
-    def closed(number: int, title: str, when: str) -> ClosedItem:
-        # A time is the owner's local time; a day alone is an old row without one.
-        stamp = datetime.fromisoformat(when).astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ") if "T" in when else None
-        return ClosedItem(id=str(number), kind="task", title=title, date=when if stamp is None else stamp[:10], outcome="done", why="", closed=stamp)
+def local_time(value: str) -> str:
+    return datetime.fromisoformat(value).astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
-    items = [
-        closed(1, "Just after midnight", "2026-12-30T00:05"),
-        closed(2, "Just before midnight", "2026-12-29T23:55"),
-        closed(3, "Older row", "2026-12-29"),
-        closed(4, "This year", "2026-12-20T12:00"),
-        closed(5, "Last year", "2025-12-31T12:00"),
-        closed(6, "No such day", "2025-13-45"),
-    ]
-    details = ProjectDetails.model_construct(id="shop", history=ClosedList(items, [], {}, None))
-    days = history_days(details, {}, date(2026, 12, 30))
+
+def history_file(folder: Path, number: int, title: str, closed: str, finished: str = "") -> None:
+    extra = f'finished: "{finished}"\n' if finished else ""
+    header = f'kind: "goal"\nid: "{GOAL}"\ntitle: "{title}"\noutcome: "done"\n{extra}closed: "{closed}"'
+    (folder / f"20200101-000{number}-goal-a.md").write_text(f"---\nlegion-history: 1\n{header}\n---\n", encoding="utf-8")
+
+
+def test_history_days_follow_the_day_the_work_was_finished(tmp_path: Path) -> None:
+    folder = tmp_path / ".legion/state/history"
+    folder.mkdir(parents=True)
+    for number, (title, finished, filed) in enumerate(
+        [
+            ("Just after midnight", "2020-12-30T00:05", "2021-01-05T12:00"),
+            ("Just before midnight", "2020-12-29T23:55", "2020-12-30T10:00"),
+            ("No finish time", "", "2020-12-29T12:00"),
+            ("Filed late", "2020-12-20T12:00", "2020-12-30T12:00"),
+            ("Last year", "2019-12-31T12:00", "2020-12-30T12:00"),
+        ]
+    ):
+        history_file(folder, number, title, local_time(filed), local_time(finished) if finished else "")
+    (folder / "goals-2020.md").write_text("| old | goal | Older row | - | 2020-12-29 | done | Shipped | - |\n", encoding="utf-8")
+
+    days = history_days(ProjectDetails.model_construct(id="shop", history=closed_list(tmp_path)), {}, date(2020, 12, 30))
     assert [(day.label, [row.title for row in day.rows]) for day in days] == [
         ("Today", ["Just after midnight"]),
-        ("Yesterday", ["Just before midnight", "Older row"]),
-        ("Sunday, 20 December", ["This year"]),
-        ("2025-13-45", ["No such day"]),
-        ("Wednesday, 31 December 2025", ["Last year"]),
+        ("Yesterday", ["Just before midnight", "No finish time", "Older row"]),
+        ("Sunday, 20 December", ["Filed late"]),
+        ("Tuesday, 31 December 2019", ["Last year"]),
     ]
-    assert history_days(ProjectDetails.model_construct(id="shop", history=ClosedList([], [], {}, None)), {}, date(2026, 12, 30)) == []
+
+
+def test_history_keeps_the_good_rows_beside_an_impossible_date(place: DashboardHome) -> None:
+    shop = place.project("shop")
+    folder = shop / ".legion/state/history"
+    folder.mkdir(parents=True)
+    history_file(folder, 1, "Kept goal", local_time("2020-03-14T12:00"))
+    history_file(folder, 2, "Impossible goal", "2026-02-30T12:00:00Z")
+    (folder / "goals-2025.md").write_text(
+        "| a | goal | Impossible row | - | 2025-13-45 | done | No | - |\n| b | goal | Kept row | - | 2020-01-04 | done | Yes | - |\n",
+        encoding="utf-8",
+    )
+    address = f"{repo_key(shop)}/history"
+    browser = json.dumps(browser_read(place, address))
+    terminal = drawn_view(DashboardPage(report(place), color=False).read(address).view(f"project:{address}"))
+    for drawing in (browser, terminal):
+        assert "Kept goal" in drawing
+        assert "Kept row" in drawing
+        assert "Impossible" not in drawing
+        assert "20200101-0002-goal-a.md" in drawing
+        assert "goals-2025.md: line 1" in drawing
 
 
 def test_history_text_changed_by_hand_is_still_shown() -> None:
@@ -301,14 +334,14 @@ def test_live_history_closes_an_open_panel_when_its_file_is_damaged(place: Dashb
     folder.mkdir(parents=True)
     file = folder / "20260314-1553-goal-a.md"
     file.write_text(
-        '---\nlegion-history: 1\nkind: "goal"\nid: "' + GOAL + '"\ntitle: "Catalogue"\noutcome: "done"\nclosed: "2026-03-14T15:53:00Z"\n---\n> Prices are up to date.\n',
+        '---\nlegion-history: 1\nkind: "goal"\nid: "' + GOAL + '"\ntitle: "Catalogue"\noutcome: "done"\nclosed: "' + local_time("2020-03-14T12:00") + '"\n---\n> Prices are up to date.\n',
         encoding="utf-8",
     )
     (folder / "note.md").write_bytes(b"The same old note.\n")
     (folder / "goals-2026.md").write_text(
-        "| end | goal | Receipts | - | 2026-01-04 | done | Signed at the end | - |\n"
-        "| first | milestone | Second step | - | 2026-03-13 | done | Two | note.md |\n"
-        "| second | milestone | First step | - | 2026-03-13 | done | One | note.md |\n",
+        "| end | goal | Receipts | - | 2020-01-04 | done | Signed at the end | - |\n"
+        "| first | milestone | Second step | - | 2020-03-13 | done | Two | note.md |\n"
+        "| second | milestone | First step | - | 2020-03-13 | done | One | note.md |\n",
         encoding="utf-8",
     )
     page = DashboardPage(report(place), color=False, interval=0.05)
@@ -330,7 +363,7 @@ def test_live_history_closes_an_open_panel_when_its_file_is_damaged(place: Dashb
                 pipe.send_text("\x1b[B\r")
                 see("History")
                 pipe.send_text("\x1b[D" + "\x1b[B" * 4 + "\r")
-                see("Saturday, 14 March")
+                see("Saturday, 14 March 2020")
                 pipe.send_text("\x1b[C\x1b[C\r")
                 see("Prices are up to date.")
                 file.write_text("---\nlegion-history: broken\n", encoding="utf-8")

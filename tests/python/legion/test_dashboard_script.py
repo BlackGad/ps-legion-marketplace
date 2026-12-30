@@ -64,7 +64,7 @@ page.body = body;
 shell.querySelector = () => null;
 const notice = {textContent: ""}, panelStatus = {textContent: ""}, clicked = [], focused = [];
 page.querySelector = selector => selector === "#status" ? status : selector === "#notice" ? notice : selector === "#view" ? shell : anything();
-const made = [], textNodes = [];
+const made = [], textNodes = [], said = [];
 const released = [];
 URL.revokeObjectURL = url => released.push(url);
 let detailsStart = 0;
@@ -116,7 +116,7 @@ page.createElement = tag => {
   }
   node.append = (...children) => {
     for (const child of children) {
-      if (typeof child === "string") textNodes.push([tag, child]);
+      if (typeof child === "string") { textNodes.push([tag, child]); said.push([node, child]); }
       else if (made.includes(child)) child.parentElement = node;
     }
   };
@@ -341,6 +341,9 @@ process.on("exit", () => {
     .map(node => [node.parentElement.dataset.id, String(node.textContent), node.className]);
   drawn.folds = made.filter(node => node.tag === "summary").map(node => [node.dataset.id, node.parentElement.className, node.parentElement.open,
     [node, ...made.filter(child => child.parentElement === node)].map(part => part.textContent).filter(text => typeof text !== "function").join(" ")]);
+  const within = (node, parent) => made.includes(node) && (node === parent || within(node.parentElement, parent));
+  const inDay = day => [...made.filter(node => within(node, day)).map(node => node.textContent), ...said.filter(([node]) => within(node, day)).map(([, text]) => text)];
+  drawn.days = made.filter(node => node.className === "day").map(day => inDay(day).filter(text => typeof text === "string"));
   drawn.released = released;
   drawn.pinRequests = pinRequests;
   drawn.findResults = findResults;
@@ -622,23 +625,6 @@ def history_rows(reading: dict) -> list[dict]:
 
 
 @pytest.mark.integration
-def test_history_rows_stand_under_their_day_with_the_icon_of_their_kind(tmp_path: Path) -> None:
-    place = DashboardHome(tmp_path)
-    shop = place.project("shop")
-    folder = shop / ".legion/state/history"
-    folder.mkdir(parents=True)
-    (folder / "goals-2026.md").write_text("| a | milestone |  | Spring shop | 2026-01-03 | done | Shipped | - |\n", encoding="utf-8")
-    (folder / "backlog-2026.md").write_text("| idea | Gift cards | 2026-01-03 | dropped | No |\n", encoding="utf-8")
-    address = f"{repo_key(shop)}/history"
-    reading = browser_read(place, address)
-    result = opened(tmp_path, stored=json.dumps({"key": "k", "selection": f"project:{address}"}), answer=reading)
-    [day] = reading["display"]["history"]["days"]
-    for text in (day["label"], "[backlog icon]", "Gift cards", "dropped"):
-        assert text in result["texts"]
-    assert "it off" in result["classes"]
-
-
-@pytest.mark.integration
 def test_a_phone_folds_sections_and_the_page_list_and_keeps_the_choice(tmp_path: Path) -> None:
     place = drawn_home(tmp_path)
     reading = browser_read(place)
@@ -669,9 +655,10 @@ def test_legacy_rows_with_blank_fields_render_in_the_project_and_history(tmp_pat
     folder = shop / ".legion/state/history"
     folder.mkdir(parents=True)
     (folder / "goals-2026.md").write_text(
-        "| a | milestone |  | Spring shop | 2026-01-03 | done | Shipped | - |\n| b | goal |  | - | 2026-01-04 |  | Old result | - |\n",
+        "| a | milestone |  | Spring shop | 2020-01-03 | done | Shipped | - |\n| b | goal |  | - | 2020-01-04 |  | Old result | - |\n",
         encoding="utf-8",
     )
+    (folder / "backlog-2020.md").write_text("| idea | Gift cards | 2020-01-03 | dropped | No |\n", encoding="utf-8")
     key = repo_key(shop)
     project = opened(tmp_path, stored=json.dumps({"key": "k", "by": "project", "selection": f"project:{key}"}), answer=browser_read(place, key), click=(f"goal:{GOAL}",))
     assert project["status"] == ""
@@ -688,9 +675,18 @@ def test_legacy_rows_with_blank_fields_render_in_the_project_and_history(tmp_pat
         click=(f"history:{row['id']}",),
     )
     assert history["status"] == ""
+    later, earlier = history["days"]
+    assert "Saturday, 4 January 2020" in later
+    assert "[goal icon]" in later
+    assert "Gift cards" not in later
+    assert "Friday, 3 January 2020" in earlier
+    assert "[milestone icon]" in earlier
+    assert "Gift cards" in earlier
+    assert "[backlog icon]" in earlier
+    assert "dropped" in earlier
+    assert "it off" in history["classes"]
     assert history["detailTitle"] == ""
-    assert "[goal icon]" in history["texts"]
-    assert " · 4 January 2026" in history["texts"]
+    assert " · 4 January 2020" in history["texts"]
     assert "Old result" in history["texts"]
 
 

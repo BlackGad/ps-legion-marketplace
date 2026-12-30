@@ -291,8 +291,10 @@ def marked(kind: str = "goal", identifier: str = GOAL, extra: str = "") -> str:
         ("20260314-1553-goal-a.md", marked().removesuffix("---\n")),
         ("20260314-1553-goal-a.md", marked().replace('15:53:20Z"', '15:53:20ZTBAD"')),
         ("20260314-1553-goal-a.md", marked().replace('T15:53:20Z"', '"')),
+        ("20260314-1553-goal-a.md", marked().replace("2026-03-14T", "2026-02-30T")),
+        ("20260314-1553-goal-a.md", marked(extra='finished: "2026-02-30T12:00:00Z"\n')),
     ],
-    ids=["value", "kind", "name", "id", "no-end", "time-tail", "date-only"],
+    ids=["value", "kind", "name", "id", "no-end", "time-tail", "date-only", "closed-day", "finished-day"],
 )
 def test_a_damaged_history_file_is_a_problem(plain: Path, name: str, text: str) -> None:
     (plain / ".legion/state/history" / name).write_text(text, encoding="utf-8")

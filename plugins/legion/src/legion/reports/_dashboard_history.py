@@ -4,6 +4,7 @@ from collections import Counter
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from itertools import groupby
+from operator import itemgetter
 from typing import Literal
 
 from legion.console import Cell, Lines, View
@@ -43,16 +44,16 @@ class HistoryDay:
     rows: list[HistoryRow]
 
 
-# The day on the owner's clock. A row of an old table has a date only.
-def _day(item: ClosedItem) -> str:
-    return datetime.fromisoformat(item.closed).astimezone().date().isoformat() if item.closed else item.date
+# The day and time on the owner's clock. A row of an old table has its saved day only.
+def _placed(item: ClosedItem) -> tuple[str, float, ClosedItem]:
+    if item.finished is None:
+        return item.date, 0, item
+    local = item.finished.astimezone()
+    return local.date().isoformat(), local.timestamp(), item
 
 
 def _day_words(day: str, today: date) -> tuple[str, str]:
-    try:
-        when = date.fromisoformat(day)
-    except ValueError:
-        return day, day
+    when = date.fromisoformat(day)
     written = f"{when.day} {month_name[when.month]} {when.year}"
     if when == today:
         return "Today", written
@@ -67,11 +68,11 @@ def history_days(details: ProjectDetails, packs: PacksByItem, today: date) -> li
     if details.history is None:
         return days
     seen: Counter[str] = Counter()
-    newest = sorted(details.history.items, key=lambda item: (_day(item), item.closed or ""), reverse=True)
-    for day, items in groupby(newest, key=_day):
+    newest = sorted(map(_placed, details.history.items), key=itemgetter(0, 1), reverse=True)
+    for day, placed in groupby(newest, key=itemgetter(0)):
         label, written = _day_words(day, today)
         rows = []
-        for item in items:
+        for _, _, item in placed:
             identity = json.dumps([item.kind, item.id, item.date, item.file, item.title, item.closed, item.parent])
             seen[identity] += 1
             linked = packs.get(item.id, [])
