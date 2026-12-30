@@ -169,7 +169,6 @@ def _milestone_detail(details: ProjectDetails, goal: Goal | None, step: Mileston
 def _goal_detail(details: ProjectDetails, goal: Goal, steps: list[MilestoneStep], badge: Cell, notes: list[Cell], closing: dict[str, list[BoxRow]], packs: PacksByItem) -> list[Piece]:
     heading = ListPiece([], [[Cell("Goal", role="muted"), badge], [Cell(goal.title, role="strong"), Cell()]], right_state=True)
     pieces: list[Piece] = [heading, Lines([Cell(goal.status, role=ROLES[goal.status]), *_description(goal.description), *_description(goal.pause_note), *notes]), _words(details, work_key(goal))]
-    pieces.extend(pack_links(packs.get(goal.id, [])))
     for index, step in enumerate(steps):
         tasks = (step.milestone.tasks or []) if step.milestone else []
         rows = [step, *(_task_row(details, task, packs) for task in tasks), *closing.get(step.id, [])]
@@ -179,6 +178,7 @@ def _goal_detail(details: ProjectDetails, goal: Goal, steps: list[MilestoneStep]
             body.append(Lines([""], compact=True))
         rest = Cell("│  ", role="line") if continues else Cell("   ")
         pieces.append(Gutter(View(body), step.mark, rest))
+    pieces.extend(pack_links(packs.get(goal.id, [])))
     return pieces
 
 
@@ -217,12 +217,13 @@ def _milestone_step(details: ProjectDetails, goal: Goal | None, milestone: Miles
             *_description(milestone.description),
             *_description(milestone.pause_note),
             *([Cell(milestone.waiting_on, role="owner")] if milestone.waiting_on else []),
+            *pack_notes(packs.get(milestone.id, [])),
         ]
     )
     step = MilestoneStep(
         Cell(milestone.title, role=name_role if goal else None),
         Cell(_milestone_state(milestone, closing, state, tally.text if not goal or stage == "current" else ""), role=color),
-        [*notes, *pack_notes(packs.get(milestone.id, []))],
+        notes,
         id=key,
         context=_context(details, key),
         mark=Cell(mark + "  ", role=color),
@@ -297,7 +298,11 @@ def _backlog_box(details: ProjectDetails, packs: PacksByItem, *, terminal: bool,
     for item in items:
         day = date.fromisoformat(item.id[:8])
         linked = packs.get(item.id, [])
-        detail = View([Lines([Cell("Backlog", role="muted"), Cell(item.title, role="strong"), Cell(f"{day.day} {day:%b %Y}", role="muted"), item.reason]), *pack_links(linked)]) if terminal else None
+        detail = (
+            View([Lines([Cell("Backlog", role="muted"), Cell(item.title, role="strong"), Cell(f"{day.day} {day:%b %Y}", role="muted")]), *pack_links(linked), Lines([item.reason])])
+            if terminal
+            else None
+        )
         notes = [] if preview else _description(item.reason, preview=True)
         rows.append(BoxRow(Cell(item.title), Cell(f"{day.day} {day:%b}", role="muted"), [*notes, *pack_notes(linked)], id=f"backlog:{item.id}", detail=detail))
     if preview and details.backlog > len(rows):

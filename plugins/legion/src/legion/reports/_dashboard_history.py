@@ -23,7 +23,6 @@ class MarkdownText:
 @dataclass(frozen=True)
 class HistoryRow:
     id: str
-    item_id: str
     day: str
     kind: str
     title: str
@@ -54,7 +53,6 @@ def history_months(details: ProjectDetails, packs: PacksByItem) -> dict[str, lis
             rows.append(
                 HistoryRow(
                     id=f"{identity}:{seen[identity]}",
-                    item_id=item.id,
                     day=item.date[8:],
                     kind=item.kind,
                     title=item.title,
@@ -209,8 +207,8 @@ def history_boxes(details: ProjectDetails, packs: PacksByItem) -> list[Box]:
             panel = View(
                 [
                     Lines([Cell(item.kind.title(), role="muted"), Cell(item.title, role="strong"), Cell(f"{item.outcome} · {item.when}", role="muted")]),
-                    Lines(body),
                     *pack_links(item.packs),
+                    Lines(body),
                 ]
             )
             entries.append(BoxRow(Cell(title), state, notes, id=item.id, detail=panel, context=item.address))

@@ -2592,6 +2592,7 @@ def test_line_breaks_of_the_owner_stay(place: DashboardHome) -> None:
 
 def test_the_terminal_shows_history_as_before(place: DashboardHome) -> None:
     shop = place.project("shop")
+    artifact(shop, workItem=GOAL)
     folder = shop / ".legion/state/history"
     folder.mkdir(parents=True)
     name = "20260719-1000-backlog-idea.md"
@@ -2604,7 +2605,8 @@ def test_the_terminal_shows_history_as_before(place: DashboardHome) -> None:
     [grid] = [piece for piece in book.view(f"project:{address}").pieces if isinstance(piece, BoxGrid)]
     [panel] = [row.detail for column in grid.columns for box in column for row in box.rows]
     assert panel is not None
-    assert "Why it was parked\n*Wait*\nsecond line\nYour words\n**Keep**\n\n- This" in drawn_view(panel)
+    text = drawn_view(panel)
+    assert text.index("Artifacts\nEvidence") < text.index("Why it was parked\n*Wait*\nsecond line\nYour words\n**Keep**\n\n- This")
 
 
 PACK = "20260501-100200-a001"
@@ -2635,12 +2637,55 @@ def pack_history_panel(place: DashboardHome, shop: Path, name: str = "Shop work"
     return drawn_view(row.detail)
 
 
-@pytest.mark.parametrize(("kind", "identifier"), [("goal", GOAL), ("milestone", MILESTONE), ("task", f"{MILESTONE}/1"), ("backlog", GOAL)])
+def test_open_work_items_show_their_artifacts(place: DashboardHome) -> None:
+    shop = place.project("shop", "Shop goal", "Payment")
+    milestones = shop / f".legion/state/goals/{GOAL}/milestones"
+    write_tasks(milestones / MILESTONE, GOAL, MILESTONE, [("1", "Receipt", "active", None)])
+    dropped = "20260502-100000-b001"
+    write_json(milestones / dropped / "milestone.json", item(dropped, "Old idea", "dropped", goalId=GOAL))
+    backlog = "20260502-100100-c001"
+    write_json(shop / f".legion/state/backlog/{backlog}.json", item(backlog, "Gift cards", "open", origin="owner", reason="Consider this later."))
+    for index, (identifier, title) in enumerate(
+        [(GOAL, "Shop notes"), (MILESTONE, "Payment notes"), (MILESTONE, "Payment diagram"), (f"{MILESTONE}/1", "Receipt notes"), (backlog, "Gift card notes"), (dropped, "Old notes")]
+    ):
+        artifact(shop, title, identifier=f"20260503-100000-a00{index}", workItem=identifier)
+
+    key = repo_key(shop)
+    book = DashboardPage(report(place), color=False).read(key)
+    current = next(box for piece in book.view(f"project:{key}").pieces if isinstance(piece, BoxGrid) for column in piece.columns for box in column if box.title.text == "Current milestone")
+    assert any(cell.text == "2 artifacts" for cell in current.intro)
+    assert current.detail is not None
+    current_panel = drawn_view(current.detail)
+    assert "Artifacts\nPayment diagram\nPayment notes" in current_panel
+    assert "1 artifact" in current_panel
+    task = next(row for row in current.rows if "Receipt" in row.label.text)
+    assert task.detail is not None
+    assert "Artifacts\nReceipt notes" in drawn_view(task.detail)
+
+    goals = drawn_view(book.view(f"project:{key}/goals"))
+    assert "1 artifact" in goals
+    panel = drawn_view(goal_panel(place, shop))
+    assert "2 artifacts" in panel
+    assert panel.index("Old idea") < panel.index("Artifacts\nShop notes")
+    assert panel.count("1 artifact") == 1
+    assert "Old notes" not in panel
+
+    backlog_view = DashboardPage(report(place), color=False).read(f"{key}/backlog").view(f"project:{key}/backlog")
+    assert "1 artifact" in drawn_view(backlog_view)
+    [backlog_row] = [row for piece in backlog_view.pieces if isinstance(piece, BoxGrid) for column in piece.columns for box in column for row in box.rows]
+    assert backlog_row.detail is not None
+    backlog_panel = drawn_view(backlog_row.detail)
+    assert backlog_panel.index("Artifacts\nGift card notes") < backlog_panel.index("Consider this later.")
+    artifacts = browser_read(place, f"{key}/artifacts")["display"]["artifacts"]["packs"]
+    assert any(pack["title"] == "Old notes" for pack in artifacts)
+
+
+@pytest.mark.parametrize(("kind", "identifier"), [("goal", GOAL), ("task", f"{MILESTONE}/1"), ("backlog", GOAL)])
 def test_a_work_item_lists_its_packs_after_it_is_closed(place: DashboardHome, kind: str, identifier: str) -> None:
     shop = place.project("shop")
     pack = artifact(shop, workItem=identifier)
     archive_work(shop, kind, identifier)
-    assert "Evidence" in pack_history_panel(place, shop)
+    assert "Artifacts\nEvidence" in pack_history_panel(place, shop)
     assert pack.is_dir()
 
 

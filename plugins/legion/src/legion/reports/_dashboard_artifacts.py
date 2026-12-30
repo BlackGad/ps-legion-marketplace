@@ -40,11 +40,13 @@ def packs_by_item(rows: ArtifactRows) -> PacksByItem:
 
 
 def pack_notes(packs: list[dict[str, str]]) -> list[Cell]:
-    return [Cell(count(len(packs), "pack"), role="muted")] if packs else []
+    return [Cell(count(len(packs), "artifact"), role="muted")] if packs else []
 
 
-def pack_links(packs: list[dict[str, str]]) -> list[ListPiece]:
-    links = []
+def pack_links(packs: list[dict[str, str]]) -> list[Lines | ListPiece]:
+    if not packs:
+        return []
+    links: list[Lines | ListPiece] = [Lines([Cell("Artifacts", role="muted")])]
     for pack in packs:
         address = pack["address"]
         label = Cell(pack["title"])

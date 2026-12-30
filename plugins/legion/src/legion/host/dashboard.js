@@ -523,10 +523,11 @@ const itemPacks = id => projectView?.packs_by_item?.[id] || [];
 const taskPacks = task => itemPacks(task.milestoneId + "/" + task.id);
 
 function packCount(parent, packs) {
-  if (packs?.length) element("div", parent, packs.length + (packs.length === 1 ? " pack" : " packs"), "muted");
+  if (packs?.length) element("div", parent, packs.length + (packs.length === 1 ? " artifact" : " artifacts"), "muted");
 }
 
 function packLinks(packs = []) {
+  if (packs.length) element("div", details, "Artifacts", "muted");
   for (const {title, address} of packs) {
     button(details, "work-pack:" + address, title, () => choose("project:" + address.slice(0, address.lastIndexOf("/")), "pack:" + address), "work-detail");
   }
@@ -640,9 +641,7 @@ function goalPanel(goal, {steps = [], notes = [], badge}) {
     else element("div", details, cell.text, cell.role === "muted" ? "meta" : cell.role);
   }
   ownerWords("goal:" + goal.id);
-  packLinks(itemPacks(goal.id));
-  if (!steps.length) return;
-  const line = element("ol", details);
+  const line = steps.length ? element("ol", details) : null;
   for (const {id, label, value, notes = [], stage = ""} of steps) {
     const milestone = goal.milestones?.find(item => milestoneKey(item) === id);
     const row = milestone ? element("li", line, null, stage) : timeline(line, label.text, value.text, stage, value.role);
@@ -652,6 +651,7 @@ function goalPanel(goal, {steps = [], notes = [], badge}) {
     for (const task of milestone?.tasks || []) taskRow(row, task);
     if (milestone) closingRows(row, milestone);
   }
+  packLinks(itemPacks(goal.id));
 }
 
 function milestonePanel(goal, milestone) {
@@ -875,8 +875,8 @@ function historyPanel(row) {
   const loaded = openedFile && openedFile.address === openedProject;
   title(row.kind[0].toUpperCase() + row.kind.slice(1), row.title);
   element("div", details, row.outcome + " · " + row.when, "muted");
-  if (row.why && (row.legacy || !loaded)) element("div", details, row.why, "reason");
   packLinks(row.packs);
+  if (row.why && (row.legacy || !loaded)) element("div", details, row.why, "reason");
   if (!loaded) {
     if (row.address) element("div", details, "Loading…", "muted");
     return;
@@ -926,8 +926,8 @@ function pageView(group, page) {
       if (!item) return;
       return () => {
         title("Backlog · " + row.value.text, item.title);
-        formattedText(details, projectView.backlog_reasons?.[item.id]);
         packLinks(itemPacks(item.id));
+        formattedText(details, projectView.backlog_reasons?.[item.id]);
       };
     });
     return;
