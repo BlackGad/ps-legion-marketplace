@@ -673,6 +673,7 @@ def test_overseer_names_unreadable_note_and_keeps_writes_locked(tmp_path: Path, 
                 "report": str(tmp_path / "report.md"),
                 "task": "Review the work",
                 "intent": "Check dispatch admission",
+                "kind": "check",
             }
             dispatch = await client.call_tool("dispatch", {"action": "start", "request": request})
             assert dispatch.isError

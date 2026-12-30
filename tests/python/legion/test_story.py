@@ -51,15 +51,15 @@ def place(tmp_path: Path) -> DashboardHome:
     return home
 
 
-def turn_on(home: Path, on: bool = True) -> None:
+def save_old_choice(home: Path, on: bool) -> None:
     settings_path(home).parent.mkdir(parents=True, exist_ok=True)
     settings_path(home).write_text(f'{{"schemaVersion": 1, "agents": [], "guardian_story": {str(on).lower()}}}', encoding="utf-8")
 
 
 # The launcher registry holds one window for each process, so a second window needs another live one.
-def window(place: DashboardHome, title: str = "Requests", pid: int | None = None, *, story_on: bool = False) -> GuardianLaunch:
+def window(place: DashboardHome, title: str = "Requests", pid: int | None = None) -> GuardianLaunch:
     launch = place.launch("river", title, place.root, pid=pid)
-    launch = replace(launch, thread=f"thread-{title}", story_on=story_on)
+    launch = replace(launch, thread=f"thread-{title}")
     publish_launch(place.home, launch)
     return launch
 
@@ -116,20 +116,18 @@ def printed(data: Dashboard, selected: str = "all") -> str:
     return out.getvalue()
 
 
-def test_the_tool_and_the_instruction_follow_what_the_window_opened_with(monkeypatch: pytest.MonkeyPatch, place: DashboardHome) -> None:
-    off, on = window(place), window(place, "Checkout", os.getppid(), story_on=True)
-    turn_on(place.home)
-    monkeypatch.setenv(LAUNCH_ID, off.launch_id)
-    assert "story" not in tools(place)
-    assert "Dashboard story" not in overseer_pack(place.stores, off, show_extras=False).text
-
-    turn_on(place.home, False)
-    monkeypatch.setenv(LAUNCH_ID, on.launch_id)
+@pytest.mark.parametrize("old_value", [None, False, True])
+def test_each_launched_window_has_story_without_option(monkeypatch: pytest.MonkeyPatch, place: DashboardHome, old_value: bool | None) -> None:
+    launch = window(place)
+    if old_value is not None:
+        path = launch_path(place.home, launch.launch_id)
+        path.write_text(json.dumps(json.loads(path.read_bytes()) | {"storyOn": old_value}), encoding="utf-8")
+        save_old_choice(place.home, old_value)
+    monkeypatch.setenv(LAUNCH_ID, launch.launch_id)
     assert set(tools(place)["story"].inputSchema["properties"]) == {"session", "text"}
-    pack = overseer_pack(place.stores, on, show_extras=False)
+    pack = overseer_pack(place.stores, stored(place, launch), show_extras=False)
     assert "`story`" in pack.text
     assert "call the people who check the work fresh eyes" in pack.text
-    assert pack.read_tag == overseer_pack(place.stores, off, show_extras=False).read_tag
     # An open chat has no window.
     monkeypatch.delenv(LAUNCH_ID)
     assert "story" not in tools(place)
@@ -138,7 +136,7 @@ def test_the_tool_and_the_instruction_follow_what_the_window_opened_with(monkeyp
 # Copilot offers only the tools that its list names.
 def test_the_list_for_copilot_names_every_tool_a_guardian_can_get(monkeypatch: pytest.MonkeyPatch, place: DashboardHome) -> None:
     listed = json.loads((Path(__file__).parents[3] / "plugins/legion/.mcp.json").read_text(encoding="utf-8"))["mcpServers"]["legion"]["tools"]
-    monkeypatch.setenv(LAUNCH_ID, window(place, story_on=True).launch_id)
+    monkeypatch.setenv(LAUNCH_ID, window(place).launch_id)
     assert sorted(listed) == sorted(tools(place))
 
 
@@ -199,7 +197,7 @@ def test_a_late_prompt_hook_keeps_a_state_written_after_it_began(monkeypatch: py
 
 
 def test_a_late_hook_writes_only_its_own_fields(place: DashboardHome) -> None:
-    old = window(place, story_on=True)
+    old = window(place)
     publish_launch(place.home, replace(old, story=STORY, story_at=1.0, thread="newer"))
     mark_turn(place.home, old, {"session_id": "newer"}, working=True)
     found = stored(place, old)
@@ -217,8 +215,7 @@ def test_a_late_hook_writes_only_its_own_fields(place: DashboardHome) -> None:
 
 
 def test_the_story_stays_over_a_stop_and_each_window_keeps_its_own(monkeypatch: pytest.MonkeyPatch, place: DashboardHome) -> None:
-    turn_on(place.home)
-    first, second = window(place, story_on=True), window(place, "Checkout", os.getppid())
+    first, second = window(place), window(place, "Checkout", os.getppid())
     assert not tell(place, monkeypatch, first, STORY)[0]
     told = stored(place, first)
     stop(place, first)
@@ -227,8 +224,8 @@ def test_the_story_stays_over_a_stop_and_each_window_keeps_its_own(monkeypatch: 
     chats = {chat.title: chat for chat in read(place).guardians[0].conversations}
     assert (chats["Requests"].story, chats["Requests"].working, chats["Checkout"].story) == (STORY, False, None)
 
-    turn_on(place.home, False)
-    assert [chat.story for chat in read(place).guardians[0].conversations] == [None, None]
+    save_old_choice(place.home, False)
+    assert {chat.title: chat.story for chat in read(place).guardians[0].conversations} == {"Requests": STORY, "Checkout": None}
 
 
 def test_a_closed_window_leaves_the_dashboard(place: DashboardHome) -> None:
@@ -242,7 +239,7 @@ def test_a_closed_window_leaves_the_dashboard(place: DashboardHome) -> None:
     [("  ", "empty"), ("word " * 200, "too long"), ("a://b " * 100, "too long"), ("bad \x1b[31m text", "control characters"), ("a\u202eb", "control characters"), ("ok\x1f", "control characters")],
 )
 def test_a_bad_story_is_refused_with_a_plain_reason(monkeypatch: pytest.MonkeyPatch, place: DashboardHome, text: str, reason: str) -> None:
-    launch = window(place, story_on=True)
+    launch = window(place)
     failed, message = tell(place, monkeypatch, launch, text)
     assert failed
     assert reason in message
@@ -250,15 +247,14 @@ def test_a_bad_story_is_refused_with_a_plain_reason(monkeypatch: pytest.MonkeyPa
 
 
 def test_a_story_loses_unsafe_links(monkeypatch: pytest.MonkeyPatch, place: DashboardHome) -> None:
-    launch = window(place, story_on=True)
+    launch = window(place)
     tell(place, monkeypatch, launch, "See https://user:secret@example.com/a now.")
     assert stored(place, launch).story == "See [link removed] now."
 
 
 def test_the_list_and_details_show_the_story_or_what_legion_knows(monkeypatch: pytest.MonkeyPatch, place: DashboardHome) -> None:
-    turn_on(place.home)
     shop = place.project("shop")
-    launch = window(place, story_on=True)
+    launch = window(place)
     place.read_places(launch, shop)
     free = window(place, "Receipts", os.getppid())
     for one in (launch, free):
@@ -319,10 +315,9 @@ def at(lines: list[str], text: str) -> int:
 
 
 def two_windows(monkeypatch: pytest.MonkeyPatch, place: DashboardHome) -> tuple[Path, GuardianLaunch, GuardianLaunch]:
-    turn_on(place.home)
     shop = place.project("shop")
-    first = window(place, story_on=True)
-    second = window(place, "Receipts", os.getppid(), story_on=True)
+    first = window(place)
+    second = window(place, "Receipts", os.getppid())
     for one in (first, second):
         place.read_places(one, shop)
         stop(place, one)
@@ -371,10 +366,11 @@ def test_the_story_wraps_and_the_lines_fit_the_box(monkeypatch: pytest.MonkeyPat
 
 
 def test_now_leaves_out_an_empty_block_and_its_line(monkeypatch: pytest.MonkeyPatch, place: DashboardHome) -> None:
-    shop, _, _ = two_windows(monkeypatch, place)
+    shop, first, second = two_windows(monkeypatch, place)
     assert len(rules(drawn_box(now_box(read(place))))) == 1  # Story and windows.
 
-    turn_on(place.home, False)
+    for launch in (first, second):
+        publish_launch(place.home, replace(stored(place, launch), story="", story_at=0))
     off = drawn_box(now_box(read(place)))
     assert not rules(off)
     assert "Story" not in "\n".join(off)
@@ -416,9 +412,8 @@ def test_a_window_still_shows_when_a_read_failed(monkeypatch: pytest.MonkeyPatch
 
 
 def test_the_terminal_skips_the_story_and_opens_the_windows_details(monkeypatch: pytest.MonkeyPatch, place: DashboardHome) -> None:
-    turn_on(place.home)
     shop = place.project("shop")
-    first, second = window(place, story_on=True), window(place, "Receipts", os.getppid(), story_on=True)
+    first, second = window(place), window(place, "Receipts", os.getppid())
     for one in (first, second):
         place.read_places(one, shop)
     long_story = "The story starts here.\n" + "Testing the card form.\n" * 26 + "The end of the story."

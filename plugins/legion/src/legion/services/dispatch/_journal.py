@@ -10,6 +10,7 @@ from contextlib import closing, contextmanager, suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Literal, get_args
 
 import psutil
 from filelock import Timeout
@@ -55,6 +56,7 @@ Row = sqlite3.Row
 
 UNREADABLE = "{} is not a readable journal; move it aside"
 BUSY = "dispatch journal is busy; try again"
+RunKind = Literal["research", "plan", "build", "check"]
 
 
 @dataclass(frozen=True)
@@ -72,6 +74,7 @@ class Dispatch:
     caller: str
     requested_at: float
     claim_by: float
+    kind: RunKind | None = None
     repo: Path | None = None
     task_key: str | None = None
     tool: str = ""
@@ -181,9 +184,13 @@ def _dispatch(row: Row, repository: Path | None) -> Dispatch | None:
     task, intent, account, report = request.get("task"), request.get("intent"), request["account"], request["report"]
     if not isinstance(account, str) or not isinstance(report, str) or not all(value is None or isinstance(value, str) for value in (task, intent)):
         raise TypeError("the request has another shape")
+    kind = request.get("kind")
+    if "kind" in request and kind not in get_args(RunKind):
+        raise TypeError("the request has another shape")
     return Dispatch(
         id=row["id"],
         task=task,
+        kind=kind,
         intent=intent,
         account=account,
         mode=row["mode"],
@@ -387,7 +394,8 @@ def reserve(
     worktree: str,
     worktree_key: str,
     brief: str,
-    task: str | None,
+    task: str,
+    kind: RunKind,
     intent: str,
     report: str,
     stdout: str,
@@ -412,6 +420,7 @@ def reserve(
         "worktree": worktree,
         "brief": brief,
         "task": task,
+        "kind": kind,
         "intent": intent,
         "report": report,
         "stdout": stdout,

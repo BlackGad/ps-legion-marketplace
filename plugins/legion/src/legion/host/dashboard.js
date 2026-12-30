@@ -142,7 +142,7 @@ function roadmapStatus(id) {
 
 // An open chat has no window of its own, so it stands only on its Guardian's page.
 const listed = item => !item.session || item.window;
-const itemTitle = item => item.title || (item.session ? "Untitled conversation" : item.id);
+const itemTitle = item => item.title || (item.session ? "Untitled conversation" : "Untitled run");
 
 function inProject(item, p) {
   return p ? item.projects.includes(p.path) : !item.projects.length;
@@ -312,13 +312,40 @@ function widget(parent, id, text, render, context) {
   return card;
 }
 
+const runSigns = {
+  research: ["id", [["circle", {cx: 6.9, cy: 6.9, r: 4.6}], ["path", {d: "M10.4 10.4l3.6 3.6"}]]],
+  plan: ["id", [["path", {d: "M6 4h7.5M6 8h7.5M6 12h5"}], ["path", {d: "M2.6 4h.3M2.6 8h.3M2.6 12h.3", "stroke-width": 2}]]],
+  build: ["running", [["circle", {cx: 8, cy: 8, r: 6.2}], ["path", {d: "M6.6 5.4l4 2.6-4 2.6z", fill: "currentColor", stroke: "none"}]]],
+  check: ["review", [["path", {d: "M1.5 8S4 3.8 8 3.8 14.5 8 14.5 8 12 12.2 8 12.2 1.5 8 1.5 8z"}], ["circle", {cx: 8, cy: 8, r: 1.9}]]],
+};
+
+function svgPart(tag, attributes) {
+  const node = document.createElementNS("http://www.w3.org/2000/svg", tag);
+  for (const [name, value] of Object.entries(attributes)) node.setAttribute(name, value);
+  return node;
+}
+
+const runKindLabel = kind => kind ? kind[0].toUpperCase() + kind.slice(1) : "Work";
+
+function runSign(kind) {
+  const [color, parts] = runSigns[kind];
+  const sign = svgPart("svg", {viewBox: "0 0 16 16", class: "run-kind-sign " + color, role: "img", "aria-label": runKindLabel(kind)});
+  for (const [tag, attributes] of parts) sign.append(svgPart(tag, attributes));
+  return sign;
+}
+
 function workCard(parent, item, hideGuardian = false, overview = false) {
-  const {label, color, endLabel, endColor, kind, note, noteColor, age} = display[item.uid];
-  split(parent, itemTitle(item), overview && endLabel ? endLabel : label, overview && endColor ? endColor : color, true);
+  const {label, color, endLabel, endColor, kind, kindNote, kindColor, note, noteColor, age, runKind} = display[item.uid];
+  const line = split(parent, itemTitle(item), overview && endLabel ? endLabel : label, overview && endColor ? endColor : color, true);
+  if (runKind) line.firstChild.prepend(runSign(runKind));
   if (item.intent) element("span", parent, item.intent, "reason");
   if (note) element("div", parent, note, noteColor || "reason");
   const meta = element("span", parent, null, "meta");
   if (item.session && hideGuardian) meta.append(kind);
+  if (kindNote) {
+    element("span", meta, kindNote, kindColor);
+    if (!hideGuardian) meta.append(" · ");
+  }
   if (!hideGuardian) element("i", meta, guardian(item.guardian), "guardian");
   if (item.account) meta.append((meta.childNodes.length ? " · " : "") + item.account);
   if (age) meta.append(" · " + age);
@@ -387,7 +414,7 @@ function timeline(parent, label, value, stage, color = stage === "past" ? "done"
 }
 
 function workPanel(item) {
-  title(item.session ? "Conversation" : "Work", item.title || (item.session ? "Untitled conversation" : item.id));
+  title(item.session ? "Conversation" : runKindLabel(display[item.uid].runKind), itemTitle(item));
   if (item.intent) element("div", details, item.intent, "reason");
   if (item.session) {
     const {label, color, storyAge, reasons = []} = display[item.uid];

@@ -1,4 +1,4 @@
-# The story that a Guardian tells on the dashboard. The tool exists only when the owner turned the option on.
+# The story a Guardian window tells on the dashboard.
 import os
 import time
 from contextlib import suppress
@@ -35,11 +35,10 @@ def _checked_story(text: str) -> str:
 
 
 def add_story_tool(server: FastMCP, home: Path | None) -> None:
-    # The window that opened with the option on. An open chat has no window.
     launch = None
     with suppress(OSError, RuntimeError, ValueError):
         launch = read_guardian_launch(legion_home(checked_home(home)), os.environ.get(LAUNCH_ID, ""))
-    if launch is None or not launch.story_on:
+    if launch is None:
         return
 
     @server.tool(

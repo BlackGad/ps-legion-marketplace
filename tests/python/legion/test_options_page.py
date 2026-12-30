@@ -178,6 +178,7 @@ def test_options_sets_and_clears_the_service_port(monkeypatch: pytest.MonkeyPatc
         page.show()
     assert "Automatic" in screen.getvalue()
     assert _service_contract.MANUAL_RESTART in screen.getvalue()
+    assert "Guardian story" not in screen.getvalue()
     path = settings_path(tmp_path)
     assert json.loads(path.read_bytes())["service_port"] == 49152
 

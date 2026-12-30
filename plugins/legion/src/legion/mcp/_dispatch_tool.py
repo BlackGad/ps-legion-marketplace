@@ -21,7 +21,8 @@ from legion.services.dispatch._admit import DispatchId
 def add_dispatch_tool(server: FastMCP) -> None:
     @server.tool(
         description=(
-            "Start a detached member with request and return its receipt. Repeat an interrupted start with the same inputs. "
+            "Start a detached member with request, including kind and task, and return its receipt. "
+            "Repeat an interrupted start with the same inputs. For a start from before an update, use progress with its ID. "
             "Use progress with id for the latest output, including skipped bytes. "
             "Use collect with id to recover a result. Set abandon only with the owner's approval. "
             "Use close with id to record closure and show account limits. Start, collect and close require a Guardian launch."
