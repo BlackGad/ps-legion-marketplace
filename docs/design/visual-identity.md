@@ -2,9 +2,9 @@
 
 How Legion looks: in the terminal, in diagrams and in the README. It is for people who design a page, a command's output or a picture.
 
-**Built** means the code does this. **Not built** is approved design. Except where a part says Built, everything here is not built.
+**Built** means the code does this. **Not built** is approved design, unless a part says **proposed**. Except where a part says Built, everything here is not built.
 
-[Console output](console.md) owns how a view is drawn, its width and its keys. This document owns colours, shapes and marks.
+[Console output](console.md) owns how a view is drawn, its width and its keys. This document owns colours, shapes and marks, and the look and placement of the dashboard pages.
 
 ![The start page of Legion in its dark look: an amber diamond, the name in cyan with a double line, a list of sessions with an amber pointer, and the keys below.](../images/identity-start.svg)
 
@@ -51,14 +51,30 @@ There is one mark. A command, a Guardian or a provider gets no logo of its own. 
 | Codex | `#5B8CFF` | `#2450C8` | Accounts of Codex |
 | Copilot | `#C9D1D9` | `#4A5560` | Accounts of Copilot |
 | Owner | `#F5A524` | `#875000` | The current choice, a question to the owner, a right only the owner gives |
-| Review | `#A79BFF` | `#5145A6` | An independent review |
+| Review | `#A79BFF` | `#5145A6` | Work that fresh eyes check |
 | Success | `#58C98B` | `#1B6E42` | Something works or finished well, enough left, recent activity |
 | Warning | `#E6C15A` | `#7A5C00` | Something needs attention, little left |
 | Error | `#F06474` | `#B3263A` | A failure, nothing left, an action that destroys something |
 | Background | `#080D18` | `#FFFFFF` | Pictures and web pages |
 | Surface | `#142334` | `#E3EBF2` | The row of the current choice, a panel in a picture |
+| Goal | `#E8EEF6` | – | The icon or sign of a goal |
+| Milestone | `#B79CF2` | – | The icon or sign of a milestone |
+| Task | `#6FB7E8` | – | The icon or sign of a task |
+| Backlog item | `#D0A878` | – | The icon or sign of a backlog item |
+| Heading | `#A9B6C6` | – | Titles of sections on the dashboard, a state at the right of a row |
+| Reading text | `#D3DBE5` | – | Longer text in a preview |
+| Quiet | `#6E7F93` | – | Removed or dropped work, counts, small values, the line when nothing needs you |
+| Frame | `#24364B` | – | Boxes and dividing lines in the browser, the part of a progress line that is to come |
+| Row line | `#182638` | – | The line between two rows in the browser |
+| Done step | `#4F9C78`, its line `#3B7A5E` | – | A finished step on a progress line. Calmer than Success |
+| Step to come | `#4E5F73` | – | The outline of an empty dot, the small dot of a planned task |
+| Needs you | `#1F1A10`, its frame Owner at 33%, its lines Owner at 17% | – | The only tinted area. In a terminal only its frame, in `#B07A1E` |
+
+The rows from Goal to Needs you are **not built**, except Heading, Quiet and Frame, which the dashboard already uses. A `–` means that no colour for light is decided.
 
 Each tool brings its own colour with its other settings.
+
+**The four kinds stand close to older colours:** Milestone to Review, Task to ID, Goal to Text. So the colour of a kind appears only on its icon or sign, and never on a title. Violet on `⬡` or the eye is a check. The shape or the word tells them apart.
 
 - A role is not a result. Cyan does not mean that work succeeded, and violet does not mean that a review passed. The words say what happened.
 - Success, warning and error show real results and conditions. They are not decoration.
@@ -72,7 +88,7 @@ The console keeps the background and the ordinary text colour of the terminal. T
 
 The row of the current choice sets its background, and the colour of text that has none of its own.
 
-A terminal with 16 colours shows the nearest ones:
+A terminal with 16 colours shows the nearest ones. For the four kinds they are not decided, and the sign carries the kind there:
 
 | Role | 16 colours |
 | --- | --- |
@@ -96,20 +112,24 @@ Straight lines, right angles and free space. Lines are thin.
 | --- | --- | --- |
 | Diamond | The owner, and a right only the owner gives | `◆` |
 | Square | A member, or a piece of work | `■` |
-| Hexagon outline | An independent review | `⬡` |
+| Hexagon outline | Work that fresh eyes check | `⬡` |
 | Stacked outlines | A handoff or another saved record | `≡` |
 | Line with squares | A path of work and its steps | Only in diagrams |
 | Arrow | Which way messages go | `⇄` `→` `←` |
 | Dot | An account, in the colour of its tool | `●` |
+| Mark of a state | Where a step or a goal stands. **Not built** in this look | [One set for each place](#marks-of-a-state) |
+| Signs of the four kinds | Goal, milestone, task, backlog item. **Not built** | `◎` `⚑` `☑` `▤` |
+| Star | A pinned artifact | `★` |
 | Row of small bars | How much is left | `▰▰▰▰▰▰▰▱▱▱` |
 | Double line | Belongs to the header only | `═══` |
 | Single line | Separates groups | `───` |
+| Quiet frame | One area of the dashboard, with its title in the line | `╭─ Now ─╮` |
 
 - A shape stands beside its name, not in place of it.
 - A line connects things that really are connected. A step on a path is a real step.
 - The shapes need a font that has them, such as Cascadia Mono. Legion cannot tell which font a terminal uses.
 
-There are no rounded frames, circuit boards, chrome, strong gradients or realistic objects. A picture may give a line a little light. A terminal page has none.
+Rounded corners belong to the dashboard and [the danger box](#the-danger-box). There are no circuit boards, chrome, strong gradients or realistic objects. A picture may give a line a little light. A terminal page has none.
 
 ## A page in the terminal
 
@@ -148,7 +168,7 @@ Legion views ──────────────────────�
 | --- | --- |
 | Header | On the first page: amber diamond, cyan name, cyan double line to the edge. Other pages start with their title |
 | Title of a section | Bold cyan, then a quiet line to the edge |
-| List | Aligned columns without boxes, column names in italic |
+| List | Aligned columns without boxes, column names in italic. The dashboard has frames instead |
 | Session | Blue ID, rose Guardian, bright title, `●` and account in the colour of the tool. The last activity is green within the last hour, then muted |
 | Account | `●` and name in the colour of its tool. Other accounts of the same subscription stand below it with `↳`, muted. Without colour the tool's name appears before the account or in the existing Tool column |
 | Warning in a number | A red `!` after it. An emoji is not equally wide in every terminal |
@@ -249,7 +269,7 @@ Workers ────────────────────────
 
 ### Dashboard
 
-**Built.** The terminal page, printed text and saved HTML draw the same widgets. [The terminal drawings](dashboard.md#the-page-in-the-terminal) show rounded borders, right-aligned counts and a pointer on the chosen widget. The live browser uses the same work labels and colours. The browser uses dark cards, orange counts of what needs you and a visible focus outline. Details open on the right with dots for sequences and cards for separate items. The style module supplies CSS variables.
+**Built.** [The quiet style](#the-quiet-style-of-the-dashboard) is approved to replace this look. The terminal page, printed text and saved HTML draw the same widgets. [The terminal drawings](dashboard.md#the-page-in-the-terminal) show rounded borders, right-aligned counts and a pointer on the chosen widget. The live browser uses the same work labels and colours. The browser uses dark cards, orange counts of what needs you and a visible focus outline. Details open on the right with dots for sequences and cards for separate items. The style module supplies CSS variables.
 
 - Under work is cyan. Quiet is muted. Runs use `■`, reviews use `⬡` and conversations use `•`.
 - The intention is ordinary text below its run. The words for a run have the colours of [a result](#a-page-in-the-terminal): A run past its estimate, Did not start, No watcher, Stopped and "not closed" yellow, Failed and Lost red.
@@ -981,6 +1001,414 @@ Service ────────────────────────
 - Enter on "Keep finished letters" asks for the days with the present number filled in. When fewer days would delete letters, the [red box](#the-danger-box) shows how many and their size.
 - Enter on Port asks for the number for the next service start. Clear it to choose Automatic. If browsers block the number, the editor asks for a different one. If the last service start fell back to another port, the row shows both ports.
 
+## The quiet style of the dashboard
+
+**Not built.** Approved are the terminal pages All work, Project, Goals, Backlog, Artifacts and History, and the browser pages All work, Project and Goals. The decisions on individual features still apply where a whole drawing is **proposed**. What is undecided stands under [Open points](#open-points).
+
+The dashboard is quiet by default and expressive when something matters. This look replaces the one in [Dashboard](#dashboard), in the browser and in the terminal. [The dashboard document](dashboard.md) owns the facts, the addresses and how the page stays fresh.
+
+**Why:** the owner has to see at once what needs them, also when twenty members work.
+
+A page answers four questions in this order: do I need to act, what happens now, where is the milestone, where is the goal.
+
+### What may be bright
+
+| Bright | Quiet |
+| --- | --- |
+| **Needs you**: the only area with a tinted background, a coloured frame and an amber title | Every other area: thin grey frame or none, grey heading |
+| Titles of work, in Text | Second lines, times and counts, in Muted or Quiet |
+| Work that runs: a cyan mark, `Working`, the step that is now | Steps to come and steps that are done |
+| A run past its estimate or with a problem: its yellow or red word | A run in time |
+| Limits: green, yellow and red bars with their numbers | The reset time |
+| A Guardian's name in rose, an account in the colour of its tool | The title and the age of a chat |
+
+- Amber means only that something needs the owner. A pinned star is Text.
+- Removed or dropped work is grey, not yellow. It is a result, not a warning.
+- No bar shows time or progress. Time is a number, and progress is a count or a line with real steps.
+- A state may stand in a small label with a faint background of its own colour. A project's name used as a heading is Text.
+
+The dashboard replaces these general rules:
+
+| General rule | On the quiet dashboard |
+| --- | --- |
+| Text `#E4EAF2`, Background `#080D18` | `#E8EEF6` and `#080C16` in the browser |
+| The title of a section is cyan | It has the Heading colour |
+| The current choice has an amber `❯` | `❯` and the title have the Action colour, on Surface. A removed row keeps its dimmed colours. In the terminal the pointer marks the row, brackets mark the active filter and `▸` marks the open file |
+| Lists have no frame | In the terminal each area has a quiet frame |
+| Work that runs says `Running`, a review `In progress` | [The kind of the task](#kinds-and-icons) |
+| The name of an account has the colour of its tool | In "Accounts at work" only the dot has it, and the name is Quiet |
+
+### Marks of a state
+
+A mark has its meaning only in its place. Outside these places `●` is an account.
+
+| Place | Done | Now | To come |
+| --- | --- | --- | --- |
+| Overview: the tasks of Current milestone | One row with their number | `●` | `○` |
+| Timeline: the milestones of a goal | `●` | `◉` | `○` |
+| Preview: tasks and closing steps | `✓` | `•` | `·` |
+| The list of goals | – | `◉` in work, `‖` paused | `○` planned |
+
+A state always has a word or a different shape, not only a colour. In the browser the dots for done and now differ only in colour, so the word Done or In work stands with the milestone, below its name in an overview and at the right in a preview. A task count may follow the word.
+
+### Kinds and icons
+
+In the browser each kind has one icon. It stands in a column of its own, 18 pixels wide. Hover and screen readers get the word. The terminal has the [signs](#lines-and-shapes) `◎` goal, `⚑` milestone, `☑` task and `▤` backlog item in the colour of the kind. Nothing else uses them, and the preview says the word.
+
+That column holds something else in three places: the state in Goals, the star in Artifacts and the kind of the task in Now.
+
+A task that runs also has a kind, named after the result the owner gets. Each run names its kind when it starts: the field `kind` of the request is required. It changes only the word and the icon, not what the member may write.
+
+| Kind of a task | The owner gets | Browser | Terminal |
+| --- | --- | --- | --- |
+| Research | An answer | [Open](#open-points) | Only the word `Research`, in the ID colour |
+| Plan | A decision | [Open](#open-points) | Only the word `Plan`, in the ID colour |
+| Build | Something that works. Repairs are Build too | Cyan circle with a triangle | `■` and `Build` in cyan |
+| Check | A verdict | Violet eye | `⬡` and `Check` in violet |
+
+Research and Plan have no sign in the terminal, because `○` is a step to come and `◇` looks like the owner's diamond.
+
+The one who checks work is called **fresh eyes**, in titles, stories, messages and closing steps: they did not build it, see it new and look for what is wrong. A title says "Fresh eyes on the card form". It does not name a tool or say "independent", because with one account the same tool builds and checks.
+
+The icons are outlines without a fill, drawn in a box of 16 by 16 with a stroke of 1.3 and round ends. The triangle of Build and the inner dot of In work are filled.
+
+```html
+<!-- goal: a target --><circle cx="8" cy="8" r="6"/><circle cx="8" cy="8" r="2.4"/>
+<!-- milestone: a flag --><path d="M4 14.5V2"/><path d="M4 2.5h8.5l-2.2 3 2.2 3H4"/>
+<!-- task: a square with a tick --><rect x="2.5" y="2.5" width="11" height="11" rx="2.5"/><path d="M5.3 8.2l2 2 3.6-4.2"/>
+<!-- backlog item: a tray with two sheets --><path d="M2.5 9.5v3a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1v-3"/><path d="M2.5 9.5h3.2l1 1.8h2.6l1-1.8h3.2"/><path d="M4 6.5h8M5 3.5h6"/>
+<!-- Build --><circle cx="8" cy="8" r="6.2"/><path d="M6.6 5.4l4 2.6-4 2.6z"/>
+<!-- Check --><path d="M1.5 8S4 3.8 8 3.8 14.5 8 14.5 8 12 12.2 8 12.2 1.5 8 1.5 8z"/><circle cx="8" cy="8" r="1.9"/>
+<!-- In work --><circle cx="8" cy="8" r="6"/><circle cx="8" cy="8" r="2.6"/>
+<!-- Paused --><circle cx="8" cy="8" r="6"/><path d="M6.6 6v4M9.4 6v4"/>
+<!-- Planned --><circle cx="8" cy="8" r="6"/>
+<!-- pin --><path d="M8 1.8l1.9 3.9 4.3.6-3.1 3 .7 4.3L8 11.6l-3.8 2 .7-4.3-3.1-3 4.3-.6z"/>
+```
+
+### Text and space
+
+These are the browser's values in pixels. The font is `"Segoe UI", system-ui, sans-serif`, 14 pixels with a line height of 1.45. The terminal has one size, so bold and colour carry the roles there.
+
+| Role | Size and weight | Colour |
+| --- | --- | --- |
+| Page title | 24, bold | Text, a Guardian in rose |
+| Section heading, such as Now or a day | 15, 600. Its count or date beside it is 400 | Heading, the count Quiet |
+| Name of a project, milestone or goal in an overview | 20, 600 | Text |
+| Title of a preview | 18, 600 | Text |
+| Row title in a list | 15, 600 | Text, chosen: Action |
+| Row title in Now | 14, 600 | Text |
+| Row title in Needs you | 16, bold | Text |
+| First sentence of a story | 16, 400. On a Guardian's page 18 | Text |
+| Second line of a row | 13, 400 | Muted |
+| State at the right of a row | 14, 400, the value below it 13 | Heading, the value Quiet. In work is Legion cyan |
+| Heading inside a preview | 13, 600 | Muted |
+| Text inside a preview | 14, 400 | Reading text |
+| Small detail: time, Guardian, path | 13, 400 | Muted or Quiet |
+| Small label of a state | 12, 600 | Its state's colour on 15% of that colour |
+| Row in a limits box | 12.5, 400, its reset 11.5, its percentage 600 | Muted, the percentage in the colour of its bar |
+
+| Place | Distance |
+| --- | --- |
+| Page edge | 18 above, 28 at the sides, 40 below. On a phone 16 |
+| Page title to what follows | 16 |
+| Two columns of an overview | 5 to 3, 44 between them, at least 400 and 240 |
+| List and preview | 5 to 7, 44 between them, at least 300 and 420 |
+| Needs you | 14 above and 18 at the sides inside, 26 below the box |
+| Row in a list | At least 66 high, 10 above and below. Columns: 18, the rest, 128, with 14 between them. It reaches 12 past the text on both sides, so titles line up with the page title |
+| Row in Now | 10 above and below. Columns: 18, the rest, Guardian 170, account 130, time 130, with 12 between them |
+| Filter | 6 by 14 inside, 4 between filters, 14 below them |
+| Two projects in Now, two days in History | 30 |
+| Goal below the two columns | 30, a Frame line, then 20 |
+| Corners | Boxes 10, a chosen row 8, filters 16 |
+
+One Row line of 1 pixel separates rows. The last row of a group has none.
+
+### The overviews: All work and Project
+
+The browser has no frames around the sections of All work, a project or a Guardian. Only Needs you, the limits boxes and the story of the open chats have one. The terminal has the same sections in the same places, each in a quiet frame with its title in the frame line. In All work, Limits and Now are only headings above their boxes.
+
+The list of pages stays on the left, or above on a narrow window. In the browser it is 210 pixels wide, and a bar drags it between 130 and 480, but the content keeps at least 300, the smallest list. A project shows its pages below its name: Goals, Backlog, Artifacts, Documents, History. Beside a name, an amber count after `◆` says how much needs the owner, and a cyan one how much runs. The drawings leave this list out, and Inbox too.
+
+**Needs you** stands directly below the page title over the full width. When nothing waits, one Quiet line "Nothing needs you" stands at the same place, without a frame. The columns below start at the same height as each other in both cases. A row has its title, below it the project and what the Guardian says about it, at the right the Guardian and an amber `›` in the browser. A project's own page leaves the project out. A row opens its full text in the panel at the right, as today.
+
+**Inbox** keeps a place of its own on both pages, as [today](dashboard.md#the-page-in-the-terminal): below Needs you on All work, below Now on a project.
+
+**All work**, from top to bottom: Needs you, Limits, then two columns with Now at the left and Accounts at work at the right.
+
+```text
+╭─ Needs you ────────────────────────────────────────────────────────────────────────────────────── 2 ─╮
+│ Merge the card form                                                                            River │
+│ shop · It is checked and ready.                                                                      │
+├──────────────────────────────────────────────────────────────────────────────────────────────────────┤
+│ Choose a host                                                                                  Stone │
+│ blog · I recommend the second of three.                                                              │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────╯
+Limits  read 1 min ago
+╭─ ● claude-a ──────────────────╮  ╭─ ● codex-a ───────────────────╮  ╭─ ● copilot-a ─────────────────╮
+│ 5 hours ▰▰▰▰▰▰▰▰▱▱      84%   │  │ Week    ▰▰▰▰▰▰▰▰▰▱      89%   │  │ Month   ▱▱▱▱▱▱▱▱▱▱       0% ! │
+│         in 3 hrs · 02:50      │  │         in 7 days · Tue 01:23 │  │         in 3 days · Fri 02:00 │
+│ Week    ▰▰▱▱▱▱▱▱▱▱      21% ! │  │                               │  │ Paid    ▰▰▰▰▰▰▰▰▰▱      88%   │
+│         in 2 days · Thu 03:00 │  │                               │  │                               │
+╰───────────────────────────────╯  ╰───────────────────────────────╯  ╰───────────────────────────────╯
+Now  3 running
+╭─ shop ─────────────────────────────────────────── 2 running ─╮  ╭─ Accounts at work ─────────────────╮
+│ Open the spring shop › Payment                               │  │ River                              │
+├──────────────────────────────────────────────────────────────┤  │ runs on ● claude-a                 │
+│ River · Payment page                     Stand by  1 min ago │  │   ● claude-b                     1 │
+│ The card form is ready to merge.                  ● claude-a │  │   ● codex-a                      1 │
+├──────────────────────────────────────────────────────────────┤  ├────────────────────────────────────┤
+│ ■ Build the receipts                            Build 18 min │  │ Stone                              │
+│   Customers get a receipt by mail.                 ● codex-a │  │ runs on ● claude-b                 │
+├──────────────────────────────────────────────────────────────┤  │   ● codex-b                      1 │
+│ ⬡ Fresh eyes on the card form                   Check  5 min │  ├────────────────────────────────────┤
+│   No payment gets lost.                           ● claude-b │  │ Quiet · Fern                       │
+╰──────────────────────────────────────────────────────────────╯  ╰────────────────────────────────────╯
+╭─ blog ─────────────────────────────────────────── 1 running ─╮
+│ Release 2 › Notes                                            │
+├──────────────────────────────────────────────────────────────┤
+│ Stone · Release notes                     Working  2 min ago │
+│ I compare three hosts.                            ● claude-b │
+├──────────────────────────────────────────────────────────────┤
+│ ■ Build the archive page                      Build 41 min ! │
+│   Readers find old articles.                       ● codex-b │
+╰──────────────────────────────────────────────────────────────╯
+```
+
+**Project**, from top to bottom: Needs you, two columns with Now at the left and Current milestone at the right, then Goal over the full width.
+
+```text
+╭─ Needs you ────────────────────────────────────────────────────────────────────────────────────── 1 ─╮
+│ Merge the card form                                                                            River │
+│ It is checked and ready.                                                                             │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────╯
+╭─ Now ──────────────────────────────────────────── 2 running ─╮  ╭─ Current milestone ─────── 1 of 6 ─╮
+│ River · Payment page                     Stand by  1 min ago │  │ Payment                            │
+│ The card form is ready to merge.                  ● claude-a │  ├────────────────────────────────────┤
+├──────────────────────────────────────────────────────────────┤  │ 1 task done                        │
+│ ■ Build the receipts                            Build 18 min │  │ ● Receipts                         │
+│   Customers get a receipt by mail.                 ● codex-a │  │ ○ Refunds                          │
+├──────────────────────────────────────────────────────────────┤  │ ○ Bank transfer                    │
+│ ⬡ Fresh eyes on the card form                   Check  5 min │  │ ○ Test with a card                 │
+│   No payment gets lost.                           ● claude-b │  │ 1 more                             │
+╰──────────────────────────────────────────────────────────────╯  │ Closing steps · after the tasks    │
+                                                                  ╰────────────────────────────────────╯
+╭─ Goal ────────────────────────────────────────────────────────────────────── 2 of 3 milestones done ─╮
+│ Open the spring shop                                                                                 │
+│                                                                                                      │
+│ ● ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ ● ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ ◉                                    │
+│ Catalogue                       Cart                            Payment                              │
+│                                                                                                      │
+│ 7 backlog items · Also paused: Release for Poland · 2 more goals                                     │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────╯
+```
+
+- **Now** begins with every Guardian that has an open chat or work in the project. Each open chat shows the Guardian, its title, Working or Stand by, its account, the age and the first line of its story. The title is **proposed** in the browser. A Guardian without an open chat shows its name and "No open chat" in Quiet, without a story or an account. The browser puts the chats of a project into one box and adds "Read the whole story" on the project page. Two chats of one Guardian are two lines.
+- **Runs** follow: kind, title, the reason below it, Guardian, account and minutes. The terminal shows the Guardian only in the details of a run. A run past its estimate has yellow minutes, with "longer than expected" below them in the browser and `!` after them in the terminal. A run with a problem, or one that ended and is not closed, keeps [its word and colour](#dashboard) and does not count as running.
+- When many run, only the rows of runs get shorter: the reason goes, and in the browser `!` after the minutes replaces "longer than expected". The Guardians keep both lines.
+- **All work** groups Now by project. Below the name stands the goal and its milestone, as in `Open the spring shop › Payment`.
+- **Current milestone** shows its name, the count, finished tasks as one row, the active tasks with a filled cyan dot, then planned ones with an empty dot, how many more there are, and the closing steps as one line.
+- **Goal** shows its name, its description and a horizontal line of milestones: green dots and line for what is done, a cyan dot for now, an empty dot and a grey line for what comes. A last Quiet line names the backlog, paused goals and further goals. Several goals in work stand as [today](dashboard.md#one-project).
+
+### Boxes for limits
+
+Every account has a box of its own. All boxes have the same width, height, order of rows and distance, for three accounts and for thirteen. With few accounts the boxes only get wider.
+
+- The boxes share the full width, are at least 215 pixels wide with 12 between them, and wrap to the next line. An account with one row keeps the empty space below it. Inside a box there are 8 pixels above and 12 at the sides.
+- Accounts stand by provider (Claude, Codex, Copilot), then by name.
+- A box has the dot and the name, then a row for each window: its name, a bar, the percentage left. The bar is 6 pixels high. Below the bar stands the reset, as in `in 4 hrs · 02:50`, or `not started`.
+- A bar and its number are green, yellow below 25% and red at 0%, in every box. `!` follows a yellow or red number.
+- **Paid** is the last row when it is known. It has a bar but no reset. An amount without a percentage stands in place of the bar.
+- The terminal uses the same boxes with the bars `▰▱`. The [Limits page](#limits) keeps its table.
+
+### Accounts at work
+
+This section groups the accounts that work now by Guardian. The Guardian's name is rose. Below it a quiet line says `runs on ● claude-a`, the account of its own chat. A Guardian with open chats on two accounts names both there, and one without an open chat has no such line. The rows below hold only the accounts that work for it: dot, name and the number of runs.
+
+- There is no total, no arrow and no line about shared limits. A remote or container account is a row like any other, by its own name.
+- Guardians without work share one last line, `Quiet · Fern`.
+- On a Guardian's own page the name is left out, because it is the page title. **Proposed:** there the account of each open chat stands first, with a rose label `overseer` in place of a number, and replaces the line `runs on`.
+
+### Lists
+
+Goals, Backlog, Artifacts, Documents and History work in the same way. The browser has the path to the project, the title, the filters and the list, without a frame around any of them. In the terminal the list and the preview each have a frame. This is a part of History in the browser. The sign in brackets stands for the icon:
+
+```text
+Today  29 December ────────                 │ Newsletter                                           ×
+                                            │ Milestone · done · 20:52
+[⚑]  Newsletter  (chosen)          done     │
+     Customers get a mail every…  20:52     │ What came out
+```
+
+- **Nothing chosen:** the list has the full width, and there is no preview and no empty place for it.
+- **Choose:** a click, or Enter in the terminal, opens the preview at the right. The list keeps its place and becomes narrower. In the terminal moving to another row while the preview is open shows that one.
+- **Close:** a second click on the row or × in the browser, Esc in the terminal. A filter that hides the chosen row closes the preview too. A search does not.
+- **Nothing unfolds,** and a row opens no page of its own. Everything about an item stands in its preview.
+- **Every row has the same height on every page:** one line for the title, one line below it, a state and a small value at the right. A line that is too long ends with `…`.
+- **Filters** are buttons above the list, each with its count, except Custom range. One is active at a time. In the terminal it stands in brackets, so it shows without colour.
+- **Groups** have a section heading. In the browser a thin line beside it, on the same row, fades out before the right edge. In the terminal the heading stands in a dividing line of the frame.
+- **The preview** has a thin line at its left in the browser, stays in view while the list scrolls and has one thin scroll bar. It holds the title, one quiet line with the facts, and then text with small headings. The owner's words stand in quotation marks, without a line beside them.
+- **A list that cannot be read closes nothing.** An open item stays on the screen, and a refresh closes it only when it is really gone.
+- **Keys** are those of [the dashboard](dashboard.md#keys). With the focus on a list, Up and Down choose a row, Enter shows it and Esc closes the preview.
+
+In a window up to 700 pixels wide, the list of pages scrolls sideways above the page. The layout inside the page follows the space left for its content:
+
+| Space in the browser | What changes |
+| --- | --- |
+| Two columns do not fit in [their smallest widths](#text-and-space): below 684 for an overview, below 764 for a list with its preview | The columns of an overview stack. The preview covers the list, and × goes back to it |
+| Now is narrower than 700 | The rows of runs leave out Guardian and account |
+| Content up to 700 pixels wide | The preview covers the whole page. In every row of a list the state moves below the text. Needs you leaves out the Guardian. The milestones of the goal stand below each other. All work shows Now and Accounts at work before Limits |
+
+In the terminal a list or a left column needs 43 columns, a preview, a right column or a limits box 33, with 2 between them. Beside the list of pages that fits [from 100 columns](dashboard.md#width). Below that the columns stack and the preview covers the list. Filters wrap to the next line. Tight limits boxes and rows use the steps of [Console output](console.md#width). Without colour the tool's name stands before the account, and the text beside it gets shorter.
+
+| Page | Filters | First column | At the right | Preview |
+| --- | --- | --- | --- | --- |
+| Goals | All, In work, Paused, Planned | State | State, milestones done | [The goal with its progress line](#a-goal-and-its-progress-line) |
+| Backlog | All, New this week, Older | Kind | Date | When it was parked, why it matters, your words, where it comes from when known |
+| Artifacts | All, Pinned | Star | Number of files, date | Facts, description, files, the open file |
+| History | Today, Yesterday, Week, All, Custom range | Kind | Result, time | Facts, what came out or why it was removed, your words |
+
+#### A goal and its progress line
+
+The list holds goals. The second line of a goal is its description. A paused goal shows there why it is paused. Milestones without a goal stand below under the heading "Without a goal". The first goals are those in work, then the paused ones, then the planned ones. A waiting goal counts under In work and has the word `Waiting`. **Proposed:** small requests stand under "Without a goal" too.
+
+```text
+shop › Goals
+[All 4]  In work 2  Paused 1  Planned 1
+╭─ Goals ────────────────────────────── 4 ─╮  ╭─ Open the spring shop ─────────────────────────── Esc ─╮
+│❯◉ Open the spring shop           In work │  │ Goal · in work                                         │
+│   Customers order…     2 of 3 milestones │  │ Customers order and pay online from March.             │
+├──────────────────────────────────────────┤  │                                                        │
+│ ‖ Release for Poland              Paused │  │ Milestones                                             │
+│   Waits for the mails. 1 of 4 milestones │  │ ●  Catalogue                           done 2 December │
+├──────────────────────────────────────────┤  │ ┃  Customers see every product and its price.          │
+│ ○ Sell on the phone              Planned │  │ ●  Cart                                 done yesterday │
+│   An app for customers.     2 milestones │  │ ┃  Customers collect what they want to buy.            │
+├─ Without a goal 1 ───────────────────────┤  │ ◉  Payment                                1 of 3 tasks │
+│ ◉ Gift cards                     In work │  │ │  Customers pay by card and get a receipt.            │
+│   A present for a friend.   1 of 4 tasks │  │ │  Tasks                                               │
+╰──────────────────────────────────────────╯  │ │  ✓ Card form                              done today │
+                                              │ │    Customers enter a card.                           │
+                                              │ │  • Receipts                                  in work │
+                                              │ │    Customers get a receipt by mail.                  │
+                                              │ │  · Refunds                                   planned │
+                                              │ │    Customers get their money back.                   │
+                                              │ │  Closing steps                                       │
+                                              │ │  · Rethink                                           │
+                                              │ │  · Simplify                                          │
+                                              │ │  · Judge                                             │
+                                              │ │  · Reflect                                           │
+                                              │ ╰──· Close-out                                         │
+                                              │                                                        │
+                                              │ Your words                                             │
+                                              │ “I want people to pay without leaving the shop.”       │
+                                              ╰────────────────────────────────────────────────────────╯
+↑/↓ Choose · [Enter] Show · [Esc] Close
+```
+
+The preview holds the whole goal in one scroll: description, why it is paused, milestones, your words, artifacts. Every milestone and task in it shows its description, so nothing else has to be opened. The drawing leaves out the short explanation beside each [closing step](work-items.md#goals).
+
+- **Only milestones stand on the vertical line.** A dot is green when done, cyan for now, empty for what comes. The line is green below a finished milestone and grey below the others.
+- The line starts at the dot of the first milestone and runs on beside the tasks of a milestone in work to the next milestone. It ends at the dot of the last one. When that one is in work, it turns into the dot of Close-out, its last closing step. Nothing of the line is left below its end.
+- **Tasks and closing steps do not stand on the line.** They are a smaller list below every milestone in work, moved to the right, with [their own marks](#marks-of-a-state). A task has a green tick when done, a bright cyan dot when in work and a small grey dot when planned. A finished milestone is one row without its tasks.
+- A milestone without a goal has no progress line. Its preview starts with the tasks, then the closing steps. Before it starts, one line says that its tasks are planned when it starts.
+- In the browser a milestone's dot is 10 pixels, the line 2, a task's dot 6. The title of a milestone is 15 and 600, a task 13.5 and 400.
+
+#### Backlog
+
+The browser page as a whole is **proposed**.
+
+```text
+shop › Backlog
+[All 3]  New this week 1  Older 2
+╭─ Backlog ──────────────────────────────────────────────────────────────────────────────────────── 3 ─╮
+│ ▤ Gift wrapping                                                                                today │
+│   Customers ask for it before every holiday.                                                         │
+├──────────────────────────────────────────────────────────────────────────────────────────────────────┤
+│ ▤ Pay in two parts                                                                        8 December │
+│   Expensive orders stop at the payment page.                                                         │
+├──────────────────────────────────────────────────────────────────────────────────────────────────────┤
+│ ▤ Quiet hours for mails                                                                   2 December │
+│   At night only urgent mails should go out.                                                          │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────╯
+↑/↓ Choose · [Enter] Show · [Esc] Close
+```
+
+Items keep the owner's order. New this week holds what was parked in the last seven days, Older the rest.
+
+#### Artifacts and Documents
+
+The browser page Artifacts as a whole is **proposed**.
+
+```text
+shop › Artifacts
+[All 3]  Pinned 1
+╭─ Artifacts ────────────────────────── 3 ─╮  ╭─ Three hosts compared ─────────────────────────── Esc ─╮
+│ ★ Market position                3 files │  │ 2 files · today · belongs to Move the shop             │
+│   Who else sells this.       20 December │  │ Which host costs less and makes backups.               │
+├──────────────────────────────────────────┤  │                                                        │
+│❯  Three hosts compared           2 files │  │ Files                                                  │
+│   Which host costs less.           today │  │ ▸ Answer.md                                       6 KB │
+├──────────────────────────────────────────┤  │   Prices.json                                     3 KB │
+│   Voice on the phone             4 files │  ├─ Answer.md ────────────────────────────────────────────┤
+│   Can customers order by…    12 December │  │ The second host                                        │
+╰──────────────────────────────────────────╯  │                                                        │
+                                              │ It costs less and makes a backup every night.          │
+                                              │ • Moving takes one evening                             │
+                                              │ • The old host stays for a week                        │
+                                              ╰────────────────────────────────────────────────────────╯
+↑/↓ Choose · [Enter] Show · [P] Pin · [/] Search · [Esc] Close
+```
+
+- Pinned artifacts stand first. The browser shows an empty star when the pointer or the keyboard is on the row, and always on a touch screen. A full star is always visible. The search field and the tags stand above the filters.
+- The files of an artifact are buttons in its preview, each with an icon and its size. A click or Enter opens a file below them in the same preview. Until then a line says "Click a file to see it here". No file is loaded before that.
+- **Documents** is a page of its own below the project. It holds the documents of the project, which are not on the Artifacts page. They are read only while their page is open. **Proposed:** a folder or a document is a row, with its files in the preview.
+
+#### History
+
+The browser page as a whole is **proposed**.
+
+```text
+shop › History
+Today 3  Yesterday 1  [Week 4]  All 24  Custom range
+╭─ History ──────────────────────────── 4 ─╮  ╭─ Newsletter ───────────────────────────────────── Esc ─╮
+├─ Today 29 December ──────────────────────┤  │ Milestone · done · 20:52                               │
+│ ☑ Smaller pictures                  done │  │                                                        │
+│   Pages open faster.               23:37 │  │ What came out                                          │
+├──────────────────────────────────────────┤  │ Customers get a mail every month and can sign off with │
+│❯⚑ Newsletter                        done │  │ one click.                                             │
+│   Customers get a mail…            20:52 │  │                                                        │
+├──────────────────────────────────────────┤  │ Your words                                             │
+│ ▤ A second cart                  removed │  │ “I want a mail for customers every month.”             │
+│   One cart is enough.              14:10 │  ╰────────────────────────────────────────────────────────╯
+├─ Yesterday 28 December ──────────────────┤
+│ ◎ The first shop                    done │
+│   Customers can order.             21:15 │
+╰──────────────────────────────────────────╯
+↑/↓ Choose · [Enter] Show · [Esc] Close
+```
+
+- One group for each day, the newest first: "Today", "Yesterday" or the day of the week, with the date beside it. The rows show only the time. An item whose real end is not known stands under the day it was filed.
+- The page opens with Week, the last seven days. Custom range shows two date fields, From and To, below the filters.
+- The result is `done` or `removed`. "Removed" is the one word for dropped and removed items. The whole row is dimmed: title and word in Quiet and 400, the icon at half strength. It stays dimmed when it is chosen, and only its background changes.
+- The preview says "What came out", or for a removed item "Why it was removed".
+
+### A Guardian and Inbox
+
+The page of a Guardian is **proposed**, not approved: Needs you with the letters that wait for the owner, then at the left Open chats, each in a box with its title, state, account, age and whole story, and below them Now by project, and at the right Accounts at work.
+
+Inbox in the browser is **proposed**, not approved: Needs you with the letters that wait for the owner, then the groups "With a Guardian" and "Waiting", without the text of a letter and with a line that says where to read and answer it.
+
+In the terminal both use the same places with quiet frames, also **proposed**.
+
+### Open points
+
+- **Browser icons for Research and Plan.** They have none yet. Recommendation: draw one for each, in the ID colour.
+- **Filter keys and a custom range in the terminal.** Left and Right already move between columns, and nothing says how to enter two dates. Recommendation: Left and Right change the filter while the focus is on the list, and Enter on Custom range asks for the dates.
+- **From how many runs the rows get shorter.** Recommendation: from ten on a page.
+- **"From GitHub" in Backlog.** The data of the page does not say it. Recommendation: first settle whether it means asked for there or tracked there, then add the filter.
+- **Search and filters on Documents.** Recommendation: the search field and no filters.
+- **Colours for light and for 16 colours.** The new roles have none. Recommendation: choose them together with the light colours of the dashboard. Until then words and signs carry the meaning.
+
 ## Where the look lives
 
 A view says what a value is, such as "account", "running" or "destroys something". One style file gives each role its colour and each part its lines and marks. A page or a command names no colour and draws no line.
@@ -1017,7 +1445,7 @@ Cyan leads, amber is rare, and violet appears where a review matters. SVG is the
 - The owner gives direction. No picture shows a Guardian above the owner.
 - Every page and picture is clear to a person who does not know the look or cannot tell the colours apart.
 - Facts and actions come before decoration.
-- Each colour and shape has one meaning everywhere.
+- Each colour has one meaning everywhere, and each shape one meaning in [its place](#marks-of-a-state).
 - The look changes nothing about data, permissions or commands.
 
 ## Checking a page
@@ -1028,5 +1456,7 @@ Look at a list, a table of numbers, a question and a problem:
 2. With full colour, 16 colours and no colour.
 3. On a light background without colour.
 4. As JSON, which stays the same.
+
+Look at the dashboard in the browser at full width, with stacked columns and on a phone, each with something that needs the owner and with nothing.
 
 Look at a picture on the light and the dark page of GitHub.
