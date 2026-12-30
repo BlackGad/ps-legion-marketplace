@@ -18,6 +18,7 @@ from legion.services.sessions._launch_session import open_chat_launch
 from legion.services.sessions._session_store import SessionStore
 from mcp.shared.memory import create_connected_server_and_client_session
 from mcp.types import TextContent
+from strategy_fixtures import ITEM_ONE, item, write_json
 
 PACK_ID = "20260314-174455-ab12"
 INDEX = "index.json"
@@ -98,7 +99,18 @@ def test_a_pack_starts_with_its_index_and_takes_files_and_text(project: Project,
         "packs": [{"id": identifier, **project.index(identifier), "files": [{"name": "Evidence.txt", "size": 8}, {"name": "Notes.md", "size": 5}]}],
         "tagsInUse": [],
         "problems": [],
+        "usedBy": [],
     }
+
+
+def test_list_one_artifact_names_the_work_that_uses_it(project: Project) -> None:
+    identifier = project.create()
+    file = project.repo / f".legion/state/backlog/{ITEM_ONE}.json"
+    write_json(file, item(ITEM_ONE, "Later work", "open", artifactIds=[identifier], reason="Later.", origin="owner"))
+    assert "usedBy" not in project.call("list")
+    assert project.call("list", id=identifier)["usedBy"] == [{"kind": "backlog", "id": ITEM_ONE, "title": "Later work"}]
+    file.write_text("{", encoding="utf-8")
+    assert "usedBy" not in project.call("list", id=identifier)
 
 
 def test_set_changes_only_the_given_fields_and_clears_empty_ones(project: Project) -> None:

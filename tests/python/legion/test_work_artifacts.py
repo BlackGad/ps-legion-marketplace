@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 from typing import Any
 
@@ -5,6 +6,7 @@ import pytest
 from legion.services.artifacts import project_packs
 from legion.services.strategy import (
     StrategyError,
+    backlog_list,
     backlog_show,
     goals_show,
 )
@@ -12,9 +14,13 @@ from strategy_fixtures import (
     DOCS,
     GOAL,
     ITEM_ONE,
+    ITEM_TWO,
     SIDE,
 )
 from test_strategy_writes import (
+    git,
+    make_repo,
+    mcp_write,
     plain_repo,
     refuse,
     stored,
@@ -151,3 +157,32 @@ def test_a_goal_found_by_its_title_reads_its_own_artifacts(repo: Path) -> None:
     shown = goals_show(repo, f"{DOCS}/notes")
     assert shown.artifacts is not None
     assert [entry.on.kind for entry in shown.artifacts] == ["goal"]
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("damaged", [False, True])
+def test_filing_offers_only_artifacts_without_other_users(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, damaged: bool) -> None:
+    repo = make_repo(tmp_path, "shared", monkeypatch)
+    unused, shared, archived = (artifact(repo, title) for title in ("Ready to remove", "Still on the backlog", "Still in History"))
+    for key, ids in ((ITEM_ONE, [unused, shared, archived]), (ITEM_TWO, [shared])):
+        current = stored(repo, f"backlog/{key}.json")
+        write_json(repo / f".legion/state/backlog/{key}.json", {**current, "artifactIds": ids})
+    folder = repo / ".legion/state/history"
+    legacy = folder / "backlog-2026.md"
+    legacy.write_text(legacy.read_text(encoding="utf-8").replace("| broken row |\n", ""), encoding="utf-8")
+    (folder / "20260719-1000-goal-fixture.md").write_text(
+        f'---\nlegion-history: 1\nkind: "goal"\nid: "{GOAL}"\ntitle: "Old work"\noutcome: "done"\nclosed: "2026-07-19T10:00:00Z"\nartifactIds: {json.dumps([archived])}\n---\n',
+        encoding="utf-8",
+    )
+    if damaged:
+        (folder / "20260719-1010-goal-damaged.md").write_text("---\nlegion-history: 1\n", encoding="utf-8")
+    git(repo, "add", ".legion/state")
+    git(repo, "commit", "-qm", "Fixture artifacts")
+    tags = backlog_list(repo).tags | backlog_show(repo, ITEM_ONE).tags
+    answer = mcp_write(repo, "backlog_write", action="move", item={"id": ITEM_ONE, "revision": 1, "status": "dropped"}, why="No longer needed.", tags=tags)
+    assert (repo / ".legion/state" / answer["history"]).is_file()
+    if damaged:
+        assert "unusedArtifacts" not in answer
+    else:
+        assert answer["unusedArtifacts"] == [{"id": unused, "title": "Ready to remove"}]
+    assert project_packs(repo).ids() == {unused, shared, archived}

@@ -6,8 +6,10 @@ from pathlib import Path
 from typing import cast
 
 from legion.core._launch_record import GuardianLaunch
+from legion.core._strategy_models import BacklogList, GoalList
+from legion.services.artifacts import _packs
 from legion.services.stores import Stores
-from legion.services.strategy import _activity, _read
+from legion.services.strategy import _activity, _history, _read
 from legion.services.strategy._places import Places
 from legion.services.strategy._planned_change import ChangePlanner, RevisionChangedError
 from legion.services.strategy._publishing import publish
@@ -44,11 +46,36 @@ def write_request(group: Group, arguments: dict[str, object], stores: Stores, ca
             if outcome.finished is not None:
                 root = state.parents[1]
                 try:
-                    outcome.result["next"] = _read.what_next(_read.goals_list(root), _read.backlog_list(root), outcome.finished)
+                    roadmap, backlog = _read.goals_list(root), _read.backlog_list(root)
+                    outcome.result["next"] = _read.what_next(roadmap, backlog, outcome.finished)
                 except Exception as error:
                     outcome.result["next"] = None
                     detail = str(error) if isinstance(error, _read.StrategyError) else type(error).__name__
                     outcome.result["nextProblem"] = f"Could not propose what comes next ({detail}). Read the goals and backlog again."
+                else:
+                    if outcome.filed is not None:
+                        entry = _history.read(outcome.filed.name, change.writes[outcome.filed])
+                        if entry and (unused := _unused_artifacts(root, roadmap, backlog, entry.artifact_ids, entry.file or "")) is not None:
+                            outcome.result["unusedArtifacts"] = unused
         if change.companions:
             outcome.result["markdown"] = str(next(iter(change.companions)))
         return outcome.result
+
+
+def _unused_artifacts(repo: Path, roadmap: GoalList, backlog: BacklogList, identifiers: list[str], filed: str) -> list[dict[str, object]] | None:
+    if not identifiers:
+        return []
+    users = _read.project_artifact_users(repo, roadmap, backlog, excluding=filed)
+    if users is None:
+        return None
+    candidates = [identifier for identifier in identifiers if identifier not in users]
+    if not candidates:
+        return []
+    try:
+        reading = _packs.project_packs(repo).list()
+    except (OSError, ValueError):
+        return None
+    if reading["problems"]:
+        return None
+    titles = {pack["id"]: pack["title"] for pack in cast(list[dict[str, str]], reading["packs"])}
+    return [{"id": identifier, "title": titles[identifier]} for identifier in candidates if identifier in titles]

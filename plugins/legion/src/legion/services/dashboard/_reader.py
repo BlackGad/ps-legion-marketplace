@@ -23,6 +23,7 @@ from legion.services.artifacts._project_docs import list_documents
 from legion.services.dashboard._item_detail import backlog_words, opened_words
 from legion.services.dashboard._models import (
     Dashboard,
+    DashboardBacklogItem,
     DashboardConversation,
     DashboardGuardian,
     DashboardLetter,
@@ -44,6 +45,7 @@ from legion.services.sessions._session import RECENT
 from legion.services.sessions._session_handoff import needs_you_lines
 from legion.services.stores import Stores
 from legion.services.strategy._read import (
+    artifact_users,
     backlog_list,
     closed_list,
     current_milestone,
@@ -513,7 +515,8 @@ class DashboardReader:
         _, _, page = place.partition("/")
         page, separator, name = page.partition("/")
         opened_backlog = next((item for item in backlog.items if item.id == name.removeprefix("backlog:")), None) if page == "backlog" and separator else None
-        history = closed_list(path, roadmap, name=name if separator else None) if page in {"history", "artifacts"} else None
+        history = closed_list(path, roadmap, name=name if separator else None) if page == "history" else None
+        artifact_history = closed_list(path).items if page == "artifacts" else []
         if history:
             for problem in history.problems:
                 self._problem("project", problem, key)
@@ -530,13 +533,13 @@ class DashboardReader:
             more_milestones=more,
             letters=letters[key] if letters is not None else None,
             backlog=len(backlog.items),
-            backlog_items=backlog.items,
+            backlog_items=[DashboardBacklogItem(id=item.id, title=item.title, reason=item.reason, status=item.status) for item in backlog.items],
             goals_in_work=[goal.id for goal, _ in work],
             current_milestones={goal.id: milestone for goal, milestone in work if milestone is not None},
             milestone_history=history.milestones if history else history_outline(path, roadmap),
             history_count=len(history.items) if history else None,
-            history=history if page == "history" else None,
-            artifact_history=history.items if history and page == "artifacts" else [],
+            history=history,
+            artifact_uses=artifact_users(roadmap, backlog.items, artifact_history),
             backlog_problems=backlog.problems,
             opened_backlog=opened_backlog,
             opened_words=backlog_words(path, opened_backlog) if opened_backlog else {},

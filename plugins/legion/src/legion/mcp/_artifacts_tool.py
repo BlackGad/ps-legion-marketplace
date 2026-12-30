@@ -15,8 +15,9 @@ from legion.mcp._paging import (
 )
 from legion.mcp._threading import finish_in_thread
 from legion.mcp._tool_context import ToolContext, chat_folder, page_launch
-from legion.services.artifacts import guardian_packs, project_packs
+from legion.services.artifacts import Packs, guardian_packs, project_packs
 from legion.services.repository._repository import MISSING_REPOSITORY_SETUP, require_launch
+from legion.services.strategy._read import artifact_owner, project_artifact_users
 
 Action = Literal["list", "create", "set", "delete", "add_file", "rename_file", "replace_file", "remove_file"]
 _FIELDS = {"title", "description", "tags", "pinned"}
@@ -32,11 +33,21 @@ ARGUMENTS = {
 }
 
 
+def _list_with_users(packs: Packs, identifier: str | None, project: Path | None) -> dict[str, object]:
+    result = packs.list(identifier)
+    if identifier is not None:
+        users = project_artifact_users(project) if project is not None else {}
+        if users is not None:
+            result["usedBy"] = [artifact_owner(user).model_dump() for user in users.get(identifier, [])]
+    return result
+
+
 def add_artifacts_tool(server: FastMCP) -> None:
     @server.tool(
         description=(
             "Keep related files together in packs for a project (scope repo, the default) or for yourself (scope guardian, without repo). "
-            "list gives pack IDs, exact file names, tags in use and the folder. create needs a title. set changes only the fields you pass. "
+            "list gives pack IDs, exact file names, tags in use and the folder. Listing one pack also gives usedBy when the work can be read. "
+            "create needs a title. set changes only the fields you pass. "
             "An empty description or tag list clears that field. add_file and replace_file take either an absolute local path or text. "
             "For text in add_file, also give a name. "
             "All actions but list and create need id (list takes it to show one pack). rename_file, replace_file and remove_file need the file's exact name, "
@@ -70,6 +81,7 @@ def add_artifacts_tool(server: FastMCP) -> None:
         home = ctx.stores.home
         if action != "list" or scope == "guardian":
             caller = require_launch(caller, folder if scope == "repo" else None)
+        main = None
         if scope == "guardian":
             assert caller is not None
             packs = guardian_packs(home, caller.guardian)
@@ -78,13 +90,14 @@ def add_artifacts_tool(server: FastMCP) -> None:
             place = await finish_in_thread(partial(find_place, folder, home))
             if not place.sealed:
                 raise ValueError(MISSING_REPOSITORY_SETUP)
-            packs = project_packs(place.main)
-            key = await folder_key_of(place.main)
+            main = place.main
+            packs = project_packs(main)
+            key = await folder_key_of(main)
 
         if action == "list":
 
             async def produce() -> dict[str, object]:
-                return await finish_in_thread(partial(packs.list, id))
+                return await finish_in_thread(partial(_list_with_users, packs, id, main))
 
             return await paged("artifacts", produce, home=home, scope=[action, id, scope, key, page_launch(caller)], page=page, tag=tag, max_tokens=max_tokens)
         fields = {"title": title, "description": description, "tags": tags, "pinned": pinned}

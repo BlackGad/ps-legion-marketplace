@@ -40,6 +40,7 @@ from legion.core._home import owner_path_safe
 from legion.core._strategy_models import (
     NO_GOAL,
     NO_MILESTONE,
+    ArtifactOwner,
     BacklogItem,
     BacklogList,
     ClosedItem,
@@ -648,6 +649,24 @@ def artifact_users(roadmap: GoalList, backlog: Sequence[BacklogItem], history: S
         for identifier in item.artifact_ids:
             users[identifier].append(item)
     return dict(users)
+
+
+def project_artifact_users(repo: Path, roadmap: GoalList | None = None, backlog: BacklogList | None = None, *, excluding: str = "") -> dict[str, list[ArtifactUser]] | None:
+    try:
+        roadmap = roadmap if roadmap is not None else goals_list(repo)
+        backlog = backlog if backlog is not None else backlog_list(repo)
+        history = closed_list(repo)
+    except (OSError, StrategyError):
+        return None
+    if roadmap.problems or backlog.problems or history.problems:
+        return None
+    return artifact_users(roadmap, backlog.items, [item for item in history.items if item.file != excluding])
+
+
+def artifact_owner(item: ArtifactUser) -> ArtifactOwner:
+    kind = item.kind if isinstance(item, ClosedItem) else "backlog" if isinstance(item, BacklogItem) else type(item).__name__.lower()
+    key = item.id if isinstance(item, ClosedItem) else _work_key(item)
+    return ArtifactOwner.model_validate({"kind": kind, "id": key, "title": item.title})
 
 
 def _work_key(item: Goal | Milestone | Task | BacklogItem) -> str:

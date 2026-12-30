@@ -314,9 +314,8 @@ class ChangePlanner:
                     self._change.writes[entry.place.file] = _bytes(_dict(dropped))
         if place.leaves:
             path = self._file_history(place, contents, unexpected, outcome, result, now, finished)
-            if keys:
-                answer["history"] = path.relative_to(place.state).as_posix()
-            return Outcome(answer, subject, change=self._change, finished=place)
+            answer["history"] = path.relative_to(place.state).as_posix()
+            return Outcome(answer, subject, change=self._change, finished=place, filed=path)
         updated = _dict(_finished(old, outcome, result, finished))
         self._change.writes[place.file] = _bytes(updated)
         return Outcome({**answer, "item": updated}, subject, why=result if outcome == "dropped" else "", change=self._change, finished=place)

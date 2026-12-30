@@ -859,7 +859,8 @@ def test_move_table(plain: Path, kind: str, source: str, destination: str) -> No
     result = data(outcome)
     assert outcome.subject.startswith(("goals: ", "backlog: "))
     if destination in ("done", "dropped") and kind in ("goal", "backlog"):
-        assert result == {"id": current["id"], "outcome": destination}
+        assert result == {"id": current["id"], "outcome": destination, "history": result["history"]}
+        assert (plain / ".legion/state" / result["history"]).is_file()
         folder = plain / ".legion/state" / ("goals" if kind == "goal" else "backlog")
         assert not (folder / (NEW_GOAL if kind == "goal" else f"{current['id']}.json")).exists()
     else:

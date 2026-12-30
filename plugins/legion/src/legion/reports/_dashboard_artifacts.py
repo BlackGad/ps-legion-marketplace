@@ -20,7 +20,7 @@ from legion.reports._inbox_view import file_size
 from legion.services.artifacts._file_kinds import file_icon, file_kind
 from legion.services.dashboard._item_detail import work_key
 from legion.services.dashboard._models import Dashboard
-from legion.services.strategy._read import ArtifactUser, artifact_users
+from legion.services.strategy._read import ArtifactUser
 
 
 @dataclass
@@ -84,7 +84,7 @@ def _user(project: str, item: ArtifactUser) -> dict[str, str]:
 
 def artifact_rows(data: Dashboard) -> ArtifactRows:
     project = data.project if data.project and data.project.id == data.artifact_owner else None
-    users = artifact_users(project.roadmap, project.backlog_items, project.artifact_history) if project else {}
+    users = project.artifact_uses if project else {}
     today = datetime.now().date()
     rows = []
     for pack in cast(list[dict], data.artifacts.get("packs", [])):

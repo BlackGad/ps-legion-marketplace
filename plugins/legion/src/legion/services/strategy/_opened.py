@@ -18,14 +18,14 @@ from legion.core._strategy_models import (
 
 # _packs imports the strategy package, so take the module here and look inside it when called.
 from legion.services.artifacts import _packs
+from legion.services.strategy._read import artifact_owner
 
 
 def with_artifacts[Report: (GoalShow, BacklogList)](repo: Path, report: Report, chain: Sequence[Goal | Milestone | Task | BacklogItem | ClosedItem]) -> Report:
     packs = _packs.project_packs(repo)
     shown = []
     for item in chain:
-        kind = item.kind if isinstance(item, ClosedItem) else "backlog" if isinstance(item, BacklogItem) else type(item).__name__.lower()
-        owner = {"kind": kind, "id": f"{item.milestone_id}/{item.id}" if isinstance(item, Task) else item.id, "title": item.title}
+        owner = artifact_owner(item)
         for identifier in item.artifact_ids:
             details: dict[str, object] = {"missing": True}
             if pack := packs.find(identifier):

@@ -159,7 +159,7 @@ def _goal_lines(entry: GoalDisplay, target: str, today: date) -> list[PreviewLin
 
 def _finished_preview(details: ProjectDetails, target: str, today: date) -> WorkPreview | None:
     item = roadmap_item(details.roadmap, target)
-    if item is None or item.status not in ("done", "dropped"):
+    if item is None or not item.artifact_ids or item.status not in ("done", "dropped"):
         return None
     kind, _, key = target.partition(":")
     pack_key = key.split("/", 1)[-1]
