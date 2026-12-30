@@ -1003,7 +1003,7 @@ Service ────────────────────────
 
 ## The quiet style of the dashboard
 
-**Not built.** Approved are the terminal pages All work, Project, Goals, Backlog, Artifacts and History, and the browser pages All work, Project and Goals. So is every rule here that does not say **proposed** or stand under [Open points](#open-points).
+**Not built.** Approved are the terminal pages All work, Project, Goals, Backlog, Artifacts and History, and the browser pages All work, Project and Goals. The decisions on individual features still apply where a whole drawing is **proposed**. What is undecided stands under [Open points](#open-points).
 
 The dashboard is quiet by default and expressive when something matters. This look replaces the one in [Dashboard](#dashboard), in the browser and in the terminal. [The dashboard document](dashboard.md) owns the facts, the addresses and how the page stays fresh.
 
@@ -1016,7 +1016,7 @@ A page answers four questions in this order: do I need to act, what happens now,
 | Bright | Quiet |
 | --- | --- |
 | **Needs you**: the only area with a tinted background, a coloured frame and an amber title | Every other area: thin grey frame or none, grey heading |
-| Titles of work, in Text | Second lines, times, counts and accounts, in Muted or Quiet |
+| Titles of work, in Text | Second lines, times and counts, in Muted or Quiet |
 | Work that runs: a cyan mark, `Working`, the step that is now | Steps to come and steps that are done |
 | A run past its estimate or with a problem: its yellow or red word | A run in time |
 | Limits: green, yellow and red bars with their numbers | The reset time |
@@ -1033,7 +1033,7 @@ The dashboard replaces these general rules:
 | --- | --- |
 | Text `#E4EAF2`, Background `#080D18` | `#E8EEF6` and `#080C16` in the browser |
 | The title of a section is cyan | It has the Heading colour |
-| The current choice has an amber `❯` | `❯` and the title have the Action colour, on Surface. This holds for rows, filters and files |
+| The current choice has an amber `❯` | `❯` and the title have the Action colour, on Surface. A removed row keeps its dimmed colours. In the terminal the pointer marks the row, brackets mark the active filter and `▸` marks the open file |
 | Lists have no frame | In the terminal each area has a quiet frame |
 | Work that runs says `Running`, a review `In progress` | [The kind of the task](#kinds-and-icons) |
 | The name of an account has the colour of its tool | In "Accounts at work" only the dot has it, and the name is Quiet |
@@ -1049,7 +1049,7 @@ A mark has its meaning only in its place. Outside these places `●` is an accou
 | Preview: tasks and closing steps | `✓` | `•` | `·` |
 | The list of goals | – | `◉` in work, `‖` paused | `○` planned |
 
-A state always has a word or a different shape, not only a colour. In the browser the dots for done and now differ only in colour, so the word or the count of tasks stands with the milestone: below its name in an overview, at the right in a preview.
+A state always has a word or a different shape, not only a colour. In the browser the dots for done and now differ only in colour, so the word Done or In work stands with the milestone, below its name in an overview and at the right in a preview. A task count may follow the word.
 
 ### Kinds and icons
 
@@ -1250,20 +1250,20 @@ Today  29 December ────────                 │ Newsletter      
 - **A list that cannot be read closes nothing.** An open item stays on the screen, and a refresh closes it only when it is really gone.
 - **Keys** are those of [the dashboard](dashboard.md#keys). With the focus on a list, Up and Down choose a row, Enter shows it and Esc closes the preview.
 
-The layout follows the space that the content has, not the width of the window:
+In a window up to 700 pixels wide, the list of pages scrolls sideways above the page. The layout inside the page follows the space left for its content:
 
 | Space in the browser | What changes |
 | --- | --- |
 | Two columns do not fit in [their smallest widths](#text-and-space): below 684 for an overview, below 764 for a list with its preview | The columns of an overview stack. The preview covers the list, and × goes back to it |
 | Now is narrower than 700 | The rows of runs leave out Guardian and account |
-| A window up to 700, a phone | The list of pages is a row above that scrolls sideways. The preview covers the whole page. In every row of a list the state moves below the text. Needs you leaves out the Guardian. The milestones of the goal stand below each other. All work shows Now and Accounts at work before Limits |
+| Content up to 700 pixels wide | The preview covers the whole page. In every row of a list the state moves below the text. Needs you leaves out the Guardian. The milestones of the goal stand below each other. All work shows Now and Accounts at work before Limits |
 
 In the terminal a list or a left column needs 43 columns, a preview, a right column or a limits box 33, with 2 between them. Beside the list of pages that fits [from 100 columns](dashboard.md#width). Below that the columns stack and the preview covers the list. Filters wrap to the next line. Tight limits boxes and rows use the steps of [Console output](console.md#width). Without colour the tool's name stands before the account, and the text beside it gets shorter.
 
 | Page | Filters | First column | At the right | Preview |
 | --- | --- | --- | --- | --- |
 | Goals | All, In work, Paused, Planned | State | State, milestones done | [The goal with its progress line](#a-goal-and-its-progress-line) |
-| Backlog | All, New this week, Older | Kind | Date | When it was parked, why it matters, your words, where it comes from |
+| Backlog | All, New this week, Older | Kind | Date | When it was parked, why it matters, your words, where it comes from when known |
 | Artifacts | All, Pinned | Star | Number of files, date | Facts, description, files, the open file |
 | History | Today, Yesterday, Week, All, Custom range | Kind | Result, time | Facts, what came out or why it was removed, your words |
 
@@ -1309,7 +1309,7 @@ The preview holds the whole goal in one scroll: description, why it is paused, m
 
 - **Only milestones stand on the vertical line.** A dot is green when done, cyan for now, empty for what comes. The line is green below a finished milestone and grey below the others.
 - The line starts at the dot of the first milestone and runs on beside the tasks of a milestone in work to the next milestone. It ends at the dot of the last one. When that one is in work, it turns into the dot of Close-out, its last closing step. Nothing of the line is left below its end.
-- **Tasks and closing steps do not stand on the line.** They are a smaller list below every milestone in work, moved to the right, with [their own marks](#marks-of-a-state). A finished milestone is one row without its tasks.
+- **Tasks and closing steps do not stand on the line.** They are a smaller list below every milestone in work, moved to the right, with [their own marks](#marks-of-a-state). A task has a green tick when done, a bright cyan dot when in work and a small grey dot when planned. A finished milestone is one row without its tasks.
 - A milestone without a goal has no progress line. Its preview starts with the tasks, then the closing steps. Before it starts, one line says that its tasks are planned when it starts.
 - In the browser a milestone's dot is 10 pixels, the line 2, a task's dot 6. The title of a milestone is 15 and 600, a task 13.5 and 400.
 
