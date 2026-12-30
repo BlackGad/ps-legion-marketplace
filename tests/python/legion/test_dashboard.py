@@ -545,15 +545,15 @@ def test_the_page_of_one_project_shows_its_parts_in_order(tmp_path: Path, monkey
     html = Renderer(width=100, color=True).html(source.view(source.read()))
     assert all(title in html for title in ("Coupons", "Backlog item 3"))
     assert "Backlog item 4" not in html
-    assert text.index("Goal") < text.index("Now")
+    assert text.index("Current milestone") < text.index("╭─ Goal")
     assert "Current milestone" in text
     assert "Next milestones" not in text
     assert "Customers order online from March." in text
-    assert "Customers can pay by card." in text
+    assert "Customers can pay by card." not in text
     assert "1 of 10" in text
     assert "waiting · 1 of 10" in text
-    assert re.search(r"1 task +done", text)
-    assert re.search(r"Refunds +waiting", text)
+    assert "1 of 10 done · 1 active · 1 waiting" in text
+    assert "○ Refunds" in text
     assert text.count("4 more") == 2
     for hidden in ("Prices", "Planned 7", "Backlog item 4", "Old checkout"):
         assert hidden not in text
@@ -638,13 +638,17 @@ def test_live_dashboard_reaches_goal_and_milestone_panels(tmp_path: Path, monkey
             return shown(screen.getvalue(), 104, 34)
 
         def see(word: str) -> None:
-            eventually(lambda: word in "\n".join(current()), word, timeout=5)
+            try:
+                eventually(lambda: word in "\n".join(current()), word, timeout=5)
+            except AssertionError:
+                raise AssertionError("\n".join(current())) from None
 
         def visit() -> None:
             try:
                 see("Build the card form")
                 pipe.send_text("\x1b[B\r")
-                see("Current milestone")
+                see("1 of 2")
+                pipe.send_text("\x1b[B" * 4)
                 see("❯ Goal")
                 board = current()
                 pipe.send_text("\r")
@@ -664,12 +668,14 @@ def test_live_dashboard_reaches_goal_and_milestone_panels(tmp_path: Path, monkey
                 see("┃ Shipping")
                 pipe.send_text("\x1b\x1b[D\x1b[D")
                 see("❯ Goal")
-                pipe.send_text("\x1b[B\x1b[B\r")
-                see("adds the form.")
-                pipe.send_text("\x1b")
+                pipe.send_text("\x1b[A\r")
+                see("┃ Milestone")
+                see("Goal · Open the spring shop")
+                see("1 Prices")
+                pipe.send_text("\x1b\x1b[A\x1b[A")
                 see("❯ Now")
                 pipe.send_text("\x1b[C")
-                see("❯• Payment page")  # The window stands above the runs, and the line between them is skipped.
+                see("❯River · Payment page")  # The window stands above the runs, and the line between them is skipped.
                 pipe.send_text("\x1b[B")
                 see("❯■ Build the card form")
                 before = current()
@@ -685,22 +691,16 @@ def test_live_dashboard_reaches_goal_and_milestone_panels(tmp_path: Path, monkey
                 pipe.send_text("\x1b")
                 see("❯■ Build the card form")
                 pipe.send_text("\x1b[C\r")
-                see("Goal · Open the spring shop")
-                see("1 Prices")
-                pipe.send_text("\x1b")
-                see("❯1 task")
-                pipe.send_text("\x1b[B\r")
                 see("┃ Task")
                 pipe.send_text("\x1b")
-                see("❯2 Card form")
-                pipe.send_text("\x1b[A")
-                pipe.send_text("\x1b[D\x1b[B\x1b[B")
+                see("❯● Card form")
+                pipe.send_text("\x1b[D\x1b[B")
                 see("❯■ Build the card form")
                 pipe.send_text("\x1b[B")
                 see("❯⬡ Check the login fix")
                 pipe.send_text("\x1b[C")
-                see("❯1 task")
-                pipe.send_text("\x1b[B\r")
+                see("❯● Card form")
+                pipe.send_text("\r")
                 see("┃ Task")
                 # Saved in one step, as Legion does. A reading of a half-written file would close the details.
                 atomic_write_bytes(milestone / "tasks/2.json", json.dumps(item("2", "Card form", "done", goalId=GOAL, milestoneId=MILESTONE)).encode())
@@ -756,7 +756,7 @@ def test_an_open_goal_follows_its_place_on_the_terminal_page(place: DashboardHom
                 see("Quiet  shop")
                 pipe.send_text("\x1b[B\r")
                 see("Also in work")
-                pipe.send_text("\x1b[B\x1b[B")
+                pipe.send_text("\x1b[B" * 4)
                 if nested == "milestone":
                     pipe.send_text("\x1b[C\r")
                     see("┃ Milestone")
@@ -808,6 +808,9 @@ def test_terminal_returns_to_the_remaining_panel_when_a_nested_task_disappears(p
             try:
                 see("Quiet  shop")
                 pipe.send_text("\x1b[B\r")
+                see("❯ Now")
+                see("Refund form")
+                pipe.send_text("\x1b[B" * 2)
                 see("❯ Goal")
                 see("Payment")
                 pipe.send_text("\r")
@@ -859,6 +862,7 @@ def test_the_goal_footer_opens_the_goals_page(place: DashboardHome, monkeypatch:
                 see("Quiet  shop")
                 pipe.send_text("\x1b[B\r")
                 see("1 more goal")  # The roadmap is read, not its placeholder.
+                pipe.send_text("\x1b[B" * 2)
                 pipe.send_text("\x1b[C")
                 see("❯ Payment")
                 pipe.send_text("\x1b[C")
@@ -1049,7 +1053,7 @@ def test_live_dashboard_reaches_the_last_project_and_its_widgets(place: Dashboar
                 see("❯ All work")
                 pipe.send_text("\x1b[6~" * 4)
                 see("❯ River")
-                pipe.send_text("\x1b[A\r\x1b[B\x1b[B")
+                pipe.send_text("\x1b[A\r")
                 see("╭─ ❯ Now")
                 see("  shop-39")
                 pipe.send_text("\x1b[C\r")
@@ -1109,7 +1113,7 @@ def test_live_dashboard_refreshes_and_reports_partial_failures(place: DashboardH
             def visit() -> None:
                 try:
                     eventually(lambda: "╭─ shop" in current(), "All work with shop", timeout=5)
-                    pipe.send_text("\x1b[B\r\x1b[B\x1b[B")
+                    pipe.send_text("\x1b[B\r\x1b[B")
                     eventually(lambda: "╭─ ❯ Now" in current() and "No goal in work" in current(), "project loaded", timeout=5)
                     pipe.send_text("\x1b[C\r")
                     eventually(lambda: "Conversation" in current() and "Last activity" in current(), "first conversation open", timeout=5)
@@ -1161,7 +1165,7 @@ def test_live_dashboard_refreshes_and_reports_partial_failures(place: DashboardH
 def test_live_dashboard_keeps_read_failure_above_scrolled_work_and_details(place: DashboardHome, monkeypatch: pytest.MonkeyPatch) -> None:
     place.guardian("River")
     shop = place.project("shop")
-    for number in range(14):
+    for number in range(24):
         place.run(f"run-{number}", "river", shop, f"Long board entry {number:02}", minutes=number)
     failing = Event()
 
@@ -1183,14 +1187,13 @@ def test_live_dashboard_keeps_read_failure_above_scrolled_work_and_details(place
 
         def visit() -> None:
             try:
-                see("to close")
-                labels = next(line for line in current() if "to close" in line)
-                assert all(label in labels for label in ("needs you", "running", "to close"))
-                pipe.send_text("\x1b[B\r\x1b[B\x1b[B")
+                see("Now")
+                assert "to close" not in "\n".join(current())
+                pipe.send_text("\x1b[B\r")
                 see("❯ Now")
-                pipe.send_text("\x1b[C" + "\x1b[B" * 9)
+                pipe.send_text("\x1b[C" + "\x1b[B" * 19)
                 see("❯■ Long board entry 04")
-                assert "Long board entry 13" not in "\n".join(current())
+                assert "Long board entry 23" not in "\n".join(current())
                 failing.set()
                 see("Read failed.")
                 pipe.send_text("\r")
@@ -1244,8 +1247,8 @@ def test_live_dashboard_reopens_a_quiet_project_during_an_overview_read(place: D
             try:
                 see("Quiet  garden")
                 pipe.send_text("\x1b[B\r")
-                see("Grow a garden")
-                pipe.send_text("\r")
+                see("Parts")
+                pipe.send_text("\x1b[B\x1b[B\r")
                 see("◉  Sensors")
                 pipe.send_text("\x1b")
                 see("❯ Goal")
@@ -1255,17 +1258,17 @@ def test_live_dashboard_reopens_a_quiet_project_during_an_overview_read(place: D
                 pipe.send_text("\x1b")
                 see("❯ All work")
                 pipe.send_text("\x1b[B\r")
-                see("Grow a garden")
+                see("Parts")
                 block.set()
                 pipe.send_text("\x1b")
                 eventually(started.is_set, "read held in Inbox", timeout=5)
                 see("❯ All work")
                 pipe.send_text("\x1b[B\r")
                 if child_page:
-                    pipe.send_text("\x1b[C\x1b[C\r")
+                    pipe.send_text("\x1b[D\x1b[B\r")
                     see("garden › Goals")
                 else:
-                    pipe.send_text("\r")
+                    pipe.send_text("\x1b[B\x1b[B\r")
                     see("[Esc] Close")
                 block.clear()
                 next_id = "20260601-100100-b001"
@@ -1322,7 +1325,7 @@ def test_only_a_matching_goals_read_closes_a_finished_goal_panel(place: Dashboar
                 arm.set()
                 eventually(started.is_set, "project read held", timeout=5)
                 write_json(shop / f".legion/state/goals/{GOAL}/goal.json", item(GOAL, "Spring shop", "done"))
-                pipe.send_text("\x1b[C\x1b[C\r")
+                pipe.send_text("\x1b[B\x1b[B\x1b[C\x1b[C\r")
                 see("shop › Goals")
                 pipe.send_text("\x1b[C\r")
                 see("┃ Spring shop")
@@ -1379,7 +1382,7 @@ def test_live_dashboard_waits_for_a_busy_journal_with_run_details_open(place: Da
                 see("╭─ shop")
                 pipe.send_text("\x1b[B\r")
                 see("No goal in work")
-                pipe.send_text("\x1b[B\x1b[B\x1b[C\r")
+                pipe.send_text("\x1b[C\r")
                 see("Given to codex-a")
                 with closing(sqlite3.connect(dispatch_journal(place.home))) as connection:
                     connection.execute("BEGIN EXCLUSIVE")
@@ -1909,7 +1912,10 @@ def test_a_damaged_run_is_named_and_counts_nowhere(place: DashboardHome, stateme
     assert [problem.message for problem in data.problems] == ["The record of run form-2 is damaged"]
     assert {item.name: item.under_work for item in data.projects} == {"shop": True, "blog": None}
     assert [guardian.name for guardian in data.guardians] == ["River", "Fern", "Stone"]
-    assert "Not known  blog · Fern · Stone" in drawn(report(place))
+    text = drawn(report(place))
+    assert "Not known" in text
+    assert "Quiet" not in text
+    assert "1 running" in text
 
 
 def test_a_damaged_run_of_another_project_does_not_reach_the_takeover_brief(place: DashboardHome) -> None:
@@ -2805,7 +2811,7 @@ def test_open_work_items_show_their_artifacts(place: DashboardHome) -> None:
     key = repo_key(shop)
     book = DashboardPage(report(place), color=False).read(key)
     current = next(box for piece in book.view(f"project:{key}").pieces if isinstance(piece, BoxGrid) for column in piece.columns for box in column if box.title.text == "Current milestone")
-    assert any(cell.text == "2 artifacts" for cell in current.intro)
+    assert all(cell.text != "2 artifacts" for cell in current.intro)
     assert current.detail is not None
     current_panel = drawn_view(current.detail)
     assert "Artifacts\nPayment diagram\nPayment notes" in current_panel

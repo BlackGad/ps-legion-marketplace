@@ -28,3 +28,4 @@ class BoxRow:
     above: Literal["line", "nothing"] | None = None  # What parts it from the row before, in place of the box's own spacing.
     search_text: str = ""
     tags: tuple[str, ...] = ()
+    columns: tuple[Cell, Cell] | None = None

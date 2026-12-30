@@ -11,6 +11,7 @@ from legion.host._result import Result
 from legion.host._service_folder import ServiceFolder
 from legion.reports._dashboard import DashboardReport
 from legion.reports._dashboard_view import dashboard_book
+from legion.reports._limits_view import DashboardLimits
 from legion.reports._report import ReportError
 from legion.services.artifacts._address import artifact_address
 from legion.services.dashboard._reader import DashboardReader, UnknownDashboardPageError
@@ -22,6 +23,7 @@ class DashboardPage:
     def __init__(self, report: DashboardReport, *, color: bool, interval: float = 2) -> None:
         self.report = report
         self.color = color
+        self.limits = DashboardLimits()
         self.interval = interval
 
     def show(self) -> None:
@@ -51,12 +53,16 @@ class DashboardPage:
         return "Could not open the default browser. Check your default browser settings and try again."
 
     def read(self, place: str = "") -> WidgetBook:
+        if not place:
+            reading = HostClient(ServiceFolder(self.report.stores.home)).dashboard_limits()
+            if reading is not None:
+                self.limits = self.limits.model_copy(update={"failed": True}) if reading.failed and reading.subscriptions is None else reading
         try:
-            book = dashboard_book(self.report.read(place=place).data)
+            book = dashboard_book(self.report.read(place=place).data, limits=self.limits)
         except ReportError as error:
             if not isinstance(error.__cause__, UnknownDashboardPageError):
                 raise
-            book = dashboard_book(self.report.read().data)
+            book = dashboard_book(self.report.read().data, limits=self.limits)
             # A run may still name a project whose folder disappeared.
             missing = place if place.startswith("guardian:") else f"project:{place}"
             book = replace(book, entries=[entry for entry in book.entries if entry.id != missing])

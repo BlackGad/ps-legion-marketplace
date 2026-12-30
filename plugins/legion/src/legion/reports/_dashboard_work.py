@@ -1,4 +1,4 @@
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 
 from pydantic import JsonValue
@@ -28,6 +28,7 @@ from legion.services.strategy._read import small_request_label
 type Work = DashboardRun | DashboardConversation
 
 NO_PROJECT = "No project"
+LATE = "longer than expected"
 OPEN_CHAT = "Open chat"  # Says that a row is a conversation and not a piece of work.
 _WORDS = {
     "starting": Cell("Starting", role="running"),
@@ -120,9 +121,38 @@ def plain_label(label: Cell) -> str:
     return label.text + "".join(part.text for part in label.parts)
 
 
+def work_id(item: Work) -> str:
+    return f"chat:{item.session}:{item.id}" if isinstance(item, DashboardConversation) else f"run:{item.id}"
+
+
+@dataclass(frozen=True)
+class Now:
+    windows: list[DashboardConversation]
+    runs: list[DashboardRun]
+
+    @classmethod
+    def from_items(cls, items: list[Work]) -> "Now":
+        return cls(
+            [item for item in items if isinstance(item, DashboardConversation) and item.window],
+            [item for item in items if isinstance(item, DashboardRun)],
+        )
+
+    @property
+    def running(self) -> int:
+        return sum(run.state in UNDER_WORK for run in self.runs)
+
+    @property
+    def compact(self) -> bool:
+        return self.running >= 10
+
+    def browser(self) -> dict[str, JsonValue]:
+        return {"items": [work_id(item) for item in [*self.windows, *self.runs]], "running": self.running, "compact": self.compact}
+
+
 def browser_work(data: Dashboard) -> dict[str, JsonValue]:
     display: dict[str, JsonValue] = {}
-    projects = {project.path: project for project in data.projects}
+    cells = WorkCells(data)
+    projects = cells.projects
     for run in data.runs or []:
         value = state(run, data.read_at)
         labels: dict[str, JsonValue] = {
@@ -132,10 +162,10 @@ def browser_work(data: Dashboard) -> dict[str, JsonValue]:
             "state": plain_label(run_label(run)),
             "active": run.state in UNDER_WORK,
             "elapsed": duration(run, data.read_at),
+            "time": plain_label(cells.now_time(run, show_kind=False)),
+            "late": LATE if run.state == "overdue" else "",
+            "accountColor": cells.account(run).tool_color,
         }
-        if run.ended:
-            short = _short_state(run, value)
-            labels.update(endLabel=short.text, endColor=short.role)
         if not _kind_in_state(run):
             kind = _KINDS[run.kind]
             labels.update(kindNote=kind.text, kindColor=kind.role)
@@ -147,11 +177,10 @@ def browser_work(data: Dashboard) -> dict[str, JsonValue]:
         display[f"run:{run.id}"] = labels
     for need in data.needs:
         display[f"need:{need.id}"] = {"age": age_text(need.confirmed, data.read_at)}
-    cells = WorkCells(data)
     for guardian in data.guardians:
         for chat in guardian.conversations:
             value = chat_state(chat, data.read_at)
-            note, waiting = cells.note(chat), cells.waiting(chat)
+            note = cells.note(chat)
             fields: dict[str, JsonValue] = {
                 "label": value.text,
                 "color": "done" if value.role == "recent" else value.role,
@@ -159,8 +188,8 @@ def browser_work(data: Dashboard) -> dict[str, JsonValue]:
                 "note": plain_label(note) if note else "",
                 "noteColor": note.role if note else None,
                 "age": cells.chat_age(chat),
-                "waits": plain_label(waiting) if waiting else "",
-                "waitsColor": waiting.role if waiting else None,
+                "storyLine": cells.story_line(chat),
+                "accountColor": cells.account(chat).tool_color,
                 "storyAge": age_text(chat.story_at, data.read_at) if chat.story_at else "",
                 "reasons": [{"title": title.text, "color": title.role, "items": [*items]} for title, items in cells.reasons(chat)],
             }
@@ -220,11 +249,11 @@ class WorkCells:
         self.names = {guardian.id: guardian.name for guardian in data.guardians}
         self.projects = {project.path: project for project in data.projects}
         self.work: list[Work] = [*(data.runs or []), *(chat for guardian in data.guardians for chat in guardian.conversations)]
-        self.owners = {chat.id: guardian.id for guardian in data.guardians for chat in guardian.conversations}
+        self.owners = {work_id(chat): guardian.id for guardian in data.guardians for chat in guardian.conversations}
         self.tools = account_tools(item.tool for item in self.work)
 
     def guardian(self, item: Work) -> str:
-        return item.guardian if isinstance(item, DashboardRun) else self.owners[item.id]
+        return item.guardian if isinstance(item, DashboardRun) else self.owners[work_id(item)]
 
     def account(self, item: Work) -> Cell:
         return account_cell(item.account, item.tool, self.tools.get(item.tool)) if item.account else Cell()
@@ -237,7 +266,7 @@ class WorkCells:
     # What waits, as far as Legion knows: the owner's open decisions in this session and the members of this window.
     def waits(self, chat: DashboardConversation) -> tuple[list[str], list[DashboardRun]]:
         needs = [need.text for need in self.data.needs if need.session == chat.session and not need.older]
-        return needs, [run for run in self.data.runs or [] if run.id in chat.members]
+        return needs, [run for run in self.data.runs or [] if run.id in chat.members and run.state in UNDER_WORK]
 
     def waits_unknown(self) -> bool:
         return not self.data.known or self.data.runs is None or any(problem.about == "sessions" for problem in self.data.problems)
@@ -288,16 +317,61 @@ class WorkCells:
             lines.extend(["", heading_cell, *waiting])
         return lines
 
-    def story_row(self, chat: DashboardConversation) -> BoxRow:
-        guardian = Cell(self.names.get(self.guardian(chat), self.guardian(chat)), role="guardian")
-        return BoxRow(
-            Cell(parts=[Cell("Story · ", role="muted"), guardian]),
-            Cell(self.chat_age(chat), role="muted"),
-            [Cell(line) for line in (chat.story or "").split("\n")],
-        )
+    def story_line(self, chat: DashboardConversation) -> str:
+        if chat.story:
+            return chat.story.splitlines()[0]
+        return plain_label(note) if (note := self.note(chat)) else ""
 
-    # On a project's Now a window says who it is, its state and what it waits for. The story stands above.
-    def row(self, item: Work, *, hide_guardian: bool = False, details: bool = True, now: bool = False) -> BoxRow:
+    def now_time(self, run: DashboardRun, *, show_kind: bool = True) -> Cell:
+        if run.state == "overdue":
+            return Cell(f"{duration(run, self.data.read_at)} min !", role="low")
+        if not show_kind and run.kind is not None and run.state == "running":
+            return Cell(f"{duration(run, self.data.read_at)} min", role="muted")
+        label = state(run, self.data.read_at)
+        return _short_state(run, label) if run.state in UNDER_WORK else label
+
+    def now_rows(self, page: Now, *, compact: bool | None = None) -> list[BoxRow]:
+        short = page.compact if compact is None else compact
+        rows = []
+        for chat in page.windows:
+            row = self.row(chat)
+            name = self.names.get(self.guardian(chat), self.guardian(chat))
+            title = Cell(f"{name} · {chat.title or 'Untitled conversation'}", role="guardian")
+            account = self.account(chat)
+            meta = Cell(parts=[Cell("runs on ", role="muted"), account, Cell(f" · {self.chat_age(chat)}", role="muted")]) if chat.account else Cell(self.chat_age(chat), role="muted")
+            notes = [meta]
+            line = self.story_line(chat)
+            if self.story_below and chat.story:
+                waiting = self.waiting(chat, story=False)
+                line = plain_label(waiting) if waiting else ""
+            if line:
+                notes.append(Cell(line))
+            if chat.story and not self.story_below:
+                notes.append(Cell("Read the whole story", role="hint"))
+            rows.append(replace(row, label=title, notes=notes, fit_notes=False, above="line" if rows else None))
+        for run in page.runs:
+            row = self.row(run)
+            compact_run = short and run.state in UNDER_WORK
+            reason = [Cell("  " + run.intent, role="muted")] if run.intent and not compact_run else []
+            notes = [*reason, *([Cell(LATE, role="low")] if run.state == "overdue" else [])]
+            guardian = Cell(self.names.get(run.guardian, run.guardian), role="guardian")
+            account = self.account(run)
+            value = self.now_time(run)
+            if self.story_below:
+                value = row.compact_value if run.ended and compact is not None and row.compact_value is not None else row.value
+            rows.append(
+                replace(
+                    row,
+                    value=value,
+                    notes=notes,
+                    columns=(guardian, account),
+                    wrap_value=row.wrap_value if self.story_below else False,
+                    above="line" if rows and run is page.runs[0] else "nothing" if compact_run else None,
+                )
+            )
+        return rows
+
+    def row(self, item: Work, *, hide_guardian: bool = False, details: bool = True) -> BoxRow:
         run = isinstance(item, DashboardRun)
         title = item.title if run else (item.title or "Untitled conversation")
         status = state(item, self.data.read_at) if run else chat_state(item, self.data.read_at)
@@ -307,43 +381,35 @@ class WorkCells:
         label = Cell(parts=[*marks, Cell(title, role="strong")])
         guardian = Cell(self.names.get(self.guardian(item), self.guardian(item)), role="guardian")
         account = self.account(item)
-        if now and not run:
-            label = Cell(parts=[*label.parts, Cell(" · ", role="muted"), guardian])
-            waiting = self.waiting(item, story=not self.story_below)
-            notes = [Cell("  ", parts=[waiting])] if waiting else []
-        else:
-            meta = [] if hide_guardian else [guardian]
-            if run and not _kind_in_state(item):
-                if meta:
-                    meta.insert(0, Cell(" · ", role="muted"))
-                meta.insert(0, replace(kind, mark=None))
-            # Without its Guardian the row says what it is.
-            if not run and hide_guardian:
-                meta.insert(0, Cell(OPEN_CHAT, role="muted"))
-            if item.account:
-                if meta:
-                    meta.append(Cell(" · ", role="muted"))
-                meta.append(account)
-            told_below = not run and self.story_below and bool(item.story)
-            if not run and not told_below and (age := self.chat_age(item)):
-                meta.append(Cell(f" · {age}", role="muted"))
-            notes = [Cell(f"  {item.intent}", role="muted")] if run and item.intent else []
-            if not run and not told_below and (note := self.note(item)):
-                notes.append(Cell("  ", parts=[note]))
+        meta = [] if hide_guardian else [guardian]
+        if run and not _kind_in_state(item):
+            meta = [replace(kind, mark=None), *([Cell(" · ", role="muted"), *meta] if meta else [])]
+        # Without its Guardian the row says what it is.
+        if not run and hide_guardian:
+            meta.insert(0, Cell(OPEN_CHAT, role="muted"))
+        if item.account:
             if meta:
-                notes.append(Cell("  ", parts=meta))
+                meta.append(Cell(" · ", role="muted"))
+            meta.append(account)
+        told_below = not run and self.story_below and bool(item.story)
+        if not run and not told_below and (age := self.chat_age(item)):
+            meta.append(Cell(f" · {age}", role="muted"))
+        notes = [Cell(f"  {item.intent}", role="muted")] if run and item.intent else []
+        if not run and not told_below and (note := self.note(item)):
+            notes.append(Cell("  ", parts=[note]))
+        if meta:
+            notes.append(Cell("  ", parts=meta))
         project = self.projects.get(item.project) if run and item.project else None
         return BoxRow(
             label,
             status,
             notes,
-            f"{'run' if run else 'chat'}:{item.id}",
+            work_id(item),
             self.detail(item, title, status, guardian, account, project) if details else None,
             project.id if details and run and item.task_key and project else "",
             compact_value=short,
             fit_notes=True,
             wrap_value=isinstance(item, DashboardRun) and item.state == "overdue",
-            above="nothing" if now and not run else None,  # Windows stand together.
         )
 
     def detail(self, item: Work, title: str, status: Cell, guardian: Cell, account: Cell, project: DashboardProject | None) -> View:
