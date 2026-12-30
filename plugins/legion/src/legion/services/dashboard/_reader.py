@@ -104,6 +104,7 @@ class DashboardReader:
                 summaries.append(DashboardLetter(id=row.letter_id, project=project, guardian=row.destination.guardian or row.taken_guardian, sender=sender, saved_at=row.saved_at, reason=reason))
         projects, details = self._projects(guardians, runs or [], letters, key, known=known, place=place if selected is None else "")
         if details and len(parts := place.split("/", 2)) == 3 and parts[:2] == [details.id, "goals"]:
+            details.opened_work = parts[2]
             details.opened_words = opened_words(self.paths[details.id], details.roadmap, parts[2])
         self._name_projects(needs, projects)
         previews = {row.letter_id: row.first_line for row in inbox.letters if row.first_line} if inbox is not None else {}

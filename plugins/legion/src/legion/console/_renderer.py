@@ -1,5 +1,6 @@
 import re
 from collections.abc import Mapping
+from dataclasses import replace
 from io import StringIO
 from math import ceil
 from typing import Literal, TextIO
@@ -13,7 +14,7 @@ from rich.text import Text
 from rich.theme import Theme
 
 from legion.console import _style
-from legion.console._box_drawing import draw_grid
+from legion.console._box_drawing import draw_grid, fitted, padded
 from legion.console._box_grid import BoxGrid
 from legion.console._cell import Cell
 from legion.console._danger_box import DangerBox
@@ -330,6 +331,13 @@ class Renderer:
         return console
 
     def _draw_view(self, view: View, console: Console, *, screen: bool) -> list[Text]:
+        if view.frame_title and self.width and self.width >= 14:
+            width = self.width - 4
+            inner = Renderer(width=width, selected=self.selected)
+            title = fitted(_text(view.frame_title, "box_title"), width - 7)
+            top = Text("╭─ ", _style.BORDER).append(title).append(" " + "─" * (width - title.cell_len - 7) + " Esc ─╮", _style.BORDER)
+            body = inner._draw_view(replace(view, frame_title=""), console, screen=screen)
+            return [top, *(Text("│ ", _style.BORDER).append(padded(line, width)).append(" │", _style.BORDER) for line in body), Text("╰" + "─" * (self.width - 2) + "╯", _style.BORDER)]
         lines: list[Text] = []
         headings: list[Text] = []
         previous = None
@@ -500,11 +508,17 @@ class Renderer:
             if self.width is None:
                 break
             for index in range(columns):
-                if any(row[index].word_limit for row in piece.rows if index < len(row)):
+                right_aligned_label = index == 0 and piece.right_state and not headers and columns == 2
+                wrap_label = right_aligned_label and any(row and row[0].wrap_below for row in piece.rows)
+                if wrap_label or any(row[index].word_limit for row in piece.rows if index < len(row)):
                     available = self.width - sum(widths) + widths[index] - 2 * (len(widths) - 1)
-                    widths[index] = min(widths[index], max(16, cell_len(headers[index].plain) if headers else 0, available))
+                    minimum = 1 if right_aligned_label else 16
+                    widths[index] = min(widths[index], max(minimum, cell_len(headers[index].plain) if headers else 0, available))
                     for row in rows:
-                        row[index] = [_word_ellipsis(line, widths[index]) for line in row[index]]
+                        if wrap_label and widths[index]:
+                            row[index] = [part for line in row[index] for part in line.wrap(console, widths[index], overflow="fold")]
+                        else:
+                            row[index] = [_word_ellipsis(line, widths[index]) for line in row[index]]
             if not headers or sum(widths) + 2 * (len(widths) - 1) <= self.width:
                 break
         else:

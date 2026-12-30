@@ -22,6 +22,8 @@ class ListRow:
     subtitle: str
     value: str
     tags: tuple[str, ...]
+    tally: str = ""
+    group: str = ""
 
 
 @dataclass
@@ -41,11 +43,15 @@ class BacklogPreview:
     error: str
 
 
+def list_filters(rows: list[ListRow], labels: dict[str, str]) -> list[ListFilter]:
+    return [ListFilter(key, label, len({row.id for row in rows if key in row.tags})) for key, label in labels.items()]
+
+
 def parked_day(identifier: str) -> date:
     return datetime.strptime(identifier[:15], "%Y%m%d-%H%M%S").replace(tzinfo=UTC).astimezone().date()
 
 
-def _write_day(day: date, today: date) -> str:
+def write_day(day: date, today: date) -> str:
     if day == today:
         return "today"
     year = f" {day.year}" if day.year != today.year else ""
@@ -63,8 +69,8 @@ def backlog_page(details: ProjectDetails, today: date) -> ListPage:
         day = parked_day(item.id)
         age = (today - day).days
         tags = ("all", "new") if 0 <= age < 7 else ("all", "older") if age >= 7 else ("all",)
-        rows.append(ListRow(f"backlog:{item.id}", f"{details.id}/backlog/{item.id}", "backlog", item.title, _reason_line(item.reason), _write_day(day, today), tags))
-    filters = [ListFilter(key, label, len({row.id for row in rows if key in row.tags})) for key, label in (("all", "All"), ("new", "New this week"), ("older", "Older"))]
+        rows.append(ListRow(f"backlog:{item.id}", f"{details.id}/backlog/{item.id}", "backlog", item.title, _reason_line(item.reason), write_day(day, today), tags))
+    filters = list_filters(rows, {"all": "All", "new": "New this week", "older": "Older"})
     return ListPage(rows, filters, list_badge(details.backlog, details.backlog_problems), incomplete_items(details.backlog_problems))
 
 
@@ -78,7 +84,7 @@ def backlog_preview(details: ProjectDetails, today: date) -> BacklogPreview | No
         ("Notes", words.get("notes", "")),
         ("Where it comes from", item.origin),
     ]
-    return BacklogPreview(f"backlog:{item.id}", item.title, _write_day(parked_day(item.id), today), [(label, text) for label, text in sections if text], words.get("error", ""))
+    return BacklogPreview(f"backlog:{item.id}", item.title, write_day(parked_day(item.id), today), [(label, text) for label, text in sections if text], words.get("error", ""))
 
 
 def backlog_box(details: ProjectDetails, packs: PacksByItem, today: date) -> Box:

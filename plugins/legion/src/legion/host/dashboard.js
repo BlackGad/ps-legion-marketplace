@@ -19,7 +19,7 @@ const resetUnits = ["{resetUnits}"];
 let quota, quotaTimer, quotaDue = 0, quotaReading = false, quotaFailed = false;
 
 function remember() {
-  const place = addresses[0]?.id.startsWith("backlog:") ? addresses[0].place : undefined;
+  const place = /\/(backlog|goals)$/.test(selection) ? addresses[0]?.place : undefined;
   if (key) try { sessionStorage.setItem(tabKey, JSON.stringify({key, by, selection, place})); } catch {}
 }
 
@@ -699,11 +699,18 @@ function packCount(parent, packs) {
   if (packs?.length) element("div", parent, count(packs.length, "artifact"), "muted");
 }
 
-function packLinks(packs = [], parent = details) {
-  if (packs.length) element("div", parent, "Artifacts", parent === details ? "muted" : "label");
-  for (const {title, address} of packs) {
+function packLinks(packs = [], parent = details, inGoals = false) {
+  if (packs.length) element(inGoals ? "h4" : "div", parent, "Artifacts", parent === details ? "muted" : "label");
+  for (const {title, address, file_count} of packs) {
     const id = "pack:" + address;
-    button(parent, "work-pack:" + address, title, () => choose("project:" + address.slice(0, address.lastIndexOf("/")), {id, source:id}), "work-detail");
+    const open = () => choose("project:" + address.slice(0, address.lastIndexOf("/")), {id, source:id});
+    const link = button(parent, "work-pack:" + address, inGoals ? null : title, open, "work-detail");
+    if (inGoals) {
+      link.classList.add("goal-pack");
+      link.append($("#kind-folder").content.cloneNode(true));
+      element("span", link, title);
+      element("small", link, file_count, "muted");
+    }
   }
 }
 
@@ -805,6 +812,7 @@ function detailFor(address) {
 
 function drawPanel(previousPreview) {
   if (selection.endsWith("/backlog")) return drawListPreview(projectView?.backlog, backlogPreview, previousPreview);
+  if (selection.endsWith("/goals")) return drawListPreview(projectView?.goals_page, goalsPreview, previousPreview);
   view.querySelector("[data-selected]")?.removeAttribute("data-selected");
   let notice;
   while (addresses.length) {
@@ -833,8 +841,10 @@ function drawPanel(previousPreview) {
 }
 
 function ownerWords(id) {
+  const shelf = data.project.id + "/goals";
+  button(details, "show-in-goals", "View in Goals", () => choose("project:" + shelf, {id, place:shelf + "/" + id, source:"goals:" + id}), "work-detail");
   const words = projectView?.opened_words;
-  if (words?.id !== id || readPlace() !== data.project.id + "/goals/" + id) return;
+  if (words?.id !== id || readPlace() !== shelf + "/" + id) return;
   if (words.error) element("div", details, words.error, "muted");
   else {
     element("div", details, "Your words", "label");
@@ -896,44 +906,6 @@ function milestonePanel(goal, milestone) {
   packLinks(itemPacks(milestone.id));
   for (const task of milestone.tasks || []) taskRow(details, task);
   closingRows(details, milestone);
-}
-
-function projectCard(parent, box, rowDetail = row => workDetail(row.id) && row.id, first = false) {
-  const headingPanel = workDetail(box.id);
-  const place = folding(parent, box.id, box.title.text, box.badge?.text || box.rows.length, "muted", first);
-  const card = headingPanel ? widget(place, box.id, box.title.text, box.id, box.context) : element("section", place);
-  card.className = box.timeline ? "goal-summary" : "project-box";
-  const heading = card.querySelector("h2") || element("h2", card, box.title.text);
-  if (box.badge?.text) element("span", heading, box.badge.text, box.badge.role || "muted");
-  for (const cell of box.intro || []) {
-    if (cell.progress != null) progress(card, cell.progress, 1, cell.role);
-    else if (cell.role === "strong") element("h3", card, cell.text);
-    else description(card, cell.text);
-  }
-  if (box.timeline) {
-    const line = element("ol", card, null, "milestone-line");
-    for (const step of box.rows) {
-      const slot = element("li", line, null, step.stage);
-      const detail = rowDetail(step);
-      const node = detail ? opener(slot, box.id + ":" + step.id, null, detail, undefined, step.context) : slot;
-      if (!detail) slot.onclick = event => event.stopPropagation();
-      const label = step.label.text ?? "";
-      element("b", node, label).title = label;
-      element("span", node, step.value.text, "state " + step.value.role);
-      if (step.id) packCount(node, itemPacks(step.id.split("/").at(-1)));
-    }
-  }
-  for (const row of [...(box.timeline ? [] : box.rows), ...(box.footer ? [box.footer] : [])]) {
-    const id = box.id === "also-in-work" ? row.id : box.id + ":" + (row.id || "");
-    const style = "row " + (row.label.role || "");
-    const detail = rowDetail(row);
-    const node = row.target ? button(card, id, null, () => choose(row.target), style)
-      : detail ? opener(card, id, null, detail, style, row.context)
-      : headingPanel && row.id ? opener(card, id, null, box.id, style, box.context)
-      : element("div", card, null, style);
-    split(node, row.label.text, row.value?.text, row.value?.role);
-    for (const note of row.notes || []) element("div", node, note.text.trimStart(), "description " + (note.role || "muted"));
-  }
 }
 
 const pageNames = {goals:"Goals", backlog:"Backlog", artifacts:"Artifacts", history:"History"};
@@ -1159,7 +1131,7 @@ function listView(page, name) {
   for (const filter of page.filters) {
     const node = button(filters, "filter:" + filter.id, filter.label, () => {
       listFilter = filter.id;
-      const row = rows.find(row => row.id === addresses[0]?.id);
+      const row = rows.find(row => row.id === (addresses[0]?.root || addresses[0]?.id));
       if (row && !row.tags.includes(listFilter)) closePanel();
       draw();
       find("filter:" + filter.id)?.focus({preventScroll:true});
@@ -1169,32 +1141,47 @@ function listView(page, name) {
   }
   const list = element("div", element("div", view, null, "list-view"), null, "list-rows");
   const visible = rows.filter(row => row.tags.includes(listFilter));
-  if (!visible.length) element("p", list, page.read_failed ? "Not known" : listFilter === "all" ? "No open items" : "No matching items", "muted");
+  if (!visible.length) element("p", list, page.read_failed ? "Not known" : listFilter === "all" ? name === "goals" ? "No open goals" : "No open items" : "No matching items", "muted");
+  let group = "", parent = list;
   for (const row of visible) {
+    if (row.group && row.group !== group) {
+      group = row.group;
+      parent = element("section", list, null, "list-group");
+      element("small", element("h2", parent, group), visible.filter(item => item.group === group).length);
+    }
     const source = name + ":" + row.id;
-    const node = button(list, source, null, () => {
-      if (addresses[0]?.id === row.id) return closePanel();
+    const node = button(parent, source, null, () => {
+      if ((addresses[0]?.root || addresses[0]?.id) === row.id) return closePanel();
       previewScroll = 0;
       openDetail({id:row.id, place:row.place, source});
       remember();
       find("close-preview")?.focus({preventScroll:true});
-    }, "it");
+    }, "it" + (name === "goals" ? " goal-state " + row.mark : ""));
     node.setAttribute("aria-expanded", "false");
     node.append($("#kind-" + row.mark).content.cloneNode(true));
     const text = element("span", node);
     element("b", text, row.title);
     element("small", text, row.subtitle);
-    element("span", element("span", node, null, "stt"), row.value);
+    const state = element("span", node, null, "stt");
+    element("span", state, row.value);
+    if (row.tally) element("small", state, row.tally);
   }
 }
 
 function drawListPreview(page, render, previousPreview) {
   const address = addresses[0], list = view.querySelector(".list-view");
   if (!address || !list) return true;
-  const row = page.rows?.find(row => row.id === address.id);
+  const goals = render === goalsPreview;
+  const opened = page.preview && (goals ? page.requested === address.id : page.preview.id === address.id) ? page.preview : null;
+  const root = goals ? opened?.id || address.root || address.id : address.id;
+  if (goals && opened) {
+    address.root = root;
+    address.source = "goals:" + root;
+  }
+  const row = page.rows?.find(row => row.id === root);
   const old = list.querySelector(".list-preview");
-  if (!row) {
-    if (page.read_failed) {
+  if ((!row && !(goals && opened)) || (goals && page.requested === address.id && !opened)) {
+    if (page.read_failed || (goals && page.requested !== address.id)) {
       if (previousPreview?.dataset.row === address.id) list.append(previousPreview);
       return true;
     }
@@ -1207,13 +1194,20 @@ function drawListPreview(page, render, previousPreview) {
   list.querySelector('[aria-expanded="true"]')?.setAttribute("aria-expanded", "false");
   selected?.setAttribute("aria-expanded", "true");
   const preview = element("aside", list, null, "list-preview");
-  preview.dataset.row = row.id;
-  preview.setAttribute("aria-label", row.title);
+  if (goals) preview.classList.add("goal-preview");
+  const title = row?.title || opened.title;
+  preview.dataset.row = address.id;
+  preview.setAttribute("aria-label", title);
   button(preview, "close-preview", "×", () => closePanel(), "list-close").setAttribute("aria-label", "Close preview");
-  element("h2", preview, row.title);
-  if (page.preview?.id === row.id) render(preview, row.id, page.preview);
+  element("h2", preview, title);
+  if (opened) render(preview, address.id, opened);
   else element("p", preview, "Loading…", "muted");
   preview.scrollTop = previewScroll;
+  if (goals && opened && previousPreview?.dataset.target !== address.id && address.id !== root) {
+    const target = find("goal-preview:" + address.id);
+    if (target) preview.scrollTop = target.offsetTop;
+  }
+  if (goals && opened) preview.dataset.target = address.id;
   return true;
 }
 
@@ -1228,18 +1222,51 @@ function backlogPreview(preview, id, opened) {
   packLinks(itemPacks(id.slice("backlog:".length)), preview);
 }
 
+function goalsPreview(preview, id, opened) {
+  element("p", preview, opened.kind + " · " + opened.status, "muted");
+  if (opened.description) element("p", preview, opened.description);
+  for (const [label, text] of [["Why it is paused", opened.pause], ["Waiting for", opened.waiting]]) {
+    if (!text) continue;
+    element("h4", preview, label);
+    element("p", preview, text);
+  }
+  for (const {kind, title, state = "", notes = [], rail, tone, id:key} of opened.lines) {
+    const inset = opened.kind === "Goal" && kind !== "milestone" && kind !== "note" && title !== "Milestones";
+    const row = element("div", preview, null, "goal-part " + kind + (inset ? " inset" : "") + (rail ? " rail-" + rail : "") + " " + (tone || state.split(" ")[0]));
+    if (key) row.dataset.id = "goal-preview:" + key;
+    if (kind === "heading" || kind === "note") {
+      element(kind === "note" ? "p" : title === "Milestones" ? "h4" : "h5", row, title, kind === "note" ? "muted" : "");
+      continue;
+    }
+    element("i", row).setAttribute("aria-hidden", "true");
+    const text = element("span", row, title);
+    for (const note of notes) element("em", text, note);
+    element("small", row, state);
+  }
+  const words = projectView.opened_words;
+  if (words?.id === id) {
+    if (words.error) element("p", preview, words.error, "muted");
+    else {
+      element("h4", preview, "Your words");
+      formattedText(element("div", preview, null, "list-quote"), words.text);
+    }
+  }
+  const packs = opened.pack_keys.flatMap(itemPacks);
+  packLinks([...new Map(packs.map(pack => [pack.address, pack])).values()], preview, true);
+}
+
 function pageView(group, page) {
   const heading = element("header", view);
-  if (page === "backlog") {
+  if (page === "backlog" || page === "goals") {
     button(heading, "list-parent", group.name, () => choose(groupId(group)), "list-parent");
-    element("h1", heading, "Backlog", "list-heading");
+    element("h1", heading, pageNames[page], "list-heading");
   } else element("b", heading, group.name + " › " + pageNames[page], "project");
   if (page === "artifacts") {
     if (artifacts?.owner === groupId(group).replace(/^project:/, "")) artifactsView();
     return;
   }
   if (data.project?.id !== group.id || !projectView) return;
-  const {goals_box, on_its_own, backlog} = projectView;
+  const {goals_page, backlog} = projectView;
   if (page === "history") {
     historyView();
     return;
@@ -1248,9 +1275,8 @@ function pageView(group, page) {
     listView(backlog, page);
     return;
   }
-  const {left, right} = columns();
-  projectCard(left, goals_box, undefined, true);
-  projectCard(right, on_its_own, undefined, true);
+  for (const problem of goals_page.problems || []) element("p", view, problem, "muted");
+  listView(goals_page, page);
 }
 
 function accountWorkPanel(account, items) {
@@ -1553,7 +1579,7 @@ function draw() {
     navigation(list, project);
     const id = groupId(project);
     if (id !== groupKey || data.project?.id !== project.id || !projectView) continue;
-    for (const [name, amount] of [["goals", projectView.goals_box.badge?.text], ["backlog", projectView.backlog.badge?.text], ["artifacts", artifacts?.count], ["history", historyPage?.badge?.text]]) {
+    for (const [name, amount] of [["goals", projectView.goals_page.badge?.text], ["backlog", projectView.backlog.badge?.text], ["artifacts", artifacts?.count], ["history", historyPage?.badge?.text]]) {
       childNavigation(list, id, name, amount);
     }
   }

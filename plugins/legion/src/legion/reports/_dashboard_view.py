@@ -23,6 +23,7 @@ from legion.reports._dashboard_artifacts import (
     packs_by_item,
 )
 from legion.reports._dashboard_history import history_boxes
+from legion.reports._dashboard_goals import goals_badge, goals_box
 from legion.reports._dashboard_lists import backlog_box
 from legion.reports._dashboard_needs import needs_box, needs_text, total
 from legion.reports._dashboard_roadmap import list_badge, printed_backlog, project_display
@@ -417,9 +418,10 @@ def _page(cells: WorkCells, project: DashboardProject, page: str, details: Proje
     elif page == "backlog":
         body = BoxGrid([[backlog_box(details, packs, cells.data.read_at.astimezone().date())]])
     else:
-        display = project_display(details, packs)
-        body = BoxGrid([[display.goals_box], [display.on_its_own]], left_percent=59)
+        body = BoxGrid([[goals_box(details, packs, cells.data.read_at.astimezone().date())]])
     problems = _problems(cells, (problem for problem in cells.data.work_problems if problem.id == project.id))
+    if page == "goals":
+        problems.extend(Lines([Cell(problem, role="muted")]) for problem in details.roadmap.problems)
     return View([Lines([Cell(f"{project.name} › {page.title()}", role="id")]), *problems, body], read_failed=failed)
 
 
@@ -463,7 +465,7 @@ def dashboard_book(data: Dashboard, *, limits: DashboardLimits | None = None) ->
             entries.append(PageEntry(key, name, badge, context=group.id if project else key, compact_label=compact))
             if isinstance(group, DashboardProject) and details and details.id == group.id:
                 badges = (
-                    list_badge(len(details.milestone_history), details.roadmap.problems),
+                    goals_badge(details),
                     list_badge(details.backlog, details.backlog_problems),
                     artifact_badge,
                     list_badge(len(details.history.items), details.history.problems) if details.history else Cell(),

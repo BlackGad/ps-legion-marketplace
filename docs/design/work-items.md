@@ -40,7 +40,7 @@ The folders of goals, milestones and tasks stay as they are. Legion gets one fix
 - Numbers of small requests are not used twice. The fixed milestone keeps the last number given.
 - The two are ordinary files like every other goal and milestone, made when the first child needs them. So runs, links and Git work with them as they do today.
 
-The dashboard shows this work and its open count under **Without a goal** on the Goals page. Takeover lists open small requests, with planned ones marked, alongside started milestones without a goal. The two fixed parents are omitted from goal and milestone counts.
+The project overview counts this work under **Without a goal**. The Goals page groups milestones without a goal under the same heading. Takeover lists open small requests, with planned ones marked, alongside started milestones without a goal. The two fixed parents are omitted from goal and milestone counts.
 
 ## Done
 
@@ -224,7 +224,7 @@ The row of a window opens its details with its own whole story: what was done, w
 
 ### Goals
 
-Every open goal stands here, with its description, progress and where it stopped. The goals in work come first, then paused goals with the newest pause first, then planned goals in the owner's order. **Without a goal** holds milestones without a goal and small requests.
+Every open goal stands here, with its description, progress and where it stopped. The goals in work come first, then paused goals with the newest pause first, then planned goals in the owner's order. **Without a goal** holds milestones without a goal. The All filter, list frame and navigation count goals and standalone milestones together. Choose a row for its [progress and closing steps](visual-identity.md#a-goal-and-its-progress-line).
 
 A milestone's **closing steps** follow the tasks.
 
@@ -236,44 +236,9 @@ A milestone's **closing steps** follow the tasks.
 | Reflect | What did we learn for next time? |
 | Close-out | Write down what came out. |
 
-While active, waiting, paused or planned tasks are open, the steps take one line, *after the tasks*. An empty milestone shows that line until it reaches a closing step. Each step then shows done, now or to come. A done milestone shows five done steps. A dropped milestone shows its outcome. Paused and waiting milestones keep their state beside the stored closing step. Every milestone has them, with or without a goal. The fixed milestone for small requests is only a place and has none. The box Current milestone shows them the same way.
+While active, waiting, paused or planned tasks are open, the steps take one line, *after the tasks*. An empty milestone shows that line until it reaches a closing step. Each step then shows done, now or to come. A done milestone shows five done steps. A dropped milestone shows its outcome. Paused and waiting milestones keep their state beside the stored closing step. Every milestone has them, with or without a goal. The fixed milestone for small requests is only a place and has none. The box Current milestone uses this summary. The Goals preview lists all five steps under every active or waiting milestone.
 
-```text
- Legion            │ shop › Goals                                                           5 goals · 3 on their own
-                   │
-  All work       3 │ ╭─ Goals ───────────────────────────────────── 5 ─╮  ╭─ Without a goal ─────────────────── 3 ─╮
-                   │ │ Open the spring shop          paused 2 days ago │  │ milestone Gift car… closing · Simplify │
-  Projects         │ │ Customers order and pay online from March.      │  │ Customers give the shop as a present.  │
-  shop           2 │ │ ━━━━━━━━━━━━━━━━━━━━                            │  │ ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ │
-❯   Goals        5 │ │ Stopped at Payment. Next step: refunds.         │  │                                        │
-    Backlog      7 │ │                                                 │  │ task Compare three hosts        active │
-    Artifacts    7 │ │ Release for Poland           paused 3 weeks ago │  │ Find a host with backups.              │
-    History     24 │ │ The shop speaks Polish.                         │  │ River · 1 artifact                     │
-  blog             │ │ ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ │  │                                        │
-                   │ │ Stopped at “Translate the mails”.               │  │ task Bigger cart button     your merge │
-  Guardians        │ │                                                 │  │ Customers miss the button.             │
-  River          2 │ │ Old shop                          your decision │  │ Stone                                  │
-  Stone          1 │ │ Take the old shop offline.                      │  ╰────────────────────────────────────────╯
-                   │ │ ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ │
-                   │ │ 2 tasks are still open.                         │
-                   │ │                                                 │
-                   │ │ Sell on the phone                       planned │
-                   │ │ An app for customers who come back.             │
-                   │ │                                                 │
-                   │ │ Second warehouse                        planned │
-                   │ │ Send orders from two places.                    │
-                   │ ╰─────────────────────────────────────────────────╯
-                   │
-                   │
-                   │
-                   │
-                   │
-
-────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-[↑↓←→] Move  [Enter] Open  [Esc] Back
-```
-
-A goal, milestone or task opens its own details. Move to a milestone or task row within those details and open it the same way. The details show the item's state and any saved note on where it stopped and what comes next. Opening an item reads its companion file and shows the owner's words as text. The browser formats them. The terminal displays each tab as one space and leaves out control characters. A missing companion takes no space. An unreadable companion is reported in the details.
+From a project widget you can still open a single item's details. In the browser, **View in Goals** opens that item's place in the whole goal preview. The preview reads the addressed item's companion file and shows the owner's words. The browser formats them. The terminal displays each tab as one space and leaves out control characters. A missing companion takes no space. An unreadable companion is reported in the details.
 
 ### Backlog
 

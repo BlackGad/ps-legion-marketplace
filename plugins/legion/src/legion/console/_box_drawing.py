@@ -73,6 +73,8 @@ def _body_rows(box: Box, inner: int, selected: str, draw: DrawCell, console: Con
     lines: list[Text] = []
     pointed = -1
     for index, row in enumerate(box.rows):
+        if row.group and (not index or row.group != box.rows[index - 1].group):
+            lines.extend([Text(), fitted(Text(f"{row.group} · {sum(item.group == row.group for item in box.rows)}", "muted"), inner)])
         between = box.filters and index and row.id and selected not in (f"{box.id}/{row.id}", f"{box.id}/{box.rows[index - 1].id}")
         if row.above == "line" or between:
             lines.append(Text(_style.RULE * inner, _style.BORDER))
@@ -104,7 +106,7 @@ def _body_rows(box: Box, inner: int, selected: str, draw: DrawCell, console: Con
             elif guardian.plain or account.plain:
                 notes = [*notes, Cell("  ", parts=[row.columns[0], Cell(" · "), row.columns[1]])]
         for note in () if box.timeline else notes:
-            lines.extend([fitted(draw(note, inner), inner)] if row.fit_notes else _wrapped(note, inner, draw, console))
+            lines.extend([right_aligned(draw(note, inner), draw(row.note_value, inner), inner)] if row.fit_notes else _wrapped(note, inner, draw, console))
     return lines, pointed
 
 

@@ -250,6 +250,40 @@ main .list-rows .it { position:relative; width:calc(100% + 24px); margin:0 -12px
 .list-quote p:first-child::before { content:"“" }
 .list-quote p:last-child::after { content:"”" }
 main .list-close { position:absolute; right:0; top:0; width:auto; margin:0; padding:4px 8px; color:var(--muted); font-size:22px; line-height:1 }
+.goal-sign { width:18px; fill:none; stroke:currentColor; stroke-width:1.4; stroke-linecap:round; color:var(--quiet) }
+.goal-state.work :is(.goal-sign,.stt span) { color:#00CADD }
+.goal-state .stt small { display:block; color:var(--quiet) }
+.list-group { margin-top:34px }
+.list-group h2 { display:flex; align-items:center; gap:10px; margin-bottom:10px }
+.list-group h2 small { color:var(--muted); font-weight:400 }
+.list-group h2::after { content:""; flex:0 1 45%; height:1px; margin-left:6px; background:linear-gradient(90deg,#34485E,transparent) }
+.goal-preview p:not(.muted) { color:#D3DBE5 }
+.goal-preview.list-preview { scrollbar-color:#24364B transparent }
+main .goal-preview .goal-pack { display:grid; grid-template-columns:16px minmax(0,1fr) auto; gap:12px; align-items:center; margin:0; padding:6px 0; width:100%; max-width:620px }
+.goal-part { position:relative; --dot-top:15px; --rail:#24364B }
+.goal-part.inset { padding-left:24px }
+.goal-part.heading { display:flow-root }
+.goal-part.heading:not(.inset) h4 { margin-top:10px }
+.goal-part h5 { margin:10px 0 4px; color:#8C9BAE; font-size:13px; font-weight:600 }
+.goal-part:is(.milestone,.task,.closing) { display:grid; grid-template-columns:12px minmax(0,1fr) auto; gap:12px; align-items:start; padding-block:5px; color:#C3CEDB }
+.goal-part.milestone { --dot-top:20px; padding-block:9px; font-size:15px; font-weight:600; color:#E8EEF6 }
+.goal-part em { display:block; font-size:13px; font-style:normal; font-weight:400; color:#8C9BAE; overflow-wrap:anywhere }
+.goal-part small { color:#8C9BAE; font-weight:400; padding-top:1px }
+.goal-part i { position:relative; z-index:1; width:6px; height:6px; margin:7px 0 0 2px; border-radius:50%; background:#3A4A5E }
+.goal-part.milestone i { width:10px; height:10px; margin:6px 0 0; border:1.5px solid #4E5F73; background:var(--background) }
+.goal-part.milestone.done i { background:#4F9C78; border-color:#4F9C78 }
+.goal-part:is(.active,.waiting,.now) i { background:#00CADD; border-color:#00CADD }
+.goal-part:is(.active,.now) > span { color:#E8EEF6; font-weight:600 }
+.goal-part:is(.task,.closing):is(.active,.now) small { color:#00CADD }
+.goal-part:is(.task,.closing).done { color:#8C9BAE }
+.goal-part:is(.task,.closing).done i { width:5px; height:9px; margin:4px 0 0 3px; border-radius:0; background:none; border:solid #4F9C78; border-width:0 2px 2px 0; transform:rotate(45deg) }
+.goal-part.rail-done { --rail:#3B7A5E }
+.goal-part:is(.rail-line,.rail-done)::after,
+.goal-part:is(.rail-line,.rail-done) + .goal-part::before { content:""; position:absolute; left:4px; width:2px; background:var(--rail) }
+.goal-part:is(.rail-line,.rail-done)::after { top:var(--dot-top); bottom:0 }
+.goal-part:is(.rail-line,.rail-done) + .goal-part::before { top:0; height:var(--dot-top) }
+.goal-part.rail-done + .goal-part::before { background:#3B7A5E }
+.goal-part.rail-end.closing::before { width:25px; height:calc(var(--dot-top) + 1px); background:none; border:solid #24364B; border-width:0 0 2px 2px; border-bottom-left-radius:5px }
 @container (width < 600px) {
   .list-view:has(.list-preview) { grid-template-columns:minmax(0,1fr) }
   .list-view:has(.list-preview) .list-rows { grid-area:1/1; visibility:hidden }

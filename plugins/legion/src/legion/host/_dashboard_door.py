@@ -25,6 +25,7 @@ from legion.reports._answer import Answer
 from legion.reports._dashboard import DashboardReport
 from legion.reports._dashboard_artifacts import artifact_rows, document_rows, packs_by_item
 from legion.reports._dashboard_history import MarkdownText, history_days, history_detail
+from legion.reports._dashboard_goals import goal_preview, goals_page
 from legion.reports._dashboard_lists import backlog_page, backlog_preview
 from legion.reports._dashboard_roadmap import ROLES, list_badge, project_display
 from legion.reports._dashboard_view import (
@@ -346,6 +347,12 @@ class DashboardDoor:
             display["project"] = {
                 "goals": {entry.goal.id: {"steps": entry.steps, "notes": entry.notes, "badge": entry.badge} for entry in project.goals},
                 "goals_box": project.goals_box,
+                "goals_page": {
+                    **vars(goals_page(details, project)),
+                    "preview": goal_preview(details, project, today),
+                    "requested": details.opened_work,
+                    "problems": details.roadmap.problems if place.startswith(details.id + "/goals") else [],
+                },
                 "top": project.top,
                 "milestone": project.milestone,
                 "on_its_own": project.on_its_own,

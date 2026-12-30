@@ -35,7 +35,7 @@ def packs_by_item(rows: ArtifactRows) -> PacksByItem:
     grouped: PacksByItem = {}
     for pack in rows.packs:
         if item := pack.get("workItem"):
-            grouped.setdefault(item, []).append({"title": pack["title"], "address": pack["address"]})
+            grouped.setdefault(item, []).append({"title": pack["title"], "address": pack["address"], "file_count": count(len(pack["files"]), "file")})
     return grouped
 
 
@@ -43,15 +43,16 @@ def pack_notes(packs: list[dict[str, str]]) -> list[Cell]:
     return [Cell(count(len(packs), "artifact"), role="muted")] if packs else []
 
 
-def pack_links(packs: list[dict[str, str]]) -> list[Lines | ListPiece]:
+def pack_links(packs: list[dict[str, str]], *, file_counts: bool = False) -> list[Lines | ListPiece]:
     if not packs:
         return []
     links: list[Lines | ListPiece] = [Lines([Cell("Artifacts", role="muted")])]
     for pack in packs:
         address = pack["address"]
-        label = Cell(pack["title"])
+        label = Cell(pack["title"], word_limit=file_counts)
         row = BoxRow(label, id=address, target=f"project:{address.rsplit('/', 1)[0]}")
-        links.append(ListPiece([], [[label]], opener=row))
+        cells = [label, Cell(pack.get("file_count", ""), role="muted")] if file_counts else [label]
+        links.append(ListPiece([], [cells], right_state=file_counts, opener=row))
     return links
 
 

@@ -78,28 +78,31 @@ def _context(details: ProjectDetails, key: str) -> str:
     return f"{details.id}/goals/{key}"
 
 
-def _words(details: ProjectDetails, key: str) -> Lines:
+def owner_words(details: ProjectDetails, key: str, *, quote: bool = False) -> Lines:
     words = details.opened_words
     if words.get("id") != key:
         return Lines([])
     if "error" in words:
         return Lines([Cell(words["error"], role="low")])
-    return Lines([Cell("Your words", role="strong"), *words["text"].split("\n")])
+    text = f"“{words['text'].strip()}”" if quote else words["text"]
+    return Lines([Cell("Your words", role="strong"), *text.split("\n")])
 
 
-def closing_rows(milestone: Milestone) -> list[BoxRow]:
+def closing_rows(milestone: Milestone, *, show_future: bool = False) -> list[BoxRow]:
     if milestone.id == NO_MILESTONE or milestone.status == "dropped":
         return []
     tasks = milestone.tasks or []
     stage = milestone.stage
-    if milestone.status != "done" and (any(task.status not in ("done", "dropped") for task in tasks) or (not tasks and stage not in CLOSING_STEPS)):
+    before_closing = milestone.status != "done" and (any(task.status not in ("done", "dropped") for task in tasks) or (not tasks and stage not in CLOSING_STEPS))
+    if before_closing and not show_future:
         return [BoxRow(Cell("Closing steps", role="muted"), Cell("after the tasks", role="muted"))]
     steps = list(CLOSING_STEPS)
-    current = len(steps) if milestone.status == "done" else steps.index(stage) if stage in steps else -1
+    current = len(steps) if milestone.status == "done" else steps.index(stage) if not before_closing and stage in steps else -1
     rows = []
     for index, (name, question) in enumerate(CLOSING_STEPS.items()):
         state = "done" if index < current else "now" if index == current else "to come"
-        rows.append(BoxRow(Cell(name), Cell(state, role=ROLES.get(state, "muted")), [Cell(question, role="muted")]))
+        wording = "What can go without losing anything?" if show_future and name == "Simplify" else question
+        rows.append(BoxRow(Cell(name), Cell(state, role=ROLES.get(state, "muted")), [Cell(wording, role="muted")]))
     return rows
 
 
@@ -128,7 +131,7 @@ def _task_row(details: ProjectDetails, task: Task, packs: PacksByItem, *, termin
                 Lines([Cell("Task", role="muted"), Cell(task.title, role="strong")]),
                 *_detail_rows([replace(row, label=Cell(task.id))]),
                 Lines([task.result] if task.result else []),
-                _words(details, key),
+                owner_words(details, key),
                 *pack_links(linked),
             ]
         )
@@ -159,7 +162,7 @@ def _milestone_detail(details: ProjectDetails, goal: Goal | None, step: Mileston
             ListPiece([], [[Cell(f"Goal · {goal.title}" if goal else WITHOUT_A_GOAL, role="muted"), step.tally]], right_state=True),
             Lines([progress(step.done, step.total)] if step.total else []),
             Lines([Cell(milestone.waiting_on, role="muted")] if milestone.status == "waiting" and milestone.waiting_on else [], compact=True),
-            _words(details, step.id),
+            owner_words(details, step.id),
             *pack_links(packs.get(milestone.id, [])),
             *_detail_rows([*(_task_row(details, task, packs) for task in milestone.tasks or []), *closing]),
         ]
@@ -168,7 +171,7 @@ def _milestone_detail(details: ProjectDetails, goal: Goal | None, step: Mileston
 
 def _goal_detail(details: ProjectDetails, goal: Goal, steps: list[MilestoneStep], badge: Cell, notes: list[Cell], closing: dict[str, list[BoxRow]], packs: PacksByItem) -> list[Piece]:
     heading = ListPiece([], [[Cell("Goal", role="muted"), badge], [Cell(goal.title, role="strong"), Cell()]], right_state=True)
-    pieces: list[Piece] = [heading, Lines([Cell(goal.status, role=ROLES[goal.status]), *_description(goal.description), *_description(goal.pause_note), *notes]), _words(details, work_key(goal))]
+    pieces: list[Piece] = [heading, Lines([Cell(goal.status, role=ROLES[goal.status]), *_description(goal.description), *_description(goal.pause_note), *notes]), owner_words(details, work_key(goal))]
     for index, step in enumerate(steps):
         tasks = (step.milestone.tasks or []) if step.milestone else []
         rows = [step, *(_task_row(details, task, packs) for task in tasks), *closing.get(step.id, [])]
