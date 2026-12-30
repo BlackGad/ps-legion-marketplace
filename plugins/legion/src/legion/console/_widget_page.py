@@ -3,6 +3,7 @@ from collections.abc import Callable
 from dataclasses import replace
 from functools import partial
 from typing import Literal
+from unicodedata import category, normalize
 
 from prompt_toolkit.application import Application, get_app
 from prompt_toolkit.filters import Condition
@@ -15,7 +16,7 @@ from prompt_toolkit.layout import (
     Window,
 )
 from prompt_toolkit.utils import get_cwidth
-from rich.cells import cell_len, chop_cells
+from rich.cells import cell_len, chop_cells, split_graphemes
 from rich.text import Text
 
 from legion.console import _style
@@ -80,6 +81,15 @@ def _screen_line(line: Text) -> Text:
     return result.append(line[start:]) if start else line
 
 
+def _search_tail(query: str, width: int) -> str:
+    glyphs, cells = split_graphemes(query)
+    for start, _, size in glyphs:
+        if cells < width:
+            return "/" + query[start:]
+        cells -= size
+    return "/"
+
+
 class WidgetPage:
     def __init__(
         self, book: WidgetBook, load: Callable[[str], WidgetBook], *, color: bool, interval: float = 2, browse: Callable[[str], str] | None = None, pin: Callable[[str, bool], str] | None = None
@@ -128,7 +138,8 @@ class WidgetPage:
                     if self._link():
                         text = "[Enter] Open link  " + text
             else:
-                text = "[↑↓←→] Move  [Enter] Open  [Esc] Back"
+                escape = "Clear" if self.query else "Back"
+                text = f"[↑↓←→] Move  [Enter] Open  [Esc] {escape}"
                 if self._pin_row():
                     text += "  [P] Pin"
             if self.searching:
@@ -159,13 +170,13 @@ class WidgetPage:
     def _type_search(self, event: KeyPressEvent) -> None:
         if event.key_sequence[0].key == "c-h":
             self.query = self.query[:-1]
-        elif event.data.isprintable() or event.data.isspace():
-            self.query += event.data
+        else:
+            self.query += "".join(" " if char.isspace() else char for char in event.data if char.isspace() or category(char) != "Cc")
         self._search_changed()
 
     def _apply_search(self) -> None:
         self.view = self.unfiltered_view
-        if words := self.query.lower().split():
+        if words := normalize("NFC", self.query.lower()).split():
             pieces = []
             for piece in self.view.pieces:
                 if isinstance(piece, BoxGrid):
@@ -516,10 +527,14 @@ class WidgetPage:
         board = page_renderer(content, self.color, selected=selected, layout_width=width)
         notices = [Cell(text, role="danger") for text in ("Read failed." if self.reading.failed else "", self.notice) if text]
         if self.searching or self.query:
-            notices.append(Cell("/" + self.query, role="hint"))
+            notices.append(Cell(_search_tail(self.query, content), role="hint"))
         fixed = board.screen_lines(View([Lines(notices)]))[:height]
         height -= len(fixed)
-        main = board.screen_lines(self.view)
+        view = self.view
+        if self.query.split() and not any(box.rows for box in self._boxes()):
+            pieces = [piece for piece in view.pieces if not isinstance(piece, BoxGrid) and not (isinstance(piece, Lines) and not piece.lines)]
+            view = replace(view, pieces=[*pieces, Lines([], empty="Nothing found.")])
+        main = board.screen_lines(view)
         at = next((index for index, line in enumerate(main) if any(span.style == _style.POINTER_ROLE for span in line.spans)), None)
         if detail is None:
             self.offset = _offset(self.offset, len(main), height, at if self.follow else None)

@@ -19,7 +19,6 @@ from pydantic import JsonValue
 from starlette.responses import HTMLResponse, JSONResponse, Response
 
 from legion.console._style import DASHBOARD_COLORS
-from legion.core._regular_file import NotRegularFileError
 from legion.core._text import decode_text
 from legion.host._text_parts import file_parts, markdown_parts
 from legion.reports._answer import Answer
@@ -51,7 +50,7 @@ from legion.services.artifacts._file_kinds import (
     file_kind,
     media_type,
 )
-from legion.services.artifacts._packs import PIN_FAILED, PackError, PackNotFoundError
+from legion.services.artifacts._packs import PackNotFoundError
 from legion.services.dashboard._reader import DashboardReader, UnknownDashboardPageError
 from legion.services.post.letters import InboxListing
 from legion.services.stores import Stores
@@ -257,10 +256,8 @@ class DashboardDoor:
             DashboardReader(self.stores, self.letters).packs_of(owner).change(pack, pinned=pinned)
         except (UnknownDashboardPageError, PackNotFoundError, FileNotFoundError):
             return Response(status_code=404, headers=NO_STORE)
-        except (PackError, NotRegularFileError) as error:
-            return JSONResponse({"message": str(error)}, status_code=409, headers=NO_STORE)
         except (OSError, ValueError):
-            return JSONResponse({"message": PIN_FAILED}, status_code=409, headers=NO_STORE)
+            return Response(status_code=409, headers=NO_STORE)
         return Response(status_code=204, headers=NO_STORE)
 
     def render_file(self, owner: str, pack: str, name: str) -> Response | bytes:
