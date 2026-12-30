@@ -3143,36 +3143,97 @@ def test_a_project_without_git_or_docs_says_so(document_repo: tuple[DashboardHom
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize("layout", ["config", "config.worktree", "commondir", "alternates", "gitfile", "git link", "objects link"])
-def test_project_documents_refuse_redirected_git_storage(document_repo: tuple[DashboardHome, Path], monkeypatch: pytest.MonkeyPatch, layout: str) -> None:
+def test_project_documents_show_in_a_shallow_clone(document_repo: tuple[DashboardHome, Path]) -> None:
+    home, repo = document_repo
+    commit_document(repo, "docs/note.txt", "Fixture")
+    document_git(repo, "clone", "-q", "--no-local", "--depth=1", str(repo), str(home.root / "shallow"))
+    clone = home.project("shallow")
+    assert document_git(clone, "rev-parse", "--is-shallow-repository") == "true"
+    hooks = clone / ".git/hooks"
+    elsewhere = home.root / "hooks"
+    hooks.rename(elsewhere)
+    make_link(hooks, elsewhere)
+    (folder,) = document_page(home, clone)["folders"]
+    assert [file["name"] for file in folder["files"]] == ["note.txt"]
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    ("layout", "entry"),
+    [
+        ("config", "include"),
+        ("config.worktree", "includeIf"),
+        ("config", "includeIf CR"),
+        ("config", "promisor"),
+        ("config", "partialClone"),
+        ("config.worktree", "refStorage"),
+        ("commondir", ""),
+        ("alternates", ""),
+        ("gitfile", ""),
+        ("link", "."),
+        ("link", "HEAD"),
+        ("link", "config"),
+        ("link", "config.worktree"),
+        ("link", "packed-refs"),
+        ("link", "shallow"),
+        ("link", "objects"),
+        ("link", "refs"),
+        ("link", "reftable"),
+        ("link", "objects/pack/deep/link"),
+        ("link", "refs/heads/deep/link"),
+        ("link", "reftable/deep/link"),
+        ("file link", "refs/heads/deep/link"),
+    ],
+)
+def test_project_documents_refuse_redirected_git_storage(document_repo: tuple[DashboardHome, Path], monkeypatch: pytest.MonkeyPatch, layout: str, entry: str) -> None:
     home, repo = document_repo
     commit_document(repo, "docs/note.txt", "Fixture")
     (folder,) = document_page(home, repo)["folders"]
     (file,) = folder["files"]
     git = repo / ".git"
     elsewhere = home.root / "elsewhere"
-    if layout in {"commondir", "gitfile", "git link"}:
+    if layout in {"commondir", "gitfile"}:
         git.rename(elsewhere)
         if layout == "commondir":
             git.mkdir()
             shutil.copyfile(elsewhere / "HEAD", git / "HEAD")
             (git / "commondir").write_text(elsewhere.as_posix(), encoding="utf-8")
-        elif layout == "gitfile":
-            git.write_text(f"gitdir: {elsewhere.as_posix()}\n", encoding="utf-8")
         else:
-            make_link(git, elsewhere)
+            git.write_text(f"gitdir: {elsewhere.as_posix()}\n", encoding="utf-8")
     elif layout == "alternates":
         (git / "objects").rename(elsewhere)
         (git / "objects/info").mkdir(parents=True)
         (git / "objects/info/alternates").write_text("../../../elsewhere\n", encoding="utf-8")
-    elif layout == "objects link":
-        (git / "objects").rename(elsewhere)
-        make_link(git / "objects", elsewhere)
+    elif layout == "link":
+        link = git / entry
+        if link.is_dir():
+            link.rename(elsewhere)
+        else:
+            link.unlink(missing_ok=True)
+            elsewhere.mkdir()
+        make_link(link, elsewhere)
+    elif layout == "file link":
+        link = git / entry
+        link.parent.mkdir()
+        elsewhere.write_bytes(b"Fixture")
+        try:
+            link.symlink_to(elsewhere)
+        except OSError as error:
+            if getattr(error, "winerror", None) != 1314:
+                raise
+            pytest.skip("This system does not allow creating file symlinks.")
     else:
-        elsewhere.write_text("[fixture]\n\tvalue = harmless\n", encoding="utf-8")
-        section = "InClUdE" if layout == "config" else f'includeIf "gitdir:{git.as_posix()}"'
+        if entry.startswith("include"):
+            elsewhere.write_text("[fixture]\n\tvalue = harmless\n", encoding="utf-8")
+            separator = "\r" if entry == "includeIf CR" else " "
+            section = "InClUdE" if entry == "include" else f'includeIf{separator}"gitdir:{git.as_posix()}"'
+            setting = f'\n [{section}]\n\tpath = "{elsewhere.as_posix()}"\n'
+        elif entry == "promisor":
+            setting = f'\n[remote "fixture"]\n\tPrOmIsOr = true\n\turl = "{elsewhere.as_posix()}"\n'
+        else:
+            setting = f"\n[extensions]\n\t{entry.swapcase()} = fixture\n"
         with (git / layout).open("ab") as config:
-            config.write(f'\n [{section}]\n\tpath = "{elsewhere.as_posix()}"\n'.encode())
+            config.write(setting.encode())
 
     start = Mock(side_effect=AssertionError("Document reads must check Git storage before spawning Git"))
     monkeypatch.setattr(subprocess, "Popen", start)

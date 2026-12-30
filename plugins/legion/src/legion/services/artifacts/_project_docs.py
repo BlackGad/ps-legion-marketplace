@@ -6,7 +6,7 @@ from io import BytesIO
 from pathlib import Path
 from subprocess import TimeoutExpired
 
-from legion.core._home import is_reparse
+from legion.core._home import is_reparse, is_reparse_stat
 from legion.core._run import TransferLimitError, launch_environment, receive_bytes
 from legion.services.artifacts._address import valid_document_path
 from legion.services.artifacts._file_kinds import (
@@ -24,27 +24,33 @@ DOCUMENTS_FAILED = "The documents could not be read from the last commit."
 LFS_POINTER = b"version https://git-lfs.github.com/spec/"
 _LIST_LIMIT = 4 * 1024**2
 _BLOB = re.compile(rb"100(?:644|755) blob ([0-9a-f]{40}|[0-9a-f]{64}) +([0-9]+)")
-_INCLUDE = re.compile(rb'\[\s*include(?:if)?(?=[\s."\]])', re.IGNORECASE)
+_REDIRECTED_CONFIG = re.compile(rb'\[\s*include(?:if)?(?=[\s."\]])|\b(?:promisor|partialclone|refstorage)\b', re.IGNORECASE)
 
 
 def _check_git_folder(git: Path) -> None:
     if is_reparse(git) or not git.is_dir():
         raise OSError
-    # Check parents before looking inside them.
-    for folder in (git, git / "objects", git / "objects/info", git / "objects/pack", git / "refs", git / "reftable"):
-        if folder.is_dir() and any(is_reparse(entry) for entry in folder.iterdir()):
-            raise OSError
-    if (git / "commondir").exists() or (git / "objects/info/alternates").exists():
+    if any(is_reparse(git / name) for name in ("HEAD", "config", "config.worktree", "packed-refs", "shallow", "objects", "refs", "reftable")):
+        raise OSError
+    if (git / "commondir").exists(follow_symlinks=False):
+        raise OSError
+    folders = [git / name for name in ("objects", "refs", "reftable") if (git / name).is_dir()]
+    while folders:
+        with os.scandir(folders.pop()) as entries:
+            for entry in entries:
+                info = entry.stat(follow_symlinks=False)
+                if is_reparse_stat(info):
+                    raise OSError
+                if stat.S_ISDIR(info.st_mode):
+                    folders.append(Path(entry.path))
+    if (git / "objects/info/alternates").exists():
         raise OSError
     for name in ("config", "config.worktree"):
         config = git / name
         if not config.exists():
             continue
-        if not stat.S_ISREG(config.lstat().st_mode):
+        if not stat.S_ISREG(config.lstat().st_mode) or _REDIRECTED_CONFIG.search(config.read_bytes()):
             raise OSError
-        for line in config.read_bytes().removeprefix(b"\xef\xbb\xbf").splitlines():
-            if line.lstrip().startswith(b"[") and _INCLUDE.search(line):
-                raise OSError
 
 
 def _git(main: Path, *args: str, limit: int, timeout: int = 10) -> bytes:
