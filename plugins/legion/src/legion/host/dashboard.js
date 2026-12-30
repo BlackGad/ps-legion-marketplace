@@ -518,7 +518,7 @@ function nowRows(parent, page, prefix, compact = page?.compact) {
     const account = element("span", row, null, "ac");
     accountDot(account, accountColor);
     account.append(item.account || "");
-    const clock = element("span", row, time, "tm " + (late ? "late" : color || "muted"));
+    const clock = element("span", row, time, "tm " + (late ? "late" : ["danger", "low"].includes(color) ? color : "muted"));
     if (!compact && late) element("small", clock, late);
   }
 }
