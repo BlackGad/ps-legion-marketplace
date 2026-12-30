@@ -630,6 +630,26 @@ def backlog_show(repo: Path, identifier: str, all_items: bool = False, state: St
     return BacklogList(tags={}, interrupted=None, items=found, order=order, counts={"backlog": len(found)}, closed=closed, markdown=_notes(reader, [*found, *closed][0]), problems=reader.problems)
 
 
+ArtifactUser = Goal | Milestone | Task | BacklogItem | ClosedItem
+
+
+def roadmap_items(roadmap: GoalList) -> Iterator[Goal | Milestone | Task]:
+    milestones = [*roadmap.milestones, *(milestone for goal in roadmap.goals for milestone in goal.milestones or [])]
+    yield from roadmap.goals
+    yield from milestones
+    yield from roadmap.tasks
+    for milestone in milestones:
+        yield from milestone.tasks or []
+
+
+def artifact_users(roadmap: GoalList, backlog: Sequence[BacklogItem], history: Sequence[ClosedItem]) -> dict[str, list[ArtifactUser]]:
+    users: dict[str, list[ArtifactUser]] = defaultdict(list)
+    for item in [*roadmap_items(roadmap), *backlog, *history]:
+        for identifier in item.artifact_ids:
+            users[identifier].append(item)
+    return dict(users)
+
+
 def _work_key(item: Goal | Milestone | Task | BacklogItem) -> str:
     return f"{item.milestone_id}/{item.id}" if isinstance(item, Task) else item.id
 

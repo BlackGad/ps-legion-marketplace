@@ -115,7 +115,7 @@ A pack is a folder with an `index.json`:
 - A pack survives when its work item is closed. It can also exist without one.
 - Plans in `.legion/docs/plans/` are not packs.
 
-**The index holds:** `title` (must), `description`, `workItem`, `tags`, `pinned`. The description also says why the pack exists. `workItem` is the ID of a goal, milestone or backlog item, or `<milestone ID>/<task number>`. Legion checks its form, not whether the item exists. When a task gets another milestone or number, the Guardian updates the pack. A Guardian's own pack has no work item, because work items belong to projects. When a Guardian sets tags, the tool shows the tags in use, so that the same tag is not written in three ways.
+**The index holds** `title` (required), `description`, `tags` and `pinned`. The description also says why the pack exists. When a Guardian sets tags, the tool shows the tags in use, so that the same tag is not written in three ways.
 
 **Work holds its artifacts.** A goal, milestone, task or backlog item keeps `artifactIds`, an ordered list of project pack IDs. A write checks that a newly added ID exists; one that has gone later stays and blocks nothing. Pickup from the backlog hands the list on. The header of a history file holds one list: the item's own and those of everything inside. A read of one item names the artifacts of the item and of what it stands in, with full folder paths and file names, and the path of its notes file when it has one. No path is saved in a work item or pack. The read marks a gone or damaged one as missing.
 
@@ -253,7 +253,7 @@ The list starts with the folders directly in `docs/`, followed by the files ther
 
 ### Artifacts
 
-Enter or a click opens a pack in the preview with its file count, day, description, work names and files. A selected file opens below the file choices. The preview starts closed.
+Enter or a click opens a pack in the preview with its file count, day, description and files. **Used by** lists the titles of work that holds it, including History. Each title opens its item. A selected file opens below the file choices. The preview starts closed.
 
 The Guardian page shows the same pack list and file details. Work item titles appear only in project packs.
 

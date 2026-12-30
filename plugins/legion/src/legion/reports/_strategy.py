@@ -1,7 +1,7 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
-from legion.console import View
+from legion.console import Lines, Section, View
 from legion.core._home import legion_home
 from legion.core._place import find_place
 from legion.core._strategy_models import BacklogList, GoalList, GoalShow
@@ -38,5 +38,12 @@ class StrategyReport:
     def view(self, reading: Reading[GoalList | GoalShow | BacklogList]) -> View:
         data = reading.data
         if isinstance(data, BacklogList):
-            return backlog_view(data)
-        return goal_list_view(data) if isinstance(data, GoalList) else goal_show_view(data)
+            view = backlog_view(data)
+        elif isinstance(data, GoalList):
+            return goal_list_view(data)
+        else:
+            view = goal_show_view(data)
+        if data.artifacts:
+            lines = [f"{entry.id} (missing)" if entry.missing else f"{entry.title} · {entry.folder}" for entry in data.artifacts]
+            return replace(view, pieces=[*view.pieces, Section("Artifacts"), Lines(lines)])
+        return view

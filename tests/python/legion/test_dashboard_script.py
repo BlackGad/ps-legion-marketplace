@@ -37,6 +37,7 @@ from test_dashboard import (
     ROADMAP_DAMAGE_CASES,
     archive_work,
     artifact,
+    attach_pack,
     browser_read,
     commit_document,
     damaged_roadmap,
@@ -1703,7 +1704,8 @@ def test_the_browser_heading_of_now_counts_only_runs(tmp_path: Path, monkeypatch
 def test_both_views_show_pinned_by_name_then_the_rest_with_files(tmp_path: Path) -> None:
     place = DashboardHome(tmp_path)
     shop = place.project("shop", "Spring shop")
-    pack = artifact(shop, "Winter evidence", pinned=True, description="Test results", tags=["review"], workItem=GOAL)
+    pack = artifact(shop, "Winter evidence", pinned=True, description="Test results", tags=["review"])
+    attach_pack(shop, GOAL, pack)
     (pack / "note.txt").write_bytes(b"x" * 2048)
     artifact(shop, "Summer evidence", identifier="20260502-100200-a002", pinned=True)
     artifact(shop, "Autumn evidence", identifier="20260503-100200-a003")
@@ -1722,12 +1724,13 @@ def test_both_views_show_pinned_by_name_then_the_rest_with_files(tmp_path: Path)
     result = opened(tmp_path, answer=reading, stored=kept, click=(f"pack:{address}/{PACK}",))
     assert result["preview"] == "Winter evidence"
     assert all(word in result["texts"] for word in ("note.txt", "Test results", "2 KB", "Click a file to see it here."))
-    assert any("belongs to Spring shop" in word for word in result["texts"])
+    assert "Spring shop" in result["texts"]
+    assert any("Used by" in word for word in result["texts"])
     assert any("review" in word for word in result["texts"])
     assert result["fileRows"] == ["file-button"]
     pack_detail = next(row.detail for piece in book.view(selection).pieces if isinstance(piece, BoxGrid) for box in piece.columns[0] for row in box.rows if row.id.endswith(PACK))
     assert pack_detail is not None
-    assert "belongs to Spring shop" in drawn_view(pack_detail)
+    assert "Used by" in drawn_view(pack_detail)
     assert "2 KB" in drawn_view(pack_detail)
     assert not any(path.startswith("/dashboard/file") for path, _ in result["requests"])
 
@@ -1792,14 +1795,15 @@ def test_words_and_tags_find_the_same_packs_in_both_views(tmp_path: Path, monkey
 def test_a_pack_opens_from_its_work_item(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, page: str) -> None:
     place = DashboardHome(tmp_path)
     shop = place.project("shop", "Shop work" if page == "goals" else "", "Payment" if page == "goals" else "")
-    artifact(shop, workItem=GOAL, description="Saved measurements")
+    pack_folder = artifact(shop, description="Saved measurements")
     if page == "goals":
+        attach_pack(shop, GOAL, pack_folder)
         milestones = shop / f".legion/state/goals/{GOAL}/milestones"
         for n in range(40):
             dropped = f"20260502-100000-b{n:03d}"
             write_json(milestones / dropped / "milestone.json", item(dropped, f"Old idea {n}", "dropped", goalId=GOAL))
     else:
-        archive_work(shop, "goal", GOAL)
+        archive_work(shop, "goal", GOAL, artifacts=(pack_folder.name,))
     key = repo_key(shop)
     shelf = f"project:{key}/artifacts"
     work = f"project:{key}/{page}"

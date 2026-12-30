@@ -6,7 +6,7 @@ from pydantic import BaseModel, Field
 
 from legion.core._strategy_models import (
     BacklogItem,
-    BacklogStatus,
+    ClosedItem,
     GoalList,
     Milestone,
 )
@@ -98,13 +98,6 @@ class DashboardNeed(BaseModel):
     older: bool  # Not confirmed for so long that it leaves the count.
 
 
-class DashboardBacklogItem(BaseModel):
-    status: BacklogStatus
-    id: str
-    title: str
-    reason: str
-
-
 class ProjectDetails(BaseModel):
     id: str
     roadmap: GoalList
@@ -112,11 +105,12 @@ class ProjectDetails(BaseModel):
     more_milestones: int = Field(exclude=True)
     letters: list[InboxRow] | None
     backlog: int
-    backlog_items: list[DashboardBacklogItem]
+    backlog_items: list[BacklogItem]
     goals_in_work: list[str]
     current_milestones: dict[str, Milestone] = Field(exclude=True)
     milestone_history: dict[str, MilestoneHistory]
     history_count: int | None = Field(default=None, exclude_if=lambda value: value is None)
+    artifact_history: list[ClosedItem] = Field(default_factory=list, exclude=True)
     history: ClosedList | None = Field(default=None, exclude=True)
     backlog_problems: list[str] = Field(default_factory=list, exclude=True)
     opened_backlog: BacklogItem | None = Field(default=None, exclude=True)

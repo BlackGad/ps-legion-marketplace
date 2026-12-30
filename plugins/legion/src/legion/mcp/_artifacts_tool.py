@@ -19,7 +19,7 @@ from legion.services.artifacts import guardian_packs, project_packs
 from legion.services.repository._repository import MISSING_REPOSITORY_SETUP, require_launch
 
 Action = Literal["list", "create", "set", "delete", "add_file", "rename_file", "replace_file", "remove_file"]
-_FIELDS = {"title", "description", "work_item", "tags", "pinned"}
+_FIELDS = {"title", "description", "tags", "pinned"}
 ARGUMENTS = {
     "list": (set(), {"id", "page", "tag"}),
     "create": ({"title"}, _FIELDS - {"title"}),
@@ -35,12 +35,12 @@ ARGUMENTS = {
 def add_artifacts_tool(server: FastMCP) -> None:
     @server.tool(
         description=(
-            "Keep related files together in packs for a project (scope repo, the default) or for yourself (scope guardian, without repo or work_item). "
+            "Keep related files together in packs for a project (scope repo, the default) or for yourself (scope guardian, without repo). "
             "list gives pack IDs, exact file names, tags in use and the folder. create needs a title. set changes only the fields you pass. "
-            "An empty description, work_item or tag list clears that field. add_file and replace_file take either an absolute local path or text. "
+            "An empty description or tag list clears that field. add_file and replace_file take either an absolute local path or text. "
             "For text in add_file, also give a name. "
             "All actions but list and create need id (list takes it to show one pack). rename_file, replace_file and remove_file need the file's exact name, "
-            "rename_file also new_name; add_file with path may omit name. work_item is a goal, milestone or backlog ID, or milestone ID/task number. "
+            "rename_file also new_name; add_file with path may omit name. "
             "Deleting, replacing or removing is final. Ask the owner before deleting a pack or removing a file. tag only continues a paged list."
         ),
         annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=True, openWorldHint=False),
@@ -53,7 +53,6 @@ def add_artifacts_tool(server: FastMCP) -> None:
         id: str | None = None,
         title: str | None = None,
         description: str | None = None,
-        work_item: str | None = None,
         tags: list[str] | None = None,
         pinned: bool | None = None,
         path: str | None = None,
@@ -88,7 +87,7 @@ def add_artifacts_tool(server: FastMCP) -> None:
                 return await finish_in_thread(partial(packs.list, id))
 
             return await paged("artifacts", produce, home=home, scope=[action, id, scope, key, page_launch(caller)], page=page, tag=tag, max_tokens=max_tokens)
-        fields = {"title": title, "description": description, "workItem": work_item, "tags": tags, "pinned": pinned}
+        fields = {"title": title, "description": description, "tags": tags, "pinned": pinned}
         if action == "create":
             return await finish_in_thread(partial(packs.create, **fields))
         assert id is not None

@@ -179,12 +179,12 @@ For `dispatch`, send `action` and its required argument, with optional `abandon`
 
 For memory and strategy tools, `repo` defaults to the server's working directory. For takeover it defaults to the calling Guardian's folder. Use `target.kind` (`goal`, `milestone`, `task`) for goal writes and backlog pick-up. Strategy item shapes are published in the [schema directory](plugins/legion/schemas).
 
-`artifacts` keeps project packs in the main checkout and Guardian packs in the Guardian's folder. `scope` defaults to `repo` and `repo` defaults to the chat folder. Use `scope: guardian` without `repo` or `work_item` for the calling Guardian's own packs. Project lists work without a Guardian launch. Pass the call ID as `session` for Guardian lists and every change.
+`artifacts` keeps project packs in the main checkout and Guardian packs in the Guardian's folder. `scope` defaults to `repo` and `repo` defaults to the chat folder. Use `scope: guardian` without `repo` for the calling Guardian's own packs. Project lists work without a Guardian launch. Pass the call ID as `session` for Guardian lists and every change.
 
 | `artifacts` action | Arguments beyond `scope`, `repo` and `session` |
 | --- | --- |
 | `list` | Optional `id`, `page`, `tag` and `max_tokens`. `tag` continues a page and `tagsInUse` gives the pack tags. |
-| `create` | `title` and optional `description`, `work_item`, `tags` and `pinned`. |
+| `create` | `title` and optional `description`, `tags` and `pinned`. |
 | `set` | `id` and any fields from `create`. A missing or null field keeps its value. An empty description, work item or tag list clears that field. |
 | `delete` | `id`. Ask the owner first. |
 | `add_file` | `id` and either `path` with optional `name` or `text` with `name`. |
@@ -200,7 +200,7 @@ The activity log includes `dispatch: started <id> for <task_key>` for keyed disp
 
 Every goal, milestone, task and backlog item takes `item.artifactIds`, an ordered list of project artifact IDs, with `add` and `set`. Send the whole list. Omit it to leave it as it is and send `[]` to clear it. A newly added ID must exist in the project. `pick_up` hands the list to the new work, and a history file's header holds one list for the item and everything inside.
 
-`goals show` takes a goal, a milestone or a task as `<milestone ID>/<number>`, and `backlog show` one item. The answer can add `artifacts` and `markdown`, each absent when there is nothing to name. A small request's task key is `20000101-000001-0000/<n>`. `artifacts` lists those of the item, then for the milestone and goal above it, each with `id`, `on` (the item it hangs on), `title`, `description`, `day`, `folder` and file names in `files`. A gone or damaged artifact has `missing: true` in place of those details. `markdown` is the full path of the item's notes file when it has a readable one. Lists carry `artifactIds` only.
+`goals show` takes a goal, a milestone or a task as `<milestone ID>/<number>`, and `backlog show` one item. The answer can add `artifacts` and `markdown`, each absent when there is nothing to name. A small request's task key is `20000101-000001-0000/<n>`. `artifacts` lists those of the item, then for the milestone and goal above it, each with `id`, `on` (the item it hangs on), `title`, `description`, `day`, `folder` and file names in `files`. A gone or damaged artifact has `missing: true` in place of those details. `markdown` is the full path of the item's notes file when it has a readable one. Lists carry `artifactIds` only. The text view of `show` prints each artifact title and folder, or its ID with “missing”.
 
 Goal reads include the optional `stage` on each milestone. Use `goals_write` with action `set` and the milestone ID, read revision, and new `stage` in `item`. Waiting and paused milestones retain it. Planned, done and dropped milestones have no stage. [Stage names](plugins/legion/skills/legion-overseer/references/milestone-flow.md)
 

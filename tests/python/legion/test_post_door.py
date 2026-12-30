@@ -1622,7 +1622,7 @@ def pin_pack(
 def test_the_star_changes_only_the_pin(artifact_browser: ArtifactBrowser, monkeypatch: pytest.MonkeyPatch) -> None:
     _, shop, folder, _, _ = artifact_browser
     index = folder / "index.json"
-    values = {"title": "Evidence", "description": "Sample notes", "tags": ["notes"], "workItem": PACK}
+    values = {"title": "Evidence", "description": "Sample notes", "tags": ["notes"]}
     write_json(index, values)
     sample = folder / "sample.txt"
     sample.write_bytes(b"evidence")

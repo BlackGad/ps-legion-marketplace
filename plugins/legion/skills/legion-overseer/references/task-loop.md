@@ -115,7 +115,7 @@ Use [pending results](pending-results.md) to wait. `legion wait <id>` reconciles
 
 ### Settle and close
 
-When a research run is settled, put its report in a [pack](artifacts.md).
+When a research run is settled, put its report in a [pack](artifacts.md) and attach it to the work.
 
 Any Guardian session with current base context can settle a projectless run. A run for a project also requires that project’s current context. Goals and backlog writes can continue during result transfer and cleanup. Keep its ID, worktree and outputs reserved in the handoff until settlement. Use the runner's collected result when available. If a named run is lost or stopped (including by an update), or reports pending collection or cleanup, use `dispatch` with `action: collect` and the ID. From the shell, run `legion mcp dispatch -p action collect -p id <id>`. When `data.state` is `unreachable`, retry after connectivity returns or Docker confirms the stop or cleanup. When it is `active`, wait before retrying. Keep the reservations in either case. A late result can settle as done or failed. A stopped run keeps its stop reason and can return sealed diagnostics. For an unsettled result, follow [remote collection](https://github.com/BlackGad/ps-legion-marketplace/blob/main/docs/reference.md#collect-a-remote-result) and report unconfirmed cleanup to the owner. Ask the owner before abandoning an indeterminate result with `abandon: true` or `legion mcp dispatch -p action collect -p id <id> -p abandon true`. Explain that abandonment releases the reservation and ends collection. If the run's repository or a target folder is missing and the result is already sealed, Legion reports unconfirmed cleanup and leaves the copy for manual recovery.
 

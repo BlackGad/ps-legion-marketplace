@@ -306,7 +306,7 @@ def test_history_days_follow_the_day_the_work_was_finished(tmp_path: Path) -> No
 
     reading = closed_list(tmp_path)
     assert not reading.problems
-    rows = history_rows(ProjectDetails.model_construct(id="shop", history=reading), date(2020, 12, 30))
+    rows = history_rows(ProjectDetails.model_construct(id="shop", history=reading), date(2020, 12, 30), {})
     assert [row.tally for row in rows if row.day == "2020-12-29"] == ["23:55", "", "", ""]
     assert list(dict.fromkeys(row.day for row in rows if "week" in row.tags)) == ["2020-12-30", "2020-12-29", "2020-12-24"]
     assert [(row.group_label, row.title) for row in rows] == [
@@ -334,7 +334,7 @@ def test_history_week_uses_calendar_days_over_the_spring_clock_change(tmp_path: 
         history_file(folder, 2, "After the jump", after, after)
         history_file(folder, 3, "One day too old", local_time("2020-03-28T23:59"))
         details = ProjectDetails.model_construct(id="shop", history=closed_list(tmp_path))
-        after_jump, before_jump, saturday = history_rows(details, date(2020, 4, 4))
+        after_jump, before_jump, saturday = history_rows(details, date(2020, 4, 4), {})
         assert after_jump.day == before_jump.day == "2020-03-29"
         assert "week" in after_jump.tags
         assert [after_jump.tally, before_jump.tally] == ["04:00", "02:59"]
@@ -2886,7 +2886,7 @@ def test_terminal_goal_preview_at_100_columns(place: DashboardHome, monkeypatch:
     earlier = "20260501-100000-b000"
     write_json(folder / earlier / "milestone.json", item(earlier, "Catalogue", "done", goalId=GOAL, description="Customers see the products."))
     write_tasks(folder / MILESTONE, GOAL, MILESTONE, [("1", "Card form", "active", None)])
-    artifact(shop, "A long title for the payment evidence pack", workItem=GOAL)
+    attach_pack(shop, GOAL, artifact(shop, "A long title for the payment evidence pack"))
 
     def check(pipe: PipeInput, see: Callable[[str], list[str]]) -> None:
         see("Catalogue")
@@ -3087,13 +3087,14 @@ def test_line_breaks_of_the_owner_stay(place: DashboardHome) -> None:
 
 def test_the_terminal_shows_history_words_before_artifacts(place: DashboardHome) -> None:
     shop = place.project("shop")
-    artifact(shop, workItem=GOAL)
+    artifact(shop)
     folder = shop / ".legion/state/history"
     folder.mkdir(parents=True)
     name = "20260719-1000-backlog-idea.md"
     (folder / name).write_bytes(
         f'---\r\nlegion-history: 1\r\nkind: "backlog"\r\nid: "{GOAL}"\r\ntitle: "Idea"\r\noutcome: "dropped"\r\n'
-        'closed: "2026-07-19T10:00:00Z"\r\nparkedBecause: "*Wait*\\nsecond line"\r\n---\r\n> **Keep**\r\n>\r\n> - This\r\n'.encode(),
+        'closed: "2026-07-19T10:00:00Z"\r\nparkedBecause: "*Wait*\\nsecond line"\r\n'
+        f'artifactIds: ["{PACK}"]\r\n---\r\n> **Keep**\r\n>\r\n> - This\r\n'.encode(),
     )
     address = f"{repo_key(shop)}/history"
     book = DashboardPage(report(place), color=False).read(f"{address}/{name}")
@@ -3115,11 +3116,25 @@ def artifact(folder: Path, title: str = "Evidence", *, identifier: str = PACK, *
     return pack
 
 
-def archive_work(shop: Path, kind: str, identifier: str, inside: str = "") -> None:
+def attach_pack(shop: Path, key: str, pack: Path) -> None:
+    state = shop / ".legion/state"
+    candidates = [state / "goals" / key / "goal.json", state / "backlog" / f"{key}.json"]
+    if "/" in key:
+        milestone, number = key.split("/")
+        candidates.extend(state.glob(f"goals/*/milestones/{milestone}/tasks/{number}.json"))
+    else:
+        candidates.extend(state.glob(f"goals/*/milestones/{key}/milestone.json"))
+    [path] = [path for path in candidates if path.is_file()]
+    data = json.loads(path.read_bytes())
+    data.setdefault("artifactIds", []).append(pack.name)
+    write_json(path, data)
+
+
+def archive_work(shop: Path, kind: str, identifier: str, inside: str = "", *, artifacts: tuple[str, ...] = ()) -> None:
     folder = shop / ".legion/state/history"
     folder.mkdir(exist_ok=True, parents=True)
     (folder / f"20260719-1000-{kind}-fixture.md").write_text(
-        f'---\nlegion-history: 1\nkind: "{kind}"\nid: "{identifier}"\ntitle: "Shop work"\noutcome: "done"\nclosed: "2026-07-19T10:00:00Z"\n---\n{inside}',
+        f'---\nlegion-history: 1\nkind: "{kind}"\nid: "{identifier}"\ntitle: "Shop work"\noutcome: "done"\nclosed: "2026-07-19T10:00:00Z"\nartifactIds: {json.dumps(artifacts)}\n---\n{inside}',
         encoding="utf-8",
     )
 
@@ -3144,7 +3159,7 @@ def test_open_work_items_show_their_artifacts(place: DashboardHome) -> None:
     for index, (identifier, title) in enumerate(
         [(GOAL, "Shop notes"), (MILESTONE, "Payment notes"), (MILESTONE, "Payment diagram"), (f"{MILESTONE}/1", "Receipt notes"), (backlog, "Gift card notes"), (dropped, "Old notes")]
     ):
-        artifact(shop, title, identifier=f"20260503-100000-a00{index}", workItem=identifier)
+        attach_pack(shop, identifier, artifact(shop, title, identifier=f"20260503-100000-a00{index}"))
 
     key = repo_key(shop)
     book = DashboardPage(report(place), color=False).read(key)
@@ -3174,42 +3189,40 @@ def test_open_work_items_show_their_artifacts(place: DashboardHome) -> None:
     assert "Consider this later." in backlog_panel
     assert "Artifacts\nGift card notes" in backlog_panel
     artifacts = browser_read(place, f"{key}/artifacts")["display"]["artifacts"]["rows"]
-    assert any(pack["title"] == "Old notes" for pack in artifacts)
+    old = next(pack for pack in artifacts if pack["title"] == "Old notes")
+    assert [user["title"] for user in old["usedBy"]] == ["Old idea"]
 
 
 @pytest.mark.parametrize(("kind", "identifier"), [("goal", GOAL), ("task", f"{MILESTONE}/1"), ("backlog", GOAL)])
 def test_a_work_item_lists_its_packs_after_it_is_closed(place: DashboardHome, kind: str, identifier: str) -> None:
     shop = place.project("shop")
-    pack = artifact(shop, workItem=identifier)
-    archive_work(shop, kind, identifier)
+    pack = artifact(shop)
+    archive_work(shop, kind, identifier, artifacts=(pack.name,))
     assert "Artifacts\nEvidence" in pack_history_panel(place, shop)
     assert pack.is_dir()
 
 
-def test_a_milestone_in_history_lists_only_its_own_packs(place: DashboardHome) -> None:
-    shop = place.project("shop")
-    artifact(shop, "Task evidence", workItem=f"{MILESTONE}/1")
-    artifact(shop, "Milestone evidence", identifier="20260501-100300-a003", workItem=MILESTONE)
-    archive_work(shop, "milestone", MILESTONE)
-    (shop / ".legion/state/history/goals-2026.md").write_text(f"| {MILESTONE[:-1]} | milestone | Short ID | - | 2026-01-01 | done | - | - |\n", encoding="utf-8")
+def test_history_uses_its_header_even_when_another_item_has_the_same_id(place: DashboardHome) -> None:
+    shop = place.project("shop", "Shop goal", "Payment")
+    attach_pack(shop, MILESTONE, artifact(shop, "Live evidence"))
+    archived = artifact(shop, "Past evidence", identifier="20260501-100300-a003")
+    archive_work(shop, "milestone", MILESTONE, artifacts=(archived.name,))
     panel = pack_history_panel(place, shop)
-    assert "Milestone evidence" in panel
-    assert "Task evidence" not in panel
-    assert "evidence" not in pack_history_panel(place, shop, "Short ID")
+    assert "Past evidence" in panel
+    assert "Live evidence" not in panel
 
 
-def test_packs_of_items_closed_inside_a_goal_stay_on_the_artifacts_page(place: DashboardHome) -> None:
+def test_a_pack_names_its_users_in_the_backlog_and_history(place: DashboardHome) -> None:
     shop = place.project("shop")
-    artifact(shop, "Goal evidence", workItem=GOAL)
-    artifact(shop, "Task evidence", identifier="20260501-100300-a003", workItem=f"{MILESTONE}/1")
-    artifact(shop, "Milestone evidence", identifier="20260501-100300-a004", workItem=MILESTONE)
-    archive_work(shop, "goal", GOAL, f'## Inside\n### Milestone: Payment\n- id: "{MILESTONE}"\n#### Task 1: Receipt\n- id: "{MILESTONE}/1"\n')
-    panel = pack_history_panel(place, shop)
-    assert "Goal evidence" in panel
-    assert "Task evidence" not in panel
-    assert "Milestone evidence" not in panel
+    pack = artifact(shop)
+    backlog = "20260502-100100-c001"
+    write_json(shop / f".legion/state/backlog/{backlog}.json", item(backlog, "Gift cards", "open", origin="owner", reason="Later."))
+    attach_pack(shop, backlog, pack)
+    archive_work(shop, "task", f"{MILESTONE}/1", artifacts=(pack.name,))
     reading = browser_read(place, f"{repo_key(shop)}/artifacts")
-    assert {pack["title"] for pack in reading["display"]["artifacts"]["rows"]} == {"Goal evidence", "Task evidence", "Milestone evidence"}
+    [row] = reading["display"]["artifacts"]["rows"]
+    assert [user["title"] for user in row["usedBy"]] == ["Gift cards", "Shop work"]
+    assert row["usedBy"][1]["place"].endswith("/history/20260719-1000-task-fixture.md")
 
 
 def terminal_project(place: DashboardHome, monkeypatch: pytest.MonkeyPatch, check: Callable[[PipeInput, Callable[[str], list[str]]], None], *, columns: int, rows: int, interval: float = 2) -> None:

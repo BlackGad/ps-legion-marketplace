@@ -407,10 +407,10 @@ def dashboard_view(data: Dashboard, *, by: str) -> View:
     return View(pieces)
 
 
-def _page(cells: WorkCells, project: DashboardProject, page: str, details: ProjectDetails, packs: PacksByItem) -> View:
+def _page(cells: WorkCells, project: DashboardProject, page: str, details: ProjectDetails, packs: PacksByItem, artifact_links: dict[str, dict[str, str]]) -> View:
     failed = False
     if page == "history":
-        body = BoxGrid([[history_box(details, packs, cells.data.read_at.astimezone().date())]])
+        body = BoxGrid([[history_box(details, artifact_links, cells.data.read_at.astimezone().date())]])
         if details.history is not None:
             opened = details.history.opened
             failed = bool(opened.problem and not opened.missing) if opened else bool(details.history.problems)
@@ -489,7 +489,7 @@ def dashboard_book(data: Dashboard, *, limits: DashboardLimits | None = None) ->
             return View([Lines([Cell(f"{group.name} › Artifacts", role="id")]), *artifacts_view(data, artifacts)], read_failed=failed, failed_openers=failed_openers)
         if details and selected in pages:
             project, page = pages[selected]
-            return _page(cells, project, page, details, packs)
+            return _page(cells, project, page, details, packs, artifacts.links)
         return _focus(cells, groups[selected], packs) if selected in groups else _all(cells, "project", limits=limits)
 
     return WidgetBook(entries, view)

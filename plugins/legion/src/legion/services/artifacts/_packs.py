@@ -29,7 +29,6 @@ from legion.core._home import (
 from legion.core._regular_file import NotRegularFileError, open_regular, plain_local_path
 from legion.core._strategy_models import (
     Description,
-    TaskKey,
     TimestampId,
     Title,
 )
@@ -51,13 +50,11 @@ _LARGE_FILE = "This file is larger than 100 MiB. Keep it elsewhere and write in 
 _BAD_NAME = 'This name cannot be used for a file. Use up to 100 characters without / \\ : * ? " < > |, without a dot or space at the start or end.'
 _INDEX_NAME = "This name belongs to the pack itself. Choose another one."
 _TAKEN = "The pack already has a file with this name. Replace that file or choose another name."
-_GUARDIAN_WORK = "A Guardian's own pack belongs to no project, so it has no work item."
 BUSY = "Another session is changing files here. Try again."
 _INVALID_FIELDS = {
     "title": "Give the pack a title of 1 to 60 characters on one line.",
     "description": "Keep the description on one line, up to 200 characters. Put longer text in a file.",
     "tags": "A tag is one word of up to 30 letters, digits or hyphens. A pack has at most 10 tags.",
-    "workItem": "Give the ID of a goal, milestone or backlog item, or a task as milestone ID/number.",
 }
 
 
@@ -66,7 +63,6 @@ class _Index(BaseModel):
 
     title: Title
     description: Description | None = None
-    work_item: TimestampId | TaskKey | None = Field(None, alias="workItem")
     tags: Annotated[list[Annotated[str, Field(pattern=r"^[\p{L}\p{M}\p{Nd}-]{1,30}$")]], Field(max_length=10)] = Field(default_factory=list)
     pinned: bool = False
 
@@ -228,8 +224,6 @@ class Packs:
                 if len(data) > _INDEX_LIMIT:
                     raise ValueError
                 index = _Index.model_validate_json(data)
-            if self.guardian and index.work_item is not None:
-                raise ValueError
         except (OSError, ValueError):
             note = " Look at the file before you change this pack." if changing else ""
             raise ValueError(f"The index of pack {folder.name} is damaged.{note}") from None
@@ -345,11 +339,9 @@ class Packs:
             return self._save(folder, updated, entries, fields, changed=updated != index)
 
     def _updated(self, values: dict[str, object], fields: dict[str, object]) -> _Index:
-        if fields.get("workItem") not in (None, "") and self.guardian:
-            raise ValueError(_GUARDIAN_WORK)
         for key, value in fields.items():
             if value is not None:
-                values[key] = None if key in {"description", "workItem"} and value == "" else value
+                values[key] = None if key == "description" and value == "" else value
         if isinstance(tags := fields.get("tags"), list):
             if len(tags) > 10:
                 raise ValueError(_INVALID_FIELDS["tags"])

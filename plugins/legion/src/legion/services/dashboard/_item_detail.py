@@ -10,7 +10,7 @@ from legion.core._strategy_models import (
     Task,
 )
 from legion.services.strategy._places import Places
-from legion.services.strategy._read import StrategyError, state_folder
+from legion.services.strategy._read import StrategyError, roadmap_items, state_folder
 
 _QUOTE = r"(?m)^>(?: |(?=\r?$))"
 
@@ -46,12 +46,12 @@ def work_key(item: Goal | Milestone | Task) -> str:
     return f"goal:{item.id}"
 
 
+def roadmap_item(roadmap: GoalList, key: str) -> Goal | Milestone | Task | None:
+    return next((item for item in roadmap_items(roadmap) if work_key(item) == key), None)
+
+
 def opened_words(repo: Path, roadmap: GoalList, key: str) -> dict[str, str]:
-    goals = [goal for goal in roadmap.goals if goal.status not in ("done", "dropped")]
-    milestones = [*roadmap.milestones, *(milestone for goal in goals for milestone in goal.milestones or [])]
-    milestones = [milestone for milestone in milestones if milestone.status != "dropped"]
-    tasks = [*roadmap.tasks, *(task for milestone in milestones for task in milestone.tasks or [])]
-    item = next((item for item in [*goals, *milestones, *tasks] if work_key(item) == key), None)
+    item = roadmap_item(roadmap, key)
     if item is None:
         return {}
     kind = key.partition(":")[0]

@@ -102,13 +102,12 @@ def test_a_pack_starts_with_its_index_and_takes_files_and_text(project: Project,
 
 
 def test_set_changes_only_the_given_fields_and_clears_empty_ones(project: Project) -> None:
-    created = project.call("create", title="Report", description="The evidence", work_item=f"{PACK_ID}/1", tags=["#Review", "Review", "docs"], pinned=True)
+    created = project.call("create", title="Report", description="The evidence", tags=["#Review", "Review", "docs"], pinned=True)
     identifier = created["pack"]["id"]
     assert created["tagsInUse"] == ["docs", "review"]
-    assert created["pack"]["workItem"] == f"{PACK_ID}/1"
     project.call("set", id=identifier, title=None, tags=None, pinned=False)
-    assert project.index(identifier) == {"title": "Report", "description": "The evidence", "workItem": f"{PACK_ID}/1", "tags": ["review", "docs"], "pinned": False}
-    cleared = project.call("set", id=identifier, description="", work_item="", tags=[])
+    assert project.index(identifier) == {"title": "Report", "description": "The evidence", "tags": ["review", "docs"], "pinned": False}
+    cleared = project.call("set", id=identifier, description="", tags=[])
     assert cleared["tagsInUse"] == []
     assert project.index(identifier) == {"title": "Report", "tags": [], "pinned": False}
     assert project.call("set", id=identifier) == {"pack": cleared["pack"]}
@@ -446,7 +445,6 @@ def test_a_linked_worktree_writes_to_the_main_checkout(project: Project, tmp_pat
 def test_a_guardian_keeps_packs_outside_any_project(project: Project) -> None:
     project.call("list", scope="guardian", error="A Guardian's own packs belong to no project. Leave out repo, or use scope repo.")
     arguments = {"scope": "guardian", "repo": None}
-    project.call("create", title="Notes", work_item=PACK_ID, error="A Guardian's own pack belongs to no project, so it has no work item.", **arguments)
     identifier = project.call("create", title="Notes", **arguments)["pack"]["id"]
     listed = project.call("list", **arguments)
     assert listed["folder"] == str(project.home / ".legion/guardians/river/docs")

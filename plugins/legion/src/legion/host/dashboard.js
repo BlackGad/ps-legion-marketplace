@@ -938,9 +938,14 @@ async function pinPack(pack, keyboard) {
 }
 
 function fileListPreview(preview, row) {
-  const meta = [row.value, row.date];
-  if (row.usedBy?.length) meta.push("belongs to " + row.usedBy.join(", "));
-  element("p", preview, meta.join(" · "), "muted");
+  const meta = element("p", preview, [row.value, row.date].join(" · "), "muted");
+  if (row.usedBy?.length) element("span", meta, " · Used by ");
+  row.usedBy?.forEach((user, index) => {
+    if (index) element("span", meta, ", ");
+    const parts = user.place.split("/"), shelf = parts.slice(0, 2).join("/");
+    const id = parts[1] === "history" ? "history:" : parts[1] === "backlog" ? "backlog:" + parts[2] : parts.slice(2).join("/");
+    button(meta, "artifact-user:" + user.place, user.title, () => choose("project:" + shelf, {id, place:user.place, source:id}), "artifact-user");
+  });
   if (row.subtitle) element("p", preview, row.subtitle);
   const chosen = addresses[1], file = row.files?.find(file => "file:" + file.address === chosen?.id);
   if (chosen && !file) {
@@ -1084,7 +1089,7 @@ function historyPreview(preview, row) {
     else element(line.role === "strong" ? "h4" : "div", preview, line.text, "history-text");
   }
   if (!loaded && row.place) element("p", preview, historyPage.failed === row.place ? historyPage.problem : "Loading…", "muted history-loading preview-loading");
-  packLinks(itemPacks(row.item), preview);
+  packLinks(row.packs, preview);
 }
 
 const rangeEditor = element("div", view, null, "history-range");
