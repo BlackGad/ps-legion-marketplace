@@ -128,7 +128,7 @@ def test_show_loads_every_started_milestone(tmp_path: Path) -> None:
     seed(tmp_path)
     folder = tmp_path / f".legion/state/goals/{GOAL}/milestones/{REVIEW}"
     write_json(folder / "milestone.json", item(REVIEW, "Review", "waiting", waitingOn="Reviewer", goalId=GOAL))
-    report = goals_show(tmp_path, GOAL)
+    report, _ = goals_show(tmp_path, GOAL)
     assert report.goal
     assert [(m.id, m.queue, len(m.tasks or [])) for m in (report.goal.milestones or [])[:2]] == [(DOCS, "current", 4), (REVIEW, "current", 1)]
 

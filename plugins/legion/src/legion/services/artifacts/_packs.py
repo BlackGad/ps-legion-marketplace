@@ -285,6 +285,15 @@ class Packs:
             raise ValueError(_NO_PACK)
         return {"folder": str(self.folder), "packs": [pack[-1] for pack in sorted(packs)], "tagsInUse": sorted(tags), "problems": problems}
 
+    # One pack without reading the others; None when it is gone or damaged.
+    def find(self, identifier: str) -> dict[str, object] | None:
+        try:
+            folder = self._path(identifier)
+            entries = _entries(folder)
+            return self._pack(folder, self._index(folder, entries, changing=False), entries)
+        except (OSError, ValueError):
+            return None
+
     def read(self, identifier: str, name: str) -> tuple[bytes | None, str | None]:
         try:
             self._check_folder()

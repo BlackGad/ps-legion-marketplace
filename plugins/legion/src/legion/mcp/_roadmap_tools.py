@@ -56,7 +56,8 @@ async def _read_strategy(
 
 def add_roadmap_tools(server: FastMCP, home: Path | None) -> None:
     @server.tool(
-        description="List goals with finished milestone task counts, or show a goal by id or unique title part, or a milestone by exact id. Includes file tags. Use all=true to read history.",
+        description="List goals with finished milestone task counts, or show a goal by id or unique title part, a milestone by exact id, "
+        "or a task by milestone ID/number. A show names the item's artifacts and notes file. Includes file tags. Use all=true to read history.",
         annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False),
     )
     async def goals(

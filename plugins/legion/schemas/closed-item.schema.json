@@ -31,6 +31,13 @@
       "default": "",
       "type": "string"
     },
+    "artifactIds": {
+      "items": {
+        "pattern": "^\\d{8}-\\d{6}-[0-9a-f]{4}$",
+        "type": "string"
+      },
+      "type": "array"
+    },
     "file": {
       "anyOf": [
         {

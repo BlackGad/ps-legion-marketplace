@@ -9,6 +9,7 @@ from typing import (
 from pydantic import (
     BaseModel,
     ConfigDict,
+    Field,
     ValidationError,
     field_validator,
 )
@@ -17,6 +18,7 @@ from pydantic.alias_generators import to_camel
 from legion.core._strategy_models import (
     NO_GOAL,
     NO_MILESTONE,
+    ArtifactIds,
     BacklogStatus,
     Description,
     External,
@@ -63,6 +65,7 @@ class Item(BaseModel):
     title: Title | None = None
     description: Description | None = None
     external: External | None = None
+    artifact_ids: ArtifactIds = Field(default_factory=list)
     status: WorkStatus | BacklogStatus | None = None
     goal_id: TimestampId | None = None
     milestone_id: TimestampId | None = None
@@ -95,16 +98,16 @@ class Target(BaseModel):
     order: list[ItemId] | None = None
 
 
-WORK = "title? description? external? fromBacklog? waitingOn? stage? goalId? milestoneId? result? finishedAt? pauseNote? pausedAt?"
-PARKED = "title? external? origin? reason?"
+WORK = "title? description? external? artifactIds? fromBacklog? waitingOn? stage? goalId? milestoneId? result? finishedAt? pauseNote? pausedAt?"
+PARKED = "title? external? artifactIds? origin? reason?"
 SOURCE = "kind? goalId? milestoneId?"
 # Each row lists item, target and other keys. A trailing ? marks optional keys.
 _WRITE_FIELDS = {
     "goals": {
         "add": {
-            "goal": ("title description external?", "kind", "intent why?"),
-            "milestone": ("title description external?", "kind goalId?", "intent why?"),
-            "task": ("title description", "kind goalId? milestoneId? number?", "intent?"),
+            "goal": ("title description external? artifactIds?", "kind", "intent why?"),
+            "milestone": ("title description external? artifactIds?", "kind goalId?", "intent why?"),
+            "task": ("title description artifactIds?", "kind goalId? milestoneId? number?", "intent?"),
         },
         "set": {"": (f"id revision status? {WORK}", SOURCE, "")},
         "move": {
@@ -118,7 +121,7 @@ _WRITE_FIELDS = {
         },
     },
     "backlog": {
-        "add": {"": ("title origin reason external?", "", "intent")},
+        "add": {"": ("title origin reason external? artifactIds?", "", "intent")},
         "set": {"": (f"id revision status? {PARKED}", "", "")},
         "move": {"": (f"id revision status {PARKED} result?", "", "why?")},
         "reorder": {"": ("", "order", "")},
@@ -328,6 +331,7 @@ def input_schema(group: Group) -> Schema:
     target["milestoneId"]["description"] = "With no goal, names a milestone on its own. A task with neither parent is a small request."
     target["number"] = {**task_ref, "description": "Required for a task in a milestone. Omit for a small request and send intent."}
     fields["id"] = time_ref.copy()
+    fields["artifactIds"]["description"] = "Project artifacts, the whole list. [] clears."
     target["order"]["items"] = time_ref
     if group == "goals":
         properties["force"] = {
