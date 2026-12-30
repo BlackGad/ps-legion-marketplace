@@ -291,7 +291,7 @@ In the terminal, browser and printed dashboard, roadmap problems give one line p
 
 The dashboard is meant for this computer, not for the internet. A fixed port opened through a tunnel or a proxy can expose it, and whoever then has the view key can read project names, tasks and open questions.
 
-The [local door](service.md#the-local-door) serves the dashboard on this computer using the service's current port. Options → Service → Port sets the preferred port for the next start. A new tab still needs an opening code. The command opens the default browser and ends.
+The [local door](service.md#the-local-door) serves the dashboard on this computer using the service's current port. Saving a port under Options → Service → Port restarts the service through its login entry. Open the dashboard again after a restart. A new tab needs an opening code. The command opens the default browser and ends.
 
 ```mermaid
 sequenceDiagram

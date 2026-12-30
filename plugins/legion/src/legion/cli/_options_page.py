@@ -1,7 +1,9 @@
 from collections.abc import Callable, Sequence
 from dataclasses import replace
 from functools import partial
+from importlib import import_module
 from pathlib import Path
+from time import monotonic
 from typing import Literal
 
 from legion.cli._finished_letters_option import FinishedLettersOption
@@ -16,7 +18,7 @@ from legion.console import (
 )
 from legion.console._action_group import ActionGroup
 from legion.console._page import Page
-from legion.core import _settings_io
+from legion.core import _service_contract, _settings_io
 from legion.core._member_mode import (
     FULL_ACCESS,
     LIMITED,
@@ -35,7 +37,6 @@ from legion.host._service_folder import ServiceFolder
 _ROLES: list[Literal["overseer", "member"]] = ["member", "overseer"]
 _CUSTOM = "Custom"
 _PORT_INPUT = f"Enter a port from {MIN_SERVICE_PORT} to {MAX_SERVICE_PORT}, or leave it empty for automatic."
-_PORT_TIMING = "Counts from the next service start."
 
 
 def _parse_port(value: str) -> int | None:
@@ -57,7 +58,6 @@ class OptionsPage:
         self.home = home
         self.tools = tools
         self.finished_letters = finished_letters
-        self.host = HostClient(ServiceFolder(home))
         self.color = color
         self.selected = ""
 
@@ -120,28 +120,51 @@ class OptionsPage:
         row = Action(letters.id, Cell(letters.label.ljust(width), role="hint"), run, [Cell(letters.value(), role="side")], enter="Change", help=letters.hint)
         port = str(settings.service_port) if settings.service_port is not None else "Automatic"
         cells = [Cell(port if readable else "unknown", role="side")]
-        if warning := self.host.port_warning():
-            cells.append(Cell(warning, role="low"))
-        port_row = Action("service-port", Cell("Port".ljust(width), role="hint"), partial(self.run_row, "service-port", self.change_port), cells, enter="Change", help=_PORT_TIMING)
+        port_row = Action("service-port", Cell("Port".ljust(width), role="hint"), partial(self.run_row, "service-port", self.change_port), cells, enter="Change")
         groups.extend([ActionGroup([row], "Letters"), ActionGroup([port_row], "Service")])
         return [replace(group, actions=[replace(action, help=f"    {action.help.lstrip()}") if action.help else action for action in group.actions]) for group in groups]
 
     def change_port(self) -> str:
         try:
             current = _settings_io.load_or_empty(self.home).service_port
-            view = View([Section("Options / Service / Port"), Lines([_PORT_INPUT, _PORT_TIMING])])
+            view = View([Section("Options / Service / Port"), Lines([_PORT_INPUT])])
             typed = Page(view, color=self.color).read("" if current is None else str(current), prefill=True, validate=_parse_port)
             if typed is None:
                 return ""
             port = _parse_port(typed)
             with _settings_io.writer(self.home, require_existing=False):
                 settings = _settings_io.load_or_empty(self.home)
-                if settings.service_port == port:
-                    return ""
-                _settings_io.save_locked(self.home, settings.model_copy(update={"service_port": port}))
+                if settings.service_port != port:
+                    _settings_io.save_locked(self.home, settings.model_copy(update={"service_port": port}))
         except _settings_io.SettingsError as error:
             return str(error)
-        return _PORT_TIMING
+        try:
+            host = import_module("legion.host._container")
+        except ModuleNotFoundError:
+            return _service_contract.PORT_UNCONFIRMED
+        message: str | None = None
+        client = HostClient(ServiceFolder(self.home))
+        deadline: float | None = None
+
+        def restart() -> bool:
+            nonlocal deadline, message
+            try:
+                if deadline is None:
+                    with host.build_container(client.folder.home) as container:
+                        failure = container.require(host.HostCommands).restart_port()
+                    if failure is not None:
+                        message = failure
+                        return True
+                    deadline = monotonic() + 5
+                if client.status().code == 0:
+                    message = f"Legion restarted on port {client.folder.read().port}."
+                    return True
+            except (OSError, ValueError):
+                return True
+            return monotonic() >= deadline
+
+        Page(View([Section("Options / Service / Port"), Lines(["Restarting the Legion service..."])]), color=self.color).watch(restart, cancellable=False)
+        return message or client.port_problem() or _service_contract.PORT_UNCONFIRMED
 
     def change_access(self, access: str) -> str:
         try:

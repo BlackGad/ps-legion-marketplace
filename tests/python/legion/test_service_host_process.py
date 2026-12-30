@@ -5,12 +5,19 @@ import socket
 import subprocess
 import sys
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
+from ps.di import DI, Priority
+from ps.service import Service, ServiceStatus
+from legion.cli._finished_letters_option import FinishedLettersOption
+from legion.cli._options_page import OptionsPage, Page
 from legion.core._home import repo_key, settings_path
 from legion.core._stop_event import registered
+from legion.host import _container
+from legion.host._host_client import HostClient
 from legion.services.sessions._session_store import SessionStore
 from post_fixtures import caller, mailbox
 from waiting import eventually
@@ -128,29 +135,32 @@ def test_service_recovers_after_process_is_killed(service_env: dict[str, str], t
         assert replacement.wait(timeout=10) == 0  # wait-ok: explicit child exit after a successful stop
 
 
-def test_service_retries_the_chosen_port_after_fallback_and_reuses_it_on_restart(service_env: dict[str, str], tmp_path: Path) -> None:
-    path = settings_path(tmp_path)
-    path.parent.mkdir(parents=True)
+def test_options_restarts_the_service_on_a_free_port(service_env: dict[str, str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     address = tmp_path / ".legion/service/address.json"
-    with socket.socket() as taken:
-        # Windows can show a firewall prompt for a wildcard listener. The unit test covers that bind case.
-        taken.bind(("127.0.0.1" if sys.platform == "win32" else "", 0))
-        taken.listen()
-        choice = taken.getsockname()[1]
-        path.write_text(json.dumps({"schemaVersion": 1, "agents": [], "service_port": choice}), encoding="utf-8")
-        with running_host(service_env) as process:
-            active = json.loads(address.read_bytes())["address"]
-            assert active != f"127.0.0.1:{choice}"
-            assert f"At the last start port {choice} was taken or blocked. Using port {active.split(':')[1]}." in command(service_env, "status").stdout
-            assert command(service_env, "stop").returncode == 0
-            assert process.wait(timeout=10) == 0  # wait-ok: explicit child exit after a successful stop
+    with running_host(service_env) as original, ExitStack() as processes:
+        with socket.socket() as free:
+            free.bind(("127.0.0.1", 0))
+            choice = free.getsockname()[1]
+        login = Mock(spec=Service)
+        login.status.return_value = ServiceStatus.REGISTERED
+        login.stop.side_effect = lambda: command(service_env, "stop").check_returncode()
+        login.register.side_effect = lambda: processes.enter_context(running_host(service_env))
+        build_container = _container.build_container
 
-    for _ in range(2):
-        with running_host(service_env) as process:
-            assert json.loads(address.read_bytes()) == {"address": f"127.0.0.1:{choice}"}
-            assert "was taken or blocked" not in command(service_env, "status").stdout
-            assert command(service_env, "stop").returncode == 0
-            assert process.wait(timeout=10) == 0  # wait-ok: explicit child exit after a successful stop
+        def with_fake_login(home: Path) -> DI:
+            container = build_container(home)
+            container.register(Service, priority=Priority.HIGH).factory(lambda: login)
+            return container
+
+        monkeypatch.setattr(_container, "build_container", with_fake_login)
+        monkeypatch.setattr(HostClient, "health", lambda client: client.folder.read().health)
+        monkeypatch.setattr(Page, "read", lambda *_args, **_kwargs: str(choice))
+        monkeypatch.setattr(Page, "watch", lambda _page, done, **_kwargs: eventually(done, "Options to confirm the restart"))
+        page = OptionsPage(tmp_path, [], Mock(spec=FinishedLettersOption), color=False)
+        assert page.change_port() == f"Legion restarted on port {choice}."
+        assert json.loads(settings_path(tmp_path).read_bytes())["service_port"] == choice
+        eventually(lambda: original.poll() == 0, "original service exited")
+        assert json.loads(address.read_bytes()) == {"address": f"127.0.0.1:{choice}"}
 
 
 @pytest.mark.parametrize("signal_name", ["CTRL_BREAK_EVENT"] if sys.platform == "win32" else ["SIGTERM", "SIGINT", "SIGHUP"])

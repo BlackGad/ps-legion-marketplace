@@ -71,29 +71,44 @@ def host(tmp_path: Path, runner: FakeRunner) -> Host:
     return Host(ServiceFolder(tmp_path), runner)
 
 
-@pytest.mark.parametrize(("preferred", "answers"), [(None, False), (49152, False), (49152, True)])
-def test_service_checks_if_a_listener_answers_before_binding(monkeypatch: pytest.MonkeyPatch, preferred: int | None, answers: bool) -> None:
+@pytest.mark.parametrize(("preferred", "failure"), [(None, ""), (49152, ""), (49152, "taken"), (49152, "reserved")])
+def test_service_checks_if_a_listener_answers_before_binding(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, preferred: int | None, failure: str) -> None:
     # Model Windows allowing a loopback bind even when an ordinary wildcard listener answers.
     listener = MagicMock(spec=socket.socket)
     listener.__enter__.return_value = listener
     listener.getsockname.side_effect = lambda: ("127.0.0.1", listener.bind.call_args.args[0][1] or 49153)
     monkeypatch.setattr(socket, "socket", Mock(return_value=listener))
-    connect = Mock(return_value=nullcontext(), side_effect=None if answers else ConnectionRefusedError)
+    connect = Mock(return_value=nullcontext(), side_effect=None if failure == "taken" else ConnectionRefusedError)
+    if failure == "reserved":
+        listener.bind.side_effect = PermissionError
     monkeypatch.setattr(socket, "create_connection", connect)
     monkeypatch.setattr("legion.host._server.Server.run", Mock())
     open_app = Mock(return_value=nullcontext(Mock()))
     runner = ServerRunner(open_app)
-    health = Health(pid=42, started_at=datetime.now(UTC), version="1.2.3")
-    runner.serve(lambda port: ServiceState(port=port, health=health, key=SecretStr("a" * 64)), Mock(), preferred)
+    path = settings_path(tmp_path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if preferred is not None:
+        path.write_text(f'{{"schemaVersion":1,"agents":[],"service_port":{preferred}}}', encoding="utf-8")
+    folder = ServiceFolder(tmp_path)
+    result = Host(folder, runner).run(pid=42, version="1.2.3")
 
     if preferred is None:
         connect.assert_not_called()
     else:
         connect.assert_called_once_with(("127.0.0.1", preferred), timeout=0.5)
-    listener.bind.assert_called_once_with(("127.0.0.1", 0 if answers else preferred or 0))
-    state = open_app.call_args.args[0]
-    assert state.port == (49153 if answers or preferred is None else preferred)
-    assert state.health.port_warning == ("At the last start port 49152 was taken or blocked. Using port 49153." if answers else None)
+    if failure:
+        assert result.message == "Port 49152 is taken or blocked, so Legion is not running. Choose another port in Options."
+        assert result.message in folder.log.read_text(encoding="utf-8")
+        assert result.code == 0  # A login manager must leave it stopped.
+        open_app.assert_not_called()
+        assert not folder.state.exists()
+        assert not folder.address.exists()
+    else:
+        assert open_app.call_args.args[0].port == (preferred or 49153)
+    if failure == "taken":
+        listener.bind.assert_not_called()
+    else:
+        listener.bind.assert_called_once_with(("127.0.0.1", preferred or 0))
 
 
 def test_host_publishes_private_state_only_when_ready_and_removes_it(tmp_path: Path, host: Host, runner: FakeRunner, monkeypatch: pytest.MonkeyPatch) -> None:
