@@ -665,7 +665,7 @@ function milestonePanel(goal, milestone) {
   description(details, milestone.pauseNote);
   const tasks = (milestone.tasks || []).filter(task => task.status !== "dropped");
   const done = tasks.filter(task => task.status === "done").length;
-  split(element("div", details, null, "label"), goal ? "Goal · " + goal.title : "On its own", tasks.length ? done + " of " + tasks.length : "", roles[milestone.status]);
+  split(element("div", details, null, "label"), goal ? "Goal · " + goal.title : "Without a goal", tasks.length ? done + " of " + tasks.length : "", roles[milestone.status]);
   progress(details, done, tasks.length);
   if (milestone.status === "waiting") element("div", details, milestone.waitingOn, "owner");
   ownerWords(milestoneKey(milestone));

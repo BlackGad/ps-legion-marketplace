@@ -376,7 +376,8 @@ def test_start_shows_an_account_continuation_entry_below_new_session(monkeypatch
 
     rows = reading.result()
     new = next(index for index, row in enumerate(rows) if "❯ + New session" in row)
-    assert rows[new + 1].strip() == "Continue on another account"
+    assert not rows[new + 1].strip()
+    assert rows[new + 2].strip() == "Continue on another account"
 
 
 def test_account_continuation_lists_all_sessions_newest_first_and_launches(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:

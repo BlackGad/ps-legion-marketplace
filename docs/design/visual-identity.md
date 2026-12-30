@@ -139,6 +139,7 @@ Rounded corners belong to the dashboard and [the danger box](#the-danger-box). T
 ◆ L E G I O N ═════════════════════════════════════════════════════════
 
 ❯ + New session
+
   Continue on another account
 
 Sessions ──────────────────────────────────────────────────────────────
@@ -381,7 +382,7 @@ Rename · [P] Pin · [X] Delete · [Esc] Back
 - The session with all its accounts is one choice.
 - Without pinned sessions the group is left out.
 
-When there are saved sessions, **Continue on another account** on Start lists them newest first. The list uses the same columns as All sessions.
+When there are saved sessions, **Continue on another account** appears one empty line below **New session** and opens a list of them, newest first. The list uses the same columns as All sessions.
 
 ```text
 Continue on another account ────────────────────────────────────────────
@@ -996,7 +997,7 @@ Service ────────────────────────
 - Every tool stands below each role that it has.
 - The name of a tool has its colour. "No options" is muted, and the pointer skips it.
 - A switch shows `on` or `off`, and Enter turns it. Enter on a choice shows the choices on a page of their own, with the present one selected and the default marked. Esc keeps it.
-- The help line stands below the current row. After a change of a tool's option the page says "Counts from the next start."
+- The help line stands below the current row and starts in the same column for every option. After a change of a tool's option the page says "Counts from the next start."
 - A saved choice that the tool no longer knows is shown as its default in yellow, with "Your earlier choice is gone." The next change of that tool and role removes the note. An invalid member mode is a settings error.
 - Enter on "Keep finished letters" asks for the days with the present number filled in. When fewer days would delete letters, the [red box](#the-danger-box) shows how many and their size.
 - Enter on Port asks for the number for the next service start. Clear it to choose Automatic. If browsers block the number, the editor asks for a different one. If the last service start fell back to another port, the row shows both ports.
@@ -1004,6 +1005,8 @@ Service ────────────────────────
 ## The quiet style of the dashboard
 
 **Not built.** Approved are the terminal pages All work, Project, Goals, Backlog, Artifacts and History, and the browser pages All work, Project and Goals. The decisions on individual features still apply where a whole drawing is **proposed**. What is undecided stands under [Open points](#open-points).
+
+**Built.** The current layout shows the [milestone in work and the paused and planned goal counts](dashboard.md#one-project), and [what a window on Stand by is waiting for](dashboard.md#each-window).
 
 The dashboard is quiet by default and expressive when something matters. This look replaces the one in [Dashboard](#dashboard), in the browser and in the terminal. [The dashboard document](dashboard.md) owns the facts, the addresses and how the page stays fresh.
 

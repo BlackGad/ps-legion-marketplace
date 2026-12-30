@@ -6,7 +6,6 @@ from pydantic import BaseModel, Field
 
 from legion.core._strategy_models import (
     BacklogStatus,
-    Goal,
     GoalList,
     Milestone,
 )
@@ -107,8 +106,8 @@ class DashboardBacklogItem(BaseModel):
 class ProjectDetails(BaseModel):
     id: str
     roadmap: GoalList
-    goal: Goal | None = Field(exclude=True)
     milestone: Milestone | None = Field(exclude=True)
+    more_milestones: int = Field(exclude=True)
     letters: list[InboxRow] | None
     backlog: int
     backlog_items: list[DashboardBacklogItem]

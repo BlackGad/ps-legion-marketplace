@@ -213,7 +213,7 @@ def test_list_shows_work_without_a_parent(repo: Path, capsys: pytest.CaptureFixt
     assert [milestone["id"] for milestone in data["milestones"]] == [DOCS]
     assert [task["id"] for task in data["tasks"]] == ["7"]
     text = command(capsys, "goals", "list")[1]
-    assert "On its own" in text
+    assert "Without a goal" in text
     assert "Small request 7 · Fix the links" in text
     assert "Publish the guide" in text
     assert "Rethink (current)" in text

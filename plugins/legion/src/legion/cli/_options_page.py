@@ -1,4 +1,5 @@
 from collections.abc import Callable, Sequence
+from dataclasses import replace
 from functools import partial
 from pathlib import Path
 from typing import Literal
@@ -94,7 +95,7 @@ class OptionsPage:
             partial(self.run_row, "access", partial(self.change_access, access)),
             [Cell(access if readable else "unknown", role="side")],
             enter="Change",
-            help=f"    {help_line}" if readable else "",
+            help=help_line if readable else "",
         )
         groups = [ActionGroup([access_row], "Local members")]
         for role in _ROLES:
@@ -130,10 +131,11 @@ class OptionsPage:
             partial(self.run_row, "guardian-story", self.change_story),
             [Cell(("on" if story else "off") if readable else "unknown", role="side")],
             enter="Change",
-            help=f"    {_STORY_HELP}",
+            help=_STORY_HELP,
         )
 
-        return [*groups, ActionGroup([row], "Letters"), ActionGroup([story_row, port_row], "Service")]
+        groups.extend([ActionGroup([row], "Letters"), ActionGroup([story_row, port_row], "Service")])
+        return [replace(group, actions=[replace(action, help=f"    {action.help.lstrip()}") if action.help else action for action in group.actions]) for group in groups]
 
     def change_story(self) -> str:
         try:
@@ -182,5 +184,4 @@ class OptionsPage:
         cells = [Cell(str(value) if readable else "unknown", role="low" if option.lost else "side")]
         if option.lost:
             cells.append(Cell("Your earlier choice is gone.", role="low"))
-        help_line = f"    {option.help}" if option.help else ""
-        return Action(key, Cell(f"  {option.title}".ljust(width), role="hint"), partial(self.run_row, key, editor.change), cells, enter="Change", help=help_line)
+        return Action(key, Cell(f"  {option.title}".ljust(width), role="hint"), partial(self.run_row, key, editor.change), cells, enter="Change", help=option.help or "")

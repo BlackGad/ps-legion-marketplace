@@ -271,6 +271,14 @@ def test_the_help_line_stands_only_below_the_current_row(monkeypatch: pytest.Mon
 
 
 @pytest.mark.usefixtures("quill")
+def test_all_help_starts_in_one_column(tmp_path: Path) -> None:
+    page = options(PostClient(Mock(), tmp_path))
+    hints = [action.help for group in page.groups() for action in group.actions if action.help]
+    assert len(hints) >= 5
+    assert {len(hint) - len(hint.lstrip()) for hint in hints} == {4}
+
+
+@pytest.mark.usefixtures("quill")
 def test_a_switch_turns_with_enter_and_only_differences_are_saved(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     keys = DOWN * 2 + "\r"
     output = walk_options(monkeypatch, tmp_path, keys)
@@ -728,7 +736,8 @@ def test_the_hint_fits_a_narrow_window_and_escape_leaves_the_question(monkeypatc
     finished(app.state.mail, clock, "one", days_ago=2)
     with terminal(monkeypatch, "\r" + BACKSPACE + "1\r" + ESC + ESC, columns=30, rows=30) as screen:
         letters_options(owner).show()
-    assert "How long Inbox keeps them." in screen.getvalue()
+    assert "How long Inbox keeps" in screen.getvalue()
+    assert "them." in screen.getvalue()
     assert saved_days(owner.home) == 3
 
 

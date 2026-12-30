@@ -18,7 +18,7 @@ from legion.console._box import Box
 from legion.console._box_grid import BoxGrid
 from legion.console._renderer import Renderer
 from legion.console._view import View
-from legion.core._home import settings_path
+from legion.core._home import dispatch_journal, settings_path
 from legion.core._launch_record import (
     LAUNCH_ID,
     GuardianLaunch,
@@ -128,6 +128,7 @@ def test_the_tool_and_the_instruction_follow_what_the_window_opened_with(monkeyp
     assert set(tools(place)["story"].inputSchema["properties"]) == {"session", "text"}
     pack = overseer_pack(place.stores, on, show_extras=False)
     assert "`story`" in pack.text
+    assert "call the people who check the work fresh eyes" in pack.text
     assert pack.read_tag == overseer_pack(place.stores, off, show_extras=False).read_tag
     # An open chat has no window.
     monkeypatch.delenv(LAUNCH_ID)
@@ -269,12 +270,12 @@ def test_the_list_and_details_show_the_story_or_what_legion_knows(monkeypatch: p
     shown = printed(read(place))
     assert "Stand by" in shown
     assert "Your decision · +2" in shown
-    assert "Free" in shown
+    assert "Free" not in shown
 
     tell(place, monkeypatch, launch, STORY)
     data = read(place)
     shown = printed(data)
-    assert "We are making Legion easier to follow." in shown
+    assert "Your decision · +2" in shown
     assert "That part is being tested." not in shown
     assert "claude-a · just now" in shown
     chat = next(chat for chat in data.guardians[0].conversations if chat.title == "Requests")
@@ -344,10 +345,10 @@ def test_now_of_a_project_has_the_newest_story_then_windows_then_runs(monkeypatc
     assert at(lines, "Story · River") < at(lines, "We are making") < at(lines, "That part is being tested.") < story_line
     assert story_line < at(lines, "Requests · River") < window_line < at(lines, "Test cards") < at(lines, "Test receipts")
     assert lines[at(lines, "Story · River")].endswith("just now │")
-    assert "The older story." not in "\n".join(lines)
+    assert "The older story." in "\n".join(lines)
     # Windows stand together, each with what it waits for. Runs keep their gap.
     assert at(lines, "Receipts · River") - at(lines, "Requests · River") in (2, -2)
-    assert sum("Free" in line for line in lines) == 2
+    assert not any("Free" in line for line in lines)
     assert not lines[at(lines, "Test receipts") - 1].strip("│ ")
     assert [row.id.partition(":")[0] for row in box.rows] == ["", "chat", "chat", "run", "run"]
     assert box.rows[0].detail is None
@@ -397,8 +398,21 @@ def test_the_browser_gets_the_story_and_what_a_window_waits_for(monkeypatch: pyt
     assert chat.story == STORY
     assert "story" not in web
     assert web["storyAge"] == "just now"
-    assert (web["waits"], web["waitsColor"]) == ("Free", "muted")
+    assert (web["waits"], web["waitsColor"]) == ("We are making Legion easier to follow.", None)
     assert web["note"] == "We are making Legion easier to follow."
+    assert web["reasons"] == []
+
+
+def test_a_window_still_shows_when_a_read_failed(monkeypatch: pytest.MonkeyPatch, place: DashboardHome) -> None:
+    two_windows(monkeypatch, place)
+    dispatch_journal(place.home).write_text("not a journal", encoding="utf-8")
+    data = read(place)
+    chat = next(chat for chat in data.guardians[0].conversations if chat.title == "Receipts")
+    web = cast(dict, browser_work(data)[f"chat:{chat.session}:{chat.id}"])
+    assert web["note"] == web["waits"] == "Not known"
+    assert web["reasons"] == [{"title": "Not known", "color": "muted", "items": []}]
+    project_data = DashboardReader(place.stores, place.inbox).read(place=data.projects[0].id)
+    assert "Not known" in "\n".join(drawn_box(now_box(project_data)))
 
 
 def test_the_terminal_skips_the_story_and_opens_the_windows_details(monkeypatch: pytest.MonkeyPatch, place: DashboardHome) -> None:

@@ -47,6 +47,7 @@ from legion.services.strategy._read import (
     goals_list,
     headings,
     history_outline,
+    in_work,
 )
 
 _CONFIRMED_FOR = timedelta(days=7)
@@ -401,13 +402,18 @@ class DashboardReader:
             linked = task_runs.get(path, [])
             roadmap = goals_list(path) if key == selected or linked else None
             reading = roadmap or headings(path)
-            work = self._goals_in_work(reading.goals, linked, roadmap.milestones if roadmap else [])
-            lead = work[0] if work else current_roadmap(reading.goals)
-            goal, milestone = lead
+            standalone = roadmap.milestones if roadmap else []
+            running = self._running_milestones(reading.goals, standalone, linked)
+            work = self._goals_in_work(reading.goals, running)
+            goal, milestone = work[0] if work else current_roadmap(reading.goals)
             for problem in reading.problems:
                 self._problem("project", problem, key, roadmap=True)
             if key == selected and roadmap is not None:
-                details = self._details(key, roadmap, lead, work, letters, place)
+                opened = [*standalone, *(item for parent in roadmap.goals if parent.status not in ("done", "dropped") for item in parent.milestones or [])]
+                candidates = [item for item in opened if item.status in ("active", "waiting")]
+                current = next(iter(running), None) or (milestone if work and milestone in candidates else in_work(candidates))
+                more = len({(item.goal_id, item.id) for item in [*candidates, *running]}) - bool(current)
+                details = self._details(key, roadmap, current, more, work, letters, place)
             projects.append(
                 DashboardProject(
                     id=key,
@@ -421,24 +427,24 @@ class DashboardReader:
             )
         return sorted(projects, key=lambda project: (-busy[project.path].timestamp() if project.path in busy else 0, project.name.casefold())), details
 
-    def _goals_in_work(self, goals: list[Goal], runs: list[DashboardRun], standalone: list[Milestone]) -> list[tuple[Goal, Milestone | None]]:
+    def _running_milestones(self, goals: list[Goal], standalone: list[Milestone], runs: list[DashboardRun]) -> list[Milestone]:
+        if not runs:
+            return []
+        # A dispatch only holds milestone/task. Repeated milestone IDs cannot identify a parent.
+        milestones = [*standalone, *(item for goal in goals for item in goal.milestones or [])]
+        occurrences = Counter(item.id for item in milestones)
+        closed = {goal.id for goal in goals if goal.status in ("done", "dropped")}
+        linked = {
+            f"{item.id}/{task.id}": item for item in milestones if item.goal_id not in closed and item.status not in ("done", "dropped") and occurrences[item.id] == 1 for task in item.tasks or []
+        }
+        return [linked[run.task_key] for run in sorted(runs, key=lambda item: item.started or item.requested, reverse=True) if run.task_key is not None and run.task_key in linked]
+
+    def _goals_in_work(self, goals: list[Goal], running: list[Milestone]) -> list[tuple[Goal, Milestone | None]]:
         work: dict[str, tuple[Goal, Milestone | None]] = {}
-        if runs:
-            # A dispatch holds milestone/task. Equal milestone IDs under different parents cannot identify a goal.
-            occurrences = Counter(item.id for item in standalone)
-            occurrences.update(item.id for goal in goals for item in goal.milestones or [])
-            linked = {
-                f"{milestone.id}/{task.id}": (goal, milestone)
-                for goal in goals
-                if goal.status not in ("done", "dropped")
-                for milestone in goal.milestones or []
-                if milestone.status not in ("done", "dropped") and occurrences[milestone.id] == 1
-                for task in milestone.tasks or []
-            }
-            for run in sorted(runs, key=lambda item: item.started or item.requested, reverse=True):
-                if run.task_key is not None and run.task_key in linked:
-                    goal, milestone = linked[run.task_key]
-                    work.setdefault(goal.id, (goal, milestone))
+        active = {goal.id: goal for goal in goals if goal.status in ("active", "waiting")}
+        for item in running:
+            if goal := active.get(item.goal_id):
+                work.setdefault(goal.id, (goal, item))
         if not work:
             lead, milestone = current_roadmap(goals)
             if lead and lead.status in ("active", "waiting"):
@@ -479,7 +485,7 @@ class DashboardReader:
         return key
 
     def _details(
-        self, key: str, roadmap: GoalList, lead: tuple[Goal | None, Milestone | None], work: list[tuple[Goal, Milestone | None]], letters: dict[str, list[InboxRow]] | None, place: str
+        self, key: str, roadmap: GoalList, milestone: Milestone | None, more: int, work: list[tuple[Goal, Milestone | None]], letters: dict[str, list[InboxRow]] | None, place: str
     ) -> ProjectDetails:
         path = self.paths[key]
         backlog = backlog_list(path)
@@ -497,12 +503,11 @@ class DashboardReader:
                 if not problem.startswith(f"{file}: ") and any(item.file == file for item in history.items):
                     problem = f"{file}: {problem}"
                 self._problem("project", problem, key)
-        goal, milestone = lead
         return ProjectDetails(
             id=key,
             roadmap=roadmap,
-            goal=goal,
             milestone=milestone,
+            more_milestones=more,
             letters=letters[key] if letters is not None else None,
             backlog=len(backlog.items),
             backlog_items=[DashboardBacklogItem(id=item.id, title=item.title, reason=item.reason, status=item.status) for item in backlog.items],
