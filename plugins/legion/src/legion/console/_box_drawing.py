@@ -7,6 +7,7 @@ from rich.text import Text
 from legion.console import _style
 from legion.console._box import Box
 from legion.console._box_grid import BoxGrid
+from legion.console._box_row import BoxRow
 from legion.console._cell import Cell
 
 type DrawCell = Callable[[Cell, int], Text]
@@ -67,16 +68,24 @@ def _rows(box: Box, inner: int, selected: str, draw: DrawCell, console: Console)
     return lines, pointed
 
 
+def _group_heading(box: Box, row: BoxRow, width: int) -> list[Text]:
+    if row.group_date:
+        heading = fitted(Text(row.group, "strong").append(" " + row.group_date, "muted"), width - 4)
+        return [Text("─ ", _style.BORDER).append(heading).append(" " + _style.RULE * (width - heading.cell_len - 3), _style.BORDER)]
+    return [Text(), fitted(Text(f"{row.group} · {sum(item.group == row.group for item in box.rows)}", "muted"), width)]
+
+
 def _body_rows(box: Box, inner: int, selected: str, draw: DrawCell, console: Console) -> tuple[list[Text], int]:
     if box.timeline and box.rows and inner >= max(74, 15 * len(box.rows), len(box.rows) * (max(len(row.value.text) for row in box.rows) + 1)):
         return _timeline(box, inner, selected, draw), -1
     lines: list[Text] = []
     pointed = -1
     for index, row in enumerate(box.rows):
-        if row.group and (not index or row.group != box.rows[index - 1].group):
-            lines.extend([Text(), fitted(Text(f"{row.group} · {sum(item.group == row.group for item in box.rows)}", "muted"), inner)])
+        new_group = bool(row.group and (not index or (row.group, row.day) != (box.rows[index - 1].group, box.rows[index - 1].day)))
+        if new_group:
+            lines.extend(_group_heading(box, row, inner))
         between = box.filters and index and row.id and selected not in (f"{box.id}/{row.id}", f"{box.id}/{box.rows[index - 1].id}")
-        if row.above == "line" or between:
+        if (row.above == "line" or between) and not (new_group and row.group_date):
             lines.append(Text(_style.RULE * inner, _style.BORDER))
         elif index and box.separate and row.above != "nothing":
             lines.append(Text())
@@ -137,7 +146,7 @@ def _box(box: Box, width: int, selected: str, draw: DrawCell, console: Console) 
     if box.badge.role is None:
         badge.stylize("box_title")
     title_width = width - (8 + badge.cell_len if badge.plain else 5)
-    intro = [box.title, Cell(), *box.intro] if box.repeat_cut_title and title.cell_len > title_width else box.intro
+    intro = box.intro
     title = fitted(title, title_width)
     top = Text().append(_style.DANGER_TOP[0], role)
     if title.plain:

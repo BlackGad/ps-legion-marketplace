@@ -1,5 +1,5 @@
-from collections.abc import Iterable, Sequence
 from collections import Counter
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 
@@ -22,8 +22,8 @@ from legion.reports._dashboard_artifacts import (
     artifacts_view,
     packs_by_item,
 )
-from legion.reports._dashboard_history import history_boxes
 from legion.reports._dashboard_goals import goals_box
+from legion.reports._dashboard_history import history_box
 from legion.reports._dashboard_lists import backlog_box
 from legion.reports._dashboard_needs import needs_box, needs_text, total
 from legion.reports._dashboard_roadmap import list_badge, printed_backlog, project_display
@@ -409,9 +409,7 @@ def dashboard_view(data: Dashboard, *, by: str) -> View:
 def _page(cells: WorkCells, project: DashboardProject, page: str, details: ProjectDetails, packs: PacksByItem) -> View:
     failed = False
     if page == "history":
-        boxes = history_boxes(details, packs, cells.data.read_at.astimezone().date())
-        empty = "Loading…" if details.history is None else "Not known" if details.history.problems else "No closed items."
-        body = BoxGrid([boxes]) if boxes else Lines([empty])
+        body = BoxGrid([[history_box(details, packs, cells.data.read_at.astimezone().date())]])
         if details.history is not None:
             opened = details.history.opened
             failed = bool(opened.problem and not opened.missing) if opened else bool(details.history.problems)

@@ -6,6 +6,7 @@
 import json
 import os
 import re
+from contextlib import suppress
 from datetime import datetime
 from pathlib import Path
 from typing import (
@@ -109,7 +110,7 @@ class _Header(BaseModel):  # Unknown names are ignored.
     title: str
     outcome: str
     closed: UtcTime
-    finished: Optional[UtcTime] = None
+    finished: object = None
     result: str = ""
     reason: str = ""
 
@@ -163,11 +164,16 @@ def read(name: str, data: bytes) -> Optional[ClosedItem]:
     header = _Header.model_validate(values)
     if closed_kind(name) != header.kind:
         raise ValueError(f"the file name does not fit a closed {header.kind}")
-    why = " ".join((header.result or header.reason or NOT_RECORDED).split())
+    first, second = (header.reason, header.result) if header.outcome in ("dropped", "removed") else (header.result, header.reason)
+    why = " ".join((first or second or NOT_RECORDED).split())
     inside = _inside(lines[end + 1 :])
     # Parsing refuses an impossible date, so such a file counts as damaged.
     filed = datetime.fromisoformat(header.closed)
-    finished = datetime.fromisoformat(header.finished) if header.finished else filed
+    finished = filed
+    if header.finished is not None:
+        # Old files can have a filing time without a usable finish time.
+        with suppress(ValueError):
+            finished = datetime.fromisoformat(TypeAdapter(UtcTime).validate_python(header.finished))
     return ClosedItem(
         id=header.id, kind=header.kind, title=header.title, date=header.closed[:10], outcome=header.outcome, why=why, closed=header.closed, finished=finished, file=f"history/{name}", inside=inside
     )

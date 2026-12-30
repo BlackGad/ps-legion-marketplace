@@ -15,6 +15,7 @@ from legion.reports._dashboard_artifacts import PacksByItem, pack_links
 from legion.reports._dashboard_lists import (
     ListPage,
     ListRow,
+    list_empty,
     list_filters,
     write_day,
 )
@@ -24,10 +25,10 @@ from legion.reports._dashboard_roadmap import (
     UNKNOWN_HISTORY,
     GoalDisplay,
     ProjectDisplay,
-    _words,
     closing_rows,
     list_badge,
     project_display,
+    work_words,
 )
 from legion.services.dashboard._item_detail import work_key
 from legion.services.dashboard._models import ProjectDetails
@@ -85,7 +86,7 @@ def goals_page(details: ProjectDetails, project: ProjectDisplay) -> ListPage:
             tally = "Earlier milestones unknown"
         value = "Waiting" if item.status == "waiting" else FILTERS[bucket]
         rows.append(ListRow(key, f"{details.id}/goals/{key}", bucket, item.title, summary.splitlines()[0] if summary else "", value, ("all", bucket), tally, group))
-    return ListPage(rows, list_filters(rows, FILTERS), list_badge(len(rows), details.roadmap.problems), incomplete_items(details.roadmap.problems))
+    return ListPage(rows, list_filters(rows, FILTERS), list_badge(len(rows), details.roadmap.problems), incomplete_items(details.roadmap.problems), "No open goals")
 
 
 def _state_label(item: Milestone | Task, today: date) -> str:
@@ -197,7 +198,7 @@ def _terminal_preview(details: ProjectDetails, preview: WorkPreview, packs: Pack
         if line.kind == "milestone":
             first = ""
         pieces.append(Gutter(body, Cell(first, role="line"), Cell(rest, role="done" if line.rail == "done" else "line")))
-    pieces.append(_words(details, details.opened_work, quote=True))
+    pieces.append(work_words(details, details.opened_work, quote=True))
     linked = {pack["address"]: pack for key in preview.pack_keys for pack in packs.get(key, [])}
     return View([*pieces, *pack_links(list(linked.values()), file_counts=True)], frame_title=preview.title)
 
@@ -225,6 +226,6 @@ def goals_box(details: ProjectDetails, packs: PacksByItem, today: date) -> Box:
                 note_value=Cell(row.tally, role="muted"),
             )
         )
-    empty = "Not known" if details.roadmap.problems else "No open goals"
+    empty = list_empty(page.empty, bool(details.roadmap.problems))
     badge = list_badge(sum(not row.group for row in page.rows), details.roadmap.problems)
     return Box("goals", Cell("Goals"), rows or [BoxRow(Cell(empty, role="muted"))], badge, filters=page.filters, read_failed=page.read_failed)

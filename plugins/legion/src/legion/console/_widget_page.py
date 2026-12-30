@@ -1,6 +1,7 @@
 import webbrowser
 from collections.abc import Callable
 from dataclasses import replace
+from datetime import date
 from functools import partial
 from typing import Literal
 from unicodedata import category, normalize
@@ -119,6 +120,9 @@ class WidgetPage:
         self.panel_path: list[str] = []
         self.panel_row = ""
         self.filter = "all"
+        self.range_selected = False
+        self.date_range = ("", "")
+        self.range_input: list[str] = []
         self.preview_actions = False
         self.offset = self.nav_offset = self.panel_offset = 0
         self.follow = True
@@ -137,6 +141,9 @@ class WidgetPage:
         keys.bind("/", "Search", self._search, hint=False)
         keys.bindings.add("<any>", filter=Condition(lambda: self.searching))(self._type_search)
         keys.bindings.add("backspace", filter=Condition(lambda: self.searching))(self._type_search)
+        editing_range = Condition(lambda: bool(self.range_input))
+        keys.bindings.add("<any>", filter=editing_range)(self._type_date)
+        keys.bindings.add("backspace", filter=editing_range)(self._type_date)
         if self.pin:
             keys.bind("p", "Pin", self._toggle_pin, hint=False)
         keys.cancel()
@@ -144,10 +151,14 @@ class WidgetPage:
         def hints() -> list[Cell]:
             if not self.reading.attempted:
                 text = "[Esc] Back"
+            elif self.range_input:
+                text = "[Enter] Keep date  [Esc] Cancel"
+            elif self.range_selected:
+                text = "[←→] Filter  [Enter] Set dates  [↑↓] Choose rows"
             elif (box := self._box()) and box.filters and not self.preview_actions and self.focus != "list":
                 escape = "Close" if self.opener else "Back"
                 text = f"[↑↓] Choose  [Enter] Show  [Esc] {escape}"
-                if not self.opener or get_app().output.get_size().columns >= 100:
+                if not self.opener or box.id == "history" or get_app().output.get_size().columns >= 100:
                     text += "  [←→] Filter"
             elif self.opener:
                 escape = "Back" if self.panel_path else "Close"
@@ -200,11 +211,21 @@ class WidgetPage:
             pieces = []
             for piece in self.view.pieces:
                 if isinstance(piece, BoxGrid) and (box := piece.columns[0][0]).filters:
-                    labels = [f"{entry.label} {entry.count}" for entry in box.filters]
-                    filters = [f"[{label}]" if entry.id == self.filter else label for entry, label in zip(box.filters, labels, strict=True)]
-                    rows = [row for row in box.rows if not row.id or self.filter in row.tags]
-                    filtered = replace(box, rows=rows or [BoxRow(Cell("No matching items", role="muted"))])
-                    pieces.extend([Lines([Cell("   ".join(filters), role="muted")]), BoxGrid([[filtered]])])
+                    chosen = "custom" if self.range_selected else self.filter
+                    labels = [entry.label if entry.count is None else f"{entry.label} {entry.count}" for entry in box.filters]
+                    filters = [f"[{label}]" if entry.id == chosen else label for entry, label in zip(box.filters, labels, strict=True)]
+                    start, end = self.date_range
+                    rows = [row for row in box.rows if not row.id or self.filter in row.tags or (self.filter == "custom" and start <= row.day <= end)]
+                    badge = Cell(str(sum(bool(row.id) for row in rows)), role="muted") if box.id == "history" and box.badge.text else box.badge
+                    filtered = replace(box, rows=rows or [BoxRow(Cell("No matching items", role="muted"))], badge=badge)
+                    dates = self.range_input or list(self.date_range)
+                    header = [Cell("   ".join(filters), role="muted")]
+                    if self.range_input or self.filter == "custom":
+                        fields = [f"{label} {value}" for label, value in zip(("From", "To"), dates, strict=False)]
+                        if self.range_input:
+                            fields[-1] = "[" + fields[-1] + "▏]"
+                        header.append(Cell("    ".join(fields), role="muted"))
+                    pieces.extend([Lines(header), BoxGrid([[filtered]])])
                 else:
                     pieces.append(piece)
             self.view = replace(self.view, pieces=pieces)
@@ -338,7 +359,13 @@ class WidgetPage:
         self._apply_search()
         box = self._box()
         if self.opener and not (self.view.read_failed or self.opener.id in self.view.failed_openers or (box and box.read_failed)):
-            self.opener = self._locate_panel(self.opener.id)
+            identity = self.opener.id
+            self.opener = self._locate_panel(identity)
+            if self.opener is None and box and box.id == "history":
+                self.opener = next(
+                    (row for piece in self.unfiltered_view.pieces if isinstance(piece, BoxGrid) for row in piece.columns[0][0].rows if row.id == identity and row.detail),
+                    None,
+                )
             if self._details() is None:
                 while self.panel_path and self._details() is None:
                     self.panel_path.pop()
@@ -356,15 +383,21 @@ class WidgetPage:
             if self.focus == "row":
                 self.focus = "box"
             self.follow = True
+        if box and box.id == "history" and self.focus == "box" and not self.opener:
+            self._focus_box(box.id, row=0)
         self._refresh(immediate=False)
 
     def _choose(self, identity: str) -> None:
         self.entry = self.nav = identity
         self.query = ""
         self.searching = False
-        self.filter = "all"
+        self.range_selected = False
+        self.range_input = []
+        self.date_range = ("", "")
         self.view = self.unfiltered_view = self.book.view(identity)
         self.box = next((box.id for box in self._boxes()), "")
+        box = self._box()
+        self.filter = box.default_filter if box else "all"
         self._apply_search()
         self.row = self.notice = ""
         self._close_details()
@@ -418,16 +451,19 @@ class WidgetPage:
             self._focus_box(box, row=0 if step > 0 else -1)
 
     def _list_arrow(self, box: Box, key: str, width: int) -> None:
+        if self.range_input:
+            return
         if key in ("left", "right"):
-            if self.opener and width < 100:
+            if self.opener and width < 100 and box.id != "history":
                 return
-            self.filter = _move([entry.id for entry in box.filters], self.filter, -1 if key == "left" else 1)
-            self._apply_search()
-            if self._row() is None:
-                self._close_details()
-                self._focus_box(box.id, row=0)
-                self._refresh()
+            current = "custom" if self.range_selected else self.filter
+            choice = _move([entry.id for entry in box.filters], current, -1 if key == "left" else 1)
+            self.range_selected = choice == "custom"
+            self._set_filter(box, self.filter if self.range_selected else choice)
         else:
+            if self.range_selected:
+                self.range_selected = False
+                self._apply_search()
             before = self.row
             self._move_row(-1 if key == "up" else 1)
             if self.opener and self.row != before:
@@ -435,6 +471,21 @@ class WidgetPage:
                 self.panel_offset = 0
                 self._refresh()
         self.follow = True
+
+    def _set_filter(self, box: Box, choice: str) -> None:
+        self.filter = choice
+        self._apply_search()
+        if self._row() is None:
+            self._close_details()
+            self._focus_box(box.id, row=0)
+            self._refresh()
+
+    def _type_date(self, event: KeyPressEvent) -> None:
+        if event.key_sequence[0].key == "c-h":
+            self.range_input[-1] = self.range_input[-1][:-1]
+        else:
+            self.range_input[-1] += "".join(char for char in event.data if char in "0123456789-")[: 10 - len(self.range_input[-1])]
+        self._apply_search()
 
     def _arrow(self, event: KeyPressEvent) -> None:
         key = event.key_sequence[0].key
@@ -489,7 +540,29 @@ class WidgetPage:
             self.offset += step
             self.follow = False
 
+    def _advance_range(self, box: Box) -> None:
+        if not self.range_input:
+            self.range_input = [self.date_range[0]]
+        else:
+            value = self.range_input[-1]
+            try:
+                if date.fromisoformat(value).isoformat() != value:
+                    return
+            except ValueError:
+                return
+            if len(self.range_input) == 1:
+                self.range_input.append(self.date_range[1])
+            else:
+                first, last = sorted(self.range_input)
+                self.date_range = first, last
+                self.range_input = []
+                self._set_filter(box, "custom")
+        self._apply_search()
+
     def _open(self, _event: KeyPressEvent) -> None:
+        if self.range_selected and (box := self._box()):
+            self._advance_range(box)
+            return
         if self.searching:
             self.searching = False
             return
@@ -527,7 +600,11 @@ class WidgetPage:
             self._refresh()
 
     def _back(self, event: KeyPressEvent) -> None:
-        if self.opener:
+        if self.range_input or self.range_selected:
+            self.range_input = []
+            self.range_selected = False
+            self._apply_search()
+        elif self.opener:
             if self.panel_path:
                 self.panel_row = self.panel_path.pop()
                 self.panel_offset = 0

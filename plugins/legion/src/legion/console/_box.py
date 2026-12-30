@@ -14,7 +14,7 @@ if TYPE_CHECKING:
 class ListFilter:
     id: str
     label: str
-    count: int
+    count: int | None = None
 
 
 @dataclass(frozen=True)
@@ -34,4 +34,4 @@ class Box:
     read_failed: bool = False
     framed: bool = True
     filters: list[ListFilter] = field(default_factory=list)
-    repeat_cut_title: bool = False
+    default_filter: str = "all"

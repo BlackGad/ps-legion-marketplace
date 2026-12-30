@@ -55,7 +55,6 @@ section > h2 :is(.muted,.quiet) { color:var(--quiet); font-weight:400 }
 #details :is(img,audio,video) { max-width:100% }
 #details iframe { width:100%; height:65vh; border:0; background:white }
 .history-text { white-space:pre-wrap; min-height:1lh }
-.history-text.strong { font-weight:700 }
 .formatted-text { color:var(--detail) }
 .formatted-text :is(h4,h5,h6,p,pre,ul,ol,table) { margin:8px 0 }
 .formatted-text :is(h4,h5,h6) { font-weight:700 }
@@ -116,7 +115,7 @@ section + section { margin-top:24px }
   &[data-selected] { --row-highlight:#142A3E }
   &:is([data-selected], :hover, :focus-within) {
     background:var(--row-highlight,var(--hover));
-    & :is(b,.split > :first-child) { color:var(--hint) }
+    &:not(.off) :is(b,.split > :first-child) { color:var(--hint) }
   }
   &:not(.at-row):is(.it,.r,:not(:last-child))::after,
   &.q:first-of-type::before { content:""; position:absolute; inset:auto 12px 0; height:1px; background:var(--row-line); pointer-events:none }
@@ -211,10 +210,6 @@ li::before { content:""; position:absolute; left:-7px; top:4px; width:12px; heig
 li.past::before { background:var(--step-done); border-color:var(--step-done) }
 li.current::before { background:var(--running); border-color:var(--running); box-shadow:0 0 0 4px color-mix(in srgb,var(--running) 20%,transparent) }
 :is(main,dialog) li .row { padding-block:3px; font-size:13.5px }
-.day { margin-bottom:30px }
-.day + .day { margin-top:0 }
-.day > h2 { gap:0; margin-bottom:6px }
-.day > h2::after { flex:0 1 45%; margin-left:16px; background:linear-gradient(90deg,#34485E,#34485E00) }
 .it { display:grid; min-height:66px; grid-template-columns:18px minmax(0,1fr) 128px; gap:14px; align-items:center }
 .it > span { min-width:0 }
 .it b { display:block; font-weight:600; font-size:15px }
@@ -240,7 +235,7 @@ main .list-rows .it { position:relative; width:calc(100% + 24px); margin:0 -12px
 .list-rows .it b { white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
 .list-rows .it::after { content:""; position:absolute; inset:auto 12px 0; height:1px; background:var(--row-line) }
 .list-rows .it[aria-expanded="true"] { background:var(--selected) }
-.list-rows .it:is(:hover,[aria-expanded="true"]) b { color:var(--hint) }
+.list-rows .it:not(.off):is(:hover,[aria-expanded="true"]) b { color:var(--hint) }
 .list-rows .it:is(:hover,[aria-expanded="true"],:has(+ .it:is(:hover,[aria-expanded="true"])))::after { opacity:0 }
 .list-preview { position:sticky; top:0; border-left:1px solid #1C2C3F; padding:0 16px 10px 28px; min-height:320px; max-height:calc(100dvh - 220px); overflow:auto; scrollbar-width:thin }
 .list-preview h2 { font-size:18px; color:#F2F6FA; margin:4px 34px 12px 0 }
@@ -255,6 +250,13 @@ main .list-close { position:absolute; right:0; top:0; width:auto; margin:0; padd
 .goal-state .stt small { display:block; color:var(--quiet) }
 .list-group { margin-top:34px }
 .list-group h2 { display:flex; align-items:center; gap:10px; margin-bottom:10px }
+[data-history] .list-group { margin:0 0 30px }
+[data-history] .list-group h2 { white-space:nowrap; gap:8px }
+[data-history] .list-group h2 small { font-size:14px }
+[data-history] .off .stt span, [data-history] .stt small { color:var(--quiet) }
+[data-history] .list-preview .history-text:not(h4) { color:var(--detail) }
+.history-range { display:flex; gap:18px; margin:0 0 18px; color:var(--heading); flex-wrap:wrap }
+.history-range input { background:#0E1826; border:1px solid #24364B; border-radius:8px; color:var(--text); font:inherit; padding:6px 10px; margin-left:6px; color-scheme:dark }
 .list-group h2 small { color:var(--muted); font-weight:400 }
 .list-group h2::after { content:""; flex:0 1 45%; height:1px; margin-left:6px; background:linear-gradient(90deg,#34485E,transparent) }
 .goal-preview p:not(.muted) { color:#D3DBE5 }
@@ -285,12 +287,14 @@ main .goal-preview .goal-pack { display:grid; grid-template-columns:16px minmax(
 .goal-part.rail-done + .goal-part::before { background:#3B7A5E }
 .goal-part.rail-end.closing::before { width:25px; height:calc(var(--dot-top) + 1px); background:none; border:solid #24364B; border-width:0 0 2px 2px; border-bottom-left-radius:5px }
 @container (width < 600px) {
-  .list-view:has(.list-preview) { grid-template-columns:minmax(0,1fr) }
-  .list-view:has(.list-preview) .list-rows { grid-area:1/1; visibility:hidden }
-  .list-preview { grid-area:1/1; border:0; padding-left:0; background:var(--background) }
+  .list-view:not([data-history]):has(.list-preview) { grid-template-columns:minmax(0,1fr) }
+  .list-view:not([data-history]):has(.list-preview) .list-rows { grid-area:1/1; visibility:hidden }
+  :where(.list-view:not([data-history])) > .list-preview { grid-area:1/1; border:0; padding-left:0; background:var(--background) }
+  [data-history]:has(.list-preview) { grid-template-columns:minmax(0,5fr) minmax(0,7fr) }
+  [data-history] .it { grid-template-columns:18px minmax(0,1fr) 5em }
 }
 @media (max-width:700px) {
-  body:has(.list-preview) :is(nav, footer, #view > header, .list-filters) { visibility:hidden }
+  body:has(.list-preview) :is(nav, footer, #view > header, .list-filters, .history-range) { visibility:hidden }
   .list-view:has(.list-preview) { grid-template-columns:minmax(0,1fr) }
   .list-view:has(.list-preview) .list-rows { visibility:hidden }
   .list-preview { position:fixed; inset:0; z-index:3; border:0; padding:16px; background:var(--background); max-height:none }
@@ -329,7 +333,6 @@ main .goal-preview .goal-pack { display:grid; grid-template-columns:16px minmax(
   .fold > section > h2:not(:has(button)) { display:none }
   /* The summary is the heading. Its button stays reachable and shows when it has the keyboard. */
   .fold > section > :is(h2, button[data-id^="card:"]):not(:focus-within, :focus) { position:absolute; width:1px; height:1px; margin:0; padding:0; overflow:hidden; clip-path:inset(50%) }
-  .day { margin:0 }
   :is(main,dialog) .it { grid-template-columns:18px minmax(0,1fr) }
   .it .stt { grid-column:2; grid-row:2; display:flex; gap:10px; align-items:baseline; margin-top:-8px }
   #nav-edge { display:none }
