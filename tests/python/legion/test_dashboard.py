@@ -2616,6 +2616,58 @@ def artifact(folder: Path, title: str = "Evidence", *, identifier: str = PACK, *
     return pack
 
 
+def archive_work(shop: Path, kind: str, identifier: str, inside: str = "") -> None:
+    folder = shop / ".legion/state/history"
+    folder.mkdir(exist_ok=True, parents=True)
+    (folder / f"20260719-1000-{kind}-fixture.md").write_text(
+        f'---\nlegion-history: 1\nkind: "{kind}"\nid: "{identifier}"\ntitle: "Shop work"\noutcome: "done"\nclosed: "2026-07-19T10:00:00Z"\n---\n{inside}',
+        encoding="utf-8",
+    )
+
+
+def pack_history_panel(place: DashboardHome, shop: Path, name: str = "Shop work") -> str:
+    address = f"{repo_key(shop)}/history"
+    page = DashboardPage(report(place), color=False).read(address).view(f"project:{address}")
+    rows = [row for grid in page.pieces if isinstance(grid, BoxGrid) for column in grid.columns for box in column for row in box.rows]
+    row = next(row for row in rows if name in row.label.text)
+    assert row.detail is not None
+    return drawn_view(row.detail)
+
+
+@pytest.mark.parametrize(("kind", "identifier"), [("goal", GOAL), ("milestone", MILESTONE), ("task", f"{MILESTONE}/1"), ("backlog", GOAL)])
+def test_a_work_item_lists_its_packs_after_it_is_closed(place: DashboardHome, kind: str, identifier: str) -> None:
+    shop = place.project("shop")
+    pack = artifact(shop, workItem=identifier)
+    archive_work(shop, kind, identifier)
+    assert "Evidence" in pack_history_panel(place, shop)
+    assert pack.is_dir()
+
+
+def test_a_milestone_in_history_lists_the_packs_of_its_tasks(place: DashboardHome) -> None:
+    shop = place.project("shop")
+    artifact(shop, "Task evidence", workItem=f"{MILESTONE}/1")
+    artifact(shop, "Milestone evidence", identifier="20260501-100300-a003", workItem=MILESTONE)
+    archive_work(shop, "milestone", MILESTONE)
+    (shop / ".legion/state/history/goals-2026.md").write_text(f"| {MILESTONE[:-1]} | milestone | Short ID | - | 2026-01-01 | done | - | - |\n", encoding="utf-8")
+    panel = pack_history_panel(place, shop)
+    assert all(title in panel for title in ("Task evidence", "Milestone evidence"))
+    assert "evidence" not in pack_history_panel(place, shop, "Short ID")
+
+
+def test_packs_of_items_closed_inside_a_goal_stay_on_the_artifacts_page(place: DashboardHome) -> None:
+    shop = place.project("shop")
+    artifact(shop, "Goal evidence", workItem=GOAL)
+    artifact(shop, "Task evidence", identifier="20260501-100300-a003", workItem=f"{MILESTONE}/1")
+    artifact(shop, "Milestone evidence", identifier="20260501-100300-a004", workItem=MILESTONE)
+    archive_work(shop, "goal", GOAL, f'## Inside\n### Milestone: Payment\n- id: "{MILESTONE}"\n#### Task 1: Receipt\n- id: "{MILESTONE}/1"\n')
+    panel = pack_history_panel(place, shop)
+    assert "Goal evidence" in panel
+    assert "Task evidence" not in panel
+    assert "Milestone evidence" not in panel
+    reading = browser_read(place, f"{repo_key(shop)}/artifacts")
+    assert {pack["title"] for pack in reading["display"]["artifacts"]["packs"]} == {"Goal evidence", "Task evidence", "Milestone evidence"}
+
+
 def terminal_artifacts(place: DashboardHome, monkeypatch: pytest.MonkeyPatch, owner: str, check: Callable[[PipeInput, Callable[[str], list[str]]], None]) -> None:
     page = DashboardPage(report(place), color=False, interval=0.1)
     with terminal(monkeypatch, None, columns=116, rows=36) as screen, ThreadPoolExecutor(max_workers=1) as driver:

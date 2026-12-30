@@ -134,7 +134,7 @@ The selected project opens its Goals, Backlog, Artifacts and History pages in th
 
 - Artifacts stands between Backlog and History below the selected project and shows its pack count. It also stands below the selected Guardian when the Guardian has a profile.
 - Small requests and milestones without a goal stand in the open, beside the goals.
-- **Not built.** A work item shows its packs. A pack's name there opens it on the Artifacts page. A closed item shows them in its history entry, and a closed milestone also those of its tasks. A closed goal shows only its own. All others stay on the Artifacts page.
+- A work item shows how many packs belong to it and lists their names in its details. A pack's name there opens it on the Artifacts page. A closed item shows its packs in its history entry, and a closed milestone also shows those of its tasks. A closed goal shows only its own packs. All others stay on the Artifacts page.
 - All lists the project's packs with their dates, descriptions and tags. Pinned packs come first, with each group sorted by title.
 - The owner pins and unpins. In the terminal `P` switches the pin of the chosen pack. In the browser each pack has a star. A pinned star always shows. The others appear when the mouse is over the row or the keyboard is in it, and always on a touch screen. A Guardian pins when the owner says so.
 - Search works while you type. Plain words look at title and description, and `#res` looks for tags starting with `res`. Every word must match. An open pack stays visible until you close it.

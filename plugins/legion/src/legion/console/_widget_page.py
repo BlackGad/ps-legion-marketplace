@@ -424,7 +424,11 @@ class WidgetPage:
             return
         if self.opener:
             child = next((row for row in _panel_rows(self._details()) if row.id == self.panel_row), None) if self.panel_row else None
-            if child and child.context and child.detail is None and self.browse:
+            if child and child.target:
+                self._choose(child.target)
+                self.opener = self._locate_panel(child.id)
+                self._refresh()
+            elif child and child.context and child.detail is None and self.browse:
                 self.notice = self.browse(child.context)
             elif child:
                 self.panel_path.append(child.id)
