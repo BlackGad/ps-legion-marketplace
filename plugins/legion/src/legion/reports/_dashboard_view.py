@@ -476,8 +476,9 @@ def dashboard_book(data: Dashboard, *, limits: DashboardLimits | None = None) ->
 
     def view(selected: str) -> View:
         if selected == f"{artifact_group}/artifacts" and (group := groups.get(artifact_group)):
-            failed = bool(artifacts.problems or (data.artifact_file and data.artifact_file[2] == READ_FAILED))
-            return View([Lines([Cell(f"{group.name} › Artifacts", role="id")]), *artifacts_view(data, artifacts)], read_failed=failed)
+            failed = any(not problem.get("id") for problem in artifacts.problems) or bool(data.artifact_file and data.artifact_file[2] == READ_FAILED)
+            failed_openers = frozenset(f"{data.artifact_owner}/artifacts/{identifier}" for problem in artifacts.problems if (identifier := problem.get("id")))
+            return View([Lines([Cell(f"{group.name} › Artifacts", role="id")]), *artifacts_view(data, artifacts)], read_failed=failed, failed_openers=failed_openers)
         if details and selected in pages:
             project, page = pages[selected]
             return _page(cells, project, page, details, packs)

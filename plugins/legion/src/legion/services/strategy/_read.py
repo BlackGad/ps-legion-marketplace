@@ -464,12 +464,13 @@ def _open_history(reader: _Reader, items: list[ClosedItem], name: str) -> Histor
     legacy = any(item.closed is None for item in matches)
     if not name.endswith(".md") or re.search(r"[:\\\x00-\x1f]", name) or any(not part or part.endswith((".", " ")) for part in name.split("/")):
         return HistoryFile(name, problem=old_note if legacy else missing, missing=True)
+    path = reader.root / file
+    missing_file = not matches and not reader._is_file(path)
     problem = next((problem for problem in reader.problems if problem.startswith(file + ": ")), None)
     if not matches or problem is not None:
         if legacy and problem is not None:
             problem = f"{old_note} {problem.removeprefix(file + ': ')}"
-        return HistoryFile(name, problem=problem or missing, missing=not reader.problems)
-    path = reader.root / file
+        return HistoryFile(name, problem=problem or missing, missing=missing_file and problem is None)
     try:
         if path in reader.read:
             reader.check_history_file(path)

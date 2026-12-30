@@ -171,7 +171,14 @@ class DashboardReader:
             if identifier in listing.guardians:
                 return guardian_packs(self.stores.home, identifier)
             if identifier in listing.problems:
-                raise OSError(READ_FAILED)
+                try:
+                    self.stores.guardians.guardian_profile(identifier).lstat()
+                except (FileNotFoundError, NotADirectoryError):
+                    pass
+                except ValueError as error:
+                    raise OSError(READ_FAILED) from error
+                else:
+                    raise OSError(READ_FAILED)
             raise UnknownDashboardPageError("This page is no longer available.")
         return project_packs(self.project_of(owner))
 
@@ -472,7 +479,7 @@ class DashboardReader:
                         return None
                 except (FileNotFoundError, NotADirectoryError):
                     pass
-        elif any(problem.about in ("projects", "runs", "sessions") for problem in self.problems):
+        elif any(problem.about == "projects" for problem in self.problems):
             raise OSError(READ_FAILED)
         raise UnknownDashboardPageError("This page is no longer available.")
 
