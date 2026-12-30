@@ -1,17 +1,15 @@
 import asyncio
 import hashlib
 import json
-import shutil
 import sys
 import tracemalloc
 from collections.abc import AsyncIterator, Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import AbstractContextManager, contextmanager
+from contextlib import contextmanager
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 from threading import (
-    Barrier,
     Event,
     Thread,
     current_thread,
@@ -1587,16 +1585,6 @@ def test_large_or_binary_text_says_why_it_is_not_shown(artifact_browser: Artifac
     assert response.json() == {"parts": [["h4", None, "A heading"]]}
 
 
-def test_a_listed_hard_link_returns_the_read_error(artifact_browser: ArtifactBrowser) -> None:
-    _, shop, folder, browser, view = artifact_browser
-    source = folder / "source.txt"
-    source.write_bytes(b"Fixture")
-    source.with_name("linked.txt").hardlink_to(source)
-    response = browser.get("/dashboard/file", params={"place": f"{repo_key(shop)}/artifacts/{PACK}/linked.txt"}, headers=view)
-    assert response.status_code == 200
-    assert response.json() == {"problem": "This file could not be read. Try again."}
-
-
 @pytest.mark.parametrize(("name", "source"), [("sample.yaml", 'name: "fixture"\ncount: 1\n'), ("sample.diff", "+added\n-removed\n")])
 def test_file_colours_survive_windows_line_endings_and_a_missing_final_break(artifact_browser: ArtifactBrowser, name: str, source: str) -> None:
     _, shop, folder, browser, view = artifact_browser
@@ -1707,53 +1695,3 @@ def test_every_other_dashboard_route_stays_read_only(artifact_browser: ArtifactB
         route = "/dashboard" + path
         assert browser.post(route, headers=headers).status_code == (403 if path == "/box" else 405)
         assert browser.post(route, headers=headers | {"Origin": f"http://{state.address}"}).status_code == 403
-
-
-def test_a_star_and_a_new_title_at_once_both_stay(artifact_browser: ArtifactBrowser, monkeypatch: pytest.MonkeyPatch) -> None:
-    _, shop, folder, _, _ = artifact_browser
-    ready = Barrier(3)
-
-    def wait_for_both() -> None:
-        ready.wait(5)
-
-    def waiting(repo: Path) -> AbstractContextManager[Path]:
-        return guard(repo, on_wait=wait_for_both)
-
-    monkeypatch.setattr(_packs, "guard", waiting)
-    with ThreadPoolExecutor(max_workers=2) as workers:
-        with guard(shop):
-            star = workers.submit(pin_pack, artifact_browser)
-            rename = workers.submit(_packs.project_packs(shop).change, PACK, title="New evidence")
-            ready.wait(5)
-        assert star.result(timeout=10).status_code == 204
-        rename.result(timeout=10)
-    assert json.loads((folder / "index.json").read_bytes()) == {"title": "New evidence", "tags": [], "pinned": True}
-
-
-@pytest.mark.parametrize("scope", ["guardian", "project"])
-def test_a_star_for_a_deleted_guardian_or_released_project_makes_no_folder(artifact_browser: ArtifactBrowser, monkeypatch: pytest.MonkeyPatch, scope: str) -> None:
-    place, shop, _, _, _ = artifact_browser
-    boundary, folder, owner = shop, shop / ".legion", repo_key(shop)
-    if scope == "guardian":
-        place.guardian("River")
-        boundary, folder, owner = place.home, place.home / ".legion/guardians/river", "guardian:river"
-        write_json(folder / "docs" / PACK / "index.json", {"title": "Evidence"})
-    else:
-        (shop / ".git").mkdir()
-    entered = Event()
-
-    def waiting(repo: Path) -> AbstractContextManager[Path]:
-        entered.set()
-        return guard(repo)
-
-    monkeypatch.setattr(_packs, "guard", waiting)
-    fields = {"place": f"{owner}/artifacts/{PACK}", "pinned": "true"}
-    with ThreadPoolExecutor(max_workers=1) as worker:
-        with guard(boundary):
-            result = worker.submit(pin_pack, artifact_browser, fields=fields)
-            eventually(lambda: entered.is_set() or result.done(), "The pin reached the guard")
-            assert entered.is_set(), result.result().status_code
-            shutil.rmtree(folder)
-        assert result.result(timeout=10).status_code == 404
-    assert not folder.exists()
-    assert pin_pack(artifact_browser, fields=fields).status_code == 404

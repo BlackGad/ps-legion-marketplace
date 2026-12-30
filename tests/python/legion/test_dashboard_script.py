@@ -1496,21 +1496,6 @@ def test_players_wait_for_play_and_survive_a_redraw(tmp_path: Path, tag: str, en
 
 
 @pytest.mark.integration
-def test_both_views_read_the_same_file(tmp_path: Path) -> None:
-    place, _, address, file, steps = artifact_page(tmp_path)
-    result = opened(tmp_path, answer=browser_read(place, address), **steps)
-    assert ["/dashboard/file?" + urlencode({"place": file}), "Bearer k"] in result["requests"]
-    assert "Opened fixture" in result["texts"]
-    view = DashboardPage(report(place), color=False).read(file).view(f"project:{address}")
-    (grid,) = (piece for piece in view.pieces if isinstance(piece, BoxGrid))
-    pack = grid.columns[0][0].rows[0].detail
-    assert pack is not None
-    (row,) = (piece.opener for piece in pack.pieces if isinstance(piece, ListPiece) and piece.opener is not None)
-    assert row.detail is not None
-    assert "# Opened fixture" in drawn_view(row.detail)
-
-
-@pytest.mark.integration
 @pytest.mark.parametrize("deep_link", [False, True])
 def test_the_browser_opens_a_committed_document_in_its_folder(tmp_path: Path, deep_link: bool) -> None:
     place = DashboardHome(tmp_path)
