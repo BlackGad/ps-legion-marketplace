@@ -169,7 +169,7 @@ class WidgetPage:
             pieces = []
             for piece in self.view.pieces:
                 if isinstance(piece, BoxGrid):
-                    columns = [[replace(box, rows=[row for row in box.rows if self._matches(row, words)]) for box in column] for column in piece.columns]
+                    columns = [[replace(box, rows=[row for row in box.rows if self._matches(row, words)]) if box.id == "artifacts" else box for box in column] for column in piece.columns]
                     pieces.append(replace(piece, columns=columns))
                 else:
                     pieces.append(piece)

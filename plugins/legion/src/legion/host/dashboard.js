@@ -567,8 +567,10 @@ function workDetail(id, file) {
 
 function showWorkPanel(root) {
   let id = panelPath.at(-1)?.id;
-  const file = root?.pack?.files?.find(file => "file:" + file.address === id);
-  if (root?.pack && id && !file) {
+  const documents = opened?.startsWith("documents:");
+  const folder = documents ? root?.documentFolder : root?.pack;
+  const file = folder?.files?.find(file => "file:" + file.address === id);
+  if (folder && id && !file) {
     panelPath.pop();
     id = null;
     panel.scrollTop = 0;
@@ -582,7 +584,7 @@ function showWorkPanel(root) {
   }
   const history = opened?.startsWith("history:"), openedPack = opened?.startsWith("pack:");
   closePanel(!history);
-  setNotice(history || openedPack ? "The item is no longer shown." : "That item is no longer available.");
+  setNotice(history || openedPack || documents ? "The item is no longer shown." : "That item is no longer available.");
   return false;
 }
 
@@ -711,6 +713,7 @@ function artifactsView() {
   for (const problem of artifacts?.problems || []) element("div", view, problem.message, "low");
   if (!artifacts?.packs?.length) {
     if (artifacts?.count === "0") element("p", view, "No artifacts yet.", "muted");
+    projectDocumentsView();
     return;
   }
   const card = element("section", view, null, "project-box");
@@ -735,6 +738,23 @@ function artifactsView() {
     packRows.push([pack, row]);
   }
   filterPacks();
+  projectDocumentsView();
+}
+
+function projectDocumentsView() {
+  const documents = artifacts?.documents;
+  if (!documents) return;
+  const card = element("section", view, null, "project-box");
+  element("h2", card, "Project documents");
+  if (documents.message) element("p", card, documents.message, "muted");
+  for (const folder of documents.folders || []) {
+    const node = opener(card, "documents:" + folder.address, null, () => {
+      title("Project documents", folder.title);
+      fileRows(folder.files);
+    }, "row");
+    node.documentFolder = folder;
+    split(node, folder.title, String(folder.files.length), "muted");
+  }
 }
 
 async function pinPack(pack) {
@@ -755,7 +775,11 @@ function packPanel(pack) {
   description(details, pack.description);
   description(details, tagsText(pack));
   if (pack.workTitle) element("div", details, "Belongs to · " + pack.workTitle, "muted");
-  for (const file of pack.files || []) {
+  fileRows(pack.files);
+}
+
+function fileRows(files) {
+  for (const file of files || []) {
     split(childOpener(details, "file:" + file.address, null, "", "row work-detail"), file.name, file.sizeText, "muted");
   }
 }
@@ -1347,8 +1371,16 @@ async function openView() {
   if (!tab) return;
   ({key, by, selection} = tab);
   const place = asked ? opening.get("place") : null;
+  const documentFile = place?.match(/^([^/]+)\/artifacts\/docs\/([\s\S]+)$/);
+  if (documentFile) {
+    const [, owner, path] = documentFile;
+    const shelf = owner + "/artifacts";
+    selection = "project:" + shelf;
+    opened = "documents:" + shelf + "/docs" + (path.includes("/") ? "/" + path.split("/")[0] : "");
+    panelPath.push({id:"file:" + place});
+  }
   const file = place?.match(/^([^/]+)\/artifacts\/([^/]+)\/([^/]+)$/);
-  if (file) {
+  if (file && !documentFile) {
     const [, owner, pack] = file;
     const shelf = owner + "/artifacts";
     selection = (owner.startsWith("guardian:") ? "" : "project:") + shelf;

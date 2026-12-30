@@ -92,7 +92,7 @@ A proposal shows up to five choices and five waiting items with their reasons, w
 
 | Place | Belongs to | Who changes it |
 | --- | --- | --- |
-| **Not built.** `docs/` in a project | The project. Legion shows what the last commit of the main checkout holds | The owner, by merging. Legion's tool cannot change it |
+| `docs/` in a project | The project. Legion shows what the last commit of the main checkout holds | The owner, by merging. Legion's tool cannot change it |
 | `.legion/docs/` in a project's main checkout | The work on that project | Any Guardian |
 | `docs/` in the Guardian's folder of the Legion home | That Guardian, in every project and in none | That Guardian only |
 
@@ -138,7 +138,7 @@ The selected project opens its Goals, Backlog, Artifacts and History pages in th
 - All lists the project's packs with their dates, descriptions and tags. Pinned packs come first, with each group sorted by title.
 - The owner pins and unpins. In the terminal `P` switches the pin of the chosen pack. In the browser each pack has a star. A pinned star always shows. The others appear when the mouse is over the row or the keyboard is in it, and always on a touch screen. A Guardian pins when the owner says so.
 - Search works while you type. Plain words look at title and description, and `#res` looks for tags starting with `res`. Every word must match. An open pack stays visible until you close it.
-- **Not built.** The documents in `docs/` have their own list with their folders. They have no tags and no pins.
+- The Project documents box groups committed files by their top-level folder. The `docs` row holds files directly in `docs/`, and the `docs/docs` row holds files from the folder called `docs` inside it. Each row shows its file count. Project documents have no tags or pins.
 
 **What can be shown**
 
@@ -279,7 +279,7 @@ The Guardian page shows the same pack list and file details. Work item titles ap
 
 Press `/` to start a search. In the browser you can also click a tag to search for it.
 
-**Not built.** The project's documents have a separate list.
+Open a folder in Project documents to see its files. Open a file the same way as in a pack.
 
 ```text
  Legion            │ shop › Artifacts                                                            Find: words or #tag
@@ -296,10 +296,10 @@ Press `/` to start a search. In the browser you can also click a tag to search f
                    │ │   #review                                      │  ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
   Guardians        │ │   Gift card texts                       26 Dec │
   River          2 │ │   Mails and texts for gift cards.              │  ╭─ Project documents ──────────────── 12 ─╮
-  Stone          1 │ │   #design                                      │  │ From the folder docs, as kept in Git.   │
+  Stone          1 │ │   #design                                      │  │                                         │
                    │ │   Test with real cards                  15 Dec │  │                                         │
-                   │ │   What to try before the shop opens.           │  │ design                                9 │
-                   │ │   #review                                      │  │ guides                                3 │
+                   │ │   What to try before the shop opens.           │  │ docs/design                           9 │
+                   │ │   #review                                      │  │ docs/guides                           3 │
                    │ │❯  Three hosts compared                  28 Dec │  ╰─────────────────────────────────────────╯
                    │ │   Which host costs less and makes backups.     │
                    │ │   #research                                    │

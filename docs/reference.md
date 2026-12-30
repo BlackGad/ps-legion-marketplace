@@ -419,6 +419,8 @@ Choose a project or Guardian in the live dashboard, then open Artifacts for its 
 
 Press `/` to search the packs while you type. Every word must match. Plain words look in titles and descriptions, and `#res` finds tags that start with `res`. In the browser you can also click a tag to search for it. In the terminal, Enter keeps the filter. Esc clears the search before leaving Artifacts.
 
+A project's Artifacts page also has a Project documents box. Open a folder to see its files from `docs/` in the main checkout's last commit. Open documents the same way as pack files. Git LFS pointers show as plain text. Changes you make on disk appear after you commit them in the main checkout.
+
 Deleting a Guardian counts and deletes its own packs. If a new pack appears after the question, Legion stops so you can review the updated count. Ask the Guardian to copy the files you want to keep into a project first. [Pack details](design/work-items.md#artifacts)
 
 #### Start or reopen a Guardian session

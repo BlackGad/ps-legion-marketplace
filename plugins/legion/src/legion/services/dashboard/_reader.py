@@ -12,8 +12,9 @@ from legion.core._settings_io import guardian_story
 from legion.core._strategy_models import Goal, GoalList, Milestone
 from legion.core._text import text_tag
 from legion.services.artifacts._address import artifact_address
-from legion.services.artifacts._file_kinds import READ_FAILED
+from legion.services.artifacts._file_kinds import READ_FAILED, file_kind
 from legion.services.artifacts._packs import Packs, guardian_packs, project_packs
+from legion.services.artifacts._project_docs import document_text, list_documents
 from legion.services.dashboard._item_detail import opened_words
 from legion.services.dashboard._models import (
     Dashboard,
@@ -103,9 +104,19 @@ class DashboardReader:
         previews = {row.letter_id: row.first_line for row in inbox.letters if row.first_line} if inbox is not None else {}
         artifacts: dict[str, object] = {}
         opened = None
+        documents = None
+        address = artifact_address(place) if selected is None else None
         if details is not None:
             owner = details.id
             packs = self.packs_of(owner)
+            if address:
+                main = self.paths[owner]
+                documents = list_documents(main)
+                if address[1] == "docs" and file_kind(address[2]) in {"text", "markdown"}:
+                    with suppress(FileNotFoundError):
+                        content, problem = documents.file(address[2]).read(main)
+                        text, problem = document_text(content) if content is not None else (None, problem)
+                        opened = (place, text, problem)
         if packs is not None:
             try:
                 artifacts = packs.list(versions=True)
@@ -113,7 +124,7 @@ class DashboardReader:
                 artifacts = {"problems": [{"message": str(error)}]}
             except OSError:
                 artifacts = {"problems": [{"message": READ_FAILED}]}
-            if (address := artifact_address(place)) and address[2]:
+            if address and address[1] != "docs" and address[2]:
                 with suppress(FileNotFoundError):
                     opened = (place, *packs.read_file(address[1], address[2]))
         return Dashboard(
@@ -130,6 +141,7 @@ class DashboardReader:
             artifact_owner=owner if packs is not None else "",
             artifacts=artifacts,
             artifact_file=opened,
+            project_documents=documents,
         )
 
     def _places(self) -> tuple[list[DashboardRun] | None, dict[str, list[DashboardConversation]], bool]:
@@ -150,12 +162,15 @@ class DashboardReader:
             if identifier in listing.guardians:
                 return guardian_packs(self.stores.home, identifier)
             raise UnknownDashboardPageError("This page is no longer available.")
+        return project_packs(self.project_of(owner))
+
+    def project_of(self, owner: str) -> Path:
         if not self.paths:
             self._places()
         path = self.paths.get(owner)
         if path is None or not self._sealed(path):
             raise UnknownDashboardPageError("This page is no longer available.")
-        return project_packs(path)
+        return path
 
     def _guardian_page_packs(self, owner: str, place: str, guardians: list[DashboardGuardian]) -> Packs | None:
         if artifact_address(place):

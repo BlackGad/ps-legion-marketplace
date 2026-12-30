@@ -13,12 +13,12 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing, suppress
 from dataclasses import replace
 from datetime import UTC, datetime
-from io import StringIO
+from io import BytesIO, StringIO
 from pathlib import Path
 from threading import Event
 from time import monotonic
 from typing import Any, cast, get_args
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, urlencode, urlsplit
 from unittest.mock import Mock
 
 import httpx
@@ -49,7 +49,7 @@ from legion.core._atomic_write import atomic_write_bytes
 from legion.core._home import dispatch_journal, repo_key, repository_notes_path
 from legion.core._strategy_models import MilestoneStage
 from legion.core import _place
-from legion.core._run import RunResult
+from legion.core._run import RunResult, TransferLimitError
 from legion.host._dashboard_door import DashboardDoor
 from legion.host import _text_parts
 from legion.host._post_refusal import PostRefusalError
@@ -62,6 +62,7 @@ from legion.reports._dashboard import DashboardGroup, DashboardReport
 from legion.reports._dashboard_history import history_lines
 from legion.reports._dashboard_roadmap import CLOSING_STEPS
 from legion.reports._report import ReportError
+from legion.services.artifacts import _project_docs
 from legion.services.artifacts._packs import Packs
 from legion.services.dashboard import _reader as dashboard_reader
 from legion.services.dashboard._models import Dashboard, DashboardProject
@@ -82,6 +83,7 @@ from pygments.lexer import Lexer
 from pygments.lexers import find_lexer_class, get_lexer_by_name
 from rich.cells import cell_len
 from starlette.requests import Request
+from starlette.responses import Response
 from strategy_fixtures import (
     SMALL_FOLDER,
     SMALL_GOAL,
@@ -2855,3 +2857,182 @@ def test_a_listed_hard_link_shows_the_read_error_in_the_terminal(place: Dashboar
     file = next(piece.opener for piece in pack.pieces if isinstance(piece, ListPiece) and piece.opener and piece.opener.id.endswith("/linked.txt"))
     assert file.detail is not None
     assert "This file could not be read. Try again." in drawn_view(file.detail)
+
+
+def document_page(place: DashboardHome, shop: Path) -> dict:
+    return browser_read(place, f"{repo_key(shop)}/artifacts")["display"]["artifacts"]["documents"]
+
+
+def document_git(repo: Path, *args: str) -> str:
+    git = shutil.which("git")
+    assert git is not None
+    return subprocess.check_output(
+        [git, "-C", str(repo), "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", *args],
+        encoding="utf-8",
+    ).strip()
+
+
+def commit_document(repo: Path, name: str, content: str) -> Path:
+    target = repo / name
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(content, encoding="utf-8")
+    document_git(repo, "add", "--", name)
+    document_git(repo, "commit", "-qm", "Document")
+    return target
+
+
+@pytest.fixture
+def document_repo(tmp_path: Path) -> tuple[DashboardHome, Path]:
+    home = DashboardHome(tmp_path)
+    repo = home.project("shop")
+    document_git(repo, "init", "-q")
+    return home, repo
+
+
+@pytest.mark.integration
+def test_only_committed_documents_are_listed(document_repo: tuple[DashboardHome, Path]) -> None:
+    home, repo = document_repo
+    commit_document(repo, "docs/design/Plan.md", "Committed")
+    commit_document(repo, "other.txt", "Outside")
+    (repo / "docs/design/draft.md").write_text("Draft", encoding="utf-8")
+    document_git(repo, "add", "--", "docs/design/draft.md")
+    documents = document_page(home, repo)
+    (folder,) = documents["folders"]
+    assert folder["title"] == "docs/design"
+    assert [file["name"] for file in folder["files"]] == ["Plan.md"]
+    address = f"{repo_key(repo)}/artifacts"
+    book = DashboardPage(report(home), color=False).read(address)
+    assert "Project documents" in drawn_view(book.view(f"project:{address}"))
+
+
+@pytest.mark.integration
+def test_links_and_submodules_are_not_offered(document_repo: tuple[DashboardHome, Path]) -> None:
+    home, repo = document_repo
+    note = commit_document(repo, "docs/note.txt", "Fixture")
+    blob = document_git(repo, "hash-object", str(note))
+    commit = document_git(repo, "rev-parse", "HEAD")
+    document_git(repo, "update-index", "--add", "--cacheinfo", f"120000,{blob},docs/link")
+    document_git(repo, "update-index", "--add", "--cacheinfo", f"160000,{commit},docs/module")
+    document_git(repo, "commit", "-qm", "Other entries")
+    (folder,) = document_page(home, repo)["folders"]
+    assert [file["name"] for file in folder["files"]] == ["note.txt"]
+    with ThreadPoolExecutor() as worker:
+        door = DashboardDoor(home.stores, home.inbox, worker, monotonic, limits_worker=worker, file_worker=worker)
+        for name in ("link", "module", "../note.txt", "NOTE.txt"):
+            response = door.render_file(repo_key(repo), "docs", name)
+            assert isinstance(response, Response)
+            assert response.status_code == 404
+
+
+@pytest.mark.integration
+def test_a_document_opens_as_it_was_committed(document_repo: tuple[DashboardHome, Path]) -> None:
+    home, repo = document_repo
+    name = "docs/design/Plan #1.txt"
+    note = commit_document(repo, name, "Committed text")
+    worktree = home.root / "worktree"
+    document_git(repo, "worktree", "add", "-qb", "topic", str(worktree))
+    commit_document(worktree, name, "Linked worktree text")
+    note.write_text("Uncommitted text", encoding="utf-8")
+    home.guardian("River")
+    home.run("run", "river", worktree, "Compare")
+    (folder,) = document_page(home, repo)["folders"]
+    (file,) = folder["files"]
+    assert file["version"] == document_git(repo, "rev-parse", f"HEAD:{name}")
+    document_git(repo, "replace", file["version"], document_git(worktree, "rev-parse", f"HEAD:{name}"))
+    with ThreadPoolExecutor() as worker:
+        door = DashboardDoor(home.stores, home.inbox, worker, monotonic, limits_worker=worker, file_worker=worker)
+        query = urlencode({"place": file["address"]}).encode()
+        response = asyncio.run(door.file(Request({"type": "http", "query_string": query})))
+    assert response.status_code == 200
+    assert b"Committed text" in bytes(response.body)
+    view = DashboardPage(report(home), color=False).read(file["address"]).view(f"project:{repo_key(repo)}/artifacts")
+    grid = next(piece for piece in view.pieces if isinstance(piece, BoxGrid))
+    folder_view = grid.columns[-1][0].rows[0].detail
+    assert folder_view is not None
+    (row,) = (piece.opener for piece in folder_view.pieces if isinstance(piece, ListPiece) and piece.opener is not None)
+    assert row.detail is not None
+    assert "Committed text" in drawn_view(row.detail)
+
+
+@pytest.mark.integration
+def test_a_folder_named_docs_inside_docs_keeps_its_own_row(document_repo: tuple[DashboardHome, Path]) -> None:
+    home, repo = document_repo
+    commit_document(repo, "docs/README.md", "Root")
+    commit_document(repo, "docs/docs/inside.md", "Nested")
+    folders = document_page(home, repo)["folders"]
+    assert [(folder["title"], len(folder["files"])) for folder in folders] == [("docs", 1), ("docs/docs", 1)]
+
+
+@pytest.mark.integration
+def test_a_large_file_pointer_is_shown_as_text(document_repo: tuple[DashboardHome, Path]) -> None:
+    home, repo = document_repo
+    commit_document(repo, "docs/sample.mp4", "version https://git-lfs.github.com/spec/v1\nsize 1000000000\n")
+    with ThreadPoolExecutor() as worker:
+        door = DashboardDoor(home.stores, home.inbox, worker, monotonic, limits_worker=worker, file_worker=worker)
+        response = door.render_file(repo_key(repo), "docs", "sample.mp4")
+    assert isinstance(response, Response)
+    assert response.status_code == 200
+    assert response.headers["content-type"] == "application/json"
+    assert b"version https://git-lfs.github.com/spec/v1" in bytes(response.body)
+
+
+@pytest.mark.integration
+def test_a_project_without_git_or_docs_says_so(document_repo: tuple[DashboardHome, Path]) -> None:
+    home, repo = document_repo
+    nested = home.project("shop/nested")
+    for project in (home.project("plain"), nested):
+        assert document_page(home, project)["message"] == "No documents are kept in Git here."
+    assert document_page(home, repo)["message"] == "The documents could not be read from the last commit."
+    commit_document(repo, "outside.txt", "Outside")
+    assert document_page(home, repo)["message"] == "No documents are kept in Git here."
+
+
+def test_other_pages_start_no_git_for_documents(place: DashboardHome, monkeypatch: pytest.MonkeyPatch) -> None:
+    repo = place.project("shop")
+    (repo / ".git").mkdir()
+    worktree = place.root / "worktree"
+    worktree.mkdir()
+    (worktree / ".git").touch()
+    place.guardian("River")
+    place.run("run", "river", worktree, "Compare")
+    calls = fake_git(monkeypatch, worktree, repo)
+    start = Mock(side_effect=AssertionError("The documents page is closed"))
+    monkeypatch.setattr(subprocess, "Popen", start)
+    for page in ("", repo_key(repo), f"{repo_key(repo)}/goals", "guardian:river/artifacts"):
+        display = browser_read(place, page)["display"]
+        assert "documents" not in display.get("artifacts", {})
+    assert len(calls) == 4
+    start.assert_not_called()
+
+
+@pytest.mark.parametrize("overflow", [False, True])
+def test_document_listing_is_bounded_and_keeps_exact_readable_names(place: DashboardHome, monkeypatch: pytest.MonkeyPatch, overflow: bool) -> None:
+    repo = place.project("shop")
+    (repo / ".git").mkdir()
+    monkeypatch.setenv("GIT_DIR", str(place.root / "elsewhere"))
+    monkeypatch.setenv("GIT_CONFIG_COUNT", "1")
+    calls = []
+
+    def receive(command: list[str], environment: dict[str, str], output: BytesIO, *, limit: int, timeout: float, label: str) -> tuple[int, bytes]:
+        calls.append(command)
+        assert environment["GIT_DIR"] == str(repo / ".git")
+        assert "GIT_CONFIG_COUNT" not in environment
+        assert environment["GIT_ALLOW_PROTOCOL"] == ""
+        assert timeout == 10
+        assert limit == 4 * 1024**2
+        if overflow:
+            raise TransferLimitError(label)
+        output.writelines(b"100644 blob " + b"a" * 40 + b" 42\t" + name + b"\0" for name in (b"docs/Plan\tA.txt", b"docs/plan\tA.txt", b"docs/\xff.txt", b"elsewhere.txt"))
+        return 0, b""
+
+    monkeypatch.setattr(_project_docs, "receive_bytes", receive)
+    documents = document_page(place, repo)
+    folders = documents.get("folders", [])
+    assert documents["message"] == "The documents could not be read from the last commit."
+    if overflow:
+        assert not folders
+    else:
+        assert documents["unreadableNames"] == 1
+        assert [file["name"] for file in folders[0]["files"]] == ["Plan\tA.txt", "plan\tA.txt"]
+    (command,) = calls
+    assert command[-7:] == ["ls-tree", "-r", "-z", "--long", "HEAD", "--", "docs"]

@@ -1382,6 +1382,33 @@ def test_both_views_read_the_same_file(tmp_path: Path) -> None:
 
 
 @pytest.mark.integration
+@pytest.mark.parametrize("deep_link", [False, True])
+def test_the_browser_opens_a_committed_document_in_its_folder(tmp_path: Path, deep_link: bool) -> None:
+    place = DashboardHome(tmp_path)
+    shop = place.project("shop")
+    address = f"{repo_key(shop)}/artifacts"
+    name, folder = "Fixture #1.txt", f"{address}/docs/design"
+    file = f"{folder}/{name}"
+    answer = browser_read(place, address)
+    answer["display"]["artifacts"]["documents"] = {
+        "folders": [{"title": "docs/design", "address": folder, "files": [{"name": name, "address": file, "sizeText": "14 B", "kind": "text", "version": "a" * 40}]}]
+    }
+    kept = json.dumps({"key": "k", "selection": f"project:{address}"})
+    if deep_link:
+        result = opened(tmp_path, answer=answer, hash="#" + urlencode({"code": "fresh", "place": file}))
+        key = "new-key"
+    else:
+        closed = opened(tmp_path, answer=answer, stored=kept, click=(f"documents:{folder}",))
+        assert closed["detailTitle"] == "docs/design"
+        assert not any(path.startswith("/dashboard/file") for path, _ in closed["requests"])
+        result = opened(tmp_path, answer=answer, stored=kept, click=(f"documents:{folder}", f"detail:file:{file}"))
+        key = "k"
+    assert result["detailTitle"] == name
+    assert ["/dashboard/file?" + urlencode({"place": file}), f"Bearer {key}"] in result["requests"]
+    assert "Opened fixture" in result["texts"]
+
+
+@pytest.mark.integration
 def test_a_late_close_leaves_the_next_file_open_until_the_owner_closes_it(tmp_path: Path) -> None:
     place, source, address, _, steps = artifact_page(tmp_path)
     name = "next.txt"
