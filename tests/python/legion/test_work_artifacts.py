@@ -1,0 +1,122 @@
+from pathlib import Path
+from typing import Any
+
+import pytest
+from legion.services.artifacts import project_packs
+from legion.services.strategy import (
+    backlog_show,
+    goals_show,
+)
+from strategy_fixtures import (
+    DOCS,
+    GOAL,
+    ITEM_ONE,
+)
+from test_strategy_writes import (
+    plain_repo,
+    refuse,
+    stored,
+    write,
+    write_json,
+)
+
+GONE = "20260101-000000-dead"
+TASK_FILE = f"goals/{GOAL}/milestones/{DOCS}/tasks/2.json"
+
+
+@pytest.fixture
+def repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    return plain_repo(tmp_path, monkeypatch)
+
+
+def artifact(repo: Path, title: str, description: str | None = None) -> str:
+    packs = project_packs(repo)
+    created: Any = packs.create(title=title, description=description)
+    identifier = created["pack"]["id"]
+    packs.put_file(identifier, "page.html", path=None, text="<p>", home=repo.parent, guardian="none", adding=True)
+    return identifier
+
+
+def task_item(repo: Path, **more: object) -> dict[str, object]:
+    return {"id": "2", "revision": stored(repo, TASK_FILE)["revision"], "goalId": GOAL, "milestoneId": DOCS, **more}
+
+
+def set_task(repo: Path, ids: list[str]) -> None:
+    write(repo, "goals_write", action="set", item=task_item(repo, artifactIds=ids))
+
+
+def test_artifacts_attach_in_order_without_doubles_and_an_empty_list_clears(repo: Path) -> None:
+    first, second = artifact(repo, "Drawing"), artifact(repo, "Notes")
+    set_task(repo, [second, first, second])
+    assert stored(repo, TASK_FILE)["artifactIds"] == [second, first]
+    write(repo, "goals_write", action="set", item=task_item(repo, title="Edit more"))
+    assert stored(repo, TASK_FILE)["artifactIds"] == [second, first]
+    set_task(repo, [])
+    assert "artifactIds" not in stored(repo, TASK_FILE)
+
+
+def test_an_added_unknown_artifact_is_refused(repo: Path) -> None:
+    message = f"This project has no artifact {GONE}. List its artifacts first."
+    refuse(repo, "goals_write", message, action="set", item=task_item(repo, artifactIds=[GONE]))
+    refuse(repo, "backlog_write", message, action="add", item={"title": "Later", "origin": "owner", "reason": "asked", "artifactIds": [GONE]}, intent="Keep it.")
+
+
+def test_an_old_missing_artifact_does_not_block_an_edit(repo: Path) -> None:
+    write_json(repo / ".legion/state" / TASK_FILE, {**stored(repo, TASK_FILE), "artifactIds": [GONE]})
+    good = artifact(repo, "Drawing")
+    set_task(repo, [GONE, good])
+    assert stored(repo, TASK_FILE)["artifactIds"] == [GONE, good]
+
+
+def test_pickup_hands_the_artifacts_to_the_new_item(repo: Path) -> None:
+    identifier = artifact(repo, "Drawing")
+    write(repo, "backlog_write", action="set", item={"id": ITEM_ONE, "revision": 1, "artifactIds": [identifier]})
+    taken = write(repo, "backlog_write", action="pick_up", item={"id": ITEM_ONE, "revision": 2}, target={"kind": "goal", "description": "Short names."})
+    assert taken["item"]["artifactIds"] == [identifier]
+
+
+def test_the_filed_entry_holds_its_own_artifacts_and_those_inside(repo: Path) -> None:
+    own, inner = artifact(repo, "Plan"), artifact(repo, "Drawing")
+    write(repo, "goals_write", action="set", item={"id": GOAL, "revision": 1, "artifactIds": [own]})
+    set_task(repo, [inner, own])
+    revision = stored(repo, f"goals/{GOAL}/goal.json")["revision"]
+    tags: dict[str, str] = {}
+    write(repo, "goals_write", action="move", item={"id": GOAL, "revision": revision, "status": "dropped"}, why="Not needed.", force=True, tags=tags)
+    closed = goals_show(repo, GOAL, all_items=True).closed
+    assert closed is not None
+    assert closed.artifact_ids == [own, inner]
+
+
+def test_one_read_returns_a_task_with_its_artifacts_and_those_above_it(repo: Path) -> None:
+    drawing, plan = artifact(repo, "Drawing", "The agreed page"), artifact(repo, "Plan")
+    write_json(repo / ".legion/state" / TASK_FILE, {**stored(repo, TASK_FILE), "artifactIds": [drawing, GONE]})
+    write(repo, "goals_write", action="set", item={"id": DOCS, "goalId": GOAL, "revision": 1, "artifactIds": [plan]})
+    notes = repo / ".legion/state" / f"goals/{GOAL}/milestones/{DOCS}/tasks/2.md"
+    notes.write_text("> Owner\n", encoding="utf-8")
+
+    shown = goals_show(repo, f"{DOCS}/2").model_dump(mode="json", by_alias=True)
+
+    assert [task["id"] for task in shown["goal"]["milestones"][0]["tasks"]] == ["2"]
+    assert shown["markdown"] == str(notes.resolve())
+    task = {"kind": "task", "id": f"{DOCS}/2", "title": "Edit"}
+    first, missing, above = shown["artifacts"]
+    assert first == {
+        "id": drawing,
+        "on": task,
+        "title": "Drawing",
+        "description": "The agreed page",
+        "day": f"{drawing[:4]}-{drawing[4:6]}-{drawing[6:8]}",
+        "folder": str((repo / ".legion/docs" / drawing).resolve()),
+        "files": ["page.html"],
+    }
+    assert missing == {"id": GONE, "on": task, "missing": True}
+    assert (above["id"], above["on"]["kind"]) == (plan, "milestone")
+
+
+def test_one_backlog_item_reads_with_its_artifacts(repo: Path) -> None:
+    identifier = artifact(repo, "Drawing")
+    write(repo, "backlog_write", action="set", item={"id": ITEM_ONE, "revision": 1, "artifactIds": [identifier]})
+    shown = backlog_show(repo, ITEM_ONE)
+    assert shown.artifacts is not None
+    assert [(entry.id, entry.title) for entry in shown.artifacts] == [(identifier, "Drawing")]
+    assert shown.markdown is None

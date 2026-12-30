@@ -38,7 +38,7 @@ from legion.services.repository._repository import (
     repository_mode,
 )
 from legion.services.stores import Stores
-from legion.services.strategy import _read
+from legion.services.strategy import _opened, _read
 from legion.services.strategy._read import StrategyError, StrategySummary
 
 if TYPE_CHECKING:
@@ -565,6 +565,7 @@ def goal_show_files(current: StrategySession, report: GoalShow, reference: str) 
         return []
     base = f"goals/{report.goal.id}"
     milestones = report.goal.milestones or []
+    reference = reference.partition("/")[0]  # A task is read with its milestone's files.
     exact = any(milestone.id == reference for milestone in milestones)
     folder = f"{base}/milestones/{reference}" if exact else base
     files = sorted(name for name in current.state_files.files if os.path.normcase(name).startswith(os.path.normcase(folder + "/")))
@@ -587,7 +588,9 @@ def goals_list(repo: Path, all_items: bool = False) -> GoalList:
 
 def goals_show(repo: Path, reference: str, all_items: bool = False) -> GoalShow:
     with _read_session(repo) as current:
-        report = _read.goals_show(_repo_of(repo, current), reference, all_items, _state_of(current))
+        main = _repo_of(repo, current)
+        report = _read.goals_show(main, reference, all_items, _state_of(current))
+        report = _opened.goal(main, report, reference)
         return _tagged(report, current, goal_show_files(current, report, reference) if current else [])
 
 
@@ -599,7 +602,8 @@ def backlog_list(repo: Path, all_items: bool = False) -> BacklogList:
 
 def backlog_show(repo: Path, identifier: str, all_items: bool = False) -> BacklogList:
     with _read_session(repo) as current:
-        report = _read.backlog_show(_repo_of(repo, current), identifier, all_items, _state_of(current))
+        main = _repo_of(repo, current)
+        report = _opened.backlog(main, _read.backlog_show(main, identifier, all_items, _state_of(current)))
         companion = f"backlog/{identifier}.md"
         has_companion = current is not None and current.tags_for([companion]).get(companion, "none") != "none"
         return _tagged(report, current, [f"backlog/{item.id}.json" for item in report.items] + ([companion] if has_companion and report.items else []))

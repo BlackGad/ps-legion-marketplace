@@ -48,6 +48,7 @@ from legion.core._strategy_models import (
     GoalShow,
     Milestone,
     Task,
+    TASK_NUMBER_PATTERN,
     TIMESTAMP_ID_PATTERN,
 )
 from legion.services.strategy import _history
@@ -528,6 +529,8 @@ def _queues(milestones: list[Milestone], order: list[str]) -> dict[str, str]:
 def goals_show(repo: Path, reference: str, all_items: bool = False, state: StateFiles | None = None) -> GoalShow:
     reader = _Reader(repo, state)
     heads, _ = reader.goals()
+    if (key := re.fullmatch(f"({TIMESTAMP_ID_PATTERN})/({TASK_NUMBER_PATTERN})", reference)) and (found := _open_task(reader, heads, key[1], key[2])):
+        return GoalShow(tags={}, interrupted=None, goal=found, closed=None, counts={"milestone": 1, "task": 1}, problems=reader.problems)
     wanted = [goal for goal in heads if goal.id == reference]
     exact_milestone = False
     if not wanted:
@@ -554,6 +557,16 @@ def goals_show(repo: Path, reference: str, all_items: bool = False, state: State
         shown.append(detail.model_copy(update={"queue": queues[milestone.id]}))
     counts = {"milestone": len(shown), "task": sum(len(milestone.tasks or []) for milestone in shown)}
     return GoalShow(tags={}, interrupted=None, goal=goal.model_copy(update={"milestones": shown}), closed=None, counts=counts, problems=reader.problems)
+
+
+# The goal holding only this task's milestone, and in it only the task.
+def _open_task(reader: _Reader, heads: list[Goal], milestone_id: str, number: str) -> Goal | None:
+    for goal in heads:
+        for milestone in reader.with_children(goal).milestones or []:
+            if milestone.id == milestone_id and (tasks := [task for task in milestone.tasks or [] if task.id == number]):
+                narrowed = milestone.model_copy(update={"tasks": tasks, "task_order": [number]})
+                return goal.model_copy(update={"milestones": [narrowed], "milestone_order": None})
+    return None
 
 
 def count_finished_tasks(milestone: Milestone) -> Milestone:

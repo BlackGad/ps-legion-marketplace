@@ -177,7 +177,7 @@ def _story(heading: str, header: list[str], body: list[str]) -> list[Cell | Mark
             continue
         if key in _PRESENTED_FACTS and isinstance(value, dict if key == "tracker" else str):
             facts[key] = value
-        else:
+        elif key != "artifactIds":
             extra.append(Cell(line))
     shown_headings = {f"## {_FACT_LABELS[key]}" for key in facts if key in _FACT_LABELS}
     for line in body:

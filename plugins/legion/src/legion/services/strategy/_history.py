@@ -16,9 +16,15 @@ from typing import (
     cast,
 )
 
-from pydantic import BaseModel, TypeAdapter, model_validator
+from pydantic import (
+    BaseModel,
+    Field,
+    TypeAdapter,
+    model_validator,
+)
 
 from legion.core._strategy_models import (
+    ArtifactIds,
     ClosedItem,
     TaskKey,
     TimestampId,
@@ -93,6 +99,9 @@ def text(contents: list[Content], outcome: str, why: str, closed: str, *, finish
     head, *inside = contents
     facts = _facts(head, outcome, why, finished)
     header = {"kind": head.place.kind, **facts, "closed": closed}
+    # One list in the header: the item's own artifacts, then those of everything inside.
+    if artifacts := list(dict.fromkeys(identifier for content in contents for identifier in content.item.artifact_ids)):
+        header["artifactIds"] = artifacts
     parts = ["\n".join(["---", MARK, *_lines(header), "---"]), f"# {head.item.title}", OWNER_HEADING, _words(head)]
     if inside:
         parts.append(INSIDE_HEADING)
@@ -113,6 +122,7 @@ class _Header(BaseModel):  # Unknown names are ignored.
     finished: object = None
     result: str = ""
     reason: str = ""
+    artifact_ids: ArtifactIds = Field(default_factory=list, alias="artifactIds")
 
     @model_validator(mode="after")
     def _id_form(self) -> "_Header":
@@ -175,5 +185,15 @@ def read(name: str, data: bytes) -> Optional[ClosedItem]:
         with suppress(ValueError):
             finished = datetime.fromisoformat(TypeAdapter(UtcTime).validate_python(header.finished))
     return ClosedItem(
-        id=header.id, kind=header.kind, title=header.title, date=header.closed[:10], outcome=header.outcome, why=why, closed=header.closed, finished=finished, file=f"history/{name}", inside=inside
+        id=header.id,
+        artifact_ids=header.artifact_ids,
+        kind=header.kind,
+        title=header.title,
+        date=header.closed[:10],
+        outcome=header.outcome,
+        why=why,
+        closed=header.closed,
+        finished=finished,
+        file=f"history/{name}",
+        inside=inside,
     )

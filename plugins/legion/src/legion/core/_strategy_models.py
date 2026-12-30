@@ -67,6 +67,8 @@ UtcTime = Annotated[str, Field(pattern=r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$"
 # A change tag: 10 base36 characters, the local time in microseconds.
 TAG_REGEX = r"[0-9a-z]{10}"
 Tag = Annotated[str, Field(pattern=f"^{TAG_REGEX}$")]
+# Project artifacts an item refers to, in the order given, each once.
+ArtifactIds = Annotated[list[TimestampId], AfterValidator(lambda ids: list(dict.fromkeys(ids)))]
 
 WorkStatus = Literal["planned", "active", "waiting", "paused", "done", "dropped"]
 MilestoneStage = Literal[
@@ -108,6 +110,7 @@ class External(_Model):
 class _Item(_Model):
     title: Title
     revision: Revision
+    artifact_ids: ArtifactIds = Field(default_factory=list, exclude_if=lambda value: not value)
 
     # A waiting item needs a reason. A finished item can keep its last reason for history.
     @model_validator(mode="after")
@@ -206,6 +209,8 @@ class ClosedItem(_Model):
     outcome: str
     why: str
     parent: str = ""
+    # Its own artifacts and those of everything that was inside.
+    artifact_ids: ArtifactIds = Field(default_factory=list, exclude_if=lambda value: not value)
     # The full time, known from a history file only.
     closed: SkipJsonSchema[Optional[str]] = Field(default=None, exclude=True)
     # When work was finished. Unknown without a usable timestamp in the file.
@@ -223,6 +228,31 @@ class _Tagged(_Model):
     interrupted: Optional[str]
 
 
+# The work item an artifact hangs on; a task id is milestone ID/number.
+class ArtifactOwner(_Model):
+    kind: Literal["goal", "milestone", "task", "backlog"]
+    id: str
+    title: str
+
+
+# An artifact as a read of one item names it: references only, never contents. A gone or damaged one is `missing`.
+class ShownArtifact(_Model):
+    id: str
+    on: ArtifactOwner
+    title: Optional[str] = Field(default=None, exclude_if=lambda value: value is None)
+    description: Optional[str] = Field(default=None, exclude_if=lambda value: value is None)
+    day: Optional[str] = Field(default=None, exclude_if=lambda value: value is None)
+    folder: Optional[str] = Field(default=None, exclude_if=lambda value: value is None)
+    files: Optional[list[str]] = Field(default=None, exclude_if=lambda value: value is None)
+    missing: bool = Field(default=False, exclude_if=lambda value: not value)
+
+
+# A read of one item: its artifacts and those above it, and the full path of its notes file.
+class _Opened(_Tagged):
+    artifacts: Optional[list[ShownArtifact]] = Field(default=None, exclude_if=lambda value: value is None)
+    markdown: Optional[str] = Field(default=None, exclude_if=lambda value: value is None)
+
+
 class GoalList(_Tagged):
     goals: list[Goal]
     goal_order: list[TimestampId]
@@ -233,14 +263,14 @@ class GoalList(_Tagged):
     problems: list[str]
 
 
-class GoalShow(_Tagged):
+class GoalShow(_Opened):
     goal: Optional[Goal]
     closed: Optional[ClosedItem]
     counts: dict[str, int]
     problems: list[str]
 
 
-class BacklogList(_Tagged):
+class BacklogList(_Opened):
     items: list[BacklogItem]
     order: list[TimestampId]
     counts: dict[str, int]
