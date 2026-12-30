@@ -184,16 +184,7 @@ def read(name: str, data: bytes) -> Optional[ClosedItem]:
         # Old files can have a filing time without a usable finish time.
         with suppress(ValueError):
             finished = datetime.fromisoformat(TypeAdapter(UtcTime).validate_python(header.finished))
-    return ClosedItem(
-        id=header.id,
-        artifact_ids=header.artifact_ids,
-        kind=header.kind,
-        title=header.title,
-        date=header.closed[:10],
-        outcome=header.outcome,
-        why=why,
-        closed=header.closed,
-        finished=finished,
-        file=f"history/{name}",
-        inside=inside,
+    item = ClosedItem(
+        id=header.id, kind=header.kind, title=header.title, date=header.closed[:10], outcome=header.outcome, why=why, closed=header.closed, finished=finished, file=f"history/{name}", inside=inside
     )
+    return item.model_copy(update={"artifact_ids": header.artifact_ids})

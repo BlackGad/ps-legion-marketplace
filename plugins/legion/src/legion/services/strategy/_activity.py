@@ -559,15 +559,15 @@ def backlog_list_files(report: BacklogList) -> list[str]:
     return ["backlog/order.json", *(f"backlog/{item.id}.json" for item in report.items)]
 
 
-def goal_show_files(current: StrategySession, report: GoalShow, reference: str) -> list[str]:
+def goal_show_files(current: StrategySession, report: GoalShow, chain: _read.Chain) -> list[str]:
     # Every scanned file under the goal, including tasks the output hides, plus the order files a write would need.
     if report.goal is None or current.state_files is None:
         return []
     base = f"goals/{report.goal.id}"
     milestones = report.goal.milestones or []
-    reference = reference.partition("/")[0]  # A task is read with its milestone's files.
-    exact = any(milestone.id == reference for milestone in milestones)
-    folder = f"{base}/milestones/{reference}" if exact else base
+    # A milestone or one of its tasks was asked for: the files are those of the milestone.
+    exact = next((item.id for item in chain if isinstance(item, Milestone)), None)
+    folder = f"{base}/milestones/{exact}" if exact else base
     files = sorted(name for name in current.state_files.files if os.path.normcase(name).startswith(os.path.normcase(folder + "/")))
     files += [f"{base}/goal.json" if exact else "goals/order.json", f"{base}/milestones/order.json"]
     files += [f"{base}/milestones/{milestone.id}/tasks/order.json" for milestone in milestones]
@@ -589,9 +589,9 @@ def goals_list(repo: Path, all_items: bool = False) -> GoalList:
 def goals_show(repo: Path, reference: str, all_items: bool = False) -> GoalShow:
     with _read_session(repo) as current:
         main = _repo_of(repo, current)
-        report = _read.goals_show(main, reference, all_items, _state_of(current))
-        report = _opened.goal(main, report, reference)
-        return _tagged(report, current, goal_show_files(current, report, reference) if current else [])
+        report, chain = _read.goals_show(main, reference, all_items, _state_of(current))
+        report = _opened.with_artifacts(main, report, chain)
+        return _tagged(report, current, goal_show_files(current, report, chain) if current else [])
 
 
 def backlog_list(repo: Path, all_items: bool = False) -> BacklogList:
@@ -603,7 +603,8 @@ def backlog_list(repo: Path, all_items: bool = False) -> BacklogList:
 def backlog_show(repo: Path, identifier: str, all_items: bool = False) -> BacklogList:
     with _read_session(repo) as current:
         main = _repo_of(repo, current)
-        report = _opened.backlog(main, _read.backlog_show(main, identifier, all_items, _state_of(current)))
+        report = _read.backlog_show(main, identifier, all_items, _state_of(current))
+        report = _opened.with_artifacts(main, report, [*report.items, *report.closed])
         companion = f"backlog/{identifier}.md"
         has_companion = current is not None and current.tags_for([companion]).get(companion, "none") != "none"
         return _tagged(report, current, [f"backlog/{item.id}.json" for item in report.items] + ([companion] if has_companion and report.items else []))

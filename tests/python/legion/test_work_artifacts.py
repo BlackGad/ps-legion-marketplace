@@ -4,6 +4,7 @@ from typing import Any
 import pytest
 from legion.services.artifacts import project_packs
 from legion.services.strategy import (
+    StrategyError,
     backlog_show,
     goals_show,
 )
@@ -11,6 +12,7 @@ from strategy_fixtures import (
     DOCS,
     GOAL,
     ITEM_ONE,
+    SIDE,
 )
 from test_strategy_writes import (
     plain_repo,
@@ -120,3 +122,32 @@ def test_one_backlog_item_reads_with_its_artifacts(repo: Path) -> None:
     assert shown.artifacts is not None
     assert [(entry.id, entry.title) for entry in shown.artifacts] == [(identifier, "Drawing")]
     assert shown.markdown is None
+
+
+def test_a_history_row_cannot_name_a_notes_file_outside_history(repo: Path) -> None:
+    table = repo / ".legion/state/history/goals-2026.md"
+    with table.open("a", encoding="utf-8") as file:
+        file.write(f"| {GONE} | goal | Old goal | - | 2026-11-02 | done | finished | ../backlog/{ITEM_ONE}.json |\n")
+    shown = goals_show(repo, GONE, all_items=True)
+    assert shown.closed is not None
+    assert shown.markdown is None
+
+
+def test_a_task_key_that_fits_two_goals_is_refused(repo: Path) -> None:
+    other = repo / f".legion/state/goals/{SIDE}/milestones/{DOCS}"
+    write_json(other / "milestone.json", {"id": DOCS, "goalId": SIDE, "title": "Copy", "status": "planned", "revision": 1})
+    write_json(other / "tasks/2.json", {**stored(repo, TASK_FILE), "goalId": SIDE})
+    write_json(other / "tasks/order.json", ["2"])
+    with pytest.raises(StrategyError, match="milestone ID matches several goals"):
+        goals_show(repo, f"{DOCS}/2")
+
+
+def test_a_goal_found_by_its_title_reads_its_own_artifacts(repo: Path) -> None:
+    identifier = artifact(repo, "Plan")
+    goal_file = f"goals/{GOAL}/goal.json"
+    write_json(repo / ".legion/state" / goal_file, {**stored(repo, goal_file), "title": f"{DOCS}/notes", "artifactIds": [identifier]})
+    milestone_file = f"goals/{GOAL}/milestones/{DOCS}/milestone.json"
+    write_json(repo / ".legion/state" / milestone_file, {**stored(repo, milestone_file), "artifactIds": [identifier]})
+    shown = goals_show(repo, f"{DOCS}/notes")
+    assert shown.artifacts is not None
+    assert [entry.on.kind for entry in shown.artifacts] == ["goal"]

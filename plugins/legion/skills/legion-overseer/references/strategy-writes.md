@@ -8,7 +8,7 @@ Send `item.title` and `item.description` for a goal, milestone or task. Write on
 
 From the shell, save the call in a file under `.legion/temp/` and run `legion mcp <tool> --input <file>` from the main checkout.
 
-`item.artifactIds` lists the item's project artifacts, on every kind of item. Send the whole list with `add` or `set`; `[]` clears it. A new ID must be one the artifacts list shows.
+`item.artifactIds` lists the item's project artifacts, on every kind of item. Send the whole list with `add` or `set`; `[]` clears it. The pack of a new ID must exist in the project.
 
 Use `set` to add or change a description. For a move or a change of parent, omit it or echo the value from the read.
 
