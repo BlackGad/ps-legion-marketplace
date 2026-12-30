@@ -1392,7 +1392,7 @@ shop › Artifacts
 
 #### History
 
-**Built** in the terminal and browser. Today, Yesterday and weekday headings show the local date beside them, newest day first. The page uses the local finish day, the local filing day when the finish is unknown, or the saved date of an old table row. Rows show the kind, title, a short line, the outcome and any recorded local finish time. Removed rows are quiet, with a blue title when selected. The browser [icon](#kinds-and-icons) names the kind for hover and screen readers. Week is selected on arrival and includes today and the previous six days. Custom range includes both dates and sorts them if entered in reverse order. The preview opens beside the list and fills the screen on a phone. The terminal places it beside the list from 100 columns.
+**Built** in the terminal and browser. [History behaviour and dates](dashboard.md#forms) apply in both views. Removed rows are quiet, with a blue title when selected. The browser [icon](#kinds-and-icons) names the kind for hover and screen readers. The preview opens beside the list and fills the screen on a phone. The terminal places it beside the list from 100 columns.
 
 ```text
 shop › History
@@ -1414,8 +1414,7 @@ Today 3  Yesterday 1  [Week 4]  All 24  Custom range
 ↑/↓ Choose · [Enter] Show · [Esc] Close
 ```
 
-- One group for each day, the newest first: "Today", "Yesterday" or the day of the week, with the date beside it. The rows show only the time. An item whose real end is not known stands under the day it was filed.
-- The page opens with Week, the last seven days. Custom range shows two date fields, From and To, below the filters.
+- Custom range shows From and To below the filters.
 - The result is `done` or `removed`. "Removed" is the one word for dropped and removed items. The whole row is dimmed: title and word in Quiet and 400, the icon at half strength. It stays dimmed when it is chosen, and only its background changes.
 - The preview says "What came out", or for a removed item "Why it was removed".
 
@@ -1429,9 +1428,6 @@ The terminal uses the same Guardian sections with quiet frames and separates the
 
 ### Open points
 
-- **Filter keys and a custom range in the terminal.** Left and Right already move between columns, and nothing says how to enter two dates. Recommendation: Left and Right change the filter while the focus is on the list, and Enter on Custom range asks for the dates.
-- **From how many runs the rows get shorter.** Recommendation: from ten on a page.
-- **Backlog filters.** The owner chose All, New this week and Older.
 - **Colours for light and for 16 colours.** The new roles have none. Recommendation: choose them together with the light colours of the dashboard. Until then words and signs carry the meaning.
 
 ## Where the look lives

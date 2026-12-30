@@ -20,9 +20,11 @@ const resetUnits = ["{resetUnits}"];
 let quota, quotaTimer, quotaDue = 0, quotaReading = false, quotaFailed = false;
 
 function remember() {
-  const row = selection?.includes("/") ? addresses[0] : undefined;
+  const list = selection?.includes("/");
+  const row = list ? addresses[0] : undefined;
   const place = row && (addresses.at(-1).id.match(/^(?:pack|file):([\s\S]+)$/)?.[1] || row.place);
-  if (key) try { sessionStorage.setItem(tabKey, JSON.stringify({key, by, selection, place, row:row?.id, listFilter, rangeDates})); } catch {}
+  const filters = list ? {listFilter, rangeDates} : {};
+  if (key) try { sessionStorage.setItem(tabKey, JSON.stringify({key, by, selection, place, row:row?.id, ...filters})); } catch {}
 }
 
 function recall() {
@@ -778,7 +780,7 @@ function detailFor(address) {
   }
   if (kind === "limits") return quotaFailed ? undefined : quota?.subscriptions?.length === 0 ? null : limitsPanel;
   if (!projectView) return;
-  return workDetail(id) || (projectView.goals_box.read_failed ? undefined : null);
+  return workDetail(id) || (projectView.goals_page.read_failed ? undefined : null);
 }
 
 function drawPanel(previousPreview) {
@@ -1404,7 +1406,7 @@ function roadmapOverview(parent, box, goal = false) {
 }
 
 function columns() {
-  const grid = element("div", view, null, "grid");
+  const grid = element("div", view, null, "cols");
   return {left:element("div", grid), right:element("div", grid)};
 }
 
@@ -1415,8 +1417,7 @@ function focusView(group) {
     element("b", element("header", view), group.name, "project");
     overviewNeedsWidget(view, group);
     workProblems();
-    const grid = element("div", view, null, "cols");
-    const left = element("div", grid), right = element("div", grid);
+    const {left, right} = columns();
     const now = overview?.project?.find(entry => entry.id === groupId(group))?.now;
     nowRows(nowSection(left, now), now, "now/");
     if (!data.letters || lettersFor(group).length) inboxWidget(left, group);
@@ -1438,8 +1439,7 @@ function focusView(group) {
     if (guardianRepairs.ids?.includes(group.id)) element("div", head, guardianRepairs.detail, "muted");
     overviewNeedsWidget(view, group);
     workProblems();
-    const grid = element("div", view, null, "cols");
-    const left = element("div", grid), right = element("div", grid);
+    const {left, right} = columns();
     const items = workFor(group);
     const windows = items.filter(item => item.session);
     if (windows.length) {
@@ -1448,14 +1448,14 @@ function focusView(group) {
       for (const item of windows) windowStory(card, item, "window/", true);
     } else element("p", left, known ? "No open window." : "Open windows not known.", "calm");
     const runs = items.filter(item => !item.session);
-    const running = runs.filter(active).length;
-    const now = nowSection(left, {running}, true);
+    const guardianNow = overview?.guardian?.find(entry => entry.id === groupId(group))?.now;
+    const now = nowSection(left, guardianNow, true);
     const groups = [...data.projects, null].flatMap(p => {
       const rows = runs.filter(item => inProject(item, p));
       if (!rows.length) return [];
       return [{id:p ? groupId(p) : "", name:p?.name || "No project", roadmap:p && heading(p), now:{items:rows.map(item => item.uid), running:rows.filter(active).length}}];
     });
-    nowGroups(now, groups, running >= 10, true);
+    nowGroups(now, groups, guardianNow?.compact || false, true);
     if (!runs.length) element("small", now, known ? "No work" : "Not known");
     accountsAtWork(right, (overview?.accounts || []).filter(entry => entry.guardian === group.id), true);
   }
@@ -1598,8 +1598,7 @@ function allWork() {
   workProblems();
   if (!data.letters || data.letters.length) inboxWidget(view);
   const limits = element("div", view, null, "limits-place");
-  const grid = element("div", view, null, "cols");
-  const left = element("div", grid), right = element("div", grid);
+  const {left, right} = columns();
   const now = nowSection(left, overview?.now);
   nowGroups(now, overview?.[by] || [], overview?.now?.compact || false);
   if (!known || !work.length) element("small", now, known ? "Nothing is running." : "Not known");
@@ -1769,8 +1768,8 @@ document.addEventListener("keydown", event => {
   const openButton = `button:not(.pack-pin, .pack-tag, [hidden], [hidden] *, ${closedContent})`;
   const buttons = [...document.querySelectorAll(`nav summary, nav ${openButton}, main summary, main ${openButton}`)];
   const index = buttons.indexOf(current);
-  const column = current.closest(".grid > div, .cols > div");
-  const row = current.closest(".goal-summary, .line");
+  const column = current.closest(".cols > div");
+  const row = current.closest(".line");
   let next;
   if (index < 0) next = pageFocus();
   else if (key === "ArrowRight") next = nav.contains(current) ? main.querySelector("summary, " + openButton) : column?.nextElementSibling?.querySelector(openButton) || buttons[index+1];

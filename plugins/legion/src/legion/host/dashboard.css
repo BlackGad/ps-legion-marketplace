@@ -84,28 +84,9 @@ section > h2 :is(.muted,.quiet) { color:var(--quiet); font-weight:400 }
 .file-content :is(td,th) { border:0; border-bottom:1px solid #24364B; padding:6px 26px 6px 0; text-align:left }
 .description { margin-top:3px }
 #view .description { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden }
-.goal-summary, #view > .project-box { margin-bottom:24px }
-:is(.goal-summary, .project-box) h3 { font-size:20px; font-weight:600; margin:6px 0 0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
-.milestone-line { display:flex; flex-wrap:wrap; gap:10px 0; padding:0; margin-top:12px }
-.milestone-line:empty { display:none }
-.milestone-line li { flex:1 0 min(125px,100%); min-width:0; padding:0; border:0 }
-.milestone-line li::before { left:0; top:2px; z-index:1; pointer-events:none }
-.milestone-line li:not(:last-child)::after { content:""; position:absolute; left:6px; right:0; top:7px; height:2px; background:var(--frame); pointer-events:none }
-.milestone-line li.past::after { background:var(--step-line) }
-.milestone-line :is(b, .state) { display:block; padding-right:8px }
-.milestone-line b { overflow:hidden; white-space:nowrap; text-overflow:ellipsis }
-.milestone-line .state, li > .split > .state { flex:0 1 auto; white-space:normal; overflow-wrap:normal }
-main .milestone-line button { margin:0 -8px; padding:16px 8px 4px; width:calc(100% + 16px) }
-.milestone-line li:not(:has(button)) { cursor:default; padding-top:16px }
-.milestone-line b { color:var(--muted) }
-.milestone-line .past b { color:var(--detail) }
-.milestone-line .current b { color:var(--text) }
-.project-box .split > :first-child { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
-.project-box .split > :nth-child(2) { flex:none }
-section + .grid { margin-top:24px }
-.grid, .facts { display:grid; grid-template-columns:minmax(0,1.25fr) minmax(0,1fr); gap:24px; align-items:start }
+li > .split > .state { flex:0 1 auto; white-space:normal; overflow-wrap:normal }
+.facts { display:grid; grid-template-columns:minmax(0,1.25fr) minmax(0,1fr); gap:24px; align-items:start }
 .facts { grid-template-columns:repeat(2,minmax(0,1fr)) }
-.grid { column-gap:44px }
 section + section { margin-top:24px }
 .split { display:flex; align-items:baseline; justify-content:space-between; gap:6px }
 .split > :first-child { min-width:0 }
@@ -333,7 +314,6 @@ main .goal-preview .goal-pack { display:grid; grid-template-columns:16px minmax(
   .list-filters { margin-left:-10px }
 }
 @container (max-width:640px) {
-  .grid { grid-template-columns:minmax(0,1fr) }
   .row > .split { flex-wrap:wrap }
   .row > .split > :first-child { flex-basis:100% }
 }
