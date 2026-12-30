@@ -166,29 +166,36 @@ class DashboardReader:
             identifier = owner.removeprefix("guardian:")
             try:
                 listing = self.stores.guardians.list_guardians()
-            except (OSError, ValueError) as error:
-                raise UnknownDashboardPageError("This page is no longer available.") from error
+            except ValueError as error:
+                raise OSError(READ_FAILED) from error
             if identifier in listing.guardians:
                 return guardian_packs(self.stores.home, identifier)
+            if identifier in listing.problems:
+                try:
+                    self.stores.guardians.guardian_profile(identifier).lstat()
+                except (FileNotFoundError, NotADirectoryError):
+                    pass
+                except ValueError as error:
+                    raise OSError(READ_FAILED) from error
+                else:
+                    raise OSError(READ_FAILED)
             raise UnknownDashboardPageError("This page is no longer available.")
         return project_packs(self.project_of(owner))
 
     def project_of(self, owner: str) -> Path:
         if not self.paths:
             self._places()
-        path = self.paths.get(owner)
-        if path is None or not self._sealed(path):
-            raise UnknownDashboardPageError("This page is no longer available.")
-        return path
+        self._project_id(f"{owner}/artifacts")
+        return self.paths[owner]
 
     def _guardian_page_packs(self, owner: str, place: str, guardians: list[DashboardGuardian]) -> Packs | None:
-        if artifact_address(place):
-            return self.packs_of(owner)
         if place == owner and any(item.id == owner.removeprefix("guardian:") for item in guardians):
             # A run can keep a Guardian's overview available after deletion.
-            with suppress(UnknownDashboardPageError):
+            with suppress(UnknownDashboardPageError, OSError):
                 return self.packs_of(owner)
             return None
+        if place == owner or artifact_address(place):
+            return self.packs_of(owner)
         raise UnknownDashboardPageError("This page is no longer available.")
 
     def _problem(self, about: ProblemPlace, message: str, identifier: str | None = None, fix: str | None = None, *, roadmap: bool = False) -> None:
@@ -472,6 +479,8 @@ class DashboardReader:
                         return None
                 except (FileNotFoundError, NotADirectoryError):
                     pass
+        elif any(problem.about == "projects" for problem in self.problems):
+            raise OSError(READ_FAILED)
         raise UnknownDashboardPageError("This page is no longer available.")
 
     def _selected_id(self, folder: Path) -> str:

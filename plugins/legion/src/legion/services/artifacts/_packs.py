@@ -187,8 +187,17 @@ class Packs:
             raise ValueError(BUSY) from None
 
     def _folders(self) -> Iterator[Path]:
-        if owner_path_safe(self.folder, self.boundary) and self.folder.is_dir():
-            yield from (entry for entry in self.folder.iterdir() if _id_ok(entry.name) and entry.is_dir())
+        if not owner_path_safe(self.folder, self.boundary):
+            return
+        try:
+            entries = list(self.folder.iterdir())
+        except (FileNotFoundError, NotADirectoryError):
+            return
+        for entry in entries:
+            if _id_ok(entry.name):
+                with suppress(FileNotFoundError):
+                    if stat.S_ISDIR(entry.stat().st_mode):
+                        yield entry
 
     def ids(self) -> set[str]:
         ids = set()
@@ -279,17 +288,23 @@ class Packs:
     def read(self, identifier: str, name: str) -> tuple[bytes | None, str | None]:
         try:
             self._check_folder()
-            folder = next((entry for entry in self._folders() if entry.name == identifier), None)
-            if folder is None or not owner_path_safe(folder, self.boundary):
-                raise FileNotFoundError
-            entries = _entries(folder)
-            if None in entries.values():
-                raise FileNotFoundError
-            self._index(folder, entries, changing=False)
         except ValueError:
             raise FileNotFoundError from None
-        if name not in entries or not _file_entry(name):
+        folder = next((entry for entry in self._folders() if entry.name == identifier), None)
+        if folder is None or not owner_path_safe(folder, self.boundary):
             raise FileNotFoundError
+        try:
+            entries = _entries(folder)
+        except ValueError:
+            return None, READ_FAILED
+        if name not in entries or entries[name] is None or not _file_entry(name):
+            raise FileNotFoundError
+        if None in entries.values():
+            return None, READ_FAILED
+        try:
+            self._index(folder, entries, changing=False)
+        except ValueError:
+            return None, READ_FAILED
         target = folder / name
         limit, oversized = size_limit(name)
         try:

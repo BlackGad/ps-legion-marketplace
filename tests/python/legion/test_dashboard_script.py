@@ -73,6 +73,8 @@ let hasDetails = false;
 detailsNode.append = () => { hasDetails = true; };
 detailsNode.hasChildNodes = () => hasDetails;
 detailsNode.replaceChildren = () => { detailsStart = made.length; hasDetails = false; };
+detailsNode.querySelector = selector => made.slice(detailsStart).find(node =>
+  typeof node.className === "string" && node.className.split(" ").includes(selector.slice(1)));
 const dialog = anything(), closeButton = anything(), actions = [];
 dialog.open = false;
 dialog.showModal = () => { dialog.open = true; };
@@ -86,9 +88,16 @@ page.addEventListener = (name, handler) => { if (name === "keydown") keydown = h
 let shown = 0, navStart = 0;
 sidebar.replaceChildren = () => { navStart = made.length; };
 sidebar.querySelector = selector => selector === "[aria-current]" ? made.slice(navStart).find(node => node.attributes["aria-current"] === "page") : null;
-shell.replaceChildren = () => { shown = made.length; };
+let shellChildren = [];
+Object.defineProperty(shell, "children", {get: () => shellChildren});
+shell.append = node => { shellChildren.push(node); node.parentElement = shell; };
+shell.removeChild = node => {
+  shellChildren = shellChildren.filter(child => child !== node);
+  shown = made.length;
+};
+const searchInput = () => shellChildren.find(node => node.tag === "input" && !node.hidden);
 page.querySelectorAll = selector => {
-  if (selector === "[data-id]") return made.slice(navStart);
+  if (selector === "[data-id]") return [...made.slice(navStart), ...shellChildren];
   if (selector.startsWith("nav summary, nav button")) {
     return made.slice(shown).filter(node => node.tag === "button" && !["pack-pin", "pack-tag"].includes(node.className) && node.parentElement.hidden !== true);
   }
@@ -100,6 +109,7 @@ globalThis.getSelection = () => ({isCollapsed: true});
 page.createElement = tag => {
   const node = made[made.push(anything()) - 1];
   node.tag = tag;
+  if (tag === "input") node.value = "";
   node.attributes = {};
   node.setAttribute = (name, value) => { node.attributes[name] = value; };
   node.getAttribute = name => node.attributes[name];
@@ -220,17 +230,19 @@ process.once("beforeExit", async () => {
   }
   for (const id of scenario.click) made.findLast(node => node.dataset.id === id).onclick({preventDefault() {}});
   for (const [action, value] of scenario.findSteps || []) {
-    const input = made.slice(shown).find(node => node.tag === "input");
+    const input = searchInput();
     const before = requests.length;
     if (action === "query" && input) {
       input.focus();
       page.activeElement = input;
       input.value = value;
       input.oninput();
+    } else if (action === "caret") {
+      input.selectionStart = input.selectionEnd = value;
     } else if (action === "tag") {
       made.slice(shown).find(node => node.tag === "button" && node.textContent === value)?.onclick();
     } else if (action === "key") {
-      keydown({key:value, preventDefault:() => {}});
+      keydown({key:value, isComposing:input?.composing === true, preventDefault:() => {}});
     } else if (action === "open") {
       const target = find(value);
       page.activeElement = target;
@@ -243,22 +255,24 @@ process.once("beforeExit", async () => {
       scenario.answer = value;
       await read();
     } else if (action === "compose") {
-      input.oncompositionstart();
+      input.composing = true;
     } else if (action === "commit") {
       input.value = value;
-      input.oncompositionend();
+      input.composing = false;
+      input.oninput();
     }
     const visible = made.slice(shown);
     findResults.push({
-      query: visible.find(node => node.tag === "input")?.value ?? null,
-      sameInput: visible.includes(input),
+      query: searchInput()?.value ?? null,
+      sameInput: searchInput() === input,
+      caret: input?.selectionStart,
       packs: visible.filter(node => String(node.dataset.id).startsWith("pack:") && node.parentElement.hidden !== true).map(node => node.dataset.id.split("/").at(-1)),
       empty: visible.some(node => node.textContent === "Nothing found." && node.hidden !== true),
       allBox: visible.some(node => node.textContent === "All" && node.parentElement.hidden !== true),
       requests: requests.length - before,
       now: visible.filter(node => String(node.dataset.id).startsWith("now/run:")).map(node => node.dataset.id),
       nowOpen: visible.find(node => node.dataset.id === "fold:now")?.parentElement.open,
-      selection, opened: opened ?? null, focus: focused.at(-1) ?? null,
+      selection, opened: addresses[0]?.source ?? null, focus: focused.at(-1) ?? null,
     });
   }
   for (const action of scenario.actions || []) {
@@ -382,8 +396,9 @@ process.on("exit", () => {
   drawn.listStarts = made.filter(node => node.tag === "ol").map(node => node.start).filter(Number.isInteger);
   drawn.anchors = made.filter(node => node.tag === "a").map(node => [node.href, node.target, node.rel]);
   const titles = made.filter(node => node.id === "title").map(node => node.textContent);
-  const left = {opened: typeof opened === "string" ? opened : null, panelTitle: titles.at(-1), panelTitles: titles,
+  const left = {opened: addresses[0]?.source ?? null, panelTitle: titles.at(-1), panelTitles: titles,
     detailTitle: made.slice(detailsStart).findLast(node => node.id === "title")?.textContent ?? null,
+    historyMessage: detailsNode.querySelector(".history-loading")?.textContent ?? null,
     notice: notice.textContent, panelStatus: panelStatus.textContent, detailsKept: scenario.detailsKept, loadingAgain: scenario.loadingAgain,
     scroll: dialog.scrollTop, fileTextAfterFailure: scenario.fileTextAfterFailure, scrollAfterFailure: scenario.scrollAfterFailure,
     fileRows: made.filter(node => String(node.dataset.id).startsWith("detail:file:")).map(node => node.className), clicked, actions, focused: focused.at(-1) ?? null,
@@ -896,7 +911,7 @@ def test_history_rows_sharing_a_note_keep_their_own_identity_on_redraw(tmp_path:
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize("change", ["show", "damaged", "lost", "close", "other"])
+@pytest.mark.parametrize("change", ["show", "damaged", "failed", "unreadable", "lost", "close", "other"])
 def test_history_file_opens_as_text_and_late_reads_leave_the_chosen_panel(tmp_path: Path, change: str) -> None:
     place = DashboardHome(tmp_path)
     shop = place.project("shop")
@@ -923,6 +938,12 @@ def test_history_file_opens_as_text_and_late_reads_leave_the_chosen_panel(tmp_pa
             detail = browser_read(place, file)
         else:
             after = browser_read(place, file)
+    if change == "failed":
+        after = browser_read(place, file)
+        after["display"]["history"].update(failed=file, opened=None, days=[])
+    if change == "unreadable":
+        (folder / "first/d001.md").write_bytes(b"\xff")
+        detail = browser_read(place, file)
     result = opened(
         tmp_path,
         stored=json.dumps({"key": "k", "by": "project", "selection": selection}),
@@ -935,13 +956,17 @@ def test_history_file_opens_as_text_and_late_reads_leave_the_chosen_panel(tmp_pa
     assert ["/dashboard/view?" + urlencode({"place": file}), "Bearer k"] in result["requests"]
     assert result["status"] == ""
     assert json.loads(result["stored"][TAB])["selection"] == selection
-    if change == "show":
+    if change in ("show", "failed"):
         assert result["opened"] == first
         assert result["panelTitle"] == "First"
         assert "First" in result["texts"]
         assert "h5" in result["tags"]
         assert "<img> https://example.invalid" in result["texts"]
         assert "https://example.invalid" not in result["links"]
+        assert result["notice"] == ""
+    elif change == "unreadable":
+        assert result["detailTitle"] == "First"
+        assert "This old note cannot be opened here." in (result["historyMessage"] or "")
     elif change in ("close", "other"):
         assert "<img> https://example.invalid" not in result["texts"]
         assert result["opened"] == (second if change == "other" else None)
@@ -950,6 +975,36 @@ def test_history_file_opens_as_text_and_late_reads_leave_the_chosen_panel(tmp_pa
         assert result["detailTitle"] is None
         assert result["notice"] == "The item is no longer shown."
         assert any("history/first/d001.md: This old note cannot be opened here. the file is missing" in line for line in result["texts"])
+
+
+@pytest.mark.integration
+def test_a_missing_history_file_closes_beside_an_unrelated_bad_file(tmp_path: Path) -> None:
+    place = DashboardHome(tmp_path)
+    shop = place.project("shop")
+    folder = shop / ".legion/state/history"
+    folder.mkdir(parents=True)
+    note = folder / "20260204-1300-goal-example.md"
+    note.write_text(
+        f'---\nlegion-history: 1\nkind: "goal"\nid: "{GOAL}"\ntitle: "First"\noutcome: "done"\nclosed: "2026-02-04T13:00:00Z"\n---\n> First result\n',
+        encoding="utf-8",
+    )
+    shelf = f"{repo_key(shop)}/history"
+    address = f"{shelf}/{note.name}"
+    before = browser_read(place, shelf)
+    detail = browser_read(place, address)
+    [row] = history_rows(before)
+    note.unlink()
+    (folder / "20260204-1301-goal-bad.md").write_text("---\nlegion-history: broken\n", encoding="utf-8")
+    result = opened(
+        tmp_path,
+        stored=json.dumps({"key": "k", "selection": f"project:{shelf}"}),
+        answer=before,
+        detailAnswer=detail,
+        then=browser_read(place, address),
+        click=(f"history:{row['id']}",),
+    )
+    assert result["detailTitle"] is None
+    assert result["notice"] == "The item is no longer shown."
 
 
 @pytest.mark.integration
@@ -1147,9 +1202,9 @@ def test_a_nested_task_closes_when_it_or_its_parent_disappears(tmp_path: Path, g
         then=browser_read(place, f"{key}/goals/{task}"),
         click=(root, f"detail:{task}"),
     )
-    assert result["panelTitles"] == ["Payment" if via_milestone else "Spring shop", "Refund form"]
-    assert result["opened"] is None
-    assert result["detailTitle"] is None
+    parent = "Payment" if via_milestone else "Spring shop"
+    assert result["panelTitles"][:2] == [parent, "Refund form"]
+    assert result["detailTitle"] == (None if gone == "goal" or (gone == "milestone" and via_milestone) else parent)
     assert result["notice"] == "That item is no longer available."
 
 
@@ -1677,19 +1732,21 @@ def test_search_arrows_move_between_the_field_and_the_first_shown_pack(tmp_path:
 
 
 @pytest.mark.integration
-def test_search_composition_defers_a_pending_redraw(tmp_path: Path) -> None:
+def test_search_keeps_its_caret_and_composition_during_refresh(tmp_path: Path) -> None:
     place, source, address, _, steps = artifact_page(tmp_path)
     reading = browser_read(place, address)
     write_json(source.parent / "index.json", {"title": "Поиск"})
     updated = browser_read(place, address)
-    actions = [("query", ""), ("compose", None), ("query", "по"), ("refresh", updated), ("commit", "поиск")]
+    actions = [("query", ""), ("compose", None), ("query", "по"), ("caret", 1), ("refresh", updated), ("commit", "поиск")]
     result = opened(tmp_path, answer=reading, stored=steps["stored"], findSteps=actions)["findResults"]
-    assert result[3]["sameInput"]
-    assert result[3]["query"] == "по"
-    assert not result[4]["sameInput"]
-    assert result[4]["query"] == "поиск"
+    assert result[4]["sameInput"]
+    assert result[4]["query"] == "по"
+    assert result[4]["caret"] == 1
     assert result[4]["packs"] == [PACK]
-    assert result[4]["focus"] == "pack-search"
+    assert result[5]["sameInput"]
+    assert result[5]["query"] == "поиск"
+    assert result[5]["packs"] == [PACK]
+    assert result[5]["focus"] == "pack-search"
 
 
 @pytest.mark.integration
@@ -1833,8 +1890,8 @@ def test_players_wait_for_play_and_survive_a_redraw(tmp_path: Path, tag: str, en
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize("deep_link", [False, True])
-def test_the_browser_opens_a_committed_document_in_its_folder(tmp_path: Path, deep_link: bool) -> None:
+@pytest.mark.parametrize("opening", ["row", "file link", "folder link"])
+def test_the_browser_opens_a_committed_document_in_its_folder(tmp_path: Path, opening: str) -> None:
     place = DashboardHome(tmp_path)
     shop = place.project("shop")
     address = f"{repo_key(shop)}/artifacts"
@@ -1845,7 +1902,12 @@ def test_the_browser_opens_a_committed_document_in_its_folder(tmp_path: Path, de
         "folders": [{"title": "docs/design", "address": folder, "files": [{"name": name, "address": file, "sizeText": "14 B", "kind": "text", "version": "a" * 40}]}]
     }
     kept = json.dumps({"key": "k", "selection": f"project:{address}"})
-    if deep_link:
+    if opening == "folder link":
+        result = opened(tmp_path, answer=answer, hash="#" + urlencode({"code": "fresh", "place": folder + "/"}))
+        assert result["detailTitle"] == "docs/design"
+        assert not any(path.startswith("/dashboard/file") for path, _ in result["requests"])
+        return
+    if opening == "file link":
         result = opened(tmp_path, answer=answer, hash="#" + urlencode({"code": "fresh", "place": file}))
         key = "new-key"
     else:
@@ -1926,6 +1988,60 @@ def test_a_removed_file_closes_only_its_panel(tmp_path: Path) -> None:
     assert result["detailTitle"] == "Evidence"
     assert result["notice"] == "The item is no longer shown."
     assert result["panelStatus"] == result["notice"]
+
+
+@pytest.mark.integration
+def test_a_failed_artifact_listing_keeps_the_open_file(tmp_path: Path) -> None:
+    place, _, address, _, steps = artifact_page(tmp_path)
+    before = browser_read(place, address)
+    failed = browser_read(place, address)
+    failed["display"]["artifacts"].update(packs=[], problems=[{"message": "Fixture failure"}])
+    result = opened(tmp_path, answer=before, then=failed, **steps)
+    assert result["detailTitle"] == ARTIFACT_NAME
+    assert result["notice"] == ""
+    assert sum(url.startswith("/dashboard/file?") for url, _ in result["requests"]) == 1
+
+
+@pytest.mark.integration
+def test_escape_closes_a_file_when_its_parent_pack_cannot_be_read(tmp_path: Path) -> None:
+    place, source, address, _, steps = artifact_page(tmp_path)
+    before = browser_read(place, address)
+    (source.parent / "index.json").write_text("{", encoding="utf-8")
+    result = opened(tmp_path, answer=before, findSteps=[("refresh", browser_read(place, address))], actions=["Escape"], **steps)
+    assert result["actions"] == [{"open": False, "prevented": True, "title": None}]
+
+
+@pytest.mark.integration
+def test_a_goal_link_opens_the_detail(tmp_path: Path) -> None:
+    place = DashboardHome(tmp_path)
+    shop = place.project("shop", "Spring shop")
+    address = f"{repo_key(shop)}/goals/goal:{GOAL}"
+    result = opened(tmp_path, hash="#" + urlencode({"code": "fresh", "place": address}), answer=browser_read(place, address))
+    assert result["detailTitle"] == "Spring shop"
+
+
+@pytest.mark.integration
+def test_a_detail_survives_a_refresh_without_its_row(tmp_path: Path) -> None:
+    place = DashboardHome(tmp_path)
+    shop = place.project("shop")
+    key = repo_key(shop)
+    item_id = "20260501-100200-a001"
+    path = shop / ".legion/state/backlog" / f"{item_id}.json"
+    write_json(path, item(item_id, "Original idea", "open", origin="owner", reason="Fixture idea"))
+    address = f"{key}/backlog"
+    before = browser_read(place, address)
+    write_json(path, item(item_id, "Updated idea", "open", origin="owner", reason="Fixture idea"))
+    after = browser_read(place, address)
+    after["display"]["project"]["backlog"]["rows"] = []
+    result = opened(
+        tmp_path,
+        answer=before,
+        then=after,
+        stored=json.dumps({"key": "k", "selection": f"project:{address}"}),
+        click=(f"backlog:backlog:{item_id}",),
+    )
+    assert result["detailTitle"] == "Updated idea"
+    assert result["notice"] == ""
 
 
 @pytest.mark.integration

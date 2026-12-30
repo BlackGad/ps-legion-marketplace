@@ -37,6 +37,7 @@ from legion.reports._dashboard_work import (
 from legion.reports._inbox_view import count_text
 from legion.reports._limits_view import DashboardLimits, dashboard_limits_view
 from legion.reports._name_cells import account_cell, activity_cell
+from legion.services.artifacts._file_kinds import READ_FAILED
 from legion.services.dashboard._models import (
     Dashboard,
     DashboardConversation,
@@ -404,15 +405,19 @@ def dashboard_view(data: Dashboard, *, by: str) -> View:
 
 
 def _page(cells: WorkCells, project: DashboardProject, page: str, details: ProjectDetails, packs: PacksByItem) -> View:
+    failed = False
     if page == "history":
         boxes = history_boxes(details, packs, cells.data.read_at.astimezone().date())
         empty = "Loading…" if details.history is None else "Not known" if details.history.problems else "No closed items."
         body = BoxGrid([boxes]) if boxes else Lines([empty])
+        if details.history is not None:
+            opened = details.history.opened
+            failed = bool(opened.problem and not opened.missing) if opened else bool(details.history.problems)
     else:
         display = project_display(details, packs)
         body = BoxGrid([[display.goals_box], [display.on_its_own]], left_percent=59) if page == "goals" else BoxGrid([[display.backlog]])
     problems = _problems(cells, (problem for problem in cells.data.work_problems if problem.id == project.id))
-    return View([Lines([Cell(f"{project.name} › {page.title()}", role="id")]), *problems, body])
+    return View([Lines([Cell(f"{project.name} › {page.title()}", role="id")]), *problems, body], read_failed=failed)
 
 
 def dashboard_book(data: Dashboard, *, limits: DashboardLimits | None = None) -> WidgetBook:
@@ -471,7 +476,9 @@ def dashboard_book(data: Dashboard, *, limits: DashboardLimits | None = None) ->
 
     def view(selected: str) -> View:
         if selected == f"{artifact_group}/artifacts" and (group := groups.get(artifact_group)):
-            return View([Lines([Cell(f"{group.name} › Artifacts", role="id")]), *artifacts_view(data, artifacts)])
+            failed = any(not problem.get("id") for problem in artifacts.problems) or bool(data.artifact_file and data.artifact_file[2] == READ_FAILED)
+            failed_openers = frozenset(f"{data.artifact_owner}/artifacts/{identifier}" for problem in artifacts.problems if (identifier := problem.get("id")))
+            return View([Lines([Cell(f"{group.name} › Artifacts", role="id")]), *artifacts_view(data, artifacts)], read_failed=failed, failed_openers=failed_openers)
         if details and selected in pages:
             project, page = pages[selected]
             return _page(cells, project, page, details, packs)
