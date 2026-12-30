@@ -2592,6 +2592,7 @@ def test_line_breaks_of_the_owner_stay(place: DashboardHome) -> None:
 
 def test_the_terminal_shows_history_as_before(place: DashboardHome) -> None:
     shop = place.project("shop")
+    artifact(shop, workItem=GOAL)
     folder = shop / ".legion/state/history"
     folder.mkdir(parents=True)
     name = "20260719-1000-backlog-idea.md"
@@ -2604,7 +2605,8 @@ def test_the_terminal_shows_history_as_before(place: DashboardHome) -> None:
     [grid] = [piece for piece in book.view(f"project:{address}").pieces if isinstance(piece, BoxGrid)]
     [panel] = [row.detail for column in grid.columns for box in column for row in box.rows]
     assert panel is not None
-    assert "Why it was parked\n*Wait*\nsecond line\nYour words\n**Keep**\n\n- This" in drawn_view(panel)
+    text = drawn_view(panel)
+    assert text.index("Artifacts\nEvidence") < text.index("Why it was parked\n*Wait*\nsecond line\nYour words\n**Keep**\n\n- This")
 
 
 PACK = "20260501-100200-a001"
@@ -2615,6 +2617,101 @@ def artifact(folder: Path, title: str = "Evidence", *, identifier: str = PACK, *
     pack = folder / ".legion/docs" / identifier
     write_json(pack / "index.json", {"title": title, **fields})
     return pack
+
+
+def archive_work(shop: Path, kind: str, identifier: str, inside: str = "") -> None:
+    folder = shop / ".legion/state/history"
+    folder.mkdir(exist_ok=True, parents=True)
+    (folder / f"20260719-1000-{kind}-fixture.md").write_text(
+        f'---\nlegion-history: 1\nkind: "{kind}"\nid: "{identifier}"\ntitle: "Shop work"\noutcome: "done"\nclosed: "2026-07-19T10:00:00Z"\n---\n{inside}',
+        encoding="utf-8",
+    )
+
+
+def pack_history_panel(place: DashboardHome, shop: Path, name: str = "Shop work") -> str:
+    address = f"{repo_key(shop)}/history"
+    page = DashboardPage(report(place), color=False).read(address).view(f"project:{address}")
+    rows = [row for grid in page.pieces if isinstance(grid, BoxGrid) for column in grid.columns for box in column for row in box.rows]
+    row = next(row for row in rows if name in row.label.text)
+    assert row.detail is not None
+    return drawn_view(row.detail)
+
+
+def test_open_work_items_show_their_artifacts(place: DashboardHome) -> None:
+    shop = place.project("shop", "Shop goal", "Payment")
+    milestones = shop / f".legion/state/goals/{GOAL}/milestones"
+    write_tasks(milestones / MILESTONE, GOAL, MILESTONE, [("1", "Receipt", "active", None)])
+    dropped = "20260502-100000-b001"
+    write_json(milestones / dropped / "milestone.json", item(dropped, "Old idea", "dropped", goalId=GOAL))
+    backlog = "20260502-100100-c001"
+    write_json(shop / f".legion/state/backlog/{backlog}.json", item(backlog, "Gift cards", "open", origin="owner", reason="Consider this later."))
+    for index, (identifier, title) in enumerate(
+        [(GOAL, "Shop notes"), (MILESTONE, "Payment notes"), (MILESTONE, "Payment diagram"), (f"{MILESTONE}/1", "Receipt notes"), (backlog, "Gift card notes"), (dropped, "Old notes")]
+    ):
+        artifact(shop, title, identifier=f"20260503-100000-a00{index}", workItem=identifier)
+
+    key = repo_key(shop)
+    book = DashboardPage(report(place), color=False).read(key)
+    current = next(box for piece in book.view(f"project:{key}").pieces if isinstance(piece, BoxGrid) for column in piece.columns for box in column if box.title.text == "Current milestone")
+    assert any(cell.text == "2 artifacts" for cell in current.intro)
+    assert current.detail is not None
+    current_panel = drawn_view(current.detail)
+    assert "Artifacts\nPayment diagram\nPayment notes" in current_panel
+    assert "1 artifact" in current_panel
+    task = next(row for row in current.rows if "Receipt" in row.label.text)
+    assert task.detail is not None
+    assert "Artifacts\nReceipt notes" in drawn_view(task.detail)
+
+    goals = drawn_view(book.view(f"project:{key}/goals"))
+    assert "1 artifact" in goals
+    panel = drawn_view(goal_panel(place, shop))
+    assert "2 artifacts" in panel
+    assert panel.index("Old idea") < panel.index("Artifacts\nShop notes")
+    assert panel.count("1 artifact") == 1
+    assert "Old notes" not in panel
+
+    backlog_view = DashboardPage(report(place), color=False).read(f"{key}/backlog").view(f"project:{key}/backlog")
+    assert "1 artifact" in drawn_view(backlog_view)
+    [backlog_row] = [row for piece in backlog_view.pieces if isinstance(piece, BoxGrid) for column in piece.columns for box in column for row in box.rows]
+    assert backlog_row.detail is not None
+    backlog_panel = drawn_view(backlog_row.detail)
+    assert backlog_panel.index("Artifacts\nGift card notes") < backlog_panel.index("Consider this later.")
+    artifacts = browser_read(place, f"{key}/artifacts")["display"]["artifacts"]["packs"]
+    assert any(pack["title"] == "Old notes" for pack in artifacts)
+
+
+@pytest.mark.parametrize(("kind", "identifier"), [("goal", GOAL), ("task", f"{MILESTONE}/1"), ("backlog", GOAL)])
+def test_a_work_item_lists_its_packs_after_it_is_closed(place: DashboardHome, kind: str, identifier: str) -> None:
+    shop = place.project("shop")
+    pack = artifact(shop, workItem=identifier)
+    archive_work(shop, kind, identifier)
+    assert "Artifacts\nEvidence" in pack_history_panel(place, shop)
+    assert pack.is_dir()
+
+
+def test_a_milestone_in_history_lists_the_packs_of_its_tasks(place: DashboardHome) -> None:
+    shop = place.project("shop")
+    artifact(shop, "Task evidence", workItem=f"{MILESTONE}/1")
+    artifact(shop, "Milestone evidence", identifier="20260501-100300-a003", workItem=MILESTONE)
+    archive_work(shop, "milestone", MILESTONE)
+    (shop / ".legion/state/history/goals-2026.md").write_text(f"| {MILESTONE[:-1]} | milestone | Short ID | - | 2026-01-01 | done | - | - |\n", encoding="utf-8")
+    panel = pack_history_panel(place, shop)
+    assert all(title in panel for title in ("Task evidence", "Milestone evidence"))
+    assert "evidence" not in pack_history_panel(place, shop, "Short ID")
+
+
+def test_packs_of_items_closed_inside_a_goal_stay_on_the_artifacts_page(place: DashboardHome) -> None:
+    shop = place.project("shop")
+    artifact(shop, "Goal evidence", workItem=GOAL)
+    artifact(shop, "Task evidence", identifier="20260501-100300-a003", workItem=f"{MILESTONE}/1")
+    artifact(shop, "Milestone evidence", identifier="20260501-100300-a004", workItem=MILESTONE)
+    archive_work(shop, "goal", GOAL, f'## Inside\n### Milestone: Payment\n- id: "{MILESTONE}"\n#### Task 1: Receipt\n- id: "{MILESTONE}/1"\n')
+    panel = pack_history_panel(place, shop)
+    assert "Goal evidence" in panel
+    assert "Task evidence" not in panel
+    assert "Milestone evidence" not in panel
+    reading = browser_read(place, f"{repo_key(shop)}/artifacts")
+    assert {pack["title"] for pack in reading["display"]["artifacts"]["packs"]} == {"Goal evidence", "Task evidence", "Milestone evidence"}
 
 
 def terminal_artifacts(place: DashboardHome, monkeypatch: pytest.MonkeyPatch, owner: str, check: Callable[[PipeInput, Callable[[str], list[str]]], None]) -> None:

@@ -12,6 +12,7 @@ from legion.console import (
 from legion.console._box import Box
 from legion.console._box_grid import BoxGrid
 from legion.console._box_row import BoxRow
+from legion.reports._dashboard_work import count
 from legion.reports._inbox_view import file_size
 from legion.services.artifacts._file_kinds import file_kind
 from legion.services.dashboard._models import Dashboard, ProjectDetails
@@ -25,6 +26,33 @@ class ArtifactRows:
     @property
     def count(self) -> str:
         return "Not known" if self.problems and not self.packs else str(len(self.packs))
+
+
+PacksByItem = dict[str, list[dict[str, str]]]
+
+
+def packs_by_item(rows: ArtifactRows) -> PacksByItem:
+    grouped: PacksByItem = {}
+    for pack in rows.packs:
+        if item := pack.get("workItem"):
+            grouped.setdefault(item, []).append({"title": pack["title"], "address": pack["address"]})
+    return grouped
+
+
+def pack_notes(packs: list[dict[str, str]]) -> list[Cell]:
+    return [Cell(count(len(packs), "artifact"), role="muted")] if packs else []
+
+
+def pack_links(packs: list[dict[str, str]]) -> list[Lines | ListPiece]:
+    if not packs:
+        return []
+    links: list[Lines | ListPiece] = [Lines([Cell("Artifacts", role="muted")])]
+    for pack in packs:
+        address = pack["address"]
+        label = Cell(pack["title"])
+        row = BoxRow(label, id=address, target=f"project:{address.rsplit('/', 1)[0]}")
+        links.append(ListPiece([], [[label]], opener=row))
+    return links
 
 
 def _work_titles(project: ProjectDetails) -> dict[str, str]:

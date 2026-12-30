@@ -15,7 +15,12 @@ from legion.console._box_grid import BoxGrid
 from legion.console._box_row import BoxRow
 from legion.console._page_entry import PageEntry
 from legion.console._widget_book import WidgetBook
-from legion.reports._dashboard_artifacts import artifact_rows, artifacts_view
+from legion.reports._dashboard_artifacts import (
+    PacksByItem,
+    artifact_rows,
+    artifacts_view,
+    packs_by_item,
+)
 from legion.reports._dashboard_history import history_boxes
 from legion.reports._dashboard_needs import needs_box, needs_text, total
 from legion.reports._dashboard_roadmap import list_badge, project_display
@@ -274,7 +279,7 @@ def _account_box(cells: WorkCells, items: list[Work]) -> Box:
     return Box(base.id, base.title, rows or base.rows, detail=base.detail)
 
 
-def _focus(cells: WorkCells, group: Group, *, printed: bool = False) -> View:
+def _focus(cells: WorkCells, group: Group, packs: PacksByItem, *, printed: bool = False) -> View:
     data = cells.data
     items = _shown(cells, group)
     needs = _of(data.needs, group)
@@ -292,7 +297,7 @@ def _focus(cells: WorkCells, group: Group, *, printed: bool = False) -> View:
         details = data.project
         right = []
         if details and details.id == group.id:
-            display = project_display(details, terminal=not printed, printed=printed)
+            display = project_display(details, packs, terminal=not printed, printed=printed)
             top.append(BoxGrid([display.top]))
             if printed:
                 left.append(display.backlog)
@@ -319,7 +324,7 @@ def _focus(cells: WorkCells, group: Group, *, printed: bool = False) -> View:
 def dashboard_view(data: Dashboard, *, by: str) -> View:
     cells = WorkCells(data, story_below=True)
     project = next((item for item in data.projects if data.project and item.id == data.project.id), None)
-    view = _focus(cells, project, printed=True) if project else _all(cells, by, printed=True)
+    view = _focus(cells, project, {}, printed=True) if project else _all(cells, by, printed=True)
     # Print has no details to open, so each window's story and reasons follow, once.
     pieces = list(view.pieces)
     above = _newest_story(_shown(cells, project)) if project else None  # Its story already stands in Now.
@@ -331,13 +336,13 @@ def dashboard_view(data: Dashboard, *, by: str) -> View:
     return View(pieces)
 
 
-def _page(cells: WorkCells, project: DashboardProject, page: str, details: ProjectDetails) -> View:
+def _page(cells: WorkCells, project: DashboardProject, page: str, details: ProjectDetails, packs: PacksByItem) -> View:
     if page == "history":
-        boxes = history_boxes(details)
+        boxes = history_boxes(details, packs)
         empty = "Loading…" if details.history is None else "Not known" if details.history.problems else "No closed items."
         body = BoxGrid([boxes]) if boxes else Lines([empty])
     else:
-        display = project_display(details)
+        display = project_display(details, packs)
         body = BoxGrid([[display.goals_box], [display.on_its_own]], left_percent=59) if page == "goals" else BoxGrid([[display.backlog]])
     problems = _problems(cells, (problem for problem in cells.data.work_problems if problem.id == project.id))
     return View([Lines([Cell(f"{project.name} › {page.title()}", role="id")]), *problems, body])
@@ -347,6 +352,7 @@ def dashboard_book(data: Dashboard) -> WidgetBook:
     cells = WorkCells(data)
     repairs = guardian_repair_ids(data)
     artifacts = artifact_rows(data)
+    packs = packs_by_item(artifacts)
     artifact_badge = Cell(artifacts.count, role="muted")
     everything = _shown(cells, None)
     entries = [PageEntry("all", Cell("All work"), Cell(str(len(everything)) if data.known or everything else "?", role="muted"))]
@@ -395,7 +401,7 @@ def dashboard_book(data: Dashboard) -> WidgetBook:
             return View([Lines([Cell(f"{group.name} › Artifacts", role="id")]), *artifacts_view(data, artifacts)])
         if details and selected in pages:
             project, page = pages[selected]
-            return _page(cells, project, page, details)
-        return _focus(cells, groups[selected]) if selected in groups else _all(cells, "project")
+            return _page(cells, project, page, details, packs)
+        return _focus(cells, groups[selected], packs) if selected in groups else _all(cells, "project")
 
     return WidgetBook(entries, view)

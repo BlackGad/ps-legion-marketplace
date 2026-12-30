@@ -29,6 +29,7 @@ from test_dashboard import (
     ARTIFACT_NAME,
     PACK,
     ROADMAP_DAMAGE_CASES,
+    archive_work,
     artifact,
     browser_read,
     damaged_roadmap,
@@ -201,7 +202,9 @@ process.once("beforeExit", async () => {
     } else if (action === "key") {
       keydown({key:value, preventDefault:() => {}});
     } else if (action === "open") {
-      find(value).onclick();
+      const target = find(value);
+      page.activeElement = target;
+      target.onclick();
     } else if (action === "focus") {
       page.activeElement = find(value);
       page.activeElement.focus();
@@ -1234,6 +1237,68 @@ def test_words_and_tags_find_the_same_packs_in_both_views(tmp_path: Path, monkey
             see("Apple notes")
 
     terminal_artifacts(place, monkeypatch, owner, check)
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("page", ["goals", "history"])
+def test_a_pack_opens_from_its_work_item(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, page: str) -> None:
+    place = DashboardHome(tmp_path)
+    shop = place.project("shop", "Shop work" if page == "goals" else "", "Payment" if page == "goals" else "")
+    artifact(shop, workItem=GOAL, description="Saved measurements")
+    if page == "goals":
+        milestones = shop / f".legion/state/goals/{GOAL}/milestones"
+        for n in range(40):
+            dropped = f"20260502-100000-b{n:03d}"
+            write_json(milestones / dropped / "milestone.json", item(dropped, f"Old idea {n}", "dropped", goalId=GOAL))
+    else:
+        archive_work(shop, "goal", GOAL)
+    key = repo_key(shop)
+    shelf = f"project:{key}/artifacts"
+    work = f"project:{key}/{page}"
+    reading = browser_read(place, f"{key}/{page}")
+    row = "goals:goal:" + GOAL
+    if page == "history":
+        [entry] = reading["display"]["history"]["months"]["July 2026"]
+        row = f"history:July 2026:{entry['id']}"
+    pack = f"{key}/artifacts/{PACK}"
+    result = opened(
+        tmp_path,
+        stored=json.dumps({"key": "k", "selection": shelf}),
+        answer=reading,
+        findSteps=[("query", "unmatched"), ("open", work), ("open", row), ("open", f"work-pack:{pack}")],
+        actions=["Escape"],
+    )
+    assert result["findResults"][0]["packs"] == []
+    assert "1 artifact" in result["texts"]
+    texts = result["texts"]
+    heading = next(index for index in range(len(texts) - 1) if texts[index : index + 2] == ["Artifacts", "Evidence"])
+    if page == "goals":
+        assert texts.index("Old idea 39") < heading
+    assert result["panelTitles"][-1] == "Evidence"
+    assert result["findResults"][-1]["query"] == ""
+    assert result["findResults"][-1]["selection"] == json.loads(result["stored"][TAB])["selection"] == shelf
+    assert not result["actions"][0]["open"]
+
+    def check(pipe: PipeInput, see: Callable[[str], list[str]]) -> None:
+        pipe.send_text("/unmatched\r")
+        see("/unmatched")
+        pipe.send_text("\x1b[D" + ("\x1b[A\x1b[A" if page == "goals" else "\x1b[B") + "\r")
+        screen = see(f"shop › {page.title()}")
+        assert all("Evidence" not in line for line in screen)
+        see("1 artifact")
+        pipe.send_text("\x1b[C" * (2 if page == "history" else 1))
+        pipe.send_text("\r")
+        see("┃ Shop work")
+        pipe.send_text("\x1b[B" * (2 if page == "goals" else 1))
+        see("❯Evidence")
+        pipe.send_text("\r")
+        see("┃ Evidence")
+        pipe.send_text("\x1b[B\r")
+        see("┃ Saved measurements")
+        pipe.send_text("\x1b")
+        assert all("┃" not in line and "/unmatched" not in line for line in see("❯Evidence"))
+
+    terminal_artifacts(place, monkeypatch, "shop", check)
 
 
 @pytest.mark.integration
