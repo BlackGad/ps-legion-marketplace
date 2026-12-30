@@ -22,7 +22,7 @@ from legion.reports._dashboard_artifacts import (
     artifacts_view,
     packs_by_item,
 )
-from legion.reports._dashboard_goals import goals_box
+from legion.reports._dashboard_goals import goals_badge, goals_box
 from legion.reports._dashboard_history import history_box
 from legion.reports._dashboard_lists import backlog_box
 from legion.reports._dashboard_needs import needs_box, needs_text, total
@@ -463,7 +463,7 @@ def dashboard_book(data: Dashboard, *, limits: DashboardLimits | None = None) ->
             entries.append(PageEntry(key, name, badge, context=group.id if project else key, compact_label=compact))
             if isinstance(group, DashboardProject) and details and details.id == group.id:
                 badges = (
-                    list_badge(len(details.milestone_history), details.roadmap.problems),
+                    goals_badge(details),
                     list_badge(details.backlog, details.backlog_problems),
                     artifact_badge,
                     list_badge(len(details.history.items), details.history.problems) if details.history else Cell(),

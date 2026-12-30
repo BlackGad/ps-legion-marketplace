@@ -517,11 +517,17 @@ class Renderer:
             if self.width is None:
                 break
             for index in range(columns):
-                if any(row[index].word_limit for row in piece.rows if index < len(row)):
+                right_aligned_label = index == 0 and piece.right_state and not headers and columns == 2
+                wrap_label = right_aligned_label and any(row and row[0].wrap_below for row in piece.rows)
+                if wrap_label or any(row[index].word_limit for row in piece.rows if index < len(row)):
                     available = self.width - sum(widths) + widths[index] - 2 * (len(widths) - 1)
-                    widths[index] = min(widths[index], max(16, cell_len(headers[index].plain) if headers else 0, available))
+                    minimum = 1 if right_aligned_label else 16
+                    widths[index] = min(widths[index], max(minimum, cell_len(headers[index].plain) if headers else 0, available))
                     for row in rows:
-                        row[index] = [_word_ellipsis(line, widths[index]) for line in row[index]]
+                        if wrap_label and widths[index]:
+                            row[index] = [part for line in row[index] for part in line.wrap(console, widths[index], overflow="fold")]
+                        else:
+                            row[index] = [_word_ellipsis(line, widths[index]) for line in row[index]]
             if not headers or sum(widths) + 2 * (len(widths) - 1) <= self.width:
                 break
         else:

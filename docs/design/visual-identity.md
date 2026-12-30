@@ -1330,12 +1330,12 @@ shop › Goals
 ↑/↓ Choose · [Enter] Show · [Esc] Close
 ```
 
-The preview holds the whole goal in one scroll: description, why it is paused, milestones, your words, artifacts. Every milestone and task in it shows its description, so nothing else has to be opened. The drawing leaves out the short explanation beside each [closing step](work-items.md#goals).
+The preview holds the whole goal in one scroll: description, why it is paused, milestones, your words, artifacts. Every milestone and task in it shows its description, so nothing else has to be opened. A paused goal marks its first planned milestone `next`. A damaged roadmap can leave the list of milestones `Not known`. The terminal puts each [closing step](work-items.md#goals) and its question on the same line when they fit.
 
 - **Only milestones stand on the vertical line.** A dot is green when done, cyan for now, empty for what comes. The line is green below a finished milestone and grey below the others.
 - The line starts at the dot of the first milestone and runs on beside the tasks of a milestone in work to the next milestone. It ends at the dot of the last one. When that one is in work, it turns into the dot of Close-out, its last closing step. Nothing of the line is left below its end.
 - **Tasks and closing steps do not stand on the line.** They are a smaller list below every milestone in work, moved to the right, with [their own marks](#marks-of-a-state). A task has a green tick when done, a bright cyan dot when in work and a small grey dot when planned. A finished milestone is one row without its tasks.
-- A milestone without a goal has no progress line. Its preview starts with the tasks, then the closing steps. Before it starts, one line says that its tasks are planned when it starts.
+- A milestone without a goal has no progress line. Its preview shows its saved tasks in every state and includes closing steps while the milestone is in work. A milestone with no tasks shows a note.
 - In the browser a milestone's dot is 10 pixels, the line 2, a task's dot 6. The title of a milestone is 15 and 600, a task 13.5 and 400.
 
 #### Backlog

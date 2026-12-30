@@ -2822,6 +2822,55 @@ def test_goals_filters_count_waiting_once(place: DashboardHome) -> None:
     assert [row["tags"] for row in page["rows"]] == [["all", "work"], ["all", "work"]]
 
 
+def test_unstarted_standalone_milestone_shows_its_saved_tasks(place: DashboardHome) -> None:
+    shop = place.project("shop")
+    seed_small_request(shop, status="planned")
+    folder = shop / ".legion/state/goals" / SMALL_GOAL / "milestones" / MILESTONE
+    write_json(folder / "milestone.json", item(MILESTONE, "Publish the guide", "planned", goalId=SMALL_GOAL))
+    write_tasks(folder, SMALL_GOAL, MILESTONE, [("1", "Check the examples", "planned", None)])
+    target = f"milestone:{SMALL_GOAL}/{MILESTONE}"
+    address = f"{repo_key(shop)}/goals/{target}"
+    assert [line["title"] for line in browser_read(place, address)["display"]["project"]["goals_page"]["preview"]["lines"]] == ["Tasks", "Check the examples"]
+    terminal_view = drawn_view(goals_preview(place, shop, target))
+    assert "Check the examples" in terminal_view
+    assert "Closing steps" not in terminal_view
+
+
+def test_goals_preview_distinguishes_damaged_milestones_from_empty(place: DashboardHome) -> None:
+    shop = place.project("shop", "Spring shop")
+    folder = shop / ".legion/state/goals" / GOAL / "milestones" / MILESTONE
+    write_json(folder / "milestone.json", {})
+    address = f"{repo_key(shop)}/goals"
+    page = browser_read(place, f"{address}/goal:{GOAL}")["display"]["project"]["goals_page"]
+    assert page["rows"][0]["tally"] == "Not known"
+    assert page["preview"]["lines"][0]["title"] == "Not known"
+
+
+def test_goals_navigation_and_frame_match_the_all_filter(place: DashboardHome) -> None:
+    shop = place.project("shop", "Spring shop")
+    seed_small_request(shop, status="planned")
+    folder = shop / ".legion/state/goals" / SMALL_GOAL / "milestones" / MILESTONE
+    write_json(folder / "milestone.json", item(MILESTONE, "Publish the guide", "planned", goalId=SMALL_GOAL))
+    address = f"{repo_key(shop)}/goals"
+    book = DashboardPage(report(place), color=False).read(address)
+    entry = next(entry for entry in book.entries if entry.id == f"project:{address}")
+    grid = next(piece for piece in book.view(entry.id).pieces if isinstance(piece, BoxGrid))
+    box = grid.columns[0][0]
+    assert (entry.badge.text, box.badge.text, str(box.filters[0].count)) == ("2", "2", "2")
+
+
+def test_paused_goal_marks_only_the_first_planned_milestone_next(place: DashboardHome) -> None:
+    shop = place.project("shop", "Spring shop")
+    folder = shop / ".legion/state/goals" / GOAL
+    write_json(folder / "goal.json", item(GOAL, "Spring shop", "paused", pauseNote="Wait for stock."))
+    for number, title in enumerate(("Payment", "Shipping"), 1):
+        identifier = f"20260502-100000-b00{number}"
+        write_json(folder / "milestones" / identifier / "milestone.json", item(identifier, title, "planned", goalId=GOAL))
+    address = f"{repo_key(shop)}/goals/goal:{GOAL}"
+    preview = browser_read(place, address)["display"]["project"]["goals_page"]["preview"]
+    assert [(line["title"], line["state"]) for line in preview["lines"] if line["kind"] == "milestone"] == [("Payment", "next"), ("Shipping", "planned")]
+
+
 def test_the_goal_line_ends_at_its_last_closing_step(place: DashboardHome) -> None:
     shop = place.project("shop", "Spring shop", "Payment")
     milestone = shop / ".legion/state/goals" / GOAL / "milestones" / MILESTONE
@@ -2837,10 +2886,53 @@ def test_the_goal_line_ends_at_its_last_closing_step(place: DashboardHome) -> No
     assert terminal.index("Payment") < terminal.index("Receipts") < terminal.index("Receipt email")
     assert "Send proof of purchase." in terminal
     assert "Include the purchase amount." in terminal
-    end, words = terminal.split("└─")
+    end, words = terminal.split("╰──", 1)
     assert end.count("Close-out") == 1
     assert "Close-out" in words.splitlines()[0]
     assert "“Keep payment simple.”" in words
+
+
+def test_terminal_goal_preview_at_100_columns(place: DashboardHome, monkeypatch: pytest.MonkeyPatch) -> None:
+    shop = place.project("shop", "Spring shop", "Payment for orders and refunds")
+    folder = shop / ".legion/state/goals" / GOAL / "milestones"
+    earlier = "20260501-100000-b000"
+    write_json(folder / earlier / "milestone.json", item(earlier, "Catalogue", "done", goalId=GOAL, description="Customers see the products."))
+    write_tasks(folder / MILESTONE, GOAL, MILESTONE, [("1", "Card form", "active", None)])
+    artifact(shop, "A long title for the payment evidence pack", workItem=GOAL)
+    width, height = 100, 55
+    with terminal(monkeypatch, None, columns=width, rows=height) as screen, ThreadPoolExecutor(max_workers=1) as driver:
+        pipe = cast(PipeInput, get_app_session().input)
+
+        def see(text: str) -> list[str]:
+            def current() -> list[str]:
+                rows = shown(screen.getvalue(), width, height)
+                return rows if any(text in row for row in rows) else []
+
+            return eventually(current, text, timeout=5)
+
+        def visit() -> None:
+            try:
+                see("Quiet")
+                pipe.send_text("\x1b[B\r")
+                see("Catalogue")
+                pipe.send_text("\x1b[D\x1b[B\r")
+                see("[All 1]")
+                pipe.send_text("\r")
+                rows = see("Close-out")
+                assert any(re.search(r"Catalogue +done │", row) for row in rows)
+                assert any(re.search(r"Payment.+0 of 1 task │", row) for row in rows)
+                assert any("┃  Customers see the products." in row for row in rows)
+                assert any(re.search(r"┃ +│", row) for row in rows)
+                assert any(re.search(r"Rethink +Do we need", row) for row in rows)
+                assert any("╰──· Close-out" in row for row in rows)
+                assert any(re.search(r"A long title.+0 files │", row) for row in rows)
+            finally:
+                pipe.send_text("\x03")
+
+        visiting = driver.submit(visit)
+        with suppress(KeyboardInterrupt):
+            DashboardPage(report(place), color=False).show()
+        visiting.result()
 
 
 def test_terminal_history_keeps_an_invalid_date_and_applies_the_sorted_range(place: DashboardHome, monkeypatch: pytest.MonkeyPatch) -> None:

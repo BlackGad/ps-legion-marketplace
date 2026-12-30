@@ -78,7 +78,7 @@ def _context(details: ProjectDetails, key: str) -> str:
     return f"{details.id}/goals/{key}"
 
 
-def work_words(details: ProjectDetails, key: str, *, quote: bool = False) -> Lines:
+def owner_words(details: ProjectDetails, key: str, *, quote: bool = False) -> Lines:
     words = details.opened_words
     if words.get("id") != key:
         return Lines([])
@@ -131,7 +131,7 @@ def _task_row(details: ProjectDetails, task: Task, packs: PacksByItem, *, termin
                 Lines([Cell("Task", role="muted"), Cell(task.title, role="strong")]),
                 *_detail_rows([replace(row, label=Cell(task.id))]),
                 Lines([task.result] if task.result else []),
-                work_words(details, key),
+                owner_words(details, key),
                 *pack_links(linked),
             ]
         )
@@ -162,7 +162,7 @@ def _milestone_detail(details: ProjectDetails, goal: Goal | None, step: Mileston
             ListPiece([], [[Cell(f"Goal · {goal.title}" if goal else WITHOUT_A_GOAL, role="muted"), step.tally]], right_state=True),
             Lines([progress(step.done, step.total)] if step.total else []),
             Lines([Cell(milestone.waiting_on, role="muted")] if milestone.status == "waiting" and milestone.waiting_on else [], compact=True),
-            work_words(details, step.id),
+            owner_words(details, step.id),
             *pack_links(packs.get(milestone.id, [])),
             *_detail_rows([*(_task_row(details, task, packs) for task in milestone.tasks or []), *closing]),
         ]
@@ -171,7 +171,7 @@ def _milestone_detail(details: ProjectDetails, goal: Goal | None, step: Mileston
 
 def _goal_detail(details: ProjectDetails, goal: Goal, steps: list[MilestoneStep], badge: Cell, notes: list[Cell], closing: dict[str, list[BoxRow]], packs: PacksByItem) -> list[Piece]:
     heading = ListPiece([], [[Cell("Goal", role="muted"), badge], [Cell(goal.title, role="strong"), Cell()]], right_state=True)
-    pieces: list[Piece] = [heading, Lines([Cell(goal.status, role=ROLES[goal.status]), *_description(goal.description), *_description(goal.pause_note), *notes]), work_words(details, work_key(goal))]
+    pieces: list[Piece] = [heading, Lines([Cell(goal.status, role=ROLES[goal.status]), *_description(goal.description), *_description(goal.pause_note), *notes]), owner_words(details, work_key(goal))]
     for index, step in enumerate(steps):
         tasks = (step.milestone.tasks or []) if step.milestone else []
         rows = [step, *(_task_row(details, task, packs) for task in tasks), *closing.get(step.id, [])]
