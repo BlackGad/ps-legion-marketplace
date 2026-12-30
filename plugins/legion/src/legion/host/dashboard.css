@@ -242,7 +242,7 @@ main .list-rows .it { position:relative; width:calc(100% + 24px); margin:0 -12px
 .list-rows .it[aria-expanded="true"] { background:var(--selected) }
 .list-rows .it:is(:hover,[aria-expanded="true"]) b { color:var(--hint) }
 .list-rows .it:is(:hover,[aria-expanded="true"],:has(+ .it:is(:hover,[aria-expanded="true"])))::after { opacity:0 }
-.list-preview { position:sticky; top:0; border-left:1px solid #1C2C3F; padding:0 16px 10px 28px; min-height:320px; max-height:calc(100dvh - 180px); overflow:auto; scrollbar-width:thin }
+.list-preview { position:sticky; top:0; border-left:1px solid #1C2C3F; padding:0 16px 10px 28px; min-height:320px; max-height:calc(100dvh - 220px); overflow:auto; scrollbar-width:thin }
 .list-preview h2 { font-size:18px; color:#F2F6FA; margin:4px 34px 12px 0 }
 .list-preview h4 { font-size:13px; color:var(--muted); margin:18px 0 4px }
 .list-preview p { margin:0 0 8px }

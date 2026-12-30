@@ -9,7 +9,12 @@ from stat import S_ISDIR
 
 from legion.core._home import repo_key, resolve_directory, same_path
 from legion.core._place import Place, find_place
-from legion.core._strategy_models import TIMESTAMP_ID_PATTERN, Goal, GoalList, Milestone
+from legion.core._strategy_models import (
+    TIMESTAMP_ID_PATTERN,
+    Goal,
+    GoalList,
+    Milestone,
+)
 from legion.core._text import text_tag
 from legion.services.artifacts._address import artifact_address
 from legion.services.artifacts._file_kinds import READ_FAILED, file_kind, file_text
