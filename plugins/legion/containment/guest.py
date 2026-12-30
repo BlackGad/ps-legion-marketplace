@@ -24,7 +24,7 @@ from legion.core._settings_models import ToolDescriptor
 from legion.core._skill_limits import PROBE_SECONDS, load_limits
 from legion.core._validate import load_descriptors, load_tool_descriptor, placement_refusal
 from legion.services.runs._entry import RunContext, RunRefusalError, run_entry, run_layout, supervise
-from legion.services.runs._named_run import Launch, MemberCommand, NamedRun, require_member_reopen
+from legion.services.runs._named_run import Launch, MemberCommand, NamedRun, checkout_diagnostics, require_member_reopen
 
 _ACCOUNT = "/member/account"
 
@@ -77,6 +77,11 @@ def probe(deadline: str, program: str) -> None:
 
 
 def main(base: Path = Path("/work/runs")) -> None:
+    with checkout_diagnostics() if sys.argv[1:2] == ["checkout"] else nullcontext():
+        run(base)
+
+
+def run(base: Path) -> None:
     action, *operands = sys.argv[1:]
     if os.getuid() != (0 if action == "stage-inputs" else GUEST_UID):
         raise RunRefusalError("wrong UID for Contained run command")
@@ -120,18 +125,7 @@ def main(base: Path = Path("/work/runs")) -> None:
             # Let the member create entries while the root-owned inputs stay protected.
             root.chmod(0o1777)
         case ("checkout", [commit]):
-            try:
-                NamedRun(root, within=within).checkout(commit)
-            except RunRefusalError as error:
-                # Keep the checkout failure kind without printing the suppressed exception text.
-                if (cause := error.__context__) is not None:
-                    detail = ""
-                    if isinstance(cause, OSError) and cause.errno is not None:
-                        detail = f" [Errno {cause.errno}]"
-                    elif isinstance(cause, subprocess.CalledProcessError):
-                        detail = f" [exit {cause.returncode}]"
-                    print(f"{type(cause).__name__}:{detail}", file=sys.stderr)
-                raise
+            NamedRun(root, within=within).checkout(commit)
         case ("supervise", [tool]):
             supervise(context, token, tool)
         case ("probe", [deadline, program]):

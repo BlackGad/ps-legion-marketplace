@@ -1260,7 +1260,7 @@ def test_contained_checkout_failure_logs_the_error_kind_without_private_detail(d
     assert "PermissionError" not in result.stdout
     log = Path(receipt.log).read_text(encoding="utf-8")
     assert "Contained checkout exited with code 1" in log
-    assert "PermissionError: [Errno 13]" in log
+    assert "checkout-error: PermissionError [Errno 13]" in log
     assert "private checkout detail" not in log
 
 
@@ -1328,19 +1328,22 @@ main(base)
     )
 
 
-def test_stock_guest_reports_the_checkout_error_kind(packaged_guest: Path, tmp_path: Path) -> None:
+@pytest.mark.parametrize("blocked", ["repo", "staged"])
+def test_stock_guest_reports_the_checkout_error_kind(packaged_guest: Path, tmp_path: Path, blocked: str) -> None:
+    commit, objects = pack_guest_commit(tmp_path)
     root = tmp_path / GUEST_TOKEN
-    staged = run_stock_helper(packaged_guest, "stage-inputs", root, archive=guest_input(), uid=0)
+    staged = run_stock_helper(packaged_guest, "stage-inputs", root, archive=guest_input(objects=objects), uid=0)
     assert staged.returncode == 0, staged.stderr
-    (root / "repo").mkdir()
+    (root / blocked).mkdir()
 
-    result = run_stock_helper(packaged_guest, "checkout", root, "0" * 40)
+    result = run_stock_helper(packaged_guest, "checkout", root, commit)
 
     assert result.returncode != 0
     lines = result.stderr.decode().splitlines()
-    assert lines[0].startswith("FileExistsError:")
+    kind = "FileExistsError" if blocked == "repo" else "AtomicWriteError"
+    assert re.fullmatch(rf"checkout-error: {kind} \[Errno [0-9]+\]", lines[0])
     assert lines[-1].endswith(": could not stage the run")
-    assert str(root / "repo") not in result.stderr.decode()
+    assert str(root / blocked) not in result.stderr.decode()
 
 
 @pytest.mark.parametrize(

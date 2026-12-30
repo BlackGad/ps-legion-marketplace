@@ -28,7 +28,7 @@ from legion.services.runs._named_run import (
     Launch,
     MemberCommand,
     NamedRun,
-    stage_checkout,
+    checkout_diagnostics,
 )
 from waiting import WaitTimeoutError, eventually
 
@@ -222,9 +222,10 @@ def helper() -> None:
     elif action == "checkout":
         assert user == "member"
         (commit,) = options
-        if (state / "fail-checkout").exists():
-            raise PermissionError(13, "private checkout detail")
-        stage_checkout(root, commit)
+        with checkout_diagnostics():
+            if (state / "fail-checkout").exists():
+                raise PermissionError(13, "private checkout detail")
+            run.checkout(commit)
     elif action == "start":
         assert user == "member"
         if (state / "forge-seal").is_file():

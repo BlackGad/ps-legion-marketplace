@@ -318,8 +318,6 @@ A frozen review leaves the checkout and Git state unchanged. The brief may allow
 
 The journal records the exact selector, endpoint, engine, full admitted image ID and runtime grant names. The runner verifies the account binding before starting the member. Startup has a 60-second limit and refuses if the admitted ID is unavailable. The journal records a cleanup obligation before startup. After settling its result, Legion removes that container by recorded engine, ID and dispatch owner label. Failed or unconfirmed removal leaves the obligation on the dispatch. Update and uninstall require pending container cleanup to finish. A lost host runner or unconfirmed Docker stop keeps collection pending. Use `legion mcp dispatch -p action collect -p id <id>` from a Guardian session with current context to retry settlement. After confirmed permanent engine loss, `legion forget-container <id> --engine-gone` clears the physical cleanup obligation. Collect a previously confirmed spool or ask the owner to approve `legion mcp dispatch -p action collect -p id <id> -p abandon true`.
 
-For a failed Contained checkout command, the receipt's log holds its exit code and any recognized error details from the end of standard error.
-
 See [Contained risks](docs/reference.md#contained-risks) in the reference.
 
 The journal at `<home>/.legion/dispatch.sqlite3` keeps one row per reservation, including startup failures. The MCP call returns refusal reasons to the caller.
