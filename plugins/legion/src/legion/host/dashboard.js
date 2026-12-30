@@ -133,15 +133,12 @@ function underWork(group, items) {
   return group?.path ? group.under_work : items.some(item => item.session ? recent(item) : active(item));
 }
 
-const toClose = item => !item.session && !active(item);
 const projectById = id => data.projects.find(p => p.id === id);
 
 function roadmapStatus(id) {
   return data.problems.some(p => p.about === "project" && p.id === id) ? "Roadmap not available" : "Loading…";
 }
 
-// An open chat has no window of its own, so it stands only on its Guardian's page.
-const listed = item => !item.session || item.window;
 const itemTitle = item => item.title || (item.session ? "Untitled conversation" : "Untitled run");
 
 function inProject(item, p) {
@@ -157,11 +154,6 @@ function workFor(group) {
   return work.filter(item => group.path ? inProject(item, group) : item.guardian === group.id);
 }
 
-// The rows of a page. A Guardian's own page lists every conversation.
-function shownFor(group) {
-  return group && !group.path ? workFor(group) : workFor(group).filter(listed);
-}
-
 function waiting(group) {
   return itemsOf(data.needs, group).filter(need => !need.older).length;
 }
@@ -174,7 +166,7 @@ function groupId(group) {
 
 const narrow = () => document.body.clientWidth <= 700;
 const foldsKey = "legion-dashboard-folds";
-const countNouns = {"needs-you":"request", inbox:"letter", goals:"goal", backlog:"backlog item", artifacts:"artifact", documents:"folder", history:"closed item"};
+const countNouns = {"needs-you":"request", windows:"window", inbox:"letter", goals:"goal", backlog:"backlog item", artifacts:"artifact", documents:"folder", history:"closed item"};
 const spokenCount = (value, noun) => /^\d+$/.test(value) ? count(Number(value), noun || "item") : value === "?" ? "Count not known" : value;
 let folds = {};
 try { folds = JSON.parse(localStorage.getItem(foldsKey)) || {}; } catch {}
@@ -184,7 +176,7 @@ function folding(parent, id, name, value, role, first = false) {
   if (!folded) return parent;
   const key = selection + "|" + id;
   const box = element("details", parent, null, id === "needs-you" ? "fold need" : "fold");
-  box.open = folds[key] ??= id === "needs-you" || first && !firstShown;
+  box.open = folds[key] ??= id === "needs-you" || id === "windows" || first && !firstShown;
   firstShown ||= first;
   const summary = element("summary", box);
   summary.dataset.id = "fold:" + id;
@@ -451,14 +443,6 @@ function workCard(parent, item, hideGuardian = false) {
   if (age) meta.append(" · " + age);
 }
 
-function workRows(card, items, prefix, hideGuardian = false) {
-  for (const item of items) {
-    const row = opener(card, prefix + "/" + item.uid, null, () => workPanel(item), "work", item.task_key ? project(item.project)?.id : null);
-    workCard(row, item, hideGuardian);
-  }
-  if (!items.length) element("div", card, known ? "No work" : "Not known", "muted");
-}
-
 function accountDot(parent, color) {
   if (!color) return;
   const dot = element("i", parent);
@@ -466,7 +450,7 @@ function accountDot(parent, color) {
   dot.setAttribute("aria-hidden", "true");
 }
 
-function windowStory(parent, item, prefix, showProjects = false) {
+function windowStory(parent, item, prefix, full = false) {
   const {label, color, storyLine, accountColor, age} = display[item.uid];
   const box = element("div", parent, null, "window-story");
   const top = element("div", box, null, "top");
@@ -484,20 +468,21 @@ function windowStory(parent, item, prefix, showProjects = false) {
   const status = element("span", top, null, "window-status");
   element("span", status, label, "pill " + (color === "running" ? "wk" : "sb"));
   element("span", status, age);
-  if (showProjects && item.projects.length) {
+  const related = full ? item.projects.map(project).filter(Boolean) : [];
+  if (related.length) {
     const projects = element("div", box, null, "window-projects");
-    for (const path of item.projects) {
-      const p = project(path);
-      if (p) button(projects, prefix + item.uid + ":" + p.id, p.name, () => choose(groupId(p)), "project");
-    }
+    for (const p of related) button(projects, prefix + item.uid + ":" + p.id, p.name, () => choose(groupId(p)), "project");
   }
   if (storyLine || item.story) {
     const p = element("p", box, storyLine);
-    if (item.story) opener(p, prefix + item.uid + ":story", "Read the whole story", () => workPanel(item), "whole-story");
+    if (full) {
+      const rest = item.story?.split("\n").slice(1).join("\n");
+      if (rest) element("small", box, rest, "story-rest");
+    } else if (item.story) opener(p, prefix + item.uid + ":story", "Read the whole story", () => workPanel(item), "whole-story");
   }
 }
 
-function nowRows(parent, page, prefix, compact = page?.compact) {
+function nowRows(parent, page, prefix, compact = page?.compact, hideGuardian = false) {
   if (!page?.items?.length || !known) element("small", parent, known ? "No work" : "Not known");
   for (const id of page?.items || []) {
     const item = workById.get(id);
@@ -513,7 +498,7 @@ function nowRows(parent, page, prefix, compact = page?.compact) {
     const text = element("span", row, null, "tx");
     element("b", text, itemTitle(item)).title = itemTitle(item);
     if (item.intent && !(compact && active)) element("small", text, item.intent).title = item.intent;
-    element("span", row, guardian(item.guardian), "gu");
+    if (!hideGuardian) element("span", row, guardian(item.guardian), "gu");
     const account = element("span", row, null, "ac");
     accountDot(account, accountColor);
     account.append(item.account || "");
@@ -529,11 +514,6 @@ function nowSection(parent, page) {
   const heading = element("h2", card, "Now");
   if (running) element("span", heading, running);
   return card;
-}
-
-function workList(label, items) {
-  title(label, known || items.length ? count(items.length, "item") : "Not known");
-  for (const item of items) workCard(element("div", details, null, "tile"), item);
 }
 
 function timeline(parent, label, value, stage, color = stage === "past" ? "done" : stage === "current" ? "running" : "muted") {
@@ -626,7 +606,7 @@ function letterCount(n) {
 function inboxPanel(name, letters) {
   title("Inbox" + (name ? " · " + name : ""), letters ? letterCount(letters.length) : "Not known");
   for (const letter of letters || []) {
-    const card = element("div", details, null, "tile");
+    const card = element("div", details, null, "inbox-letter");
     const to = letter.guardian ? guardian(letter.guardian) : projectById(letter.project)?.name || "Unassigned";
     element("b", card, (letter.sender || "Unknown sender") + " → " + to, "guardian");
     element("div", card, "Written " + date(letter.saved_at * 1000), "meta");
@@ -639,7 +619,7 @@ function inboxPanel(name, letters) {
 function inboxWidget(parent, group = null) {
   const letters = lettersFor(group);
   const render = () => inboxPanel(group?.name, letters);
-  const card = widget(folding(parent, "inbox", "Inbox", letters ? letters.length : "?", "owner"), "inbox", "Inbox", render);
+  const card = widget(folding(parent, "inbox", "Inbox", letters ? letters.length : "?", "muted"), "inbox", "Inbox", render);
   if (letters?.length) element("span", card.querySelector("h2"), letters.length, "owner");
   for (const letter of letters || []) {
     const where = projectById(letter.project);
@@ -654,48 +634,40 @@ function needsPanel(heading, needs) {
   for (const need of needs) needTile(element("div", details, null, "tile"), need);
 }
 
-function needsWidget(parent, group) {
-  const all = itemsOf(data.needs, group), needs = all.filter(need => !need.older), older = all.filter(need => need.older);
-  const amount = needs.length;
-  const quiet = !amount && !lettersFor(group)?.length;
-  if (!amount && !older.length && !quiet) return;
-  const card = amount ? widget(folding(parent, "needs-you", "Needs you", amount, "owner"), "needs-you", "Needs you", () => needsPanel(needsText(amount), needs)) : element("section", parent);
-  card.className = amount ? "needs attention" : "needs";
-  if (amount) element("span", card.querySelector("h2"), amount, "owner");
-  for (const need of needs) {
-    const row = opener(card, "need:" + need.id, null, () => needsPanel(need.text, [need]), "row");
-    const age = display["need:" + need.id].age;
-    split(row, need.text, age, "muted");
-    element("span", row, needWhere(need, true, false), "meta");
-  }
-  if (quiet) element("div", card, "Nothing needs you", "quiet");
-  if (older.length) {
-    const text = count(older.length, "older line");
-    opener(card, "older", text, () => needsPanel(text, older), "row muted");
-  }
-}
-
 function overviewNeedsWidget(parent, group) {
   const lines = itemsOf(data.needs, group);
   const needs = lines.filter(need => !need.older);
   const older = lines.filter(need => need.older);
-  if (!needs.length && !lettersFor(group)?.length) element("p", parent, "Nothing needs you", "calm");
-  if (needs.length) {
-    const fold = folding(parent, "needs-you", "Needs you", needs.length, "owner");
+  const own = group && !group.path;
+  const letters = lettersFor(group);
+  const amount = needs.length + (own ? letters?.length || 0 : 0);
+  if (!amount && !letters?.length) element("p", parent, "Nothing needs you", "calm");
+  if (amount) {
+    const fold = folding(parent, "needs-you", "Needs you", amount, "owner");
     const card = element("section", fold, null, "ask");
     const heading = element("h2", card);
-    opener(heading, "needs-you", "Needs you", () => needsPanel(needsText(needs.length), needs));
-    element("span", heading, needs.length);
+    if (needs.length) opener(heading, "needs-you", "Needs you", () => needsPanel(needsText(needs.length), needs));
+    else heading.textContent = "Needs you";
+    element("span", heading, amount);
     for (const need of needs) {
       const row = opener(card, "need:" + need.id, null, () => needsPanel(need.text, [need]), "q");
       const text = element("span", row);
       element("b", text, need.text);
-      const summary = overviewNeeds?.[need.id]?.[group ? "summary" : "all"];
+      const summary = overviewNeeds?.[need.id]?.[own || !group ? "all" : "summary"];
       if (summary) element("small", text, summary);
-      element("span", row, guardian(need.guardian), "gu");
+      element("span", row, own ? display["need:" + need.id].age : guardian(need.guardian), "gu");
+      element("span", row, "›", "ch").setAttribute("aria-hidden", "true");
+    }
+    for (const letter of own ? letters || [] : []) {
+      const row = opener(card, "letter:" + letter.id, null, () => inboxPanel(group.name, letters), "q");
+      const text = element("span", row);
+      element("b", text, "Letter from " + (letter.sender || "Unknown sender"));
+      element("small", text, "Inbox · " + letter.reason);
+      element("span", row, display["letter:" + letter.id].age, "gu");
       element("span", row, "›", "ch").setAttribute("aria-hidden", "true");
     }
   }
+  if (own && !letters) inboxWidget(parent, group);
   if (older.length) {
     const text = count(older.length, "older line");
     opener(parent, "older", text, () => needsPanel(text, older), "row muted");
@@ -1155,16 +1127,6 @@ function pageView(group, page) {
   projectCard(right, on_its_own, undefined, true);
 }
 
-function accountWidget(parent, items) {
-  const amount = new Set(items.map(item => item.account)).size;
-  const card = widget(folding(parent, "accounts", "Accounts at work", amount, "muted"), "accounts", "Accounts at work", () => workList("Accounts at work", items));
-  for (const account of new Set(items.map(item => item.account))) {
-    const row = opener(card, "account:" + account, null, () => accountWorkPanel(account, work.filter(item => item.account === account)), "row");
-    split(row, account, count(items.filter(item => item.account === account).length, "item"), "running");
-  }
-  if (!items.length) element("div", card, known ? "No work" : "Not known", "muted");
-}
-
 function accountWorkPanel(account, items) {
   title("Account", account);
   for (const p of [...data.projects, null]) {
@@ -1212,15 +1174,10 @@ function columns() {
 }
 
 function focusView(group) {
-  const items = shownFor(group);
-  const head = element("header", view);
-  const name = element("div", head);
-  element("b", name, group.name, group.path ? "project" : "guardian");
-  const amountWaiting = waiting(group);
-  if (amountWaiting && !group.path) element("span", name, needsText(amountWaiting), "pill owner");
+  view.className = "overview";
   if (group.path) {
     const projectDetails = data.project?.id === group.id && projectView;
-    view.className = "overview";
+    element("b", element("header", view), group.name, "project");
     overviewNeedsWidget(view, group);
     workProblems();
     const grid = element("div", view, null, "cols");
@@ -1239,28 +1196,43 @@ function focusView(group) {
       }
     }
   } else {
-    workProblems();
-    if (guardianRepairs.ids?.includes(group.id)) element("div", head, guardianRepairs.detail, "muted");
-    const {left, right} = columns();
     view.className = "overview guardian-overview";
+    const head = element("header", view, null, "who");
+    element("h1", head, group.name, "guardian");
+    const accountGroup = overview?.accounts?.find(entry => entry.guardian === group.id);
+    runsOn(head, accountGroup?.own);
+    if (guardianRepairs.ids?.includes(group.id)) element("div", head, guardianRepairs.detail, "muted");
+    overviewNeedsWidget(view, group);
+    workProblems();
+    const grid = element("div", view, null, "cols");
+    const left = element("div", grid), right = element("div", grid);
+    const items = workFor(group);
     const windows = items.filter(item => item.session && item.window);
-    const remaining = items.filter(item => !item.session || !item.window);
-    const projects = [...data.projects, null].filter(p => remaining.some(item => inProject(item, p)));
-    const closing = items.filter(toClose).length;
-    element("div", head, known || items.length ? (items.length - closing) + " running or open · " + closing + " to close · " + count(projects.filter(Boolean).length, "project") : "Not known", "muted");
-    needsWidget(left, group);
-    for (const item of windows) windowStory(left, item, "window/", true);
-    for (const p of projects) {
-      const rows = remaining.filter(item => inProject(item, p));
+    if (windows.length) {
+      const card = element("section", folding(left, "windows", "Windows", windows.length, "muted"), null, "windows");
+      element("span", element("h2", card, "Windows"), windows.length);
+      for (const item of windows) windowStory(card, item, "window/", true);
+    } else element("p", left, known ? "No open window." : "Open windows not known.", "calm");
+    const runs = items.filter(item => !item.session);
+    const running = runs.filter(active).length;
+    const now = element("section", left, null, "guardian-now");
+    const label = element("h2", now, "Now");
+    if (running) element("span", label, running + " running");
+    for (const p of [...data.projects, null]) {
+      const rows = runs.filter(item => inProject(item, p));
+      if (!rows.length) continue;
       const id = "group:" + (p?.id || "");
-      const card = widget(folding(left, id, p?.name || "No project", ...workValue(rows)), id, null, () => workList(open.textContent, rows));
-      const open = card.querySelector("button");
-      element("span", open, p?.name || "No project", p ? "project" : "");
-      if (p && heading(p)) open.append(" · " + heading(p));
-      workRows(card, rows, id, true);
+      const card = element("section", folding(now, id, p?.name || "No project", ...workValue(rows)), null, "pr");
+      const title = element("h3", card);
+      if (p) button(title, "card:" + p.id, p.name, () => choose(groupId(p)));
+      else title.textContent = "No project";
+      if (p && heading(p)) element("small", card, heading(p));
+      nowRows(card, {items: rows.map(item => item.uid)}, id + "/", running >= 10, true);
     }
-    inboxWidget(right, group);
-    accountWidget(right, items);
+    if (!runs.length) element("small", now, known ? "No work" : "Not known");
+    const workers = accountGroup?.workers || [];
+    const card = element("section", folding(right, "accounts", "Accounts at work", known ? workers.length || "quiet" : "?", "muted"));
+    accountsAtWork(card, workers.length ? [accountGroup] : [], true);
   }
 }
 
@@ -1354,19 +1326,25 @@ function drawLimits(place) {
   if (focused) restoreFocus(find(focused));
 }
 
-function accountsAtWork(parent, groups) {
+function runsOn(parent, accounts) {
+  if (!accounts?.length) return;
+  const own = element("small", parent, "runs on ", "window-account");
+  for (const [index, account] of accounts.entries()) {
+    if (index) own.append(" · ");
+    const name = element("span", own);
+    accountDot(name, account.color);
+    name.append(account.name);
+  }
+}
+
+function accountsAtWork(parent, groups, focused = false) {
   element("h2", parent, "Accounts at work");
   for (const group of groups || []) {
     const card = element("div", parent, null, "at");
     const person = data.guardians.find(g => g.id === group.guardian);
-    element("b", card, person ? groupName(person) : group.guardian);
-    if (group.own?.length) {
-      const own = element("small", card, "runs on ");
-      for (const [index, account] of group.own.entries()) {
-        if (index) own.append(" · ");
-        accountDot(own, account.color);
-        own.append(account.name);
-      }
+    if (!focused) {
+      element("b", card, person ? groupName(person) : group.guardian);
+      runsOn(card, group.own);
     }
     for (const account of group.workers || []) {
       const row = opener(card, "account:" + group.guardian + ":" + account.tool + ":" + account.name, null, () => {

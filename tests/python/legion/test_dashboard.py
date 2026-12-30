@@ -489,10 +489,9 @@ def test_dashboard_prints_widgets_for_project_work(tmp_path: Path, monkeypatch: 
 
     for word in ("active 14 hours ago", "Untitled run", "No project", "needs you", "Letter", "Waiting for tests", "Payment page"):
         assert word in text
-    # The Guardian page leaves out its own name.
     guardian_page = drawn_view(DashboardPage(report(place), color=True).read("").view("guardian:river"))
-    assert "Open chat · " in guardian_page
-    assert "Open chat with" not in guardian_page
+    assert guardian_page.count("River · Waiting for tests") == 1
+    assert "Open chat" not in guardian_page
     assert "Open chat with" not in text
 
 

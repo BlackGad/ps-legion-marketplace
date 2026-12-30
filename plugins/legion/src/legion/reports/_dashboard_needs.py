@@ -66,10 +66,10 @@ class _Needs:
 
         if self.calm:
             summary = need_summary(need, self.projects.get(need.project or "", "") if self.show_project else "")
-            guardian = self.cells.names.get(need.guardian, need.guardian)
+            who = Cell(self.cells.names.get(need.guardian, need.guardian), role="guardian") if self.show_guardian else Cell(age, role="muted")
             return BoxRow(
                 Cell(need.text, role="strong"),
-                Cell(parts=[Cell(guardian, role="guardian"), Cell("  ›", role="owner")]),
+                Cell(parts=[who, Cell("  ›", role="owner")]),
                 [*([Cell(summary, role="muted")] if summary else []), *link],
                 f"need:{need.id}",
                 _panel([detail]),

@@ -358,6 +358,8 @@ process.on("exit", () => {
     [node, ...made.filter(child => child.parentElement === node)].map(part => part.textContent).filter(text => typeof text !== "function").join(" ")]);
   drawn.windowTitles = made.filter(node => node.className === "window-title").map(node => node.title);
   const inDay = day => [...made.filter(node => within(node, day)).map(node => node.textContent), ...said.filter(([node]) => within(node, day)).map(([, text]) => text)];
+  drawn.windowProjects = made.filter(node => node.className === "window-projects").map(group => made.filter(node => node.parentElement === group).map(node => node.textContent));
+  drawn.workerRows = made.filter(node => node.className === "at-row").map(row => inDay(row).filter(text => typeof text === "string" || typeof text === "number"));
   drawn.days = made.filter(node => node.className === "day").map(day => inDay(day).filter(text => typeof text === "string"));
   drawn.released = released;
   drawn.pinRequests = pinRequests;
@@ -456,8 +458,8 @@ def test_a_letter_without_a_request_keeps_the_quiet_line_off_its_pages(tmp_path:
         assert not reading["data"]["needs"]
         browser = opened(tmp_path, stored=json.dumps({"key": "k", "selection": selection}), answer=reading)
         terminal = drawn_view(DashboardPage(report(place), color=False).read(address).view(selection))
-        for output in (browser["texts"], terminal):
-            assert any(label in output for label in ("Letter in shop", "Letter to River"))
+        assert any(label.startswith(("Letter in ", "Letter to ", "Letter from ")) for label in browser["texts"])
+        assert any(label in terminal for label in ("Letter in shop", "Letter to River", "Letter from "))
         assert "Nothing needs you" not in browser["texts"]
         assert "Nothing needs you" not in terminal
 
@@ -1300,7 +1302,7 @@ def test_the_browser_draws_each_page_and_its_older_lines(tmp_path: Path, monkeyp
         assert result["status"] == ""
         assert "An old question" in result["texts"]
         assert result["links"] == ["https://example.com/old"]
-        assert ("needs attention" if selection.startswith("guardian:") else "ask") in result["classes"]
+        assert "ask" in result["classes"]
         assert "Merge pull request 612" in result["texts"]
         if selection == "all":
             assert "Quiet · garden, Fern, Moss" in result["texts"]
@@ -1397,6 +1399,33 @@ def test_both_views_keep_the_story_of_each_window(tmp_path: Path, monkeypatch: p
     stories = {"Told first.", "Told later."}
     assert stories <= set(result["texts"])
     assert stories <= {note.text for row in rows for note in row.notes}
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("has_windows", [True, False])
+def test_guardian_shows_each_full_window_once_and_counts_only_workers(tmp_path: Path, has_windows: bool) -> None:
+    place = DashboardHome(tmp_path)
+    place.guardian("River")
+    shop, blog = place.project("shop"), place.project("blog")
+    if has_windows:
+        first = place.launch("river", "Requests", shop, blog)
+        place.launch("river", "Receipts", pid=os.getppid(), account="claude-b")
+        publish_launch(place.home, replace(first, story="First line.\nSecond line.", story_at=time.time()))
+    place.run("cards-1", "river", shop, "Test cards")
+    selection = "guardian:river"
+    browser = opened(tmp_path, stored=json.dumps({"key": "k", "selection": selection}), answer=browser_read(place, selection))
+    terminal = drawn_view(DashboardPage(report(place), color=False).read(selection).view(selection))
+    for texts in ("\n".join(browser["texts"]), terminal):
+        assert ("No open window." in texts) is not has_windows
+        assert texts.count("Second line.") == int(has_windows)
+        if has_windows:
+            assert all(account in texts for account in ("claude-a", "claude-b"))
+    assert browser["workerRows"] == [[1, "codex-a"]]
+    assert "claude-" not in terminal.split("Accounts at work", 1)[1]
+    if has_windows:
+        assert set(browser["windowTitles"]) == {"River · Requests", "River · Receipts"}
+        [projects] = browser["windowProjects"]
+        assert set(projects) == {"shop", "blog"}
 
 
 @pytest.mark.integration

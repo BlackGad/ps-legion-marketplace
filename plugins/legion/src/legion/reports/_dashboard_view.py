@@ -1,6 +1,6 @@
 from collections.abc import Iterable, Sequence
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 
 from legion.console import (
@@ -30,7 +30,7 @@ from legion.reports._dashboard_work import (
     Now,
     Work,
     WorkCells,
-    count,
+    age_text,
     heading,
     listed,
     roadmap_status,
@@ -117,13 +117,19 @@ def _inbox(cells: WorkCells, group: Group | None = None) -> Box:
         if preview := data.letter_previews.get(letter.id):
             row.append(Cell(preview))
         lines.extend(["", *row])
-        rows.append(BoxRow(Cell(title, mark="bullet"), Cell("needs you", role="owner"), id=f"letter:{letter.id}", detail=View([Lines([lines[0], "", *row])])))
+        detail = View([Lines([lines[0], "", *row])])
+        if isinstance(group, DashboardGuardian):
+            title = f"Letter from {letter.sender or 'Unknown sender'}"
+            age = age_text(datetime.fromtimestamp(letter.saved_at, UTC), data.read_at)
+            rows.append(BoxRow(Cell(title, role="strong"), Cell(age, role="muted"), [Cell(f"Inbox · {letter.reason}", role="muted")], f"letter:{letter.id}", detail))
+        else:
+            rows.append(BoxRow(Cell(title, mark="bullet"), Cell("needs you", role="owner"), id=f"letter:{letter.id}", detail=detail))
     empty = "No letters need you" if letters is not None else "Not known"
     return Box("inbox", Cell("Inbox"), rows or [BoxRow(Cell(empty, role="muted"))], Cell(str(len(rows)), role="owner") if rows else Cell(), View([Lines(lines)]))
 
 
 def _shown(cells: WorkCells, group: Group | None) -> list[Work]:
-    # The rows of a page. A Guardian's own page lists every conversation.
+    # Open conversations also contribute to the Guardian's activity and quiet state.
     if isinstance(group, DashboardGuardian):
         return _work(cells, group)
     return [item for item in (cells.work if group is None else _work(cells, group)) if listed(item)]
@@ -259,19 +265,26 @@ def _all_now(cells: WorkCells, by: str, now: Now) -> list[Box]:
     return boxes
 
 
-def _all_accounts(cells: WorkCells, quiet: list[str]) -> Box:
+def _runs_on(cells: WorkCells, accounts: list[AccountWork]) -> Cell:
+    parts = [Cell("runs on ", role="muted")]
+    for item in accounts:
+        if len(parts) > 1:
+            parts.append(Cell(" · "))
+        parts.append(account_cell(item.name, item.tool, cells.tools.get(item.tool)))
+    return Cell(parts=parts)
+
+
+def _all_accounts(cells: WorkCells, quiet: list[str], *, guardian: str = "") -> Box:
     rows = []
     repairs = guardian_repair_ids(cells.data)
     for group in _account_groups(cells):
-        name = cells.names.get(group.guardian, group.guardian)
-        if group.guardian in repairs:
-            name += f" ({GUARDIAN_REPAIR_MARK})"
-        own = (
-            [Cell("runs on ", role="muted"), *(part for index, item in enumerate(group.own) for part in (Cell(" · " if index else ""), account_cell(item.name, item.tool, cells.tools.get(item.tool))))]
-            if group.own
-            else []
-        )
-        rows.append(BoxRow(Cell(name, role="guardian"), notes=[Cell(parts=own)] if own else [], above="line" if rows else None))
+        if guardian and group.guardian != guardian:
+            continue
+        if not guardian:
+            name = cells.names.get(group.guardian, group.guardian)
+            if group.guardian in repairs:
+                name += f" ({GUARDIAN_REPAIR_MARK})"
+            rows.append(BoxRow(Cell(name, role="guardian"), notes=[_runs_on(cells, group.own)] if group.own else [], above="line" if rows else None))
         for account in group.workers:
             label = account_cell(account.name, account.tool, cells.tools.get(account.tool))
             members = [run for run in cells.data.runs or [] if run.guardian == group.guardian and run.tool == account.tool and run.account == account.name and run.state in UNDER_WORK]
@@ -314,24 +327,6 @@ def _all(cells: WorkCells, by: str, *, printed: bool = False, limits: DashboardL
     return View(pieces)
 
 
-def _account_box(cells: WorkCells, items: list[Work]) -> Box:
-    rows = []
-    accounts = {f"{item.tool}:{item.account}": item for item in items}
-    for key, account in accounts.items():
-        related = [item for item in cells.work if item.account == account.account and item.tool == account.tool]
-        own = sum(item.account == account.account and item.tool == account.tool for item in items)
-        label = cells.account(account) if account.account else Cell("Not known", role="muted")
-        title = Lines([Cell("Account", role="muted"), label, Cell(f"{len(related)} {'piece' if len(related) == 1 else 'pieces'} of work now", role="running")])
-        boxes = []
-        for project in [*cells.data.projects, None]:
-            group = [item for item in related if cells.in_project(item, project)]
-            if group:
-                boxes.append(_work_box(cells, "", Cell(project.name if project else NO_PROJECT, role="id"), group))
-        rows.append(BoxRow(label, Cell(count(own, "item"), role="running"), id=f"account:{key}", detail=View([title, BoxGrid([boxes])])))
-    base = _work_box(cells, "accounts", Cell("Accounts at work"), items)
-    return Box(base.id, base.title, rows or base.rows, detail=base.detail)
-
-
 def _focus(cells: WorkCells, group: Group, packs: PacksByItem, *, printed: bool = False) -> View:
     data = cells.data
     items = _shown(cells, group)
@@ -340,8 +335,8 @@ def _focus(cells: WorkCells, group: Group, packs: PacksByItem, *, printed: bool 
     waiting = total(needs)
     status = needs_text(waiting) if waiting else ""
     title = Cell(group.name, role="id" if project else "guardian")
-    heading_rows = [[title, Cell(status, role="owner")]]
-    needed = needs_box(cells, needs, has_letters=bool(_of(data.letters or [], group)), show_project=not project, show_guardian=project, printed=printed, calm=project)
+    heading_rows = [[title, Cell(status if project else "", role="owner")]]
+    needed = needs_box(cells, needs, has_letters=bool(_of(data.letters or [], group)), show_project=not project, show_guardian=project, printed=printed, calm=True)
     problems = _problems(cells, (problem for problem in data.work_problems if problem.id in (None, group.id) or problem.about in ("runs", "sessions", "letters")))
     inbox = _inbox(cells, group)
     before: list[Piece] = []
@@ -365,19 +360,37 @@ def _focus(cells: WorkCells, group: Group, packs: PacksByItem, *, printed: bool 
             right = [Box("milestone", Cell("Current milestone"), [BoxRow(status)])]
             after.append(BoxGrid([[Box("goal", Cell("Goal"), [BoxRow(status)])]]))
     else:
-        left = [needed] if needed.rows or needed.footer else []
+        own = next((entry.own for entry in _account_groups(cells) if entry.guardian == group.id), [])
+        if own:
+            heading_rows.append([_runs_on(cells, own), Cell()])
         if group.id in guardian_repair_ids(data):
             heading_rows.append([Cell(GUARDIAN_REPAIR_DETAIL, role="muted"), Cell()])
-        projects = [item for item in data.projects if any(cells.in_project(work, item) for work in items)]
-        closing = sum(_closing(item) for item in items)
-        summary = f"{len(items) - closing} running or open · {closing} to close · {count(len(projects), 'project')}"
-        heading_rows.append([Cell(summary if items or data.known else "Not known", role="muted"), Cell()])
-        for item in [*projects, None]:
-            group_items = [work for work in items if cells.in_project(work, item)]
-            if group_items:
+        if inbox.badge.text:
+            rows = [*needed.rows, *inbox.rows]
+            needed = replace(needed, title=Cell("Needs you", role="owner"), rows=rows, badge=Cell(str(len(rows)), role="owner"), framed=True, attention=True)
+        before.extend(needs_pieces(needed))
+        if data.letters is None:
+            before.append(BoxGrid([[inbox]]))
+        before.extend(problems)
+        problems = []
+        now = Now.from_items(items)
+        if now.windows:
+            before.append(Lines([Cell(f"Windows  {len(now.windows)}", role="muted")]))
+            rows = cells.now_rows(Now(now.windows, []), guardian_page=True)
+            before.append(BoxGrid([[Box("window:" + row.id, Cell(), [row]) for row in rows]]))
+        else:
+            before.append(Lines([Cell("No open window." if data.known else "Open windows not known.", role="muted")]))
+        before.append(Lines([Cell(f"Now  {now.running} running" if now.running else "Now", role="muted")]))
+        left = []
+        for item in [*data.projects, None]:
+            runs = [run for run in now.runs if cells.in_project(run, item)]
+            if runs:
                 intro = [Cell(heading(item), role="muted")] if item and heading(item) else []
-                left.append(_work_box(cells, f"group:{item.id if item else 'none'}", Cell(item.name if item else NO_PROJECT, role="id"), group_items, intro=intro, hide_guardian=True))
-        right = [inbox, _account_box(cells, items)]
+                rows = cells.now_rows(Now([], runs), compact=now.compact, guardian_page=True)
+                left.append(Box(f"group:{item.id if item else 'none'}", Cell(item.name if item else NO_PROJECT, role="id"), rows, intro=intro, separate=True))
+        if not left:
+            left.append(_work_box(cells, "now-empty", Cell(), []))
+        right = [_all_accounts(cells, [], guardian=group.id)]
     return View([ListPiece([], heading_rows, right_state=True), *before, *problems, BoxGrid([left, right] if left and right else [left or right], left_percent=59 if project else 50), *after])
 
 

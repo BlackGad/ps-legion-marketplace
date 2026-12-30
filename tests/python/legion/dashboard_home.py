@@ -72,15 +72,15 @@ class DashboardHome:
         self.age(session.id, newest.id, minutes)
         return session
 
-    def launch(self, guardian: str, title: str, *projects: Path, minutes: float = 0, pid: int | None = None) -> GuardianLaunch:
+    def launch(self, guardian: str, title: str, *projects: Path, minutes: float = 0, pid: int | None = None, account: str = "claude-a") -> GuardianLaunch:
         # A conversation whose launcher is this test, or a given process.
         store = self.stores.sessions
-        session = store.create_session(guardian, "claude", "claude-a", self.root)
+        session = store.create_session(guardian, "claude", account, self.root)
         store.rename_session(session.id, title)
         conversation = session.conversations[0]
-        launch = GuardianLaunch("claude", "claude-a", conversation.id, guardian, self.root.resolve(), session_id=session.id, conversation_id=conversation.id)
+        launch = GuardianLaunch("claude", account, conversation.id, guardian, self.root.resolve(), session_id=session.id, conversation_id=conversation.id)
         publish_launch(self.home, launch)
-        write_guardian_registration(self.home, launch.repo, pid=pid or os.getpid(), tool="claude", account="claude-a", launch_id=launch.launch_id, guardian=guardian)
+        write_guardian_registration(self.home, launch.repo, pid=pid or os.getpid(), tool="claude", account=account, launch_id=launch.launch_id, guardian=guardian)
         self.read_places(launch, *projects)
         self.age(session.id, conversation.id, minutes)
         return launch

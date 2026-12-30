@@ -107,7 +107,6 @@ def test_only_guardian_requests_wait_for_the_owner_newest_first(place: Dashboard
     assert [row.label.text for row in page["now"].rows] == ["River · Hosts"]
     guardian = boxes(place, "guardian:river")
     assert rows(guardian["needs-you"]) == ["Which of the three hosts do we rent?", "Merge pull request 612, the card form"]
-    assert "Open chat · " in drawn_view(book(place).view("guardian:river"))
     text = drawn_view(book(place).view(f"project:{repo_key(shop)}"))
     assert "1 needs you" in text
     assert LINK not in text
@@ -130,7 +129,7 @@ def test_a_line_that_nobody_confirmed_for_7_days_leaves_the_count(place: Dashboa
         assert LINK in drawn_view(box.footer.detail)
 
 
-def test_an_open_chat_makes_no_row_outside_its_guardian(place: DashboardHome) -> None:
+def test_an_open_chat_counts_as_work_without_a_window(place: DashboardHome) -> None:
     place.guardian("River")
     shop = place.project("shop")
     place.chat("river", "Untitled work", shop)
@@ -138,7 +137,7 @@ def test_an_open_chat_makes_no_row_outside_its_guardian(place: DashboardHome) ->
     text = drawn(report(place))
     assert "Untitled work" not in text
     assert "Quiet" not in text
-    assert "Untitled work" in drawn_view(book(place).view("guardian:river"))
+    assert "No open window." in drawn_view(book(place).view("guardian:river"))
     assert read(place).projects[0].under_work
 
 

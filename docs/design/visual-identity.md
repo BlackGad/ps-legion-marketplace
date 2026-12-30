@@ -1421,11 +1421,11 @@ Today 3  Yesterday 1  [Week 4]  All 24  Custom range
 
 ### A Guardian and Inbox
 
-The page of a Guardian is **proposed**, not approved: Needs you with the letters that wait for the owner, then at the left Open chats, each in a box with its title, state, account, age and whole story, and below them Now by project, and at the right Accounts at work.
+Needs you spans the Guardian page and includes that Guardian's letters. Below it, Windows uses the same cards as All work, adding project links and the whole story. Now groups the runs by project. Accounts at work lists worker accounts and their active run counts. The Guardian's window accounts appear below the page title. On a phone the columns stack and the sections fold.
 
-Inbox in the browser is **proposed**, not approved: Needs you with the letters that wait for the owner, then the groups "With a Guardian" and "Waiting", without the text of a letter and with a line that says where to read and answer it.
+Inbox uses quiet headings and the same row spacing, separators and hover as other browser lists. It shows the reason for each letter that needs the owner and says where to read and answer it.
 
-In the terminal both use the same places with quiet frames, also **proposed**.
+The terminal uses the same Guardian sections with quiet frames and separates the Inbox rows with lines.
 
 ### Open points
 

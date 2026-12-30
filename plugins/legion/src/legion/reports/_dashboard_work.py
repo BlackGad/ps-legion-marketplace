@@ -1,5 +1,5 @@
 from dataclasses import dataclass, replace
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 
 from pydantic import JsonValue
 
@@ -71,7 +71,7 @@ def age_text(at: datetime, now: datetime) -> str:
 
 
 def listed(item: Work) -> bool:
-    # An open chat has no window of its own, so it stands only on its Guardian's page.
+    # An open chat has no window to draw.
     return isinstance(item, DashboardRun) or item.window
 
 
@@ -177,6 +177,8 @@ def browser_work(data: Dashboard) -> dict[str, JsonValue]:
         display[f"run:{run.id}"] = labels
     for need in data.needs:
         display[f"need:{need.id}"] = {"age": age_text(need.confirmed, data.read_at)}
+    for letter in data.letters or []:
+        display[f"letter:{letter.id}"] = {"age": age_text(datetime.fromtimestamp(letter.saved_at, UTC), data.read_at)}
     for guardian in data.guardians:
         for chat in guardian.conversations:
             value = chat_state(chat, data.read_at)
@@ -332,7 +334,7 @@ class WorkCells:
         label = state(run, self.data.read_at)
         return _short_state(run, label) if run.state in UNDER_WORK else label
 
-    def now_rows(self, page: Now, *, compact: bool | None = None) -> list[BoxRow]:
+    def now_rows(self, page: Now, *, compact: bool | None = None, guardian_page: bool = False) -> list[BoxRow]:
         short = page.compact if compact is None else compact
         rows = []
         for chat in page.windows:
@@ -348,7 +350,13 @@ class WorkCells:
                 line = plain_label(waiting) if waiting else ""
             if line:
                 notes.append(Cell(line))
-            if chat.story and not self.story_below:
+            if guardian_page:
+                projects = [self.projects[path].name for path in chat.projects if path in self.projects]
+                if projects:
+                    notes.insert(0, Cell(" · ".join(projects), role="id"))
+                if chat.story:
+                    notes.extend(Cell(line) for line in chat.story.split("\n")[1:])
+            elif chat.story and not self.story_below:
                 notes.append(Cell("Read the whole story", role="hint"))
             rows.append(replace(row, label=title, notes=notes, fit_notes=False, above="line" if rows else None))
         for run in page.runs:
@@ -358,6 +366,8 @@ class WorkCells:
             notes = [*reason, *([Cell(LATE, role="low")] if run.state == "overdue" else [])]
             guardian = Cell(self.names.get(run.guardian, run.guardian), role="guardian")
             account = self.account(run)
+            if guardian_page:
+                notes.append(Cell("  ", parts=[account]))
             value = self.now_time(run)
             if self.story_below:
                 value = row.compact_value if run.ended and compact is not None and row.compact_value is not None else row.value
@@ -366,7 +376,7 @@ class WorkCells:
                     row,
                     value=value,
                     notes=notes,
-                    columns=(guardian, account),
+                    columns=None if guardian_page else (guardian, account),
                     wrap_value=row.wrap_value if self.story_below else False,
                     above="line" if rows and run is page.runs[0] else "nothing" if compact_run else None,
                 )
