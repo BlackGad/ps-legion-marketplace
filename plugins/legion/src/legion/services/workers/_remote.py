@@ -14,6 +14,7 @@ from functools import partial
 from pathlib import Path
 from typing import Literal
 
+from legion import NO_CWD_EXE
 from legion.core import (
     _exchange_archive,
     _home,
@@ -220,6 +221,8 @@ def _probe_account(tool: str, folder: Path, account_command: AccountCommand) -> 
 def _environment(home: Path) -> dict[str, str]:
     parent = launch_environment()
     names = ("PATH", "SYSTEMROOT", "TEMP", "TMP", "PATHEXT", "COMSPEC", "APPDATA", "LOCALAPPDATA") if sys.platform == "win32" else ("PATH",)
+    if sys.platform == "win32":
+        names += (NO_CWD_EXE,)
     env = {name: parent[name] for name in names if name in parent}
     env["HOME"] = str(home)
     if sys.platform == "win32":
