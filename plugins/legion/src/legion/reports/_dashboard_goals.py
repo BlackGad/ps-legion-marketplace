@@ -24,7 +24,7 @@ from legion.reports._dashboard_roadmap import (
     UNKNOWN_HISTORY,
     GoalDisplay,
     ProjectDisplay,
-    _words,
+    owner_words,
     closing_rows,
     list_badge,
     project_display,
@@ -197,7 +197,7 @@ def _terminal_preview(details: ProjectDetails, preview: WorkPreview, packs: Pack
         if line.kind == "milestone":
             first = ""
         pieces.append(Gutter(body, Cell(first, role="line"), Cell(rest, role="done" if line.rail == "done" else "line")))
-    pieces.append(_words(details, details.opened_work, quote=True))
+    pieces.append(owner_words(details, details.opened_work, quote=True))
     linked = {pack["address"]: pack for key in preview.pack_keys for pack in packs.get(key, [])}
     return View([*pieces, *pack_links(list(linked.values()), file_counts=True)], frame_title=preview.title)
 
