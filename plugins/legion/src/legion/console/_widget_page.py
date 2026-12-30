@@ -30,7 +30,7 @@ from legion.console._list_piece import ListPiece
 from legion.console._page_entry import PageEntry
 from legion.console._page_keys import PageKeys, page_renderer, run_page
 from legion.console._page_reload import PageReload
-from legion.console._view import Gutter, View
+from legion.console._view import Gutter, Piece, View
 from legion.console._widget_book import WidgetBook
 
 
@@ -118,6 +118,8 @@ class WidgetPage:
         self.opener: Box | BoxRow | None = None
         self.panel_path: list[str] = []
         self.panel_row = ""
+        self.filter = "all"
+        self.preview_actions = False
         self.offset = self.nav_offset = self.panel_offset = 0
         self.follow = True
         self.notice = ""
@@ -142,6 +144,11 @@ class WidgetPage:
         def hints() -> list[Cell]:
             if not self.reading.attempted:
                 text = "[Esc] Back"
+            elif (box := self._box()) and box.filters and not self.preview_actions and self.focus != "list":
+                escape = "Close" if self.opener else "Back"
+                text = f"[↑↓] Choose  [Enter] Show  [Esc] {escape}"
+                if not self.opener or get_app().output.get_size().columns >= 100:
+                    text += "  [←→] Filter"
             elif self.opener:
                 escape = "Back" if self.panel_path else "Close"
                 if _panel_rows(self._details()):
@@ -189,6 +196,18 @@ class WidgetPage:
 
     def _apply_search(self) -> None:
         self.view = self.unfiltered_view
+        if any(box.filters for box in self._boxes()):
+            pieces = []
+            for piece in self.view.pieces:
+                if isinstance(piece, BoxGrid) and (box := piece.columns[0][0]).filters:
+                    labels = [f"{entry.label} {entry.count}" for entry in box.filters]
+                    filters = [f"[{label}]" if entry.id == self.filter else label for entry, label in zip(box.filters, labels, strict=True)]
+                    rows = [row for row in box.rows if not row.id or self.filter in row.tags]
+                    filtered = replace(box, rows=rows or [BoxRow(Cell("No matching items", role="muted"))])
+                    pieces.extend([Lines([Cell("   ".join(filters), role="muted")]), BoxGrid([[filtered]])])
+                else:
+                    pieces.append(piece)
+            self.view = replace(self.view, pieces=pieces)
         if words := normalize("NFC", self.query.lower()).split():
             pieces = []
             for piece in self.view.pieces:
@@ -213,6 +232,7 @@ class WidgetPage:
         self.opener = None
         self.panel_path.clear()
         self.panel_row = ""
+        self.preview_actions = False
 
     def _boxes(self) -> list[Box]:
         return [box for piece in self.view.pieces if isinstance(piece, BoxGrid) for column in piece.columns for box in column]
@@ -342,12 +362,16 @@ class WidgetPage:
         self.entry = self.nav = identity
         self.query = ""
         self.searching = False
+        self.filter = "all"
         self.view = self.unfiltered_view = self.book.view(identity)
         self.box = next((box.id for box in self._boxes()), "")
+        self._apply_search()
         self.row = self.notice = ""
         self._close_details()
         self.offset = self.panel_offset = 0
         self.focus = "box" if self.box else "list"
+        if (box := self._box()) and box.filters:
+            self._focus_box(box.id, row=0)
         self.follow = True
         self._refresh()
 
@@ -393,9 +417,31 @@ class WidgetPage:
         if (box := _move(boxes, self.box, step)) != self.box:
             self._focus_box(box, row=0 if step > 0 else -1)
 
+    def _list_arrow(self, box: Box, key: str, width: int) -> None:
+        if key in ("left", "right"):
+            if self.opener and width < 100:
+                return
+            self.filter = _move([entry.id for entry in box.filters], self.filter, -1 if key == "left" else 1)
+            self._apply_search()
+            if self._row() is None:
+                self._close_details()
+                self._focus_box(box.id, row=0)
+                self._refresh()
+        else:
+            before = self.row
+            self._move_row(-1 if key == "up" else 1)
+            if self.opener and self.row != before:
+                self.opener = self._row()
+                self.panel_offset = 0
+                self._refresh()
+        self.follow = True
+
     def _arrow(self, event: KeyPressEvent) -> None:
         key = event.key_sequence[0].key
         step = -1 if key == "up" else 1
+        if self.focus != "list" and (box := self._box()) and box.filters and not self.preview_actions:
+            self._list_arrow(box, key, event.app.output.get_size().columns)
+            return
         if self.opener:
             if key in ("up", "down"):
                 if rows := _panel_rows(self._details()):
@@ -448,6 +494,11 @@ class WidgetPage:
             self.searching = False
             return
         if self.opener:
+            if (box := self._box()) and box.filters and not self.preview_actions:
+                self.preview_actions = True
+                rows = _panel_rows(self._details())
+                self.panel_row = rows[0].id if rows else ""
+                return
             child = next((row for row in _panel_rows(self._details()) if row.id == self.panel_row), None) if self.panel_row else None
             if child and child.target:
                 self._choose(child.target)
@@ -535,21 +586,26 @@ class WidgetPage:
             sidebar.append(Text(_style.RULE * width, _style.BORDER))
             height = max(1, height - len(sidebar))
         detail = self._details()
-        panel = width * 2 // 5 if detail is not None and width >= 100 else 0
+        split_list = bool((box := self._box()) and box.filters and detail is not None)
         content = width - (side + 2 if wide else 0)
+        panel = (min(content - 43, content * 57 // 100) if split_list else width * 2 // 5) if detail is not None and width >= 100 else 0
         selected = self.box if self.focus == "box" else f"{self.box}/{self.row}" if self.focus == "row" else ""
-        board = page_renderer(content, self.color, selected=selected, layout_width=width)
+        board = page_renderer(content - panel if split_list else content, self.color, selected=selected, layout_width=width)
         notices = [Cell(text, role="danger") for text in ("Read failed." if self.reading.failed else "", self.notice) if text]
         if self.searching or self.query:
             notices.append(Cell(_search_tail(self.query, content), role="hint"))
-        fixed = board.screen_lines(View([Lines(notices)]))[:height]
-        height -= len(fixed)
         view = self.view
+        header: list[Piece] = [Lines(notices)]
+        if split_list and panel:
+            header.extend(view.pieces[:-1])
+            view = replace(view, pieces=view.pieces[-1:])
+        fixed = (page_renderer(content, self.color) if split_list and panel else board).screen_lines(View(header))[:height]
+        height -= len(fixed)
         if self.query.split() and not any(box.rows for box in self._boxes() if box.id == "artifacts"):
             view = _nothing_found(view)
         main = board.screen_lines(view)
         at = next((index for index, line in enumerate(main) if any(span.style == _style.POINTER_ROLE for span in line.spans)), None)
-        if detail is None:
+        if detail is None or split_list:
             self.offset = _offset(self.offset, len(main), height, at if self.follow else None)
         main = main[self.offset : self.offset + height]
         panel_lines = []
@@ -574,7 +630,10 @@ class WidgetPage:
             elif panel:
                 visible = content - panel
                 board_line.truncate(visible, overflow="crop", pad=True)
-                line.append(_behind_panel(board_line)).append("┃ ", "hint")
+                if split_list:
+                    line.append(board_line).append("  ")
+                else:
+                    line.append(_behind_panel(board_line)).append("┃ ", "hint")
                 if row < len(panel_lines):
                     line.append(panel_lines[row])
             else:

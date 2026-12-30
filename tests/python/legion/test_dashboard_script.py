@@ -61,7 +61,10 @@ const sidebar = anything();
 const edge = {attributes: {}, setAttribute(name, value) { this.attributes[name] = Number(value); }, setPointerCapture() {}, focus() { page.activeElement = this; }};
 const body = {clientWidth: scenario.viewport ?? 1600, style: anything()};
 page.body = body;
-shell.querySelector = () => null;
+shell.querySelector = selector => selector.startsWith(".list-") ? made.slice(shown).find(node => {
+  if (node.className === selector.slice(1)) return node.className !== "list-preview" || Boolean(node.parentElement);
+  return selector.includes("aria-expanded") && node.attributes["aria-expanded"] === "true";
+}) : null;
 const notice = {textContent: ""}, panelStatus = {textContent: ""}, clicked = [], focused = [];
 page.querySelector = selector => selector === "#status" ? status : selector === "#notice" ? notice : selector === "#view" ? shell : anything();
 const made = [], textNodes = [], said = [];
@@ -106,6 +109,8 @@ page.querySelectorAll = selector => {
 page.hidden = false;
 page.activeElement = {dataset: {id: scenario.focus}, closest: () => null};
 globalThis.getSelection = () => ({isCollapsed: true});
+globalThis.getComputedStyle = () => ({visibility: scenario.coveredList ? "hidden" : "visible"});
+const listScroll = [];
 page.createElement = tag => {
   const node = made[made.push(anything()) - 1];
   node.tag = tag;
@@ -137,7 +142,18 @@ page.createElement = tag => {
       else if (made.includes(child)) child.parentElement = node;
     }
   };
-  node.nextElementSibling = null;
+  node.removeChild = child => { child.parentElement = null; };
+  node.querySelector = selector => node.className === "list-view" ? made.findLast(child => child.parentElement === node && child.className === selector.slice(1))
+    || (selector.includes("aria-expanded") && made.slice(shown).find(child => within(child, node) && child.attributes["aria-expanded"] === "true")) : anything();
+  for (const [name, step] of [["nextElementSibling", 1], ["previousElementSibling", -1]]) {
+    Object.defineProperty(node, name, {get: () => {
+      const parent = node.parentElement;
+      if (parent?.className !== "list-rows") return null;
+      const siblings = parent.childNodes;
+      return siblings[siblings.indexOf(node) + step];
+    }});
+  }
+  node.scrollBy = (x, y) => { if (node.className === "list-preview") listScroll.push(y); };
   Object.defineProperty(node, "childNodes", {get: () => made.filter(child => child.parentElement === node)});
   node.closest = selector => {
     if (selector === ".pack-row" && node.parentElement.className === "row pack-row") return node.parentElement;
@@ -392,6 +408,10 @@ process.on("exit", () => {
     tag:node.tag, src:node.src, controls:node.controls === true, autoplay:node.autoplay === true, attributes:node.attributes,
   }));
   drawn.textNodes = textNodes;
+  const preview = shell.querySelector(".list-preview");
+  drawn.preview = preview ? made.find(node => node.parentElement === preview && node.tag === "h2")?.textContent : null;
+  drawn.listRows = made.slice(shown).filter(node => String(node.dataset.id).startsWith("backlog:backlog:")).map(node => [node.dataset.id, node.attributes["aria-expanded"]]);
+  drawn.listScroll = listScroll;
   drawn.texts.push(...textNodes.map(([, text]) => text));
   drawn.listStarts = made.filter(node => node.tag === "ol").map(node => node.start).filter(Number.isInteger);
   drawn.anchors = made.filter(node => node.tag === "a").map(node => [node.href, node.target, node.rel]);
@@ -665,15 +685,19 @@ def test_project_pages_list_every_item_and_survive_a_reload(tmp_path: Path, page
     printed = drawn_view(book.view(identity))
     reading = browser_read(place, address)
     click = (f"backlog:backlog:20260501-100200-{43:04x}",) if page == "backlog" else (f"goals:goal:{goal_ids[-1]}",)
-    result = opened(tmp_path, stored=json.dumps({"key": "k", "by": "project", "selection": identity}), answer=reading, click=click)
+    detail = browser_read(place, f"{address}/{click[0].split(':')[-1]}") if page == "backlog" else None
+    result = opened(tmp_path, stored=json.dumps({"key": "k", "by": "project", "selection": identity}), answer=reading, click=click, detailAnswer=detail)
     assert result["status"] == ""
     assert json.loads(result["stored"][TAB])["selection"] == identity
-    assert result["projects"] == [f"shop › {page.title()}"]
     assert all(name in printed and name in result["texts"] for name in names)
     assert result["opened"] == click[0]
-    assert result["panelTitle"] == names[-1]
     if page == "goals":
+        assert result["projects"] == ["shop › Goals"]
+        assert result["panelTitle"] == names[-1]
         assert "No milestones yet" in result["texts"]
+    else:
+        assert result["preview"] == names[-1]
+        assert "The whole reason." in result["texts"]
 
 
 def history_rows(reading: dict) -> list[dict]:
@@ -1012,26 +1036,31 @@ def test_the_script_builds_only_known_tags(tmp_path: Path) -> None:
     place = DashboardHome(tmp_path)
     shop = place.project("shop")
     identifier = "20260501-100200-a004"
-    write_json(shop / f".legion/state/backlog/{identifier}.json", item(identifier, "Idea", "open", origin="owner", reason="**Preview**"))
+    write_json(shop / f".legion/state/backlog/{identifier}.json", item(identifier, "Idea", "open", origin="owner", reason="Preview\n\n**Full** fixture reason"))
     address = f"{repo_key(shop)}/backlog"
     reading = browser_read(place, address)
-    reading["display"]["project"]["backlog_reasons"] = {
-        identifier: {
-            "parts": [
-                ["h4", None, "Heading"],
-                ["ol", 3, ["li", None, "First"]],
-                ["img", "https://example.invalid/image"],
-                ["constructor", None, "Unknown"],
-                ["a", "javascript:sample", "Unsafe"],
-                ["a", "https://example.invalid/guide", "Guide"],
-                ["span", "number", "12"],
-                ["span", "some-style", "Plain"],
-            ]
-        }
+    detail = browser_read(place, f"{address}/{identifier}")
+    detail["display"]["project"]["backlog"]["preview"]["sections"][0]["text"] = {
+        "parts": [
+            ["h4", None, "Heading"],
+            ["ol", 3, ["li", None, "First"]],
+            ["img", "https://example.invalid/image"],
+            ["constructor", None, "Unknown"],
+            ["a", "javascript:sample", "Unsafe"],
+            ["a", "https://example.invalid/guide", "Guide"],
+            ["span", "number", "12"],
+            ["span", "some-style", "Plain"],
+        ]
     }
-    result = opened(tmp_path, stored=json.dumps({"key": "k", "by": "project", "selection": f"project:{address}"}), answer=reading, click=(f"backlog:backlog:{identifier}",))
+    result = opened(
+        tmp_path,
+        stored=json.dumps({"key": "k", "by": "project", "selection": f"project:{address}"}),
+        answer=reading,
+        detailAnswer=detail,
+        click=(f"backlog:backlog:{identifier}",),
+    )
 
-    assert "**Preview**" in result["texts"]
+    assert not any("**Full**" in text for text in result["texts"])
     assert "h4" in result["tags"]
     assert (result["listStarts"], ["h4", "Heading"] in result["textNodes"]) == ([3], True)
     assert "img" not in result["tags"]
@@ -2021,7 +2050,8 @@ def test_a_goal_link_opens_the_detail(tmp_path: Path) -> None:
 
 
 @pytest.mark.integration
-def test_a_detail_survives_a_refresh_without_its_row(tmp_path: Path) -> None:
+@pytest.mark.parametrize("close", ["filter:new", "close-preview", "row", "escape", ""])
+def test_preview_tracks_rows_and_closes_on_filter(tmp_path: Path, close: str) -> None:
     place = DashboardHome(tmp_path)
     shop = place.project("shop")
     key = repo_key(shop)
@@ -2029,19 +2059,49 @@ def test_a_detail_survives_a_refresh_without_its_row(tmp_path: Path) -> None:
     path = shop / ".legion/state/backlog" / f"{item_id}.json"
     write_json(path, item(item_id, "Original idea", "open", origin="owner", reason="Fixture idea"))
     address = f"{key}/backlog"
-    before = browser_read(place, address)
+    selected = f"{address}/{item_id}"
+    before = browser_read(place, selected)
     write_json(path, item(item_id, "Updated idea", "open", origin="owner", reason="Fixture idea"))
-    after = browser_read(place, address)
-    after["display"]["project"]["backlog"]["rows"] = []
+    after = browser_read(place, selected)
+    row = f"backlog:backlog:{item_id}"
+    final_step = ("key", "Escape") if close == "escape" else ("open", row if close == "row" else close)
     result = opened(
         tmp_path,
+        hash="#" + urlencode({"code": "fresh", "place": selected}),
         answer=before,
-        then=after,
-        stored=json.dumps({"key": "k", "selection": f"project:{address}"}),
-        click=(f"backlog:backlog:{item_id}",),
+        findSteps=[("refresh", after), *([final_step] if close else [])],
     )
-    assert result["detailTitle"] == "Updated idea"
+    assert result["findResults"][0]["opened"] == row
+    assert result["preview"] == (None if close else "Updated idea")
+    assert result["opened"] == (None if close else row)
+    assert result["listRows"] == ([] if close == "filter:new" else [[row, "false" if close else "true"]])
+    assert json.loads(result["stored"][TAB]).get("place") == (None if close else selected)
     assert result["notice"] == ""
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("covered", [False, True])
+def test_backlog_arrows_after_opening_a_row(tmp_path: Path, covered: bool) -> None:
+    place = DashboardHome(tmp_path)
+    shop = place.project("shop")
+    identifiers = [f"20260501-100200-{number:04x}" for number in range(1, 4)]
+    for identifier in identifiers:
+        write_json(shop / f".legion/state/backlog/{identifier}.json", item(identifier, "Idea", "open", origin="owner", reason="Fixture reason"))
+    write_json(shop / ".legion/state/backlog/order.json", identifiers)
+    address = f"{repo_key(shop)}/backlog"
+    first, middle, last = [f"backlog:backlog:{identifier}" for identifier in identifiers]
+    result = opened(
+        tmp_path,
+        stored=json.dumps({"key": "k", "selection": f"project:{address}"}),
+        answer=browser_read(place, address),
+        detailAnswer=browser_read(place, f"{address}/{identifiers[1]}"),
+        click=(middle,),
+        coveredList=covered,
+        findSteps=[("key", "ArrowDown"), ("focus", "close-preview"), ("key", "ArrowUp")],
+    )
+    assert [result["findResults"][index]["focus"] for index in (0, 2)] == (["close-preview"] * 2 if covered else [last, first])
+    assert result["listScroll"] == ([65, -65] if covered else [])
+    assert result["opened"] == middle
 
 
 @pytest.mark.integration

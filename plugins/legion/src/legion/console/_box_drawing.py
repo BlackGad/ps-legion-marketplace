@@ -73,7 +73,8 @@ def _body_rows(box: Box, inner: int, selected: str, draw: DrawCell, console: Con
     lines: list[Text] = []
     pointed = -1
     for index, row in enumerate(box.rows):
-        if row.above == "line":
+        between = box.filters and index and row.id and selected not in (f"{box.id}/{row.id}", f"{box.id}/{box.rows[index - 1].id}")
+        if row.above == "line" or between:
             lines.append(Text(_style.RULE * inner, _style.BORDER))
         elif index and box.separate and row.above != "nothing":
             lines.append(Text())
@@ -133,7 +134,9 @@ def _box(box: Box, width: int, selected: str, draw: DrawCell, console: Console) 
     badge = fitted(draw(box.badge, inner), inner - 12 if box.timeline else inner // 2)
     if box.badge.role is None:
         badge.stylize("box_title")
-    title = fitted(title, width - (8 + badge.cell_len if badge.plain else 5))
+    title_width = width - (8 + badge.cell_len if badge.plain else 5)
+    intro = [box.title, Cell(), *box.intro] if box.repeat_cut_title and title.cell_len > title_width else box.intro
+    title = fitted(title, title_width)
     top = Text().append(_style.DANGER_TOP[0], role)
     if title.plain:
         top.append(_style.RULE + " ", role).append(title).append(" ")
@@ -142,7 +145,7 @@ def _box(box: Box, width: int, selected: str, draw: DrawCell, console: Console) 
     if badge.plain:
         top.append(" ").append(badge).append(" " + _style.RULE, role)
     top.append(_style.DANGER_TOP[1], role)
-    body = [line for cell in box.intro for line in _wrapped(cell, inner, draw, console)]
+    body = [line for cell in intro for line in _wrapped(cell, inner, draw, console)]
     if box.intro and box.rows:
         body.append(Text())
     rows, pointed = _rows(box, inner, selected, draw, console)

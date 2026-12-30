@@ -23,8 +23,9 @@ from legion.reports._dashboard_artifacts import (
     packs_by_item,
 )
 from legion.reports._dashboard_history import history_boxes
+from legion.reports._dashboard_lists import backlog_box
 from legion.reports._dashboard_needs import needs_box, needs_text, total
-from legion.reports._dashboard_roadmap import list_badge, project_display
+from legion.reports._dashboard_roadmap import list_badge, printed_backlog, project_display
 from legion.reports._dashboard_work import (
     NO_PROJECT,
     Now,
@@ -351,7 +352,7 @@ def _focus(cells: WorkCells, group: Group, packs: PacksByItem, *, printed: bool 
         if details and details.id == group.id:
             display = project_display(details, packs, terminal=not printed, printed=printed)
             if printed:
-                left.append(display.backlog)
+                left.append(printed_backlog(details))
             right = [display.milestone]
             after.append(BoxGrid([display.top]))
         else:
@@ -413,9 +414,11 @@ def _page(cells: WorkCells, project: DashboardProject, page: str, details: Proje
         if details.history is not None:
             opened = details.history.opened
             failed = bool(opened.problem and not opened.missing) if opened else bool(details.history.problems)
+    elif page == "backlog":
+        body = BoxGrid([[backlog_box(details, packs, cells.data.read_at.astimezone().date())]])
     else:
         display = project_display(details, packs)
-        body = BoxGrid([[display.goals_box], [display.on_its_own]], left_percent=59) if page == "goals" else BoxGrid([[display.backlog]])
+        body = BoxGrid([[display.goals_box], [display.on_its_own]], left_percent=59)
     problems = _problems(cells, (problem for problem in cells.data.work_problems if problem.id == project.id))
     return View([Lines([Cell(f"{project.name} › {page.title()}", role="id")]), *problems, body], read_failed=failed)
 

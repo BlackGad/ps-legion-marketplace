@@ -12,13 +12,15 @@ let by, selection, data, work, known, display, projectView, historyPage, artifac
 const addresses = [];
 let packCard, packEmpty, packRows = [];
 let pinFocus;
+let listFilter = "all", previewScroll = 0;
 const limitsInterval = "{limitsInterval}";
 const resetCountdown = "{resetCountdown}";
 const resetUnits = ["{resetUnits}"];
 let quota, quotaTimer, quotaDue = 0, quotaReading = false, quotaFailed = false;
 
 function remember() {
-  if (key) try { sessionStorage.setItem(tabKey, JSON.stringify({key, by, selection})); } catch {}
+  const place = addresses[0]?.id.startsWith("backlog:") ? addresses[0].place : undefined;
+  if (key) try { sessionStorage.setItem(tabKey, JSON.stringify({key, by, selection, place})); } catch {}
 }
 
 function recall() {
@@ -194,7 +196,10 @@ function folding(parent, id, name, value, role, first = false) {
 function choose(id, detail = null) {
   menuOpen = false;
   if (addresses.length) closePanel(false);
-  if (id !== selection) packSearch.value = "";
+  if (id !== selection) {
+    packSearch.value = "";
+    listFilter = "all";
+  }
   selection = id;
   if (detail) addresses.push(detail);
   setNotice("");
@@ -262,10 +267,15 @@ function closePanel(refresh = true) {
   releaseFileCopy(activeFile);
   activeFile = null;
   addresses.length = 0;
+  previewScroll = 0;
+  const pane = view.querySelector(".list-preview");
+  if (pane) pane.parentElement.removeChild(pane);
+  view.querySelector('.list-rows [aria-expanded="true"]')?.setAttribute("aria-expanded", "false");
   view.querySelector("[data-selected]")?.removeAttribute("data-selected");
   details.replaceChildren();
   filterPacks();
   restoreFocus(focus);
+  remember();
   if (refresh && readPlace() !== before) navigate();
 }
 
@@ -689,11 +699,11 @@ function packCount(parent, packs) {
   if (packs?.length) element("div", parent, count(packs.length, "artifact"), "muted");
 }
 
-function packLinks(packs = []) {
-  if (packs.length) element("div", details, "Artifacts", "muted");
+function packLinks(packs = [], parent = details) {
+  if (packs.length) element("div", parent, "Artifacts", parent === details ? "muted" : "label");
   for (const {title, address} of packs) {
     const id = "pack:" + address;
-    button(details, "work-pack:" + address, title, () => choose("project:" + address.slice(0, address.lastIndexOf("/")), {id, source:id}), "work-detail");
+    button(parent, "work-pack:" + address, title, () => choose("project:" + address.slice(0, address.lastIndexOf("/")), {id, source:id}), "work-detail");
   }
 }
 
@@ -790,22 +800,11 @@ function detailFor(address) {
     return documents ? () => { title("Project documents", folder.title); fileRows(folder.files); } : () => packPanel(folder);
   }
   if (!projectView) return;
-  if (kind === "backlog") {
-    const item = data.project.backlog_items.find(item => item.id === key);
-    if (item) return () => {
-      const day = Number(key.slice(6, 8)), month = new Date(Date.UTC(2000, Number(key.slice(4, 6)) - 1, 1));
-      title("Backlog · " + day + " " + month.toLocaleString("en-US", {month:"short", timeZone:"UTC"}), item.title);
-      packLinks(itemPacks(item.id));
-      formattedText(details, projectView.backlog_reasons?.[item.id]);
-    };
-  } else {
-    const render = workDetail(id);
-    if (render) return render;
-  }
-  return (kind === "backlog" ? projectView.backlog : projectView.goals_box).read_failed ? undefined : null;
+  return workDetail(id) || (projectView.goals_box.read_failed ? undefined : null);
 }
 
-function drawPanel() {
+function drawPanel(previousPreview) {
+  if (selection.endsWith("/backlog")) return drawListPreview(projectView?.backlog, backlogPreview, previousPreview);
   view.querySelector("[data-selected]")?.removeAttribute("data-selected");
   let notice;
   while (addresses.length) {
@@ -1154,8 +1153,87 @@ function historyView() {
   }
 }
 
+function listView(page, name) {
+  const filters = element("div", view, null, "list-filters");
+  const rows = page.rows || [];
+  for (const filter of page.filters) {
+    const node = button(filters, "filter:" + filter.id, filter.label, () => {
+      listFilter = filter.id;
+      const row = rows.find(row => row.id === addresses[0]?.id);
+      if (row && !row.tags.includes(listFilter)) closePanel();
+      draw();
+      find("filter:" + filter.id)?.focus({preventScroll:true});
+    });
+    node.setAttribute("aria-pressed", String(filter.id === listFilter));
+    element("span", node, filter.count);
+  }
+  const list = element("div", element("div", view, null, "list-view"), null, "list-rows");
+  const visible = rows.filter(row => row.tags.includes(listFilter));
+  if (!visible.length) element("p", list, page.read_failed ? "Not known" : listFilter === "all" ? "No open items" : "No matching items", "muted");
+  for (const row of visible) {
+    const source = name + ":" + row.id;
+    const node = button(list, source, null, () => {
+      if (addresses[0]?.id === row.id) return closePanel();
+      previewScroll = 0;
+      openDetail({id:row.id, place:row.place, source});
+      remember();
+      find("close-preview")?.focus({preventScroll:true});
+    }, "it");
+    node.setAttribute("aria-expanded", "false");
+    node.append($("#kind-" + row.mark).content.cloneNode(true));
+    const text = element("span", node);
+    element("b", text, row.title);
+    element("small", text, row.subtitle);
+    element("span", element("span", node, null, "stt"), row.value);
+  }
+}
+
+function drawListPreview(page, render, previousPreview) {
+  const address = addresses[0], list = view.querySelector(".list-view");
+  if (!address || !list) return true;
+  const row = page.rows?.find(row => row.id === address.id);
+  const old = list.querySelector(".list-preview");
+  if (!row) {
+    if (page.read_failed) {
+      if (previousPreview?.dataset.row === address.id) list.append(previousPreview);
+      return true;
+    }
+    closePanel(false);
+    setNotice("That item is no longer available.");
+    return false;
+  }
+  if (old) list.removeChild(old);
+  const selected = find(address.source);
+  list.querySelector('[aria-expanded="true"]')?.setAttribute("aria-expanded", "false");
+  selected?.setAttribute("aria-expanded", "true");
+  const preview = element("aside", list, null, "list-preview");
+  preview.dataset.row = row.id;
+  preview.setAttribute("aria-label", row.title);
+  button(preview, "close-preview", "×", () => closePanel(), "list-close").setAttribute("aria-label", "Close preview");
+  element("h2", preview, row.title);
+  if (page.preview?.id === row.id) render(preview, row.id, page.preview);
+  else element("p", preview, "Loading…", "muted");
+  preview.scrollTop = previewScroll;
+  return true;
+}
+
+function backlogPreview(preview, id, opened) {
+  element("p", preview, "Parked " + opened.day, "muted");
+  for (const {label, text} of opened.sections || []) {
+    if (!text?.parts?.length) continue;
+    element("h4", preview, label);
+    formattedText(label === "Your words" ? element("div", preview, null, "list-quote") : preview, text);
+  }
+  if (opened.error) element("p", preview, opened.error, "muted");
+  packLinks(itemPacks(id.slice("backlog:".length)), preview);
+}
+
 function pageView(group, page) {
-  element("b", element("header", view), group.name + " › " + pageNames[page], "project");
+  const heading = element("header", view);
+  if (page === "backlog") {
+    button(heading, "list-parent", group.name, () => choose(groupId(group)), "list-parent");
+    element("h1", heading, "Backlog", "list-heading");
+  } else element("b", heading, group.name + " › " + pageNames[page], "project");
   if (page === "artifacts") {
     if (artifacts?.owner === groupId(group).replace(/^project:/, "")) artifactsView();
     return;
@@ -1167,7 +1245,7 @@ function pageView(group, page) {
     return;
   }
   if (page === "backlog") {
-    projectCard(view, backlog, row => row.id?.startsWith("backlog:") && row.id, true);
+    listView(backlog, page);
     return;
   }
   const {left, right} = columns();
@@ -1451,6 +1529,8 @@ function restoreFocus(node) {
 function draw() {
   let focus = document.activeElement.dataset.id;
   const top = main.scrollTop, offset = nav.scrollTop;
+  const previousPreview = view.querySelector(".list-preview");
+  previewScroll = previousPreview?.scrollTop ?? previewScroll;
   folded = narrow();
   firstShown = false;
   const [groupKey, page] = selection.split("/");
@@ -1501,7 +1581,7 @@ function draw() {
     pageView(group, page);
   } else if (group) focusView(group);
   else allWork();
-  if (!drawPanel()) focus = selection;
+  if (!drawPanel(previousPreview)) focus = selection;
   if (focus && (focus !== "pack-search" || packSearch.hidden)) restoreFocus(find(focus === "pack-search" ? selection : focus));
   main.scrollTop = top;
   nav.scrollTop = offset;
@@ -1514,6 +1594,20 @@ function draw() {
 document.addEventListener("keydown", event => {
   if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.isComposing || !data) return;
   const key = event.key;
+  const preview = view.querySelector(".list-preview");
+  if (key === "Escape" && preview) {
+    event.preventDefault();
+    closePanel();
+    return;
+  }
+  if (preview && document.activeElement.dataset.id === "close-preview" && (key === "ArrowUp" || key === "ArrowDown")) {
+    event.preventDefault();
+    const row = find(addresses[0]?.source), down = key === "ArrowDown";
+    if (row && getComputedStyle(row).visibility === "visible") {
+      (down ? row.nextElementSibling : row.previousElementSibling)?.focus();
+    } else preview.scrollBy(0, down ? 65 : -65);
+    return;
+  }
   if (panel.open) {
     if (key === "Escape") {
       event.preventDefault();
@@ -1720,7 +1814,7 @@ function followDetail(place) {
     if (page === "goals" && !/^(goal|milestone|task):/.test(path)) return;
     selection = "project:" + shelf;
     const id = page === "history" ? "history:" : page === "backlog" && !path.startsWith("backlog:") ? "backlog:" + path : path;
-    addresses.push({id, place:page === "backlog" ? "" : place, source:page === "history" ? "" : page + ":" + id});
+    addresses.push({id, place:page === "backlog" ? shelf + "/" + id.slice("backlog:".length) : place, source:page === "history" ? "" : page + ":" + id});
   }
 }
 
@@ -1729,11 +1823,13 @@ async function openView() {
   history.replaceState(null, "", location.pathname);
   const code = opening.get("code"), current = ++attempt;
   key = null;
+  listFilter = "all";
   packSearch.value = "";
   quota = null;
   quotaDue = 0;
   quotaFailed = false;
   closePanel();
+  setNotice("");
   setStatus(reopen);
   const asked = opening.has("code");
   // A new opening replaces what the tab kept, also when its code is refused.
@@ -1752,7 +1848,7 @@ async function openView() {
   }
   if (!tab) return;
   ({key, by, selection} = tab);
-  followDetail(opening.get("place"));
+  followDetail(opening.get("place") || tab.place);
   previous = null;
   remember();
   setStatus("Loading…");

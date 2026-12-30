@@ -11,6 +11,13 @@ if TYPE_CHECKING:
 
 
 @dataclass(frozen=True)
+class ListFilter:
+    id: str
+    label: str
+    count: int
+
+
+@dataclass(frozen=True)
 class Box:
     id: str
     title: Cell
@@ -26,3 +33,5 @@ class Box:
     context: str = ""
     read_failed: bool = False
     framed: bool = True
+    filters: list[ListFilter] = field(default_factory=list)
+    repeat_cut_title: bool = False
