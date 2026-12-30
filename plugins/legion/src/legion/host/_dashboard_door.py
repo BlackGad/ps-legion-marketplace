@@ -369,6 +369,7 @@ class DashboardDoor:
                     "has_problems": bool(details.history.problems),
                     "unavailable": place if opened and opened.missing else None,
                     "failed": place if opened and opened.problem and not opened.missing else None,
+                    "problem": opened.problem if opened and not opened.missing else None,
                     "opened": {
                         "address": place,
                         "lines": history_detail(details),

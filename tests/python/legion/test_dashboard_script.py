@@ -76,6 +76,8 @@ let hasDetails = false;
 detailsNode.append = () => { hasDetails = true; };
 detailsNode.hasChildNodes = () => hasDetails;
 detailsNode.replaceChildren = () => { detailsStart = made.length; hasDetails = false; };
+detailsNode.querySelector = selector => made.slice(detailsStart).find(node =>
+  typeof node.className === "string" && node.className.split(" ").includes(selector.slice(1)));
 const dialog = anything(), closeButton = anything(), actions = [];
 dialog.open = false;
 dialog.showModal = () => { dialog.open = true; };
@@ -405,6 +407,7 @@ process.on("exit", () => {
   const titles = made.filter(node => node.id === "title").map(node => node.textContent);
   const left = {opened: addresses[0]?.source ?? null, panelTitle: titles.at(-1), panelTitles: titles,
     detailTitle: made.slice(detailsStart).findLast(node => node.id === "title")?.textContent ?? null,
+    historyMessage: detailsNode.querySelector(".history-loading")?.textContent ?? null,
     notice: notice.textContent, panelStatus: panelStatus.textContent, detailsKept: scenario.detailsKept, loadingAgain: scenario.loadingAgain,
     scroll: dialog.scrollTop, fileTextAfterFailure: scenario.fileTextAfterFailure, scrollAfterFailure: scenario.scrollAfterFailure,
     fileRows: made.filter(node => String(node.dataset.id).startsWith("detail:file:")).map(node => node.className), clicked, actions, focused: focused.at(-1) ?? null,
@@ -921,7 +924,7 @@ def test_history_rows_sharing_a_note_keep_their_own_identity_on_redraw(tmp_path:
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize("change", ["show", "damaged", "failed", "lost", "close", "other"])
+@pytest.mark.parametrize("change", ["show", "damaged", "failed", "unreadable", "lost", "close", "other"])
 def test_history_file_opens_as_text_and_late_reads_leave_the_chosen_panel(tmp_path: Path, change: str) -> None:
     place = DashboardHome(tmp_path)
     shop = place.project("shop")
@@ -951,6 +954,9 @@ def test_history_file_opens_as_text_and_late_reads_leave_the_chosen_panel(tmp_pa
     if change == "failed":
         after = browser_read(place, file)
         after["display"]["history"].update(failed=file, opened=None, days=[])
+    if change == "unreadable":
+        (folder / "first/d001.md").write_bytes(b"\xff")
+        detail = browser_read(place, file)
     result = opened(
         tmp_path,
         stored=json.dumps({"key": "k", "by": "project", "selection": selection}),
@@ -971,6 +977,9 @@ def test_history_file_opens_as_text_and_late_reads_leave_the_chosen_panel(tmp_pa
         assert "<img> https://example.invalid" in result["texts"]
         assert "https://example.invalid" not in result["links"]
         assert result["notice"] == ""
+    elif change == "unreadable":
+        assert result["detailTitle"] == "First"
+        assert "This old note cannot be opened here." in (result["historyMessage"] or "")
     elif change in ("close", "other"):
         assert "<img> https://example.invalid" not in result["texts"]
         assert result["opened"] == (second if change == "other" else None)
@@ -979,6 +988,36 @@ def test_history_file_opens_as_text_and_late_reads_leave_the_chosen_panel(tmp_pa
         assert result["detailTitle"] is None
         assert result["notice"] == "The item is no longer shown."
         assert any("history/first/d001.md: This old note cannot be opened here. the file is missing" in line for line in result["texts"])
+
+
+@pytest.mark.integration
+def test_a_missing_history_file_closes_beside_an_unrelated_bad_file(tmp_path: Path) -> None:
+    place = DashboardHome(tmp_path)
+    shop = place.project("shop")
+    folder = shop / ".legion/state/history"
+    folder.mkdir(parents=True)
+    note = folder / "20260204-1300-goal-example.md"
+    note.write_text(
+        f'---\nlegion-history: 1\nkind: "goal"\nid: "{GOAL}"\ntitle: "First"\noutcome: "done"\nclosed: "2026-02-04T13:00:00Z"\n---\n> First result\n',
+        encoding="utf-8",
+    )
+    shelf = f"{repo_key(shop)}/history"
+    address = f"{shelf}/{note.name}"
+    before = browser_read(place, shelf)
+    detail = browser_read(place, address)
+    [row] = history_rows(before)
+    note.unlink()
+    (folder / "20260204-1301-goal-bad.md").write_text("---\nlegion-history: broken\n", encoding="utf-8")
+    result = opened(
+        tmp_path,
+        stored=json.dumps({"key": "k", "selection": f"project:{shelf}"}),
+        answer=before,
+        detailAnswer=detail,
+        then=browser_read(place, address),
+        click=(f"history:{row['id']}",),
+    )
+    assert result["detailTitle"] is None
+    assert result["notice"] == "The item is no longer shown."
 
 
 @pytest.mark.integration
@@ -1979,6 +2018,15 @@ def test_a_failed_artifact_listing_keeps_the_open_file(tmp_path: Path) -> None:
     assert result["detailTitle"] == ARTIFACT_NAME
     assert result["notice"] == ""
     assert sum(url.startswith("/dashboard/file?") for url, _ in result["requests"]) == 1
+
+
+@pytest.mark.integration
+def test_escape_closes_a_file_when_its_parent_pack_cannot_be_read(tmp_path: Path) -> None:
+    place, source, address, _, steps = artifact_page(tmp_path)
+    before = browser_read(place, address)
+    (source.parent / "index.json").write_text("{", encoding="utf-8")
+    result = opened(tmp_path, answer=before, findSteps=[("refresh", browser_read(place, address))], actions=["Escape"], **steps)
+    assert result["actions"] == [{"open": False, "prevented": True, "title": None}]
 
 
 @pytest.mark.integration

@@ -282,6 +282,7 @@ function closePanel(refresh = true) {
 function backPanel() {
   if (addresses.length < 2) return closePanel();
   const before = readPlace(), from = addresses.pop();
+  if (detailFor(addresses.at(-1)) === undefined) return closePanel();
   panel.scrollTop = 0;
   drawPanel();
   find(from.source)?.focus({preventScroll:true});
@@ -777,7 +778,8 @@ function detailFor(address) {
   }
   if (kind === "limits") return quotaFailed ? undefined : quota?.subscriptions?.length === 0 ? null : limitsPanel;
   if (kind === "history") {
-    if (!historyPage || (place && historyPage.failed === place)) return;
+    const failed = place && historyPage?.failed === place;
+    if (!historyPage || (failed && panel.open)) return;
     if (place && historyPage.unavailable === place) return null;
     const rows = (historyPage.days || []).flatMap(day => day.rows);
     const row = rows.find(row => row.id === key) || (place && rows.find(row => row.address === place && (!key || !row.legacy)));
@@ -785,7 +787,7 @@ function detailFor(address) {
       address.source ||= "history:" + row.id;
       return () => historyPanel(row, place);
     }
-    return historyPage.has_problems || (place && historyPage.opened?.address === place) ? undefined : null;
+    return failed || historyPage.has_problems || (place && historyPage.opened?.address === place) ? undefined : null;
   }
   if (["pack", "documents", "file"].includes(kind)) {
     if (artifacts?.owner + "/artifacts" !== selection.replace(/^project:/, "")) return;
@@ -811,6 +813,10 @@ function drawPanel(previousPreview) {
       find(addresses[0].source)?.closest(".row, .work, .it, .r, .q")?.setAttribute("data-selected", "");
       if (typeof detail === "function") showPanel(detail);
       else if (detail) showPanel(() => filePanel(detail), detail);
+      else if (address.place && historyPage?.failed === address.place) {
+        const loading = details.querySelector(".history-loading");
+        if (loading) loading.textContent = historyPage.problem;
+      }
       if (notice) setNotice(notice);
       return true;
     }
@@ -958,8 +964,8 @@ function filterPacks() {
 }
 
 function artifactsView() {
-  for (const problem of artifacts?.problems || []) element("div", view, problem.message, "low");
   packSearch.before(...[...view.children].filter(child => child !== packSearch));
+  for (const problem of artifacts?.problems || []) element("div", view, problem.message, "low");
   packEmpty = element("p", view, null, "muted");
   if (artifacts?.packs?.length) {
     packCard = element("section", folding(view, "artifacts", "All", artifacts.count, "muted", true), null, "project-box");
@@ -1113,7 +1119,7 @@ function historyPanel(row, place) {
   packLinks(row.packs);
   if (row.why && (row.legacy || !loaded)) element("div", details, row.why, "reason");
   if (!loaded) {
-    if (row.address) element("div", details, "Loading…", "muted");
+    if (row.address) element("div", details, historyPage?.failed === place ? historyPage.problem : "Loading…", "muted history-loading");
     return;
   }
   for (const line of openedFile.lines || []) {
@@ -1134,7 +1140,7 @@ function historyView() {
     if (!folded) element("h2", card, day.label);
     for (const row of day.rows) {
       const style = ["dropped", "removed"].includes(row.outcome) ? "it off" : "it";
-      const node = row.address && [historyPage?.unavailable, historyPage?.failed].includes(row.address)
+      const node = row.address && historyPage?.unavailable === row.address
         ? element("div", card, null, style)
         : opener(card, "history:" + row.id, null, undefined, style, row.address);
       node.append($("#kind-" + row.kind).content.cloneNode(true));

@@ -419,6 +419,8 @@ def test_dashboard_places_distinguish_an_unavailable_project_from_a_read_error(p
     book = DashboardPage(report(place), color=False).read(key)
     assert book.context == key
     assert all(entry.id != f"project:{key}" for entry in book.entries)
+    place.change("UPDATE dispatches SET request = '{}' WHERE id = 'shop-work'")
+    browser_read(place, f"{key}/goals", status=404)
 
 
 @pytest.mark.parametrize("amount", [1, 3, 10])
@@ -3044,6 +3046,7 @@ def test_terminal_keeps_a_file_through_a_failed_pack_list(place: DashboardHome, 
         index.write_text("{", encoding="utf-8")
         assert any("Opened evidence" in line for line in see("Artifacts    1"))
         note.unlink()
+        (second / "index.json").write_text("{", encoding="utf-8")
         write_json(index, {"title": "Evidence"})
         lines = see("The item is no longer shown.")
         assert any("┃ Evidence" in line for line in lines)
