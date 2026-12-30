@@ -13,7 +13,7 @@ from legion.console._box_grid import BoxGrid
 from legion.console._box_row import BoxRow
 from legion.reports._inbox_view import file_size
 from legion.services.artifacts._file_kinds import file_kind
-from legion.services.dashboard._models import Dashboard
+from legion.services.dashboard._models import Dashboard, ProjectDetails
 
 
 @dataclass
@@ -26,9 +26,7 @@ class ArtifactRows:
         return "Not known" if self.problems and not self.packs else str(len(self.packs))
 
 
-def artifact_rows(data: Dashboard) -> ArtifactRows:
-    if (project := data.project) is None:
-        return ArtifactRows([], [])
+def _work_titles(project: ProjectDetails) -> dict[str, str]:
     roadmap = project.roadmap
     goals = [goal for goal in roadmap.goals if goal.status not in {"done", "dropped"}]
     milestones = [*roadmap.milestones, *(item for goal in goals for item in goal.milestones or [])]
@@ -36,10 +34,15 @@ def artifact_rows(data: Dashboard) -> ArtifactRows:
     tasks = [*roadmap.tasks, *(task for item in milestones for task in item.tasks or [])]
     titles = {item.id: item.title for item in [*project.backlog_items, *goals, *milestones]}
     titles.update({f"{task.milestone_id}/{task.id}": task.title for task in tasks if task.status not in {"done", "dropped"}})
+    return titles
+
+
+def artifact_rows(data: Dashboard) -> ArtifactRows:
+    titles = _work_titles(data.project) if data.project else {}
     rows = []
     for pack in cast(list[dict], data.artifacts.get("packs", [])):
         identifier = pack["id"]
-        address = f"{project.id}/artifacts/{identifier}"
+        address = f"{data.artifact_owner}/artifacts/{identifier}"
         files = [{**file, "kind": file_kind(file["name"]), "address": f"{address}/{file['name']}", "sizeText": file_size(file["size"])} for file in pack["files"]]
         rows.append({**pack, "date": f"{identifier[:4]}-{identifier[4:6]}-{identifier[6:8]}", "address": address, "files": files, "workTitle": titles.get(pack.get("workItem", ""))})
     return ArtifactRows(rows, cast(list[dict[str, str]], data.artifacts.get("problems", [])))

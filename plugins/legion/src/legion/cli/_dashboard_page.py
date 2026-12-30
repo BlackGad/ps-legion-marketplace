@@ -28,5 +28,6 @@ class DashboardPage:
                 raise
             book = dashboard_book(self.report.read().data)
             # A run may still name a project whose folder disappeared.
-            book = replace(book, entries=[entry for entry in book.entries if entry.id != f"project:{place}"])
+            missing = place if place.startswith("guardian:") else f"project:{place}"
+            book = replace(book, entries=[entry for entry in book.entries if entry.id != missing])
         return replace(book, context=place)

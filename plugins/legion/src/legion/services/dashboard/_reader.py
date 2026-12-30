@@ -13,7 +13,7 @@ from legion.core._strategy_models import Goal, GoalList, Milestone
 from legion.core._text import text_tag
 from legion.services.artifacts._address import artifact_address
 from legion.services.artifacts._file_kinds import READ_FAILED
-from legion.services.artifacts._packs import Packs, project_packs
+from legion.services.artifacts._packs import Packs, guardian_packs, project_packs
 from legion.services.dashboard._item_detail import opened_words
 from legion.services.dashboard._models import (
     Dashboard,
@@ -70,10 +70,12 @@ class DashboardReader:
 
     def read(self, selected: Path | None = None, *, place: str = "") -> Dashboard:
         runs, conversations, known = self._places()
-        key = self._selected_id(selected) if selected is not None else self._project_id(place)
+        owner = place.partition("/")[0] if selected is None and place.startswith("guardian:") else ""
+        key = self._selected_id(selected) if selected is not None else self._project_id("" if owner else place)
         self._members(conversations, runs or [])
         needs = self._handoffs(conversations)
         guardians = self._guardians(conversations, runs or [], needs)
+        packs = self._guardian_page_packs(owner, place, guardians) if owner else None
         inbox = self._letters()
         letters: dict[str, list[InboxRow]] | None = None
         summaries = None
@@ -102,7 +104,9 @@ class DashboardReader:
         artifacts: dict[str, object] = {}
         opened = None
         if details is not None:
-            packs = self.packs_of(details.id)
+            owner = details.id
+            packs = self.packs_of(owner)
+        if packs is not None:
             try:
                 artifacts = packs.list(versions=True)
             except ValueError as error:
@@ -123,6 +127,7 @@ class DashboardReader:
             known=known,
             project=details,
             letter_previews=previews,
+            artifact_owner=owner if packs is not None else "",
             artifacts=artifacts,
             artifact_file=opened,
         )
@@ -136,12 +141,31 @@ class DashboardReader:
         return runs, conversations, known
 
     def packs_of(self, owner: str) -> Packs:
+        if owner.startswith("guardian:"):
+            identifier = owner.removeprefix("guardian:")
+            try:
+                listing = self.stores.guardians.list_guardians()
+            except (OSError, ValueError) as error:
+                raise UnknownDashboardPageError("This page is no longer available.") from error
+            if identifier in listing.guardians:
+                return guardian_packs(self.stores.home, identifier)
+            raise UnknownDashboardPageError("This page is no longer available.")
         if not self.paths:
             self._places()
         path = self.paths.get(owner)
         if path is None or not self._sealed(path):
             raise UnknownDashboardPageError("This page is no longer available.")
         return project_packs(path)
+
+    def _guardian_page_packs(self, owner: str, place: str, guardians: list[DashboardGuardian]) -> Packs | None:
+        if artifact_address(place):
+            return self.packs_of(owner)
+        if place == owner and any(item.id == owner.removeprefix("guardian:") for item in guardians):
+            # A run can keep a Guardian's overview available after deletion.
+            with suppress(UnknownDashboardPageError):
+                return self.packs_of(owner)
+            return None
+        raise UnknownDashboardPageError("This page is no longer available.")
 
     def _problem(self, about: ProblemPlace, message: str, identifier: str | None = None, fix: str | None = None, *, roadmap: bool = False) -> None:
         problem = DashboardProblem(about=about, id=identifier, message=message, fix=fix, roadmap=roadmap)

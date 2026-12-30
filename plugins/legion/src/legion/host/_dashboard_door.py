@@ -215,9 +215,10 @@ class DashboardDoor:
         answer = Answer(ok=True, data=data, warnings=reading.warnings)
         repairs = {"ids": sorted(guardian_repair_ids(reading.data)), "mark": GUARDIAN_REPAIR_MARK, "detail": GUARDIAN_REPAIR_DETAIL}
         display = {"known": reading.data.known, "work": browser_work(reading.data), "roles": ROLES, "guardian_repairs": repairs, "quiet": sorted(quiet_ids(reading.data))}
-        if (details := reading.data.project) is not None:
+        if reading.data.artifact_owner:
             artifacts = artifact_rows(reading.data)
-            display["artifacts"] = {"packs": artifacts.packs, "count": artifacts.count, "problems": artifacts.problems}
+            display["artifacts"] = {"owner": reading.data.artifact_owner, "packs": artifacts.packs, "count": artifacts.count, "problems": artifacts.problems}
+        if (details := reading.data.project) is not None:
             project = project_display(details, terminal=False)
             words: dict[str, str | MarkdownText] = dict(details.opened_words)
             if (text := details.opened_words.get("text")) is not None:

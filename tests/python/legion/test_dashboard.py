@@ -8,8 +8,10 @@ import sqlite3
 import subprocess
 import sys
 import webbrowser
+from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing, suppress
+from dataclasses import replace
 from datetime import UTC, datetime
 from io import StringIO
 from pathlib import Path
@@ -79,6 +81,7 @@ from pydantic import SecretStr
 from pygments.lexer import Lexer
 from pygments.lexers import find_lexer_class, get_lexer_by_name
 from rich.cells import cell_len
+from starlette.requests import Request
 from strategy_fixtures import (
     SMALL_FOLDER,
     SMALL_GOAL,
@@ -2035,6 +2038,45 @@ def test_unreadable_guardian_list_leaves_work_visible(place: DashboardHome) -> N
     assert page["data"]["problems"] == [problem.model_dump(exclude_none=True)]
 
 
+@pytest.mark.parametrize("linked", [True, False], ids=["linked", "unreadable"])
+def test_guardian_overview_survives_an_unavailable_guardian_list(place: DashboardHome, monkeypatch: pytest.MonkeyPatch, linked: bool) -> None:
+    place.guardian("River")
+    place.run("form", "river", place.project("shop"), "Build the card form")
+    roster = place.home / ".legion/guardians"
+    pack = roster / "river/docs" / PACK
+    write_json(pack / "index.json", {"title": "Evidence"})
+    (pack / "note.md").write_bytes(b"# Example")
+    if linked:
+        target = place.root / "elsewhere"
+        shutil.move(roster, target)
+        make_link(roster, target)
+    else:
+        iterdir = Path.iterdir
+
+        def unreadable(path: Path) -> Iterator[Path]:
+            if path == roster:
+                raise PermissionError("Cannot read guardians")
+            return iterdir(path)
+
+        monkeypatch.setattr(Path, "iterdir", unreadable)
+
+    owner = "guardian:river"
+    browser = browser_read(place, owner)
+    (run,) = browser["data"]["runs"]
+    assert (run["guardian"], run["title"]) == ("river", "Build the card form")
+    assert browser["data"]["problems"][0]["about"] == "guardians"
+    assert "artifacts" not in browser["display"]
+    book = DashboardPage(report(place), color=False).read(owner)
+    assert "Build the card form" in drawn_view(book.view(owner))
+    assert all(entry.id != f"{owner}/artifacts" for entry in book.entries)
+
+    with ThreadPoolExecutor() as worker:
+        door = DashboardDoor(place.stores, place.inbox, worker, monotonic, limits_worker=worker, file_worker=worker)
+        request = Request({"type": "http", "query_string": f"place={owner}/artifacts/{PACK}/note.md".encode()})
+        response = asyncio.run(door.file(request))
+    assert response.status_code == 404
+
+
 @pytest.mark.parametrize(
     ("damage", "words"),
     [
@@ -2552,6 +2594,34 @@ def artifact(folder: Path, title: str = "Evidence", *, identifier: str = PACK, *
     pack = folder / ".legion/docs" / identifier
     write_json(pack / "index.json", {"title": title, **fields})
     return pack
+
+
+def test_a_guardian_that_needs_repair_still_shows_its_packs(place: DashboardHome) -> None:
+    place.guardian("River")
+    guardian = place.home / ".legion/guardians/river"
+    pack = guardian / "docs" / PACK
+    write_json(pack / "index.json", {"title": "Evidence"})
+    (guardian / "guardian.json").write_text("{", encoding="utf-8")
+
+    reading = browser_read(place, "guardian:river/artifacts")
+    assert reading["display"]["guardian_repairs"]["ids"] == ["river"]
+    assert reading["display"]["artifacts"]["packs"][0]["title"] == "Evidence"
+
+
+def test_packs_stay_after_a_new_name(place: DashboardHome) -> None:
+    place.guardian("River")
+    pack = place.home / ".legion/guardians/river/docs" / PACK
+    write_json(pack / "index.json", {"title": "Evidence"})
+    address = "guardian:river/artifacts"
+    page = DashboardPage(report(place), color=False)
+    assert "River › Artifacts" in drawn_view(page.read(address).view(address))
+
+    place.stores.guardians.edit_guardian("river", lambda guardian: replace(guardian, name="Brook"))
+
+    renamed = drawn_view(page.read(address).view(address))
+    assert "Brook › Artifacts" in renamed
+    assert "Evidence" in renamed
+    assert pack.is_dir()
 
 
 def test_an_opened_pack_shows_names_and_sizes_and_reads_no_file(place: DashboardHome, monkeypatch: pytest.MonkeyPatch) -> None:

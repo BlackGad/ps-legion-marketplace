@@ -129,6 +129,7 @@ class Dashboard(BaseModel):
     runs: list[DashboardRun] | None
     problems: list[DashboardProblem]
     known: bool = Field(exclude=True)  # Whether every run and conversation could be read. Without it nothing is called quiet.
+    artifact_owner: str = Field(default="", exclude=True)
     artifacts: dict[str, object] = Field(default_factory=dict, exclude=True)
     artifact_file: tuple[str, str | None, str | None] | None = Field(default=None, exclude=True)
     letter_previews: dict[str, str] = Field(default_factory=dict, exclude=True)
