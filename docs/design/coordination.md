@@ -167,6 +167,7 @@ A backlog add by `claude-b` in between touches no file `codex-a` sent, so it cau
 
 ## Dispatches, handoff, Post and notes
 
+- **Run:** every start and resume takes `kind` and a plain one-line `task` title alongside the reason in `intent`. Any kind can use a frozen commit review. For a start from before an update, use progress with its existing ID.
 - **Task key:** a dispatch takes an optional `task_key`, the task's ID `<milestone-id>/<n>`. Milestone IDs are unique and survive a move to another goal, so a move does not change the key. The overseer workflow must send it for roadmap tasks; unrelated work omits it.
 - **Admission:** admission validates the caller's Guardian receipt before returning an exact repeat. Under the guard, admission checks the launch receipt or checks that the open-chat session still exists before reserving a new run. Then admission refuses a key held by another dispatch of the same repository that is active or awaiting settlement: `active dispatch for this task: <id>`. A resume keeps its key and skips its own row. The check runs in the journal under the existing admission lock. Protection covers only matching keys in one Legion home.
 - **Collect, abandon and close:** start, collect, abandon and close add informational log entries and need no tags. Any Guardian session with current context for the run's repository can collect, abandon or close it. A plain owner shell is refused. The runner can settle after the starting Guardian exits.

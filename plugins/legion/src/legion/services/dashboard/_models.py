@@ -10,6 +10,7 @@ from legion.core._strategy_models import (
     Milestone,
 )
 from legion.services.artifacts._project_docs import ProjectDocuments
+from legion.services.dispatch._journal import RunKind
 from legion.services.dispatch._run_state import RunState
 from legion.services.post.letters import InboxRow
 from legion.services.strategy._read import ClosedList, MilestoneHistory
@@ -55,6 +56,7 @@ class DashboardRun(BaseModel):
     project: Path | None
     task_key: str | None
     title: str
+    kind: RunKind | None = Field(None, exclude=True)
     intent: str | None
     account: str
     tool: str = Field(exclude=True)

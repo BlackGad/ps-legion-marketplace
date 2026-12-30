@@ -144,6 +144,7 @@ class DispatchBench:
             "brief": str(root / ".legion/temp/brief-é.md"),
             "report": str(root / f".legion/temp/{id}.md"),
             "task": TASK,
+            "kind": "build",
             "intent": INTENT,
             **options,
         }
@@ -475,7 +476,13 @@ def test_activity_bridge_shows_dispatch_start_collect_and_close(orchestrated_rep
     bench = orchestrated_repo
     initial = json.loads((bench.repo / ".legion/temp/activity.json").read_bytes())["entries"][-1]["tag"]
     assert not bench.admit("run-1").skip
+    with sqlite3.connect(_home.dispatch_journal(bench.home)) as db:
+        db.execute("UPDATE dispatches SET request = json_remove(request, '$.kind') WHERE id = 'run-1'")
+    with pytest.raises(DispatchError, match="exists with other inputs"):
+        bench.admit("run-1")
+    assert progress(bench.home, "run-1").startswith("skipped ")
     assert bench.wait("run-1").returncode == 0
+    assert collect_run(Stores(bench.home), "run-1", fixture_caller(bench.home)).state == "settled"
     monkeypatch.chdir(bench.repo)
     cli = CliRunner()
     assert cli.invoke(main, ["--home", str(bench.home), "mcp", "dispatch", "-p", "action", "close", "-p", "id", "run-1"]).exit_code == 0
@@ -861,6 +868,7 @@ def test_dispatch_runs_each_tool_and_persists_evidence(dispatch: DispatchBench, 
             "worktree": str(dispatch.worktree),
             "brief": str(dispatch.temp / "brief-é.md"),
             "task": TASK,
+            "kind": "build",
             "intent": INTENT,
             "report": receipt["report"],
             "stdout": receipt["stdout"],
@@ -1164,6 +1172,7 @@ def test_concurrent_repeat_and_changed_inputs(dispatch: DispatchBench) -> None:
     unlink_when_released(dispatch.temp / "brief-é.md")
     with dispatch.connect() as connection:
         assert dispatch.start("same", connection=connection)["skip"]
+        dispatch.refuse("same", "exists with other inputs", kind="plan", connection=connection)
         dispatch.refuse("same", "exists with other inputs", model="other", connection=connection)
         dispatch.refuse("same", "exists with other inputs", intent="Review the existing dashboard output.", connection=connection)
         _home.settings_path(dispatch.home).unlink()

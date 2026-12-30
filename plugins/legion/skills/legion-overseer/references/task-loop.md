@@ -75,9 +75,28 @@ If a Limited member reports a refused write, tell the owner which path and step 
 
 For a container run, follow [container dispatch](contained.md#dispatch-on-a-container-account). Obtain the owner's approval before retrying a named-base approval refusal. For pending cleanup, follow [container recovery](contained.md#pending-container-cleanup), including the owner step if the engine is permanently gone. For SSH, verify the tool version under [placement rules](#placement-rules) before launch. [Remote workers](https://github.com/BlackGad/ps-legion-marketplace/blob/main/docs/reference.md#remote-workers)
 
-**Required inputs.** Call `dispatch` with `action: start` and one `request` object. Set `id` (new for each run), `account`, the checklist's `intent`, and absolute `brief` and `report` paths. Call from a Guardian session and check [first-use consent](#first-legion-dispatch).
+**Required inputs.** Call `dispatch` with `action: start` and one `request` object. Set `id` (new for each run), `account`, `kind`, `task`, `intent` and absolute `brief` and `report` paths. Give the outcome the owner gets as the plain one-line `task` title. The checklist's `intent` says why. Call from a Guardian session and check [first-use consent](#first-legion-dispatch).
 
-**Conditional inputs.** Supply `worktree` to use an existing checkout. Supply `commit` for a [frozen review](reviews.md#frozen-review-route). With neither field, Legion creates the build target beside the report. Include relevant project rules and inputs in the brief or attachments for this start. Supply `repo` for a worktree, commit, roadmap task key or named container. Add `resume` with the earlier dispatch ID only when the [resume checks](#dispatch-checklist) pass. Set `model` only as the [tiers](#model-tiers) allow. Use `task` for a one-line title and `expected_minutes` only for a useful overdue estimate, including on SSH. Keep the first task activation through waits, retries, resumes and reviews. For [attachments](#dispatch-attachments), list absolute host paths and include every needed file again on resume. Omit the field or pass an empty list if there are none. The receipt’s warning names the generated build folder and flags attachment totals above 1 GiB.
+Choose `research` for an answer, `plan` for something to decide on, `build` for a working change or repair, and `check` for a verdict from fresh eyes. A resume also needs both fields.
+
+```json
+{
+  "action": "start",
+  "request": {
+    "id": "filter-plan",
+    "account": "codex-a",
+    "brief": "/work/briefs/filter-plan.md",
+    "report": "/work/briefs/filter-plan-report.md",
+    "kind": "plan",
+    "task": "Decide how filters work",
+    "intent": "People need a quick way to find open items."
+  }
+}
+```
+
+For a start from before an update, use progress with its ID and never repeat the start.
+
+**Conditional inputs.** Supply `worktree` to use an existing checkout. Supply `commit` for a [frozen review](reviews.md#frozen-review-route). With neither field, Legion creates the build target beside the report. Include relevant project rules and inputs in the brief or attachments for this start. Supply `repo` for a worktree, commit, roadmap task key or named container. Add `resume` with the earlier dispatch ID only when the [resume checks](#dispatch-checklist) pass. Set `model` only as the [tiers](#model-tiers) allow. Use `expected_minutes` only for a useful overdue estimate, including on SSH. Keep the first task activation through waits, retries, resumes and reviews. For [attachments](#dispatch-attachments), list absolute host paths and include every needed file again on resume. Omit the field or pass an empty list if there are none. The receipt’s warning names the generated build folder and flags attachment totals above 1 GiB.
 
 **Responses.** Follow the [write-ahead handoff](takeover.md#record-a-dispatch-before-calling) before calling, and [dispatch recovery](takeover.md#reconcile-running-work) if the call is cut off. Use `attention.wait` and `attention.collect` to act on running and finished runs. On `attention.error`, follow the normal wait for the receipt's ID. The runner checks live quota before staging. Follow the [limit procedure](#when-an-account-hits-a-limit) on exhaustion and [wait results](#wait-results) for a lost run. [Dispatch inputs and results](https://github.com/BlackGad/ps-legion-marketplace/blob/main/AI.md#mcp-tools)
 
@@ -123,7 +142,7 @@ legion mcp status -p view takeover -p full true > <file>
 
 ## Dispatches and updates
 
-A new dispatch can report that it is waiting for another start or worker update on the same computer. Keep the request in flight. If the call is interrupted, use the same ID and inputs to recover its receipt.
+A new dispatch can report that it is waiting for another start or worker update on the same computer. Keep the request in flight. If the call is interrupted, use the same ID and inputs to recover its receipt. For a start from before an update, follow the [progress rule](#dispatch).
 
 Each dispatch registers its runner so an update's global stop reaches it. The terminal update shows affected dispatches before asking for approval. A dispatch force-stopped by an update keeps its worktree reserved. Follow [settlement](#settle-and-close) before reusing that worktree. An overseer restart leaves member runs in progress when no global stop was issued.
 

@@ -36,6 +36,8 @@ def test_dispatch_action_arguments(tmp_path: Path, monkeypatch: pytest.MonkeyPat
         "repo": str(tmp_path),
         "worktree": str(tmp_path),
         "intent": "Verify dispatch argument validation through both entry points.",
+        "kind": "check",
+        "task": "Check dispatch argument validation",
         "attachments": [str(tmp_path / "input.txt")],
     }
     receipt = Receipt(
@@ -59,7 +61,9 @@ def test_dispatch_action_arguments(tmp_path: Path, monkeypatch: pytest.MonkeyPat
         return receipt
 
     monkeypatch.setattr("legion.mcp._dispatch_tool.start", record)
+    missing_fields = [{"action": "start", "request": {key: value for key, value in request.items() if key != field}} for field in ("kind", "task")]
     invalid = [
+        *missing_fields,
         {"request": request},
         {"action": "start"},
         {"action": "start", "request": None},
@@ -83,7 +87,7 @@ def test_dispatch_action_arguments(tmp_path: Path, monkeypatch: pytest.MonkeyPat
     anyio.run(check)
     command = ["--home", str(tmp_path), "mcp", "dispatch"]
     file = tmp_path / "start.json"
-    for arguments in ({"request": request}, {"action": "start", "request": request, "id": None}):
+    for arguments in (*missing_fields, {"request": request}, {"action": "start", "request": request, "id": None}):
         file.write_text(json.dumps(arguments), encoding="utf-8")
         assert run([*command, "--input", str(file)]) == 2
         assert json.loads(capsys.readouterr().out)["error"]["code"] == "usage"
@@ -162,6 +166,8 @@ def test_dispatch_accepts_request_object(tmp_path: Path, monkeypatch: pytest.Mon
         "repo": str(tmp_path),
         "worktree": str(tmp_path),
         "intent": "Verify dispatch accepts a request object.",
+        "kind": "check",
+        "task": "Check the dispatch request",
     }
 
     async def check() -> None:

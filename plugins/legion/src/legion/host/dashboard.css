@@ -29,6 +29,8 @@ h2 button { font-weight:inherit }
 .guardian { color:var(--guardian) }
 .running { color:var(--running) }
 .review { color:var(--review) }
+.run-kind-sign { width:1em; height:1em; margin-inline-end:.4em; vertical-align:-.15em; fill:none; stroke:currentColor; stroke-width:1.3; stroke-linecap:round; stroke-linejoin:round }
+.run-kind-sign.id, .pill.id { color:var(--id) }
 .danger { color:var(--danger) }
 .done { color:var(--done) }
 .owner { color:var(--owner) }

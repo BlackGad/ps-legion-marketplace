@@ -41,7 +41,6 @@ class GuardianLaunch:
     working: bool | None = None  # A turn runs or has ended, as the hooks saw it. None: no hook has said.
     working_at: float = 0  # When a turn hook last wrote the state.
     turn: str = ""  # The turn that began, where the tool names its turns.
-    story_on: bool = False  # The owner's story option when this window opened.
     story: str = ""  # What the Guardian tells the dashboard about its work.
     story_at: float = 0
 
@@ -130,7 +129,6 @@ def read_guardian_launch(home: Path, launch_id: str, *, strict_io: bool = False)
                 working=working if isinstance(working, bool) else None,
                 working_at=working_at if isinstance(working_at, float) else 0.0,
                 turn=turn if isinstance(turn, str) else "",
-                story_on=data.get("storyOn") is True,
                 story=story,
                 story_at=story_at,
             )

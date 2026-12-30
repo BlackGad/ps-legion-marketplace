@@ -8,7 +8,6 @@ from stat import S_ISDIR
 
 from legion.core._home import repo_key, resolve_directory, same_path
 from legion.core._place import Place, find_place
-from legion.core._settings_io import guardian_story
 from legion.core._strategy_models import Goal, GoalList, Milestone
 from legion.core._text import text_tag
 from legion.services.artifacts._address import artifact_address
@@ -226,7 +225,8 @@ class DashboardReader:
                         guardian=run.caller,
                         project=main_checkout(run.repo) if run.repo is not None else None,
                         task_key=run.task_key,
-                        title=run.task or run.id,
+                        title=run.task if run.task and run.task.strip() else "Untitled run",
+                        kind=run.kind,
                         intent=run.intent,
                         account=run.account,
                         tool=run.tool,
@@ -260,8 +260,6 @@ class DashboardReader:
 
     def _conversations(self) -> dict[str, list[DashboardConversation]]:
         found: dict[str, list[DashboardConversation]] = {}
-        # A story saved while the option was on stays hidden once it is off.
-        stories = guardian_story(self.stores.home)
         for item in open_conversations(self.stores.sessions, self.now, partial(self._error, "sessions")):
             projects: list[Path] = []
             damaged: list[str] = []
@@ -283,8 +281,8 @@ class DashboardReader:
                     launch=item.launch.launch_id,
                     window=not item.launch.open_chat,
                     working=item.launch.working,
-                    story=item.launch.story or None if stories else None,
-                    story_at=datetime.fromtimestamp(item.launch.story_at, UTC) if stories and item.launch.story else None,
+                    story=item.launch.story or None,
+                    story_at=datetime.fromtimestamp(item.launch.story_at, UTC) if item.launch.story else None,
                 )
             )
         return found

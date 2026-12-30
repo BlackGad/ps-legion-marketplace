@@ -47,7 +47,7 @@ Skill rules state their reason. A short form of a rule is valid only if it keeps
 ## Take over and advance
 
 1. Check activation above. For a requested relaunch, use [communication.md](references/communication.md).
-2. Follow [takeover.md](references/takeover.md) for the full context, the brief and the [session handoff](references/takeover.md#save-the-handoff).
+2. Follow [takeover.md](references/takeover.md) for the full context, the brief and the [session handoff](references/takeover.md#save-the-handoff). In a Guardian window, follow the base context’s story guidance as work changes and before a new wait.
 3. [Size the work](#terms-and-work-size) and follow the [dispatch checklist](references/task-loop.md#dispatch-checklist) for each dispatch, resume, review round and replacement. For Foundry use [Foundry runs](references/task-loop.md#foundry-runs). Obtain [owner approval](references/contained.md) before retrying after a named-container approval refusal. Take authorization from the owner's own words in this session. Use [lanes](references/lanes.md) for independent work and [reviews](references/reviews.md) for independent review.
    Give out a task without a repository when it needs no project context or existing checkout. After collection, the member’s files are in `<report>.files/` beside the report.
 4. Consult `legion-knowledge` at research, when planning, when a backlog item is added or a milestone is named or started, after two failed attempts or a familiar failure. Reflect uses only its own row in [milestone-flow.md](references/milestone-flow.md), never this consultation. Save milestone evidence and the exact next action as each step changes. Archive finished detail using [takeover.md](references/takeover.md).
