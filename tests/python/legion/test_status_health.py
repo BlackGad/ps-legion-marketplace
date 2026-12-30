@@ -1,5 +1,7 @@
 import json
+import socket
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import nullcontext
 from datetime import datetime, time, timedelta
 from importlib.metadata import version
 from pathlib import Path
@@ -22,6 +24,7 @@ from legion.cli._page_builders import _open_status
 from legion.cli._status_commands import run_page_command
 from legion.cli._status_page import StatusPage
 from legion.core import _service_contract
+from legion.core._home import settings_path
 from legion.core._run import RunResult
 from legion.reports._report import Reading
 from legion.reports._status import StatusReport
@@ -820,16 +823,21 @@ def test_status_reports_post_unavailable_and_the_running_service_version(tmp_pat
     assert report.legion.post == "Unavailable"
 
 
-def test_status_reports_a_port_fallback_while_service_is_running(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    warning = "At the last start port 49152 was taken or blocked. Using port 49153."
-    monkeypatch.setattr(HostClient, "health", lambda host: running(host).model_copy(update={"port_warning": warning}))
+def test_status_reports_a_saved_port_that_cannot_be_bound(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    path = settings_path(tmp_path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text('{"schemaVersion":1,"agents":[],"service_port":49152}', encoding="utf-8")
+    monkeypatch.setattr(socket, "create_connection", Mock(return_value=nullcontext()))
+    error = "Port 49152 is taken or blocked, so Legion is not running. Choose another port in Options."
     report = StatusReport(Stores(tmp_path)).read().data
     [issue] = report.issues
     assert issue.code == "service.port_unavailable"
-    assert issue.message == warning
-    assert report.legion.service.state == "running"
+    assert issue.message == error
+    assert report.legion.service.state == "stopped"
     output = CliRunner().invoke(main, ["--home", str(tmp_path), "status"])
-    assert warning in output.output
+    assert error in output.output
+    monkeypatch.setattr(HostClient, "health", running)
+    assert StatusReport(Stores(tmp_path)).read().data.issues == []
 
 
 @pytest.mark.parametrize("columns", [100, 80, 40])

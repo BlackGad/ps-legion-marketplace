@@ -243,7 +243,7 @@
       "type": "integer"
     },
     "service_port": {
-      "description": "Loopback port for the next service start. Omit for automatic.",
+      "description": "Loopback port for the service. Omit for automatic.",
       "maximum": 65535,
       "minimum": 1024,
       "type": "integer"

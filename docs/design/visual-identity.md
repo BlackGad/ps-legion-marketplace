@@ -1000,7 +1000,7 @@ Service ────────────────────────
 - The help line stands below the current row and starts in the same column for every option. After a change of a tool's option the page says "Counts from the next start."
 - A saved choice that the tool no longer knows is shown as its default in sand, with "Your earlier choice is gone." The next change of that tool and role removes the note. An invalid member mode is a settings error.
 - Enter on "Keep finished letters" asks for the days with the present number filled in. When fewer days would delete letters, the [red box](#the-danger-box) shows how many and their size.
-- Enter on Port asks for the number for the next service start. Clear it to choose Automatic. If browsers block the number, the editor asks for a different one. If the last service start fell back to another port, the row shows both ports.
+- Enter on Port asks for the number to use. Clear it to choose Automatic. If browsers block the number, the editor asks for a different one. Saving restarts the service through its login entry and shows the new port or the result of the attempt. A taken or reserved port leaves the service stopped and appears as an error in Status.
 
 ## The quiet style of the dashboard
 
