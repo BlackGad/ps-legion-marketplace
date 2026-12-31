@@ -100,11 +100,6 @@ class SessionStore:
     def _write_session(self, session: Session, *, previous: bytes | None = None) -> None:
         path = self._record_path(session.id, "session.json")
 
-        def unchanged() -> bool:
-            with suppress(FileNotFoundError):
-                return _files.read_bytes(path) == previous
-            return False
-
         if not path.parent.is_dir():
             raise ValueError(f"session {session.id} is missing")
         data = {
@@ -115,7 +110,7 @@ class SessionStore:
             "title_by_owner": session.title_by_owner,
             "pinned": session.pinned,
         }
-        _files.write_bytes(path, (json.dumps(data, indent=2) + "\n").encode(), keep_mode=False, verify=unchanged if previous is not None else None)
+        _files.write_bytes(path, (json.dumps(data, indent=2) + "\n").encode(), keep_mode=False, verify=None if previous is None else _files.unchanged(path, previous))
 
     def edit_session(self, session_id: str, edit: Callable[[Session], Session]) -> Session | None:
         while True:
@@ -267,10 +262,9 @@ class SessionStore:
         return replace(conversation, last_activity=datetime.fromtimestamp(path.stat().st_mtime, UTC))
 
     def discard_unstarted_conversation(self, session_id: str, conversation: Conversation) -> None:
-        with suppress(FileNotFoundError):
+        with suppress(FileNotFoundError, _files.FileChangedError):
             path = self._conversation_path(session_id, conversation.id)
-            if Conversation.read(path) == conversation:
-                _files.delete_file(self._conversation_path(session_id, conversation.id), missing_ok=True)
+            _files.delete_file(path, missing_ok=True, verify=lambda: Conversation.read(path) == conversation)
 
     def touch_conversation(self, session_id: str, conversation_id: str) -> None:
         if session_id and conversation_id:

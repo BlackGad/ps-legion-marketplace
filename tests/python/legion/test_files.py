@@ -6,6 +6,7 @@ import tempfile
 import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+from functools import partial
 from pathlib import Path
 from typing import IO, Any
 
@@ -77,6 +78,29 @@ def released_after_the_first_refusal(monkeypatch: pytest.MonkeyPatch, release: I
 
     monkeypatch.setattr(_files, "sleep", sleep)
     return waits
+
+
+# Releases the holder in the wait with this number and saves as an editor would, so the next try finds another file.
+def edited_during_wait(monkeypatch: pytest.MonkeyPatch, release: IO[bytes], target: Path, content: bytes, number: int = 1) -> None:
+    waits: list[float] = []
+    real_sleep = time.sleep
+
+    def saved() -> bool:
+        try:
+            target.write_bytes(content)
+        except PermissionError:
+            return False
+        return True
+
+    def sleep(delay: float) -> None:
+        waits.append(delay)
+        if len(waits) == number:
+            release.write(b"1")
+            release.flush()
+            eventually(saved, "the other process to close the file", timeout=5)
+        real_sleep(delay)  # wait-ok: the component's own wait
+
+    monkeypatch.setattr(_files, "sleep", sleep)
 
 
 @pytest.fixture
@@ -154,26 +178,6 @@ def test_an_empty_folder_is_deleted_and_text_is_read_with_or_without_a_mark(tmp_
     assert _files.read_text(marked) == "plain\n"
 
 
-def test_save_keeps_an_edit_made_between_replace_attempts(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    target = tmp_path / "data"
-    target.write_bytes(b"old")
-
-    def held(source: Path, destination: Path) -> Path:
-        assert source.read_bytes() == b"new"
-        assert destination.read_bytes() == b"old"
-        raise PermissionError("file held")
-
-    def edit(_delay: float) -> None:
-        target.write_bytes(b"editor")
-
-    monkeypatch.setattr(Path, "replace", held)
-    monkeypatch.setattr("legion.core._files.sleep", edit)
-    with pytest.raises(FileChangedError, match="changed while"):
-        write_bytes(target, b"new", verify=lambda: target.read_bytes() == b"old")
-    assert target.read_bytes() == b"editor"
-    assert list(tmp_path.iterdir()) == [target]
-
-
 def test_failed_replace_preserves_the_target_and_removes_the_temp_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     target = tmp_path / "data"
     target.write_bytes(b"old")
@@ -243,6 +247,58 @@ def test_failed_fsync_keeps_the_original_and_removes_the_temp_file(tmp_path: Pat
         write_bytes(target, b"new")
     assert target.read_bytes() == b"old"
     assert list(tmp_path.iterdir()) == [target]
+
+
+@pytest.mark.integration
+@windows_only
+@pytest.mark.parametrize("number", [1, 6], ids=["first wait", "last wait"])
+@pytest.mark.parametrize("delete", [False, True], ids=["write", "delete"])
+def test_an_edit_made_during_a_wait_is_kept(target: Path, monkeypatch: pytest.MonkeyPatch, delete: bool, number: int) -> None:
+    same = _files.unchanged(target, b"old")
+    with held(target, SHARE_READ) as release:
+        edited_during_wait(monkeypatch, release, target, b"editor", number)
+        change = partial(_files.delete_file, target, verify=same) if delete else partial(write_bytes, target, b"new", verify=same)
+        with pytest.raises(FileChangedError):
+            change()
+    assert target.read_bytes() == b"editor"
+    assert list(target.parent.iterdir()) == [target]
+
+
+@pytest.mark.integration
+@windows_only
+def test_settings_saved_by_an_editor_during_the_wait_are_kept(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    target = settings_path(tmp_path)
+    target.parent.mkdir(parents=True)
+    target.write_bytes(b'{"schemaVersion": 1, "agents": []}\n')
+    edited = b'{"schemaVersion": 1, "agents": [], "servicePort": 50000}\n'
+    with held(target, SHARE_READ) as release:
+        edited_during_wait(monkeypatch, release, target, edited)
+        with pytest.raises(_settings_io.SettingsError, match="changed while"):
+            save_settings(tmp_path, settings_for())
+    assert target.read_bytes() == edited
+    assert not (tmp_path / ".legion/backup" / _settings_io.LAST_GOOD).exists()
+
+
+@pytest.mark.skipif(sys.platform == "win32" or os.geteuid() == 0, reason="needs a folder that refuses its owner")
+def test_a_refusal_outside_windows_is_reported_at_once(target: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(_files, "sleep", lambda _delay: pytest.fail("a lasting refusal must not wait"))
+    target.parent.chmod(0o500)
+    try:
+        with pytest.raises(PermissionError):
+            _files.delete_file(target)
+    finally:
+        target.parent.chmod(0o700)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows has no permission bits")
+def test_creation_bits_apply_to_new_files_only(target: Path) -> None:
+    target.chmod(0o600)
+    for keep_mode in (True, False):
+        write_bytes(target, b"new", keep_mode=keep_mode, new_mode=0o644)
+        assert stat.S_IMODE(target.stat().st_mode) == 0o600
+    created = target.with_name("created")
+    write_bytes(created, b"new", new_mode=0o644)
+    assert stat.S_IMODE(created.stat().st_mode) == 0o644
 
 
 def test_the_final_check_runs_after_staging_and_keeps_the_current_file(tmp_path: Path) -> None:

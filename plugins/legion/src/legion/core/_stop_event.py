@@ -138,7 +138,7 @@ def _registered_processes(home: Path, *, discard_stale: bool = True) -> list[psu
         elif discard_stale:
             # On Windows a process can be deleting its own registration at the same time.
             with contextlib.suppress(PermissionError):
-                _files.delete_file(registration, missing_ok=True)
+                registration.unlink(missing_ok=True)  # file-ok: a sweep tries once; the next one comes again
     return alive
 
 
@@ -182,7 +182,7 @@ def discard_crashed_launches(home: Path) -> None:
         for path in notes:
             if path.stem not in live:
                 with contextlib.suppress(OSError):
-                    _files.delete_file(path, missing_ok=True)
+                    path.unlink(missing_ok=True)  # file-ok: a sweep tries once; the next one comes again
 
 
 def has_registered_ancestor(home: Path) -> bool:

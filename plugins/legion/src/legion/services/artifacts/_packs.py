@@ -88,11 +88,11 @@ def _busy(name: str) -> ValueError:
     return ValueError(f"{name} is open in another program. Close it and try again.")
 
 
-def _write(target: Path, write: Callable[[IO[bytes]], object], *, verify: Callable[[], bool] | None = None) -> None:
+def _write(target: Path, write: Callable[[IO[bytes]], object], *, verify: Callable[[], bool] | None = None, changed: str = _TAKEN) -> None:
     try:
         _files.write_stream(target, write, verify=verify)
     except _files.FileChangedError:
-        raise ValueError(_TAKEN) from None
+        raise ValueError(changed) from None
     except PermissionError:
         raise _busy(target.name) from None
 
@@ -335,8 +335,9 @@ class Packs:
             folder = self._path(identifier)
             entries = _entries(folder)
             index = self._index(folder, entries, changing=True)
+            original = _files.read_bytes(folder / _INDEX)
             updated = self._updated(index.model_dump(), fields)
-            return self._save(folder, updated, entries, fields, changed=updated != index)
+            return self._save(folder, updated, entries, fields, changed=updated != index, original=original)
 
     def _updated(self, values: dict[str, object], fields: dict[str, object]) -> _Index:
         for key, value in fields.items():
@@ -352,9 +353,11 @@ class Packs:
             field = str(error.errors()[0]["loc"][0])
             raise ValueError(_INVALID_FIELDS[field]) from None
 
-    def _save(self, folder: Path, index: _Index, entries: dict[str, os.stat_result | None], fields: dict[str, object], *, changed: bool = True) -> dict[str, object]:
+    def _save(self, folder: Path, index: _Index, entries: dict[str, os.stat_result | None], fields: dict[str, object], *, changed: bool = True, original: bytes | None = None) -> dict[str, object]:
         if changed:
-            _write(folder / _INDEX, lambda target: target.write(index.model_dump_json(exclude_none=True).encode()))
+            # Every caller without `original` creates the index.
+            path = folder / _INDEX
+            _write(path, lambda target: target.write(index.model_dump_json(exclude_none=True).encode()), verify=_files.unchanged(path, original), changed=BUSY)
         result: dict[str, object] = {"pack": self._pack(folder, index, entries)}
         if fields.get("tags") is not None:
             result["tagsInUse"] = self.list()["tagsInUse"]

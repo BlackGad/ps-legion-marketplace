@@ -597,7 +597,7 @@ def _spawn(home: Path, request: Request, *, stdout: Path | None, log: Path, cwd:
             with suppress(OSError):
                 current = path.stat(follow_symlinks=False)
                 if stat.S_ISREG(current.st_mode) and current.st_size == 0 and os.path.samestat(original, current):
-                    _files.delete_file(path)
+                    _files.delete_file(path, verify=_files.unchanged(path, b""))
         with suppress(DispatchError, OSError, ValueError):
             _journal.fail_unclaimed(home, request.id, reason)
         raise _RefusalError(reason) from None

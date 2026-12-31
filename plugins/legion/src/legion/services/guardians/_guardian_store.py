@@ -228,13 +228,10 @@ class GuardianStore:
         if not owner_path_safe(path, self.home):
             raise ValueError(f"{guardian}/{field} must be free of links.")
 
-        def read() -> str:
+        try:
             if not stat.S_ISREG(path.stat().st_mode):
                 raise ValueError(f"{guardian}/{field} must be a regular file.")
             return _files.read_bytes(path).decode("utf-8")
-
-        try:
-            return read()
         except FileNotFoundError:
             if field == "notes.md" and profile.is_file():
                 return None

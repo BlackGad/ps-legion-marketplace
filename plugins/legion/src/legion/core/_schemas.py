@@ -68,7 +68,7 @@ def main(schema_dir: Path = Path(__file__).resolve().parents[3] / "schemas") -> 
         if path.exists() and _files.read_text(path) == content:
             print(f"skip: {name} (already done)")
         else:
-            _files.write_text(path, content, add_mode=0o644)
+            _files.write_bytes(path, content.encode("utf-8"), new_mode=0o644)
             print(f"updated: {name}")
 
 

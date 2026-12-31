@@ -88,7 +88,7 @@ async def _advance(path: Path, rendered: str, page: int, pages: int, complete: C
     if page == pages:
         await complete()
         with suppress(OSError):
-            await finish_in_thread(partial(_files.delete_file, path, missing_ok=True))
+            await finish_in_thread(partial(path.unlink, missing_ok=True))  # file-ok: one try; the next sweep removes a held snapshot
     else:
         snapshot = {"text": rendered, "next": page + 1}
         data = json.dumps(snapshot, ensure_ascii=False).encode()
@@ -105,7 +105,7 @@ def _sweep(home: Path) -> None:
                     with suppress(OSError):
                         info = entry.lstat()
                         if stat.S_ISREG(info.st_mode) and info.st_mtime <= cutoff:
-                            _files.delete_file(entry)
+                            entry.unlink()  # file-ok: a sweep tries once; the next call sweeps again
 
 
 def _split(rendered: str, budget: int) -> list[str]:

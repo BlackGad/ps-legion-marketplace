@@ -11,7 +11,7 @@ def write_generated(path: Path, text: str | bytes, executable: bool) -> bool:
     data = text.encode("utf-8") if isinstance(text, str) else text
     same = path.is_file() and _files.read_bytes(path) == data
     if not same:
-        _files.write_bytes(path, data, add_mode=stat.S_IXUSR if executable and sys.platform != "win32" else 0)
+        _files.write_bytes(path, data)
     changed = not same
     if executable and sys.platform != "win32" and not path.stat().st_mode & stat.S_IXUSR:
         path.chmod(path.stat().st_mode | stat.S_IXUSR)

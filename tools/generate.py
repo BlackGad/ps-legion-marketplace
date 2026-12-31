@@ -204,7 +204,7 @@ def main(check: bool) -> None:
             if data is None:
                 path.unlink()
             else:
-                write_bytes(path, data, keep_mode=False, add_mode=0o644)
+                write_bytes(path, data, new_mode=0o644)
             click.echo(f"{'removed' if data is None else 'updated'}: {label}")
     except (OSError, TypeError, ValueError) as error:
         raise click.ClickException(str(error)) from error

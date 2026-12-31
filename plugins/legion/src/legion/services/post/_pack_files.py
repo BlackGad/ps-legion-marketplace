@@ -170,7 +170,8 @@ class PackFiles:
                 with suppress(FileNotFoundError):
                     if not _regular(path):
                         return
+            # One try: a held pack stays queued, and the next start sweeps it too.
             for path in files:
-                _files.delete_file(path, missing_ok=True)
-            _files.delete_folder(folder)
+                path.unlink(missing_ok=True)  # file-ok: a sweep tries once
+            folder.rmdir()  # file-ok: a sweep tries once
             _sync_directory(self.root)

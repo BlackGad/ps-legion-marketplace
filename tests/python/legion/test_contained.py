@@ -1145,7 +1145,7 @@ def test_attachment_copy_allows_competing_admission(
     with ThreadPoolExecutor(max_workers=1) as executor:
         with hold_attachment_open(source) as copying:
             pending = executor.submit(dispatch.admit, "same", account=account, attachments=[source])
-            assert copying.wait(20)
+            eventually(copying.is_set, "the attachment copy to start")
             # A new reservation on this repository needs both admission locks.
             winner = dispatch.admit("same", account=account, attachments=[winner_source])
             assert not winner.skip

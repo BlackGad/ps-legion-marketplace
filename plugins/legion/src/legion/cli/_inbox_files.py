@@ -3,7 +3,6 @@ from contextlib import suppress
 from pathlib import Path
 from uuid import uuid4
 
-from legion.core import _files
 from legion.console import DangerBox, Section, View
 from legion.console._page import Page, confirm_danger
 from legion.core._home import owner_path_safe
@@ -36,7 +35,7 @@ class InboxFiles:
         self.client.inbox_save(letter_id, part.part_id, target)
         for path in previous:
             with suppress(FileNotFoundError, PermissionError):
-                _files.delete_file(path)
+                path.unlink()  # file-ok: a sweep tries once; the next opening sweeps again
         return "The file could not be opened." if self.launch(str(target)) else "Opened the file."
 
     def save(self, letter_id: str, part: Part) -> str:

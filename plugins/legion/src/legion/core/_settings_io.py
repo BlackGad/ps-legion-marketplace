@@ -131,9 +131,7 @@ def _keep_last_good(home: Path, data: bytes, *, preserve_existing: bool = False,
             destination = backup_folder(home) / LAST_GOOD
 
             def unchanged() -> bool:
-                if damaged_copy is None:
-                    return not os.path.lexists(destination)
-                return owner_file(destination, home) and _files.read_bytes(destination) == damaged_copy
+                return (damaged_copy is None or owner_file(destination, home)) and _files.unchanged(destination, damaged_copy)()
 
             if preserve_existing and not unchanged():
                 return
@@ -215,8 +213,8 @@ def restore(home: Path, repair: SettingsRepair, *, member_mode: MemberMode | Non
 
         def unchanged() -> bool:
             if repair.original is None:
-                return owner_path_safe(path, home) and not os.path.lexists(path)
-            return owner_file(path, home) and _files.read_bytes(path) == repair.original
+                return owner_path_safe(path, home) and _files.unchanged(path, None)()
+            return owner_file(path, home) and _files.unchanged(path, repair.original)()
 
         backup = _copy_for_backup(home, path, repair.original) if repair.original is not None else None
         if repair.original is not None and backup is None:
@@ -285,14 +283,16 @@ def save_locked(home: Path, settings: PersonalisationSettings) -> None:
     text = settings.model_dump_json(by_alias=True, exclude_none=True, indent=2) + "\n"
     data = text.encode()
     source = settings_path(home)
+    target = source.resolve()
+    original = _files.read_if_present(target)
     document = _retired_document(source)
     creating = document is None and not os.path.lexists(source)
     notices: tuple[str, ...] = ()
     if document is None:
-        _replace(source.resolve(), data)
+        _replace(target, data, _files.unchanged(target, original))
     elif not (notices := _replace_retired(home, source, document, data)):
         data = (json.dumps(json.loads(text) | document.retired, indent=2) + "\n").encode()
-        _replace(source.resolve(), data, lambda: _files.read_bytes(source) == document.original)
+        _replace(target, data, _files.unchanged(target, document.original))
     _keep_last_good(home, data, preserve_existing=creating)
     for message in notices:
         print(message, file=sys.stderr)
@@ -301,7 +301,7 @@ def save_locked(home: Path, settings: PersonalisationSettings) -> None:
 def _replace_retired(home: Path, path: Path, document: _validate.PersonalisationDocument, data: bytes) -> tuple[str, ...]:
     if not owner_file(path, home) or (backup := _copy_for_backup(home, path, document.original)) is None:
         return ()
-    _replace(path, data, lambda: owner_path_safe(path, home) and _files.read_bytes(path) == document.original, backup=backup, keep_mode=True)
+    _replace(path, data, lambda: owner_path_safe(path, home) and _files.unchanged(path, document.original)(), backup=backup, keep_mode=True)
     return tuple(_validate.RETIRED_SETTINGS[name] for name in document.retired)
 
 

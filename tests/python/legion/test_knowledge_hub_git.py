@@ -1,10 +1,17 @@
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
 
 from legion.services.installation import _knowledge_hub
+from test_files import (
+    SHARE_READ,
+    edited_during_wait,
+    held,
+    windows_only,
+)
 
 GIT = shutil.which("git") or "git"
 needs_git = pytest.mark.skipif(GIT == "git" and shutil.which("git") is None, reason="git is not installed")
@@ -115,3 +122,38 @@ def test_missing_git_prints_one_line_and_continues(tmp_path: Path, monkeypatch: 
     _knowledge_hub.initialize(tmp_path, lines)
     assert [line for line in lines if "git" in line] == ["knowledge: git is not installed, so the hub has no history yet (knowledge still works)"]
     assert _knowledge_hub.hub_status(tmp_path) == "ready"
+
+
+@pytest.mark.integration
+@windows_only
+@needs_git
+def test_a_hub_file_saved_by_an_editor_during_the_wait_is_kept(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    ignore = tmp_path / ".legion/knowledge/.gitignore"
+    ignore.parent.mkdir(parents=True)
+    ignore.write_bytes(b"first\n")
+    with held(ignore, SHARE_READ) as release:
+        edited_during_wait(monkeypatch, release, ignore, b"first\nmine\n")
+        with pytest.raises(OSError, match="changed while"):
+            _knowledge_hub.initialize(tmp_path, [])
+    assert ignore.read_bytes() == b"first\nmine\n"
+
+
+@pytest.mark.integration
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows has no permission bits and needs a privilege for links")
+@needs_git
+@pytest.mark.parametrize("linked", [False, True], ids=["private file", "link"])
+def test_a_hub_file_keeps_its_mode_and_a_link_is_not_replaced(tmp_path: Path, linked: bool) -> None:
+    ignore = tmp_path / ".legion/knowledge/.gitignore"
+    ignore.parent.mkdir(parents=True)
+    real = tmp_path / "ignored" if linked else ignore
+    real.write_bytes(b"first\n")
+    real.chmod(0o600)
+    if linked:
+        ignore.symlink_to(real)
+        with pytest.raises(_knowledge_hub.KnowledgeError):
+            _knowledge_hub.initialize(tmp_path, [])
+        assert ignore.is_symlink()
+    else:
+        _knowledge_hub.initialize(tmp_path, [])
+        assert ignore.read_bytes() == b"first\n.sessions/\n"
+    assert real.stat().st_mode & 0o777 == 0o600

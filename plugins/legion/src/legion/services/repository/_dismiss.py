@@ -53,7 +53,8 @@ from legion.services.strategy._read import StrategyError
 
 
 def _undo_edits(path: Path, edits: list[ExternalEdit]) -> None:
-    original = read_optional(path).replace("\r\n", "\n")
+    data = _files.read_if_present(path)
+    original = "" if data is None else decode_text(data)[0].replace("\r\n", "\n")
     text = original
     created = False
     for edit in reversed(edits):
@@ -66,9 +67,9 @@ def _undo_edits(path: Path, edits: list[ExternalEdit]) -> None:
         created |= edit.created
     if text != original:
         if created and not text:
-            _files.delete_file(path)
+            _files.delete_file(path, verify=_files.unchanged(path, data))
         else:
-            write_text(path, text)
+            write_text(path, text, data)
 
 
 def _rules_files(repo: Path) -> set[Path]:
@@ -87,10 +88,11 @@ def _remove_rules(path: Path, section: re.Pattern[str], history: list[ExternalEd
         _undo_edits(path, history)
     if not path.is_file():
         return
-    original, format = decode_text(_files.read_bytes(path))
+    data = _files.read_bytes(path)
+    original, format = decode_text(data)
     text = section.sub("", original)
     if text != original:
-        _files.write_bytes(path, encode_text(text, format))
+        _files.write_bytes(path, encode_text(text, format), verify=_files.unchanged(path, data))
 
 
 def _ignore_step(path: Path, target: str, edits: list[ExternalEdit], lines: tuple[str, ...]) -> Step | None:
