@@ -71,6 +71,7 @@ from legion.services.accounts._accounts import AccountError, get_tool
 from legion.services.accounts._launchers import LauncherError, target
 from legion.services.context._pack import container_member_skill_dirs
 from legion.services.dispatch import (
+    _agreed,
     _attachments,
     _brief_paths,
     _contained,
@@ -1042,7 +1043,8 @@ def _admit(stores: Stores, request: Request, caller: GuardianLaunch | None, *, c
                     selector = previous["worker"] if previous is not None else worker.selector
                     container = _preflight_contained(home, request, agent, selector, previous)
                 checkout = generated or request._checkout
-                snapshot = staged.enter_context(_attachments.stage(home, repo or checkout, checkout, request.attachments, progress=copy_progress))
+                agreed = _agreed.find(request.repo, request.task_key)
+                snapshot = staged.enter_context(_attachments.stage(home, repo or checkout, checkout, request.attachments, agreed=agreed, progress=copy_progress))
             except (
                 DispatchError,
                 _attachments.AttachmentError,

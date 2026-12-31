@@ -127,6 +127,8 @@ For every settled run, open or already closed, leave the milestone’s stored st
 
 ### Dispatch attachments
 
+A run with a `task_key` gets the artifact files of its task, milestone and goal by itself, as `agreed-` files; do not list them again. When the receipt warns that agreed files were not supplied, tell the member what is missing or attach it. Other runs need them listed.
+
 For builds and reviews, supply needed ignored, untracked or external files through the `attachments` list inside `request`. Replace their paths in the brief with inbox basenames and tell the member to read them from `LEGION_INBOX`. Use checkout-relative paths for inputs in the admitted commit. Every placement gets a one-commit checkout. When a review requires comparison, attach the scoped base-to-reviewed diff and any needed base evidence, then name them under Review inputs. Attach an exact history extract when the task needs it and keep unrelated history out of the brief. Fill `{ATTACHMENT_BASENAMES}` where the template includes it and drop the attachment line when there are no attachments. Never attach private gate scripts (`.legion/scripts/`): members run the tracked check named in the brief. Before dispatch or resume, if the member will lack a needed live strategy read or other host record, hand it over as a [host-facts dump](#host-facts-dump) rather than pasting it into the brief. Keep owner notes and private state files, such as the handoff, out of these inputs; the records a task needs, such as a backlog item's companion text or a milestone's history file, are allowed.
 
 #### Host facts dump
