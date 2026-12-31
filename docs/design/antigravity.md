@@ -21,21 +21,12 @@ The owner installs the CLI and runs `agy login`. One [fixed profile](tools.md#on
 
 For `agy usage --json`, the helper forwards stdout on success and checks stderr for the sign-out message only on exit 1. The reader shows each group's weekly and five-hour windows, including percentages without reset times. Empty groups add no rows. Group names do not identify individual models for a dispatch block.
 
-## Options
-
-Both modes set `useG1Credits` to false through `--settings`. Full access adds the run as a workspace with `--add-dir <run>` and skips prompts with `--dangerously-skip-permissions`. It assumes a trusted login. There is no verified per-run switch to disable separately configured plugins or MCP servers.
-
-Limited suits reviews and small edits. Legion [commits Limited builds](safety.md#the-places-a-member-writes).
-
 ## Limits
 
-Limited keeps only the checkout as a workspace. Adding the whole run would let Auto mode write beside the brief. Legion sets `toolPermission` to `request-review` and `allowNonWorkspaceAccess` to false. It rejects ambiguous folder patterns and leaves the ask list empty.
+Only Full access runs. It gives the member the owner's rights, adds the run with `--add-dir <run>`, skips prompts with `--dangerously-skip-permissions` and sets `useG1Credits` to false through `--settings`. There is no verified per-run switch to disable separately configured plugins or MCP servers.
 
-- Allow `read_file` for the run and the two packaged skill folders. Ignore extra `readable` paths.
-- Allow `write_file` only for the run's `repo`, `out` and `tmp` folders present in `writable`. Folder rules include descendants. No package cache grants are needed because commands are blocked.
-- Deny `command(*)`, `mcp(*)`, `read_url(*)` and `execute_url(*)`.
-- On macOS and Linux, deny `write_file(/tmp)` and `write_file(/private/tmp)`. Omit each denial whose folder contains the run because a denial overrides even a narrower grant.
+Dispatch refuses Limited before starting a member, whether the choice is global or saved for Antigravity. In macOS trials, agy 1.6.7 blocked commands and writes to the run root, `/tmp` and its own folder. It still wrote outside the grants in the user's temporary folder, in `/var/tmp` and in new folders under the home folder and `~/git`.
 
-**Known gaps.** Trials with agy 1.6.7 on macOS only confirmed that commands and writes outside the grants were refused with these rules. Without the explicit temp denials, agy could write in `/private/tmp`. The member reported explicit command and temp refusals. The command refusal still returned exit 0, JSON status `SUCCESS` and empty stderr.
+Setting `allowNonWorkspaceAccess` to false, specifying `trustedWorkspaces` and giving the run its own `TMPDIR` did not prevent those writes. Named denials worked, but denying `write_file(*)` overrode even explicit grants. Setting `toolPermission` to `strict` blocked every read even with `read_file(*)` allowed. See [issue #687](https://github.com/BlackGad/ps-legion-marketplace/issues/687).
 
-Another outside write stopped the run immediately. Headless mode could not prompt for `write_file`, so agy reported an automatic denial on stderr and exited 0 without a report. The prompt warns about that outcome before giving the task.
+A refused command still produced exit 0, JSON status `SUCCESS` and empty stderr. Check the report for refused actions.

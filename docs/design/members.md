@@ -114,7 +114,7 @@ environment, so either one alone is enough to apply the boundary.
   it without Legion's MCP server, on fresh and resumed launches in every
   placement. Overseer launches keep the server. For [Antigravity](antigravity.md#limits),
   Legion installs no server. Keep separately configured Legion integrations
-  out of that login. Limited denies MCP calls.
+  out of that login.
 - **Bridge.** `legion mcp` refuses member startup, help and tool calls
   before selecting a home, reading an input file or running a tool.
 - **One refusal for every command.** The root `legion` group refuses a

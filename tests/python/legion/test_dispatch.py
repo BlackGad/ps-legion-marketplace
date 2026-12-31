@@ -3058,32 +3058,37 @@ def test_a_foundry_member_gets_its_provider_file_and_it_is_removed_afterwards(di
     assert not list((dispatch.home / ".legion" / "temp").glob("copilot-providers-*.json"))
 
 
-def test_antigravity_collects_refusals(dispatch: DispatchBench, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.fixture
+def antigravity(dispatch: DispatchBench, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> DispatchBench:
     write_shim(tmp_path, "agy", Path(__file__).with_name("fake_agy.py"))
     monkeypatch.setenv("PATH", str(tmp_path) + os.pathsep + os.environ["PATH"])
     (Path.home() / "fixed-login").touch()
-    path = _home.settings_path(dispatch.home)
-    settings = json.loads(path.read_bytes())
-    settings["member_mode"] = "Limited"
-    path.write_text(json.dumps(settings), encoding="utf-8")
-    runner = CliRunner()
-    prefix = ["--home", str(dispatch.home), "account"]
-    added = runner.invoke(main, [*prefix, "add", "agy", "agy-a", "--yes"])
+    added = CliRunner().invoke(main, ["--home", str(dispatch.home), "account", "add", "agy", "agy-a", "--yes"])
     assert added.exit_code == 0, added.output
     assert not (dispatch.home / ".legion/agents/agy-a").exists()
-    agent = configured_accounts(dispatch.home)[-1]
+    return dispatch
+
+
+@pytest.mark.parametrize("saved", [{"member_mode": "Limited"}, {"tool_options": {"member": {"agy": {"mode": "Limited"}}}}], ids=["global", "tool"])
+def test_antigravity_refuses_limited(antigravity: DispatchBench, saved: dict[str, object]) -> None:
+    path = _home.settings_path(antigravity.home)
+    path.write_text(json.dumps(json.loads(path.read_bytes()) | saved), encoding="utf-8")
+    read_contexts(antigravity.home, antigravity.launch)
+    antigravity.refuse("limited", "Antigravity CLI cannot run a Limited member. Choose another tool, or Full access for Antigravity CLI.", tool="agy")
+    assert _journal.get(antigravity.home, "limited") is None
+    assert not (Path.home() / "agy-started").exists()
+
+
+def test_antigravity_collects_report(antigravity: DispatchBench, monkeypatch: pytest.MonkeyPatch) -> None:
+    agent = configured_accounts(antigravity.home)[-1]
     monkeypatch.delenv("FAKE_AGY_USAGE", raising=False)
-    assert check_account(dispatch.home, agent).reason == "not signed in"
-    signed_in = runner.invoke(main, [*prefix, "signin", "agy-a"])
+    assert check_account(antigravity.home, agent).reason == "not signed in"
+    signed_in = CliRunner().invoke(main, ["--home", str(antigravity.home), "account", "signin", "agy-a"])
     assert signed_in.exit_code == 0, signed_in.output
     monkeypatch.setenv("FAKE_AGY_USAGE", str(PLUGIN_ROOT.parents[1] / "tests/fixtures/limits/agy-usage.json"))
-    assert check_account(dispatch.home, agent).state == "current"
-    python_folder = tmp_path / "managed Python"
-    python_folder.mkdir()
-    monkeypatch.setenv("UV_PYTHON_INSTALL_DIR", str(python_folder))
-    read_contexts(dispatch.home, dispatch.launch)
-    dispatch.admit("small-edit", tool="agy", model="gemini-4-neon-low")
-    result = dispatch.wait("small-edit")
+    assert check_account(antigravity.home, agent).state == "current"
+    read_contexts(antigravity.home, antigravity.launch)
+    antigravity.admit("task", tool="agy", model="gemini-4-neon-low")
+    result = antigravity.wait("task")
     assert result.returncode == 0, result.stdout
-    assert (dispatch.temp / "small-edit.md").read_text(encoding="utf-8") == "Command refused"
-    assert (dispatch.worktree / "edit.txt").read_bytes() == b"edit"
+    assert (antigravity.temp / "task.md").read_text(encoding="utf-8") == "Task complete"

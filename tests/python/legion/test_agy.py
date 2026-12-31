@@ -39,28 +39,3 @@ def test_full_access_and_resume(monkeypatch: pytest.MonkeyPatch, capsys: pytest.
     monkeypatch.setattr("sys.stdin", StringIO(json.dumps(request | {"resume": "previous"})))
     with pytest.raises(SystemExit, match="resume"):
         runpy.run_path(script, run_name="__main__")
-
-
-@pytest.mark.parametrize(
-    ("platform", "folder", "denied"),
-    [
-        ("darwin", "runs/task", ["write_file(/tmp)", "write_file(/private/tmp)"]),
-        ("linux", "tmp/task", ["write_file(/private/tmp)"]),
-        ("darwin", "private/tmp/task", ["write_file(/tmp)"]),
-        ("win32", "runs/task", []),
-    ],
-)
-def test_limited_permissions(monkeypatch: pytest.MonkeyPatch, platform: str, folder: str, denied: list[str]) -> None:
-    member = runpy.run_path(str(tool_file("agy", "member.py")))
-    run = Path("/") / folder
-    writes = [str(run / name) for name in ("repo", "out", "tmp")]
-    request = {"run": str(run), "member_skills": ["/skills"], "model": None, "resume": None, "readable": ["/python"], "writable": [*writes, f"{run}-cache"]}
-    with monkeypatch.context() as patch:
-        patch.setattr("sys.platform", platform)
-        args = member["start"](request, member["MemberOptions"](mode="Limited"))["args"]
-    rules = json.loads(args[args.index("--settings") + 1])["permissions"]
-    assert set(rules["deny"]) == {"command(*)", "mcp(*)", "read_url(*)", "execute_url(*)", *denied}
-    assert set(rules["allow"]) == {f"read_file({run})", "read_file(/skills)", *(f"write_file({path})" for path in writes)}
-    assert "--add-dir" not in args
-    assert "repo, out and tmp" in args[1]
-    assert "without a report" in args[1]

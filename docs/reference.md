@@ -715,7 +715,7 @@ Use `wait` and the `dispatch` tool's `progress`, `collect` and `close` actions a
 
 ### Member placement
 
-Antigravity CLI runs fresh tasks on this computer only. Limited denies commands, MCP and URL tools, so it suits reviews and small edits. Check the report for refused actions even when the run succeeds. [Antigravity limits](design/antigravity.md#limits)
+[Antigravity CLI](design/antigravity.md#limits) runs fresh tasks on this computer with Full access only. A global or per-tool Limited choice stops dispatch before the member starts. Choose another tool if the task requires Limited. Check the report for refused actions even when the run succeeds.
 
 Choose placement per account. A repository can use all three. Only local accounts can lead overseers. Foundry and custom programs use local placement. Claude Code, Codex and Copilot members run locally, in containers or on Windows, Linux and macOS SSH workers.
 
