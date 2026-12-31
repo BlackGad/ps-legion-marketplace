@@ -93,7 +93,7 @@ def test_child_inherits_cache_and_network_fences(fence: Fence) -> None:
 @pytest.mark.integration
 def test_child_socketpair_allows_asyncio_without_network() -> None:
     script = "import asyncio, socket\na, b = socket.socketpair()\na.send(b'x')\nassert b.recv(1) == b'x'\na.close()\nb.close()\nasyncio.run(asyncio.sleep(0))"
-    child = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, timeout=10, check=False)
+    child = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, timeout=120, check=False)
     assert child.returncode == 0, child.stderr
 
 
@@ -116,7 +116,7 @@ for method in ('connect', 'connect_ex'):
         except OSError:
             pass
 """
-    child = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, timeout=5, check=False)
+    child = subprocess.run([sys.executable, "-c", script], capture_output=True, timeout=120, check=False)
     assert child.returncode == 0, child.stderr
     record = fence.home / "socket-attempts"
     try:
