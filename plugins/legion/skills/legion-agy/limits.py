@@ -4,7 +4,8 @@ import json
 import subprocess
 import sys
 import time
-from typing import TYPE_CHECKING
+from concurrent.futures import ThreadPoolExecutor
+from typing import TYPE_CHECKING, IO
 
 if TYPE_CHECKING:
     from legion.services.accounts._account_command import AccountCommand
@@ -62,20 +63,28 @@ def read_pipe(pipe: Stdio) -> Measurement:
     return Measurement(rows, time.time(), {})
 
 
+def read_bounded(stream: IO[bytes], process: subprocess.Popen[bytes], limit: int) -> bytes:
+    data = stream.read(limit + 1)
+    if len(data) > limit:
+        process.kill()
+        sys.exit(1)
+    return data
+
+
 if __name__ == "__main__":
-    # The shared reader sees only stdout. Sign-out is reported on stderr.
     limit = int(sys.argv[1])
-    with subprocess.Popen(json.loads(sys.argv[2]), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as process:  # noqa: S603 - Selected tool and fixed arguments.
+    with subprocess.Popen(json.loads(sys.argv[2]), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as process:  # noqa: S603 - Selected tool and fixed arguments.
         assert process.stdout is not None
-        output = process.stdout.read(limit + 1)
-        if len(output) > limit:
-            process.kill()
-            sys.exit(1)
+        assert process.stderr is not None
+        # Drain both pipes together so a full warning stream cannot block the reply.
+        with ThreadPoolExecutor(max_workers=1) as reader:
+            warnings = reader.submit(read_bounded, process.stderr, process, limit)
+            output = read_bounded(process.stdout, process, limit)
+            error = warnings.result()
         code = process.wait()
-        if code == 1 and b"Please sign in to view account usage" in output:
+        if code == 1 and b"Please sign in to view account usage" in error:
             print('{"signedIn":false}')
         elif code:
             print('{"status":"ERROR"}')
         else:
-            json.loads(output)
             sys.stdout.buffer.write(b" ".join(output.splitlines()) + b"\n")

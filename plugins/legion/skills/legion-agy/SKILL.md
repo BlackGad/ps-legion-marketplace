@@ -11,10 +11,6 @@ In member mode, follow only the [member contract](../legion-member/SKILL.md) and
 
 ## Owner operations
 
-- For setup, use the [installation hint](references/install.md) and [account guide](references/accounts.md). The owner installs and signs in. One local account shares the computer login's settings, history and quota.
+- Follow the [installation](references/install.md) and [account](references/accounts.md) guides for setup.
 - Check [capacity by model group](references/limits.md) before choosing the account.
-- Follow the [run guide](references/run.md) for a fresh local task. Limited suits reviews and small edits because the member cannot run commands. Full access gives it the owner's rights.
-
-## Stop and verification
-
-Choose another tool for a Guardian, container, worker, Foundry deployment or continued session. Check the report for refusals and missing work even on success. A denied command can leave a successful exit and no warning.
+- Use the [run guide](references/run.md) to dispatch and verify a fresh local task. Choose another tool for a Guardian, container, worker, Foundry deployment or continued session.

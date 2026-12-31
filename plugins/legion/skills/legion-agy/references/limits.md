@@ -1,7 +1,5 @@
 # Quota by model group
 
-Use `legion limits --id agy-a --details` to see the five-hour and weekly percentages left for each group. Models within a group share both windows. The compact table takes the first matching window for the known groups. Use details to compare groups.
+Use `legion limits --id agy-a --details` to compare the five-hour and weekly percentages left across groups. For `not signed in`, ask the owner to [sign in](accounts.md).
 
-Legion reads `agy usage --json`. A missing reset time leaves the percentage visible. A group without buckets contributes no rows. A signed-out reply gives `not signed in`. Ask the owner to [sign in](accounts.md).
-
-The reply gives no verified login identity or mapping from model flags to buckets. A spent group does not block the account. Choose a model with capacity under the owner's routing rules.
+A spent group does not block the account. Check which group covers the requested model and choose one with capacity under the owner's routing rules.

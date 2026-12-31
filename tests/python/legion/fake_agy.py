@@ -15,6 +15,7 @@ if __name__ == "__main__":
     elif args == ["usage", "--json"]:
         if not (fixture := os.environ.get("FAKE_AGY_USAGE")):
             sys.exit("Error: Please sign in to view account usage. Launch the CLI without arguments to sign in.")
+        print("Warning: check for updates later.", file=sys.stderr)
         sys.stdout.buffer.write(Path(fixture).read_bytes())
     elif args[:1] == ["-p"]:
         run = Path(os.environ["LEGION_TASK"]).parent
@@ -22,7 +23,7 @@ if __name__ == "__main__":
         assert not sys.stdin.read()
         assert str(run / "brief.md") in args[1]
         assert "refused" in args[1]
-        assert args[args.index("--add-dir") + 1] == str(run)
+        assert "--add-dir" not in args
         assert args[args.index("--model") + 1] == "gemini-4-neon-low"
         assert args[args.index("--output-format") + 1] == "json"
         assert "--no-server" in args
@@ -32,11 +33,11 @@ if __name__ == "__main__":
         assert settings["allowNonWorkspaceAccess"] is False
         assert settings["toolPermission"] == "request-review"
         rules = settings["permissions"]
-        assert rules["deny"] == ["command(*)", "mcp(*)", "read_url(*)", "execute_url(*)"]
+        assert {"command(*)", "mcp(*)", "read_url(*)", "execute_url(*)"} <= set(rules["deny"])
         assert not rules["ask"]
         assert {f"read_file({run})", *(f"write_file({run / name})" for name in ("repo", "out", "tmp"))} <= set(rules["allow"])
-        assert f"read_file({os.environ['UV_PYTHON_INSTALL_DIR']})" in rules["allow"]
-        assert f"write_file({os.environ['UV_CACHE_DIR']})" in rules["allow"]
+        assert f"read_file({os.environ['UV_PYTHON_INSTALL_DIR']})" not in rules["allow"]
+        assert f"write_file({os.environ['UV_CACHE_DIR']})" not in rules["allow"]
         for skill in ("legion-member", "legion-agy"):
             folder = Path(__file__).resolve().parents[3] / "plugins/legion/skills" / skill
             assert str(folder / "SKILL.md") in args[1]

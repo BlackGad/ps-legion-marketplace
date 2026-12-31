@@ -2,7 +2,7 @@
 
 **Built** for local Codex, Copilot CLI and Claude Code members on Windows, macOS and Linux.
 
-[Antigravity CLI](antigravity.md#limits) also supports both modes locally. Its Limited members cannot run commands. The macOS trial confirmed a command refusal and a written report.
+[Antigravity CLI](antigravity.md#limits) also supports both modes locally. Its Limited members cannot run commands and receive no package cache grants.
 
 A [member](members.md) works without a person beside it. With Full access, one wrong command can reach everything the owner's login can reach. Limits narrow this for members on the owner's computer.
 
