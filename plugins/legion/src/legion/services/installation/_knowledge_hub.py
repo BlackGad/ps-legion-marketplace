@@ -153,11 +153,11 @@ def _track(home: Path, hub: Path, lines: list[str]) -> bool:
     if not own:
         _run(hub, "init")
     ignore = hub / ".gitignore"
+    if not owner_path_safe(ignore, home):  # Git does not follow a linked ignore file, and replacing it would drop the link.
+        raise KnowledgeError(UNSAFE_HUB)
     original = _files.read_if_present(ignore)
     existing = original or b""
     if b".sessions/" not in existing.splitlines():
-        if not owner_path_safe(ignore, home):  # Replacing a link would drop it.
-            raise KnowledgeError(UNSAFE_HUB)
         separator = b"" if not existing or existing.endswith(b"\n") else b"\n"
         _files.write_bytes(ignore, existing + separator + b".sessions/\n", new_mode=0o644, verify=_files.unchanged(ignore, original))
     if not _has_identity(hub):

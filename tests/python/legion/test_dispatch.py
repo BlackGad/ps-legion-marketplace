@@ -2419,6 +2419,25 @@ def test_failed_start_is_terminal_and_leaves_worktree_available(dispatch: Dispat
     assert dispatch.wait("next").returncode == 0
 
 
+def test_an_output_held_after_a_failed_start_gets_one_delete_try(dispatch: DispatchBench, monkeypatch: pytest.MonkeyPatch) -> None:
+    log = dispatch.temp / "first.md.log"
+    unlink = Path.unlink
+    tries = []
+
+    def held_once(path: Path, missing_ok: bool = False) -> None:
+        if path == log:
+            tries.append(path)
+            if len(tries) == 1:
+                raise PermissionError("file is open")
+        unlink(path, missing_ok=missing_ok)
+
+    monkeypatch.setattr(Path, "unlink", held_once)
+    with external_dispatch("spawner", "failed fake spawn failure"), pytest.raises(DispatchError, match="runner did not start: fake spawn failure"):
+        dispatch.admit("first")
+    assert tries == [log]
+    assert log.exists()
+
+
 @pytest.mark.parametrize("failure", ["expired", "account changed", "launcher error", "before-start stop"])
 def test_runner_rechecks_its_reservation(
     dispatch: DispatchBench,

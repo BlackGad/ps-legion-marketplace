@@ -215,7 +215,7 @@ class Packs:
             raise PackNotFoundError(_NO_PACK)
         return path
 
-    def _index(self, folder: Path, entries: dict[str, os.stat_result | None], *, changing: bool) -> _Index:
+    def _index(self, folder: Path, entries: dict[str, os.stat_result | None], *, changing: bool) -> tuple[_Index, bytes]:
         try:
             if _INDEX not in entries:
                 raise NotRegularFileError
@@ -229,7 +229,7 @@ class Packs:
             raise ValueError(f"The index of artifact {folder.name} is damaged.{note}") from None
         if changing and None in entries.values():
             raise _entry_problem(folder)
-        return index
+        return index, data
 
     @staticmethod
     def _pack(folder: Path, index: _Index, entries: dict[str, os.stat_result | None], *, versions: bool = False) -> dict[str, object]:
@@ -262,7 +262,7 @@ class Packs:
                     entries = _entries(folder)
                     if not _populated(entries):
                         break
-                    index = self._index(folder, entries, changing=False)
+                    index, _ = self._index(folder, entries, changing=False)
                     pack = self._pack(folder, index, entries, versions=versions)
                     if identifier is None or folder.name == identifier:
                         packs.append((not index.pinned, _key(index.title), folder.name, pack))
@@ -284,7 +284,7 @@ class Packs:
         try:
             folder = self._path(identifier)
             entries = _entries(folder)
-            return self._pack(folder, self._index(folder, entries, changing=False), entries)
+            return self._pack(folder, self._index(folder, entries, changing=False)[0], entries)
         except (OSError, ValueError):
             return None
 
@@ -334,8 +334,7 @@ class Packs:
         with self._changing():
             folder = self._path(identifier)
             entries = _entries(folder)
-            index = self._index(folder, entries, changing=True)
-            original = _files.read_bytes(folder / _INDEX)
+            index, original = self._index(folder, entries, changing=True)
             updated = self._updated(index.model_dump(), fields)
             return self._save(folder, updated, entries, fields, changed=updated != index, original=original)
 
@@ -372,7 +371,7 @@ class Packs:
                 if None in entries.values():
                     raise NotRegularFileError
                 if _populated(entries):
-                    index = self._index(folder, entries, changing=True)
+                    index, _ = self._index(folder, entries, changing=True)
                 for name in sorted(entries, key=lambda name: name == _INDEX):
                     delete_entry(folder, folder / name, plain=True)
                 _files.delete_folder(folder)
@@ -394,7 +393,7 @@ class Packs:
         with self._changing():
             folder = self._path(identifier)
             entries = _entries(folder)
-            index = self._index(folder, entries, changing=True)
+            index, _ = self._index(folder, entries, changing=True)
             if adding:
                 if name is None:
                     raise ValueError("Give the file a name.")

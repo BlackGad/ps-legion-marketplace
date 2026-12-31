@@ -545,7 +545,7 @@ def preflight(
     installer = tool_dockerfile(tool).read_bytes()  # file-ok: Legion's own package
     fixed = _fixed_files(definition)
     owner = container_environments.repository_key(home)
-    selected = _selection(owner, engine, tool, fixed, installer, definition, base, base_id)  # file-ok: Legion's own package
+    selected = _selection(owner, engine, tool, fixed, installer, definition, base, base_id)
     image = _current_image(engine, selected)
     if image is None:
         guard = _home.run_folder(home) / f"container-build-{_fingerprint(engine.id).removeprefix('sha256:')}.lock"

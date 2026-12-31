@@ -146,9 +146,5 @@ class Reads:
         timestamp = previous.get("at") if previous is not None else time.time()
         data = (json.dumps({"key": key, "tag": tag, "at": timestamp, "repository": str(repository) if repository is not None else None}) + "\n").encode()
 
-        try:
+        with suppress(_files.FileChangedError, FileNotFoundError):
             _files.write_bytes(path, data, keep_mode=False, verify=None if previous is None else lambda: self._read(path) == previous)
-        except _files.FileChangedError:
-            pass
-        except FileNotFoundError:
-            pass

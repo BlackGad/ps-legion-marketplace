@@ -110,7 +110,13 @@ class SessionStore:
             "title_by_owner": session.title_by_owner,
             "pinned": session.pinned,
         }
-        _files.write_bytes(path, (json.dumps(data, indent=2) + "\n").encode(), keep_mode=False, verify=None if previous is None else _files.unchanged(path, previous))
+
+        def verify() -> bool:
+            current = previous is None or _files.unchanged(path, previous)()
+            self._record_path(session.id, "session.json")  # Raises if a link appeared in the path.
+            return current
+
+        _files.write_bytes(path, (json.dumps(data, indent=2) + "\n").encode(), keep_mode=False, verify=verify)
 
     def edit_session(self, session_id: str, edit: Callable[[Session], Session]) -> Session | None:
         while True:
@@ -264,7 +270,7 @@ class SessionStore:
     def discard_unstarted_conversation(self, session_id: str, conversation: Conversation) -> None:
         with suppress(FileNotFoundError, _files.FileChangedError):
             path = self._conversation_path(session_id, conversation.id)
-            _files.delete_file(path, missing_ok=True, verify=lambda: Conversation.read(path) == conversation)
+            _files.delete_file(path, missing_ok=True, verify=lambda: Conversation.read(path) == conversation and self._conversation_path(session_id, conversation.id) == path)
 
     def touch_conversation(self, session_id: str, conversation_id: str) -> None:
         if session_id and conversation_id:

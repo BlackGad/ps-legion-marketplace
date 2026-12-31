@@ -8,8 +8,10 @@ from typing import IO, Any
 from uuid import UUID
 
 import pytest
+from app_fakes import make_link
 from legion.core._files import FileChangedError
 from legion.services.sessions import _session_store
+from legion.services.sessions._conversation import Conversation
 from legion.services.sessions._session import Session
 from legion.services.sessions._session_row import session_rows
 from legion.services.sessions._session_store import SessionStore
@@ -112,6 +114,32 @@ def test_a_write_in_progress_cannot_restore_a_removed_session(tmp_path: Path, re
         with pytest.raises(FileChangedError):
             store.save_handoff(source.id, "## Now\nToo late.\n", tags=tags)
     assert list((SessionStore(tmp_path).sessions_folder() / source.id).iterdir()) == []
+
+
+@pytest.mark.parametrize("change", ["edit", "discard"])
+def test_a_folder_linked_while_a_record_is_read_is_not_changed(tmp_path: Path, change: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    store = SessionStore(tmp_path)
+    source = store.create_session("river", "codex", "codex-a", tmp_path)
+    conversation = source.conversations[0]
+    folder = store.sessions_folder() / source.id
+    moved = tmp_path / "moved"
+    name = "session.json" if change == "edit" else f"conversations/{conversation.id}.json"
+    owner, method = (Path, "read_bytes") if change == "edit" else (Conversation, "read")
+    read = getattr(owner, method)
+
+    def link_after_read(path: Path, *args: Any, **kwargs: Any) -> Any:
+        data = read(path, *args, **kwargs)
+        if path == folder / name and not moved.exists():
+            folder.rename(moved)
+            make_link(folder, moved)
+        return data
+
+    before = (folder / name).read_bytes()
+    monkeypatch.setattr(owner, method, link_after_read if change == "edit" else staticmethod(link_after_read))
+    actions = {"edit": lambda: store.pin_session(source.id, True), "discard": lambda: store.discard_unstarted_conversation(source.id, conversation)}
+    with pytest.raises(ValueError, match="linked or unreadable"):
+        actions[change]()
+    assert (moved / name).read_bytes() == before
 
 
 def test_handoff_store_requires_the_last_read_tag(tmp_path: Path) -> None:

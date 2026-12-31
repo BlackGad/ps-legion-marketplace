@@ -165,6 +165,22 @@ def test_overlapping_changes_all_stay(project: Project) -> None:
     assert {entry.name for entry in (project.folder / identifier).iterdir()} == {INDEX, "First.txt", "Second.txt"}
 
 
+def test_an_index_edited_while_a_change_is_prepared_is_kept(project: Project, monkeypatch: pytest.MonkeyPatch) -> None:
+    identifier = project.create()
+    index = project.folder / identifier / INDEX
+    edited = b'{"title": "Mine"}'
+    read = Path.read_bytes
+
+    def edit_first(path: Path) -> bytes:
+        if path == index:
+            index.write_bytes(edited)
+        return read(path)
+
+    monkeypatch.setattr(Path, "read_bytes", edit_first)
+    project.call("set", id=identifier, pinned=True, error="Another session is changing files here. Try again.")
+    assert index.read_text(encoding="utf-8") == edited.decode()
+
+
 def test_a_busy_guard_is_named(project: Project) -> None:
     with guard(project.repo):
         project.call("create", title="Report", error="Another session is changing files here. Try again.")

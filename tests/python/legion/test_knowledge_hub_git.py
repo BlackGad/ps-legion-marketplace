@@ -146,7 +146,8 @@ def test_a_hub_file_keeps_its_mode_and_a_link_is_not_replaced(tmp_path: Path, li
     ignore = tmp_path / ".legion/knowledge/.gitignore"
     ignore.parent.mkdir(parents=True)
     real = tmp_path / "ignored" if linked else ignore
-    real.write_bytes(b"first\n")
+    content = b".sessions/\n" if linked else b"first\n"  # a link is refused even when nothing is to be added
+    real.write_bytes(content)
     real.chmod(0o600)
     if linked:
         ignore.symlink_to(real)
