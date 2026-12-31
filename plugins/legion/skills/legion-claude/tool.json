@@ -1,7 +1,8 @@
 {
   "schemaVersion": 1,
   "id": "claude", "command": "claude", "configEnv": "CLAUDE_CONFIG_DIR",
-  "accountColor": "#E8835A", "accountColor16": "red",
+  "accountColor": "#E8825A", "accountColor16": "red",
+  "icon": "icon.svg", "iconText": "✱",
   "displayName": "Claude Code",
   "signinArgs": [], "loginFiles": {"ready": ".credentials.json"},
   "localLoginFileOnlyOn": ["windows", "linux"],

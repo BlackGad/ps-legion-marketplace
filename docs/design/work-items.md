@@ -155,7 +155,7 @@ The chosen project opens **Goals**, **Backlog**, **Documents**, **Artifacts** an
 
 ### A project
 
-The project's own page shows the first three active or waiting goals as timelines. Every further goal in work has a row in **Also in work**. Without a goal in work the page counts paused and planned goals. **Current milestone** shows a milestone in work with or without a goal, and counts any others. See [how the dashboard chooses it](dashboard.md#rules-of-the-content). The last line under the goals shows the backlog count when there are items and opens the full Goals page. When the backlog is the only planned work it opens Backlog. The list keeps the owner’s order and the preview shows why the selected item was parked. **Needs you**, **Now** and **Inbox** follow the goals. Letters appear in **Inbox**. **Needs you** holds only what a Guardian asks the owner, one short question each, such as what comes next or whether to finish with open work. Its choices, such as the paused goals, stand in the details that open from the row. The owner answers the Guardian in its window or on the phone.
+The project's own page shows the first three active or waiting goals as timelines. Every further goal in work has a row in **Also in work**. Without a goal in work the page counts paused and planned goals. **Current milestone** shows a milestone in work with or without a goal, and counts any others. See [how the dashboard chooses it](dashboard.md#rules-of-the-content). The last line under the goals shows the backlog count when there are items and opens the full Goals page. When the backlog is the only planned work it opens Backlog. The list shows the newest parked item first and the preview shows why the selected item was parked. **Needs you**, **Now** and **Inbox** follow the goals. Letters appear in **Inbox**. **Needs you** holds only what a Guardian asks the owner, one short question each, such as what comes next or whether to finish with open work. Its choices, such as the paused goals, stand in the details that open from the row. The owner answers the Guardian in its window or on the phone.
 
 ```text
  Legion            │ shop                                                                                1 needs you
@@ -232,7 +232,7 @@ From a project widget you can still open a single item's details. In the browser
 
 ### Backlog
 
-The full list in the owner's order, with a date and up to two lines of the reason for each idea. Open a row for the whole reason.
+The full list from newest parked item to oldest, with a date and up to two lines of the reason for each idea. Open a row for the whole reason.
 
 ### Documents
 

@@ -683,6 +683,15 @@
       "pattern": "^(bright_)?(black|red|green|yellow|blue|magenta|cyan|white)$",
       "type": "string"
     },
+    "icon": {
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]*\\.svg$",
+      "type": "string"
+    },
+    "iconText": {
+      "maxLength": 1,
+      "minLength": 1,
+      "type": "string"
+    },
     "command": {
       "pattern": "^[A-Za-z0-9](?:[A-Za-z0-9_.-]*[A-Za-z0-9_-])?$",
       "type": "string"

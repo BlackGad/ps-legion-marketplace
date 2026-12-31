@@ -36,7 +36,7 @@ from launch_fakes import (
 from legion.cli import main
 from legion.cli._finished_letters_option import FinishedLettersOption
 from legion.cli._options_page import OptionsPage
-from legion.reports._limits_view import limits_view
+from legion.reports._limits_view import browser_limits, limits_view
 from legion.console import Renderer
 from legion.core import (
     _lifetime,
@@ -321,12 +321,26 @@ def test_catalog_renders_the_packaged_tool_in_limits(sample: Agent, monkeypatch:
     output = StringIO()
     Renderer().write(limits_view([report]), output)
     lines = output.getvalue().splitlines()
-    assert [cell.strip() for cell in lines[3].split("│")[1:-1]] == ["Sample Studio fixture-sample", "▰▰▰▰▰▰▰▱▱▱  70%", "–", "–", "–"]
+    assert [cell.strip() for cell in lines[3].split("│")[1:-1]] == ["S Sample Studio", "▰▰▰▰▰▰▰▱▱▱  70%", "–", "–", "–"]
     assert "not started" in lines[4]
     monkeypatch.delenv("NO_COLOR", raising=False)
     output = StringIO()
     Renderer(color=True).write(limits_view([report]), output, screen=True)
-    assert "\x1b[38;2;100;184;120m● fixture-sample" in output.getvalue()
+    assert "\x1b[38;2;100;184;120mS Sample Studio" in output.getvalue()
+
+
+@pytest.mark.parametrize("icon", [None, "../icon.svg", "missing.svg", "broken.svg"])
+def test_catalog_uses_the_tool_initial_when_the_image_is_unavailable(sample: Agent, packaged_fixture: Path, icon: str | None) -> None:
+    folder = packaged_fixture / "plugins/legion/skills/legion-fixture"
+    manifest = folder / "tool.json"
+    data = json.loads(manifest.read_text("utf-8"))
+    if icon is not None:
+        data["icon"] = icon
+        manifest.write_text(json.dumps(data), "utf-8")
+    (folder / "broken.svg").write_text("<not-svg/>", "utf-8")
+    report = AccountLimits(account=sample.id, tool=sample.tool, running=0, state="unknown", rows=[])
+    (subscription,) = browser_limits([report], datetime.now(UTC), grouped=True)
+    assert (subscription.heading, subscription.icon, subscription.color) == ("Sample Studio", None, "#64B878")
 
 
 def test_packaged_skills_discover_tools_without_the_install_catalog(sample: Agent, packaged_fixture: Path) -> None:
