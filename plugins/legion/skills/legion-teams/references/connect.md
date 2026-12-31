@@ -3,12 +3,14 @@
 ## Before you start
 
 Use Teams on the web or desktop with a work account. Use the same organisation throughout.
+Your organisation must allow you to upload custom apps.
 Give each computer its own bot and private team. Stop any other program that reads this bot.
 
 - Microsoft can technically read the messages. Your organisation's [retention rules](https://learn.microsoft.com/en-us/microsoftteams/retention-policies) may keep them.
-- Anyone in the team can read everything in it. Legion checks that you are the only person when you pair and each time it connects. It does not watch for people joining between checks.
-- [Socket Mode](https://learn.microsoft.com/en-us/microsoftteams/platform/agents-in-teams/configure-delivery-methods-for-agents) and [bot threads](https://learn.microsoft.com/en-us/microsoftteams/platform/bots/how-to/conversations/agent-chat-threads) are previews. Microsoft recommends Socket Mode for development and testing.
+- Anyone in the team can read everything in it. Legion checks that you are the only person when you pair, each time it connects and when Teams reports a new member or a post by someone else.
+- [Socket Mode](https://learn.microsoft.com/en-us/microsoftteams/platform/agents-in-teams/configure-delivery-methods-for-agents) and bot threads are previews. Microsoft recommends Socket Mode for development and testing.
 - On Windows for ARM, the Teams package has no ready build. Connecting needs a C compiler there. This setup is untested.
+- On Intel Macs, Python 3.12 needs to build `cryptography` and `dependency-injector` from source.
 
 ## 1. Make the bot
 
@@ -20,8 +22,6 @@ The bot connects from your computer. You do not need a public web address for it
 4. Find the **Bot ID** in **Bot management**. In the [Microsoft Entra admin center](https://entra.microsoft.com/), open **Entra ID** → **App registrations**. Find the bot by that ID.
 5. Leave its **Overview** open. You need **Application (client) ID** and **Directory (tenant) ID** later. Wait until the Connect page is open before creating the secret.
 
-Microsoft pages · [Manage apps with Developer Portal](https://learn.microsoft.com/en-us/microsoftteams/platform/concepts/build-and-test/manage-your-apps-in-developer-portal) · [Configure the delivery method for an agent](https://learn.microsoft.com/en-us/microsoftteams/platform/agents-in-teams/configure-delivery-methods-for-agents) · [Register a Microsoft Entra app and create a service principal](https://learn.microsoft.com/en-us/entra/identity-platform/howto-create-service-principal-portal)
-
 ## 2. Package the app
 
 The app tells Teams which bot to add and what it can do.
@@ -30,7 +30,7 @@ The app tells Teams which bot to add and what it can do.
 2. Copy [manifest.json](manifest.json) into an empty folder. Edit the copy in a text editor. Keep the quotation marks.
 3. Replace `{{teamsAppId}}` with the Teams **App ID**. Replace both copies of `{{clientId}}` with the bot's **Application (client) ID**. Leave the tenant ID and secret out of the package.
 4. Use your app name, developer name and website, privacy and terms links in place of the examples.
-5. Add two PNG icons to the folder. Use a 192 × 192 colour image called `color.png` and a 32 × 32 white outline on a transparent background called `outline.png`.
+5. Copy [color.png](color.png) and [outline.png](outline.png) into the same folder.
 6. Select the three files and compress them into a ZIP. Open it to check that you see the files at the top level.
 
 The manifest asks for three permissions in the team where you install the app.
@@ -41,7 +41,7 @@ The manifest asks for three permissions in the team where you install the app.
 | `Channel.Create.Group` | Create a channel for a topic |
 | `ChannelSettings.ReadWrite.Group` | Read channel settings and change them, including the name |
 
-Microsoft pages · [Teams Developer Portal overview](https://learn.microsoft.com/en-us/microsoftteams/platform/concepts/build-and-test/teams-developer-portal) · [Package your app](https://learn.microsoft.com/en-us/microsoftteams/platform/concepts/build-and-test/apps-package) · [App icons](https://learn.microsoft.com/en-us/microsoft-365/extensibility/schema/root-icons) · [Resource-specific consent](https://learn.microsoft.com/en-us/microsoftteams/platform/graph-api/rsc/resource-specific-consent)
+Microsoft pages · [Package your app](https://learn.microsoft.com/en-us/microsoftteams/platform/concepts/build-and-test/apps-package) · [Resource-specific consent](https://learn.microsoft.com/en-us/microsoftteams/platform/graph-api/rsc/resource-specific-consent)
 
 ## 3. Make the private team
 
@@ -49,7 +49,7 @@ Microsoft pages · [Teams Developer Portal overview](https://learn.microsoft.com
 2. Name the team, choose **Private** and [name its first channel **General**](https://support.microsoft.com/en-us/teams/teams-channels/edit-a-channel-in-microsoft-teams). Select **Create**. Skip invitations.
 3. Next to the team name, choose **More team options** → **Manage team** → **Members**. Check the owners, members and guests. Continue only if you are the only person listed.
 
-Microsoft pages · [Create a team from scratch](https://support.microsoft.com/en-us/teams/teams-channels/create-a-team-from-scratch-in-microsoft-teams) · [Remove someone from a team](https://support.microsoft.com/en-us/teams/teams-channels/remove-someone-from-a-team-in-microsoft-teams)
+Microsoft page · [Create a team from scratch](https://support.microsoft.com/en-us/teams/teams-channels/create-a-team-from-scratch-in-microsoft-teams)
 
 ## 4. Add the app to the team
 
@@ -72,7 +72,9 @@ Microsoft page · [Upload your custom app](https://learn.microsoft.com/en-us/mic
 6. Choose **Talk with a Guardian** to chat in General. On the channel page, General appears as **outside topics**. Choose **Send a test message** and reply to it in Teams.
 7. For another subject, choose **Add a topic** in Legion. Name it and choose its **Purpose**. Look for that channel under the team.
 
-Microsoft pages · [Developer Portal client secrets (Microsoft Q&A)](https://learn.microsoft.com/en-us/answers/questions/1338616/owner-not-getting-assigned-by-default-to-the-bot-b) · [Send or reply to a channel message](https://support.microsoft.com/en-us/teams/teams-channels/send-or-reply-to-a-channel-message-in-microsoft-teams)
+Teams won’t notify you of new posts unless you turn on notifications for the channel under **More channel options** > **Manage notifications**.
+
+Microsoft page · [Send or reply to a channel message](https://support.microsoft.com/en-us/teams/teams-channels/send-or-reply-to-a-channel-message-in-microsoft-teams)
 
 ## If something goes wrong
 
