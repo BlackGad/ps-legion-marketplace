@@ -2,7 +2,7 @@
 
 - **Install or remove Legion** · [Requirements](#requirements) · [Install](#install) · [Bootstrap options](#installer-parameters) · [Update a running installation](#running-sessions-and-the-stop-event) · [Uninstall](#uninstall)
 - **Set up an account** · [First run](#first-run) · [Choose placement](#member-placement) · [Container bases](#named-container-base) · [SSH workers](#remote-workers)
-- **Operate a repository** · [Command lookup](#legion-commands) · [Modes](#modes) · [Strategy](#strategy-commands-and-tools) · [Telegram](#pairing-telegram)
+- **Operate a repository** · [Command lookup](#legion-commands) · [Modes](#modes) · [Strategy](#strategy-commands-and-tools) · [Teams](#pairing-microsoft-teams) · [Telegram](#pairing-telegram)
 - **Run a member** · [Access and consent](#member-security) · [Run lifecycle](#one-run-lifecycle) · [Dispatch and collect](#member-dispatches) · [Account limits](#account-limits)
 - **Find configuration and guidance** · [Files and folders](#files-and-folders) · [Knowledge](#knowledge-baseline) · [Skills](#skills)
 
@@ -591,6 +591,12 @@ If a write stops partway or its commit fails, do not repeat it yet: follow the [
 
 Use the [Git attribution check](../plugins/legion/skills/legion-overseer/references/forge.md#check-commit-attribution) before pushing or writing a pull request description.
 
+### Pairing Microsoft Teams
+
+Follow the [setup guide](../plugins/legion/skills/legion-teams/references/connect.md) to add a bot to a private team of your own. In `legion`, open **Channels** → **Connect a channel** → **Microsoft Teams**. Enter a name and the bot's client ID, tenant ID and client secret, then select **Connect**. Post the six digits as a new message in General and confirm your name and team in Legion.
+
+General covers **outside topics**. Each topic you add in Legion gets a Teams channel. Start a post for new work and reply in its thread to continue. [Writing and reactions](../plugins/legion/skills/legion-teams/references/formats.md)
+
 ### Pairing Telegram
 
 In `legion`, open **Channels**, choose **Connect a channel** and select **Telegram**. The owner enters the name and the hidden Bot token field, selects **Connect**, sends the pairing code from a private chat with the bot and confirms the person and chat in Legion. The owner chooses a purpose for each topic. Use **Talk with a Guardian** for conversations, **Follow the work** for news or **Leave messages for a repository** for incoming letters. The service connects the bot and takes messages even when the Guardian's window is closed. [Setup and writing guide](../plugins/legion/skills/legion-telegram/SKILL.md)
@@ -991,6 +997,7 @@ The overseer explains both ways when asked and acts only after the owner's yes.
 | `legion-overseer` | Owner-side orchestration, including setup and dismissal, repo layout, scripts index, rules-file block, takeover, milestone flow, task loop, reviews and handoff |
 | `legion-member` | The working agent's brief, evidence and report |
 | `legion-knowledge` | Consult and grow the cross-project wiki |
+| `legion-teams` | Connect a private Microsoft Teams team and exchange messages in topic channels |
 | `legion-telegram` | Set up Telegram and use it to send and receive messages |
 | `legion-voice` | Recommend offline voice recognition and spoken replies |
 | `legion-agy` | Register one Antigravity account, check group quotas and run local members |

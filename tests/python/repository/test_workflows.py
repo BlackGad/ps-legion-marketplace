@@ -1,6 +1,8 @@
+import json
 import os
 import re
 import runpy
+import shutil
 import subprocess
 import sys
 import textwrap
@@ -17,11 +19,15 @@ GATE_NAME = (
 )
 PINNED_REF = "ref: ${{ inputs.sha || github.sha }}"
 CHECK = REPO / "tools/check.py"
+UV = ["uv", "run", "--project", "plugins/legion", "--frozen", "--extra", "mcp", "--extra", "host", "--group", "dev"]
 type GateTools = tuple[Callable[..., int], list[list[str]], list[dict[str, str]], str]
 
 
 @pytest.fixture
 def gate_tools(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> GateTools:
+    check = tmp_path / "tools/check.py"
+    check.parent.mkdir()
+    shutil.copyfile(CHECK, check)
     calls: list[list[str]] = []
     environments: list[dict[str, str]] = []
     pwsh = str(tmp_path / "pwsh")
@@ -31,16 +37,16 @@ def gate_tools(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> GateTools:
 
     def run_gate(*args: str, fail_at: int = 0, pwsh_found: bool = True) -> int:
         def run(command: list[str], *, cwd: Path, env: dict[str, str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
-            assert cwd == REPO
+            assert cwd == tmp_path
             calls.append(command)
             environments.append(env.copy())
             return subprocess.CompletedProcess(command, 17 if len(calls) == fail_at else 0)
 
         monkeypatch.setattr("shutil.which", lambda name: pwsh if name == "pwsh" and pwsh_found else None)
         monkeypatch.setattr(subprocess, "run", run)
-        monkeypatch.setattr(sys, "argv", [str(CHECK), *args])
+        monkeypatch.setattr(sys, "argv", [str(check), *args])
         with pytest.raises(SystemExit) as exit_info:
-            runpy.run_path(str(CHECK), run_name="__main__")
+            runpy.run_path(str(check), run_name="__main__")
         exit_code = exit_info.value.code
         assert isinstance(exit_code, int)
         return exit_code
@@ -48,25 +54,42 @@ def gate_tools(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> GateTools:
     return run_gate, calls, environments, pwsh
 
 
-def test_gate_runs_static_checks_then_unit_tests(gate_tools: GateTools, capsys: pytest.CaptureFixture[str]) -> None:
+def test_gate_runs_static_checks_then_unit_tests(gate_tools: GateTools, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     run_gate, calls, environments, pwsh = gate_tools
     assert run_gate() == 0
-    uv = ["uv", "run", "--project", "plugins/legion", "--frozen", "--extra", "mcp", "--extra", "host", "--group", "dev"]
-    assert all(command[: len(uv)] == uv for command in calls)
-    lint, formatting, types, unit = (command[len(uv) :] for command in calls)
+    assert all(command[: len(UV)] == UV for command in calls)
+    lint, formatting, types, unit = (command[len(UV) :] for command in calls)
     assert lint[:2] == ["ruff", "check"]
     assert formatting[:3] == ["ruff", "format", "--check"]
     assert types == ["pyright", "--project", "pyproject.toml"]
     assert unit == ["pytest", "-m", "not integration"]
-    assert all(env["UV_PROJECT_ENVIRONMENT"] == str(REPO / ".legion/temp/python/env-gate") for env in environments)
+    assert all(env["UV_PROJECT_ENVIRONMENT"] == str(tmp_path / ".legion/temp/python/env-gate") for env in environments)
     assert all(env["LEGION_TEST_PWSH"] == pwsh for env in environments)
     assert capsys.readouterr().out.splitlines() == [
         "== ruff check",
         "== ruff format check",
         "== pyright",
         "== pytest",
-        f"PASSED all checks in {REPO}",
+        f"PASSED all checks in {tmp_path}",
     ]
+
+
+def test_gate_runs_channel_tests_with_only_their_own_pins(gate_tools: GateTools, tmp_path: Path) -> None:
+    run_gate, calls, _, _ = gate_tools
+    for name, pins in {"alpha": ["one==1", "two==2"], "beta": [], "gamma": ["three==3"]}.items():
+        skill = tmp_path / "plugins/legion/skills" / f"legion-{name}"
+        skill.mkdir(parents=True)
+        (skill / "channel.json").write_text(json.dumps({"id": name, "dependencies": pins}), encoding="utf-8")
+
+    assert run_gate("-k", "unrelated") == 0
+    pytest_args = ["python", "-m", "pytest", "-p", "tools.check", "-o", "addopts=", "--basetemp=.legion/temp/pt"]
+    assert calls[4:] == [
+        [*UV, "--with", "one==1", "--with", "two==2", *pytest_args, "tests/python/legion/test_alpha_part.py"],
+        [*UV, "--with", "three==3", *pytest_args, "tests/python/legion/test_gamma_part.py"],
+    ]
+    calls.clear()
+    assert run_gate(fail_at=5) == 17
+    assert len(calls) == 5
 
 
 def test_gate_goes_on_without_pwsh_locally_and_fails_in_ci(gate_tools: GateTools, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
@@ -90,7 +113,7 @@ def test_gate_passes_pytest_arguments_and_stops_on_failure(gate_tools: GateTools
     assert calls[-1][-9:] == ["pytest", "-n", "4", "-k", "a or b", "-m", "not integration", "--", "tests/python/repository"]
     assert all(all(env[name] == value for name, value in custom_env.items()) for env in environments)
     assert all(os.environ[name] == value for name, value in custom_env.items())
-    assert capsys.readouterr().out.splitlines()[-1] == f"FAILED at pytest (exit 17) in {REPO}"
+    assert capsys.readouterr().out.splitlines()[-1] == f"FAILED at pytest (exit 17) in {tmp_path}"
 
 
 def test_python_matrix_runs_the_unit_gate_once_per_os() -> None:
