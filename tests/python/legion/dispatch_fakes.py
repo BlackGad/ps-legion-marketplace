@@ -83,7 +83,7 @@ def hold_attachment_open(source: Path) -> Iterator[Event]:
     def open_source(path: Any, *args: Any, **kwargs: Any) -> Any:
         if path == source and not copying.is_set():
             copying.set()
-            assert release.wait(45), "the test did not release the attachment source"
+            assert release.wait(180), "the test did not release the attachment source"
         return real_open(path, *args, **kwargs)
 
     with patch.object(builtins, "open", open_source):

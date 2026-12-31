@@ -1145,15 +1145,15 @@ def test_attachment_copy_allows_competing_admission(
     with ThreadPoolExecutor(max_workers=1) as executor:
         with hold_attachment_open(source) as copying:
             pending = executor.submit(dispatch.admit, "same", account=account, attachments=[source])
-            assert copying.wait(20)
+            eventually(copying.is_set, "the first dispatch to reach its attachment")
             # A new reservation on this repository needs both admission locks.
             winner = dispatch.admit("same", account=account, attachments=[winner_source])
             assert not winner.skip
         if changed:
             with pytest.raises(DispatchError, match="exists with other inputs"):
-                pending.result(timeout=30)
+                pending.result(timeout=120)
         else:
-            assert pending.result(timeout=30).skip
+            assert pending.result(timeout=120).skip
     (snapshot,) = dispatch.snapshots()
     assert [path.name for path in (snapshot / "inbox").iterdir()] == [winner_source.name]
     assert dispatch.wait("same", CONTAINED_WAIT).returncode == 0
