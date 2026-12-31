@@ -55,11 +55,11 @@ def test_limits_align_shared_accounts_and_show_a_date_for_a_distant_reset() -> N
     Renderer(width=110).write(limits_view([limits], now=now), output)
 
     lines = output.getvalue().splitlines()
-    account = next(i for i, line in enumerate(lines) if "codex-a" in line)
-    assert "↳ codex-box" in lines[account + 1]
+    heading = next(i for i, line in enumerate(lines) if "❯ Codex" in line)
+    assert "codex-box" in lines[heading + 2]
     local = reset.astimezone()
-    assert f"in  8 days {local:%a} {local.day} {local:%b}" in lines[account + 1]
-    assert lines[account].index("89%") == lines[1].index("Paid")
+    assert f"in  8 days {local:%a} {local.day} {local:%b}" in lines[heading + 1]
+    assert lines[heading].index("89%") == lines[1].index("Paid")
 
 
 def test_shipped_tools_supply_both_account_colors() -> None:
@@ -108,7 +108,7 @@ def test_renderer_draws_literal_values_and_counts_wide_characters() -> None:
 @pytest.mark.parametrize(
     ("term", "colorterm", "account_style"),
     [
-        ("xterm-256color", "truecolor", "\x1b[38;2;91;140;255m"),
+        ("xterm-256color", "truecolor", "\x1b[38;2;91;141;239m"),
         ("xterm-256color", "", "\x1b[38;5;"),
         ("xterm", "", "\x1b[94m"),
         ("dumb", "", ""),

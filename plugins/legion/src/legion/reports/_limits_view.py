@@ -1,11 +1,16 @@
+import re
+from base64 import b64encode
+from collections.abc import Iterator
 from contextlib import suppress
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from math import ceil
 from types import ModuleType
-from typing import Literal
+from typing import Literal, cast
+from xml.etree import ElementTree
 
 from pydantic import BaseModel
+from rich.cells import cell_len
 
 from legion.reports._name_cells import account_cell, account_tools
 from legion.console import (
@@ -21,12 +26,13 @@ from legion.console._box import Box
 from legion.console._box_grid import BoxGrid
 from legion.console._box_row import BoxRow
 from legion.console._style import SEPARATOR
-from legion.core._skill_limits import load_limits
+from legion.core._plugin import PackagedToolsError, tool_file
+from legion.core._skill_limits import load_limits, tool_label
 from legion.core._settings_models import ToolDescriptor
-from legion.services.limits import AccountLimits
+from legion.services.limits import AccountKind, AccountLimits
 from legion.services.limits._models import LimitRow, LimitSnapshot
 
-_HEADERS = ["Account", "5 hours", "Week", "Month", "Paid"]
+_HEADERS = ["Subscription", "5 hours", "Week", "Month", "Paid"]
 _LOW = 25
 _NOT_STARTED = "not started"
 RESET_COUNTDOWN = "in {count} {unit}"
@@ -167,6 +173,41 @@ def _mates(report: AccountLimits) -> list[str]:
     return [mate for mate in report.pool or [] if mate != report.account]
 
 
+class LimitAccount(BaseModel):
+    name: str
+    kind: AccountKind
+
+
+_KINDS = {"local": ("⌂", "#C9D4E2", "white"), "container": ("▣", "#D9B26A", "yellow"), "remote": ("↗", "#B79CF2", "magenta")}
+
+
+def _subscription_accounts(report: AccountLimits) -> list[LimitAccount]:
+    accounts = [LimitAccount(name=name, kind=report.kinds.get(name, "local")) for name in dict.fromkeys([report.account, *_mates(report)])]
+    return sorted(accounts, key=lambda item: (tuple(_KINDS).index(item.kind), item.name.casefold(), item.name))
+
+
+def _subscription_title(report: AccountLimits, descriptor: ToolDescriptor | None) -> str:
+    name = descriptor.title if descriptor else report.tool
+    with suppress(PackagedToolsError):
+        name = tool_label(report.tool)
+    plan = report.plan
+    if plan and plan.casefold() not in {"unknown", "none"} and re.fullmatch(r"[A-Za-z][A-Za-z0-9 -]{0,39}", plan):
+        return f"{name} {plan.title()}"
+    return name
+
+
+def _tool_heading(title: str, descriptor: ToolDescriptor | None) -> Cell:
+    sign = descriptor.icon_text if descriptor else None
+    if not sign or not sign.strip() or not sign.isprintable() or cell_len(sign) != 1:
+        sign = title[0].upper()
+    return Cell(f"{sign} {title}", role="tool", tool_color=descriptor.account_color if descriptor else None, tool_color_16=descriptor.account_color_16 if descriptor else None)
+
+
+def _account_sign(kind: AccountKind, text: str = "") -> Cell:
+    sign, color, color_16 = _KINDS[kind]
+    return Cell(text or sign, tool_color=color, tool_color_16=color_16)
+
+
 def _block(report: AccountLimits, now: datetime, session: str, tools: dict[str, ToolDescriptor | None]) -> list[list[Cell]]:
     empty = Cell()
     if (status := _subscription_status(report)) is not None:
@@ -177,20 +218,30 @@ def _block(report: AccountLimits, now: datetime, session: str, tools: dict[str, 
         cells = [_window(row, now, clock_only=index == 0) for index, row in enumerate(_table_windows(report, display))]
         cells.append(_paid(_paid_row(report)))
     descriptor = tools.get(report.tool)
-    account = account_cell(report.account, report.tool, descriptor, current=report.account == session)
-    mates = [account_cell(mate, report.tool, descriptor, current=mate == session, mate=True) for mate in _mates(report)]
-    rows = [[replace(account, below=mates), *cells]]
+    heading = _tool_heading(_subscription_title(report, descriptor), descriptor)
+    accounts = []
+    for account in _subscription_accounts(report):
+        parts = [Cell("  "), Cell(" ", mark="pool_member", role="muted"), _account_sign(account.kind), Cell(f" {account.name} "), _account_sign(account.kind, account.kind)]
+        if account.name == session:
+            parts.extend([Cell(" "), Cell(mark="current", role="hint")])
+        accounts.append(Cell(parts=parts))
+    rows = [[replace(heading, below=accounts), *cells]]
     if report.reset_at is not None:
         rows.append([empty, _reset(report.reset_at, now, blocked=True), empty, empty, empty])
     return rows
 
 
 def limit_subscriptions(reports: list[AccountLimits]) -> list[AccountLimits]:
-    pools: dict[tuple[bool, str], dict[str, AccountLimits]] = {}
+    pools: dict[tuple[str, bool, str], dict[str, AccountLimits]] = {}
     for report in reports:
-        pool = (True, report.pool[0]) if report.pool else (False, report.account)
+        pool = (report.tool, bool(report.pool), min(report.pool) if report.pool else report.account)
         pools.setdefault(pool, {}).setdefault(report.account, report)
-    return [next((item for item in pool.values() if item.state == "current"), next(iter(pool.values()))) for pool in pools.values()]
+    subscriptions = []
+    for pool in pools.values():
+        reading = next((item for item in pool.values() if item.state == "current"), next(iter(pool.values())))
+        plan = reading.plan or next((item.plan for item in pool.values() if item.plan), None)
+        subscriptions.append(reading.model_copy(update={"plan": plan}) if plan != reading.plan else reading)
+    return subscriptions
 
 
 def limits_view(reports: list[AccountLimits], *, session: str = "", now: datetime | None = None) -> View:
@@ -221,6 +272,10 @@ class BrowserLimitLine(BaseModel):
 class BrowserSubscription(BaseModel):
     name: str
     tool: str
+    heading: str
+    icon: str | None
+    key: str
+    accounts: list[LimitAccount]
     color: str | None
     mates: list[str]
     status: str | None
@@ -234,10 +289,6 @@ class DashboardLimits(BaseModel):
     read_at: datetime | None = None
     subscriptions: list[BrowserSubscription] | None = None
     failed: bool = False
-
-    @property
-    def compact(self) -> bool:
-        return len(self.subscriptions or []) >= 6
 
 
 def _browser_reason(report: AccountLimits) -> str | None:
@@ -261,13 +312,30 @@ def _browser_line(label: str, row: LimitRow, now: datetime, *, clock_only: bool 
     return line
 
 
-def browser_limits(reports: list[AccountLimits], now: datetime) -> list[BrowserSubscription]:
+def _icon(descriptor: ToolDescriptor | None) -> str | None:
+    if descriptor and descriptor.icon:
+        with suppress(OSError, ValueError, ElementTree.ParseError):
+            with tool_file(descriptor.id, descriptor.icon).open("rb") as file:
+                data = file.read(16385)
+            svg = data.decode("utf-8")
+            if len(data) <= 16384 and "<!" not in svg:
+                parser = ElementTree.XMLPullParser()
+                parser.feed(svg)
+                parser.close()
+                elements = cast(Iterator[tuple[str, ElementTree.Element]], parser.read_events())
+                if list(elements)[-1][1].tag == "{http://www.w3.org/2000/svg}svg":
+                    return "data:image/svg+xml;base64," + b64encode(data).decode("ascii")
+    return None
+
+
+def browser_limits(reports: list[AccountLimits], now: datetime, *, grouped: bool = False) -> list[BrowserSubscription]:
     tools = account_tools(report.tool for report in reports)
     subscriptions = []
     accounts: dict[tuple[str, str], AccountLimits] = {}
     for report in reports:
         accounts.setdefault((report.tool, report.account), report)
-    for report in sorted(accounts.values(), key=lambda item: (item.tool, item.account.casefold(), item.account)):
+    readings = limit_subscriptions(reports) if grouped else list(accounts.values())
+    for report in readings:
         descriptor = tools.get(report.tool)
         status = _subscription_status(report)
         windows = []
@@ -275,10 +343,15 @@ def browser_limits(reports: list[AccountLimits], now: datetime) -> list[BrowserS
             display = load_limits(report.tool, "TABLE_WINDOWS", "WINDOW_SCOPES")
             windows = [_browser_line(_HEADERS[index + 1], row, now, clock_only=index == 0) for index, row in enumerate(_table_windows(report, display)) if row is not None]
         paid = _paid_row(report)
+        members = _subscription_accounts(report)
         subscriptions.append(
             BrowserSubscription(
-                name=report.account,
+                name=members[0].name if grouped else report.account,
                 tool=report.tool,
+                heading=_subscription_title(report, descriptor),
+                icon=_icon(descriptor) if grouped else None,
+                key=f"{report.tool}:pool:{min(report.pool)}" if report.pool else f"{report.tool}:{report.account}",
+                accounts=members,
                 color=descriptor.account_color if descriptor else None,
                 mates=_mates(report),
                 status=status,
@@ -288,7 +361,7 @@ def browser_limits(reports: list[AccountLimits], now: datetime) -> list[BrowserS
                 blocked=_blocked_reset(report.reset_at, now) if report.reset_at is not None else None,
             )
         )
-    return subscriptions
+    return sorted(subscriptions, key=lambda item: (item.tool, item.name.casefold(), item.name))
 
 
 def dashboard_limits_view(reading: DashboardLimits, now: datetime) -> list[Lines | BoxGrid]:
@@ -304,11 +377,11 @@ def dashboard_limits_view(reading: DashboardLimits, now: datetime) -> list[Lines
     tools = account_tools(item.tool for item in subscriptions)
     boxes = []
     for item in subscriptions:
-        title = account_cell(item.name, item.tool, tools.get(item.tool))
-        # Keep the panel open if a different account supplies the next reading.
-        key = f"pool:{min(item.name, *item.mates)}" if item.mates else item.name
-        intro = [Cell("↳ " + SEPARATOR.join(item.mates), role="muted")] if item.mates else []
-        rows = []
+        title = _tool_heading(item.heading, tools.get(item.tool))
+        first, *others = item.accounts
+        more = f" and {len(others)} more" if others else ""
+        preview = Cell("  ", parts=[_account_sign(first.kind), Cell(f" {first.name}"), Cell(more, role="muted")])
+        rows = [BoxRow(title), BoxRow(preview)]
         details: list[Cell] = [title]
         if item.blocked:
             rows.append(BoxRow(_reset(item.blocked.reset_at, now, blocked=True)))
@@ -320,13 +393,13 @@ def dashboard_limits_view(reading: DashboardLimits, now: datetime) -> list[Lines
             note = _reset(fact.reset_at, now, clock_only=fact.label == "5 hours", dashboard=True) if fact.reset_at else Cell(fact.reset_note or "", role="muted")
             notes = [note] if fact.reset_at or fact.reset_note else []
             rows.append(BoxRow(Cell(fact.label, role="muted"), value, notes))
-        details.extend(Cell(f"↳ {mate}", role="muted") for mate in item.mates)
-        for row in rows:
+        details.extend(Cell(f"↳ {account.name} · {account.kind}", role="muted") for account in item.accounts)
+        for row in rows[2:]:
             details.extend([Cell(parts=[row.label, Cell(" "), row.value]), *row.notes])
-        boxes.append(Box(f"limit:{item.tool}:{key}", title, rows, detail=View([Lines(details)]), separate=not reading.compact, intro=intro))
+        boxes.append(Box(f"limit:{item.key}", Cell(), rows, detail=View([Lines(details)])))
     pieces: list[Lines | BoxGrid] = [Lines([Cell(heading, role="muted")])]
     if boxes:
-        pieces.append(BoxGrid([boxes], box_width=33))
+        pieces.append(BoxGrid([boxes], box_width=36))
     return pieces
 
 

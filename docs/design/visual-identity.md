@@ -29,7 +29,7 @@ The mark is an amber diamond above two cyan bars. The diamond is the owner, the 
 | The first page in a terminal | `◆ L E G I O N ═══════` |
 | A narrow terminal | `◆ LEGION` |
 
-There is one mark. A command, a Guardian or a provider gets no logo of its own. The mark is not a button and does not show a state.
+Legion has one mark. A tool may supply a simple drawing of our own for its subscriptions. Only Legion-drawn tool icons ship with the plugin.
 
 ## Colours
 
@@ -171,7 +171,7 @@ Legion views ──────────────────────�
 | Title of a section | Bold cyan, then a quiet line to the edge |
 | List | Aligned columns without boxes, column names in italic. The dashboard has frames instead |
 | Session | Blue ID, rose Guardian, bright title, `●` and account in the colour of the tool. The last activity is green within the last hour, then muted |
-| Account | `●` and name in the colour of its tool. Other accounts of the same subscription stand below it with `↳`, muted. Without colour the tool's name appears before the account or in the existing Tool column |
+| Account | `●` and name in the colour of its tool. Without colour the tool's name appears before the account or in the existing Tool column |
 | Warning in a number | A red `!` after it. An emoji is not equally wide in every terminal |
 | Current choice | Amber `❯` and a dark blue row. Every value keeps its colour |
 | Build run | Cyan `■` and the word `Build` |
@@ -190,20 +190,16 @@ Legion views ──────────────────────�
 **Built.** The command and page share the quota table. The page adds its title and Back action.
 
 ```text
-┌───────────────────┬──────────────────┬──────────────────────┬──────────────────────┬────────────┐
-│ Account           │ 5 hours          │ Week                 │ Month                │ Paid       │
-├───────────────────┼──────────────────┼──────────────────────┼──────────────────────┼────────────┤
-│ ● claude-a        │ ▰▰▰▰▰▰▰▱▱▱  74%  │ ▰▰▱▱▱▱▱▱▱▱  18% !    │ –                    │ off        │
-│   ↳ claude-remote │ in 47 min  23:26 │ in  3 hrs  Thu 01:00 │                      │            │
-│   ↳ claude-mac    │                  │                      │                      │            │
-├───────────────────┼──────────────────┼──────────────────────┼──────────────────────┼────────────┤
-│ ● codex-a         │ ▰▰▰▰▰▰▰▰▰▱  88%  │ ▰▰▰▱▱▱▱▱▱▱  32%      │ –                    │ no credits │
-│   ↳ codex-box     │ in  2 hrs  00:10 │ in  4 days Sun 11:23 │                      │            │
-├───────────────────┼──────────────────┼──────────────────────┼──────────────────────┼────────────┤
-│ ● copilot-a       │ –                │ –                    │ ▱▱▱▱▱▱▱▱▱▱   0% !    │ 89%        │
-│                   │                  │                      │ in  8 days Fri 1 Jan │            │
-└───────────────────┴──────────────────┴──────────────────────┴──────────────────────┴────────────┘
-left, and when it resets · ! below 25%
+Subscription            5 hours      Week         Month        Paid
+✱ Claude Pro            ▰▰▰▰▰▰▰▱▱▱  ▰▰▱▱▱▱▱▱▱▱  –            off
+  ↳ ⌂ claude-a local ◀   in 47 min    in 3 hrs
+  ↳ ↗ claude-mac remote
+  ↳ ↗ claude-remote remote
+❯ Codex Business        –            ▰▰▰▰▰▰▰▰▰▱  –            no credits
+  ↳ ⌂ codex-a local                  in 4 days
+  ↳ ▣ codex-box container
+∞ Copilot               –            –            ▱▱▱▱▱▱▱▱▱▱   89%
+  ↳ ⌂ copilot-a local                             in 8 days
 ```
 
 - A bar and its number are green, sand below 25% and red at 0%. `!` marks sand and red numbers.
@@ -1158,7 +1154,9 @@ The page order under a project is Goals, Backlog, Documents, Artifacts, History.
 │ blog · I recommend the second of three.                                                              │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────────╯
 Limits  read 1 min ago
-╭─ ● claude-a ──────────────────╮  ╭─ ● codex-a ───────────────────╮  ╭─ ● copilot-a ─────────────────╮
+╭───────────────────────────────╮  ╭───────────────────────────────╮  ╭───────────────────────────────╮
+│ ✱ Claude Pro                  │  │ ❯ Codex Business              │  │ ∞ Copilot                     │
+│   ⌂ claude-a and 1 more       │  │   ⌂ codex-a                   │  │   ⌂ copilot-a                 │
 │ 5 hours ▰▰▰▰▰▰▰▰▱▱      84%   │  │ Week    ▰▰▰▰▰▰▰▰▰▱      89%   │  │ Month   ▱▱▱▱▱▱▱▱▱▱       0% ! │
 │         in 3 hrs · 02:50      │  │         in 7 days · Tue 01:23 │  │         in 3 days · Fri 02:00 │
 │ Week    ▰▰▱▱▱▱▱▱▱▱      21% ! │  │                               │  │ Paid    ▰▰▰▰▰▰▰▰▰▱      88%   │
@@ -1226,14 +1224,15 @@ Now  3 running
 
 ### Boxes for limits
 
-**Built.** Each subscription has one box. An account whose subscription is unknown has its own box. A box shows the reason when its limits are unknown. The boxes share a width, row order and spacing. Each row of boxes is as high as its tallest box. With fewer subscriptions the boxes get wider.
+Each subscription has one box. An account whose subscription is unknown has its own box. A box shows the reason when its limits are unknown.
 
-- The boxes share the full width, are at least 215 pixels wide with 12 between them, and wrap to the next line. A box with one row keeps the empty space below it. From six boxes, the rows and their labels are more compact.
-- Boxes stand by provider (Claude, Codex, Copilot), then by the heading account's name.
-- A box starts with the dot and the same account name as in the Limits table. Shared accounts follow on a muted line that wraps, as in `↳ claude-b · claude-c`. Each available window shows its name, a bar and the percentage left. The bar is 6 pixels high. Below the bar the countdown and reset share one muted line, as in `in 4 hrs · 02:50`, or the window says `not started`.
+- Boxes are 245 pixels wide with 12 pixels between them. They wrap as space runs out, with one column on a phone. Each row is as high as its tallest box.
+- Boxes stand by tool and then by the first account's name. Within a subscription, local accounts come first, then container accounts and remote accounts. Names set the order within each kind.
+- The heading uses the tool's colour for its icon, name and known level. The icon sits in a 24-pixel tinted square. The tool's initial fills the square if its optional SVG is unavailable. Below the heading are the first account's kind picture and name, then `and 3 more` when there are three other accounts. Each available window shows its name, a 6-pixel bar and the percentage left, with the countdown and reset together underneath or `not started`.
 - A bar and its number are green, sand below 25% and red at 0%, in every box. `!` follows a sand or red number.
 - **Paid** is the last row when it is known. It has a bar but no reset. An amount without a percentage stands in place of the bar.
-- The terminal uses the same boxes with the bars `▰▱`. The [Limits page](#limits) keeps its table.
+- An opened browser box overlays its row and lists every account with its kind picture, name and kind. Long lists scroll within the box.
+- The terminal uses the closed boxes with a one-character tool sign and the bars `▰▱`. The [Limits page](#limits) uses the table, with a row for each account.
 
 ### Accounts at work
 
@@ -1283,7 +1282,7 @@ The layout inside the page follows the space left for its content:
 | Now is narrower than 700 | The rows of runs leave out Guardian and account |
 | Content up to 700 pixels wide | The preview covers the whole page. In every row of a list the state moves below the text. Needs you leaves out the Guardian. The milestones of the goal stand below each other. On a phone, All work stacks Needs you, any Inbox, Now, Accounts at work and Limits |
 
-In the terminal a list or a left column needs 43 columns, a preview, a right column or a limits box 33, with 2 between them. Beside the list of pages that fits [from 100 columns](dashboard.md#width). Below that the columns stack and the preview covers the list. Filters wrap to the next line. Tight limits boxes and rows use the steps of [Console output](console.md#width). Without colour the tool's name stands before the account, and the text beside it gets shorter.
+In the terminal a list or a left column needs 43 columns, a preview, and a right column 33, with 2 between them. Beside the list of pages that fits [from 100 columns](dashboard.md#width). Below that the columns stack and the preview covers the list. Filters wrap to the next line. Tight limits boxes and rows use the steps of [Console output](console.md#width). Limits boxes take up to 36 columns each. In plain text the heading still shows the tool and the account rows still spell out their kinds.
 
 | Page | Filters | First column | At the right | Preview |
 | --- | --- | --- | --- | --- |

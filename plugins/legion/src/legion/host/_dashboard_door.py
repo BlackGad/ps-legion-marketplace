@@ -49,7 +49,6 @@ from legion.reports._limits_view import (
     BrowserSubscription,
     DashboardLimits,
     browser_limits,
-    limit_subscriptions,
 )
 from legion.reports._report import ReportError
 from legion.services.artifacts._address import artifact_address, document_address
@@ -181,7 +180,7 @@ class DashboardDoor:
             return Response(status_code=202, headers=NO_STORE)
         reading = DashboardLimits(read_at=self.limits_read_at, subscriptions=self.subscriptions, failed=self.limits_failed)
         return JSONResponse(
-            reading.model_dump(mode="json") | {"compact": reading.compact},
+            reading.model_dump(mode="json"),
             headers=NO_STORE | {"X-Content-Type-Options": "nosniff"},
         )
 
@@ -196,7 +195,7 @@ class DashboardDoor:
 
     def read_limits(self) -> list[BrowserSubscription]:
         reading = LimitsReport(self.stores.home, progress=self.check_limits_progress).read()
-        return browser_limits(limit_subscriptions(reading.data), datetime.now(UTC))
+        return browser_limits(reading.data, datetime.now(UTC), grouped=True)
 
     def finish_limits(self, pending: asyncio.Future[list[BrowserSubscription]]) -> None:
         try:
@@ -223,7 +222,7 @@ class DashboardDoor:
         nonce = token_hex(16)
         policy = (
             f"default-src 'none'; script-src 'nonce-{nonce}'; style-src 'nonce-{nonce}'; connect-src 'self'; "
-            f"base-uri 'none'; frame-ancestors 'none'; form-action 'none'; img-src blob: http://{request.headers['host']}{BOX_ROUTE}; media-src blob:; "
+            f"base-uri 'none'; frame-ancestors 'none'; form-action 'none'; img-src data: blob: http://{request.headers['host']}{BOX_ROUTE}; media-src blob:; "
             f"frame-src http://{request.headers['host']}{BOX_ROUTE}"
         )
         return HTMLResponse(PAGE.replace("{nonce}", nonce), headers=NO_STORE | {"Content-Security-Policy": policy, "Referrer-Policy": "no-referrer"})

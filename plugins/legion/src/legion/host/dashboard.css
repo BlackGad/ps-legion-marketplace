@@ -161,22 +161,41 @@ section:has(h2 button) { cursor:pointer }
 .limits h2::after { content:none }
 .limits h2 span { color:#6E7F93; font-weight:400 }
 .limits small { display:block; color:#8C9BAE; font-size:13px }
-.lims { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(215px,100%),1fr)); gap:12px }
+.lims { display:grid; grid-template-columns:repeat(auto-fill,min(245px,100%)); gap:12px }
 .lims:empty { display:none }
-.limits .ab { border:1px solid #24364B; border-radius:10px; padding:12px 14px }
-.limits .an { font-weight:600; margin-bottom:6px }
-.limits .an i { display:inline-block; width:7px; height:7px; border-radius:50%; margin-right:6px }
-.limits .lb { display:grid; grid-template-columns:52px minmax(0,1fr) 40px; align-items:center; column-gap:8px; font-size:13px; color:#8C9BAE; margin-top:6px }
+.limit-cell { position:relative; display:flex; min-width:0 }
+.limit-cell:has(.pop) > .ab { visibility:hidden }
+.limits .pop { position:absolute; inset:0 0 auto; z-index:5 }
+.limits .ab { border:1px solid #24364B; border-radius:10px; margin:0; padding:12px 14px; text-align:left; display:flex; flex-direction:column; align-items:stretch; justify-content:flex-start; width:100%; color:var(--text); overflow-wrap:anywhere }
+.limits button.ab:hover { border-color:#3A5270 }
+.limits button.ab:focus-visible { outline:2px solid var(--hint); outline-offset:2px }
+.limits .pop button.ab { box-shadow:0 14px 34px 6px #000C; background:#0F1B2D; border-color:var(--hint) }
+.limits .an { display:flex; align-items:center; font-weight:600; font-size:14.5px; color:var(--c) }
+.limits .mark { width:24px; height:24px; border-radius:6px; margin-right:8px; flex:none; display:grid; place-items:center; background:color-mix(in srgb,var(--c) 20%,transparent); position:relative }
+.limits .mark img { position:absolute; inset:0; margin:auto; width:16px; height:16px }
+.limits .mark:has(img) { font-size:0 }
+.limits .first { display:flex; align-items:center; gap:6px; margin:3px 0 4px; color:#A9B6C6; font-size:13px; white-space:nowrap }
+.limits .account-name { min-width:0; overflow:hidden; text-overflow:ellipsis }
+.limits .first i { font-style:normal; color:#6E7F93; margin-left:-2px }
+.limits .quota-kind { display:inline-flex; flex:none }
+.limits .quota-kind svg { width:15px; height:15px; fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round; stroke-linejoin:round }
+.limits .local { color:#C9D4E2 }
+.limits .container { color:#D9B26A }
+.limits .remote { color:#B79CF2 }
+.limits .accs { display:block; margin:6px 0 8px; padding:6px 0; border-block:1px solid var(--frame) }
+.limits .pop .accs { max-height:180px; overflow:auto; scrollbar-width:thin; scrollbar-color:#3A5270 transparent }
+.limits .accs > span { display:flex; justify-content:space-between; align-items:center; gap:10px; font-size:13px; line-height:23px }
+.limits .pop .accs > span { padding-right:6px }
+.limits .accs .nm { display:flex; align-items:center; gap:8px; min-width:0 }
+.limits .accs em { font-style:normal; font-size:12px }
+.limits .lb { display:grid; grid-template-columns:48px minmax(0,1fr) 44px; align-items:center; column-gap:6px; font-size:12.5px; line-height:16px; color:#8C9BAE; margin-top:3px }
 .limits .lb u { height:6px; border-radius:3px; background:#1C2C3F; text-decoration:none; overflow:hidden }
 .limits .lb u i { display:block; height:6px; border-radius:3px; background:#5CC98B }
 .limits .lb b { font-weight:600; text-align:right; color:#5CC98B }
-.limits .lb small { grid-column:2/4; font-size:12px; color:#6E7F93 }
+.limits .lb small { grid-column:2/4; font-size:11.5px; line-height:14px }
 .limits .lb.low b { color:#A89878; font-weight:600 }
 .limits .lb.low u i { background:#A89878 }
 .limits .lb.out b { color:#F06474; font-weight:600 }
-.limits .sm .an { display:flex; align-items:center; margin:0 0 1px }
-.limits .sm .lb { margin-top:3px; font-size:12.5px; line-height:16px; grid-template-columns:48px minmax(0,1fr) 38px; column-gap:6px }
-.limits .sm .lb small { font-size:11.5px; line-height:14px; color:#8C9BAE }
 .limits span.quota-value { grid-column:2/4; text-align:right }
 #details .limits .ab + .ab { margin-top:10px }
 footer { padding:9px 28px; border-top:1px solid var(--frame); color:var(--muted); font-size:13px }
@@ -463,5 +482,6 @@ main .list-preview .goal-pack { display:grid; grid-template-columns:16px minmax(
   .overview .cols { gap:0 }
   .overview .fold > :is(.ask,.goal,.limits) { padding:0; border-top:0 }
   .overview .fold > .limits .quota-status { display:block; margin-bottom:8px }
+  .lims { grid-template-columns:minmax(0,1fr) }
 }
 .overview .rest { color:#6E7F93; border-top:1px solid #182638; padding-top:14px }

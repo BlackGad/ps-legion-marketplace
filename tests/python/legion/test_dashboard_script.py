@@ -484,8 +484,6 @@ process.on("exit", () => {
   drawn.windowTitles = made.filter(node => node.className === "window-title").map(node => node.title);
   drawn.needsHeading = made.filter(node => node.parentElement?.tag === "h2" && node.parentElement.parentElement?.className === "ask").map(node => [node.dataset.id ?? null, String(node.textContent)]);
   const inDay = day => [...made.filter(node => within(node, day)).map(node => node.textContent), ...said.filter(([node]) => within(node, day)).map(([, text]) => text)];
-  drawn.quotaBoxes = made.filter(node => node.parentElement?.className === "lims" && within(node, shell))
-    .map(box => inDay(box).filter(text => typeof text === "string"));
   drawn.windowProjects = made.filter(node => node.className === "window-projects").map(group => made.filter(node => node.parentElement === group).map(node => node.textContent));
   drawn.workerRows = made.filter(node => node.className === "at-row").map(row => inDay(row).filter(text => typeof text === "string" || typeof text === "number"));
   drawn.overseers = made.filter(node => node.className === "at-own").map(row => inDay(row).filter(text => typeof text === "string"));
@@ -882,22 +880,100 @@ def test_history_takes_dates_in_either_order_and_a_link_opens_outside_the_week(t
 
 
 @pytest.mark.integration
-def test_the_browser_shows_subscription_mates_and_unknown_reasons_in_the_boxes(tmp_path: Path) -> None:
-    place = drawn_home(tmp_path)
-    result = opened(
-        tmp_path,
-        stored=json.dumps({"key": "k", "selection": "all", "by": "project"}),
-        answer=browser_read(place),
-        quota={
-            "subscriptions": [
-                {"name": "codex-a", "mates": ["codex-b", "codex-c"], "windows": [{"label": "Week", "percent": 60, "text": "60%"}]},
-                {"name": "codex-d", "mates": [], "windows": [], "status": "unknown", "reason": "worker unreachable"},
-            ],
-        },
+def test_subscription_box_in_chrome(tmp_path: Path) -> None:
+    chrome = shutil.which("chrome") or shutil.which("google-chrome") or shutil.which("chromium")
+    if chrome is None:
+        installed = Path(os.environ.get("PROGRAMFILES", "C:/Program Files")) / "Google/Chrome/Application/chrome.exe"
+        if not installed.is_file():
+            pytest.skip("Chrome is not installed")
+        chrome = str(installed)
+    reading = browser_read(DashboardHome(tmp_path))
+    fixture = r"""
+<script>
+const subscription = {
+  name:"desk", heading:"Codex Business", key:"codex:pool:desk", color:"#5B8DEF",
+  accounts:[{name:"desk",kind:"local"}, ...Array.from({length:12}, (_, i) => ({name:"box-" + i,kind:"container"}))],
+  windows:[{label:"Week",percent:60,text:"60%"}]
+};
+const unknown = {name:"cloud",heading:"Copilot",key:"copilot:cloud",accounts:[{name:"cloud",kind:"remote"}],
+                 windows:[],status:"unknown",reason:"worker unreachable"};
+window.fetch = async path => new Response(JSON.stringify(
+  path.endsWith("/key") ? {key:"sample"} : path.endsWith("/limits") ?
+    {subscriptions:[subscription,unknown]} : READING));
+</script>
+""".replace("READING", json.dumps(reading))
+    checks = r"""
+<script>
+{
+const box = () => document.querySelector(".limit-cell .ab");
+const popup = () => document.querySelector(".pop .ab");
+const verify = (ok, message) => { if (!ok) throw new Error(message); };
+const changed = check => new Promise(resolve => {
+  if (check()) { resolve(); return; }
+  const observer = new MutationObserver(() => {
+    if (check()) { observer.disconnect(); resolve(); }
+  });
+  observer.observe(document.querySelector("main"), {childList:true,subtree:true});
+});
+(async () => {
+  try {
+    await changed(box);
+    verify(box().textContent.includes("and 12 more"), "missing count");
+    verify(document.querySelector(".limit-cell:last-child").textContent.includes("worker unreachable"), "missing reason");
+    const next = () => document.querySelector(".limit-cell:last-child");
+    const top = next().getBoundingClientRect().top;
+    box().click();
+    verify(popup() === document.activeElement && next().getBoundingClientRect().top === top, "open focus or layout");
+    const list = popup().querySelector(".accs");
+    verify(list.scrollHeight > list.clientHeight, "long list does not scroll");
+    const before = popup();
+    await changed(() => popup() !== before);
+    verify(popup() && popup() === document.activeElement, "refresh lost the popup or focus");
+    popup().click();
+    verify(!popup() && box() === document.activeElement, "second click did not close and refocus");
+    box().click();
+    document.querySelector("main h1").click();
+    verify(!popup() && box() === document.activeElement, "outside click did not close and refocus");
+    box().click();
+    popup().dispatchEvent(new KeyboardEvent("keydown", {key:"Escape",bubbles:true}));
+    verify(!popup() && box() === document.activeElement, "Esc did not close and refocus");
+    document.querySelector("h2 [data-id='limits']").click();
+    verify(document.querySelector("dialog").open && document.querySelector("#details .accs em.container"), "Limits panel lost the account kinds");
+    document.body.dataset.result = "passed";
+  } catch (error) {
+    document.body.dataset.result = error.message;
+  }
+})();
+}
+</script>
+"""
+    page = tmp_path / "limits.html"
+    shell = PAGE.replace("const limitsInterval = 300000", "const limitsInterval = 100")
+    page.write_text(shell.replace('<script nonce="{nonce}">', fixture + '<script nonce="{nonce}">') + checks, "utf-8")
+    found = subprocess.run(
+        [
+            chrome,
+            "--headless",
+            "--disable-gpu",
+            "--disable-extensions",
+            "--no-first-run",
+            "--no-default-browser-check",
+            "--disable-background-networking",
+            f"--user-data-dir={tmp_path / 'chrome'}",
+            "--window-size=1100,850",
+            "--virtual-time-budget=2500",
+            "--dump-dom",
+            page.as_uri() + "#code=sample",
+        ],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        timeout=30,
+        check=False,
     )
-    shared, unknown = result["quotaBoxes"]
-    assert {"codex-a", "↳ codex-b · codex-c", "60%"} <= set(shared)
-    assert {"codex-d", "unknown", "worker unreachable"} <= set(unknown)
+    assert "data-result=" in found.stdout, found.stderr[-1000:]
+    body = found.stdout.split("<body", 1)[1].split(">", 1)[0]
+    assert 'data-result="passed"' in body, body
 
 
 @pytest.mark.integration

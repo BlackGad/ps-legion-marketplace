@@ -230,7 +230,7 @@ def _box_rows(grid: BoxGrid, width: int, selected: str, draw: DrawCell, console:
     if not boxes:
         return []
     count = min(len(boxes), max(1, (width + 2) // (grid.box_width + 2)))
-    available = (width - 2 * (count - 1)) // count
+    available = min(grid.box_width, (width - 2 * (count - 1)) // count)
     rendered = [_box(box, available, selected, draw, console) for box in boxes]
     padding = Text("│", style=_style.BORDER).append(" " * (available - 2)).append("│", style=_style.BORDER)
     lines: list[Text] = []

@@ -388,8 +388,7 @@ def test_live_limits_share_a_read_and_keep_last_values_on_failure(tmp_path: Path
         answer = first.json()
         assert browser.get("/limits", headers=owner).json() == answer
         shared, separate, unknown = answer["subscriptions"]
-        head, mate = names[:2][::-1] if first_offline else names[:2]
-        assert (shared["name"], shared["mates"], shared["status"], shared["reason"]) == (head, [mate], None, None)
+        assert (shared["name"], shared["status"], shared["reason"]) == (names[0], None, None)
         (week,) = shared["windows"]
         assert (week["label"], week["percent"], week["role"]) == ("Week", 18, "low")
         assert datetime.fromisoformat(week["reset_at"]) == reset_at
@@ -406,8 +405,7 @@ def test_live_limits_share_a_read_and_keep_last_values_on_failure(tmp_path: Path
         panels = dashboard_limits_view(DashboardLimits.model_validate(answer), datetime.now(UTC))
         terminal = "\n".join(line.plain for line in Renderer(width=120).screen_lines(View(list(panels))))
         assert terminal.count("18%") == 1
-        assert terminal.count(head) == terminal.count(mate) == 1
-        assert f"↳ {mate}" in terminal
+        assert f"⌂ {names[0]} and 1 more" in terminal
         assert "codex-d" in terminal
         assert "unreadable reply" in terminal
         clock.return_value = 309.0
@@ -1434,7 +1432,7 @@ def test_the_box_and_page_policies_are_exact(artifact_browser: ArtifactBrowser, 
     nonce = shell.text.split('<script nonce="', 1)[1].split('"', 1)[0]
     assert shell.headers["content-security-policy"] == (
         f"default-src 'none'; script-src 'nonce-{nonce}'; style-src 'nonce-{nonce}'; connect-src 'self'; "
-        f"base-uri 'none'; frame-ancestors 'none'; form-action 'none'; img-src blob: http://{state.address}/dashboard/box; media-src blob:; "
+        f"base-uri 'none'; frame-ancestors 'none'; form-action 'none'; img-src data: blob: http://{state.address}/dashboard/box; media-src blob:; "
         f"frame-src http://{state.address}/dashboard/box"
     )
     assert shell.headers["referrer-policy"] == "no-referrer"

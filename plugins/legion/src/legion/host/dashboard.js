@@ -1510,11 +1510,40 @@ function showQuotaCountdown(parent, at) {
   countdown.dataset.resetAt = resetAt;
 }
 
+function quotaAccount(parent, account) {
+  const icon = element("span", parent, null, "quota-kind " + account.kind);
+  icon.title = account.kind;
+  icon.setAttribute("role", "img");
+  icon.setAttribute("aria-label", account.kind);
+  icon.append($("#kind-" + account.kind).content.cloneNode(true));
+  element("span", parent, account.name, "account-name");
+}
+
 function quotaBlock(parent, subscription, expanded) {
-  const name = element("div", parent, null, "an");
-  accountDot(name, subscription.color);
-  name.append(subscription.name);
-  if (subscription.mates.length) element("small", parent, "↳ " + subscription.mates.join(" · "));
+  parent.style.setProperty("--c", subscription.color || "#A9B6C6");
+  const name = element("span", parent, null, "an");
+  const mark = element("span", name, subscription.heading[0], "mark");
+  mark.setAttribute("aria-hidden", "true");
+  if (subscription.icon) {
+    const image = element("img", mark);
+    image.alt = "";
+    image.onerror = () => { mark.textContent = subscription.heading[0]; };
+    image.src = subscription.icon;
+  }
+  name.append(subscription.heading);
+  const [first, ...others] = subscription.accounts;
+  if (expanded) {
+    const accounts = element("span", parent, null, "accs");
+    for (const account of subscription.accounts) {
+      const row = element("span", accounts);
+      quotaAccount(element("span", row, null, "nm"), account);
+      element("em", row, account.kind, account.kind);
+    }
+  } else {
+    const preview = element("span", parent, null, "first");
+    quotaAccount(preview, first);
+    if (others.length) element("i", preview, "and " + others.length + " more");
+  }
   if (subscription.blocked && (expanded || !subscription.windows.some(window => window.reset_at === subscription.blocked.reset_at))) {
     const blocked = subscription.blocked;
     const when = element("small", parent, null, "quota-when");
@@ -1526,7 +1555,7 @@ function quotaBlock(parent, subscription, expanded) {
   if (subscription.reason) element("small", parent, subscription.reason);
   for (const fact of [...subscription.windows, subscription.paid].filter(Boolean)) {
     const style = fact.role === "low" ? " low" : fact.role === "empty" ? " out" : "";
-    const line = element("div", parent, null, "lb" + style);
+    const line = element("span", parent, null, "lb" + style);
     element("span", line, fact.label);
     if (fact.percent !== null) {
       const bar = element("u", line);
@@ -1560,9 +1589,22 @@ function limitsPanel() {
   for (const subscription of quota?.subscriptions || []) quotaBlock(element("div", limits, null, "ab"), subscription, true);
 }
 
+let openQuota = null;
+function toggleQuota(id) {
+  const focus = id || openQuota;
+  openQuota = openQuota === id ? null : id;
+  drawLimits(view.querySelector(".limits-place"));
+  find(focus)?.focus({preventScroll:true});
+}
+
+document.addEventListener("click", event => {
+  if (openQuota && !event.target.closest(".limit-cell")) toggleQuota(null);
+}, true);
+
 function drawLimits(place) {
   const focused = place.contains(document.activeElement) && document.activeElement.dataset.id;
   const subscriptions = quota?.subscriptions;
+  if (subscriptions && !subscriptions.some(item => "quota:" + item.key === openQuota)) openQuota = null;
   place.replaceChildren();
   place.hidden = subscriptions?.length === 0 && !quotaFailed;
   if (place.hidden) {
@@ -1575,7 +1617,19 @@ function drawLimits(place) {
   opener(heading, "limits", "Limits");
   element("span", fold === place ? heading : card, quotaStatus(), "quiet quota-status");
   const boxes = element("div", card, null, "lims");
-  for (const subscription of subscriptions || []) quotaBlock(element("div", boxes, null, quota.compact ? "ab sm" : "ab"), subscription, false);
+  for (const subscription of subscriptions || []) {
+    const cell = element("div", boxes, null, "limit-cell");
+    const id = "quota:" + subscription.key;
+    const closed = button(cell, id, null, () => toggleQuota(id), "ab");
+    closed.setAttribute("aria-expanded", "false");
+    quotaBlock(closed, subscription, false);
+    if (openQuota === id) {
+      delete closed.dataset.id;
+      const opened = button(element("div", cell, null, "pop"), id, null, () => toggleQuota(id), "ab");
+      opened.setAttribute("aria-expanded", "true");
+      quotaBlock(opened, subscription, true);
+    }
+  }
   if (focused) restoreFocus(find(focused));
 }
 
@@ -1736,6 +1790,17 @@ document.addEventListener("keydown", event => {
   if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.isComposing || !data) return;
   const key = event.key;
   const preview = view.querySelector(".list-preview");
+  if (openQuota && key === "Escape" && !panel.open && view.querySelector(".limits-place")) {
+    event.preventDefault();
+    toggleQuota(null);
+    return;
+  }
+  const accounts = document.activeElement.querySelector?.(".accs");
+  if (openQuota && accounts && (key === "ArrowUp" || key === "ArrowDown")) {
+    event.preventDefault();
+    accounts.scrollBy(0, key === "ArrowDown" ? 23 : -23);
+    return;
+  }
   if (key === "Escape" && (preview || panel.open)) {
     event.preventDefault();
     backPanel();
@@ -1970,6 +2035,7 @@ async function openView() {
   rangeEditor.hidden = true;
   packSearch.value = "";
   quota = null;
+  openQuota = null;
   quotaDue = 0;
   quotaFailed = false;
   closePanel();
