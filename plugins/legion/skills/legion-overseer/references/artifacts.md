@@ -16,7 +16,7 @@ Use `create` with a short title and a description, then `add_file` with an absol
 
 ## Cleanup
 
-At close-out and in a backlog sweep, list your own artifacts and check notes, handoff and other references for their IDs. Offer only those that nothing points to. Include any project candidates from `unusedArtifacts`, collecting them from all items filed in the sweep and its close-out. If the list has candidates, ask once which artifacts to delete.
+When filing work returns `unusedArtifacts`, show the list and ask once which artifacts to delete. At close-out and in a backlog sweep, gather the lists of all filed items into that one question. Then also list your own artifacts, check notes, handoff and other references for their IDs, and add those that nothing points to.
 
 For a direct deletion outside cleanup, list the artifact by ID and name its users when you ask the owner. If the answer omits `usedBy`, keep the artifact until you can check its users. Delete only what the owner chooses. Ask before removing a file. Deletion is final because Legion keeps no copy. When Legion names a damaged artifact, stop changing it and show the owner the problem and the folder so they can repair it.
 
