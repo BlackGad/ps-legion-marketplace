@@ -18,12 +18,14 @@ from legion.console import (
     View,
 )
 from legion.core._settings_models import ToolDescriptor
+from legion.console._box_drawing import paint_box
 from legion.core._validate import load_descriptors, load_tool_descriptor
 from legion.services.guardians._guardian_row import GuardianRow
 from legion.services.limits import AccountLimits
 from legion.services.limits._models import LimitRow
 from rich import console as rich_console
 from rich.cells import cell_len
+from rich.text import Text
 
 
 @pytest.mark.parametrize("width", [40, 80])
@@ -55,11 +57,11 @@ def test_limits_align_shared_accounts_and_show_a_date_for_a_distant_reset() -> N
     Renderer(width=110).write(limits_view([limits], now=now), output)
 
     lines = output.getvalue().splitlines()
-    account = next(i for i, line in enumerate(lines) if "codex-a" in line)
-    assert "↳ codex-box" in lines[account + 1]
+    heading = next(i for i, line in enumerate(lines) if "❯ Codex" in line)
+    assert "codex-box" in lines[heading + 2]
     local = reset.astimezone()
-    assert f"in  8 days {local:%a} {local.day} {local:%b}" in lines[account + 1]
-    assert lines[account].index("89%") == lines[1].index("Paid")
+    assert f"in  8 days {local:%a} {local.day} {local:%b}" in lines[heading + 1]
+    assert lines[heading].index("89%") == lines[1].index("Paid")
 
 
 def test_shipped_tools_supply_both_account_colors() -> None:
@@ -105,10 +107,20 @@ def test_renderer_draws_literal_values_and_counts_wide_characters() -> None:
     ]
 
 
+def test_painted_box_keeps_colours_and_clears_a_split_wide_glyph() -> None:
+    line = Text.assemble(("a界", "red"), "b", ("あç", "blue"))
+    lines = [Text("above"), line, Text("below")]
+    paint_box(lines, [Text("新", "green")], 1, 2, 3)
+
+    assert [line.plain for line in lines] == ["above", "a 新  ç", "below"]
+    assert lines[1].cell_len == line.cell_len
+    assert [(span.start, span.end, span.style) for span in lines[1].spans] == [(0, 1, "red"), (2, 3, "green"), (5, 6, "blue")]
+
+
 @pytest.mark.parametrize(
     ("term", "colorterm", "account_style"),
     [
-        ("xterm-256color", "truecolor", "\x1b[38;2;91;140;255m"),
+        ("xterm-256color", "truecolor", "\x1b[38;2;91;141;239m"),
         ("xterm-256color", "", "\x1b[38;5;"),
         ("xterm", "", "\x1b[94m"),
         ("dumb", "", ""),

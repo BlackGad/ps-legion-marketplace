@@ -406,6 +406,7 @@ window.addEventListener("resize", () => {
 sizeNavigation();
 
 function title(label, text) {
+  addresses.at(-1).title = text;
   element("h2", details, label);
   element("h3", details, text).id = "title";
 }
@@ -463,6 +464,15 @@ function accountDot(parent, color) {
   dot.setAttribute("aria-hidden", "true");
 }
 
+function storyParagraphs(parent, story) {
+  const paragraphs = story.trim().split(/\r?\n(?:[ \t]*\r?\n)+/);
+  const [first, ...lines] = paragraphs[0].split(/\r?\n/);
+  const lead = element("p", parent, null, "story-paragraph");
+  element("strong", lead, first);
+  if (lines.length) lead.append("\n" + lines.join("\n"));
+  for (const paragraph of paragraphs.slice(1)) element("p", parent, paragraph, "story-paragraph");
+}
+
 function windowStory(parent, item, prefix, full = false) {
   const {label, color, storyLine, accountColor, age} = display[item.uid];
   const box = element("div", parent, null, "window-story");
@@ -486,11 +496,10 @@ function windowStory(parent, item, prefix, full = false) {
     const projects = element("div", box, null, "window-projects");
     for (const p of related) button(projects, prefix + item.uid + ":" + p.id, p.name, () => choose(groupId(p)), "project");
   }
-  if (storyLine || item.story) {
+  if (full && item.story) storyParagraphs(box, item.story);
+  else if (storyLine || item.story) {
     const p = element("p", box, storyLine);
-    if (full) {
-      for (const line of item.story?.split("\n").slice(1) || []) element("small", box, line, "story-rest");
-    } else if (item.story) opener(p, prefix + item.uid + ":story", "Read the whole story", item.uid, "whole-story");
+    if (item.story) opener(p, prefix + item.uid + ":story", "Read the whole story", item.uid, "whole-story");
   }
 }
 
@@ -556,11 +565,12 @@ function workPanel(item) {
     element("div", details, label, color);
     if (item.story) {
       element("div", details, "Story · " + (storyAge || ""), "label");
-      for (const line of item.story.split("\n")) element("div", details, line, "reason");
+      storyParagraphs(element("div", details, null, "conversation-story"), item.story);
     }
     for (const reason of reasons) {
-      element("div", details, reason.title, reason.color);
-      for (const text of reason.items || []) element("div", details, text, "reason");
+      const group = element("div", details, null, "conversation-reason");
+      element("div", group, reason.title, reason.color);
+      for (const text of reason.items || []) element("div", group, text, "reason");
     }
   }
   if (!item.session) {
@@ -762,7 +772,7 @@ function workDetail(id) {
     item.goalId === goalId && item.id === milestoneId && item.status !== "dropped");
   if (kind === "milestone") return milestone && (() => milestonePanel(goal, milestone));
   const task = (milestone?.tasks || roadmap.tasks).find(item => taskKey(item) === id);
-  if (task) return () => taskPanel(task);
+  if (task) return () => taskPanel(task, milestone);
 }
 
 // Undefined means the reading cannot settle this address yet. Null means it is gone.
@@ -797,6 +807,15 @@ function detailFor(address) {
   return workDetail(id) || (projectView.goals_page.read_failed ? undefined : null);
 }
 
+function missingItemNotice(address) {
+  const kind = address.id.split(":")[0];
+  const names = {backlog:"backlog item", goal:"goal", milestone:"milestone", task:"task", run:"run", chat:"conversation", letter:"letter", need:"request", account:"account", file:"file"};
+  const name = address.title ? '"' + address.title + '"' : "This " + (names[kind] || "item");
+  if (kind === "backlog") return name + " is no longer in the Backlog. Look for it in Goals or History.";
+  if (["goal", "milestone", "task"].includes(kind)) return name + " is no longer in Goals. Look for it in History.";
+  return name + " is no longer shown.";
+}
+
 function drawPanel(previousPreview) {
   queueMicrotask(syncDetailHistory);
   if (selection.endsWith("/backlog")) return drawListPreview(projectView?.backlog, backlogPreview, previousPreview);
@@ -814,7 +833,7 @@ function drawPanel(previousPreview) {
       if (notice) setNotice(notice);
       return true;
     }
-    notice ||= "That item is no longer available.";
+    notice ||= missingItemNotice(address);
     if (addresses.length === 1) {
       closePanel(false);
       setNotice(notice);
@@ -846,9 +865,9 @@ function closingRows(parent, milestone) {
   }
 }
 
-function taskPanel(task) {
-  title("Task", task.title);
-  split(details, task.id, task.status, roles[task.status]);
+function taskPanel(task, milestone) {
+  title(milestone ? `Task ${task.id} · ${milestone.title}` : `Small request ${task.id}`, task.title);
+  element("div", details, task.status, roles[task.status]);
   taskNotes(details, task);
   if (task.result) element("div", details, task.result, "reason");
   ownerWords(taskKey(task));
@@ -966,7 +985,7 @@ function fileListPreview(preview, row) {
   if (chosen && !file) {
     addresses.length = 1;
     remember();
-    setNotice("The item is no longer shown.");
+    setNotice(missingItemNotice(chosen));
   }
   fileRows(row.files, preview, file);
   if (file) showFile(file, preview);
@@ -986,7 +1005,7 @@ function fileRows(files, parent, selected) {
     const id = "file:" + file.address, source = "detail:" + id;
     const node = button(buttons, source, null, () => {
       setNotice("");
-      addresses.splice(1, 1, {id, source});
+      addresses.splice(1, 1, {id, source, title:file.name});
       remember();
       previewScroll = parent.scrollTop;
       drawPanel();
@@ -1134,6 +1153,7 @@ function closeFilteredPreview(rows, returnFocus = true) {
 function applyRange() {
   const dates = dateInputs.map(input => input.validity.valid ? input.value : "");
   if (!dates.every(Boolean)) return;
+  setNotice("");
   rangeDates = dates;
   closeFilteredPreview(historyPage.rows || [], false);
   draw();
@@ -1149,6 +1169,7 @@ function listView(page, name, wrap) {
   }
   for (const filter of choices) {
     const node = button(filters, "filter:" + filter.id, filter.label, () => {
+      setNotice("");
       if (filter.id === "custom" && !rangeDates.length) rangeDates = [page.today, page.today];
       listFilter = filter.id;
       closeFilteredPreview(rows);
@@ -1188,7 +1209,7 @@ function listView(page, name, wrap) {
     const node = button(wrap ? wrap(parent, row) : parent, row.id, null, () => {
       if ((addresses[0]?.root || addresses[0]?.id) === row.id) return closePanel();
       previewScroll = 0;
-      openDetail({id:row.id, place:row.place, source:row.id});
+      openDetail({id:row.id, place:row.place, source:row.id, title:row.title});
       remember();
       find("close-preview")?.focus({preventScroll:true});
     }, "it" + (wrap ? " pack-open" : name === "goals" ? " goal-state " + row.mark : row.value === "removed" ? " off" : ""));
@@ -1220,23 +1241,23 @@ function goalOpening(page, address) {
   if (opened) {
     address.root = opened.id;
     address.source = opened.id;
+    address.title = opened.id === address.id ? opened.title : opened.lines.find(line => line.id === address.id)?.title || address.title;
   }
   return {row:page.rows?.find(row => row.id === (address.root || address.id)), opened,
     waiting:(!opened && (page.read_failed || page.requested !== address.id)),
-    unavailable:page.requested === address.id && !opened ? "That item is no longer available." : undefined,
+    unavailable:page.requested === address.id && !opened,
     style:"goal-preview", target:opened && address.id !== opened.id ? "goal-preview:" + address.id : ""};
 }
 
 function historyOpening(page, address) {
-  const unavailable = "The item is no longer shown.";
-  if (address.place && page.unavailable === address.place) return {unavailable};
+  if (address.place && page.unavailable === address.place) return {unavailable:true};
   const row = page.rows?.find(row => row.id === address.id) ||
     (address.place && page.rows?.find(row => row.place === address.place && (address.id === "history:" || !row.legacy)));
   if (row) {
     address.id = address.source = row.id;
     remember();
   }
-  return {row, opened:row, unavailable, waiting:address.place && page.failed === address.place || (!row && page.read_failed),
+  return {row, opened:row, unavailable:true, waiting:address.place && page.failed === address.place || (!row && page.read_failed),
     problem:page.failed === address.place ? page.problem : ""};
 }
 
@@ -1244,7 +1265,7 @@ function fileOpening(page, address) {
   const row = page.rows?.find(row => row.id === address.id);
   if (page.filters && row && !matchesList(row)) return {unavailable:false};
   const waiting = page.failed || page.problems?.some(problem => !problem.id || address.id.endsWith("/" + problem.id));
-  return {row, opened:row, waiting, unavailable:"The item is no longer shown."};
+  return {row, opened:row, waiting, unavailable:true};
 }
 
 function drawListPreview(page, render, previousPreview = view.querySelector(".list-preview"), resolve = listOpening) {
@@ -1267,7 +1288,7 @@ function drawListPreview(page, render, previousPreview = view.querySelector(".li
   }
   if ((!row && !opened) || (unavailable && !opened && !waiting)) {
     closePanel(false);
-    if (unavailable !== false) setNotice(unavailable || "That item is no longer available.");
+    if (unavailable !== false) setNotice(missingItemNotice(address));
     return false;
   }
   if (old?.dataset.row === address.id) previewScroll = old.scrollTop;
@@ -1282,6 +1303,7 @@ function drawListPreview(page, render, previousPreview = view.querySelector(".li
   const preview = body ? old : element("aside", list, null, "list-preview");
   if (style) preview.classList.add(style);
   const title = row?.title || opened.title;
+  if (row?.id === address.id) address.title = title;
   preview.dataset.row = address.id;
   preview.setAttribute("aria-label", title);
   button(preview, "close-preview", "×", () => closePanel(), "list-close").setAttribute("aria-label", "Close preview");
@@ -1488,10 +1510,40 @@ function showQuotaCountdown(parent, at) {
   countdown.dataset.resetAt = resetAt;
 }
 
+function quotaAccount(parent, account) {
+  const icon = element("span", parent, null, "quota-kind " + account.kind);
+  icon.title = account.kind;
+  icon.setAttribute("role", "img");
+  icon.setAttribute("aria-label", account.kind);
+  icon.append($("#kind-" + account.kind).content.cloneNode(true));
+  element("span", parent, account.name, "account-name");
+}
+
 function quotaBlock(parent, subscription, expanded) {
-  const name = element("div", parent, null, "an");
-  accountDot(name, subscription.color);
-  name.append(subscription.name);
+  parent.style.setProperty("--c", subscription.color || "#A9B6C6");
+  const name = element("span", parent, null, "an");
+  const mark = element("span", name, subscription.heading[0], "mark");
+  mark.setAttribute("aria-hidden", "true");
+  if (subscription.icon) {
+    const image = element("img", mark);
+    image.alt = "";
+    image.onerror = () => { mark.textContent = subscription.heading[0]; };
+    image.src = subscription.icon;
+  }
+  name.append(subscription.heading);
+  const [first, ...others] = subscription.accounts;
+  if (expanded) {
+    const accounts = element("span", parent, null, "accs");
+    for (const account of subscription.accounts) {
+      const row = element("span", accounts);
+      quotaAccount(element("span", row, null, "nm"), account);
+      element("em", row, account.kind, account.kind);
+    }
+  } else {
+    const preview = element("span", parent, null, "first");
+    quotaAccount(preview, first);
+    if (others.length) element("i", preview, "and " + others.length + " more");
+  }
   if (subscription.blocked && (expanded || !subscription.windows.some(window => window.reset_at === subscription.blocked.reset_at))) {
     const blocked = subscription.blocked;
     const when = element("small", parent, null, "quota-when");
@@ -1499,14 +1551,11 @@ function quotaBlock(parent, subscription, expanded) {
     when.append(blocked.until + " ");
     showQuotaCountdown(when, blocked.reset_at);
   }
-  if (expanded) {
-    for (const mate of subscription.mates) element("small", parent, "↳ " + mate);
-  }
   if (subscription.status) element("small", parent, subscription.status);
-  if (expanded && subscription.reason) element("small", parent, subscription.reason);
+  if (subscription.reason) element("small", parent, subscription.reason);
   for (const fact of [...subscription.windows, subscription.paid].filter(Boolean)) {
     const style = fact.role === "low" ? " low" : fact.role === "empty" ? " out" : "";
-    const line = element("div", parent, null, "lb" + style);
+    const line = element("span", parent, null, "lb" + style);
     element("span", line, fact.label);
     if (fact.percent !== null) {
       const bar = element("u", line);
@@ -1534,15 +1583,30 @@ function lowestLimit(subscriptions = []) {
 }
 
 function limitsPanel() {
-  title("Limits", "What is left on each account");
+  title("Limits", "What is left on each subscription");
   const limits = element("div", details, null, "limits");
   element("small", limits, quotaStatus(), "quota-status");
   for (const subscription of quota?.subscriptions || []) quotaBlock(element("div", limits, null, "ab"), subscription, true);
 }
 
-function drawLimits(place) {
+let openQuota = null;
+function toggleQuota(id) {
+  const focus = id || openQuota;
+  openQuota = openQuota === id ? null : id;
+  drawLimits(view.querySelector(".limits-place"), 0);
+  const button = find(focus);
+  button?.focus({preventScroll:true});
+  if (openQuota) button?.scrollIntoView({block:"nearest", inline:"nearest"});
+}
+
+document.addEventListener("click", event => {
+  if (openQuota && !event.target.closest(".limit-cell")) toggleQuota(null);
+}, true);
+
+function drawLimits(place, accountsScroll = place.querySelector(".pop .accs")?.scrollTop ?? 0) {
   const focused = place.contains(document.activeElement) && document.activeElement.dataset.id;
   const subscriptions = quota?.subscriptions;
+  if (subscriptions && !subscriptions.some(item => "quota:" + item.key === openQuota)) openQuota = null;
   place.replaceChildren();
   place.hidden = subscriptions?.length === 0 && !quotaFailed;
   if (place.hidden) {
@@ -1555,7 +1619,20 @@ function drawLimits(place) {
   opener(heading, "limits", "Limits");
   element("span", fold === place ? heading : card, quotaStatus(), "quiet quota-status");
   const boxes = element("div", card, null, "lims");
-  for (const subscription of subscriptions || []) quotaBlock(element("div", boxes, null, quota.compact ? "ab sm" : "ab"), subscription, false);
+  for (const subscription of subscriptions || []) {
+    const cell = element("div", boxes, null, "limit-cell");
+    const id = "quota:" + subscription.key;
+    const closed = button(cell, id, null, () => toggleQuota(id), "ab");
+    closed.setAttribute("aria-expanded", "false");
+    quotaBlock(closed, subscription, false);
+    if (openQuota === id) {
+      delete closed.dataset.id;
+      const opened = button(element("div", cell, null, "pop"), id, null, () => toggleQuota(id), "ab");
+      opened.setAttribute("aria-expanded", "true");
+      quotaBlock(opened, subscription, true);
+      opened.querySelector(".accs").scrollTop = accountsScroll;
+    }
+  }
   if (focused) restoreFocus(find(focused));
 }
 
@@ -1599,7 +1676,7 @@ function accountsAtWork(parent, groups, focused = false) {
   return section;
 }
 
-function allWork() {
+function allWork(accountsScroll) {
   view.className = "overview aw";
   element("h1", view, "All work");
   overviewNeedsWidget(view, null);
@@ -1616,7 +1693,7 @@ function allWork() {
   const quiet = groups.filter(group => quietIds.includes(groupId(group))).map(groupName);
   if (known && quiet.length) element("div", accountSection, "Quiet · " + quiet.join(", "), "rest");
   if (folded) view.append(limits);
-  drawLimits(limits);
+  drawLimits(limits, accountsScroll);
 }
 
 function childNavigation(list, id, page, amount) {
@@ -1648,6 +1725,7 @@ function draw() {
   let focus = document.activeElement.dataset.id;
   const top = main.scrollTop, offset = nav.scrollTop;
   const previousPreview = view.querySelector(".list-preview");
+  const accountsScroll = view.querySelector(".limits-place")?.querySelector(".pop .accs")?.scrollTop ?? 0;
   const fileLayout = previousPreview && activeFile?.scroller === previousPreview ? previousPreview.parentElement : null;
   previewScroll = previousPreview?.scrollTop ?? previewScroll;
   folded = narrow();
@@ -1701,7 +1779,7 @@ function draw() {
     workProblems();
     pageView(group, page);
   } else if (group) focusView(group);
-  else allWork();
+  else allWork(accountsScroll);
   if (!drawPanel(previousPreview)) focus = selection;
   if (focus && !dateInputs.includes(document.activeElement) && (focus !== "pack-search" || packSearch.hidden)) restoreFocus(find(focus === "pack-search" ? selection : focus));
   main.scrollTop = top;
@@ -1716,6 +1794,17 @@ document.addEventListener("keydown", event => {
   if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.isComposing || !data) return;
   const key = event.key;
   const preview = view.querySelector(".list-preview");
+  if (openQuota && key === "Escape" && !panel.open && view.querySelector(".limits-place")) {
+    event.preventDefault();
+    toggleQuota(null);
+    return;
+  }
+  const accounts = document.activeElement.querySelector?.(".accs");
+  if (openQuota && accounts && (key === "ArrowUp" || key === "ArrowDown")) {
+    event.preventDefault();
+    accounts.scrollBy(0, key === "ArrowDown" ? 23 : -23);
+    return;
+  }
   if (key === "Escape" && (preview || panel.open)) {
     event.preventDefault();
     backPanel();
@@ -1950,6 +2039,7 @@ async function openView() {
   rangeEditor.hidden = true;
   packSearch.value = "";
   quota = null;
+  openQuota = null;
   quotaDue = 0;
   quotaFailed = false;
   closePanel();

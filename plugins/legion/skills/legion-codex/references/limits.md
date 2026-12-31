@@ -5,6 +5,6 @@ For a Codex subscription, this skill’s `limits.py` calls `account/rateLimits/r
 A self-hosted provider with a base URL and no configured credential sources reports `unlimited`.
 A built-in local provider such as `ollama` or `lmstudio` selected by name alone, without a `[model_providers.X]` block, reports unknown quota.
 
-Legion uses the email, plan and workspace account ID from `account/read` to recognize accounts that may share one subscription. When the workspace account ID is unavailable, grouping uses the email and plan.
+Legion uses the email, plan and workspace account ID from `account/read` to recognize accounts that may share one subscription. When the workspace account ID is unavailable, grouping uses the email and plan. Headings show the reported level, using words with the first letter capitalized, such as Edu plus. The table in `limits.py` gives special names such as Pro Lite. When no level is available, the heading shows Codex.
 
 For a run, the skill reads quota hits and unavailable-model errors from the final nonempty stderr line. Legion reports the reset in UTC when the skill can resolve the emitting process's clock.
