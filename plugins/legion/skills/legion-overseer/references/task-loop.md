@@ -14,7 +14,7 @@ Keep each dispatched worker owned through its report, review and owner update un
 - To keep fixes inside the design, pause work that would change an approved decision, and get the owner's ruling before a third fix round on one task. Return growth to the split, never to a percentage cut (System Coherence).
 - To keep a small request small, keep its brief short, name how many parts of the system it should change and ask for checks that fit its size. When a builder reports that it spreads, or the work goes far beyond the brief, question the design and simplify it before adding tests or repairs, because they make a doubtful design harder to change (System Coherence).
 
-Carry the approved design decisions that govern each task into its brief as concrete instructions.
+Follow [artifact reads](artifacts.md#before-deciding) before writing a brief about a work item. Carry the approved design decisions that govern each task into its brief as concrete instructions.
 
 Legion writes its report; overseer alone writes handoff. Delivery follows `workflow.md` and owner rulings. Do not merge to main for `merge-request` delivery.
 
@@ -115,7 +115,7 @@ Use [pending results](pending-results.md) to wait. `legion wait <id>` reconciles
 
 ### Settle and close
 
-When a research run is settled, put its report in a [pack](artifacts.md) and attach it to the work.
+When a research run is settled, follow [how to save artifacts](artifacts.md#save-for-later) for its report.
 
 Any Guardian session with current base context can settle a projectless run. A run for a project also requires that project’s current context. Goals and backlog writes can continue during result transfer and cleanup. Keep its ID, worktree and outputs reserved in the handoff until settlement. Use the runner's collected result when available. If a named run is lost or stopped (including by an update), or reports pending collection or cleanup, use `dispatch` with `action: collect` and the ID. From the shell, run `legion mcp dispatch -p action collect -p id <id>`. When `data.state` is `unreachable`, retry after connectivity returns or Docker confirms the stop or cleanup. When it is `active`, wait before retrying. Keep the reservations in either case. A late result can settle as done or failed. A stopped run keeps its stop reason and can return sealed diagnostics. For an unsettled result, follow [remote collection](https://github.com/BlackGad/ps-legion-marketplace/blob/main/docs/reference.md#collect-a-remote-result) and report unconfirmed cleanup to the owner. Ask the owner before abandoning an indeterminate result with `abandon: true` or `legion mcp dispatch -p action collect -p id <id> -p abandon true`. Explain that abandonment releases the reservation and ends collection. If the run's repository or a target folder is missing and the result is already sealed, Legion reports unconfirmed cleanup and leaves the copy for manual recovery.
 
