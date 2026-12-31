@@ -133,6 +133,15 @@ def test_each_launched_window_has_story_without_option(monkeypatch: pytest.Monke
     assert "story" not in tools(place)
 
 
+@pytest.mark.parametrize("open_chat", [False, True])
+def test_every_guardian_reads_the_owner_rules_and_only_a_window_the_story_text(place: DashboardHome, open_chat: bool) -> None:
+    launch = stored(place, window(place))
+    pack = overseer_pack(place.stores, replace(launch, open_chat=open_chat), show_extras=False)
+    section = pack.text.split("## Keep the owner with you\n", 1)[1].split("\n## ", 1)[0]
+    assert "Ask one question, as the last line of the message." in section
+    assert ("`story`" in section) is not open_chat
+
+
 # Copilot offers only the tools that its list names.
 def test_the_list_for_copilot_names_every_tool_a_guardian_can_get(monkeypatch: pytest.MonkeyPatch, place: DashboardHome) -> None:
     listed = json.loads((Path(__file__).parents[3] / "plugins/legion/.mcp.json").read_text(encoding="utf-8"))["mcpServers"]["legion"]["tools"]
