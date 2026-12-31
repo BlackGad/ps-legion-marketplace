@@ -64,6 +64,8 @@ Python uses uv only (Python >=3.12.4). The root `pyproject.toml` holds the tool 
 uv run --no-project python tools/check.py
 ```
 
+After unit tests, the gate runs the full `tests/python/legion/test_<id>_part.py` for each channel with dependencies pinned in `channel.json`, adding those packages only for that run and failing if tests are missing or skipped.
+
 Run the process tests marked `integration` from the repository root with the same project environment. Set `LEGION_TEST_PWSH` to the absolute path to `pwsh`; without it the PowerShell 7 cases skip. On Windows the process tests also parse `install.ps1` and `remote.ps1` with Windows PowerShell 5.1.
 
 ```powershell

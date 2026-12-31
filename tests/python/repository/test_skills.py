@@ -829,7 +829,7 @@ def test_maintainers_carry_a_method_change_to_skills_by_intent() -> None:
         assert idea in section, idea
 
 
-@pytest.mark.parametrize("name", ["legion-telegram", "legion-voice"])
+@pytest.mark.parametrize("name", ["legion-teams", "legion-telegram", "legion-voice"])
 def test_channel_skills_stop_members_before_owner_work(name: str) -> None:
     _, heading, body = read(f"{name}/SKILL.md").partition("\n## Identity and hard rules\n")
     assert heading
@@ -844,6 +844,7 @@ VOICE_FILES = (
     "legion-overseer/SKILL.md",
     "legion-overseer/references/communication.md",
     "legion-overseer/references/terms.md",
+    "legion-teams/references/formats.md",
     "legion-telegram/references/formats.md",
     "legion-voice/SKILL.md",
 )

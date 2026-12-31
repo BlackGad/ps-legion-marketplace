@@ -84,7 +84,7 @@ It follows the work as it changes and also shows how much room each subscription
 
 ![A phone connected to the overseer, which leads its members.](docs/images/d4-remote.png)
 
-Remote control is optional, for when you step away. Keep talking to the overseer from your phone, answer its questions and read its reports while the work goes on. Connect Telegram from **Channels** in Legion and choose a topic for the Guardian you want to talk to. The Guardian can transcribe voice messages on your machine and send an audio reply when you ask.
+Remote control is optional, for when you step away. Keep talking to the overseer from your phone, answer its questions and read its reports while the work goes on. Connect Telegram or Microsoft Teams from **Channels** in Legion and choose a topic for the Guardian you want to talk to. The Guardian can transcribe voice messages on your machine and send an audio reply when you ask.
 
 ### Lessons that carry over
 
@@ -140,7 +140,7 @@ These are things you can run into. Your flow may go differently from what you ex
 
 Legion grows with the way I work. Next on the road:
 
-- **More channels:** Microsoft Teams and Slack next to Telegram.
+- **More channels:** Slack next to Telegram and Microsoft Teams.
 - **More tools and models:** Google's Antigravity CLI, OpenCode and models that run on your own computer.
 
 ## Security
