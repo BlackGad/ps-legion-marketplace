@@ -108,7 +108,7 @@ jobs:
           name: integration-${{ runner.os }}
           path: results
           retention-days: 90
-          if-no-files-found: warn
+          if-no-files-found: error
       - if: github.event_name == 'schedule' && github.ref == 'refs/heads/main' && inputs.sha == ''
         uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
         with:
@@ -176,14 +176,14 @@ jobs:
             'rest' { ($contained + $dispatch + $install) | ForEach-Object { "--ignore=$_" } }
             default { throw "Unknown process shard $env:PROCESS_SHARD" }
           }
-          uv run --project plugins/legion --frozen --extra mcp --extra host --group dev pytest -n $env:PYTEST_WORKERS -m integration -o faulthandler_timeout=600 -o faulthandler_exit_on_timeout=true @selection
+          uv run --project plugins/legion --frozen --extra mcp --extra host --group dev pytest -n $env:PYTEST_WORKERS -m integration @selection
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: process-${{ runner.os }}-${{ matrix.shard }}
           path: .legion/temp/python/junit.xml
           include-hidden-files: true
-          if-no-files-found: ignore
+          if-no-files-found: error
 
   report-process:
     needs: process

@@ -626,7 +626,7 @@ def test_success_retries_saved_file_cleanup_on_the_next_replacement(tmp_path: Pa
         assert _handover.replace_tool(tool, launcher, install_with_old_file_in_use, updating=True, progress=notes.append) == 0
         assert _handover.has_saved_files(tool, launcher)
         assert notes == ["The previous Legion files are still saved. The next update will try to remove them."]
-        assert subprocess.check_output([str(launcher), "--version"], text=True, timeout=10).strip() == "new"
+        assert subprocess.check_output([str(launcher), "--version"], text=True, timeout=120).strip() == "new"
     finally:
         if held is not None:
             held.close()

@@ -8,7 +8,7 @@ import sys
 import tempfile
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
-from itertools import combinations
+from itertools import chain, combinations
 from pathlib import Path
 from typing import NamedTuple
 from xml.etree import ElementTree as ET
@@ -24,6 +24,7 @@ class Run(NamedTuple):
     url: str
     pull_request: int | None
     main: bool
+    conclusion: str
 
 
 class Result(NamedTuple):
@@ -66,14 +67,15 @@ def completed_runs(repo: str, workflow: str, limit: int, main: str, since: str =
             prs = [pr["number"] for pr in row["pull_requests"] if pr["head"]["sha"] == row["head_sha"]]
             pr = prs[0] if row["event"] in {"pull_request", "workflow_dispatch"} and len(prs) == 1 else None
             on_main = row["head_branch"] == main and row["event"] in {"push", "schedule", "workflow_dispatch"}
-            runs.append(Run(row["id"], row["head_sha"], row["html_url"], pr, on_main))
+            runs.append(Run(row["id"], row["head_sha"], row["html_url"], pr, on_main, row["conclusion"]))
         if len(batch) < page_size:
             break
     return runs
 
 
-def junit_cases(archive: Path, system: str) -> dict[str, str | None] | None:
-    cases = None
+def junit_cases(archive: Path, system: str) -> list[tuple[str, str | None]] | None:
+    """Return each result file's cases, so every repeat counts; None without a result file."""
+    files = []
     with ZipFile(archive) as zipped:
         for member in sorted(zipped.namelist()):
             if not member.lower().endswith(".xml"):
@@ -81,8 +83,8 @@ def junit_cases(archive: Path, system: str) -> dict[str, str | None] | None:
             tree = ET.fromstring(zipped.read(member))  # noqa: S314 - GitHub Actions JUnit XML, with no external entities.
             if tree.tag not in {"testsuites", "testsuite"}:
                 continue
-            if cases is None:
-                cases = {}
+            cases: dict[str, str | None] = {}
+            files.append(cases)
             for case in tree.iter("testcase"):
                 name = case.get("name")
                 if not name:
@@ -102,7 +104,7 @@ def junit_cases(archive: Path, system: str) -> dict[str, str | None] | None:
                 else:
                     details = (failure.get("message") or failure.text or "").strip()
                     cases[test_id] = details.splitlines()[0].strip() if details else ""
-    return cases
+    return list(chain.from_iterable(file.items() for file in files)) if files else None
 
 
 def scan_run(repo: str, workflow: str, run: Run, folder: Path) -> tuple[list[Result], int, int, int]:
@@ -135,17 +137,15 @@ def scan_run(repo: str, workflow: str, run: Run, folder: Path) -> tuple[list[Res
                 continue
             if cases is not None:
                 reports += 1
-                results.extend(Result(test_id, system, run, artifact_id, artifact["created_at"], message) for test_id, message in cases.items())
+                results.extend(Result(test_id, system, run, artifact_id, artifact["created_at"], message) for test_id, message in cases)
     return results, reports, expired, errors
 
 
 def is_flaky(passes: list[Result], failures: list[Result]) -> bool:
-    passing_artifacts: dict[str, set[int]] = defaultdict(set)
-    for result in passes:
-        passing_artifacts[result.run.sha].add(result.artifact_id)
-    for result in failures:
-        if result.run.sha and passing_artifacts[result.run.sha] - {result.artifact_id}:
-            return True
+    # One result file names a test once, so a pass and a failure always come from two executions.
+    passing_shas = {result.run.sha for result in passes if result.run.sha}
+    if any(result.run.sha in passing_shas for result in failures):
+        return True
 
     if any(result.run.main for result in passes):
         pr_failures = [(result.run.pull_request, result.run.sha) for result in failures if result.run.pull_request is not None and result.run.sha]
@@ -214,7 +214,6 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--limit", type=int, default=100, help="completed runs per workflow (default: 100)")
     parser.add_argument("--repo", help="GitHub repository, e.g. OWNER/REPO (default: current checkout)")
-    parser.add_argument("--integration-only", action="store_true", help="omit the unit tests workflow")
     parser.add_argument("--workflow", choices=list(ARTIFACT_PREFIXES), help="scan only this workflow, e.g. stress.yml")
     parser.add_argument("--since", help="count only runs created on or after this commit SHA's date or this date (YYYY-MM-DD)")
     parser.add_argument("--json", action="store_true", help="write JSON to stdout and progress to stderr")
@@ -231,13 +230,15 @@ def main(argv: list[str] | None = None) -> int:
         folder = Path(tempfile.mkdtemp(prefix="scan-", dir=TEMP))
         since = since_date(repo, args.since) if args.since else ""
         results = []
+        listed_runs = []
         workflows = {}
         # The stress workflow is scanned only on request: it runs on demand, not on every change.
-        names = [args.workflow] if args.workflow else ["integration.yml"] if args.integration_only else ["integration.yml", "tests.yml"]
+        names = [args.workflow] if args.workflow else ["integration.yml", "tests.yml"]
         for workflow in names:
             runs = completed_runs(repo, workflow, args.limit, default_branch, since)
             samples, coverage = scan_workflow(repo, workflow, runs, folder)
             results.extend(samples)
+            listed_runs.extend(runs)
             workflows[workflow] = coverage
     except (OSError, subprocess.SubprocessError, ValueError, GhError) as error:
         print(f"Scan failed: {error}", file=sys.stderr)
@@ -253,11 +254,18 @@ def main(argv: list[str] | None = None) -> int:
     expired = sum(counts["expired_artifacts"] for counts in workflows.values())
     errors = sum(counts["errors"] for counts in workflows.values())
     flaky = sum(row["status"] == "FLAKY" for row in rows)
-    if not rows and parsed:
-        print(f"Result: zero failures, JUnit in {parsed}/{listed} runs, {expired} expired artifacts, {errors} errors.", file=sys.stderr)
-        return int(errors > 0)
-    print(f"Result: {len(rows)} tests failed ({flaky} flaky), JUnit in {parsed}/{listed} runs, {expired} expired artifacts, {errors} errors.", file=sys.stderr)
-    return int(errors > 0)
+    explained = {result.run.id for result in results if result.failure is not None}
+    unexplained = [run for run in listed_runs if run.conclusion != "success" and run.id not in explained]
+    for run in unexplained:
+        print(f"{run.url}: {run.conclusion}, and no failed test explains it", file=sys.stderr)
+    # Only a scan that read every listed run's results can call it clean.
+    complete = 0 < parsed == listed and not expired and not errors
+    found = "zero failures" if complete and not rows and not unexplained else f"{len(rows)} tests failed ({flaky} flaky)"
+    missing = f", {listed - parsed} runs without results" if listed > parsed else ""
+    unknown = f", {len(unexplained)} runs unexplained" if unexplained else ""
+    print(f"Result: {found}, JUnit in {parsed}/{listed} runs{missing}, {expired} expired artifacts, {errors} errors{unknown}.", file=sys.stderr)
+    # A newer push cancels a run, so a cancelled run alone is no failure.
+    return int(errors > 0 or any(run.conclusion != "cancelled" for run in unexplained))
 
 
 if __name__ == "__main__":

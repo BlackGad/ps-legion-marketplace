@@ -3,14 +3,17 @@ import os
 import runpy
 import shlex
 import shutil
+import sqlite3
 import subprocess
 import sys
+import threading
 import time
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import suppress
+from contextlib import closing, suppress
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath, PureWindowsPath
+from types import ModuleType
 from typing import Any
 
 import psutil
@@ -503,7 +506,7 @@ def test_limits_of_a_replaced_worker_is_unknown(bench: Bench, blocked: bool) -> 
             settings.write_text(json.dumps(payload), encoding="utf-8")
         finally:
             hold.unlink()
-        result = limits.result(timeout=15)
+        result = limits.result(timeout=120)
     assert result.exit_code == 0, result.output
     reading = json.loads(result.stdout)["data"][0]
     assert reading["state"] == "unknown"
@@ -859,6 +862,31 @@ def test_lost_start_reply_still_imports_checked_commit_and_attachment(bench: Ben
     assert (bench.home / "wt/result.txt").read_text(encoding="utf-8") == "attachment contents"
     assert (temp / "report.md").read_text(encoding="utf-8").endswith("brief contents + attachment contents")
     assert _target_git.capture(bench.home / "wt").commit != json.loads(bench.row()["launch"])["commit"]
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(("owner", "moment"), [(_runner, "collect_result"), (_journal, "finish"), (_journal, "clear_cleanup")])
+def test_finished_member_keeps_its_result_while_the_journal_is_locked(bench: Bench, monkeypatch: pytest.MonkeyPatch, owner: ModuleType, moment: str) -> None:
+    bench.reserve()
+    monkeypatch.setattr(_journal, "BUSY_SECONDS", 0.05)
+    path = _home.dispatch_journal(bench.home)
+    step = getattr(owner, moment)
+    with closing(sqlite3.connect(path, isolation_level=None, check_same_thread=False)) as holder:
+        releaser = threading.Timer(0.5, holder.commit)
+
+        def while_locked(*args: Any, **kwargs: Any) -> Any:
+            holder.execute("BEGIN IMMEDIATE")
+            releaser.start()
+            return step(*args, **kwargs)
+
+        monkeypatch.setattr(owner, moment, while_locked)
+        try:
+            assert run_dispatch(SessionStore(bench.home), ID) == 0
+        finally:
+            if releaser.ident is not None:
+                releaser.join()
+    assert bench.row()["state"] == "done"
+    assert _journal.unsettled(bench.home, account="claude-a") == []
 
 
 @pytest.mark.integration

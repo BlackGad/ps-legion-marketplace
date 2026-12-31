@@ -139,6 +139,8 @@ def fence(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPa
         folder = fence.home / name
         folder.mkdir()
         monkeypatch.setenv(name, str(folder))
+    # Use PowerShell's default cache under the fenced app data folder.
+    monkeypatch.delenv("PSModuleAnalysisCachePath", raising=False)
     fence_sockets(monkeypatch)
     # Children cannot inherit Python mocks. Standard proxy settings reject requests locally,
     # including on hosts with a proxy bypass list or lowercase proxy variables.

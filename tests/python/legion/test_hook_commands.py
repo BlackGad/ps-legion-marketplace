@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 from launch_fakes import register_launch
+from powershell_test import powershell_test_command
 
 PLUGIN = Path(__file__).resolve().parents[3] / "plugins" / "legion"
 FALLBACK = "legion: uv or Python 3.12 is missing, so mode detection did not run; run the legion installer. If LEGION_ROLE=member is set, load the legion-member skill."
@@ -81,7 +82,7 @@ def run(shell: Path, flag: str, command: str, plugin_root: str, case: str, *, ro
         env.update(UV_PYTHON_PREFERENCE="only-managed", UV_PYTHON_INSTALL_DIR=str(empty))
         env.pop("VIRTUAL_ENV", None)
     env["PATH"] = path
-    args = [str(shell), "-NoProfile", "-Command", command] if flag == "-Command" else [str(shell), "-c", command]
+    args = [str(shell), "-NoProfile", "-Command", powershell_test_command(command)] if flag == "-Command" else [str(shell), "-c", command]
     stdin = json.dumps({"cwd": str(folder), "hook_event_name": "SessionStart"})
     return subprocess.run(args, input=stdin, capture_output=True, text=True, cwd=folder, env=env, timeout=60, check=False)
 

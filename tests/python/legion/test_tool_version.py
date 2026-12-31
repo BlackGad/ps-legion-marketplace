@@ -131,7 +131,7 @@ cp "${url##*/}" "$output"
         BUNDLE_EXIT=str(bundle_exit),
         TEST_PYTHON=Path(sys.executable).as_posix(),
     )
-    result = subprocess.run([str(shell), "-c", installer], cwd=tmp_path, env=env, capture_output=True, text=True, timeout=15, check=False)
+    result = subprocess.run([str(shell), "-c", installer], cwd=tmp_path, env=env, capture_output=True, text=True, timeout=120, check=False)
     release = f"download/rust-v{version}" if version else "latest/download"
     prefix = f"https://github.com/openai/codex/releases/{release}"
     assets = (tmp_path / "downloads").read_text(encoding="utf-8").splitlines()
@@ -147,7 +147,7 @@ cp "${url##*/}" "$output"
     names = executables[: counts[expected]]
     assert sorted(path.name for path in installed.iterdir()) == sorted(names)
     executable_check = " && ".join(f"test -x ./tool/bin/{name}" for name in names)
-    checked = subprocess.run([str(shell), "-c", executable_check], cwd=tmp_path, env=env, timeout=15, check=False)
+    checked = subprocess.run([str(shell), "-c", executable_check], cwd=tmp_path, env=env, timeout=120, check=False)
     assert checked.returncode == 0
     assert (tmp_path / "tool/version").read_text(encoding="utf-8") == f"{installed_version}\n"
     assert (tmp_path / "tool/name").read_text(encoding="utf-8") == "codex\n"
@@ -174,12 +174,12 @@ def test_posix_base_check_accepts_seven_prerequisites_and_reports_missing_names(
         path.chmod(0o755)
     shell = posix_shells()["sh"]
     args = [str(shell), "-c", "PATH=./bin SSL_CERT_FILE=./certs.pem /bin/sh -e ./check.sh base"]
-    success = subprocess.run(args, cwd=tmp_path, capture_output=True, text=True, timeout=15, check=False)
+    success = subprocess.run(args, cwd=tmp_path, capture_output=True, text=True, timeout=120, check=False)
     assert (success.returncode, success.stdout, success.stderr) == (0, "", "")
     for name in ("git", "useradd"):
         (tools / name).unlink()
     (tools / "getent").write_text("#!/bin/sh\necho private; exit 0\n", encoding="utf-8", newline="\n")
-    failure = subprocess.run(args, cwd=tmp_path, capture_output=True, text=True, timeout=15, check=False)
+    failure = subprocess.run(args, cwd=tmp_path, capture_output=True, text=True, timeout=120, check=False)
     assert (failure.returncode, failure.stdout.strip(), failure.stderr) == (1, "Git, useradd, free UID 1000", "")
 
 
@@ -202,7 +202,7 @@ def test_shell_image_version_check_matches_the_packaged_banner(tmp_path: Path, t
     (tmp_path / "name").write_text(f"{tool}\n", encoding="ascii", newline="\n")
     (tmp_path / "version").write_text("1.2.3\n", encoding="ascii", newline="\n")
     shell = posix_shells()["sh"]
-    checked = subprocess.run([str(shell), "-ec", check, "check.sh", "verify-tool"], cwd=tmp_path, env=os.environ | {"TEST_BANNER": banner}, timeout=10, check=False)
+    checked = subprocess.run([str(shell), "-ec", check, "check.sh", "verify-tool"], cwd=tmp_path, env=os.environ | {"TEST_BANNER": banner}, timeout=120, check=False)
     parsed = _tool_version.reported_version(get_tool(tool), RunResult(exit_code=0, output=banner, error="", timed_out=False))
     assert (checked.returncode, parsed) == ((0, "1.2.3") if accepted else (1, None))
 

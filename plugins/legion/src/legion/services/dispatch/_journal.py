@@ -7,6 +7,7 @@ import sqlite3
 import time
 from collections.abc import Iterator, Mapping
 from contextlib import closing, contextmanager, suppress
+from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -24,6 +25,8 @@ from legion.services.dispatch._wait_mark import WaitMark
 
 FORMAT_VERSION = 1
 BUSY_SECONDS = 5
+# The detached runner has nobody to try again for it, so it waits longer for a busy journal.
+RUNNER_BUSY_SECONDS = 60
 CLAIM_SECONDS = 60
 TERMINAL = ("done", "failed", "stopped", "lost")
 ACTIVE = ("starting", "running")
@@ -57,6 +60,7 @@ Row = sqlite3.Row
 
 UNREADABLE = "{} is not a readable journal; move it aside"
 BUSY = "dispatch journal is busy; try again"
+_runner_wait: ContextVar[float | None] = ContextVar("runner_wait", default=None)
 RunKind = Literal["research", "plan", "build", "check"]
 
 
@@ -214,6 +218,16 @@ def _dispatch(row: Row, repository: Path | None) -> Dispatch | None:
     )
 
 
+# Every transaction inside this block waits as long as the runner does; outside it a person waits, so the wait stays short.
+@contextmanager
+def runner_waits() -> Iterator[None]:
+    token = _runner_wait.set(RUNNER_BUSY_SECONDS)
+    try:
+        yield
+    finally:
+        _runner_wait.reset(token)
+
+
 # One short immediate transaction. Without create, a missing journal reads as no rows (None).
 @contextmanager
 def _transaction(home: Path, *, create: bool = True) -> Iterator[sqlite3.Connection | None]:
@@ -225,7 +239,7 @@ def _transaction(home: Path, *, create: bool = True) -> Iterator[sqlite3.Connect
     except OSError:
         raise DispatchError(UNREADABLE.format(path)) from None
     try:
-        with closing(sqlite3.connect(path, timeout=BUSY_SECONDS, isolation_level=None)) as connection:
+        with closing(sqlite3.connect(path, timeout=_runner_wait.get() or BUSY_SECONDS, isolation_level=None)) as connection:
             connection.row_factory = sqlite3.Row
             # TRUNCATE keeps the rollback file in place instead of deleting and recreating it.
             connection.execute("PRAGMA journal_mode = TRUNCATE")

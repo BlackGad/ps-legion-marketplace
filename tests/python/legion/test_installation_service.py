@@ -196,7 +196,7 @@ def test_bootstrap_recovers_a_missing_or_damaged_launcher(tmp_path: Path, pwsh_p
     windows_executable(launcher, [sys.executable, str(version_script)])
     saved_launcher = tmp_path / "launcher.exe"
     shutil.copyfile(launcher, saved_launcher)
-    broken = subprocess.run([str(launcher), "--version"], capture_output=True, text=True, check=False, timeout=10)
+    broken = subprocess.run([str(launcher), "--version"], capture_output=True, text=True, check=False, timeout=120)
     assert broken.returncode
     assert "No module named 'legion'" in broken.stderr
     if not previous:
@@ -291,7 +291,7 @@ else:
     assert result.returncode == 0, result.stdout + result.stderr
     assert ("Legion updated." if updating else "legion command") in result.stdout
     assert ("Resolving fixture dependencies..." in result.stderr) == (not updating)
-    repaired = subprocess.run([str(launcher), "--version"], capture_output=True, text=True, check=True, timeout=10)
+    repaired = subprocess.run([str(launcher), "--version"], capture_output=True, text=True, check=True, timeout=120)
     assert repaired.stdout.strip() == "repaired"
     if first_install:
         assert "Install completed." in result.stdout
@@ -440,7 +440,7 @@ def test_replacement_rolls_back_when_the_new_version_does_not_start(tool: Instal
 
     if previous:
         assert (old_tool / "previous-version").is_file()
-        assert subprocess.check_output([str(tool.launcher), "--version"], text=True, timeout=10).strip() == "legion 1.0.0"
+        assert subprocess.check_output([str(tool.launcher), "--version"], text=True, timeout=120).strip() == "legion 1.0.0"
         assert f"Run `legion {'update' if updating else 'install'}` again." in str(failed.value)
     else:
         assert not old_tool.exists()

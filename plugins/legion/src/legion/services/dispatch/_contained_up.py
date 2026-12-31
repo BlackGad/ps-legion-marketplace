@@ -71,4 +71,5 @@ def _start(root: Path, devcontainer: str, owner: Owner, image_id: str) -> dict[s
 
 
 if __name__ == "__main__":
-    up(Path(sys.argv[1]), sys.argv[2])
+    with _journal.runner_waits():
+        up(Path(sys.argv[1]), sys.argv[2])
