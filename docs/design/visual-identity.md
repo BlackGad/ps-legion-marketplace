@@ -1358,7 +1358,7 @@ shop › Backlog
 ↑/↓ Choose · [Enter] Show · [Esc] Close
 ```
 
-Items keep the owner's order. New this week holds today and the six preceding days in local time. Older holds items parked earlier. All includes future-dated items.
+Every filter shows the newest parked item first. New this week holds today and the six preceding days in local time. Older holds items parked earlier. All includes future-dated items.
 
 In Backlog the browser preview covers the list below 600 pixels of available content and fills the screen at window widths up to 700 pixels.
 

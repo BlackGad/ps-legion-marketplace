@@ -123,6 +123,7 @@ class ProjectDetails(BaseModel):
     opened_backlog: BacklogItem | None = Field(default=None, exclude=True)
     opened_words: dict[str, str] = Field(default_factory=dict, exclude=True)
     opened_work: str = Field(default="", exclude=True)
+    closed_work: dict[str, str] = Field(default_factory=dict, exclude_if=lambda value: not value)
 
 
 class Dashboard(BaseModel):

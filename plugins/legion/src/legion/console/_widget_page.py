@@ -131,6 +131,7 @@ class WidgetPage:
         self.offset = self.nav_offset = self.panel_offset = 0
         self.follow = True
         self.notice = ""
+        self.work_title: tuple[str, str] | None = None
         self.query = ""
         self.searching = False
         self.view = self.unfiltered_view = book.view(self.entry)
@@ -339,6 +340,9 @@ class WidgetPage:
 
     def _refresh(self, *, immediate: bool = True) -> None:
         context = self._context()
+        parts = context.split("/", 2)
+        if len(parts) == 3 and parts[1] == "goals" and (title := self.book.work_titles.get(parts[2])):
+            self.work_title = context, title
         self.reading.load = partial(self.load, context)
         if immediate and context != self.book.context:
             self.reading.request()
@@ -377,8 +381,10 @@ class WidgetPage:
         self.unfiltered_view = book.view(self.entry)
         self._apply_search()
         box = self._box()
+        missing_notice = "The item is no longer shown."
         if self.opener and not (self.view.read_failed or self.opener.id in self.view.failed_openers or (box and box.read_failed)):
-            identity = self.opener.id
+            previous = self.opener
+            identity = previous.id
             self.opener = self._locate_panel(identity)
             if self.opener is None and box and box.id == "history":
                 self.opener = self._locate_panel(identity, unfiltered=True)
@@ -390,10 +396,11 @@ class WidgetPage:
                 self.panel_row = ""
                 self.preview_actions = False
                 self.panel_offset = 0
-                self.notice = "The item is no longer shown."
+                missing_notice = self._missing_notice(wanted, previous)
+                self.notice = missing_notice
         if (self.box and self._box() is None) or (self.row and self._row() is None):
             if self.row and self.opener is None:
-                self.notice = "The item is no longer shown."
+                self.notice = missing_notice
             if self._box() is None:
                 self.box = next((box.id for box in self._boxes()), "")
             self.row = ""
@@ -403,6 +410,21 @@ class WidgetPage:
         if box and box.is_list and self.focus == "box" and not self.opener:
             self._focus_box(box.id, row=0)
         self._refresh(immediate=False)
+
+    def _missing_notice(self, address: str, previous: Box | BoxRow) -> str:
+        _, _, page_and_item = address.partition("/")
+        page, _, key = page_and_item.partition("/")
+        if page == "backlog" and isinstance(previous, BoxRow):
+            key = previous.id
+            kind, title, place = "backlog item", previous.label.text, "in the Backlog"
+        elif page == "goals" and key:
+            kind = key.partition(":")[0]
+            title = self.work_title[1] if self.work_title and self.work_title[0] == address else ""
+            place = "in Goals" if self.entry.endswith("/goals") else "shown on this page"
+        else:
+            return "The item is no longer shown."
+        name = f'"{title}"' if title else f"This {kind}"
+        return f"{name} {self.book.closed_work.get(key, f'is no longer {place}.')}"
 
     def _choose(self, identity: str) -> None:
         self.entry = self.nav = identity

@@ -892,7 +892,7 @@ def test_terminal_returns_to_the_remaining_panel_when_a_nested_task_disappears(p
                     write_json(milestone / "milestone.json", item(MILESTONE, "Payment", "dropped", goalId=GOAL))
                 else:
                     write_json(goal / "goal.json", item(GOAL, "Spring shop", "done"))
-                see("The item is no longer shown.")
+                see('"Refund form" is no longer shown on this page.')
                 if gone == "goal":
                     assert "┃" not in current()
                 elif via_milestone and gone == "task":
@@ -1403,7 +1403,7 @@ def test_only_a_matching_goals_read_closes_a_finished_goal_panel(place: Dashboar
                 assert "no longer shown" not in current()
                 continue_read.set()
                 see("No open goals")
-                see("The item is no longer shown.")
+                see('"Spring shop" is finished.')
                 assert "shop › Goals" in current()
             finally:
                 released.set()
@@ -2675,20 +2675,24 @@ def owner_words_display(place: DashboardHome, text: str) -> dict:
     return browser_read(place, f"{repo_key(shop)}/goals/goal:{GOAL}")["display"]["project"]["opened_words"]["text"]
 
 
-def test_backlog_filters_preserve_order_and_zero_counts(place: DashboardHome) -> None:
+def test_backlog_lists_newest_first_and_keeps_zero_counts(place: DashboardHome) -> None:
     shop = place.project("shop")
     key = repo_key(shop)
     address = f"{key}/backlog"
     empty = browser_read(place, address)["display"]["project"]["backlog"]
     assert [(entry["id"], entry["count"]) for entry in empty["filters"]] == [("all", 0), ("new", 0), ("older", 0)]
     now = datetime.now(UTC)
-    identifiers = [(now + timedelta(days=days)).strftime("%Y%m%d-%H%M%S") + "-0001" for days in (-7, -6, 1)]
+    identifiers = [(now + timedelta(days=days)).strftime("%Y%m%d-%H%M%S") + "-0001" for days in (-14, -8, -5, -2, 1)]
     for index, identifier in enumerate(identifiers):
         write_json(shop / f".legion/state/backlog/{identifier}.json", item(identifier, f"Idea {index}", "open", origin="owner", reason="Private to the preview"))
     write_json(shop / ".legion/state/backlog/order.json", identifiers)
     backlog = browser_read(place, address)["display"]["project"]["backlog"]
-    assert [row["title"] for row in backlog["rows"]] == ["Idea 0", "Idea 1", "Idea 2"]
-    assert [(entry["id"], entry["count"]) for entry in backlog["filters"]] == [("all", 3), ("new", 1), ("older", 1)]
+    assert [(entry["id"], entry["count"]) for entry in backlog["filters"]] == [("all", 5), ("new", 2), ("older", 2)]
+    view = DashboardPage(report(place), color=False).read(address).view(f"project:{address}")
+    terminal_rows = [row for piece in view.pieces if isinstance(piece, BoxGrid) for box in piece.columns[0] for row in box.rows]
+    for filter_id, expected in {"all": [4, 3, 2, 1, 0], "new": [3, 2], "older": [1, 0]}.items():
+        assert [row["title"] for row in backlog["rows"] if filter_id in row["tags"]] == [f"Idea {i}" for i in expected]
+        assert [row.label.text for row in terminal_rows if filter_id in row.tags] == [f"Idea {i}" for i in expected]
 
 
 @pytest.mark.parametrize(
@@ -2775,7 +2779,7 @@ def test_backlog_words_only_on_selection(place: DashboardHome, monkeypatch: pyte
 @pytest.mark.parametrize("width", [99, 100])
 def test_terminal_backlog_preview_follows_rows_and_closes_on_filter(place: DashboardHome, monkeypatch: pytest.MonkeyPatch, width: int) -> None:
     shop = place.project("shop")
-    for suffix, name in (("0001", "First idea"), ("0002", "Next idea")):
+    for suffix, name in (("0002", "First idea"), ("0001", "Next idea")):
         identifier = f"20260501-100200-{suffix}"
         write_json(shop / f".legion/state/backlog/{identifier}.json", item(identifier, name, "open", origin="owner", reason=f"Fixture summary.\n\nReason for {name}"))
     write_json(shop / ".legion/state/backlog/order.json", ["20260501-100200-0001", "20260501-100200-0002"])
@@ -3186,11 +3190,11 @@ def attach_pack(shop: Path, key: str, pack: Path) -> None:
     write_json(path, data)
 
 
-def archive_work(shop: Path, kind: str, identifier: str, inside: str = "", *, artifacts: tuple[str, ...] = ()) -> None:
+def archive_work(shop: Path, kind: str, identifier: str, inside: str = "", *, artifacts: tuple[str, ...] = (), outcome: str = "done") -> None:
     folder = shop / ".legion/state/history"
     folder.mkdir(exist_ok=True, parents=True)
     (folder / f"20260719-1000-{kind}-fixture.md").write_text(
-        f'---\nlegion-history: 1\nkind: "{kind}"\nid: "{identifier}"\ntitle: "Shop work"\noutcome: "done"\nclosed: "2026-07-19T10:00:00Z"\nartifactIds: {json.dumps(artifacts)}\n---\n{inside}',
+        f'---\nlegion-history: 1\nkind: "{kind}"\nid: "{identifier}"\ntitle: "Shop work"\noutcome: "{outcome}"\nclosed: "2026-07-19T10:00:00Z"\nartifactIds: {json.dumps(artifacts)}\n---\n{inside}',
         encoding="utf-8",
     )
 

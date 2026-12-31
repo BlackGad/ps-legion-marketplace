@@ -406,6 +406,7 @@ window.addEventListener("resize", () => {
 sizeNavigation();
 
 function title(label, text) {
+  addresses.at(-1).title = text;
   element("h2", details, label);
   element("h3", details, text).id = "title";
 }
@@ -797,6 +798,15 @@ function detailFor(address) {
   return workDetail(id) || (projectView.goals_page.read_failed ? undefined : null);
 }
 
+function missingItemNotice(address) {
+  const kind = address.id.split(":")[0];
+  const names = {backlog:"backlog item", goal:"goal", milestone:"milestone", task:"task", run:"run", chat:"conversation", letter:"letter", need:"request", account:"account"};
+  const name = address.title ? '"' + address.title + '"' : "This " + (names[kind] || "item");
+  const outcome = data.project?.closed_work?.[address.id];
+  const place = selection.endsWith("/backlog") ? "in the Backlog" : selection.endsWith("/goals") ? "in Goals" : "shown on this page";
+  return name + " " + (outcome || "is no longer " + place + ".");
+}
+
 function drawPanel(previousPreview) {
   queueMicrotask(syncDetailHistory);
   if (selection.endsWith("/backlog")) return drawListPreview(projectView?.backlog, backlogPreview, previousPreview);
@@ -814,7 +824,7 @@ function drawPanel(previousPreview) {
       if (notice) setNotice(notice);
       return true;
     }
-    notice ||= "That item is no longer available.";
+    notice ||= missingItemNotice(address);
     if (addresses.length === 1) {
       closePanel(false);
       setNotice(notice);
@@ -1134,6 +1144,7 @@ function closeFilteredPreview(rows, returnFocus = true) {
 function applyRange() {
   const dates = dateInputs.map(input => input.validity.valid ? input.value : "");
   if (!dates.every(Boolean)) return;
+  setNotice("");
   rangeDates = dates;
   closeFilteredPreview(historyPage.rows || [], false);
   draw();
@@ -1149,6 +1160,7 @@ function listView(page, name, wrap) {
   }
   for (const filter of choices) {
     const node = button(filters, "filter:" + filter.id, filter.label, () => {
+      setNotice("");
       if (filter.id === "custom" && !rangeDates.length) rangeDates = [page.today, page.today];
       listFilter = filter.id;
       closeFilteredPreview(rows);
@@ -1188,7 +1200,7 @@ function listView(page, name, wrap) {
     const node = button(wrap ? wrap(parent, row) : parent, row.id, null, () => {
       if ((addresses[0]?.root || addresses[0]?.id) === row.id) return closePanel();
       previewScroll = 0;
-      openDetail({id:row.id, place:row.place, source:row.id});
+      openDetail({id:row.id, place:row.place, source:row.id, title:row.title});
       remember();
       find("close-preview")?.focus({preventScroll:true});
     }, "it" + (wrap ? " pack-open" : name === "goals" ? " goal-state " + row.mark : row.value === "removed" ? " off" : ""));
@@ -1220,10 +1232,11 @@ function goalOpening(page, address) {
   if (opened) {
     address.root = opened.id;
     address.source = opened.id;
+    address.title = opened.id === address.id ? opened.title : opened.lines.find(line => line.id === address.id)?.title || address.title;
   }
   return {row:page.rows?.find(row => row.id === (address.root || address.id)), opened,
     waiting:(!opened && (page.read_failed || page.requested !== address.id)),
-    unavailable:page.requested === address.id && !opened ? "That item is no longer available." : undefined,
+    unavailable:page.requested === address.id && !opened,
     style:"goal-preview", target:opened && address.id !== opened.id ? "goal-preview:" + address.id : ""};
 }
 
@@ -1267,7 +1280,7 @@ function drawListPreview(page, render, previousPreview = view.querySelector(".li
   }
   if ((!row && !opened) || (unavailable && !opened && !waiting)) {
     closePanel(false);
-    if (unavailable !== false) setNotice(unavailable || "That item is no longer available.");
+    if (unavailable !== false) setNotice(typeof unavailable === "string" ? unavailable : missingItemNotice(address));
     return false;
   }
   if (old?.dataset.row === address.id) previewScroll = old.scrollTop;
@@ -1282,6 +1295,7 @@ function drawListPreview(page, render, previousPreview = view.querySelector(".li
   const preview = body ? old : element("aside", list, null, "list-preview");
   if (style) preview.classList.add(style);
   const title = row?.title || opened.title;
+  if (row?.id === address.id) address.title = title;
   preview.dataset.row = address.id;
   preview.setAttribute("aria-label", title);
   button(preview, "close-preview", "×", () => closePanel(), "list-close").setAttribute("aria-label", "Close preview");

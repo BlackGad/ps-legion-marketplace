@@ -47,6 +47,7 @@ from test_dashboard import (
     moving_goals,
     report,
     terminal_artifacts,
+    terminal_project,
 )
 from test_dashboard_needs import boxes
 
@@ -358,6 +359,7 @@ process.once("beforeExit", async () => {
       dateEditing: [...dateEditors].map(([id, node]) => [find(id) === node, page.activeElement === node]),
       selection, listFilter, opened: addresses[0]?.source ?? null, focus: focused.at(-1) ?? null,
       historyIndex, mainScroll: mainNode.scrollTop, file: activeFile?.address ?? null,
+      notice: notice.textContent,
       preview: shell.querySelector(".list-preview")?.childNodes.find(node => node.tag === "h2")?.textContent ?? null,
     });
   }
@@ -1288,7 +1290,8 @@ def test_a_finished_goal_closes_only_its_panel(tmp_path: Path, keep_project: boo
     before = browser_read(place, address)
     after = browser_read(place, address)
     if keep_project:
-        write_json(shop / f".legion/state/goals/{GOAL}/goal.json", item(GOAL, "Spring shop", "done"))
+        archive_work(shop, "goal", GOAL)
+        shutil.rmtree(shop / f".legion/state/goals/{GOAL}")
         after = browser_read(place, f"{address}/goal:{GOAL}")
     else:
         after["data"]["projects"] = []
@@ -1303,7 +1306,7 @@ def test_a_finished_goal_closes_only_its_panel(tmp_path: Path, keep_project: boo
     )
     assert result["opened"] is None
     if keep_project:
-        assert result["notice"] == "That item is no longer available."
+        assert result["notice"] == '"Spring shop" is finished. You find it in History.'
         assert "No open goals" in result["texts"]
     else:
         assert "Showing All work." in result["notice"]
@@ -1378,13 +1381,13 @@ def test_an_open_milestone_closes_when_it_is_dropped(tmp_path: Path, moves: bool
         tmp_path,
         stored=json.dumps({"key": "k", "by": "project", "selection": f"project:{key}"}),
         answer=before,
-        then=browser_read(place, key),
+        then=browser_read(place, f"{key}/goals/milestone:{goal}/{milestone_id}"),
         click=(f"goal:{goal}:milestone:{goal}/{milestone_id}",),
     )
     assert result["opened"] is None
     assert result["panelTitles"] == ["Payment"]
     assert result["detailTitle"] is None
-    assert result["notice"] == "That item is no longer available."
+    assert result["notice"] == '"Payment" was removed.'
 
 
 @pytest.mark.integration
@@ -1416,7 +1419,7 @@ def test_a_nested_task_closes_when_it_or_its_parent_disappears(tmp_path: Path, g
     parent = "Payment" if via_milestone else "Spring shop"
     assert result["panelTitles"][:2] == [parent, "Refund form"]
     assert result["detailTitle"] == (None if gone == "goal" or (gone == "milestone" and via_milestone) else parent)
-    assert result["notice"] == "That item is no longer available."
+    assert result["notice"] == '"Refund form" is no longer shown on this page.'
 
 
 @pytest.mark.integration
@@ -2436,11 +2439,75 @@ def test_preview_tracks_rows_and_closes_on_filter(tmp_path: Path, close: str) ->
 
 
 @pytest.mark.integration
+@pytest.mark.parametrize(
+    ("outcome", "action", "expected"),
+    [
+        ("done", "filter:all", '"Tidy the notes" is finished. You find it in History.'),
+        ("dropped", "all", '"Tidy the notes" was removed. You find it in History.'),
+        ("", "another item", '"Tidy the notes" is no longer in the Backlog.'),
+        ("no title", "filter:all", "This backlog item is no longer in the Backlog."),
+    ],
+)
+def test_backlog_notice_names_the_missing_item_and_clears(tmp_path: Path, outcome: str, action: str, expected: str) -> None:
+    place = DashboardHome(tmp_path)
+    shop = place.project("shop")
+    address = f"{repo_key(shop)}/backlog"
+    missing, other = "20260501-100200-a001", "20260501-100200-a002"
+    path = shop / f".legion/state/backlog/{missing}.json"
+    write_json(path, item(missing, "Tidy the notes", "open", origin="owner", reason="Fixture idea"))
+    write_json(path.with_name(other + ".json"), item(other, "Another idea", "open", origin="owner", reason="Fixture idea"))
+    before = browser_read(place, f"{address}/{missing}")
+    if outcome in ("done", "dropped"):
+        archive_work(shop, "backlog", missing, outcome=outcome)
+    path.unlink()
+    after = browser_read(place, f"{address}/{missing}")
+    steps: list[tuple[str, object]] = [] if outcome == "no title" else [("refresh", after)]
+    steps.append(("open", f"backlog:{other}" if action == "another item" else action))
+    result = opened(
+        tmp_path,
+        hash="#" + urlencode({"code": "fresh", "place": f"{address}/{missing}"}),
+        answer=after if outcome == "no title" else before,
+        findSteps=[("settle-history", ""), *steps],
+    )
+    closed = result["findResults"][-2]
+    assert closed["notice"] == expected
+    assert closed["opened"] is None
+    assert result["notice"] == ""
+
+
+@pytest.mark.parametrize("finished", [True, False])
+def test_terminal_backlog_notice_uses_the_same_words(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, finished: bool) -> None:
+    place = DashboardHome(tmp_path)
+    shop = place.project("shop")
+    identifier = "20260501-100200-a001"
+    path = shop / f".legion/state/backlog/{identifier}.json"
+    write_json(path, item(identifier, "Tidy the notes", "open", origin="owner", reason="Fixture idea"))
+
+    def check(pipe: PipeInput, see: Callable[[str], list[str]]) -> None:
+        see("❯ Now")
+        pipe.send_text("\x1b[D")
+        see("❯ shop")
+        pipe.send_text("\x1b[B\x1b[B\r")
+        see("[All 1]")
+        pipe.send_text("\r")
+        see("Fixture idea")
+        if finished:
+            archive_work(shop, "backlog", identifier)
+        path.unlink()
+        ends = "is finished. You find it in History." if finished else "is no longer in the Backlog."
+        see(f'"Tidy the notes" {ends}')
+        pipe.send_text("\x1b[C")
+        assert all("Tidy the notes" not in line for line in see("[New this week 0]"))
+
+    terminal_project(place, monkeypatch, check, columns=115, rows=28, interval=0.2)
+
+
+@pytest.mark.integration
 @pytest.mark.parametrize("covered", [False, True])
 def test_backlog_arrows_after_opening_a_row(tmp_path: Path, covered: bool) -> None:
     place = DashboardHome(tmp_path)
     shop = place.project("shop")
-    identifiers = [f"20260501-100200-{number:04x}" for number in range(1, 4)]
+    identifiers = [f"2026050{day}-100200-0001" for day in (3, 2, 1)]
     for identifier in identifiers:
         write_json(shop / f".legion/state/backlog/{identifier}.json", item(identifier, "Idea", "open", origin="owner", reason="Fixture reason"))
     write_json(shop / ".legion/state/backlog/order.json", identifiers)
@@ -2464,7 +2531,7 @@ def test_backlog_arrows_after_opening_a_row(tmp_path: Path, covered: bool) -> No
 def test_backlog_arrow_from_body_moves_to_the_next_row(tmp_path: Path) -> None:
     place = DashboardHome(tmp_path)
     shop = place.project("shop")
-    first, second = ["20260501-100200-a001", "20260501-100200-a002"]
+    first, second = ["20260502-100200-a001", "20260501-100200-a001"]
     for identifier in (first, second):
         write_json(shop / f".legion/state/backlog/{identifier}.json", item(identifier, "Idea", "open", origin="owner", reason="Fixture reason"))
     write_json(shop / ".legion/state/backlog/order.json", [first, second])

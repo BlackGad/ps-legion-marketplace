@@ -75,7 +75,8 @@ def _reason_line(reason: str) -> str:
 
 def backlog_page(details: ProjectDetails, today: date) -> ListPage:
     rows = []
-    for item in details.backlog_items:
+    # The ID starts with the UTC time the item was parked.
+    for item in sorted(details.backlog_items, key=lambda item: item.id, reverse=True):
         day = parked_day(item.id)
         age = (today - day).days
         tags = ("all", "new") if 0 <= age < 7 else ("all", "older") if age >= 7 else ("all",)
