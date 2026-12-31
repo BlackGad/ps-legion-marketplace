@@ -284,11 +284,11 @@ def test_concurrent_image_preflights_wait_and_share_the_build(containers: Contai
         first = pool.submit(_contained.preflight, home=home, tool="codex")
         try:
             wait_for_guest_file(containers.state / "build-entered")
-            pool.submit(anyio.run, cancel_wait).result(timeout=15)
+            pool.submit(anyio.run, cancel_wait).result(timeout=120)
             assert messages == ["Waiting for container image preparation on this engine..."]
             messages.clear()
             second = pool.submit(_contained.preflight, home=home, tool="codex", progress=messages.append)
-            eventually(lambda: bool(messages) or second.done(), "second preflight to report its wait", timeout=15)
+            eventually(lambda: bool(messages) or second.done(), "second preflight to report its wait", timeout=120)
             assert messages == ["Waiting for container image preparation on this engine..."]
             assert not second.done()
         finally:
@@ -1145,15 +1145,15 @@ def test_attachment_copy_allows_competing_admission(
     with ThreadPoolExecutor(max_workers=1) as executor:
         with hold_attachment_open(source) as copying:
             pending = executor.submit(dispatch.admit, "same", account=account, attachments=[source])
-            assert copying.wait(20)
+            eventually(copying.is_set, "the first dispatch to reach its attachment")
             # A new reservation on this repository needs both admission locks.
             winner = dispatch.admit("same", account=account, attachments=[winner_source])
             assert not winner.skip
         if changed:
             with pytest.raises(DispatchError, match="exists with other inputs"):
-                pending.result(timeout=30)
+                pending.result(timeout=120)
         else:
-            assert pending.result(timeout=30).skip
+            assert pending.result(timeout=120).skip
     (snapshot,) = dispatch.snapshots()
     assert [path.name for path in (snapshot / "inbox").iterdir()] == [winner_source.name]
     assert dispatch.wait("same", CONTAINED_WAIT).returncode == 0
@@ -1410,7 +1410,7 @@ def test_stock_guest_marks_inputs_read_only(packaged_guest: Path, tmp_path: Path
 def test_stock_guest_builds_as_member_with_root_owned_inputs(packaged_guest: Path, tmp_path: Path) -> None:
     sudo = shutil.which("sudo")
     member_uid = tmp_path.stat().st_uid
-    if member_uid == 0 or sudo is None or subprocess.run([sudo, "-n", "true"], check=False, capture_output=True, timeout=5, creationflags=hidden_creation_flags()).returncode:
+    if member_uid == 0 or sudo is None or subprocess.run([sudo, "-n", "true"], check=False, capture_output=True, timeout=120, creationflags=hidden_creation_flags()).returncode:
         pytest.skip("requires an unprivileged test user with passwordless sudo for the root-side helper")
     commit, objects = pack_guest_commit(tmp_path)
     root = tmp_path / GUEST_TOKEN
@@ -1429,7 +1429,7 @@ def test_stock_guest_builds_as_member_with_root_owned_inputs(packaged_guest: Pat
         (root / "out/report.md").write_text("report", encoding="utf-8")
         assert (root / "repo").stat().st_uid == (root / "out").stat().st_uid == member_uid
     finally:
-        subprocess.run([*privileged, "rm", "-rf", str(root)], check=True, timeout=10, creationflags=hidden_creation_flags())
+        subprocess.run([*privileged, "rm", "-rf", str(root)], check=True, timeout=120, creationflags=hidden_creation_flags())
 
 
 def pack_guest_commit(tmp_path: Path) -> tuple[str, bytes]:

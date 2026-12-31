@@ -3,9 +3,15 @@
 # It dot-sources install.ps1 -NoRun, replaces downloads and uv calls with fakes and prints what happened.
 # The tests write it to the scratch folder and run it in each PowerShell.
 
-HARNESS = r"""
+from powershell_test import POWERSHELL_STARTUP
+
+HARNESS = (
+    r"""
 # Runs the root bootstrap with fakes in the PowerShell that runs this file (5.1 or 7): no network, no real uv.
 param([string]$Installer, [string]$Mode, [string]$Scratch, [string]$Archive)
+"""
+    + POWERSHELL_STARTUP
+    + r"""
 $ErrorActionPreference = 'Stop'
 . $Installer -NoRun
 $script:installHomeRoot = $Scratch
@@ -244,3 +250,4 @@ switch ($Mode) {
 }
 Show-Result
 """
+)

@@ -1,7 +1,13 @@
 # PowerShell cases for remote.ps1, written to a scratch folder by test_remote_script.py.
 
-HARNESS = r"""
+from powershell_test import POWERSHELL_STARTUP
+
+HARNESS = (
+    r"""
 param([string]$Scenario)
+"""
+    + POWERSHELL_STARTUP
+    + r"""
 
 class InvalidPasswordException : System.Exception {}
 
@@ -416,3 +422,4 @@ switch ($Scenario) {
 
 'decisions passed'
 """
+)

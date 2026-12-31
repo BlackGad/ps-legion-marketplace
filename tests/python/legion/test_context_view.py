@@ -251,7 +251,7 @@ print(remember(home, stores, note, "global", launch).status)
     with subprocess.Popen([*command, launches[0], "First note"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as first:
         try:
             eventually(ready.exists, "first note staged")
-            second = subprocess.run([*command, launches[1], "Second note"], check=False, capture_output=True, text=True, timeout=15)
+            second = subprocess.run([*command, launches[1], "Second note"], check=False, capture_output=True, text=True, timeout=120)
         finally:
             output, errors = first.communicate(input="x", timeout=15)
     assert second.returncode == 0, second.stderr

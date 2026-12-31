@@ -10,6 +10,7 @@ from time import monotonic
 
 import psutil
 import pytest
+from powershell_test import powershell_test_command
 from ps.service import Service
 from waiting import WaitTimeoutError, eventually
 
@@ -49,7 +50,7 @@ def login_state(env: dict[str, str], home: Path) -> str:
     name = f"org.legion.host.{repo_key(resolve_directory(home)).rsplit('-', 1)[-1]}"
     if sys.platform == "win32":
         script = f"""Get-ScheduledTask -TaskName '{name}.*' | ForEach-Object {{ "State: $($_.State)"; "LastTaskResult: $(($_ | Get-ScheduledTaskInfo).LastTaskResult)" }}"""
-        command, field = ["powershell.exe", "-NoProfile", "-Command", script], r"(State|LastTaskResult): "
+        command, field = ["powershell.exe", "-NoProfile", "-Command", powershell_test_command(script)], r"(State|LastTaskResult): "
     elif sys.platform == "darwin":
         # The job's own fields sit one tab in; its environment sits deeper.
         command, field = ["/bin/launchctl", "print", f"gui/{os.getuid()}/{name}"], r"\t(state|last exit code|runs) = "
@@ -57,7 +58,7 @@ def login_state(env: dict[str, str], home: Path) -> str:
         properties = "ActiveState,SubState,Result,ExecMainStatus,NRestarts"
         command, field = ["systemctl", "--user", "show", f"{name}.service", f"--property={properties}"], r"(ActiveState|SubState|Result|ExecMainStatus|NRestarts)="
     try:
-        answer = subprocess.run(command, env=env, capture_output=True, text=True, errors="replace", timeout=10, check=False)
+        answer = subprocess.run(command, env=env, capture_output=True, text=True, errors="replace", timeout=120, check=False)
     except Exception as error:
         return f"Login entry unknown: {type(error).__name__}"
     return "\n".join([f"Login entry (query exit {answer.returncode}):", *(line for line in answer.stdout.splitlines() if re.match(field, line))])

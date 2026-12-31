@@ -208,6 +208,9 @@ addopts = [
     "--junitxml=.legion/temp/python/junit.xml",
 ]
 cache_dir = ".legion/temp/python/pytest-cache"
+# A hung test is named after 5 minutes. This catches hangs only; the longest process test takes about 2.
+faulthandler_timeout = 300
+faulthandler_exit_on_timeout = true
 markers = [
     "integration: exercises Legion across process or external tool boundaries",
     "wheel: builds and installs a wheel offline using the local uv cache",
