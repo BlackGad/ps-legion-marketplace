@@ -193,7 +193,7 @@ def _populate(inbox: Path, sources: list[Path], agreed: Sequence[Path], report: 
             seen.add(name)
             size, progress_at = _copy(source, inbox / source.name, position, progress_at, report)
             total += size
-        listed: list[str] = []
+        listed: dict[str, list[str]] = {}  # inbox name: its artifact and the file name there
         number = 0
         for source in agreed:
             name = ""
@@ -204,7 +204,7 @@ def _populate(inbox: Path, sources: list[Path], agreed: Sequence[Path], report: 
                 raise AttachmentError(_PREPARE_FAILED)
             size, progress_at = _copy(source, inbox / name, number, progress_at, report)
             total += size
-            listed.append(name)
+            listed[name] = [source.parent.name, source.name]
         if os.name != "nt":
             inbox.chmod(0o555)
     except OSError:

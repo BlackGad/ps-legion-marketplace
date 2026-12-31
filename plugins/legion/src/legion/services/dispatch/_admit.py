@@ -986,6 +986,7 @@ def _stage(staged: ExitStack, home: Path, request: Request, checkout: Path, prog
         # A fault of a named file fails here again.
         snapshot, warning = staged.enter_context(stage()), _not_supplied(list(found))
     if warning:
+        snapshot.metadata["agreed_warning"] = warning
         snapshot.metadata["attachment_warning"] = "\n".join(str(line) for line in (snapshot.metadata.get("attachment_warning"), warning) if line)
     return snapshot
 

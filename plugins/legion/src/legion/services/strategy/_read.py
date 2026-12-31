@@ -579,6 +579,8 @@ def goals_show(repo: Path, reference: str, all_items: bool = False, state: State
     queues = _queues(milestones, goal.milestone_order or [])
     if exact_milestone:
         milestones = [milestone for milestone in milestones if milestone.id == milestone_id]
+        if not milestones:
+            return filed()
         goal = goal.model_copy(update={"milestone_order": [mid for mid in goal.milestone_order or [] if mid == milestone_id]})
     chain: Chain = [*(milestones if exact_milestone else []), goal]
     if key and exact_milestone:

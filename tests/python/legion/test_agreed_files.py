@@ -64,16 +64,30 @@ def test_artifacts_of_task_milestone_and_goal_arrive_once_and_the_brief_lists_th
     named.write_text("named", encoding="utf-8")
     record = run(dispatch, "run-1", task_key=KEY, attachments=[named])
     assert sorted(record["inbox_files"]) == ["agreed-1-Entwurf--.html", "agreed-2-notes.html", "agreed-3-rules.html", "input.txt"]
-    assert "Agreed files are `agreed-1-Entwurf--.html`, `agreed-2-notes.html`, `agreed-3-rules.html`." in record["stdin"]
+    listed = [
+        f"`agreed-1-Entwurf--.html` (artifact {drawing}, file `{unicodedata.normalize('NFC', 'Entwurf-é')}.html`)",
+        f"`agreed-2-notes.html` (artifact {notes}, file `notes.html`)",
+        f"`agreed-3-rules.html` (artifact {rules}, file `rules.html`)",
+    ]
+    assert f"Agreed files are {', '.join(listed)}." in record["stdin"]
 
 
 def test_a_name_taken_by_a_named_file_in_any_capitals_gets_the_next_number(dispatch: DispatchBench, tmp_path: Path) -> None:
-    roadmap(dispatch, task=[artifact(dispatch, "Drawing", page="new")])
+    drawing = artifact(dispatch, "Drawing", page="new")
+    roadmap(dispatch, task=[drawing])
     named = tmp_path / "Agreed-1-Page.html"
     named.write_text("old", encoding="utf-8")
     record = run(dispatch, "run-1", task_key=KEY, attachments=[named])
     assert record["inbox_files"] == {"Agreed-1-Page.html": [b"old".hex(), False], "agreed-2-page.html": [b"new".hex(), False]}
-    assert "Agreed files are `agreed-2-page.html`." in record["stdin"]
+    assert f"Agreed files are `agreed-2-page.html` (artifact {drawing}, file `page.html`)." in record["stdin"]
+
+
+def test_the_brief_names_the_agreed_artifacts_that_were_not_supplied(dispatch: DispatchBench) -> None:
+    kept = artifact(dispatch, "Research", page="research")
+    roadmap(dispatch, task=[GONE], goal=[kept])
+    brief = run(dispatch, "run-1", task_key=KEY)["stdin"]
+    assert f"Agreed files are `agreed-1-page.html` (artifact {kept}, file `page.html`)." in brief
+    assert f"Agreed files not supplied: {GONE}." in brief
 
 
 def test_a_file_that_cannot_be_supplied_leaves_all_agreed_files_out(dispatch: DispatchBench, tmp_path: Path) -> None:
@@ -103,16 +117,20 @@ def test_missing_and_damaged_artifacts_are_named_and_the_others_arrive(dispatch:
     assert inbox(dispatch) == {"agreed-1-page.html": "kept"}
 
 
-@pytest.mark.parametrize("damaged", [True, False])
-def test_a_task_that_cannot_be_read_warns_and_no_goal_title_stands_in(dispatch: DispatchBench, damaged: bool) -> None:
+@pytest.mark.parametrize("fault", ["damaged task", "no such task", "recased milestone folder"])
+def test_a_task_that_cannot_be_read_warns_and_no_goal_title_stands_in(dispatch: DispatchBench, fault: str) -> None:
     drawing = artifact(dispatch, "Drawing", page="x")
     task = roadmap(dispatch, task=[], goal=[drawing])
-    if damaged:
+    key = KEY
+    if fault == "damaged task":
         task.write_text("{", encoding="utf-8")
+    elif fault == "recased milestone folder":
+        folder = task.parents[1]
+        folder.rename(folder.with_name(DOCS.upper()))
     else:
         # A goal whose title holds the key of a task that is not there.
-        write_json(task.parents[3] / "goal.json", item(GOAL, f"About {KEY.replace(DOCS, GONE)}", "active", artifactIds=[drawing]))
-    key = KEY if damaged else KEY.replace(DOCS, GONE)
+        key = KEY.replace(DOCS, GONE)
+        write_json(task.parents[3] / "goal.json", item(GOAL, f"About {key}", "active", artifactIds=[drawing]))
     assert admit_without_running(dispatch, "run-1", task_key=key).warning == UNREADABLE
     assert not dispatch.snapshots()
 
