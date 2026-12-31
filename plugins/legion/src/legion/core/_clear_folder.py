@@ -3,7 +3,7 @@ import stat
 from contextlib import suppress
 from pathlib import Path
 
-from legion.core._atomic_write import retry_busy
+from legion.core import _files
 from legion.core._home import is_reparse_stat, unlink_readonly
 from legion.core._regular_file import NotRegularFileError
 
@@ -35,13 +35,11 @@ def delete_entry(root: Path, path: Path, *, plain: bool = False) -> None:
                 raise
             unlink_readonly(root, remove_readonly, str(path), error)
 
-    def failure(error: OSError) -> OSError:
-        if isinstance(error, PermissionError):
-            return FolderEntryBusyError(path.name)
-        return error
-
     with suppress(FileNotFoundError):
-        retry_busy(remove, failure)
+        try:
+            _files.when_free(remove)
+        except PermissionError:
+            raise FolderEntryBusyError(path.name) from None
 
 
 def clear_folder(folder: Path, *, last: str) -> bool:

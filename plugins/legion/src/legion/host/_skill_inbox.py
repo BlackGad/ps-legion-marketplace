@@ -4,6 +4,7 @@ from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict, TypeAdapter
 
+from legion.core import _files
 from legion.core._home import owner_path_safe
 from legion.host._program_data import SkillMessage
 from legion.services.post.channels import (
@@ -73,7 +74,7 @@ class SkillInbox:
                             or not item.path.is_file()
                         ):
                             raise PostError("Choose a regular file in the downloads folder")
-                        with item.path.open("rb") as file:
+                        with _files.open_read(item.path) as file:
                             submission.upload.start(item.id)
                             while block := file.read(BLOCK_BYTES):
                                 submission.upload.write(block)

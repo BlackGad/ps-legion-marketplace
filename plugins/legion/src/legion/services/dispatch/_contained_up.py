@@ -7,7 +7,7 @@ from pathlib import Path
 from filelock import Timeout
 
 from legion.core import _stop_event
-from legion.core._atomic_write import atomic_write_bytes
+from legion.core import _files
 from legion.services.dispatch import _contained, _journal
 from legion.services.dispatch._contained_engine import (
     CONTAINER_ID,
@@ -33,7 +33,7 @@ def up(home: Path, id: str) -> None:
                 result = _start(root, launch["devcontainer"], owner, launch["image"])
     except (OSError, SecurityError, Timeout, ValueError) as error:
         result = {"error": str(error)}
-    atomic_write_bytes(root / UP_RESULT, json.dumps(result).encode("utf-8"))
+    _files.write_bytes(root / UP_RESULT, json.dumps(result).encode("utf-8"))
 
 
 def _start(root: Path, devcontainer: str, owner: Owner, image_id: str) -> dict[str, str]:

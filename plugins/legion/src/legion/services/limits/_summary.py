@@ -4,7 +4,7 @@ from contextlib import suppress
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from legion.core._atomic_write import atomic_write_bytes
+from legion.core import _files
 from legion.core._home import owner_path_safe
 from legion.core._plugin import PackagedToolsError
 from legion.core._settings_io import SettingsError
@@ -25,14 +25,14 @@ def forget_reading(home: Path, agent: Agent, worker: ResolvedWorker) -> None:
     with suppress(OSError, RuntimeError, ValueError):
         path = _reading_path(home, agent, worker)
         if owner_path_safe(path, home):
-            path.unlink(missing_ok=True)
+            _files.delete_file(path, missing_ok=True)
 
 
 def _reading(home: Path, agent: Agent, worker: ResolvedWorker, guest_probe: Callable[[float], Measurement] | None, progress: Callable[[str], None] | None) -> LimitSnapshot:
     path = _reading_path(home, agent, worker)
     if owner_path_safe(path, home):
         with suppress(OSError, ValueError):
-            reading = LimitSnapshot.model_validate_json(path.read_bytes())
+            reading = LimitSnapshot.model_validate_json(_files.read_bytes(path))
             if reading.observed_at is not None and 0 <= time.time() - reading.observed_at < CACHE_SECONDS:
                 return reading
 
@@ -41,7 +41,7 @@ def _reading(home: Path, agent: Agent, worker: ResolvedWorker, guest_probe: Call
     reading = check_account(home, agent, guest_probe=guest_probe, worker_identity=worker.identity, worker=worker)
     if reading.observed_at is not None and owner_path_safe(path, home):
         with suppress(OSError):
-            atomic_write_bytes(path, reading.model_dump_json(round_trip=True).encode("utf-8"), keep_mode=False, verify=lambda: owner_path_safe(path, home))
+            _files.write_bytes(path, reading.model_dump_json(round_trip=True).encode("utf-8"), keep_mode=False, verify=lambda: owner_path_safe(path, home))
     return reading
 
 

@@ -16,6 +16,7 @@ from uuid import uuid4
 
 import psutil
 
+from legion.core import _files
 from legion.core import _process, _settings_io, _stop_event
 from legion.core._conversation_id import valid_conversation_id
 from legion.core._launch_record import (
@@ -245,4 +246,4 @@ def run_account_result(
         return LaunchResult(code, session_id, stop_reason)
     finally:
         if launch is not None and not guardian:
-            launch.unlink(missing_ok=True)
+            _files.delete_file(launch, missing_ok=True)

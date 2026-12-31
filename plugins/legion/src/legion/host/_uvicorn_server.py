@@ -1,3 +1,4 @@
+from asyncio import to_thread
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from socket import socket
@@ -28,7 +29,7 @@ class Server(uvicorn.Server):
             if retry_address is not None:
 
                 async def publish_address() -> None:
-                    if retry_address():
+                    if await to_thread(retry_address):
                         self.config.callback_notify = None
 
                 self.config.callback_notify = publish_address

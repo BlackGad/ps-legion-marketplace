@@ -14,6 +14,7 @@ from functools import partial
 from pathlib import Path
 from typing import Literal
 
+from legion.core import _files
 from legion import NO_CWD_EXE
 from legion.core import (
     _exchange_archive,
@@ -91,7 +92,7 @@ def _read_identity(path: Path) -> str | None:
     try:
         if not stat.S_ISREG(path.lstat().st_mode):
             raise RemoteRefusalError("worker identity file is invalid")
-        with path.open("rb") as source:
+        with _files.open_read(path) as source:
             value = source.read(34)
     except FileNotFoundError:
         return None
@@ -313,7 +314,7 @@ def main(argv: Sequence[str], *, home: Path | None = None) -> int:
         identity_file = _identity_file(context.base, home)
         if verb == "hello":
             identity = _read_identity(identity_file)
-            version = PluginManifest.model_validate_json((_plugin.PLUGIN_ROOT / "plugin.json").read_text(encoding="utf-8")).version
+            version = PluginManifest.model_validate_json((_plugin.PLUGIN_ROOT / "plugin.json").read_text(encoding="utf-8")).version  # file-ok: Legion's own package
             programs = {name: _launchers.find_command(name) is not None for name in (*EXCHANGE_TOOLS, "git")}
             print(json.dumps({"protocol": protocol, "os": _OS[sys.platform], "root": str(context.base), "identity": identity, "version": version, "programs": programs}))
         else:

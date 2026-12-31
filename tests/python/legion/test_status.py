@@ -410,6 +410,7 @@ def test_status_distinguishes_file_format_problems(tmp_path: Path, monkeypatch: 
 
 
 @pytest.mark.parametrize("broken", ["invalid", "extra", "unreadable"])
+@pytest.mark.usefixtures("no_file_retry_delay")
 def test_status_tells_broken_settings_from_missing_ones(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], broken: str) -> None:
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("PATH", str(tmp_path / "empty"))

@@ -165,6 +165,22 @@ def test_overlapping_changes_all_stay(project: Project) -> None:
     assert {entry.name for entry in (project.folder / identifier).iterdir()} == {INDEX, "First.txt", "Second.txt"}
 
 
+def test_an_index_edited_while_a_change_is_prepared_is_kept(project: Project, monkeypatch: pytest.MonkeyPatch) -> None:
+    identifier = project.create()
+    index = project.folder / identifier / INDEX
+    edited = b'{"title": "Mine"}'
+    read = Path.read_bytes
+
+    def edit_first(path: Path) -> bytes:
+        if path == index:
+            index.write_bytes(edited)
+        return read(path)
+
+    monkeypatch.setattr(Path, "read_bytes", edit_first)
+    project.call("set", id=identifier, pinned=True, error="Another session is changing files here. Try again.")
+    assert index.read_text(encoding="utf-8") == edited.decode()
+
+
 def test_a_busy_guard_is_named(project: Project) -> None:
     with guard(project.repo):
         project.call("create", title="Report", error="Another session is changing files here. Try again.")
@@ -234,7 +250,7 @@ def test_an_add_keeps_a_file_saved_during_the_copy(project: Project, monkeypatch
     identifier = project.create()
     folder = project.folder / identifier
     target = folder / "Report.txt"
-    original = _packs.atomic_write
+    original = _packs._files.write_stream
 
     def add_during_write(path: Path, write: Any, **options: Any) -> None:
         def write_both(stream: Any) -> None:
@@ -243,7 +259,7 @@ def test_an_add_keeps_a_file_saved_during_the_copy(project: Project, monkeypatch
 
         original(path, write_both, **options)
 
-    monkeypatch.setattr(_packs, "atomic_write", add_during_write)
+    monkeypatch.setattr(_packs._files, "write_stream", add_during_write)
     project.call("add_file", id=identifier, name=target.name, text="from a pack", error=NAME_TAKEN)
     assert target.read_text(encoding="utf-8") == "by hand"
     assert {entry.name for entry in folder.iterdir()} == {INDEX, target.name}
@@ -252,7 +268,7 @@ def test_an_add_keeps_a_file_saved_during_the_copy(project: Project, monkeypatch
 def test_a_failed_replacement_keeps_the_old_file(project: Project, monkeypatch: pytest.MonkeyPatch) -> None:
     identifier = project.create()
     project.call("add_file", id=identifier, name="Notes.txt", text="old")
-    original = _packs.atomic_write
+    original = _packs._files.write_stream
 
     def interrupted(path: Path, write: Any, **options: Any) -> None:
         def fail(stream: Any) -> None:
@@ -261,7 +277,7 @@ def test_a_failed_replacement_keeps_the_old_file(project: Project, monkeypatch: 
 
         original(path, fail, **options)
 
-    monkeypatch.setattr(_packs, "atomic_write", interrupted)
+    monkeypatch.setattr(_packs._files, "write_stream", interrupted)
     project.call("replace_file", id=identifier, name="Notes.txt", text="new", error="Notes.txt is open in another program. Close it and try again.")
     assert (project.folder / identifier / "Notes.txt").read_bytes() == b"old"
     assert {entry.name for entry in (project.folder / identifier).iterdir()} == {INDEX, "Notes.txt"}
@@ -349,6 +365,7 @@ def test_delete_leaves_a_file_added_after_the_listing(project: Project, monkeypa
     assert not folder.exists()
 
 
+@pytest.mark.usefixtures("no_file_retry_delay")
 def test_delete_names_a_folder_in_use(project: Project, monkeypatch: pytest.MonkeyPatch) -> None:
     identifier = project.create()
     folder = project.folder / identifier

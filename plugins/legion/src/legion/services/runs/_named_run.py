@@ -22,7 +22,7 @@ from pydantic import BaseModel, ConfigDict
 
 from legion.core import _exchange_archive as exchange
 from legion.core import _home, _lifetime
-from legion.core._atomic_write import AtomicWriteError, atomic_write_bytes, retry_busy
+from legion.core import _files
 from legion.core._attachment_inbox import INBOX
 from legion.core._conversation_id import valid_conversation_id
 from legion.core._limit_hit import Hit
@@ -80,12 +80,11 @@ def checkout_diagnostics() -> Iterator[None]:
         yield
     except Exception as error:
         cause = (error.__context__ or error) if isinstance(error, RunRefusalError) else error
-        failure = cause.failure if isinstance(cause, AtomicWriteError) else cause
         detail = ""
-        if isinstance(failure, OSError) and failure.errno is not None:
-            detail = f" [Errno {failure.errno}]"
-        elif isinstance(failure, subprocess.CalledProcessError):
-            detail = f" [exit {failure.returncode}]"
+        if isinstance(cause, OSError) and cause.errno is not None:
+            detail = f" [Errno {cause.errno}]"
+        elif isinstance(cause, subprocess.CalledProcessError):
+            detail = f" [exit {cause.returncode}]"
         print(f"checkout-error: {type(cause).__name__}{detail}", file=sys.stderr)
         raise
 
@@ -226,7 +225,7 @@ class NamedRun:
                 if _home.owner_path_safe(private, root.parent) and private.is_dir():
                     with suppress(FileNotFoundError):
                         shutil.rmtree(private, onexc=partial(_home.unlink_readonly, private))
-        shutil.rmtree(root, onexc=partial(_home.unlink_readonly, root, allow_shared=True))
+        _files.when_free(lambda: shutil.rmtree(root, onexc=partial(_home.unlink_readonly, root, allow_shared=True)))
         return True
 
     def seal_failure(self, reason: str) -> None:
@@ -239,7 +238,7 @@ class NamedRun:
                 _run(root, prepare, scope)
         except (OSError, ValueError, psutil.Error):
             with suppress(OSError):
-                atomic_write_bytes(root / _UNKNOWN, b"supervision did not complete\n")
+                _files.write_bytes(root / _UNKNOWN, b"supervision did not complete\n")
 
 
 def _read_launch(root: Path) -> Launch:
@@ -263,7 +262,7 @@ def stage_checkout(root: Path, commit: str) -> None:
     if sys.platform == "win32":
         exchange.git(root / "repo", "config", "--local", "core.longpaths", "true", stderr=subprocess.DEVNULL)
     (root / "out").mkdir(mode=0o700)
-    retry_busy(lambda: atomic_write_bytes(root / STAGED, f"{commit}\n".encode("ascii")))
+    _files.write_bytes(root / STAGED, f"{commit}\n".encode("ascii"))
 
 
 def _regular(root: Path, path: Path) -> bool:
@@ -280,7 +279,7 @@ def _read(root: Path, name: str, size: int) -> bytes:
     path = root / name
     if not _regular(root, path):
         return b""
-    with path.open("rb") as source:
+    with _files.open_read(path) as source:
         return source.read(size)
 
 
@@ -309,7 +308,7 @@ def _state(root: Path) -> str:
 
 
 def _tail(path: Path, limit: int) -> tuple[int, bytes]:
-    with path.open("rb") as source:
+    with _files.open_read(path) as source:
         size = os.fstat(source.fileno()).st_size
         skipped = max(0, size - limit)
         source.seek(skipped)
@@ -334,7 +333,7 @@ def _bundle(repo: Path, admitted: str, destination: Path, private: Path | None) 
 
 
 def _keep_uncommitted(root: Path, reason: str) -> str:
-    atomic_write_bytes(root / KEEP_CHECKOUT, b"", keep_mode=False)
+    _files.write_bytes(root / KEEP_CHECKOUT, b"", keep_mode=False)
     return f"Could not commit the member's changes. {reason}\nCopy the files out of {root / 'repo'} without running Git there."
 
 
@@ -392,7 +391,7 @@ def commit_changes(root: Path, launch: Launch, private: Path | None) -> str | No
         if linked := _linked_staged_path(repo, changes):
             return _keep_uncommitted(root, f"The staged path {linked!r} goes through a filesystem link.")
         message = root / "out" / "commit.md"
-        data = message.read_bytes() if _regular(root, message) else b""
+        data = _files.read_bytes(message) if _regular(root, message) else b""
         has_message = b"\0" not in data and not data.startswith((b"\xff\xfe", b"\xfe\xff")) and data.decode("utf-8-sig", errors="replace").strip()
         words = ["-F", str(message)] if has_message else ["-m", launch.commit_title]
         git("commit", "--quiet", "--no-status", "--no-gpg-sign", *words)
@@ -417,7 +416,7 @@ def _seal(
     partial = root / "result.partial"
     partial.mkdir(0o700)
     if failure:
-        (partial / exchange.RESULT_STDERR).write_bytes(f"{failure}\n".encode())
+        _files.write_bytes(partial / exchange.RESULT_STDERR, f"{failure}\n".encode())
     else:
         for name in exchange.RESULT_REPORTS:
             source = root / "out" / name
@@ -426,35 +425,35 @@ def _seal(
         for name in (exchange.RESULT_STDOUT, exchange.RESULT_STDERR):
             source = root / name
             if _regular(root, source):
-                (partial / name).write_bytes(_tail(source, exchange.RESULT_LIMITS[name])[1])
+                _files.write_bytes(partial / name, _tail(source, exchange.RESULT_LIMITS[name])[1])
     if admitted is not None:
         try:
             _bundle(root / "repo", admitted, partial / exchange.RESULT_BUNDLE, private)
         except (OSError, ValueError, subprocess.CalledProcessError):
-            (partial / exchange.RESULT_BUNDLE).unlink(missing_ok=True)
+            _files.delete_file(partial / exchange.RESULT_BUNDLE, missing_ok=True)
             if private is None:
                 stderr = partial / exchange.RESULT_STDERR
                 with stderr.open("ab") as errors:
                     errors.write(b"could not package the result commits\n")
                 error_tail = _tail(stderr, exchange.RESULT_LIMITS[exchange.RESULT_STDERR])[1]
-                stderr.write_bytes(error_tail)
+                _files.write_bytes(stderr, error_tail)
             else:
                 supervisor_error = _keep_uncommitted(root, "Legion could not package the commit from its Git folder.")
             if code == 0 and not stopped and hit is None:
                 code = 1
     if supervisor_error:
-        (partial / exchange.RESULT_SUPERVISOR_ERROR).write_bytes(supervisor_error.encode()[:_LIMIT])
+        _files.write_bytes(partial / exchange.RESULT_SUPERVISOR_ERROR, supervisor_error.encode()[:_LIMIT])
     artifacts = {}
     for name in exchange.RESULT_LIMITS:
         if name == exchange.RESULT_MANIFEST:
             continue
         artifact = partial / name
         if artifact.is_file():
-            with artifact.open("rb") as source:
+            with _files.open_read(artifact) as source:
                 artifacts[name] = {"size": artifact.stat().st_size, "sha256": hashlib.file_digest(source, "sha256").hexdigest()}
     metadata = {"exit": code, "stopped": stopped, "session": session, "hit": hit, "ended": datetime.now(UTC).isoformat(), "artifacts": artifacts}
-    (partial / exchange.RESULT_MANIFEST).write_text(json.dumps(metadata), encoding="utf-8")
-    partial.rename(root / RESULT)
+    _files.write_text(partial / exchange.RESULT_MANIFEST, json.dumps(metadata))
+    _files.move(partial, root / RESULT)
 
 
 def _watch(root: Path, owned: _lifetime.OwnedProcess, out: LineStream, err: LineStream, progress: IO[bytes]) -> tuple[int | None, bool]:
@@ -464,10 +463,10 @@ def _watch(root: Path, owned: _lifetime.OwnedProcess, out: LineStream, err: Line
         now = time.monotonic()
         if now >= next_beat:
             try:
-                atomic_write_bytes(root / HEARTBEAT, f"{counter + 1}\n".encode("ascii"))
-            except AtomicWriteError as error:
+                _files.write_bytes(root / HEARTBEAT, f"{counter + 1}\n".encode("ascii"))
+            except PermissionError as error:
                 # A simultaneous state read can briefly block replacement on Windows.
-                if sys.platform != "win32" or not error.replacing or not isinstance(error.failure, PermissionError):
+                if sys.platform != "win32" or error.filename2 is None:
                     raise
                 next_beat = now + POLL_SECONDS
             else:
@@ -515,7 +514,7 @@ def _copy_limited_git(root: Path, launch: Launch, scope: ExitStack) -> Path | No
 
 def _run(root: Path, prepare: Callable[[Launch], MemberCommand], scope: ExitStack) -> None:
     identity = json.dumps([os.getpid(), psutil.Process().create_time()]).encode("ascii")
-    retry_busy(lambda: atomic_write_bytes(root / SUPERVISOR, identity))
+    _files.write_bytes(root / SUPERVISOR, identity)
     if (root / STOP).exists():
         _seal(root, code=None, stopped=True)
         return
@@ -566,11 +565,11 @@ def _run(root: Path, prepare: Callable[[Launch], MemberCommand], scope: ExitStac
             hit = candidate
 
     with (
-        (brief_path if launch.stdin else Path(os.devnull)).open("rb") as brief,
+        _files.open_read(brief_path if launch.stdin else Path(os.devnull)) as brief,
         (root / exchange.RESULT_STDOUT).open("xb", buffering=0) as output,
         (root / exchange.RESULT_STDERR).open("xb", buffering=0) as errors,
-        (root / exchange.RESULT_STDOUT).open("rb", buffering=0) as stdout,
-        (root / exchange.RESULT_STDERR).open("rb", buffering=0) as stderr,
+        _files.open_read(root / exchange.RESULT_STDOUT, raw=True) as stdout,
+        _files.open_read(root / exchange.RESULT_STDERR, raw=True) as stderr,
         (root / PROGRESS).open("xb", buffering=0) as progress,
         _lifetime.own(member.command, cwd=repo, env=member.env, stdin=brief, stdout=output, stderr=errors) as owned,
     ):
@@ -578,7 +577,7 @@ def _run(root: Path, prepare: Callable[[Launch], MemberCommand], scope: ExitStac
         err = LineStream(stderr, lambda line: read_line(line, stderr=True))
         code, stopped = _watch(root, owned, out, err, progress)
         if not _lifetime.end_and_confirm(owned):
-            (root / _UNKNOWN).write_text("writer shutdown could not be confirmed\n", encoding="utf-8")
+            _files.write_text(root / _UNKNOWN, "writer shutdown could not be confirmed\n")
             return
         out.copy(progress, final=True)
         err.copy(progress, final=True)

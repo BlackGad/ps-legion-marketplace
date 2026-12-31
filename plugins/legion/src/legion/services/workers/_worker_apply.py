@@ -8,6 +8,7 @@ from pathlib import Path
 import click
 
 from legion.core import _home, _lifetime, _settings_io
+from legion.core import _files
 from legion.core._plugin import DEFAULT_SOURCE, PLUGIN_ROOT
 from legion.core._run import bound_commands
 from legion.core._settings_models import placement
@@ -34,7 +35,7 @@ def installed_track(home: Path) -> str:
     try:
         if not stat.S_ISREG(path.lstat().st_mode):
             raise ValueError("worker source receipt is not a regular file")
-        with path.open("rb") as stream:
+        with _files.open_read(path) as stream:
             return "main" if stream.read(13).replace(b"\r\n", b"\n") == b"worker main\n" else "release"
     except FileNotFoundError:
         return "release"
@@ -105,7 +106,7 @@ def _install_legion(home: Path, uv: str, bin_folder: Path, receipt_file: Path, b
     receipt = f"worker {ref}\n"
     if not shutil.which("legion", path=str(bin_folder)):
         # A stale receipt must not make the missing pinned launcher look current.
-        receipt_file.unlink(missing_ok=True)
+        _files.delete_file(receipt_file, missing_ok=True)
     result = _uv_tool.install(PLUGIN_ROOT, home, updating=before is not None, progress=lambda _line: None, receipt=receipt, worker=True)
     after = _uv_tool.installed_version(uv, updating=True)
     if result.state == "scheduled" or after != _uv_tool.plugin_version(PLUGIN_ROOT):

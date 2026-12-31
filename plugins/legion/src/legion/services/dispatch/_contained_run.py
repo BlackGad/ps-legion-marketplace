@@ -19,7 +19,7 @@ from typing import IO, Literal
 from filelock import Timeout
 
 from legion.core import _stop_event
-from legion.core._atomic_write import atomic_write, atomic_write_bytes
+from legion.core import _files
 from legion.core._detach import DetachError, spawn_detached
 from legion.core._run import GUEST_BIN, tool_environment
 from legion.core._runtime_grants import RUNTIME_GRANT_REFUSAL, START_GRANTS_REFUSED
@@ -283,10 +283,10 @@ class ContainedRun:
             launch, owner, container = self._destination()
             if not confirmed:
                 # Keep the seal observation across a crash before the stopped receipt is written.
-                atomic_write_bytes(scratch / "result-ready", b"ready\n")
+                _files.write_bytes(scratch / "result-ready", b"ready\n")
                 exists = self._stop_container(owner, container)
                 if exists:
-                    atomic_write_bytes(barrier, b"stopped\n")
+                    _files.write_bytes(barrier, b"stopped\n")
             else:
                 running = self._running(owner, container)
                 if running:
@@ -298,8 +298,8 @@ class ContainedRun:
                 result = guest_layout(launch["run_token"]).directory / RESULT
                 command = owner.docker_command("cp", f"{container}:{result}", "-")
                 print("Receiving the Contained result...", file=sys.stderr, flush=True)
-                atomic_write(spool, partial(self._receive, owner, command, limit=_exchange.RESULT_WIRE_LIMIT, timeout=900))
-        with spool.open("rb") as source:
+                _files.write_stream(spool, partial(self._receive, owner, command, limit=_exchange.RESULT_WIRE_LIMIT, timeout=900))
+        with _files.open_read(spool) as source:
             _copy_result(source, archive)
 
     def discard(self) -> None:
@@ -346,12 +346,12 @@ def _copy_result(source: IO[bytes], target: IO[bytes]) -> None:
 
 
 def _render(root: Path, image: str, mount: AccountMount) -> None:
-    config = json.loads((_contained.DEFINITION / "devcontainer.json").read_text(encoding="utf-8"))
+    config = json.loads((_contained.DEFINITION / "devcontainer.json").read_text(encoding="utf-8"))  # file-ok: Legion's own package
     if issues := _contained.definition_profile_issues(config):
         raise SecurityError("; ".join(issues))
     config.update(image=image, workspaceFolder="/work", workspaceMount=mount.argument())
     config["runArgs"].append("--pull=never")
-    (root / "devcontainer.json").write_text(json.dumps(config), encoding="utf-8")
+    _files.write_text(root / "devcontainer.json", json.dumps(config))
 
 
 def _start(home: Path, id: str, root: Path) -> str:
@@ -368,7 +368,7 @@ def _start(home: Path, id: str, root: Path) -> str:
     deadline = time.monotonic() + UP_WAIT_SECONDS
     while True:
         try:
-            reply = json.loads(result.read_text(encoding="utf-8"))
+            reply = json.loads(_files.read_text(result))
         except (FileNotFoundError, PermissionError):
             # Windows can deny the read briefly while the startup process publishes its receipt.
             if process is not None and not _stop_event.still_running(process) and not result.exists():

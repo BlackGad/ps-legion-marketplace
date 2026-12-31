@@ -52,7 +52,7 @@ from legion.console._page import Page as ConsolePage
 from legion.console._page_reload import PageReload
 from legion.console._widget_book import WidgetBook
 from legion.core import _place
-from legion.core._atomic_write import atomic_write_bytes, retry_busy
+from legion.core import _files
 from legion.core._home import dispatch_journal, repo_key, repository_notes_path
 from legion.core._run import RunResult, TransferLimitError
 from legion.core._strategy_models import MilestoneStage
@@ -771,7 +771,7 @@ def test_live_dashboard_reaches_goal_and_milestone_panels(tmp_path: Path, monkey
                 pipe.send_text("\r")
                 see("┃ Task")
                 # Saved in one step, as Legion does. A reading of a half-written file would close the details.
-                atomic_write_bytes(milestone / "tasks/2.json", json.dumps(item("2", "Card form", "done", goalId=GOAL, milestoneId=MILESTONE)).encode())
+                _files.write_bytes(milestone / "tasks/2.json", json.dumps(item("2", "Card form", "done", goalId=GOAL, milestoneId=MILESTONE)).encode())
                 eventually(lambda: any("done" in line.split("┃")[-1] for line in current() if "┃" in line), "the finished task", timeout=5)
                 pipe.send_text("\x1b")
                 see("❯ Current milestone")
@@ -892,7 +892,7 @@ def test_terminal_returns_to_the_remaining_panel_when_a_nested_task_disappears(p
                 see("┃ Refund form")
                 see("┃ Task 1 · Payment")
                 if gone == "task":
-                    retry_busy((milestone / "tasks/1.json").unlink)
+                    _files.delete_file(milestone / "tasks/1.json")
                 elif gone == "milestone":
                     write_json(milestone / "milestone.json", item(MILESTONE, "Payment", "dropped", goalId=GOAL))
                 else:
@@ -2811,7 +2811,7 @@ def test_terminal_backlog_preview_follows_rows_and_closes_on_filter(place: Dashb
         assert "Reason for" not in "\n".join(filtered)
         pipe.send_text("\x1b[D\r")
         see("Reason for First idea")
-        retry_busy((shop / ".legion/state/backlog/20260501-100200-0002.json").unlink)
+        _files.delete_file(shop / ".legion/state/backlog/20260501-100200-0002.json")
         see('"First idea" is no longer shown.')
 
     terminal_project(place, monkeypatch, check, columns=width, rows=28)
@@ -3679,7 +3679,7 @@ def test_a_removed_file_closes_only_its_panel(place: DashboardHome, monkeypatch:
         see("notes.md")
         pipe.send_text("\r\r")
         see("Opened fixture")
-        retry_busy(source.unlink)
+        _files.delete_file(source)
         see("is no longer shown.")
         see("╭─ Evidence")
 
@@ -3731,10 +3731,10 @@ def test_p_switches_the_pin_of_the_chosen_pack(place: DashboardHome, monkeypatch
         pipe.send_text("\x1b[B\r\r\r")
         see("Opened evidence")
         pipe.send_text("p")
-        eventually(lambda: b'"pinned":true' in retry_busy(chosen.read_bytes), "The chosen pack was pinned", timeout=5)
+        eventually(lambda: b'"pinned":true' in _files.read_bytes(chosen), "The chosen pack was pinned", timeout=5)
         assert any("Opened evidence" in line for line in see("★"))
         pipe.send_text("P")
-        eventually(lambda: b'"pinned":false' in retry_busy(chosen.read_bytes), "The chosen pack was unpinned", timeout=5)
+        eventually(lambda: b'"pinned":false' in _files.read_bytes(chosen), "The chosen pack was unpinned", timeout=5)
         assert json.loads(other.read_bytes()) == {"title": "Earlier"}
 
     terminal_artifacts(place, monkeypatch, "shop", check)

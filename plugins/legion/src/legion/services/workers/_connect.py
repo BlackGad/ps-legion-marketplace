@@ -11,6 +11,7 @@ from typing import cast
 
 import click
 
+from legion.core import _files
 from legion.core._apply import approved
 from legion.core._home import is_reparse, resolve_directory, same_path
 from legion.core._launch_record import is_member
@@ -48,7 +49,7 @@ def config_path() -> Path:
 
 def _config_bytes(path: Path) -> bytes:
     try:
-        return path.read_bytes()
+        return _files.read_bytes(path)
     except FileNotFoundError:
         return b""
 
@@ -114,7 +115,7 @@ def _keygen(program: str, env: dict[str, str], *args: str) -> subprocess.Complet
 def _public_key(identity: str) -> str:
     path = Path(f"{Path(identity).expanduser()}.pub")
     if not is_reparse(path) and path.is_file() and path.stat().st_nlink == 1:
-        with path.open("rb") as public:
+        with _files.open_read(path) as public:
             if match := _PUBLIC_KEY.match(public.readline(16384)):
                 return f"{match[1].decode('ascii')} {match[2].decode('ascii')}"
     raise WorkerError("The matching SSH public key file is missing or invalid. Check the .pub file and run setup again.")

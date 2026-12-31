@@ -33,6 +33,7 @@ from legion.core import (
     _stop_event,
 )
 from legion.core._attachment_inbox import DELIVERY_FAILED, INBOX
+from legion.core import _files
 from legion.core._conversation_id import valid_conversation_id
 from legion.core._exchange_archive import (
     ARTIFACT_KEYS,
@@ -170,7 +171,7 @@ def pack(home: Path, archive: IO[bytes], brief: Path, objects: Path, *, attachme
         files["launch.json"] = launch
     with tarfile.open(fileobj=archive, mode="w") as outgoing:
         for name, path in files.items():
-            with path.open("rb") as source:
+            with _files.open_read(path) as source:
                 entry = tarfile.TarInfo(name)
                 entry.mode = 0o444
                 entry.size = os.fstat(source.fileno()).st_size
@@ -218,7 +219,7 @@ def input_archive(home: Path, request: Mapping[str, str], launch: Launch, *, con
         if launch.get("resume"):
             cue = "This reopened session has a new task and a new staged brief. " + cue
         member_pack = build_member_pack(request["tool"], contained=contained)
-        staged_brief.write_bytes(f"{cue}\n\n{member_pack}\n---\n\n{header}---\n\n".encode() + brief.read_bytes())
+        _files.write_bytes(staged_brief, f"{cue}\n\n{member_pack}\n---\n\n{header}---\n\n".encode() + _files.read_bytes(brief))
         spec = directory / "launch.json"
         spec_data = {"args": launch["args"], "stdin": launch["stdin"], "mode": request["mode"], "author": _target_git.author(target)}
         if "session" in launch:
@@ -229,7 +230,7 @@ def input_archive(home: Path, request: Mapping[str, str], launch: Launch, *, con
             spec_data["environment"] = launch["environment"]
         if "commit_title" in launch:
             spec_data["commit_title"] = launch["commit_title"]
-        spec.write_text(json.dumps(spec_data), encoding="utf-8")
+        _files.write_text(spec, json.dumps(spec_data))
         objects = directory / INPUT_PACK
         pack_objects(target, objects)
         with tempfile.TemporaryFile(dir=scratch) as archive:
@@ -383,7 +384,7 @@ def read_result(
 def _read_manifest(folder: Path, sizes: dict[str, int]) -> dict[str, object]:
     failure = "the result archive does not match result.json"
     try:
-        metadata = json.loads((folder / RESULT_MANIFEST).read_text(encoding="utf-8"))
+        metadata = json.loads(_files.read_text(folder / RESULT_MANIFEST))
         artifacts = metadata.get("artifacts") if isinstance(metadata, dict) else None
         if not isinstance(metadata, dict) or metadata.keys() != RESULT_KEYS or not isinstance(artifacts, dict) or artifacts.keys() != sizes.keys():
             raise DispatchError(failure)
@@ -391,7 +392,7 @@ def _read_manifest(folder: Path, sizes: dict[str, int]) -> dict[str, object]:
             artifact = artifacts[name]
             if not isinstance(artifact, dict) or artifact.keys() != ARTIFACT_KEYS or type(artifact["size"]) is not int or artifact["size"] != size:
                 raise DispatchError(failure)
-            with (folder / name).open("rb") as stream:
+            with _files.open_read(folder / name) as stream:
                 if hashlib.file_digest(stream, "sha256").hexdigest() != artifact.get("sha256"):
                     raise DispatchError(failure)
     except (OSError, ValueError, RecursionError):
@@ -407,9 +408,9 @@ def _clear_publication(staged: Path, root: Path) -> None:
         return
     if not folder.is_dir() or (staged.exists() and not staged.is_file()):
         raise DispatchError(f"publication staging path has unexpected contents: {folder}")
-    staged.unlink(missing_ok=True)
+    _files.delete_file(staged, missing_ok=True)
     try:
-        folder.rmdir()
+        _files.delete_folder(folder)
     except OSError as error:
         if error.errno not in (errno.ENOTEMPTY, errno.EEXIST):
             raise
@@ -426,7 +427,7 @@ def publish_file(source: Path, destination: Path, *, root: Path, id: str | None 
     if not destination.exists():
         folder.mkdir(mode=0o700)
         try:
-            with source.open("rb") as incoming, staged.open("xb") as outgoing:
+            with _files.open_read(source) as incoming, staged.open("xb") as outgoing:
                 shutil.copyfileobj(incoming, outgoing)
                 outgoing.flush()
                 os.fsync(outgoing.fileno())
@@ -443,7 +444,7 @@ def publish_file(source: Path, destination: Path, *, root: Path, id: str | None 
         finally:
             _clear_publication(staged, root)
     if _home.owner_path_safe(destination, root) and destination.is_file():
-        with source.open("rb") as incoming, destination.open("rb") as existing:
+        with _files.open_read(source) as incoming, _files.open_read(destination) as existing:
             chunks = iter(partial(incoming.read, 65536), b"")
             if all(existing.read(len(chunk)) == chunk for chunk in chunks) and not existing.read(1):
                 return
@@ -505,7 +506,7 @@ def _read_outcome(result: Result) -> Outcome:
     except (OSError, OverflowError, TypeError, ValueError):
         raise DispatchError("the result has invalid outcome timestamps") from None
     error = result.folder / RESULT_SUPERVISOR_ERROR
-    reason = error.read_text(encoding="utf-8", errors="replace") if error.is_file() else None
+    reason = _files.read_text(error, errors="replace") if error.is_file() else None
     return Outcome(code, stopped, session if session and valid_conversation_id(session) else None, hit is not None, reset, reason)
 
 
@@ -515,7 +516,7 @@ def _failure_reason(result: Result, *, tool: str, model: str | None, account: st
     reader = load_limits(tool) if has_stderr else None
     unavailable_model = getattr(reader, "unavailable_model", None)
     if has_stderr and unavailable_model:
-        with stderr.open("rb") as stream:
+        with _files.open_read(stderr) as stream:
             size = stream.seek(0, os.SEEK_END)
             stream.seek(max(0, size - _MEMBER_ERROR_BYTES))
             tail = stream.read(_MEMBER_ERROR_BYTES)
