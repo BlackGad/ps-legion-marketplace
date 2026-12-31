@@ -218,9 +218,7 @@ def _stage(home: Path, request: Mapping[str, str], launch: _exchange.Launch, pla
 
 def _finish_exchange(home: Path, id: str, pid: int, state: str, reason: str, *, settlement_cleanup: bool = False, clear_pending: bool = False) -> int:
     print(reason, file=sys.stderr, flush=True)
-    finished = _journal.finish(
-        home, id, pid, state, exit_code=None, reason=reason, settlement_cleanup=settlement_cleanup, clear_pending=clear_pending, busy_seconds=RUNNER_BUSY_SECONDS
-    )
+    finished = _journal.finish(home, id, pid, state, exit_code=None, reason=reason, settlement_cleanup=settlement_cleanup, clear_pending=clear_pending, busy_seconds=RUNNER_BUSY_SECONDS)
     if not finished:
         print(f"dispatch {id} could not record the outcome because the runner no longer holds the claim", file=sys.stderr)
         return 1

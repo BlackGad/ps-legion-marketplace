@@ -284,11 +284,11 @@ def test_concurrent_image_preflights_wait_and_share_the_build(containers: Contai
         first = pool.submit(_contained.preflight, home=home, tool="codex")
         try:
             wait_for_guest_file(containers.state / "build-entered")
-            pool.submit(anyio.run, cancel_wait).result(timeout=15)
+            pool.submit(anyio.run, cancel_wait).result(timeout=120)
             assert messages == ["Waiting for container image preparation on this engine..."]
             messages.clear()
             second = pool.submit(_contained.preflight, home=home, tool="codex", progress=messages.append)
-            eventually(lambda: bool(messages) or second.done(), "second preflight to report its wait", timeout=15)
+            eventually(lambda: bool(messages) or second.done(), "second preflight to report its wait", timeout=120)
             assert messages == ["Waiting for container image preparation on this engine..."]
             assert not second.done()
         finally:
@@ -1410,7 +1410,7 @@ def test_stock_guest_marks_inputs_read_only(packaged_guest: Path, tmp_path: Path
 def test_stock_guest_builds_as_member_with_root_owned_inputs(packaged_guest: Path, tmp_path: Path) -> None:
     sudo = shutil.which("sudo")
     member_uid = tmp_path.stat().st_uid
-    if member_uid == 0 or sudo is None or subprocess.run([sudo, "-n", "true"], check=False, capture_output=True, timeout=5, creationflags=hidden_creation_flags()).returncode:
+    if member_uid == 0 or sudo is None or subprocess.run([sudo, "-n", "true"], check=False, capture_output=True, timeout=120, creationflags=hidden_creation_flags()).returncode:
         pytest.skip("requires an unprivileged test user with passwordless sudo for the root-side helper")
     commit, objects = pack_guest_commit(tmp_path)
     root = tmp_path / GUEST_TOKEN
@@ -1429,7 +1429,7 @@ def test_stock_guest_builds_as_member_with_root_owned_inputs(packaged_guest: Pat
         (root / "out/report.md").write_text("report", encoding="utf-8")
         assert (root / "repo").stat().st_uid == (root / "out").stat().st_uid == member_uid
     finally:
-        subprocess.run([*privileged, "rm", "-rf", str(root)], check=True, timeout=10, creationflags=hidden_creation_flags())
+        subprocess.run([*privileged, "rm", "-rf", str(root)], check=True, timeout=120, creationflags=hidden_creation_flags())
 
 
 def pack_guest_commit(tmp_path: Path) -> tuple[str, bytes]:

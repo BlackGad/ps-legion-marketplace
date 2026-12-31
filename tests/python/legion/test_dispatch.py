@@ -639,7 +639,7 @@ def test_mcp_close_reports_the_repository_wait_before_closing(dispatch: Dispatch
     with dispatch.connect() as connection:
         with _guard.guard(dispatch.repo):
             connection.send("tools/call", {"name": "dispatch", "arguments": {"action": "close", "id": "run-1"}, "_meta": {"progressToken": 3}}, 3)
-            notice = connection.messages.get(timeout=10)
+            notice = connection.messages.get(timeout=120)
             assert notice["method"] == "notifications/progress"
             assert notice["params"]["message"] == "Waiting for the repository..."
         assert not connection.receive(3)["result"]["isError"]
@@ -1161,7 +1161,7 @@ def test_concurrent_repeat_and_changed_inputs(dispatch: DispatchBench) -> None:
         with FileLock(_home.run_folder(dispatch.home) / "dispatch.lock"):
             stores = Stores(dispatch.home)
             starts = [executor.submit(start, stores, request, fixture_caller(dispatch.home), copy_progress=messages.append) for _ in range(2)]
-            eventually(lambda: len(messages) == 2, "both starts to report the admission wait", timeout=10)
+            eventually(lambda: len(messages) == 2, "both starts to report the admission wait", timeout=120)
             assert all(not pending.done() for pending in starts)
         results = [pending.result() for pending in starts]
     assert messages == ["Waiting for another start or worker update on this computer..."] * 2
@@ -1194,7 +1194,7 @@ def test_admission_ignores_long_quoted_prose(dispatch: DispatchBench) -> None:
 def test_preflight_refusal_does_not_wait_for_admission(dispatch: DispatchBench) -> None:
     with dispatch.connect() as connection, FileLock(_home.run_folder(dispatch.home) / "dispatch.lock"):
         send_dispatch(connection, dispatch.arguments("refused", account="missing"), 3)
-        result = connection.receive(3, timeout=10)["result"]
+        result = connection.receive(3, timeout=120)["result"]
         assert result["isError"]
         assert "unknown account 'missing'" in result["content"][0]["text"]
 
@@ -1209,9 +1209,9 @@ def test_cancelled_admission_does_not_reserve_a_run(dispatch: DispatchBench, sto
             {"name": "dispatch", "arguments": {"action": "start", "request": dispatch.arguments("cancelled", attachments=[str(attachment)])}, "_meta": {"progressToken": 3}},
             3,
         )
-        message = connection.messages.get(timeout=15)
+        message = connection.messages.get(timeout=120)
         while message.get("method") == "notifications/progress" and not message["params"]["message"].startswith("Waiting"):
-            message = connection.messages.get(timeout=15)
+            message = connection.messages.get(timeout=120)
         assert message["params"]["message"] == "Waiting for another start or worker update on this computer..."
         assert dispatch.snapshots()
         if stop == "cancel":

@@ -1334,7 +1334,9 @@ def test_bare_limits_reads_all_subscription_accounts(bench: Bench, capfd: pytest
 
 
 @pytest.mark.integration
-def test_status_counts_members_on_one_account_under_two_awake_guardians(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+def test_status_counts_members_on_one_account_under_two_awake_guardians(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    # The fake tool never answers a limit check, and this test reads only the member count.
+    monkeypatch.setattr(limit_service, "PROBE_SECONDS", 1)
     home = tmp_path / "home"
     git = shutil.which("git")
     assert git is not None

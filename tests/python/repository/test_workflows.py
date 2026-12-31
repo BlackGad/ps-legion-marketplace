@@ -123,7 +123,7 @@ def test_python_matrix_runs_the_unit_gate_once_per_os() -> None:
     assert "fail-fast: false" in python
     assert "timeout-minutes: 20" in python
     assert "python-version: '>=3.12.4,<3.13'" in python
-    assert "run: uv run --no-project python tools/check.py -n 2 -o faulthandler_timeout=300 -o faulthandler_exit_on_timeout=true" in python
+    assert "run: uv run --no-project python tools/check.py -n 2" in python
     assert "name: python-${{ runner.os }}" in python
     assert "pattern: python-*" in jobs["report"]
     assert "report_paths: results/*/junit.xml" in jobs["report"]
@@ -355,10 +355,7 @@ def test_integration_process_matrix_and_gate() -> None:
     assert selected
     assert len(selected) == len(set(selected))
     assert all((REPO / path).is_file() for path in selected)
-    assert (
-        "uv run --project plugins/legion --frozen --extra mcp --extra host --group dev pytest -n $env:PYTEST_WORKERS -m integration "
-        "-o faulthandler_timeout=600 -o faulthandler_exit_on_timeout=true @selection"
-    ) in process
+    assert ("uv run --project plugins/legion --frozen --extra mcp --extra host --group dev pytest -n $env:PYTEST_WORKERS -m integration @selection") in process
     assert "name: process-${{ runner.os }}-${{ matrix.shard }}" in process
     assert "path: .legion/temp/python/junit.xml" in process
     report = jobs["report-process"]

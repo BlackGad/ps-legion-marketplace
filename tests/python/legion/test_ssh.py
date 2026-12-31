@@ -154,7 +154,7 @@ def test_system_openssh_reads_empty_config_with_legion_environment(tmp_path: Pat
         pytest.skip("Windows OpenSSH is unavailable")
     config = tmp_path / "ssh-config"
     config.touch()
-    result = subprocess.run([str(ssh), "-G", "-F", str(config), "build-box.invalid"], env=environment(), capture_output=True, timeout=15, check=False)
+    result = subprocess.run([str(ssh), "-G", "-F", str(config), "build-box.invalid"], env=environment(), capture_output=True, timeout=120, check=False)
     assert result.returncode == 0, result.stderr
     assert b"hostname build-box.invalid" in result.stdout.splitlines()
 

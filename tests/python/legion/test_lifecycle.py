@@ -1952,7 +1952,8 @@ def test_update_from_the_installed_tool_waits_until_it_exits(lifecycle: Lifecycl
     tools = Path(tempfile.mkdtemp(prefix="uv tools-", dir=tmp_path_factory.getbasetemp()))
     monkeypatch.setenv("UV_TOOL_DIR", str(tools))
     installed = tools / "legion"
-    shutil.copytree(sys.prefix, installed)
+    # The type checker is half of the files here, and the update does not use it.
+    shutil.copytree(sys.prefix, installed, ignore=shutil.ignore_patterns("pyright"))
     python = installed / Path(sys.executable).relative_to(sys.prefix)
     args = ["--home", str(lifecycle.home), "update", "--source", str(lifecycle.source), "--yes"]
     receipt = lifecycle.home / ".legion/uv-source"

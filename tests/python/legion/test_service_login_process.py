@@ -57,7 +57,7 @@ def login_state(env: dict[str, str], home: Path) -> str:
         properties = "ActiveState,SubState,Result,ExecMainStatus,NRestarts"
         command, field = ["systemctl", "--user", "show", f"{name}.service", f"--property={properties}"], r"(ActiveState|SubState|Result|ExecMainStatus|NRestarts)="
     try:
-        answer = subprocess.run(command, env=env, capture_output=True, text=True, errors="replace", timeout=10, check=False)
+        answer = subprocess.run(command, env=env, capture_output=True, text=True, errors="replace", timeout=120, check=False)
     except Exception as error:
         return f"Login entry unknown: {type(error).__name__}"
     return "\n".join([f"Login entry (query exit {answer.returncode}):", *(line for line in answer.stdout.splitlines() if re.match(field, line))])

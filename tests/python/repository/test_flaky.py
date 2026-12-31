@@ -30,7 +30,17 @@ class GitHub:
         monkeypatch.setattr(finder, "TEMP", tmp_path)
         monkeypatch.setattr(finder.subprocess, "run", self.call)
 
-    def add_run(self, run_id: int, sha: str, branch: str = "main", pr: int | None = None, workflow: str = "integration.yml", event: str | None = None, created: str = "2026-01-01T00:00:00Z") -> None:
+    def add_run(
+        self,
+        run_id: int,
+        sha: str,
+        branch: str = "main",
+        pr: int | None = None,
+        workflow: str = "integration.yml",
+        event: str | None = None,
+        created: str = "2026-01-01T00:00:00Z",
+        conclusion: str = "success",
+    ) -> None:
         self.runs[workflow].insert(
             0,
             {
@@ -41,17 +51,22 @@ class GitHub:
                 "pull_requests": [{"number": pr, "head": {"sha": sha}}] if pr else [],
                 "html_url": f"https://example.test/runs/{run_id}",
                 "created_at": created,
+                "conclusion": conclusion,
             },
         )
 
     def add_xml(self, run_id: int, name: str, xml: str, *, expired: bool = False) -> None:
+        self.add_files(run_id, name, {"nested/junit.xml": xml}, expired=expired)
+
+    def add_files(self, run_id: int, name: str, files: dict[str, str], *, expired: bool = False) -> None:
         artifact_id = len(self.archives) + 1
         self.artifacts.setdefault(run_id, []).append(
             {"id": artifact_id, "name": name, "expired": expired, "created_at": f"2026-01-{run_id:02}T12:{artifact_id:02}:00Z"},
         )
         archive = io.BytesIO()
         with ZipFile(archive, "w") as zipped:
-            zipped.writestr("nested/junit.xml", xml)
+            for path, xml in files.items():
+                zipped.writestr(path, xml)
         self.archives[artifact_id] = archive.getvalue()
 
     def call(self, command: list[str], **kwargs: object) -> subprocess.CompletedProcess[bytes]:
@@ -89,7 +104,7 @@ def test_same_sha_rerun_and_cross_system_counts(finder: ModuleType, monkeypatch:
     github.add_xml(2, "process-Linux-all", "<broken", expired=True)
     github.add_run(3, "missing")
 
-    assert finder.main(["--integration-only", "--json"]) == 0
+    assert finder.main(["--workflow", "integration.yml", "--json"]) == 0
     output = capsys.readouterr()
     result = json.loads(output.out)
     assert "Downloading" in output.err
@@ -190,3 +205,28 @@ def test_stress_failure_is_reported_and_no_junit_is_not_called_clean(finder: Mod
     output = capsys.readouterr()
     assert "slow" in output.out
     assert "Result: 1 tests failed" in output.err
+
+
+def test_a_failed_run_without_a_failed_test_is_never_called_clean(finder: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    github = GitHub(monkeypatch, finder, tmp_path)
+    github.add_run(1, "main", workflow="stress.yml", event="workflow_dispatch", conclusion="failure")
+    for system in ("stress-Linux", "stress-macOS"):
+        github.add_xml(1, system, '<testsuite><testcase name="ok"/></testsuite>')
+
+    assert finder.main(["--workflow", "stress.yml"]) == 1
+    error = capsys.readouterr().err
+    assert "https://example.test/runs/1: failure, and no failed test explains it" in error
+    assert "zero failures" not in error
+    assert "1 runs unexplained" in error
+
+
+def test_each_result_file_of_one_artifact_counts_separately(finder: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    github = GitHub(monkeypatch, finder, tmp_path)
+    github.add_run(1, "main", workflow="stress.yml", event="workflow_dispatch", conclusion="failure")
+    files = {f"junit-{n}.xml": '<testsuite><testcase name="slow"/></testsuite>' for n in range(1, 6)}
+    files["junit-3.xml"] = '<testsuite><testcase name="slow"><failure message="boom"/></testcase></testsuite>'
+    github.add_files(1, "stress-Windows", files)
+
+    assert finder.main(["--workflow", "stress.yml", "--json"]) == 0
+    row = json.loads(capsys.readouterr().out)["tests"][0]
+    assert (row["status"], row["failures"], row["runs"]) == ("FLAKY", 1, 5)

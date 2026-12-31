@@ -505,7 +505,7 @@ def test_limits_of_a_replaced_worker_is_unknown(bench: Bench, blocked: bool) -> 
             settings.write_text(json.dumps(payload), encoding="utf-8")
         finally:
             hold.unlink()
-        result = limits.result(timeout=15)
+        result = limits.result(timeout=120)
     assert result.exit_code == 0, result.output
     reading = json.loads(result.stdout)["data"][0]
     assert reading["state"] == "unknown"

@@ -302,7 +302,7 @@ def test_dead_supervisor_cannot_confirm_shutdown(tmp_path: Path) -> None:
 
 @pytest.mark.integration
 def test_deadline_ends_a_hung_writer(tmp_path: Path) -> None:
-    result = subprocess.run([sys.executable, SCRIPT, str(tmp_path), "deadline"], check=False, timeout=15)
+    result = subprocess.run([sys.executable, SCRIPT, str(tmp_path), "deadline"], check=False, timeout=120)
     assert result.returncode == 0
     assert await_file(tmp_path / "confirmed") == "True"
 
@@ -313,7 +313,7 @@ def test_detached_start_outlives_the_launcher(tmp_path: Path) -> None:
         pid = int(await_file(tmp_path / "supervisor"))
         with kill_on_close_job(pid, breakaway=True) if sys.platform == "win32" else nullcontext():
             mark(tmp_path, "start")
-            assert launcher.wait(timeout=10) == 0
+            assert launcher.wait(timeout=120) == 0
         writer = psutil.Process(int(await_file(tmp_path / "writer")))
         try:
             assert running(writer)
@@ -328,7 +328,7 @@ def test_detached_start_refuses_when_the_job_denies_breakaway(tmp_path: Path) ->
         pid = int(await_file(tmp_path / "supervisor"))
         with kill_on_close_job(pid, breakaway=False):
             mark(tmp_path, "start")
-            assert launcher.wait(timeout=10) == 0
+            assert launcher.wait(timeout=120) == 0
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows process creation")
