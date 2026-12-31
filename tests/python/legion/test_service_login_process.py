@@ -12,7 +12,7 @@ import pytest
 from ps.service import Service
 from waiting import WaitTimeoutError, eventually
 
-from legion.core._home import repo_key
+from legion.core._home import repo_key, resolve_directory
 from legion.host.__main__ import main
 
 if sys.platform != "win32":
@@ -43,6 +43,29 @@ def login_environment(home: Path) -> dict[str, str]:
     return env
 
 
+def login_state(home: Path) -> str:
+    # The login manager's view of the entry and the processes that run it, for a host that did not come back.
+    name = f"org.legion.host.{repo_key(resolve_directory(home)).rsplit('-', 1)[-1]}"
+    if sys.platform == "win32":
+        script = f"Get-ScheduledTask -TaskName '{name}.*' | ForEach-Object {{ $_.State; $_ | Get-ScheduledTaskInfo }} | Format-List | Out-String"
+        command = ["powershell.exe", "-NoProfile", "-Command", script]
+    elif sys.platform == "darwin":
+        command = ["/bin/launchctl", "print", f"gui/{os.getuid()}/{name}"]
+    else:
+        command = ["systemctl", "--user", "show", f"{name}.service", "--property=ActiveState,SubState,Result,ExecMainStatus,NRestarts"]
+    answer = subprocess.run(command, capture_output=True, text=True, errors="replace", timeout=60, check=False)
+    lines = (answer.stdout + answer.stderr).splitlines()
+    if sys.platform == "darwin":
+        # The full printout also lists the job's environment.
+        lines = [line for line in lines if re.search(r"state =|last exit|runs =|Could not", line)]
+    running = []
+    for process in psutil.process_iter(["pid", "ppid", "create_time", "cmdline"]):
+        words = " ".join(process.info["cmdline"] or [])
+        if "legion.host" in words or name in words:
+            running.append(f"{process.info['pid']} (parent {process.info['ppid']}, started {process.info['create_time']}): {words}")
+    return "\n".join(["Login entry:", *lines, "Running processes:", *running])
+
+
 @hosted_login
 @supported_login
 def test_login_restarts_after_kill_and_stays_stopped(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
@@ -70,6 +93,7 @@ def test_login_restarts_after_kill_and_stays_stopped(tmp_path: Path, monkeypatch
         except WaitTimeoutError as error:
             error.add_note(f"Killed PID {first}. Status answers: {dict(answers)}")
             error.add_note(log.read_text(encoding="utf-8")[-2000:])
+            error.add_note(login_state(home))
             raise
         starts = log.read_text(encoding="utf-8").count("Legion service started")
         process = psutil.Process(second)

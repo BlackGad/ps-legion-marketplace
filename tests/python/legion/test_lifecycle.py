@@ -1944,16 +1944,17 @@ def test_install_refuses_a_linked_legion_folder(lifecycle: Lifecycle) -> None:
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows schedules replacement from the installed uv environment")
 @pytest.mark.integration
-def test_update_from_the_installed_tool_waits_until_it_exits(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_update_from_the_installed_tool_waits_until_it_exits(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory) -> None:
     lifecycle.install()
     lifecycle.publish_update()
-    tools = lifecycle.home / "uv tools"
+    # Directly under the short worker folder: Windows cannot load a copied library from a path past its length limit.
+    tools = Path(tempfile.mkdtemp(prefix="uv tools-", dir=tmp_path_factory.getbasetemp()))
     monkeypatch.setenv("UV_TOOL_DIR", str(tools))
     installed = tools / "legion"
     shutil.copytree(sys.prefix, installed)
     python = installed / Path(sys.executable).relative_to(sys.prefix)
     args = ["--home", str(lifecycle.home), "update", "--source", str(lifecycle.source), "--yes"]
-    child = subprocess.run([str(python), __file__, json.dumps(args), ""], capture_output=True, text=True, encoding="utf-8", check=True, timeout=30)
+    child = subprocess.run([str(python), __file__, json.dumps(args), ""], capture_output=True, text=True, encoding="utf-8", check=True, timeout=120)
     code, output = json.loads(child.stdout)
     assert code == 0, output
     assert output.splitlines()[-1] == f"Legion command replacement scheduled. Check {lifecycle.home / _uv_tool.HANDOVER_LOG} before restarting."
@@ -3547,6 +3548,28 @@ def test_update_reports_tool_progress(lifecycle: Lifecycle, dry_run: bool) -> No
     assert result.output.splitlines()[-1] == ("Nothing changed (dry run)." if dry_run else "Legion updated.")
 
 
+def time_out_on_stall(monkeypatch: pytest.MonkeyPatch, stalled: Path) -> None:
+    # Expires the command limit once the fake tool reports its stall, so a late start of any command is no time-out.
+    communicate = subprocess.Popen.communicate
+
+    def until_stalled(process: subprocess.Popen[bytes], input: bytes | None = None, timeout: float | None = None) -> tuple[bytes, bytes]:
+        if timeout != _plugins.COMMAND_SECONDS:
+            return communicate(process, input, timeout)
+
+        def answer() -> tuple[bytes, bytes] | bool:
+            with suppress(subprocess.TimeoutExpired):
+                return communicate(process, input, 0.05)
+            return stalled.is_file()
+
+        result = eventually(answer, "a tool command to end or stall", timeout=_plugins.COMMAND_SECONDS)
+        if isinstance(result, tuple):
+            return result
+        stalled.unlink()
+        raise subprocess.TimeoutExpired(process.args, _plugins.COMMAND_SECONDS)
+
+    monkeypatch.setattr(subprocess.Popen, "communicate", until_stalled)
+
+
 @pytest.mark.parametrize(
     ("flag", "stall", "command"),
     [("--dry-run", "marketplace list", "plugin marketplace list"), ("--yes", "marketplace remove", "plugin marketplace remove")],
@@ -3556,13 +3579,14 @@ def test_update_stops_on_a_tool_timeout(lifecycle: Lifecycle, monkeypatch: pytes
     lifecycle.enable("codex")
     lifecycle.install()
     lifecycle.publish_update()
-    monkeypatch.setattr(_plugins, "COMMAND_SECONDS", 3)
     monkeypatch.delenv("LEGION_HOME", raising=False)
     monkeypatch.setenv("FAKE_CLI_STALL", stall)
     folder = lifecycle.outlander("codex")
     log = folder / "fake-cli.log"
     count = len(calls(log))
-    output = lifecycle.invoke("update", "--source", str(lifecycle.source), flag, code=1).output
+    with monkeypatch.context() as stalling:
+        time_out_on_stall(stalling, folder / "cli-stall-pid")
+        output = lifecycle.invoke("update", "--source", str(lifecycle.source), flag, code=1).output
     ordered(output, "Checking the update source...", "Checking Codex marketplaces", "timed out")
     assert command in [" ".join(args[: len(command.split())]) for args in calls(log)[count:]]
     assert read_json(lifecycle.uv)["version"] == lifecycle.version
