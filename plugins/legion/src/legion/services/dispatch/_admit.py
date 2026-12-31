@@ -123,6 +123,11 @@ class Request(BaseModel, extra="forbid"):
     worktree: Path | None = None
     intent: Intent
     model: str | None = None
+    effort: str | None = Field(
+        default=None,
+        pattern=r"^[a-z]{1,20}$",
+        description="Reasoning effort, such as low, medium or high. Omit it for the account's default.",
+    )
     commit: Annotated[str, Field(min_length=1, description="Commit to review. Omit for a build.")] | None = None
     resume: DispatchId | None = None
     expected_minutes: ExpectedMinutes | None = None
@@ -171,6 +176,7 @@ class Receipt(BaseModel):
     account: str
     tool: str
     model: str | None
+    effort: str | None = None
     report: str
     fallback: str
     stdout: str
@@ -285,6 +291,7 @@ def _plan(tool: ToolDescriptor, settings: PersonalisationSettings, request: Requ
         "call": "start",
         "run": str(directory),
         "model": request.model,
+        "effort": request.effort,
         "resume": session,
         "options": options,
         "writable": writable_places(directory, caches) if local else None,
@@ -558,6 +565,7 @@ def _repeat(home: Path, request: Request, row: _journal.Row) -> Receipt:
     return Receipt.model_validate(
         {
             **metadata,
+            "effort": previous.get("effort"),
             "id": row["id"],
             "state": row["state"],
             "runner_pid": row["runner_pid"],
@@ -788,6 +796,7 @@ def _reserve_and_spawn(
             account=request.account,
             tool=agent.tool,
             model=request.model,
+            effort=request.effort,
             mode=request.mode,
             caller=guardian.guardian,
             launch_id=guardian.launch_id,
@@ -803,6 +812,7 @@ def _reserve_and_spawn(
         account=agent.id,
         tool=agent.tool,
         model=request.model,
+        effort=request.effort,
         report=str(report),
         fallback=str(fallback),
         stdout=str(stdout),

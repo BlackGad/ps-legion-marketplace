@@ -259,7 +259,7 @@ sequenceDiagram
     participant M as Member process
     C->>L: dispatch (MCP)
     L->>L: Role, resume record, local or SSH version checks
-    L->>P: stdin {call, run, model, resume, options, writable}
+    L->>P: stdin {call, run, model, effort, resume, options, writable}
     P-->>L: {args, stdin, fallback, session}
     L->>L: Container checks, stage attachments,<br/>check the fallback, start the runner
     L->>L: Runner: sign-in and quota checks, then stage<br/>the brief and private checkout
@@ -636,7 +636,8 @@ def start(request: dict, options: MemberOptions) -> dict:
     run = request["run"]
     folder = PurePosixPath(run) if run.startswith("/") else PureWindowsPath(run)
     prompt = f"Read the task in {folder / 'brief.md'} and write the report to {folder / 'out' / 'report.md'}."
-    return {"args": ["--headless", prompt], "stdin": "none", "fallback": "report"}
+    effort = ["--effort", request["effort"]] if request.get("effort") else []
+    return {"args": ["--headless", prompt, *effort], "stdin": "none", "fallback": "report"}
 
 
 if __name__ == "__main__":
@@ -771,7 +772,8 @@ Legion loads `account.py` for its constants and functions.
 #### The member start call
 
 See [A member starts](tool-roles.md#a-member-starts) for the request and
-answer. Legion runs the script in the requesting checkout. With
+answer. Legion runs the script in the requesting checkout. Map `effort`
+to the tool's argument on both fresh starts and resumes. With
 `memberResume`, the script returns a new UUID on fresh starts. Legion checks
 that resume arguments use `argumentPrefix + session`.
 

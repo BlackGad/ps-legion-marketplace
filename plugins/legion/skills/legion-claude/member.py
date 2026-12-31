@@ -41,6 +41,9 @@ def limit_settings(run: str, writable: list[str]) -> dict:
 
 def start(request: dict, options: MemberOptions) -> dict:
     model = ["--model", request["model"]] if request["model"] else []
+    effort = request.get("effort")
+    if effort is not None and effort not in ("low", "medium", "high", "xhigh", "max"):
+        sys.exit("Claude Code effort must be low, medium, high, xhigh or max.")
     resume = ["--resume", request["resume"]] if request["resume"] else []
     writable = request["writable"] if options.mode == "Limited" else None
     limits = []
@@ -51,6 +54,7 @@ def start(request: dict, options: MemberOptions) -> dict:
     args = [
         "-p",
         *model,
+        *(["--effort", effort] if effort else []),
         "--permission-mode",
         "bypassPermissions",
         "--strict-mcp-config",

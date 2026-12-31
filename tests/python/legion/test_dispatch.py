@@ -784,7 +784,12 @@ def test_dispatch_runs_each_tool_and_persists_evidence(dispatch: DispatchBench, 
     member_triggers(dispatch, "read-launch")
     if tool == "copilot":
         member_triggers(dispatch, "commit")
-    receipt = dispatch.start("first", expected_minutes=15, model="fixture-model", tool=tool)
+    with dispatch.connect() as connection:
+        options = {"expected_minutes": 15, "model": "fixture-model", "tool": tool, "connection": connection}
+        receipt = dispatch.start("first", effort="low", **options)
+        assert receipt["effort"] == "low"
+        assert dispatch.start("first", effort="low", **options)["effort"] == "low"
+        dispatch.refuse("first", "exists with other inputs", effort="high", **options)
     assert receipt["id"] == "first"
     assert receipt["tool"] == tool
     assert not receipt["skip"]
@@ -816,7 +821,7 @@ def test_dispatch_runs_each_tool_and_persists_evidence(dispatch: DispatchBench, 
     assert (
         record["args"]
         == {
-            "claude": ["-p", "--model", "fixture-model", "--permission-mode", "bypassPermissions", "--strict-mcp-config", "--output-format", "stream-json", "--verbose"],
+            "claude": ["-p", "--model", "fixture-model", "--effort", "low", "--permission-mode", "bypassPermissions", "--strict-mcp-config", "--output-format", "stream-json", "--verbose"],
             "codex": [
                 "-c",
                 'mcp_servers.legion.command="legion"',
@@ -827,6 +832,8 @@ def test_dispatch_runs_each_tool_and_persists_evidence(dispatch: DispatchBench, 
                 "exec",
                 "-m",
                 "fixture-model",
+                "-c",
+                'model_reasoning_effort="low"',
                 "--dangerously-bypass-approvals-and-sandbox",
                 "-C",
                 str(dispatch.private / "repo"),
@@ -838,6 +845,8 @@ def test_dispatch_runs_each_tool_and_persists_evidence(dispatch: DispatchBench, 
                 f"--session-id={session}",
                 "--model",
                 "fixture-model",
+                "--reasoning-effort",
+                "low",
                 "-p",
                 (
                     f"Read the staged brief at {dispatch.private / 'brief.md'} to the end and follow its task. "
@@ -877,6 +886,7 @@ def test_dispatch_runs_each_tool_and_persists_evidence(dispatch: DispatchBench, 
             "account": f"{tool}-a",
             "tool": tool,
             "model": "fixture-model",
+            "effort": "low",
             "mode": "build",
             "caller": "guardian-a",
             "expected_minutes": 15,
@@ -1114,7 +1124,7 @@ def test_planner_receives_only_the_explicit_environment_and_utf8(dispatch: Dispa
         "import json, os, sys\n"
         "from pathlib import Path\n"
         'request = json.loads(sys.stdin.buffer.read().decode("utf-8"))\n'
-        'assert set(request) == {"call", "run", "model", "resume", "options", "writable", "readable"}\n'
+        'assert set(request) == {"call", "run", "model", "effort", "resume", "options", "writable", "readable"}\n'
         'assert request["call"] == "start" and request["options"] == {"mode": "Full access"}\n'
         'if sys.flags.utf8_mode != 1: raise SystemExit("planner Python must use UTF-8 mode")\n'
         'if "FIXTURE_PARENT_ONLY" in os.environ: raise SystemExit("planner inherited the caller environment")\n'

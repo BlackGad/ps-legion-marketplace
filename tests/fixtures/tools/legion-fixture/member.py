@@ -16,6 +16,8 @@ def start(request: dict, options: MemberOptions) -> dict:
     folder = PurePosixPath(run) if run.startswith("/") else PureWindowsPath(run)
     session = request["resume"]
     args = ["reopen", session] if session else ["work"]
+    if effort := request.get("effort"):
+        args.extend(["--effort", effort])
     if options.format == "compact":
         args.append("--compact")
     answer = {"args": [*args, "--brief", str(folder / "brief.md")], "stdin": "none", "fallback": "stdout", **({"session": session} if session else {})}
