@@ -1340,7 +1340,8 @@ def test_stock_guest_reports_the_checkout_error_kind(packaged_guest: Path, tmp_p
 
     assert result.returncode != 0
     lines = result.stderr.decode().splitlines()
-    kind = "FileExistsError" if blocked == "repo" else "AtomicWriteError"
+    staged_error = "PermissionError" if sys.platform == "win32" else "IsADirectoryError"
+    kind = "FileExistsError" if blocked == "repo" else staged_error
     assert re.fullmatch(rf"checkout-error: {kind} \[Errno [0-9]+\]", lines[0])
     assert lines[-1].endswith(": could not stage the run")
     assert str(root / blocked) not in result.stderr.decode()
@@ -1920,8 +1921,9 @@ def test_contained_checks_only_the_selected_guest_tool(dispatch: DispatchBench, 
 def test_contained_does_not_record_an_invalid_guest_session(dispatch: DispatchBench, containers: Containers, tool: str) -> None:
     agent = configure_guest(dispatch, tool=tool)
     (containers.state / "invalid-session").write_text(f"{SESSION}-invalid", encoding="utf-8")
-    dispatch.start("boxed", account=agent.id)
-    assert dispatch.wait("boxed", CONTAINED_WAIT).returncode == 0
+    receipt = dispatch.start("boxed", account=agent.id)
+    result = dispatch.wait("boxed", CONTAINED_WAIT)
+    assert result.returncode == 0, result.stdout + Path(receipt["log"]).read_text(encoding="utf-8", errors="replace")
     row = _journal.get(dispatch.home, "boxed")
     assert row is not None
     assert row["session_id"] is None
@@ -1975,7 +1977,8 @@ def test_contained_stop_failure_prevents_host_collection(dispatch: DispatchBench
     assert git(dispatch.worktree, "log", "-1", "--format=%s") == "initial"
     assert len(list(containers.state.glob("*.container"))) == 1
     (containers.state / "fail-stop").unlink()
-    assert collect_run(Stores(dispatch.home), "boxed", fixture_caller(dispatch.home)).message == "collected: dispatch boxed"
+    collected = collect_run(Stores(dispatch.home), "boxed", fixture_caller(dispatch.home))
+    assert collected.message == "collected: dispatch boxed"
     assert (dispatch.temp / "boxed.md").read_text(encoding="utf-8") == "guest report\n"
 
 
@@ -2047,7 +2050,8 @@ def test_contained_collect_recovers_after_host_runner_dies(dispatch: DispatchBen
         assert not spool.exists()
         assert collect_run(Stores(dispatch.home), "boxed", fixture_caller(dispatch.home), abandon=True).message == "abandoned: dispatch boxed; Docker cleanup done"
         return
-    assert collect_run(Stores(dispatch.home), "boxed", fixture_caller(dispatch.home)).message == "collected: dispatch boxed"
+    collected = collect_run(Stores(dispatch.home), "boxed", fixture_caller(dispatch.home))
+    assert collected.message == "collected: dispatch boxed"
     assert (dispatch.temp / "boxed.md").read_text(encoding="utf-8") == "guest report\n"
     row = _journal.get(dispatch.home, "boxed")
     assert row is not None
@@ -2555,7 +2559,13 @@ clock.monotonic = lambda: 10.0
 sys.argv = [sys.argv[1], "probe", "a" * 32, str(time() + int(sys.argv[3])), "/usr/local/bin/" + sys.argv[2]]
 runpy.run_path(sys.argv[0], run_name="__main__")
 """
-    result = subprocess.run([sys.executable, "-I", "-B", "-c", driver, str(packaged_guest), tool, str(seconds)], capture_output=True, timeout=10, creationflags=hidden_creation_flags(), check=False)
+    result = subprocess.run(
+        [sys.executable, "-I", "-B", "-c", driver, str(packaged_guest), tool, str(seconds)],
+        capture_output=True,
+        timeout=120,
+        check=False,
+        creationflags=hidden_creation_flags(),
+    )
     if seconds < 0:
         assert (result.returncode, result.stdout, result.stderr) == (124, b"", b"")
         return

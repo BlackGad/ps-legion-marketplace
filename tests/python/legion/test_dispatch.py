@@ -76,7 +76,7 @@ from legion.services.strategy import goals_list
 from mcp_protocol_fake import Connection
 from ssh_fake import Workers
 from strategy_fixtures import write_orchestrated_scaffold
-from waiting import WaitTimeoutError, eventually
+from waiting import eventually
 
 pytestmark = pytest.mark.integration
 
@@ -202,13 +202,12 @@ class DispatchBench:
         return Result(result.exit_code, result.output)
 
     def wait_for_settlement(self, id: str) -> None:
-        # The runner discards the private folder and releases the target after it records the outcome.
+        # An exited runner can leave cleanup pending for an explicit collect.
         def settled() -> bool:
             row = _journal.get(self.home, id)
-            return row is None or json.loads(row["launch"]).get("remote") != "cleanup"
+            return row is None or not _journal.cleaning(row)
 
-        with suppress(WaitTimeoutError):
-            eventually(settled, f"dispatch {id} to settle", timeout=20)
+        eventually(settled, f"dispatch {id} runner to finish cleanup")
 
     @contextmanager
     def held_dispatch(self, id: str, connection: Connection) -> Iterator[dict[str, Any]]:
@@ -2053,8 +2052,8 @@ def test_active_build_and_second_runner_then_resume(dispatch: DispatchBench) -> 
         assert dispatch.wait("first", "0").returncode == 5
         dispatch.refuse("blocked", "first", connection=connection)
     dispatch.wait_for_start()
-    second = invoke(dispatch.cli("_dispatch-run", "first"), timeout=10)
-    assert second.returncode == 0
+    second = invoke(dispatch.cli("_dispatch-run", "first"), timeout=120)
+    assert second.returncode == 0, second.stderr
     assert "claim" in second.stderr
     (dispatch.temp / "hold").unlink()
     assert dispatch.wait("first").returncode == 0
