@@ -27,6 +27,24 @@ def test_a_registered_process_leaves_a_file_with_its_pid_and_removes_it_at_the_e
     assert _stop_event.running(tmp_path) == []
 
 
+def test_a_member_can_register_when_its_file_is_briefly_busy(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    registration = run_folder(tmp_path) / f"{os.getpid()}.pid"
+    replace = Path.replace
+    held = True
+
+    def replace_while_held(source: Path, target: Path) -> Path:
+        nonlocal held
+        if target == registration and held:
+            held = False
+            raise PermissionError("registration is held by a reader")
+        return replace(source, target)
+
+    monkeypatch.setattr(Path, "replace", replace_while_held)
+    with _stop_event.registered(tmp_path, account=("codex", "member-a", "member")):
+        assert _stop_event.running_members(tmp_path) == {("codex", "member-a"): 1}
+    assert not registration.exists()
+
+
 def test_the_registration_goes_even_when_the_block_fails(tmp_path: Path) -> None:
     with pytest.raises(RuntimeError), _stop_event.registered(tmp_path, lambda: None):
         raise RuntimeError("boom")

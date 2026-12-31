@@ -91,28 +91,25 @@ def _placement(home: Path, id: str, launch: Mapping[str, str]) -> Placement | No
     return _local_run.LocalRun(home, token, resume_session=resume_session) if selector == "local" else None
 
 
-def _retry_startup_journal[T](operation: Callable[[float], T], seconds: float) -> T:
-    deadline = time.monotonic() + seconds
+def _retry_startup_journal[T](operation: Callable[[], T], deadline: float) -> T:
     while True:
-        busy_seconds = min(_journal.BUSY_SECONDS, max(0, deadline - time.monotonic()))
         try:
-            return operation(busy_seconds)
+            return operation()
         except DispatchError as error:
-            remaining = deadline - time.monotonic()
-            if str(error) != _journal.BUSY or remaining <= 0:
+            if str(error) != _journal.BUSY or time.time() >= deadline:
                 raise
-            time.sleep(min(0.05, remaining))  # wait-ok: avoid spinning if SQLite returns busy immediately
+            time.sleep(0.05)  # wait-ok: avoid spinning if SQLite returns busy immediately
 
 
 def run_dispatch(sessions: SessionStore, id: str, *, monotonic: Callable[[], float] = time.monotonic) -> int:
     home = sessions.home
-    # Before reading the row, wait at most the normal reservation window.
-    row = _retry_startup_journal(lambda busy: _journal.get(home, id, busy_seconds=busy), _journal.CLAIM_SECONDS)
+    # Before reading the row, use the normal reservation window as the retry budget.
+    row = _retry_startup_journal(lambda: _journal.get(home, id), time.time() + _journal.CLAIM_SECONDS)
     pid = os.getpid()
     claimed = False
     if row is not None:
         started = psutil.Process(pid).create_time()
-        claimed = _retry_startup_journal(lambda busy: _journal.claim(home, id, pid, started, busy_seconds=busy), row["claim_by"] - time.time())
+        claimed = _retry_startup_journal(lambda: _journal.claim(home, id, pid, started), row["claim_by"])
     if row is None or not claimed:
         print(f"dispatch {id} could not claim the run", file=sys.stderr)
         return 0
@@ -230,7 +227,11 @@ def _stage(home: Path, request: Mapping[str, str], launch: _exchange.Launch, pla
 
 def _finish_exchange(home: Path, id: str, pid: int, state: str, reason: str, *, settlement_cleanup: bool = False, clear_pending: bool = False) -> int:
     print(reason, file=sys.stderr, flush=True)
-    if not _journal.finish(home, id, pid, state, exit_code=None, reason=reason, settlement_cleanup=settlement_cleanup, clear_pending=clear_pending):
+    finished = _retry_startup_journal(
+        lambda: _journal.finish(home, id, pid, state, exit_code=None, reason=reason, settlement_cleanup=settlement_cleanup, clear_pending=clear_pending),
+        time.time() + _journal.CLAIM_SECONDS,
+    )
+    if not finished:
         print(f"dispatch {id} could not record the outcome because the runner no longer holds the claim", file=sys.stderr)
         return 1
     return int(state == "failed")

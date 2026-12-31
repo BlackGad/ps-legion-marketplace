@@ -434,10 +434,10 @@ def test_a_journal_locked_past_the_busy_wait_reads_busy(tmp_path: Path, capsys: 
     assert (code, lines) == (2, ["dispatch journal is busy; try again"])
 
 
-@pytest.mark.parametrize("lock_at", [1, 2], ids=["first-read", "claim"])
+@pytest.mark.parametrize("lock_at", [1, 2, 3], ids=["first-read", "claim", "finish"])
 def test_runner_retries_a_journal_locked_past_the_busy_wait(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, lock_at: int) -> None:
     monkeypatch.setattr(_journal, "BUSY_SECONDS", 0.05)
-    assert reserve(tmp_path, claim_seconds=3)
+    assert reserve(tmp_path)
     connect = sqlite3.connect
     connections = 0
 
