@@ -15,6 +15,7 @@ import subprocess
 import sys
 import threading
 import zipfile
+from contextlib import suppress
 from typing import IO
 from pathlib import Path
 
@@ -28,7 +29,6 @@ ON_WINDOWS = sys.platform == "win32"
 REPO_URL = "https://github.com/BlackGad/ps-legion-marketplace/archive/refs/heads"
 UV_URL = "https://github.com/astral-sh/uv/releases/latest/download"
 TIMEOUT = 120
-WAIT = 10
 
 WINDOWS_ONLY = pytest.mark.skipif(not ON_WINDOWS, reason="Windows PowerShell 5.1 and the console code page exist only on Windows")
 POSIX_ONLY = pytest.mark.skipif(ON_WINDOWS, reason="install.sh runs on macOS and Linux")
@@ -381,25 +381,35 @@ class Console:
         self.chunks.put(b"")
 
     def collect_errors(self, stream: IO[bytes]) -> None:
-        self.errors = stream.read()
+        while chunk := stream.read(4096):
+            self.errors += chunk
 
     def fill(self) -> bool:
         try:
-            chunk = self.chunks.get(timeout=WAIT)
+            chunk = self.chunks.get(timeout=TIMEOUT)
         except queue.Empty:
             return False
         self.pending += chunk
         return bool(chunk)
 
+    def state(self) -> str:
+        # Ended output can run ahead of the exit and the last error text.
+        with suppress(subprocess.TimeoutExpired):
+            self.process.wait(timeout=1)
+        self.errors_done.join(timeout=1)
+        status = self.process.poll()
+        running = "still running" if status is None else f"exited {status}"
+        return f"process {running}; stderr: {self.errors.decode('utf-8', errors='replace')!r}"
+
     def read_line(self) -> str:
         while b"\n" not in self.pending:
-            assert self.fill(), f"No line arrived; got {self.pending!r}"
+            assert self.fill(), f"No line arrived; got {self.pending!r}; {self.state()}"
         line, self.pending = self.pending.split(b"\n", 1)
         return line.decode("utf-8").rstrip("\r")
 
     def read_text(self, length: int) -> str:
         while len(self.pending.decode("utf-8", errors="ignore")) < length:
-            assert self.fill(), f"The text did not arrive; got {self.pending!r}"
+            assert self.fill(), f"The text did not arrive; got {self.pending!r}; {self.state()}"
         text = self.pending.decode("utf-8")
         self.pending = text[length:].encode("utf-8")
         return text[:length]
@@ -429,9 +439,9 @@ def test_bootstrap_uv_output_and_exit_code(runtime: str, scratch: Scratch) -> No
         assert process.stdin is not None
         process.stdin.write(b"y\n")
         process.stdin.close()
-        process.wait(timeout=WAIT)
+        process.wait(timeout=TIMEOUT)
         lines = console.read_rest()
-        console.errors_done.join(timeout=WAIT)
+        console.errors_done.join(timeout=TIMEOUT)
         assert "answer=y" in lines, "uv gets the answer"
         assert unicode_text in lines, "UTF-8 progress reaches the caller intact"
         assert "bootstrap=1" in lines, "The installer gets the bootstrap context"

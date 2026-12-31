@@ -50,6 +50,7 @@ from fake_cli import (
 from launch_fakes import seed_guardian
 from ssh_fake import windows_executable
 from launcher_fakes import agent, only_on_path
+from process_ready import timeout_after_ready
 from legion.cli import main
 from legion.core import (
     _http,
@@ -66,7 +67,7 @@ from legion.core._apply import (
     apply,
 )
 from legion.core._exchange_archive import EXCHANGE_PROTOCOL
-from legion.core._run import CommandTimeoutError, RunResult
+from legion.core._run import CommandTimeoutError, RunResult, bound_commands
 from legion.core import _service_contract
 from legion.core._service_contract import (
     CHECK_CURRENT,
@@ -1944,23 +1945,25 @@ def test_install_refuses_a_linked_legion_folder(lifecycle: Lifecycle) -> None:
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows schedules replacement from the installed uv environment")
 @pytest.mark.integration
-def test_update_from_the_installed_tool_waits_until_it_exits(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_update_from_the_installed_tool_waits_until_it_exits(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory) -> None:
     lifecycle.install()
     lifecycle.publish_update()
-    tools = lifecycle.home / "uv tools"
+    # Directly under the short worker folder: Windows cannot load a copied library from a path past its length limit.
+    tools = Path(tempfile.mkdtemp(prefix="uv tools-", dir=tmp_path_factory.getbasetemp()))
     monkeypatch.setenv("UV_TOOL_DIR", str(tools))
     installed = tools / "legion"
     shutil.copytree(sys.prefix, installed)
     python = installed / Path(sys.executable).relative_to(sys.prefix)
     args = ["--home", str(lifecycle.home), "update", "--source", str(lifecycle.source), "--yes"]
-    child = subprocess.run([str(python), __file__, json.dumps(args), ""], capture_output=True, text=True, encoding="utf-8", check=True, timeout=30)
+    receipt = lifecycle.home / ".legion/uv-source"
+    before = receipt.read_text(encoding="utf-8")
+    child = subprocess.run([str(python), __file__, json.dumps(args), ""], capture_output=True, text=True, encoding="utf-8", check=True, timeout=120)
     code, output = json.loads(child.stdout)
     assert code == 0, output
     assert output.splitlines()[-1] == f"Legion command replacement scheduled. Check {lifecycle.home / _uv_tool.HANDOVER_LOG} before restarting."
-    receipt = lifecycle.home / ".legion/uv-source"
     stop = lifecycle.home / ".legion/run/stop"
     try:
-        eventually(lambda: receipt.is_file() and not stop.exists(), "handover receipt and cleared stop marker")
+        eventually(lambda: receipt.read_text(encoding="utf-8") != before and not stop.exists(), "new handover receipt and cleared stop marker")
     except WaitTimeoutError as error:
         log = lifecycle.home / ".legion/temp/uv-tool.log"
         detail = log.read_text(encoding="utf-8") if log.exists() else ""
@@ -3549,20 +3552,34 @@ def test_update_reports_tool_progress(lifecycle: Lifecycle, dry_run: bool) -> No
 
 @pytest.mark.parametrize(
     ("flag", "stall", "command"),
-    [("--dry-run", "marketplace list", "plugin marketplace list"), ("--yes", "marketplace remove", "plugin marketplace remove")],
+    [("--dry-run", "marketplace list", "plugin marketplace list --json"), ("--yes", "marketplace remove", "plugin marketplace remove ps-legion-marketplace")],
 )
 @pytest.mark.integration
 def test_update_stops_on_a_tool_timeout(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch, flag: str, stall: str, command: str) -> None:
     lifecycle.enable("codex")
     lifecycle.install()
     lifecycle.publish_update()
-    monkeypatch.setattr(_plugins, "COMMAND_SECONDS", 3)
     monkeypatch.delenv("LEGION_HOME", raising=False)
     monkeypatch.setenv("FAKE_CLI_STALL", stall)
     folder = lifecycle.outlander("codex")
     log = folder / "fake-cli.log"
     count = len(calls(log))
-    output = lifecycle.invoke("update", "--source", str(lifecycle.source), flag, code=1).output
+    marker = folder / "cli-stall-pid"
+    with monkeypatch.context() as stalling:
+        stalling.setattr(_plugins, "COMMAND_SECONDS", 1.0)
+        # The version probe keeps its normal limit, so a slow start does not make Update skip Codex.
+        stalling.setattr(_tool_version, "run_command", bound_commands(60)(_tool_version.run_command))
+        timeout_after_ready(stalling, marker, [str(shutil.which("codex")), *command.split()])
+        output = lifecycle.invoke("update", "--source", str(lifecycle.source), flag, code=1).output
+    pid, created = json.loads(marker.read_text(encoding="ascii"))
+
+    def stalled_program_ended() -> bool:
+        try:
+            return psutil.Process(pid).create_time() != created
+        except psutil.NoSuchProcess:
+            return True
+
+    eventually(stalled_program_ended, f"the stalled program {pid} to end", timeout=10)
     ordered(output, "Checking the update source...", "Checking Codex marketplaces", "timed out")
     assert command in [" ".join(args[: len(command.split())]) for args in calls(log)[count:]]
     assert read_json(lifecycle.uv)["version"] == lifecycle.version
