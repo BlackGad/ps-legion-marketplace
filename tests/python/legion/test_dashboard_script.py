@@ -979,7 +979,8 @@ const changed = check => new Promise(resolve => {
         capture_output=True,
         text=True,
         encoding="utf-8",
-        timeout=30,
+        # This test took 10 to 21 s on the hosted Windows runner, 3 s on Linux, and once ran into a limit of 30 s.
+        timeout=120,
         check=False,
     )
     assert "data-result=" in found.stdout, found.stderr[-1000:]
