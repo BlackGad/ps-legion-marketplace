@@ -23,6 +23,8 @@ def start(request: dict, options: MemberOptions) -> dict:
     args = ["-p", prompt, "--output-format", "json", "--no-server"]
     if request["model"]:
         args.extend(["--model", request["model"]])
+    if request.get("effort"):
+        args.extend(["--effort", request["effort"]])
 
     settings: dict = {"useG1Credits": False}
     if limited:
