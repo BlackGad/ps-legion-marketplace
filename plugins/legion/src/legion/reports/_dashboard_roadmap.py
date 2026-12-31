@@ -33,7 +33,7 @@ UNKNOWN_HISTORY = "Earlier milestones · Not known"
 TIMELINE_GOALS = 3
 CLOSING_STEPS = {
     "Rethink": "Do we need all of it, and does it fit together?",
-    "Simplify": "Remove what is not needed.",
+    "Simplify": "What can go without losing anything?",
     "Judge": "Fresh eyes decide if the result is good and complete.",
     "Reflect": "What did we learn for next time?",
     "Close-out": "Write down what came out.",
@@ -62,10 +62,8 @@ class GoalDisplay:
 @dataclass(frozen=True)
 class ProjectDisplay:
     goals: list[GoalDisplay]
-    goals_box: Box
     top: list[Box]
     milestone: Box
-    on_its_own: Box
     closing: dict[str, list[BoxRow]]
     milestone_states: dict[str, str]
 
@@ -101,8 +99,7 @@ def closing_rows(milestone: Milestone, *, show_future: bool = False) -> list[Box
     rows = []
     for index, (name, question) in enumerate(CLOSING_STEPS.items()):
         state = "done" if index < current else "now" if index == current else "to come"
-        wording = "What can go without losing anything?" if show_future and name == "Simplify" else question
-        rows.append(BoxRow(Cell(name), Cell(state, role=ROLES.get(state, "muted")), [Cell(wording, role="muted")]))
+        rows.append(BoxRow(Cell(name), Cell(state, role=ROLES.get(state, "muted")), [Cell(question, role="muted")]))
     return rows
 
 
@@ -268,37 +265,13 @@ def _goal(details: ProjectDetails, goal: Goal, current: Milestone | None, histor
     if goal.waiting_on:
         notes.insert(0, Cell(goal.waiting_on, role="muted"))
     detail = View(_goal_detail(details, goal, steps, badge, notes, closing, packs)) if terminal else None
-    location = next((step for step in timeline if step.stage != "past"), None)
-    where = f"{location.label.text} · {location.value.text if _closing_now(closing.get(location.id, [])) else location.tally.text or location.value.text}" if location else ""
-    summary = [*_description(goal.description, preview=True), *_description(goal.pause_note, preview=True), *_description(goal.waiting_on, preview=True)]
-    if where or badge.text:
-        summary.append(Cell(" · ".join(filter(None, [where, badge.text])), role="muted"))
-    summary.extend(pack_notes(packs.get(goal.id, [])))
-    state = f"paused · {goal.paused_at[:10]}" if goal.paused_at else goal.status
     key = work_key(goal)
-    row = BoxRow(Cell(goal.title), Cell(state, role=ROLES[goal.status]), summary, id=key, detail=detail, context=_context(details, key))
+    row = BoxRow(Cell(goal.title), Cell(goal.status, role=ROLES[goal.status]), pack_notes(packs.get(goal.id, [])), id=key, detail=detail, context=_context(details, key))
     return GoalDisplay(goal, steps, timeline, notes, badge, row)
 
 
 def list_badge(amount: int, problems: list[str]) -> Cell:
     return Cell(str(amount), role="muted") if amount or not problems else Cell()
-
-
-def _on_its_own(details: ProjectDetails, closing: dict[str, list[BoxRow]], packs: PacksByItem, *, terminal: bool) -> Box:
-    rows = []
-    for milestone in details.roadmap.milestones:
-        if milestone.status in ("done", "dropped"):
-            continue
-        step = _milestone_step(details, None, milestone, milestone.status, "", closing[work_key(milestone)], packs, terminal=terminal)
-        notes = [replace(note, line_limit=2) for note in step.notes]
-        rows.append(BoxRow(Cell(f"milestone · {milestone.title}"), step.value, notes, id=step.id, detail=step.detail, context=step.context))
-    for task in details.roadmap.tasks:
-        if task.status in ("done", "dropped"):
-            continue
-        row = _task_row(details, task, packs, terminal=terminal)
-        notes = [replace(note, text=note.text.lstrip(), line_limit=2) for note in row.notes]
-        rows.append(replace(row, label=Cell(f"task · {task.title}"), notes=notes))
-    return Box("on-its-own", Cell(WITHOUT_A_GOAL), rows or [BoxRow(Cell("Not known" if details.roadmap.problems else "No open items", role="muted"))], list_badge(len(rows), details.roadmap.problems))
 
 
 def printed_backlog(details: ProjectDetails) -> Box:
@@ -322,18 +295,17 @@ def project_display(details: ProjectDetails, packs: PacksByItem, *, terminal: bo
     milestones = {work_key(item): item for item in [*details.roadmap.milestones, *(milestone for goal in ordered for milestone in goal.milestones or [])]}
     closing = {key: closing_rows(milestone) for key, milestone in milestones.items()}
     goals = [_goal(details, goal, details.current_milestones.get(goal.id) or current_milestone(goal), details.milestone_history[goal.id], closing, packs, terminal=terminal) for goal in ordered]
-    standalone = _on_its_own(details, closing, packs, terminal=terminal)
     shown = goals[: len(first)]
     planned = sum(goal.status == "planned" for goal in rest)
     footer = None
-    own_open = standalone.badge.text not in ("", "0")
+    own_open = sum(item.status not in ("done", "dropped") for item in [*details.roadmap.milestones, *details.roadmap.tasks])
     has_goals_page = bool(goals) or own_open
     backlog_count = count(details.backlog, "backlog item") if details.backlog and not printed else ""
     if has_goals_page or backlog_count:
         paused_name = f"Also paused: {paused[0].title}" if shown and paused else ""
         if paused_name and len(paused) > 1 and not details.roadmap.problems:
             paused_name += f" +{len(paused) - 1}"
-        own = f"{WITHOUT_A_GOAL} · {standalone.badge.text} open" if own_open else ""
+        own = f"{WITHOUT_A_GOAL} · {own_open} open" if own_open else ""
         words = " · ".join(filter(None, [backlog_count, paused_name, count(planned, "more goal") if shown and planned else "", own]))
         if words or not printed:
             page = "goals" if has_goals_page else "backlog"
@@ -363,7 +335,7 @@ def project_display(details: ProjectDetails, packs: PacksByItem, *, terminal: bo
             if step:
                 state = step.tally.text if step.value.text.startswith("now") and step.tally.text else step.value.text
                 value = f"{step.label.text} · {state}"
-            rows.append(replace(display.row, value=Cell(value, role=display.row.value.role), notes=pack_notes(packs.get(display.goal.id, []))))
+            rows.append(replace(display.row, value=Cell(value, role=display.row.value.role)))
         top.append(Box("also-in-work", Cell("Also in work"), rows, Cell(str(len(rows)))))
     if not top:
         label = "Roadmap not available" if details.roadmap.problems else f"No goal in work · {len(paused)} paused · {planned} planned"
@@ -379,10 +351,5 @@ def project_display(details: ProjectDetails, packs: PacksByItem, *, terminal: bo
         milestone = _milestone_box(details, goal, current, step, steps, packs, terminal=terminal or printed)
     else:
         milestone = Box("milestone", Cell("Current milestone"), [BoxRow(Cell("Not known" if details.roadmap.problems else "None", role="muted"))])
-    rows = [goal.row for goal in goals]
-    empty = "Not known" if details.roadmap.problems else "No open goals"
-    failed = incomplete_items(details.roadmap.problems)
-    goals_box = Box("goals", Cell("Goals"), rows or [BoxRow(Cell(empty, role="muted"))], list_badge(len(rows), details.roadmap.problems), read_failed=failed)
-    standalone = replace(standalone, read_failed=failed)
     states = {key: _milestone_state(milestone, closing[key], milestone.status) for key, milestone in milestones.items()} if not terminal else {}
-    return ProjectDisplay(goals, goals_box, top, milestone, standalone, closing if not terminal else {}, states)
+    return ProjectDisplay(goals, top, milestone, closing if not terminal else {}, states)

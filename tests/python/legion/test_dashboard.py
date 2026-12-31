@@ -1782,7 +1782,9 @@ def test_dashboard_shows_small_requests(place: DashboardHome, has_goal: bool) ->
     current = next(box for grid in view.pieces if isinstance(grid, BoxGrid) for column in grid.columns for box in column if box.title.text == "Current milestone")
     assert current.detail is not None
     assert "Without a goal" in drawn_view(current.detail)
-    assert any(row["label"]["text"] == "task · Fix the links" for row in display["on_its_own"]["rows"])
+    small = browser_read(place, f"{repo_key(shop)}/goals/task:{SMALL_GOAL}/{SMALL_MILESTONE}/7")["display"]["project"]["goals_page"]
+    assert small["preview"]["title"] == "Fix the links"
+    assert all(row["title"] != "Fix the links" for row in small["rows"])
 
 
 @pytest.mark.parametrize("running", [False, True])
@@ -2383,7 +2385,7 @@ def test_an_unreadable_project_list_has_no_count(place: DashboardHome, page: str
     assert next(entry.badge.text for entry in book.entries if entry.id == identity) == ""
     assert "Not known" in drawn_view(book.view(identity))
     display = browser_read(place, address)["display"]["project"]
-    assert "badge" not in display["goals_box" if page == "goals" else "backlog"]
+    assert "badge" not in display["goals_page" if page == "goals" else "backlog"]
 
 
 def test_a_run_outlives_its_guardian_and_the_seal_of_its_project(place: DashboardHome) -> None:
@@ -2590,7 +2592,7 @@ def test_dashboard_closing_steps(place: DashboardHome, standalone: bool, status:
     if len(closing) == 5:
         assert [row["notes"][0]["text"] for row in closing] == [
             "Do we need all of it, and does it fit together?",
-            "Remove what is not needed.",
+            "What can go without losing anything?",
             "Fresh eyes decide if the result is good and complete.",
             "What did we learn for next time?",
             "Write down what came out.",
@@ -2774,46 +2776,80 @@ def test_terminal_backlog_preview_follows_rows_and_closes_on_filter(place: Dashb
         identifier = f"20260501-100200-{suffix}"
         write_json(shop / f".legion/state/backlog/{identifier}.json", item(identifier, name, "open", origin="owner", reason=f"Fixture summary.\n\nReason for {name}"))
     write_json(shop / ".legion/state/backlog/order.json", ["20260501-100200-0001", "20260501-100200-0002"])
-    height = 28
-    with terminal(monkeypatch, None, columns=width, rows=height) as screen, ThreadPoolExecutor(max_workers=1) as driver:
-        pipe = cast(PipeInput, get_app_session().input)
 
-        def see(words: str) -> list[str]:
-            def lines() -> list[str]:
-                visible = shown(screen.getvalue(), width, height)
-                return visible if any(words in line for line in visible) else []
+    def check(pipe: PipeInput, see: Callable[[str], list[str]]) -> None:
+        see("❯ Now")
+        pipe.send_text("\x1b[D")
+        see("❯ shop")
+        pipe.send_text("\x1b[B\x1b[B\r")
+        see("[All 2]")
+        pipe.send_text("\r")
+        first = see("Reason for First idea")
+        assert any("▤ Next idea" in line for line in first) == (width == 100)
+        pipe.send_text("\x1b[B")
+        if width == 99:
+            pipe.send_text("\x1b")
+            see("❯▤ First idea")
+        else:
+            see("Reason for Next idea")
+        pipe.send_text("\x1b[C")
+        filtered = see("No matching items")
+        assert "[New this week 0]" in "\n".join(filtered)
+        assert "Reason for" not in "\n".join(filtered)
 
-            return eventually(lines, words, timeout=5)
+    terminal_project(place, monkeypatch, check, columns=width, rows=28)
 
-        def visit() -> None:
-            try:
-                see("Quiet")
-                pipe.send_text("\x1b[B\r")
-                see("❯ Now")
-                pipe.send_text("\x1b[D")
-                see("❯ shop")
-                pipe.send_text("\x1b[B\x1b[B\r")
-                see("[All 2]")
-                pipe.send_text("\r")
-                first = see("Reason for First idea")
-                assert any("▤ Next idea" in line for line in first) == (width == 100)
-                pipe.send_text("\x1b[B")
-                if width == 99:
-                    pipe.send_text("\x1b")
-                    see("❯▤ First idea")
-                else:
-                    see("Reason for Next idea")
-                pipe.send_text("\x1b[C")
-                filtered = see("No matching items")
-                assert "[New this week 0]" in "\n".join(filtered)
-                assert "Reason for" not in "\n".join(filtered)
-            finally:
-                pipe.send_text("\x03")
 
-        visiting = driver.submit(visit)
-        with suppress(KeyboardInterrupt):
-            DashboardPage(report(place), color=False).show()
-        visiting.result()
+def test_terminal_opens_backlog_when_project_pages_are_still_loading(place: DashboardHome, monkeypatch: pytest.MonkeyPatch) -> None:
+    shop = place.project("shop")
+    write_json(shop / f".legion/state/backlog/{GOAL}.json", item(GOAL, "First idea", "open", origin="owner", reason="Fixture reason"))
+    project_id = repo_key(shop)
+    release = Event()
+    read = DashboardPage.read
+
+    def read_project(page: DashboardPage, address: str = "") -> WidgetBook:
+        if address == project_id:
+            assert release.wait(timeout=5)
+        return read(page, address)
+
+    monkeypatch.setattr(DashboardPage, "read", read_project)
+
+    def check(pipe: PipeInput, see: Callable[[str], list[str]]) -> None:
+        see("❯ Now")
+        pipe.send_text("\x1b[D")
+        assert any(line.partition("│")[0].strip() == "Backlog" for line in see("❯ shop"))
+        pipe.send_text("\x1b[B\x1b[B\r")
+        assert any("Loading…" in line for line in see("❯ Backlog"))
+        release.set()
+        assert any("❯▤ First idea" in line for line in see("[All 1]"))
+
+    try:
+        terminal_project(place, monkeypatch, check, columns=100, rows=28)
+    finally:
+        release.set()
+
+
+def test_terminal_sidebar_still_moves_after_a_failed_project_read(place: DashboardHome, monkeypatch: pytest.MonkeyPatch) -> None:
+    project_id = repo_key(place.project("shop"))
+    read = DashboardPage.read
+
+    def read_project(page: DashboardPage, address: str = "") -> WidgetBook:
+        if address == project_id:
+            raise OSError("Fixture project read failed")
+        return read(page, address)
+
+    monkeypatch.setattr(DashboardPage, "read", read_project)
+
+    def check(pipe: PipeInput, see: Callable[[str], list[str]]) -> None:
+        see("Read failed.")
+        pipe.send_text("\x1b[D")
+        see("❯ shop")
+        pipe.send_text("\x1b[B")
+        see("❯   Goals")
+        pipe.send_text("\x1b[A")
+        see("❯ shop")
+
+    terminal_project(place, monkeypatch, check, columns=100, rows=28)
 
 
 def test_goals_filters_count_waiting_once(place: DashboardHome) -> None:
@@ -2903,40 +2939,23 @@ def test_terminal_goal_preview_at_100_columns(place: DashboardHome, monkeypatch:
     write_json(folder / earlier / "milestone.json", item(earlier, "Catalogue", "done", goalId=GOAL, description="Customers see the products."))
     write_tasks(folder / MILESTONE, GOAL, MILESTONE, [("1", "Card form", "active", None)])
     artifact(shop, "A long title for the payment evidence pack", workItem=GOAL)
-    width, height = 100, 55
-    with terminal(monkeypatch, None, columns=width, rows=height) as screen, ThreadPoolExecutor(max_workers=1) as driver:
-        pipe = cast(PipeInput, get_app_session().input)
 
-        def see(text: str) -> list[str]:
-            def current() -> list[str]:
-                rows = shown(screen.getvalue(), width, height)
-                return rows if any(text in row for row in rows) else []
+    def check(pipe: PipeInput, see: Callable[[str], list[str]]) -> None:
+        see("Catalogue")
+        pipe.send_text("\x1b[D\x1b[B\r")
+        see("[All 1]")
+        pipe.send_text("\r")
+        rows = see("Close-out")
+        assert any("• Card form" in row for row in rows)
+        assert any(re.search(r"Catalogue +done │", row) for row in rows)
+        assert any(re.search(r"Payment.+0 of 1 task │", row) for row in rows)
+        assert any("┃  Customers see the products." in row for row in rows)
+        assert any(re.search(r"┃ +│", row) for row in rows)
+        assert any(re.search(r"Rethink +Do we need", row) for row in rows)
+        assert any("╰──· Close-out" in row for row in rows)
+        assert any(re.search(r"A long title.+0 files │", row) for row in rows)
 
-            return eventually(current, text, timeout=5)
-
-        def visit() -> None:
-            try:
-                see("Quiet")
-                pipe.send_text("\x1b[B\r")
-                see("Catalogue")
-                pipe.send_text("\x1b[D\x1b[B\r")
-                see("[All 1]")
-                pipe.send_text("\r")
-                rows = see("Close-out")
-                assert any(re.search(r"Catalogue +done │", row) for row in rows)
-                assert any(re.search(r"Payment.+0 of 1 task │", row) for row in rows)
-                assert any("┃  Customers see the products." in row for row in rows)
-                assert any(re.search(r"┃ +│", row) for row in rows)
-                assert any(re.search(r"Rethink +Do we need", row) for row in rows)
-                assert any("╰──· Close-out" in row for row in rows)
-                assert any(re.search(r"A long title.+0 files │", row) for row in rows)
-            finally:
-                pipe.send_text("\x03")
-
-        visiting = driver.submit(visit)
-        with suppress(KeyboardInterrupt):
-            DashboardPage(report(place), color=False).show()
-        visiting.result()
+    terminal_project(place, monkeypatch, check, columns=100, rows=55)
 
 
 def test_terminal_history_keeps_an_invalid_date_and_applies_the_sorted_range(place: DashboardHome, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -3207,7 +3226,7 @@ def test_open_work_items_show_their_artifacts(place: DashboardHome) -> None:
     backlog_panel = drawn_view(backlog_row.detail)
     assert "Consider this later." in backlog_panel
     assert "Artifacts\nGift card notes" in backlog_panel
-    artifacts = browser_read(place, f"{key}/artifacts")["display"]["artifacts"]["packs"]
+    artifacts = browser_read(place, f"{key}/artifacts")["display"]["artifacts"]["rows"]
     assert any(pack["title"] == "Old notes" for pack in artifacts)
 
 
@@ -3243,19 +3262,17 @@ def test_packs_of_items_closed_inside_a_goal_stay_on_the_artifacts_page(place: D
     assert "Task evidence" not in panel
     assert "Milestone evidence" not in panel
     reading = browser_read(place, f"{repo_key(shop)}/artifacts")
-    assert {pack["title"] for pack in reading["display"]["artifacts"]["packs"]} == {"Goal evidence", "Task evidence", "Milestone evidence"}
+    assert {pack["title"] for pack in reading["display"]["artifacts"]["rows"]} == {"Goal evidence", "Task evidence", "Milestone evidence"}
 
 
-def terminal_artifacts(
-    place: DashboardHome, monkeypatch: pytest.MonkeyPatch, owner: str, check: Callable[[PipeInput, Callable[[str], list[str]]], None], *, columns: int = 116, page_name: str = "Artifacts"
-) -> None:
-    page = DashboardPage(report(place), color=False, interval=0.1)
-    with terminal(monkeypatch, None, columns=columns, rows=36) as screen, ThreadPoolExecutor(max_workers=1) as driver:
+def terminal_project(place: DashboardHome, monkeypatch: pytest.MonkeyPatch, check: Callable[[PipeInput, Callable[[str], list[str]]], None], *, columns: int, rows: int, interval: float = 2) -> None:
+    page = DashboardPage(report(place), color=False, interval=interval)
+    with terminal(monkeypatch, None, columns=columns, rows=rows) as screen, ThreadPoolExecutor(max_workers=1) as driver:
         pipe = cast(PipeInput, get_app_session().input)
 
         def see(words: str) -> list[str]:
             def lines() -> list[str]:
-                visible = shown(screen.getvalue(), columns, 36)
+                visible = shown(screen.getvalue(), columns, rows)
                 return visible if any(words in line for line in visible) else []
 
             return eventually(lines, words, timeout=5)
@@ -3264,11 +3281,6 @@ def terminal_artifacts(
             try:
                 see("Quiet")
                 pipe.send_text("\x1b[B\r")
-                see("│ " + owner)
-                see(page_name)
-                steps = {"Documents": 3, "Artifacts": 4, "History": 5}[page_name] if owner == "shop" else 1
-                pipe.send_text("\x1b[D" + "\x1b[B" * steps + "\r")
-                see(f"{owner} › {page_name}")
                 check(pipe, see)
             finally:
                 pipe.send_text("\x03")
@@ -3277,6 +3289,20 @@ def terminal_artifacts(
         with suppress(KeyboardInterrupt):
             page.show()
         visiting.result()
+
+
+def terminal_artifacts(
+    place: DashboardHome, monkeypatch: pytest.MonkeyPatch, owner: str, check: Callable[[PipeInput, Callable[[str], list[str]]], None], *, columns: int = 116, page_name: str = "Artifacts"
+) -> None:
+    def visit(pipe: PipeInput, see: Callable[[str], list[str]]) -> None:
+        see("│ " + owner)
+        see(page_name)
+        steps = {"Documents": 3, "Artifacts": 4, "History": 5}[page_name] if owner == "shop" else 1
+        pipe.send_text("\x1b[D" + "\x1b[B" * steps + "\r")
+        see(f"{owner} › {page_name}")
+        check(pipe, see)
+
+    terminal_project(place, monkeypatch, visit, columns=columns, rows=36, interval=0.1)
 
 
 @pytest.mark.parametrize(
@@ -3313,7 +3339,8 @@ def test_terminal_arrows_stay_in_the_covered_preview(place: DashboardHome, monke
 
     def check(pipe: PipeInput, see: Callable[[str], list[str]]) -> None:
         pipe.send_text("\r")
-        see("Enter on a file")
+        assert all("[/] Search" not in line for line in see("Enter on a file"))
+        pipe.send_text("/other\r")
         pipe.send_text("\x1b[B")
         see("❯  note.txt")
         pipe.send_text("\r")
@@ -3414,7 +3441,7 @@ def test_a_guardian_that_needs_repair_still_shows_its_packs(place: DashboardHome
 
     reading = browser_read(place, "guardian:river/artifacts")
     assert reading["display"]["guardian_repairs"]["ids"] == ["river"]
-    assert reading["display"]["artifacts"]["packs"][0]["title"] == "Evidence"
+    assert reading["display"]["artifacts"]["rows"][0]["title"] == "Evidence"
 
 
 def test_packs_stay_after_a_new_name(place: DashboardHome) -> None:
@@ -3440,7 +3467,7 @@ def test_an_opened_pack_shows_names_and_sizes_and_reads_no_file(place: Dashboard
     read_file = Mock(side_effect=AssertionError("The file was not opened"))
     monkeypatch.setattr(Packs, "read", read_file)
     display = browser_read(place, address)["display"]["artifacts"]
-    assert display["packs"][0]["files"][0]["size"] == 15
+    assert display["rows"][0]["files"][0]["size"] == 15
     view = DashboardPage(report(place), color=False).read(address).view(f"project:{address}")
     (grid,) = (piece for piece in view.pieces if isinstance(piece, BoxGrid))
     detail = grid.columns[0][0].rows[0].detail
@@ -3457,7 +3484,7 @@ def test_the_json_answer_does_not_list_packs(place: DashboardHome) -> None:
     artifact(shop)
     after = report(place, project=shop).read().data.model_dump(exclude={"read_at"})
     assert before == after
-    assert browser_read(place, repo_key(shop))["display"]["artifacts"]["packs"][0]["title"] == "Evidence"
+    assert browser_read(place, repo_key(shop))["display"]["artifacts"]["rows"][0]["title"] == "Evidence"
 
 
 def test_a_removed_file_closes_only_its_panel(place: DashboardHome, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -3983,13 +4010,38 @@ def test_a_failed_document_refresh_keeps_the_terminal_file_open(document_repo: t
 
 
 @pytest.mark.integration
+def test_one_escape_closes_the_preview_after_a_document_disappears(document_repo: tuple[DashboardHome, Path], monkeypatch: pytest.MonkeyPatch) -> None:
+    home, repo = document_repo
+    commit_document(repo, "docs/design/first.txt", "Opening fixture")
+    commit_document(repo, "docs/design/second.txt", "Remaining fixture")
+
+    def check(pipe: PipeInput, see: Callable[[str], list[str]]) -> None:
+        see("design")
+        pipe.send_text("\r")
+        see("Enter on a file shows it here.")
+        pipe.send_text("\r\r")
+        see("Opening fixture")
+        (repo / "docs/design/first.txt").unlink()
+        document_git(repo, "add", "-u")
+        document_git(repo, "commit", "-m", "Remove first document")
+        see("The item is no longer shown.")
+        pipe.send_text("\x1b")
+        assert all("╭─ design" not in line for line in see("[Esc] Back"))
+
+    terminal_artifacts(home, monkeypatch, "shop", check, page_name="Documents")
+
+
+@pytest.mark.integration
 def test_terminal_document_preview_opens_the_selected_file(document_repo: tuple[DashboardHome, Path], monkeypatch: pytest.MonkeyPatch) -> None:
     home, repo = document_repo
     for name in ("first", "second", "third"):
         commit_document(repo, f"docs/design/{name}.txt", f"Contents of the {name} file")
+    for name in ("reference", "setups"):
+        commit_document(repo, f"docs/{name}.md", f"# {name}")
 
     def check(pipe: PipeInput, see: Callable[[str], list[str]]) -> None:
-        see("design")
+        rows = see("setups.md")
+        assert re.search(r"│ {3,}Folder in the project's documents.*\n.*reference\.md.*\n.*Document of the project.*\n.*─{8,}.*\n.*setups\.md", "\n".join(rows))
         pipe.send_text("\x1b[D\x1b[C\r")
         hint = see("[Enter] Show")
         assert all("[←→] Filter" not in line for line in hint)

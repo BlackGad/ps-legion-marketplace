@@ -61,7 +61,7 @@ const page = anything();
 const shell = anything();
 const sidebar = anything();
 const edge = {attributes: {}, setAttribute(name, value) { this.attributes[name] = Number(value); }, setPointerCapture() {}, focus() { page.activeElement = this; }};
-const body = {clientWidth: scenario.viewport ?? 1600, style: anything()};
+const body = {clientWidth: scenario.viewport ?? 1600, style: anything(), dataset: {}, closest: () => null};
 page.body = body;
 shell.querySelector = selector => {
   if (selector === ".list-view") return shellChildren.find(node => node.className === "list-view");
@@ -112,7 +112,7 @@ page.querySelectorAll = selector => {
   return [];
 };
 page.hidden = false;
-page.activeElement = {dataset: {id: scenario.focus}, closest: () => null};
+page.activeElement = scenario.bodyFocus ? body : {dataset: {id: scenario.focus}, closest: () => null};
 globalThis.getSelection = () => ({isCollapsed: true});
 globalThis.getComputedStyle = () => ({visibility: scenario.coveredList ? "hidden" : "visible"});
 const listScroll = [];
@@ -443,7 +443,7 @@ process.on("exit", () => {
   drawn.preview = preview ? made.find(node => node.parentElement === preview && node.tag === "h2")?.textContent : null;
   drawn.goalParts = preview ? made.filter(node => node.parentElement === preview && String(node.className).startsWith("goal-part"))
     .map(node => [node.dataset.id ? String(node.dataset.id) : "", node.className, made.find(child => child.parentElement === node && child.tag === "span")?.textContent]) : [];
-  drawn.listRows = made.slice(shown).filter(node => String(node.dataset.id).startsWith("backlog:backlog:")).map(node => [node.dataset.id, node.attributes["aria-expanded"]]);
+  drawn.listRows = made.slice(shown).filter(node => String(node.dataset.id).startsWith("backlog:") && node.tag === "button").map(node => [node.dataset.id, node.attributes["aria-expanded"]]);
   drawn.listScroll = listScroll;
   drawn.texts.push(...textNodes.map(([, text]) => text));
   drawn.listStarts = made.filter(node => node.tag === "ol").map(node => node.start).filter(Number.isInteger);
@@ -722,8 +722,8 @@ def test_project_pages_list_every_item_and_survive_a_reload(tmp_path: Path, page
     book = DashboardPage(report(place), color=False).read(address)
     printed = drawn_view(book.view(identity))
     reading = browser_read(place, address)
-    click = (f"backlog:backlog:20260501-100200-{43:04x}",) if page == "backlog" else (f"goals:goal:{goal_ids[-1]}",)
-    detail = browser_read(place, f"{address}/{click[0].split(':', 1)[1]}")
+    click = (f"backlog:20260501-100200-{43:04x}",) if page == "backlog" else (f"goal:{goal_ids[-1]}",)
+    detail = browser_read(place, f"{address}/{click[0].removeprefix('backlog:')}")
     result = opened(tmp_path, stored=json.dumps({"key": "k", "by": "project", "selection": identity}), answer=reading, click=click, detailAnswer=detail)
     assert result["status"] == ""
     assert json.loads(result["stored"][TAB])["selection"] == identity
@@ -1179,7 +1179,7 @@ def test_the_script_builds_only_known_tags(tmp_path: Path) -> None:
         stored=json.dumps({"key": "k", "by": "project", "selection": f"project:{address}"}),
         answer=reading,
         detailAnswer=detail,
-        click=(f"backlog:backlog:{identifier}",),
+        click=(f"backlog:{identifier}",),
     )
 
     assert not any("**Full**" in text for text in result["texts"])
@@ -1239,7 +1239,7 @@ def test_a_finished_goal_closes_only_its_panel(tmp_path: Path, keep_project: boo
         stored=json.dumps({"key": "k", "by": "project", "selection": selection}),
         answer=before,
         detailAnswer=after,
-        click=(f"goals:goal:{GOAL}",),
+        click=(f"goal:{GOAL}",),
     )
     assert result["opened"] is None
     if keep_project:
@@ -1710,7 +1710,7 @@ def test_both_views_show_pinned_by_name_then_the_rest_with_files(tmp_path: Path)
     address = f"{repo_key(shop)}/artifacts"
     selection = f"project:{address}"
     reading = browser_read(place, address)
-    assert [row["title"] for row in reading["display"]["artifacts"]["packs"]] == ["Summer evidence", "Winter evidence", "Autumn evidence"]
+    assert [row["title"] for row in reading["display"]["artifacts"]["rows"]] == ["Summer evidence", "Winter evidence", "Autumn evidence"]
     book = DashboardPage(report(place), color=False).read(address)
     printed = drawn_view(book.view(selection))
     assert printed.index("Summer evidence") < printed.index("Winter evidence") < printed.index("Autumn evidence")
@@ -1804,7 +1804,7 @@ def test_a_pack_opens_from_its_work_item(tmp_path: Path, monkeypatch: pytest.Mon
     shelf = f"project:{key}/artifacts"
     work = f"project:{key}/{page}"
     reading = browser_read(place, f"{key}/{page}")
-    row = "goals:goal:" + GOAL
+    row = "goal:" + GOAL
     if page == "history":
         [entry] = history_rows(reading)
         row = entry["id"]
@@ -1983,6 +1983,19 @@ def test_search_keeps_the_open_file_and_pinned_filter_closes_it(tmp_path: Path) 
     result = opened(tmp_path, answer=browser_read(place, address), findSteps=[("open", "filter:pinned")], **steps)
     assert result["preview"] is None
     assert json.loads(result["stored"][TAB]).get("place") is None
+
+
+@pytest.mark.integration
+def test_pinned_filter_and_open_file_survive_reload(tmp_path: Path) -> None:
+    place, source, address, file, steps = artifact_page(tmp_path)
+    write_json(source.parent / "index.json", {"title": "Evidence", "pinned": True})
+    other = "20260501-100200-b002"
+    write_json(source.parent.parent / other / "index.json", {"title": "Later"})
+    reading = browser_read(place, address)
+    before = opened(tmp_path, answer=reading, findSteps=[("open", "filter:pinned")], **steps)
+    after = opened(tmp_path, answer=reading, stored=before["stored"][TAB], findSteps=[("key", "Shift")])
+    assert after["findResults"][0]["packs"] == [PACK]
+    assert after["selectedFile"] == f"detail:file:{file}"
 
 
 @pytest.mark.integration
@@ -2231,7 +2244,7 @@ def test_a_failed_artifact_listing_keeps_the_open_file(tmp_path: Path) -> None:
     place, _, address, _, steps = artifact_page(tmp_path)
     before = browser_read(place, address)
     failed = browser_read(place, address)
-    failed["display"]["artifacts"].update(packs=[], problems=[{"message": "Fixture failure"}])
+    failed["display"]["artifacts"].update(rows=[], read_failed=True, problems=[{"message": "Fixture failure"}])
     result = opened(tmp_path, answer=before, then=failed, **steps)
     assert result["preview"] == "Evidence"
     assert result["selectedFile"] == steps["click"][1]
@@ -2275,7 +2288,7 @@ def test_a_task_link_stays_in_its_goal_after_the_milestone_finishes(tmp_path: Pa
         findSteps=[("refresh", browser_read(place, address))],
     )
     assert result["preview"] == "Spring shop"
-    assert result["opened"] == f"goals:goal:{GOAL}"
+    assert result["opened"] == f"goal:{GOAL}"
     assert [name for key, _, name in result["goalParts"] if key == f"goal-preview:{task}"] == ["Card form"]
     assert result["notice"] == ""
 
@@ -2294,7 +2307,7 @@ def test_preview_tracks_rows_and_closes_on_filter(tmp_path: Path, close: str) ->
     before = browser_read(place, selected)
     write_json(path, item(item_id, "Updated idea", "open", origin="owner", reason="Fixture idea"))
     after = browser_read(place, selected)
-    row = f"backlog:backlog:{item_id}"
+    row = f"backlog:{item_id}"
     final_step = ("key", "Escape") if close == "escape" else ("open", row if close == "row" else close)
     result = opened(
         tmp_path,
@@ -2320,7 +2333,7 @@ def test_backlog_arrows_after_opening_a_row(tmp_path: Path, covered: bool) -> No
         write_json(shop / f".legion/state/backlog/{identifier}.json", item(identifier, "Idea", "open", origin="owner", reason="Fixture reason"))
     write_json(shop / ".legion/state/backlog/order.json", identifiers)
     address = f"{repo_key(shop)}/backlog"
-    first, middle, last = [f"backlog:backlog:{identifier}" for identifier in identifiers]
+    first, middle, last = [f"backlog:{identifier}" for identifier in identifiers]
     result = opened(
         tmp_path,
         stored=json.dumps({"key": "k", "selection": f"project:{address}"}),
@@ -2333,6 +2346,19 @@ def test_backlog_arrows_after_opening_a_row(tmp_path: Path, covered: bool) -> No
     assert [result["findResults"][index]["focus"] for index in (0, 2)] == (["close-preview"] * 2 if covered else [last, first])
     assert result["listScroll"] == ([65, -65] if covered else [])
     assert result["opened"] == middle
+
+
+@pytest.mark.integration
+def test_backlog_arrow_from_body_moves_to_the_next_row(tmp_path: Path) -> None:
+    place = DashboardHome(tmp_path)
+    shop = place.project("shop")
+    first, second = ["20260501-100200-a001", "20260501-100200-a002"]
+    for identifier in (first, second):
+        write_json(shop / f".legion/state/backlog/{identifier}.json", item(identifier, "Idea", "open", origin="owner", reason="Fixture reason"))
+    write_json(shop / ".legion/state/backlog/order.json", [first, second])
+    address = f"{repo_key(shop)}/backlog/{first}"
+    result = opened(tmp_path, hash="#" + urlencode({"code": "fresh", "place": address}), answer=browser_read(place, address), bodyFocus=True, findSteps=[("key", "ArrowDown")])
+    assert result["findResults"][0]["focus"] == f"backlog:{second}"
 
 
 @pytest.mark.integration
@@ -2354,7 +2380,7 @@ def test_both_views_open_the_artifacts_of_a_guardian(tmp_path: Path) -> None:
     entry = next(entry for entry in book.entries if entry.id == address)
     assert (entry.parent, entry.context, entry.badge.text) == (owner, address, "1")
     reading = browser_read(place, address)
-    assert not reading["display"]["artifacts"]["packs"][0].get("usedBy")
+    assert not reading["display"]["artifacts"]["rows"][0].get("usedBy")
     kept = json.dumps({"key": "k", "selection": owner})
     initial = opened(tmp_path, answer=browser_read(place, owner), stored=kept, click=(address,))
     assert ["/dashboard/view?" + urlencode({"place": address}), "Bearer k"] in initial["requests"]

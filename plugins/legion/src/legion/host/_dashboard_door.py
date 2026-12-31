@@ -338,9 +338,11 @@ class DashboardDoor:
         if reading.data.artifact_owner:
             display["artifacts"] = {
                 "owner": reading.data.artifact_owner,
-                "packs": artifacts.packs,
+                "rows": artifacts.packs,
                 "count": artifacts.count,
                 "problems": artifacts.problems,
+                "read_failed": bool(artifacts.problems),
+                "empty": "No artifacts yet.",
                 "filters": [asdict(entry) for entry in artifacts.filters],
             }
         if reading.data.project_documents is not None:
@@ -363,7 +365,6 @@ class DashboardDoor:
                 }
             display["project"] = {
                 "goals": {entry.goal.id: {"steps": entry.steps, "notes": entry.notes, "badge": entry.badge} for entry in project.goals},
-                "goals_box": project.goals_box,
                 "goals_page": {
                     **vars(goals_page(details, project)),
                     "preview": goal_preview(details, project, today),
@@ -372,7 +373,6 @@ class DashboardDoor:
                 },
                 "top": project.top,
                 "milestone": project.milestone,
-                "on_its_own": project.on_its_own,
                 "backlog": {**vars(backlog), "preview": preview},
                 "closing": project.closing,
                 "milestone_states": project.milestone_states,

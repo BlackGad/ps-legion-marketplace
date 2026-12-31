@@ -10,7 +10,7 @@ const tabKey = "legion-dashboard-tab";
 let key, timer, reading = false, changed = false, attempt = 0;
 let by, selection, data, work, known, display, projectView, historyPage, artifacts, documentsPage, activeFile, roles, guardianRepairs, quietIds, overviewNeeds, overview, workById, previous;
 const addresses = [];
-let packEmpty, packRows = [], packPage;
+let packEmpty, packRows = [];
 let pinFocus;
 let listFilter = "all", previewScroll = 0;
 let rangeDates = [];
@@ -20,13 +20,11 @@ const resetUnits = ["{resetUnits}"];
 let quota, quotaTimer, quotaDue = 0, quotaReading = false, quotaFailed = false;
 
 function remember() {
-  const first = addresses[0];
-  const place = first?.id.startsWith("pack:") ? addresses.at(-1).id.replace(/^(pack|file):/, "")
-    : first?.id.startsWith("document:") ? addresses[1]?.id.slice(5)
-    : /\/(backlog|goals|history)$/.test(selection) ? first?.place : undefined;
-  const row = /\/(documents|history)$/.test(selection) ? first?.id : undefined;
-  const filters = selection?.endsWith("/history") ? {listFilter, rangeDates} : {};
-  if (key) try { sessionStorage.setItem(tabKey, JSON.stringify({key, by, selection, place, row, ...filters})); } catch {}
+  const list = selection?.includes("/");
+  const row = list ? addresses[0] : undefined;
+  const place = row && (addresses.at(-1).id.match(/^(?:pack|file):([\s\S]+)$/)?.[1] || row.place);
+  const filters = list ? {listFilter, rangeDates} : {};
+  if (key) try { sessionStorage.setItem(tabKey, JSON.stringify({key, by, selection, place, row:row?.id, ...filters})); } catch {}
 }
 
 function recall() {
@@ -782,15 +780,15 @@ function detailFor(address) {
   }
   if (kind === "limits") return quotaFailed ? undefined : quota?.subscriptions?.length === 0 ? null : limitsPanel;
   if (!projectView) return;
-  return workDetail(id) || (projectView.goals_box.read_failed ? undefined : null);
+  return workDetail(id) || (projectView.goals_page.read_failed ? undefined : null);
 }
 
 function drawPanel(previousPreview) {
   if (selection.endsWith("/backlog")) return drawListPreview(projectView?.backlog, backlogPreview, previousPreview);
   if (selection.endsWith("/goals")) return drawListPreview(projectView?.goals_page, goalsPreview, previousPreview, goalOpening);
   if (selection.endsWith("/history")) return drawListPreview(historyPage, historyPreview, previousPreview, historyOpening);
-  if (selection.endsWith("/documents")) return drawListPreview(documentsPage, fileListPreview, previousPreview, documentOpening);
-  if (selection.endsWith("/artifacts")) return drawListPreview(packPage, fileListPreview, previousPreview, packOpening);
+  if (selection.endsWith("/documents")) return drawListPreview(documentsPage, fileListPreview, previousPreview, fileOpening);
+  if (selection.endsWith("/artifacts")) return drawListPreview(artifacts, fileListPreview, previousPreview, fileOpening);
   view.querySelector("[data-selected]")?.removeAttribute("data-selected");
   let notice;
   while (addresses.length) {
@@ -815,7 +813,7 @@ function drawPanel(previousPreview) {
 
 function ownerWords(id) {
   const shelf = data.project.id + "/goals";
-  button(details, "show-in-goals", "View in Goals", () => choose("project:" + shelf, {id, place:shelf + "/" + id, source:"goals:" + id}), "work-detail");
+  button(details, "show-in-goals", "View in Goals", () => choose("project:" + shelf, {id, place:shelf + "/" + id, source:id}), "work-detail");
   const words = projectView?.opened_words;
   if (words?.id !== id || readPlace() !== shelf + "/" + id) return;
   if (words.error) element("div", details, words.error, "muted");
@@ -894,9 +892,9 @@ function filterPacks() {
   if (!packEmpty) return;
   const words = searchForm(packSearch.value).split(/[\p{White_Space}\x1c-\x1f]+/u).filter(Boolean);
   for (const [pack, row] of packRows) {
-    const text = searchForm(pack.searchText || pack.title + " " + (pack.description || ""));
+    const text = searchForm(pack.searchText || pack.title + " " + (pack.subtitle || ""));
     row.hidden = !words.every(word =>
-      pack.searchTags && word.startsWith("#") ? pack.searchTags.some(tag => searchForm(tag).startsWith(word.slice(1))) : text.includes(word));
+      pack.tags && word.startsWith("#") ? pack.searchTags?.some(tag => searchForm(tag).startsWith(word.slice(1))) : text.includes(word));
   }
   const noResults = words.length > 0 && !packRows.some(([, row]) => !row.hidden);
   packEmpty.hidden = !noResults || !packRows.length;
@@ -904,9 +902,9 @@ function filterPacks() {
 }
 
 function artifactsView() {
-  const {packs = [], problems = [], filters} = artifacts;
+  const {rows = [], problems = []} = artifacts;
   const tags = element("span", view, null, "pack-tags");
-  for (const tag of [...new Set(packs.flatMap(pack => pack.tags || []))].sort()) {
+  for (const tag of [...new Set(rows.flatMap(pack => pack.searchTags || []))].sort()) {
     button(tags, "tag:" + tag, "#" + tag, () => {
       packSearch.value = "#" + tag;
       packSearch.focus();
@@ -914,13 +912,7 @@ function artifactsView() {
     }, "pack-tag");
   }
   for (const problem of problems) element("div", view, problem.message, "low");
-  packPage = {
-    rows:packs.map(pack => ({...pack, id:"pack:" + pack.address, place:pack.address, value:pack.fileCount,
-      subtitle:pack.description,
-      searchTags:pack.tags || [], tags:pack.pinned ? ["all", "pinned"] : ["all"]})),
-    filters, read_failed:problems.length > 0, empty:"No artifacts yet.",
-  };
-  listView(packPage, "artifacts", (list, pack) => {
+  listView(artifacts, "artifacts", (list, pack) => {
     const row = element("div", list, null, "pack-row");
     const star = button(row, "pin:" + pack.address, null, event => {
       if (event.detail < 2) return pinPack(pack, event.detail === 0);
@@ -1173,11 +1165,10 @@ function listView(page, name, wrap) {
       if (row.day) parent.dataset.day = row.day;
       element("small", element("h2", parent, row.group_label || group), row.group_date || visible.filter(item => item.group === group).length);
     }
-    const source = history || searchable ? row.id : name + ":" + row.id;
-    const node = button(wrap ? wrap(parent, row) : parent, source, null, () => {
+    const node = button(wrap ? wrap(parent, row) : parent, row.id, null, () => {
       if ((addresses[0]?.root || addresses[0]?.id) === row.id) return closePanel();
       previewScroll = 0;
-      openDetail({id:row.id, place:wrap ? undefined : row.place, source});
+      openDetail({id:row.id, place:row.place, source:row.id});
       remember();
       find("close-preview")?.focus({preventScroll:true});
     }, "it" + (wrap ? " pack-open" : name === "goals" ? " goal-state " + row.mark : row.value === "removed" ? " off" : ""));
@@ -1188,7 +1179,7 @@ function listView(page, name, wrap) {
     const text = element("span", node);
     element("b", text, row.title);
     const subtitle = element("small", text, row.subtitle);
-    if (wrap && row.searchTags.length) element("span", subtitle, row.searchTags.map(tag => "#" + tag).join("  "), "pack-row-tags");
+    if (wrap && row.searchTags?.length) element("span", subtitle, row.searchTags.map(tag => "#" + tag).join("  "), "pack-row-tags");
     const state = element("span", node, null, "stt");
     element("span", state, row.value);
     if (row.tally || row.date) element("small", state, row.tally || row.date);
@@ -1208,7 +1199,7 @@ function goalOpening(page, address) {
   const opened = page.requested === address.id ? page.preview : null;
   if (opened) {
     address.root = opened.id;
-    address.source = "goals:" + opened.id;
+    address.source = opened.id;
   }
   return {row:page.rows?.find(row => row.id === (address.root || address.id)), opened,
     waiting:(!opened && (page.read_failed || page.requested !== address.id)),
@@ -1229,15 +1220,10 @@ function historyOpening(page, address) {
     problem:page.failed === address.place ? page.problem : ""};
 }
 
-function documentOpening(page, address) {
+function fileOpening(page, address) {
   const row = page.rows?.find(row => row.id === address.id);
-  return {row, opened:row, waiting:page.failed, unavailable:"The item is no longer shown."};
-}
-
-function packOpening(page, address) {
-  const row = page.rows.find(row => row.id === address.id);
-  if (row && !matchesList(row)) return {unavailable:false};
-  const waiting = artifacts.problems?.some(problem => !problem.id || address.id.endsWith("/" + problem.id));
+  if (page.filters && row && !matchesList(row)) return {unavailable:false};
+  const waiting = page.failed || page.problems?.some(problem => !problem.id || address.id.endsWith("/" + problem.id));
   return {row, opened:row, waiting, unavailable:"The item is no longer shown."};
 }
 
@@ -1408,7 +1394,7 @@ function roadmapOverview(parent, box, goal = false) {
 }
 
 function columns() {
-  const grid = element("div", view, null, "grid");
+  const grid = element("div", view, null, "cols");
   return {left:element("div", grid), right:element("div", grid)};
 }
 
@@ -1419,8 +1405,7 @@ function focusView(group) {
     element("b", element("header", view), group.name, "project");
     overviewNeedsWidget(view, group);
     workProblems();
-    const grid = element("div", view, null, "cols");
-    const left = element("div", grid), right = element("div", grid);
+    const {left, right} = columns();
     const now = overview?.project?.find(entry => entry.id === groupId(group))?.now;
     nowRows(nowSection(left, now), now, "now/");
     if (!data.letters || lettersFor(group).length) inboxWidget(left, group);
@@ -1442,8 +1427,7 @@ function focusView(group) {
     if (guardianRepairs.ids?.includes(group.id)) element("div", head, guardianRepairs.detail, "muted");
     overviewNeedsWidget(view, group);
     workProblems();
-    const grid = element("div", view, null, "cols");
-    const left = element("div", grid), right = element("div", grid);
+    const {left, right} = columns();
     const items = workFor(group);
     const windows = items.filter(item => item.session);
     if (windows.length) {
@@ -1452,14 +1436,14 @@ function focusView(group) {
       for (const item of windows) windowStory(card, item, "window/", true);
     } else element("p", left, known ? "No open window." : "Open windows not known.", "calm");
     const runs = items.filter(item => !item.session);
-    const running = runs.filter(active).length;
-    const now = nowSection(left, {running}, true);
+    const guardianNow = overview?.guardian?.find(entry => entry.id === groupId(group))?.now;
+    const now = nowSection(left, guardianNow, true);
     const groups = [...data.projects, null].flatMap(p => {
       const rows = runs.filter(item => inProject(item, p));
       if (!rows.length) return [];
       return [{id:p ? groupId(p) : "", name:p?.name || "No project", roadmap:p && heading(p), now:{items:rows.map(item => item.uid), running:rows.filter(active).length}}];
     });
-    nowGroups(now, groups, running >= 10, true);
+    nowGroups(now, groups, guardianNow?.compact || false, true);
     if (!runs.length) element("small", now, known ? "No work" : "Not known");
     accountsAtWork(right, (overview?.accounts || []).filter(entry => entry.guardian === group.id), true);
   }
@@ -1602,8 +1586,7 @@ function allWork() {
   workProblems();
   if (!data.letters || data.letters.length) inboxWidget(view);
   const limits = element("div", view, null, "limits-place");
-  const grid = element("div", view, null, "cols");
-  const left = element("div", grid), right = element("div", grid);
+  const {left, right} = columns();
   const now = nowSection(left, overview?.now);
   nowGroups(now, overview?.[by] || [], overview?.now?.compact || false);
   if (!known || !work.length) element("small", now, known ? "Nothing is running." : "Not known");
@@ -1692,7 +1675,7 @@ function draw() {
   packSearch.hidden = !group || !(page === "documents" ? documentsPage : page === "artifacts" && artifacts?.owner === groupKey.replace(/^project:/, ""));
   packSearch.placeholder = page === "documents" ? "Find by name" : "Find by name or #tag";
   view.className = "";
-  packPage = packEmpty = null;
+  packEmpty = null;
   packRows = [];
   if (group && page) {
     workProblems();
@@ -1718,7 +1701,7 @@ document.addEventListener("keydown", event => {
     closePanel();
     return;
   }
-  if (preview && document.activeElement.dataset.id === "close-preview" && (key === "ArrowUp" || key === "ArrowDown")) {
+  if (preview && (document.activeElement === document.body || document.activeElement.dataset.id === "close-preview") && (key === "ArrowUp" || key === "ArrowDown")) {
     event.preventDefault();
     const row = find(addresses[0]?.source), down = key === "ArrowDown";
     if (row && getComputedStyle(row).visibility === "visible") {
@@ -1773,8 +1756,8 @@ document.addEventListener("keydown", event => {
   const openButton = `button:not(.pack-pin, .pack-tag, [hidden], [hidden] *, ${closedContent})`;
   const buttons = [...document.querySelectorAll(`nav summary, nav ${openButton}, main summary, main ${openButton}`)];
   const index = buttons.indexOf(current);
-  const column = current.closest(".grid > div, .cols > div");
-  const row = current.closest(".goal-summary, .line");
+  const column = current.closest(".cols > div");
+  const row = current.closest(".line");
   let next;
   if (index < 0) next = pageFocus();
   else if (key === "ArrowRight") next = nav.contains(current) ? main.querySelector("summary, " + openButton) : column?.nextElementSibling?.querySelector(openButton) || buttons[index+1];
@@ -1937,7 +1920,7 @@ function followDetail(place) {
     if (page === "goals" && !/^(goal|milestone|task):/.test(path)) return;
     selection = "project:" + shelf;
     const id = page === "history" ? "history:" : page === "backlog" && !path.startsWith("backlog:") ? "backlog:" + path : path;
-    addresses.push({id, place:page === "backlog" ? shelf + "/" + id.slice("backlog:".length) : place, source:page === "history" ? "" : page + ":" + id});
+    addresses.push({id, place:page === "backlog" ? shelf + "/" + id.slice("backlog:".length) : place, source:page === "history" ? "" : id});
   }
 }
 
@@ -1973,11 +1956,8 @@ async function openView() {
   if (!tab) return;
   ({key, by, selection} = tab);
   followDetail(opening.get("place") || tab.place);
-  if (!opening.has("place") && tab.row?.startsWith("history:") && selection.endsWith("/history")) {
-    addresses.splice(0, addresses.length, {id:tab.row, place:tab.place, source:tab.row});
-  }
-  if (!opening.has("place") && !addresses.length && tab.row?.startsWith("document:") && selection.endsWith("/documents")) {
-    addresses.push({id:tab.row, source:tab.row});
+  if (!opening.has("place") && tab.row && tab.row !== addresses[0]?.id) {
+    addresses[0] = {id:tab.row, place:addresses[0]?.place, source:tab.row};
   }
   listFilter = tab.listFilter || (selection.endsWith("/history") ? "week" : "all");
   rangeDates = tab.rangeDates || [];

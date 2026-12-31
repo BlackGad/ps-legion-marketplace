@@ -63,14 +63,14 @@ There is one mark. A command, a Guardian or a provider gets no logo of its own. 
 | Backlog item | `#D0A878` | – | The icon or sign of a backlog item |
 | Heading | `#A9B6C6` | – | Titles of sections on the dashboard, a state at the right of a row |
 | Reading text | `#D3DBE5` | – | Longer text in a preview |
-| Quiet | `#6E7F93` | – | Removed or dropped work, counts, small values, the line when nothing needs you |
+| Quiet | `#6E7F93` | – | Unselected titles of removed work, counts, small values, the line when nothing needs you |
 | Frame | `#24364B` | – | Boxes and dividing lines in the browser, the part of a progress line that is to come |
 | Row line | `#182638` | – | The line between two rows in the browser |
 | Done step | `#4F9C78`, its line `#3B7A5E` | – | A finished step on a progress line. Calmer than Success |
 | Step to come | `#4E5F73` | – | The outline of an empty dot, the small dot of a planned task |
 | Needs you | `#1F1A10`, its frame Owner at 33%, its lines Owner at 17% | – | The only tinted area. In a terminal only its frame, in `#B07A1E` |
 
-The Goal, Milestone, Task and Backlog item colours are **not built**. The browser uses Heading through Needs you, and the terminal uses the Heading and Needs you frame colours. A `–` means that no colour for light is decided.
+The Goal, Milestone, Task and Backlog item colours are **built** in the browser and terminal. The browser uses Heading through Needs you, and the terminal uses the Heading and Needs you frame colours. A `–` means that no colour for light is decided.
 
 Each tool brings its own colour with its other settings.
 
@@ -117,8 +117,8 @@ Straight lines, right angles and free space. Lines are thin.
 | Line with squares | A path of work and its steps | Only in diagrams |
 | Arrow | Which way messages go | `⇄` `→` `←` |
 | Dot | An account, in the colour of its tool | `●` |
-| Mark of a state | Where a step or a goal stands. **Not built** in this look | [One set for each place](#marks-of-a-state) |
-| Signs of the four kinds | Goal, milestone, task, backlog item. **Built** as [icons](#kinds-and-icons) in browser History. The backlog sign appears in both Backlog views. | `◎` `⚑` `☑` `▤` |
+| Mark of a state | Where a step or a goal stands. **Built** in Goals and the overviews | [One set for each place](#marks-of-a-state) |
+| Signs of the four kinds | Goal, milestone, task, backlog item. **Built** as [icons](#kinds-and-icons) in browser History and as signs in terminal History. The backlog sign appears in both Backlog views. | `◎` `⚑` `☑` `▤` |
 | Star | A pinned artifact | `★` |
 | Row of small bars | How much is left | `▰▰▰▰▰▰▰▱▱▱` |
 | Double line | Belongs to the header only | `═══` |
@@ -1030,7 +1030,7 @@ A page answers four questions in this order: do I need to act, what happens now,
 | A Guardian's name in rose, an account in the colour of its tool | The title and the age of a chat |
 
 - Amber means only that something needs the owner. A pinned star is Text.
-- Removed or dropped work uses the quiet colour.
+- An unselected title of removed or dropped work uses Quiet.
 - No bar shows time or progress. Time is a number, and progress is a count or a line with real steps.
 - A state may stand in a small label with a faint background of its own colour. A project's name used as a heading is Text.
 
@@ -1040,7 +1040,7 @@ The dashboard replaces these general rules:
 | --- | --- |
 | Text `#E4EAF2`, Background `#080D18` | `#E8EEF6` and `#080C16` in the browser |
 | The title of a section is cyan | It has the Heading colour |
-| The current choice has an amber `❯` | `❯` and the title have the Action colour, on Surface. A removed row keeps its dimmed colours. In the terminal the pointer marks the row, brackets mark the active filter and `▸` marks the open file |
+| The current choice has an amber `❯` | `❯` and the title have the Action colour, on Surface. In browser History, a chosen removed row has a blue title. In the terminal the pointer marks the row, brackets mark the active filter and `▸` marks the open file |
 | Lists have no frame | In the terminal each area has a quiet frame |
 | The name of an account has the colour of its tool | In "Accounts at work" only the dot has it, and the name is Quiet |
 
@@ -1097,7 +1097,7 @@ The icons are outlines without a fill, drawn in a box of 16 by 16 with a stroke 
 
 ### Text and space
 
-**Built.** The browser uses the font, page padding, page titles, quiet section headings, row typography and preview headings from this table. The proposed layouts below specify the remaining spacing for their lists, filters and overviews.
+**Built.** The browser uses the font, page padding, page titles, quiet section headings, row typography and preview headings from this table. The layouts below specify the remaining spacing for the lists, filters and overviews.
 
 These are the browser's values in pixels. The font is `"Segoe UI", system-ui, sans-serif`, 14 pixels with a line height of 1.45. The terminal has one size, so bold and colour carry the roles there.
 
@@ -1226,7 +1226,7 @@ Now  3 running
 
 ### Boxes for limits
 
-Every account has a box of its own. The boxes share a width, row order and spacing. Each row of boxes is as high as its tallest account box. With few accounts the boxes only get wider.
+**Built.** Every account has a box of its own. The boxes share a width, row order and spacing. Each row of boxes is as high as its tallest account box. With few accounts the boxes only get wider.
 
 - The boxes share the full width, are at least 215 pixels wide with 12 between them, and wrap to the next line. An account with one row keeps the empty space below it. From six accounts, the rows and their labels are more compact.
 - Accounts stand by provider (Claude, Codex, Copilot), then by name.
@@ -1237,7 +1237,7 @@ Every account has a box of its own. The boxes share a width, row order and spaci
 
 ### Accounts at work
 
-This section groups the accounts that work now by Guardian. The Guardian's name is rose. Below it a quiet line says `runs on ● claude-a`, the account of its own chat. A Guardian with open chats on two accounts names both there, and one without an open chat has no such line. The rows below hold only the accounts that work for it: dot, name and the number of runs.
+**Built.** This section groups the accounts that work now by Guardian. The Guardian's name is rose. Below it a quiet line says `runs on ● claude-a`, the account of its own chat. A Guardian with open chats on two accounts names both there, and one without an open chat has no such line. The rows below hold only the accounts that work for it: dot, name and the number of runs.
 
 - There is no total, no arrow and no line about shared limits. A remote or container account is a row like any other, by its own name.
 - Guardians without work share one last line, `Quiet · Fern`.
@@ -1392,7 +1392,7 @@ shop › Artifacts
 
 #### History
 
-**Built** in the terminal and browser. Today, Yesterday and weekday headings show the local date beside them, newest day first. The page uses the local finish day, the local filing day when the finish is unknown, or the saved date of an old table row. Rows show the kind, title, a short line, the outcome and any recorded local finish time. Removed rows are quiet, with a blue title when selected. The browser [icon](#kinds-and-icons) names the kind for hover and screen readers. Week is selected on arrival and includes today and the previous six days. Custom range includes both dates and sorts them if entered in reverse order. The preview opens beside the list and fills the screen on a phone. The terminal places it beside the list from 100 columns.
+**Built** in the terminal and browser. [History behaviour and dates](dashboard.md#forms) apply in both views. The browser [icon](#kinds-and-icons) names the kind for hover and screen readers. The preview opens beside the list and fills the screen on a phone. The terminal places it beside the list from 100 columns.
 
 ```text
 shop › History
@@ -1414,14 +1414,13 @@ Today 3  Yesterday 1  [Week 4]  All 24  Custom range
 ↑/↓ Choose · [Enter] Show · [Esc] Close
 ```
 
-- One group for each day, the newest first: "Today", "Yesterday" or the day of the week, with the date beside it. The rows show only the time. An item whose real end is not known stands under the day it was filed.
-- The page opens with Week, the last seven days. Custom range shows two date fields, From and To, below the filters.
-- The result is `done` or `removed`. "Removed" is the one word for dropped and removed items. The whole row is dimmed: title and word in Quiet and 400, the icon at half strength. It stays dimmed when it is chosen, and only its background changes.
+- Custom range shows From and To below the filters.
+- The result is `done` or `removed`. "Removed" is the one word for dropped and removed items. In the browser, the word has the Heading colour and the icon stays at half strength. The title is Quiet at weight 400 and turns blue at weight 600 when chosen.
 - The preview says "What came out", or for a removed item "Why it was removed".
 
 ### A Guardian and Inbox
 
-Needs you spans the Guardian page and includes that Guardian's letters. Below it, Windows uses the same cards as All work, adding project links and the whole story. Now groups the runs by project. Accounts at work lists overseer accounts first, then worker accounts and their active run counts. The Needs you box leaves 26 pixels below it. On a phone the columns stack and the sections fold.
+**Built.** Needs you spans the Guardian page and includes that Guardian's letters. Below it, Windows uses the same cards as All work, adding project links and the whole story. Now groups the runs by project. Accounts at work lists overseer accounts first, then worker accounts and their active run counts. The Needs you box leaves 26 pixels below it. On a phone the columns stack and the sections fold.
 
 Inbox uses quiet headings and the same row spacing, separators and hover as other browser lists. It shows the reason for each letter that needs the owner and says where to read and answer it.
 
@@ -1429,9 +1428,6 @@ The terminal uses the same Guardian sections with quiet frames and separates the
 
 ### Open points
 
-- **Filter keys and a custom range in the terminal.** Left and Right already move between columns, and nothing says how to enter two dates. Recommendation: Left and Right change the filter while the focus is on the list, and Enter on Custom range asks for the dates.
-- **From how many runs the rows get shorter.** Recommendation: from ten on a page.
-- **Backlog filters.** The owner chose All, New this week and Older.
 - **Colours for light and for 16 colours.** The new roles have none. Recommendation: choose them together with the light colours of the dashboard. Until then words and signs carry the meaning.
 
 ## Where the look lives

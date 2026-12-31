@@ -11,7 +11,7 @@ from legion.console import (
     Problem,
     View,
 )
-from legion.console._box import Box
+from legion.console._box import Box, ListFilter
 from legion.console._box_grid import BoxGrid
 from legion.console._box_row import BoxRow
 from legion.console._page_entry import PageEntry
@@ -465,13 +465,17 @@ def dashboard_book(data: Dashboard, *, limits: DashboardLimits | None = None) ->
                 compact = Cell(parts=[Cell("! ", role="low"), name])
                 name = Cell(parts=[name, Cell(" " + GUARDIAN_REPAIR_MARK, role="low")])
             entries.append(PageEntry(key, name, badge, context=group.id if project else key, compact_label=compact))
-            if isinstance(group, DashboardProject) and details and details.id == group.id:
+            if isinstance(group, DashboardProject):
                 badges = (
-                    goals_badge(details),
-                    list_badge(details.backlog, details.backlog_problems),
-                    Cell(),
-                    artifact_badge,
-                    list_badge(len(details.history.items), details.history.problems) if details.history else Cell(),
+                    (
+                        goals_badge(details),
+                        list_badge(details.backlog, details.backlog_problems),
+                        Cell(),
+                        artifact_badge,
+                        list_badge(len(details.history.items), details.history.problems) if details.history else Cell(),
+                    )
+                    if details and details.id == group.id
+                    else (Cell(),) * len(PROJECT_PAGES)
                 )
                 for page, badge in zip(PROJECT_PAGES, badges, strict=True):
                     address = f"{group.id}/{page}"
@@ -487,9 +491,13 @@ def dashboard_book(data: Dashboard, *, limits: DashboardLimits | None = None) ->
             failed = any(not problem.get("id") for problem in artifacts.problems) or bool(data.artifact_file and data.artifact_file[2] == READ_FAILED)
             failed_openers = frozenset(f"{data.artifact_owner}/artifacts/{identifier}" for problem in artifacts.problems if (identifier := problem.get("id")))
             return View([Lines([Cell(f"{group.name} › Artifacts", role="id")]), *artifacts_view(data, artifacts)], read_failed=failed, failed_openers=failed_openers)
-        if details and selected in pages:
+        if selected in pages:
             project, page = pages[selected]
-            return _page(cells, project, page, details, packs)
+            if details and details.id == project.id:
+                return _page(cells, project, page, details, packs)
+            default = "week" if page == "history" else "all"
+            loading = Box(page, Cell(page.title()), [BoxRow(Cell("Loading…", role="muted"))], filters=[ListFilter(default, default.title())], default_filter=default)
+            return View([BoxGrid([[loading]])])
         return _focus(cells, groups[selected], packs) if selected in groups else _all(cells, "project", limits=limits)
 
     return WidgetBook(entries, view)
