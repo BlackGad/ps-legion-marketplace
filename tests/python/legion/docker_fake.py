@@ -10,6 +10,7 @@ import tarfile
 import time
 from collections.abc import Callable
 from pathlib import Path
+from uuid import uuid4
 from fake_log import append_json_line
 from waiting import WaitTimeoutError, eventually
 
@@ -30,7 +31,13 @@ def image_alias(reference: str) -> Path:
 
 
 def record_image(image: dict) -> None:
-    image_path(image["Id"]).write_text(json.dumps(image), encoding="utf-8")
+    # Image enumeration must see only complete records.
+    pending = state / f".image-{uuid4().hex}"
+    try:
+        pending.write_text(json.dumps(image), encoding="utf-8")
+        pending.replace(image_path(image["Id"]))
+    finally:
+        pending.unlink(missing_ok=True)
 
 
 def find_image(reference: str) -> dict | None:
