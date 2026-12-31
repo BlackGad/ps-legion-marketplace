@@ -1052,21 +1052,80 @@ async def test_two_live_edits_in_topic(pipe: Pipe) -> None:
 
 async def test_history_copy_of_live_edit(pipe: Pipe) -> None:
     await pipe.live(type="messageUpdate", timestamp=past(8)["createdDateTime"])
-    stamp = datetime.fromtimestamp(NOW + 8.15, UTC).isoformat()
-    copy = past(1, id="41", lastEditedDateTime=stamp, body={"contentType": "html", "content": "<blockquote>123 456</blockquote>"})
+    copy = past(1, id="41", lastEditedDateTime=past(13)["createdDateTime"], body={"contentType": "text", "content": "123 456"})
     pipe.network.history[MAIN] = {"value": [copy, past(42)]}
     await pipe.restart()
     assert (await pipe.letter())["id"] == "42"
-    # A second edit from Graph with the same words is still a new version.
-    later = datetime.fromtimestamp(NOW + 8.75, UTC).isoformat()
-    pipe.network.history[MAIN] = {"value": [copy | {"lastEditedDateTime": later}]}
+
+    quoted = copy | {"body": {"contentType": "html", "content": "<blockquote>123 456</blockquote>"}}
+    pipe.network.history[MAIN] = {"value": [quoted]}
     await pipe.restart()
     assert (await pipe.letter())["forwarded"]
-    await pipe.live(type="messageUpdate", text="Stop", attachments=[], timestamp=past(9)["createdDateTime"])
-    pipe.network.history[MAIN] = {"value": [copy, past(43)]}
+
+    change = copy | {"lastEditedDateTime": past(15)["createdDateTime"], "body": {"contentType": "text", "content": "Stop"}}
+    pipe.network.history[MAIN] = {"value": [change]}
     await pipe.restart()
-    assert (await pipe.letter())["id"] == "43"
+    assert (await pipe.letter())["manifest"]["text"] == "Stop"
+    late = await pipe.live(type="messageUpdate", text="Wait", attachments=[], timestamp=past(9)["createdDateTime"])
+    assert late["informational"]
     assert not pipe.network.sent
+
+
+@pytest.mark.parametrize("case", ["correction", "answered", "unanswered"])
+async def test_edit_after_restart_through_service(pipe: Pipe, case: str) -> None:
+    caps = Capabilities(incoming=frozenset({"text"}), outgoing=frozenset({"text"}), modes=frozenset({"topics"}))
+    config = Channel(id="fern", name="Fern", mode="topics", writer=OWNER, place=TEAM, capabilities=caps, binding=TEST_BINDING)
+    reader = Reader("stone", "session", "chat")
+    clock = Clock()
+    with open_test_post(pipe.folder, session_exists=lambda _: True, clock=clock) as mail:
+        set_test_channel(mail, config)
+        set_test_topic(mail, "fern", Topic(id=None, name="Talk", purpose="talk", guardians=frozenset({"stone"})))
+        [topic] = mail.topics.topic_statuses("fern")
+        mail.orders.allow("fern", None, topic.revision)
+        clock.now = NOW + 30
+        inbox = SkillInbox(mail.channel, config, pipe.folder)
+        if case == "correction":
+            hold = await pipe.live(type="messageUpdate", text="Hold", attachments=[], timestamp=past(5)["createdDateTime"])
+            assert inbox.bring(hold, [], []).status == "accepted"
+
+        task = asyncio.create_task(pipe.network.post(type="messageUpdate", text="Go", attachments=[], timestamp=past(15)["createdDateTime"]))
+        frame = await pipe.next()
+        receipt = inbox.bring(frame["data"], [], [])
+        order = receipt.letter_id
+        assert order
+        mail.letters.take(reader, order)
+        assert mail.orders.check(reader, order, None).allowed
+        if case == "answered":
+            pipe.feed(id=frame["id"], result=receipt.model_dump(exclude_none=True))
+            assert await task == 200
+        else:
+            # Post accepted the edit, but the reader never received its answer.
+            await pipe.restart()
+            assert await task == 503
+            assert await pipe.network.post(type="conversationUpdate") == 200
+
+        if case != "correction":
+            mail.letters.finish(reader, order)
+            late = await pipe.live(type="messageUpdate", text="Wait", attachments=[], timestamp=past(10)["createdDateTime"])
+            assert inbox.bring(late, [], []).status == "accepted"
+
+        text = "Hold" if case == "correction" else "Go"
+        item = past(1, id="41", lastEditedDateTime=past(18)["createdDateTime"], body={"contentType": "text", "content": text})
+        pipe.network.history[MAIN] = {"value": [item, past(42)]}
+        await pipe.restart()
+        if case == "correction":
+            correction = await pipe.letter()
+            assert correction["manifest"]["text"] == "Hold"
+            assert inbox.bring(correction, [], []).status == "accepted"
+            assert not mail.orders.check(reader, order, None).allowed
+        elif case == "unanswered":
+            retry = await pipe.letter()
+            assert retry == frame["data"]
+            assert inbox.bring(retry, [], []).letter_id == order
+        assert (await pipe.letter())["id"] == "42"
+        if case != "correction":
+            [waiting] = mail.inbox.envelopes()
+            assert waiting.authority == "information"
 
 
 async def test_history_revoked_key(pipe: Pipe, monkeypatch: pytest.MonkeyPatch) -> None:

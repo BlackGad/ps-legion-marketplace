@@ -83,61 +83,53 @@ class Reader:
                         messages.append(message)
         for message in sorted(messages, key=lambda m: m.written):
             if since.get(message.channel) == checked[message.channel][0]:
-                await self.bring(message, history=True)
+                await self.bring(message)
         for channel, (before, now) in checked.items():
             if since.get(channel) == before:
                 since[channel] = now
         self.sender.storage.save()
 
-    def version(self, message: Message, history: bool) -> tuple[str, str]:
-        key = f"{message.channel}/{message.id}"
+    def version(self, message: Message) -> dict | None:
         if not message.edit or message.writer != self.writer:
-            return message.id, key
+            return {"id": message.id, "written_at": message.written}
 
-        digest = hashlib.sha256(f"{message.attachment}:{message.text}".encode()).hexdigest()
+        content = f"{message.forwarded}:{message.attachment}:{message.text}"
+        digest = hashlib.sha256(content.encode()).hexdigest()
+        version = f"{message.id}:{message.written}:{digest}"
+        identifier = "edit:" + hashlib.sha256(version.encode()).hexdigest()
+        if self.state.brought.get(f"{message.channel}/{identifier}"):
+            return None
 
-        def identifier(written: float, forwarded: bool) -> str:
-            version = f"{message.id}:{written}:{forwarded}:{digest}"
-            return "edit:" + hashlib.sha256(version.encode()).hexdigest()
-
-        version = identifier(message.written, message.forwarded)
-        seen = f"{message.channel}/{version}"
-        if self.state.brought.get(seen):
-            return version, seen
-
+        key = f"{message.channel}/{message.id}"
         latest = self.state.edits.get(key)
         if latest:
-            # Socket Mode and Graph can disagree on the clock and on quote markup.
-            # Retry with the first copy's ID, but remember both so neither can replay later.
-            written, content, from_history, forwarded = latest
-            if from_history is not None and history != from_history and digest == content and abs(written - message.written) <= 1:
-                self.state.edits[key] = written, content, None, forwarded
-                message.written = written
-                message.forwarded = forwarded
-                return identifier(written, forwarded), seen
+            written, previous, saved_id = latest
+            if digest == previous:
+                # A retry must match Post's receipt even if Graph reports a different time.
+                if self.state.brought.get(f"{message.channel}/{saved_id}") is False:
+                    return {"id": saved_id, "written_at": written, "edits": message.id}
+                return None
             if message.written < written:
-                # A delayed version must not restore a superseded order.
-                message.forwarded = True
-                return version, seen
+                return {"id": identifier, "written_at": message.written, "edits": message.id, "informational": True}
 
         self.state.edits.pop(key, None)
-        self.state.edits[key] = message.written, digest, history, message.forwarded
+        self.state.edits[key] = message.written, digest, identifier
         if len(self.state.edits) > 4096:
             del self.state.edits[next(iter(self.state.edits))]
-        return version, seen
+        return {"id": identifier, "written_at": message.written, "edits": message.id}
 
-    async def bring(self, message: Message, *, history: bool = False) -> None:
+    async def bring(self, message: Message) -> None:
         channel, root = message.channel, message.root
         if not all(isinstance(value, str) and MESSAGE_ID.fullmatch(value) for value in (message.id, root)):
             return
-        version, seen = self.version(message, history)
-        key = f"{channel}/{version}"
+        data = self.version(message)
+        if data is None:
+            return
+        key = f"{channel}/{data['id']}"
         previous = self.state.brought.get(key)
         if previous:
-            if key != seen:
-                self.sender.storage.brought(seen)
             return
-        data = {"id": version, "writer": message.writer, "place": self.state.team, "written_at": message.written, "manifest": {"text": ""}}
+        data.update(writer=message.writer, place=self.state.team, manifest={"text": ""})
         topic = next((name for name, value in self.state.topics.items() if value == channel), None)
         unsupported = message.attachment or not message.text.strip()
         answer = None
@@ -150,8 +142,6 @@ class Reader:
             answer = PLAIN_TEXT
         else:
             self.state.remember(channel, message.id, root)
-            if message.edit:
-                data["edits"] = message.id
             if unsupported:
                 data["informational"] = True
                 answer = PLAIN_TEXT
@@ -170,7 +160,10 @@ class Reader:
                 self.state.last.pop(f"{channel}/{root}", None)
             if not answer and (previous is not False or receipt.get("status") != "dropped"):
                 answer = receipt.get("answer")
-        self.sender.storage.brought(key, seen)
+        self.state.brought[key] = True
+        if len(self.state.brought) > 4096:
+            del self.state.brought[next(iter(self.state.brought))]
+        self.sender.storage.save()
         if answer:
             with suppress(Exception):
                 await self.sender.message(channel, root, answer, [], remember=False)

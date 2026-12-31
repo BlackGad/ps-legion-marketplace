@@ -10,8 +10,8 @@ class State(BaseModel):
     roots: dict[str, str] = {}
     last: dict[str, str] = {}
     brought: dict[str, bool] = {}
-    # Time, content digest, source (history, live or both), forwarded.
-    edits: dict[str, tuple[float, str, bool | None, bool]] = {}
+    # Time, content digest and version ID of the latest edit.
+    edits: dict[str, tuple[float, str, str]] = {}
     since: dict[str, float] = {}
     started: dict[str, float] = {}
 
@@ -41,13 +41,6 @@ class Storage:
         last[key] = message
         if len(last) > 4096:
             del last[next(iter(last))]
-        self.save()
-
-    def brought(self, *keys: str) -> None:
-        for key in keys:
-            self.state.brought[key] = True
-            if len(self.state.brought) > 4096:
-                del self.state.brought[next(iter(self.state.brought))]
         self.save()
 
     def save(self) -> None:

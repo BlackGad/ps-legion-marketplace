@@ -46,9 +46,9 @@ Socket Mode does not replay missed messages. The first connection starts with an
 It combines renewals close together. A permanent loss of one region stops reading at once. Otherwise all regions have two minutes to be ready again.
 It uses the time in Microsoft Graph's first response for each history check. It reads the previous ten minutes again for late posts, starting no earlier than the first full second after pairing or assigning the channel to a topic. It handles older messages first, ahead of new live traffic.
 
-The private `state.json` holds team and channel IDs, topic mappings, thread roots, the last Legion message per thread, recent message IDs, edit times, sources, text hashes and flags, and the start and last check times per channel. It holds no message text.
+The private `state.json` holds team and channel IDs, topic mappings, thread roots, the last Legion message per thread, recent message IDs and the start and last check times per channel. Before sending a new edit, the program saves its time, version ID and a digest of the text and the forwarding and attachment flags. It holds no message text.
 The program records a message as brought after Post answers. It checks IDs before bringing a message again because Graph's HTML can differ from the live text.
-For the latest edit of a message, the program pairs one live copy with one history copy if their times are within one second and their text and attachment status match. It keeps the first copy's time and classification. An older edit that arrives late counts as information.
+If an edit matches the latest digest, the program skips it once Post has answered. While the answer is missing, it retries with the saved ID and time even if the copy has a different timestamp. An older edit that arrives late counts as information.
 
 ## Live evidence
 
