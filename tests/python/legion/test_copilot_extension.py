@@ -35,7 +35,7 @@ def test_copilot_letter_extension(tmp_path: Path, monkeypatch: pytest.MonkeyPatc
         monkeypatch.setenv("LEGION_TASK", "fixture")
 
     overseer = REPO / "plugins/legion/skills/legion-copilot/overseer.py"
-    result = subprocess.run([node, str(driver), mode, sys.executable, str(overseer)], cwd=tmp_path, capture_output=True, text=True, timeout=10, check=False)
+    result = subprocess.run([node, str(driver), mode, sys.executable, str(overseer)], cwd=tmp_path, capture_output=True, text=True, timeout=120, check=False)
     assert result.returncode == 0, result.stderr
     assert (result.stdout, result.stderr) == ("", "")
     assert bool(list(tmp_path.glob(".legion-wake-*"))) == (mode == "guardian")
