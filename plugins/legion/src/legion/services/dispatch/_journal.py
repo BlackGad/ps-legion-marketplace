@@ -216,7 +216,7 @@ def _dispatch(row: Row, repository: Path | None) -> Dispatch | None:
 
 # One short immediate transaction. Without create, a missing journal reads as no rows (None).
 @contextmanager
-def _transaction(home: Path, *, create: bool = True) -> Iterator[sqlite3.Connection | None]:
+def _transaction(home: Path, *, create: bool = True, busy_seconds: float | None = None) -> Iterator[sqlite3.Connection | None]:
     path = _journal_path(home)
     try:
         if not _prepare(home, path, create=create):
@@ -225,7 +225,7 @@ def _transaction(home: Path, *, create: bool = True) -> Iterator[sqlite3.Connect
     except OSError:
         raise DispatchError(UNREADABLE.format(path)) from None
     try:
-        with closing(sqlite3.connect(path, timeout=BUSY_SECONDS, isolation_level=None)) as connection:
+        with closing(sqlite3.connect(path, timeout=BUSY_SECONDS if busy_seconds is None else busy_seconds, isolation_level=None)) as connection:
             connection.row_factory = sqlite3.Row
             # TRUNCATE keeps the rollback file in place instead of deleting and recreating it.
             connection.execute("PRAGMA journal_mode = TRUNCATE")
@@ -288,8 +288,8 @@ def project(row: Row) -> Path | None:
     return _home.resolve_directory(Path(repo)) if repo is not None else None
 
 
-def get(home: Path, id: str) -> Row | None:
-    with _transaction(home, create=False) as connection:
+def get(home: Path, id: str, *, busy_seconds: float | None = None) -> Row | None:
+    with _transaction(home, create=False, busy_seconds=busy_seconds) as connection:
         if connection is None:
             return None
         row = connection.execute("SELECT * FROM dispatches WHERE id = ?", (id,)).fetchone()
@@ -451,10 +451,10 @@ def reserve(
 
 # starting -> running for the one runner that arrives before claim_by. The clock is read inside the transaction, after any lock wait.
 # False: expired, claimed or unknown.
-def claim(home: Path, id: str, runner_pid: int, runner_started: float | None) -> bool:
+def claim(home: Path, id: str, runner_pid: int, runner_started: float | None, *, busy_seconds: float | None = None) -> bool:
     if runner_started is None or not math.isfinite(runner_started) or runner_started <= 0:
         raise DispatchError("the runner's start time is unreadable; cannot claim")
-    with _transaction(home) as connection:
+    with _transaction(home, busy_seconds=busy_seconds) as connection:
         assert connection is not None
         now = time.time()
         moved = connection.execute(
@@ -478,12 +478,13 @@ def finish(
     settlement_cleanup: bool = False,
     clear_pending: bool = False,
     result_collected: bool = False,
+    busy_seconds: float | None = None,
 ) -> bool:
     if state not in TERMINAL or (state == "lost" and (settlement_cleanup or clear_pending)):
         raise ValueError(f"a runner cannot finish as {state}")
     if settlement_cleanup and clear_pending:
         raise ValueError("cannot both keep and clear settlement cleanup")
-    with _transaction(home) as connection:
+    with _transaction(home, busy_seconds=busy_seconds) as connection:
         assert connection is not None
         moved = connection.execute(
             "UPDATE dispatches SET state = ?, ended_at = ?, exit_code = ?, session_id = ?, reason = ?, checkout = ?, "

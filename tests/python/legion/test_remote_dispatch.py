@@ -3,12 +3,14 @@ import os
 import runpy
 import shlex
 import shutil
+import sqlite3
 import subprocess
 import sys
+import threading
 import time
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import suppress
+from contextlib import closing, suppress
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any
@@ -859,6 +861,30 @@ def test_lost_start_reply_still_imports_checked_commit_and_attachment(bench: Ben
     assert (bench.home / "wt/result.txt").read_text(encoding="utf-8") == "attachment contents"
     assert (temp / "report.md").read_text(encoding="utf-8").endswith("brief contents + attachment contents")
     assert _target_git.capture(bench.home / "wt").commit != json.loads(bench.row()["launch"])["commit"]
+
+
+@pytest.mark.integration
+def test_finished_member_keeps_its_result_while_the_journal_is_locked(bench: Bench, monkeypatch: pytest.MonkeyPatch) -> None:
+    bench.reserve()
+    monkeypatch.setattr(_journal, "BUSY_SECONDS", 0.05)
+    path = _home.dispatch_journal(bench.home)
+    finish = _journal.finish
+    with closing(sqlite3.connect(path, isolation_level=None, check_same_thread=False)) as holder:
+        releaser = threading.Timer(0.5, holder.commit)
+
+        def finish_while_locked(*args: Any, **kwargs: Any) -> bool:
+            holder.execute("BEGIN IMMEDIATE")
+            releaser.start()
+            return finish(*args, **kwargs)
+
+        monkeypatch.setattr(_journal, "finish", finish_while_locked)
+        try:
+            assert run_dispatch(SessionStore(bench.home), ID) == 0
+        finally:
+            if releaser.ident is not None:
+                releaser.join()
+    assert bench.row()["state"] == "done"
+    assert _journal.unsettled(bench.home, account="claude-a") == []
 
 
 @pytest.mark.integration
