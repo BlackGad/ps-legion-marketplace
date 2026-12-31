@@ -285,6 +285,7 @@ def test_save_reports_replace_and_cleanup_failures_together(tmp_path: Path) -> N
         temp = source
         error = OSError("replacement denied")
         patch.setattr(error, "winerror", 32, raising=False)
+        error.filename2 = str(target)
         raise error
 
     def cleanup_denied(path: Path, *, missing_ok: bool = False) -> None:
@@ -320,6 +321,7 @@ def test_save_handles_windows_replace_errors(tmp_path: Path, monkeypatch: pytest
         assert json.loads(source.read_text(encoding="utf-8"))["agents"] == [ACCOUNT]
         error = PermissionError("file is held\nby another program")
         monkeypatch.setattr(error, "winerror", winerror, raising=False)
+        error.filename2 = str(target)
         raise error
 
     monkeypatch.setattr(os, "replace", held)

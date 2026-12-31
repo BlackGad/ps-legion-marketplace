@@ -242,7 +242,7 @@ class NamedRun:
 
 
 def _read_launch(root: Path) -> Launch:
-    data = _files.when_free(lambda: _read(root, exchange.INPUT_LAUNCH, _LIMIT + 1))
+    data = _read(root, exchange.INPUT_LAUNCH, _LIMIT + 1)
     if len(data) > _LIMIT:
         raise ValueError("launch exceeds the exchange limit")
     launch = Launch.model_validate_json(data)
@@ -524,7 +524,7 @@ def _run(root: Path, prepare: Callable[[Launch], MemberCommand], scope: ExitStac
         if not _regular(root, brief_path) or not _home.owner_path_safe(repo, root) or not repo.is_dir():
             raise ValueError("inputs are missing or linked")
         launch = _read_launch(root)
-        admitted = _files.when_free(lambda: _read(root, STAGED, 65)).decode("ascii").strip()
+        admitted = _read(root, STAGED, 65).decode("ascii").strip()
         member = prepare(launch)
         descriptor = load_tool_descriptor(member.tool)
         reader = load_limits(member.tool)
