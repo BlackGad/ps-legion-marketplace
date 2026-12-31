@@ -50,6 +50,7 @@ from fake_cli import (
 from launch_fakes import seed_guardian
 from ssh_fake import windows_executable
 from launcher_fakes import agent, only_on_path
+from process_ready import timeout_after_ready
 from legion.cli import main
 from legion.core import (
     _http,
@@ -1954,14 +1955,15 @@ def test_update_from_the_installed_tool_waits_until_it_exits(lifecycle: Lifecycl
     shutil.copytree(sys.prefix, installed)
     python = installed / Path(sys.executable).relative_to(sys.prefix)
     args = ["--home", str(lifecycle.home), "update", "--source", str(lifecycle.source), "--yes"]
+    receipt = lifecycle.home / ".legion/uv-source"
+    before = receipt.read_text(encoding="utf-8")
     child = subprocess.run([str(python), __file__, json.dumps(args), ""], capture_output=True, text=True, encoding="utf-8", check=True, timeout=120)
     code, output = json.loads(child.stdout)
     assert code == 0, output
     assert output.splitlines()[-1] == f"Legion command replacement scheduled. Check {lifecycle.home / _uv_tool.HANDOVER_LOG} before restarting."
-    receipt = lifecycle.home / ".legion/uv-source"
     stop = lifecycle.home / ".legion/run/stop"
     try:
-        eventually(lambda: receipt.is_file() and not stop.exists(), "handover receipt and cleared stop marker")
+        eventually(lambda: receipt.read_text(encoding="utf-8") != before and not stop.exists(), "new handover receipt and cleared stop marker")
     except WaitTimeoutError as error:
         log = lifecycle.home / ".legion/temp/uv-tool.log"
         detail = log.read_text(encoding="utf-8") if log.exists() else ""
@@ -3548,28 +3550,6 @@ def test_update_reports_tool_progress(lifecycle: Lifecycle, dry_run: bool) -> No
     assert result.output.splitlines()[-1] == ("Nothing changed (dry run)." if dry_run else "Legion updated.")
 
 
-def time_out_on_stall(monkeypatch: pytest.MonkeyPatch, stalled: Path) -> None:
-    # Expires the command limit once the fake tool reports its stall, so a late start of any command is no time-out.
-    communicate = subprocess.Popen.communicate
-
-    def until_stalled(process: subprocess.Popen[bytes], input: bytes | None = None, timeout: float | None = None) -> tuple[bytes, bytes]:
-        if timeout != _plugins.COMMAND_SECONDS:
-            return communicate(process, input, timeout)
-
-        def answer() -> tuple[bytes, bytes] | bool:
-            with suppress(subprocess.TimeoutExpired):
-                return communicate(process, input, 0.05)
-            return stalled.is_file()
-
-        result = eventually(answer, "a tool command to end or stall", timeout=_plugins.COMMAND_SECONDS)
-        if isinstance(result, tuple):
-            return result
-        stalled.unlink()
-        raise subprocess.TimeoutExpired(process.args, _plugins.COMMAND_SECONDS)
-
-    monkeypatch.setattr(subprocess.Popen, "communicate", until_stalled)
-
-
 @pytest.mark.parametrize(
     ("flag", "stall", "command"),
     [("--dry-run", "marketplace list", "plugin marketplace list"), ("--yes", "marketplace remove", "plugin marketplace remove")],
@@ -3584,9 +3564,20 @@ def test_update_stops_on_a_tool_timeout(lifecycle: Lifecycle, monkeypatch: pytes
     folder = lifecycle.outlander("codex")
     log = folder / "fake-cli.log"
     count = len(calls(log))
+    marker = folder / "cli-stall-pid"
     with monkeypatch.context() as stalling:
-        time_out_on_stall(stalling, folder / "cli-stall-pid")
+        stalling.setattr(_plugins, "COMMAND_SECONDS", 1.0)
+        timeout_after_ready(stalling, marker, stall)
         output = lifecycle.invoke("update", "--source", str(lifecycle.source), flag, code=1).output
+    pid, created = json.loads(marker.read_text(encoding="ascii"))
+
+    def stalled_program_ended() -> bool:
+        try:
+            return psutil.Process(pid).create_time() != created
+        except psutil.NoSuchProcess:
+            return True
+
+    eventually(stalled_program_ended, f"the stalled program {pid} to end", timeout=10)
     ordered(output, "Checking the update source...", "Checking Codex marketplaces", "timed out")
     assert command in [" ".join(args[: len(command.split())]) for args in calls(log)[count:]]
     assert read_json(lifecycle.uv)["version"] == lifecycle.version

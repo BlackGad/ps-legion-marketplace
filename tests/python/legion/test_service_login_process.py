@@ -43,27 +43,23 @@ def login_environment(home: Path) -> dict[str, str]:
     return env
 
 
-def login_state(home: Path) -> str:
-    # The login manager's view of the entry and the processes that run it, for a host that did not come back.
+def login_state(env: dict[str, str], home: Path) -> str:
+    # For a host that did not come back. The test log is public: only the named fields of the login manager's answer go into it.
     name = f"org.legion.host.{repo_key(resolve_directory(home)).rsplit('-', 1)[-1]}"
     if sys.platform == "win32":
-        script = f"Get-ScheduledTask -TaskName '{name}.*' | ForEach-Object {{ $_.State; $_ | Get-ScheduledTaskInfo }} | Format-List | Out-String"
-        command = ["powershell.exe", "-NoProfile", "-Command", script]
+        script = f"""Get-ScheduledTask -TaskName '{name}.*' | ForEach-Object {{ "State: $($_.State)"; "LastTaskResult: $(($_ | Get-ScheduledTaskInfo).LastTaskResult)" }}"""
+        command, field = ["powershell.exe", "-NoProfile", "-Command", script], r"(State|LastTaskResult): "
     elif sys.platform == "darwin":
-        command = ["/bin/launchctl", "print", f"gui/{os.getuid()}/{name}"]
+        # The job's own fields sit one tab in; its environment sits deeper.
+        command, field = ["/bin/launchctl", "print", f"gui/{os.getuid()}/{name}"], r"\t(state|last exit code|runs) = "
     else:
-        command = ["systemctl", "--user", "show", f"{name}.service", "--property=ActiveState,SubState,Result,ExecMainStatus,NRestarts"]
-    answer = subprocess.run(command, capture_output=True, text=True, errors="replace", timeout=60, check=False)
-    lines = (answer.stdout + answer.stderr).splitlines()
-    if sys.platform == "darwin":
-        # The full printout also lists the job's environment.
-        lines = [line for line in lines if re.search(r"state =|last exit|runs =|Could not", line)]
-    running = []
-    for process in psutil.process_iter(["pid", "ppid", "create_time", "cmdline"]):
-        words = " ".join(process.info["cmdline"] or [])
-        if "legion.host" in words or name in words:
-            running.append(f"{process.info['pid']} (parent {process.info['ppid']}, started {process.info['create_time']}): {words}")
-    return "\n".join(["Login entry:", *lines, "Running processes:", *running])
+        properties = "ActiveState,SubState,Result,ExecMainStatus,NRestarts"
+        command, field = ["systemctl", "--user", "show", f"{name}.service", f"--property={properties}"], r"(ActiveState|SubState|Result|ExecMainStatus|NRestarts)="
+    try:
+        answer = subprocess.run(command, env=env, capture_output=True, text=True, errors="replace", timeout=10, check=False)
+    except Exception as error:
+        return f"Login entry unknown: {type(error).__name__}"
+    return "\n".join([f"Login entry (query exit {answer.returncode}):", *(line for line in answer.stdout.splitlines() if re.match(field, line))])
 
 
 @hosted_login
@@ -87,13 +83,14 @@ def test_login_restarts_after_kill_and_stays_stopped(tmp_path: Path, monkeypatch
         registered = host_command(env, "register")
         assert registered.returncode == 0, registered.stdout
         first = eventually(healthy_pid, "registered host answers")
-        psutil.Process(first).kill()
+        killed = psutil.Process(first)
+        killed.kill()
         try:
             second = eventually(lambda: healthy_pid(first), "a different host answers after the crash")
         except WaitTimeoutError as error:
-            error.add_note(f"Killed PID {first}. Status answers: {dict(answers)}")
+            error.add_note(f"Killed PID {first}, still running: {killed.is_running()}. Status answers: {dict(answers)}")
             error.add_note(log.read_text(encoding="utf-8")[-2000:])
-            error.add_note(login_state(home))
+            error.add_note(login_state(env, home))
             raise
         starts = log.read_text(encoding="utf-8").count("Legion service started")
         process = psutil.Process(second)
