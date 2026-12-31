@@ -246,13 +246,14 @@ def test_packaged_bootstraps_match_root() -> None:
 def test_windows_worker_truncated_script_does_not_enter_guard(runtime: str, scratch: Scratch) -> None:
     text = BOOTSTRAP.read_text(encoding="utf-8")
     script = scratch.root / "payload.ps1"
-    invoke = f"& ./{script.name} -HomeRoot $PWD.Path -Identity {WORKER_ID} -Intent verify -DryRun"
-    exit_with_result = "$succeeded = $?; if ($null -ne $LASTEXITCODE) { exit $LASTEXITCODE }; if (-not $succeeded) { exit 1 }"
-    command = powershell_test_command(f"{invoke}; {exit_with_result}")
+    start = ["-File", str(script), "-HomeRoot", str(scratch.root), "-Identity", WORKER_ID, "-Intent", "verify", "-DryRun"]
+    if Path(runtime).name.lower() == "powershell.exe":
+        # Started directly, 5.1 searches every module first. PowerShell 7 covers the script's own exit code.
+        start = ["-Command", powershell_test_command(f"& ./{script.name} -HomeRoot $PWD.Path -Identity {WORKER_ID} -Intent verify -DryRun; exit $LASTEXITCODE")]
     for end in (len(text), len(text) // 2, len(text) - 2, len(text) - 1):
         script.write_text(text[:end], encoding="utf-8")
         done = subprocess.run(
-            [runtime, "-NoProfile", "-NonInteractive", "-Command", command],
+            [runtime, "-NoProfile", "-NonInteractive", *start],
             cwd=scratch.root,
             env={**os.environ, "PATH": str(scratch.tmp), "UV_INSTALL_DIR": str(scratch.tmp), "XDG_BIN_HOME": str(scratch.tmp)},
             input="",
