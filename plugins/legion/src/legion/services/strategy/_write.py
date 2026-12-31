@@ -69,13 +69,5 @@ def _unused_artifacts(repo: Path, roadmap: GoalList, backlog: BacklogList, ident
     if users is None:
         return None
     candidates = [identifier for identifier in identifiers if identifier not in users]
-    if not candidates:
-        return []
-    try:
-        reading = _packs.project_packs(repo).list()
-    except (OSError, ValueError):
-        return None
-    if reading["problems"]:
-        return None
-    titles = {pack["id"]: pack["title"] for pack in cast(list[dict[str, str]], reading["packs"])}
-    return [{"id": identifier, "title": titles[identifier]} for identifier in candidates if identifier in titles]
+    packs = _packs.project_packs(repo)
+    return [{"id": identifier, "title": pack["title"]} for identifier in candidates if (pack := packs.find(identifier))]

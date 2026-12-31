@@ -164,6 +164,8 @@ def test_a_goal_found_by_its_title_reads_its_own_artifacts(repo: Path) -> None:
 def test_filing_offers_only_artifacts_without_other_users(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, damaged: bool) -> None:
     repo = make_repo(tmp_path, "shared", monkeypatch)
     unused, shared, archived = (artifact(repo, title) for title in ("Ready to remove", "Still on the backlog", "Still in History"))
+    unrelated = artifact(repo, "Unrelated")
+    (repo / ".legion/docs" / unrelated / "index.json").write_text("{", encoding="utf-8")
     for key, ids in ((ITEM_ONE, [unused, shared, archived]), (ITEM_TWO, [shared])):
         current = stored(repo, f"backlog/{key}.json")
         write_json(repo / f".legion/state/backlog/{key}.json", {**current, "artifactIds": ids})
@@ -185,4 +187,4 @@ def test_filing_offers_only_artifacts_without_other_users(tmp_path: Path, monkey
         assert "unusedArtifacts" not in answer
     else:
         assert answer["unusedArtifacts"] == [{"id": unused, "title": "Ready to remove"}]
-    assert project_packs(repo).ids() == {unused, shared, archived}
+    assert project_packs(repo).ids() == {unused, shared, archived, unrelated}

@@ -697,7 +697,7 @@ def test_the_browser_summarizes_damaged_roadmaps(tmp_path: Path, monkeypatch: py
         assert all(name not in json.dumps(reading) for name in files)
         assert all(f"the order names {Path(name).parent.name}" not in text for name in files if name.endswith("/goal.json"))
         assert stale not in text
-        assert (history in text) is (mixed and address.endswith("/history"))
+        assert (history in text) is (mixed and address.endswith(("/artifacts", "/history")))
 
 
 @pytest.mark.integration

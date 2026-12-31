@@ -1370,7 +1370,7 @@ The browser and terminal use the same Artifacts list and filters. At window widt
 shop › Artifacts
 [All 3]  Pinned 1
 ╭─ Artifacts ────────────────────────── 3 ─╮  ╭─ Three hosts compared ─────────────────────────── Esc ─╮
-│ ★ Market position                3 files │  │ 2 files · today · belongs to Move the shop             │
+│ ★ Market position                3 files │  │ 2 files · today · Used by Move the shop                │
 │   Who else sells this.       20 December │  │ Which host costs less and makes backups.               │
 ├──────────────────────────────────────────┤  │                                                        │
 │❯  Three hosts compared           2 files │  │ Files                                                  │

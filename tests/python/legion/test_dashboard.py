@@ -3226,6 +3226,19 @@ def test_a_pack_names_its_users_in_the_backlog_and_history(place: DashboardHome)
     assert row["usedBy"][1]["place"].endswith("/history/20260719-1000-task-fixture.md")
 
 
+def test_artifacts_reports_a_damaged_history_entry(place: DashboardHome) -> None:
+    shop = place.project("shop")
+    pack = artifact(shop)
+    archive_work(shop, "task", f"{MILESTONE}/1", artifacts=(pack.name,))
+    name = "history/20260719-1000-task-fixture.md"
+    (shop / ".legion/state" / name).write_text("---\nlegion-history: 1\n", encoding="utf-8")
+
+    reading = browser_read(place, f"{repo_key(shop)}/artifacts")
+
+    assert any(problem["message"].startswith(f"{name}: ") for problem in reading["data"]["problems"])
+    assert "history_count" not in reading["data"]["project"]
+
+
 def terminal_project(place: DashboardHome, monkeypatch: pytest.MonkeyPatch, check: Callable[[PipeInput, Callable[[str], list[str]]], None], *, columns: int, rows: int, interval: float = 2) -> None:
     page = DashboardPage(report(place), color=False, interval=interval)
     with terminal(monkeypatch, None, columns=columns, rows=rows) as screen, ThreadPoolExecutor(max_workers=1) as driver:
