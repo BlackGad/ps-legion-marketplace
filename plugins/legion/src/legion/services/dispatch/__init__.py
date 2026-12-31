@@ -14,7 +14,7 @@ from legion.services.dispatch._journal import (
     read_recent_dispatches,
     reconcile,
     record_update_stop,
-    run_just_finished,
+    run_closed_since,
 )
 from legion.services.dispatch._runner import (
     CollectResult,
@@ -43,7 +43,7 @@ __all__ = [
     "reconcile",
     "record_update_stop",
     "run_dispatch",
-    "run_just_finished",
+    "run_closed_since",
     "start",
     "wait",
 ]

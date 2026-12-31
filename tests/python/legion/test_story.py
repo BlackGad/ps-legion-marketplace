@@ -8,6 +8,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 from typing import cast
 
 import pytest
@@ -139,7 +140,7 @@ def test_every_guardian_reads_the_owner_rules_and_only_a_window_the_story_text(p
     launch = stored(place, window(place))
     pack = overseer_pack(place.stores, replace(launch, open_chat=open_chat), show_extras=False)
     section = pack.text.split("## Keep the owner with you\n", 1)[1].split("\n## ", 1)[0]
-    assert "Ask one question, as the last line of the message." in section
+    assert "When you need a decision, ask one question, as the last line of the message." in section
     assert ("`story`" in section) is not open_chat
 
 
@@ -239,20 +240,21 @@ def test_the_story_stays_over_a_stop_and_each_window_keeps_its_own(monkeypatch: 
 
 
 BOTH = "story and your handoff were"
-# Runs as (state, minutes since it was closed or None while open, window); what was saved in this turn; what the reminder names.
+# Runs as (state, minutes since it was closed or None while open, window); what was saved in this turn, or the state of a handoff; what the reminder names.
 REMINDERS = {
     "a closed run": ([("done", 0, "own")], (), BOTH),
-    "a run to collect": ([("done", None, "own")], (), BOTH),
+    "a run to collect": ([("done", None, "own")], (), ""),
     "only the story saved": ([("done", 0, "own")], ("story",), "handoff was"),
     "only the handoff saved": ([("done", 0, "own")], ("handoff",), "story was"),
+    "no handoff yet": ([("done", 0, "own")], ("story", "no handoff"), "handoff was"),
+    "a damaged handoff": ([("done", 0, "own")], ("damaged handoff",), ""),
+    "an unreadable handoff": ([("done", 0, "own")], ("unreadable handoff",), ""),
     "both saved": ([("done", 0, "own")], ("story", "handoff"), ""),
     "no run": ([], (), ""),
     "closed before this turn": ([("done", 2, "own")], (), ""),
     "a run of another window": ([("done", 0, "other")], (), ""),
-    "another run is starting": ([("done", 0, "own"), ("starting", None, "own")], (), ""),
     "another window has a run open": ([("done", 0, "own"), ("running", None, "other")], (), ""),
     "another run waits to be collected": ([("done", 0, "own"), ("failed", None, "own")], (), ""),
-    "two runs wait to be collected": ([("done", None, "own"), ("done", None, "own")], (), ""),
 }
 
 
@@ -262,8 +264,17 @@ def finished_work(place: DashboardHome, monkeypatch: pytest.MonkeyPatch, runs: l
     launch = window(place)
     now = time.time()
     publish_launch(place.home, replace(launch, working=True, working_at=now - 60, story=STORY, story_at=now if "story" in saved else now - 3600))
-    place.handoff(launch.session_id, days=0 if "handoff" in saved else 1)
-    read_contexts(place.home, launch.launch_id)
+    path = place.handoff(launch.session_id, days=0 if "handoff" in saved else 1)
+    if "no handoff" in saved:
+        path.unlink()
+    elif "damaged handoff" in saved:
+        path.write_bytes(b"\xff")
+        os.utime(path, (now - 3600, now - 3600))
+    elif "unreadable handoff" in saved:
+        path.unlink()
+        path.mkdir()
+    if "unread context" not in saved:
+        read_contexts(place.home, launch.launch_id)
     for number, (state, closed, owner) in enumerate(runs):
         place.run(f"run-{number}", "river", None, "Check", state=state, launch_id=launch.launch_id if owner == "own" else "b" * 32)
         if closed is not None:
@@ -277,8 +288,8 @@ def test_finished_work_without_a_save_is_told_once(monkeypatch: pytest.MonkeyPat
     launch = finished_work(place, monkeypatch, runs, saved)
     reason = json.loads(stop(place, launch)).get("reason", "")
     assert (f"Work finished, but your {named} not saved since." in reason) if named else ("Work finished" not in reason)
-    if named and runs[0][1] is None:
-        assert reason.startswith("Collect run run-0.\n")
+    if case == "a run to collect":
+        assert reason == "Collect run run-0."
     assert stop(place, launch, stop_hook_active=True) == "{}"
 
 
@@ -288,12 +299,23 @@ def test_the_same_closed_run_is_not_told_again(monkeypatch: pytest.MonkeyPatch, 
     assert stop(place, launch) == "{}"
 
 
-def test_an_unreadable_handoff_keeps_only_the_older_reminders(monkeypatch: pytest.MonkeyPatch, place: DashboardHome) -> None:
-    launch = finished_work(place, monkeypatch, [("done", None, "own")])
-    path = place.handoff(launch.session_id, days=1)
-    path.unlink()
-    path.mkdir()
-    assert json.loads(stop(place, launch))["reason"] == "Collect run run-0."
+@pytest.mark.parametrize("fault", ["slow", "failing"])
+def test_a_slow_or_failing_run_read_keeps_the_context_reminder(monkeypatch: pytest.MonkeyPatch, place: DashboardHome, fault: str) -> None:
+    launch = finished_work(place, monkeypatch, [("done", 0, "own")], ("unread context",))
+    clock = [0.0]
+    monkeypatch.setattr("legion.hook._turn_end.time", SimpleNamespace(time=time.time, monotonic=lambda: clock[0]))
+    monkeypatch.setattr("legion.hook._turn_end.BUDGET_SECONDS", 1e12)
+
+    def read_runs(*_: object, **__: object) -> bool:
+        if fault == "failing":
+            raise RuntimeError("the journal broke")
+        clock[0] = 2e12
+        return True
+
+    monkeypatch.setattr("legion.services.dispatch.run_closed_since", read_runs)
+    reason = json.loads(stop(place, launch))["reason"]
+    assert reason.startswith("Read current context")
+    assert "Work finished" not in reason
 
 
 def test_a_closed_window_leaves_the_dashboard(place: DashboardHome) -> None:

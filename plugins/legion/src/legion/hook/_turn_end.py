@@ -98,8 +98,6 @@ def _decide(stores: Stores, environment: Mapping[str, str], deadline: float, lau
     reasons = [reason] if (reason := attention_reason(found)) else []
     if time.monotonic() >= deadline:
         return {}
-    if unsaved := _unsaved_reason(stores.sessions, launch, deadline):
-        reasons.append(unsaved)
     context_messages = ""
     try:
         launch_place = find_place(launch.repo, home) if launch.repo.is_dir() else None
@@ -111,24 +109,28 @@ def _decide(stores: Stores, environment: Mapping[str, str], deadline: float, lau
         pass  # A context error still permits an attention reminder.
     if context_messages and time.monotonic() < deadline:
         reasons.append(context_messages)
+    # Last, so that its failure or a spent budget drops only this line.
+    if (unsaved := _unsaved_reason(stores.sessions, launch, deadline)) and time.monotonic() < deadline:
+        reasons.append(unsaved)
     return {"decision": "block", "reason": "\n".join(reasons)} if reasons else {}
 
 
 # Work finished and the story or the handoff was not saved since the last turn boundary. A failed read says nothing.
 def _unsaved_reason(sessions: SessionStore, launch: GuardianLaunch, deadline: float) -> str:
-    from legion.services.dispatch import DispatchError, run_just_finished
+    from legion.services.dispatch import run_closed_since
 
     since, busy_seconds = launch.working_at, min(0.25, deadline - time.monotonic())
     if not since or busy_seconds <= 0:
         return ""
     try:
-        if not run_just_finished(sessions.home, guardian=launch.guardian, launch_id=launch.launch_id, since=since, busy_seconds=busy_seconds):
+        if not run_closed_since(sessions.home, guardian=launch.guardian, launch_id=launch.launch_id, since=since, busy_seconds=busy_seconds):
             return ""
         handoff = sessions.read_handoff(launch.session_id)
-        if handoff.text is None:
+        if handoff.state in ("damaged", "unreadable"):
             return ""
-        saved = {"story": launch.story_at, "handoff": handoff.path.stat().st_mtime}
-    except (DispatchError, OSError, ValueError):
+        # A handoff that does not exist yet was not saved.
+        saved = {"story": launch.story_at, "handoff": 0 if handoff.state == "missing" else handoff.path.stat().st_mtime}
+    except Exception:
         return ""
     if not (missing := [name for name, at in saved.items() if at <= since]):
         return ""
