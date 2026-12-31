@@ -1578,17 +1578,20 @@ def test_a_conversation_that_read_two_projects_marks_both(place: DashboardHome) 
     assert text.count("Fitting the form") == 2
 
 
-def test_a_new_conversation_of_an_old_session_has_only_its_own_projects(place: DashboardHome) -> None:
+@pytest.mark.parametrize("first_closed", [False, True])
+def test_a_new_conversation_of_an_old_session_has_only_its_own_projects(place: DashboardHome, first_closed: bool) -> None:
     place.guardian("River")
     shop, blog = place.project("shop"), place.project("blog")
-    session = place.chat("river", "Payment page", shop, minutes=70)
+    session = place.chat("river", "Payment page", shop, minutes=70 if first_closed else 5)
     place.chat("river", "Payment page", blog, session=session)
+    place.handoff(session.id, "- Which cards should we accept?")
 
     data = read(place)
 
-    (conversation,) = data.guardians[0].conversations
-    assert conversation.projects == [blog]
+    assert {tuple(chat.projects) for chat in data.guardians[0].conversations} == ({(blog,)} if first_closed else {(shop,), (blog,)})
     assert [project(data, name).under_work for name in ("shop", "blog")] == [False, False]
+    (need,) = data.needs
+    assert (need.text, need.project) == ("Which cards should we accept?", repo_key(blog) if first_closed else None)
 
 
 def test_a_conversation_is_open_while_its_launcher_runs(place: DashboardHome) -> None:
