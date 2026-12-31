@@ -2,7 +2,7 @@
 
 **Built** for local Codex, Copilot CLI and Claude Code members on Windows, macOS and Linux.
 
-[Antigravity CLI](antigravity.md#limits) runs only with Full access. Selecting Limited stops dispatch before the member starts.
+[Antigravity CLI](antigravity.md#limits) also supports both modes locally. Its Limited mode has been tried on macOS only.
 
 A [member](members.md) works without a person beside it. With Full access, one wrong command can reach everything the owner's login can reach. Limits narrow this for members on the owner's computer.
 
@@ -92,4 +92,4 @@ The answer sets `limited: true` when the script applies limits. Legion provides 
 
 The trials are recorded under [Codex](codex.md#limits), [Claude Code](claude-code.md#limits) and [Copilot CLI](copilot-cli.md#limits).
 
-Real members have tried Limited on Windows and Linux. Limited is available on macOS, where real builds have yet to be tried.
+Real members have tried Limited with these three tools on Windows and Linux. For the macOS trials, see [Antigravity CLI](antigravity.md#limits).

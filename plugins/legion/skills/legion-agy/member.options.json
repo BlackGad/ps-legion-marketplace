@@ -2,7 +2,7 @@
   "properties": {
     "mode": {
       "default": "Full access",
-      "description": "Only Full access works. Antigravity CLI cannot keep a Limited member inside its folders yet.",
+      "description": "A Limited member cannot run commands. Use it for reviews and small edits.",
       "enum": [
         "Full access",
         "Limited"

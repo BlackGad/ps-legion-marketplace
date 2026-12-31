@@ -21,12 +21,20 @@ The owner installs the CLI and runs `agy login`. One [fixed profile](tools.md#on
 
 For `agy usage --json`, the helper forwards stdout on success and checks stderr for the sign-out message only on exit 1. The reader shows each group's weekly and five-hour windows, including percentages without reset times. Empty groups add no rows. Group names do not identify individual models for a dispatch block.
 
+## Options
+
+Both modes set `useG1Credits` to false through `--settings`. Full access adds the run as a workspace with `--add-dir <run>` and skips prompts with `--dangerously-skip-permissions`. It assumes a trusted login. There is no verified per-run switch to disable separately configured plugins or MCP servers.
+
 ## Limits
 
-Only Full access runs. It gives the member the owner's rights, adds the run with `--add-dir <run>`, skips prompts with `--dangerously-skip-permissions` and sets `useG1Credits` to false through `--settings`. There is no verified per-run switch to disable separately configured plugins or MCP servers.
+Limited keeps only the checkout as a workspace. Legion sets `"agentMode": ""` to select Default mode. Since 1.5.7, even `-p` uses Auto mode by default. Since 1.5.16, Auto can create files outside the workspace without asking. Setting `toolPermission` to `request-review` alone leaves Auto on.
 
-Dispatch refuses Limited before starting a member, whether the choice is global or saved for Antigravity. In macOS trials, agy 1.6.7 blocked commands and writes to the run root, `/tmp` and its own folder. It still wrote outside the grants in the user's temporary folder, in `/var/tmp` and in new folders under the home folder and `~/git`.
+Legion uses `request-review`, sets `allowNonWorkspaceAccess` to false, rejects ambiguous folder patterns and leaves the ask list empty.
 
-Setting `allowNonWorkspaceAccess` to false, specifying `trustedWorkspaces` and giving the run its own `TMPDIR` did not prevent those writes. Named denials worked, but denying `write_file(*)` overrode even explicit grants. Setting `toolPermission` to `strict` blocked every read even with `read_file(*)` allowed. See [issue #687](https://github.com/BlackGad/ps-legion-marketplace/issues/687).
+- Allow `read_file` for the run and both packaged skill folders.
+- Allow `write_file` only for the run's `repo`, `out` and `tmp` folders present in `writable`. Folder rules include descendants. Extra readable folders and package caches receive no grants.
+- Deny `command(*)`, `mcp(*)`, `read_url(*)` and `execute_url(*)`.
 
-A refused command still produced exit 0, JSON status `SUCCESS` and empty stderr. Check the report for refused actions.
+**Trials.** On macOS, agy 1.6.7 edited the checkout, wrote a report and created a file in the run's temporary folder. It refused new files in the run root, the home folder and a subfolder, `/var/tmp`, the user's temporary folder and `/tmp`. It also refused an outside overwrite, a link in the checkout pointing outside and a path containing `..`. A refused command let the run continue and the member reported it.
+
+**Known gap.** A [refused write](https://github.com/google-antigravity/antigravity-cli/issues/794) ends the run with exit 0 and no report. Check `denied_actions` in the saved stdout (`<log>.member-stdout`) and the permission named on stderr. Windows and Linux remain untried. [Issue #687](https://github.com/BlackGad/ps-legion-marketplace/issues/687) tracks the open points.

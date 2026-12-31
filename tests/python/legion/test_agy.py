@@ -39,3 +39,18 @@ def test_full_access_and_resume(monkeypatch: pytest.MonkeyPatch, capsys: pytest.
     monkeypatch.setattr("sys.stdin", StringIO(json.dumps(request | {"resume": "previous"})))
     with pytest.raises(SystemExit, match="resume"):
         runpy.run_path(script, run_name="__main__")
+
+
+def test_limited_permissions() -> None:
+    member = runpy.run_path(str(tool_file("agy", "member.py")))
+    run = Path("/run")
+    writes = [str(run / name) for name in ("repo", "out", "tmp")]
+    request = {"run": str(run), "member_skills": ["/skills"], "model": None, "resume": None, "readable": ["/python"], "writable": [*writes, f"{run}-cache"]}
+    plan = member["start"](request, member["MemberOptions"](mode="Limited"))
+    assert plan["limited"]
+    args = plan["args"]
+    settings = json.loads(args[args.index("--settings") + 1])
+    assert settings["agentMode"] == ""
+    rules = settings["permissions"]
+    assert set(rules["allow"]) == {f"read_file({run})", "read_file(/skills)", *(f"write_file({path})" for path in writes)}
+    assert "--add-dir" not in args

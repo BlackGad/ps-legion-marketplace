@@ -13,5 +13,5 @@ In member mode, follow only the [member contract](../legion-member/SKILL.md) and
 
 - Follow the [installation](references/install.md) and [account](references/accounts.md) guides for setup.
 - Check [capacity by model group](references/limits.md) before choosing the account.
-- Full access gives the member the owner's rights. Choose another tool for a task that requires Limited.
+- Use Limited for reviews and small edits. Full access gives the member the owner's rights.
 - Use the [run guide](references/run.md) to dispatch and verify a fresh local task. Choose another tool for a Guardian, container, worker, Foundry deployment or continued session.
