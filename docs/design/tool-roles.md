@@ -72,7 +72,7 @@ Every tool with the member role can run on this computer. Legion checks the capa
 | A tool that only runs a task and exits | No section | Yes |
 | A desktop app | `wake` when it has a way, otherwise no capability | No section |
 
-See [desktop apps](#desktop-apps) for what they still need.
+[Antigravity CLI](antigravity.md) has only the member section and no placement capabilities. See [desktop apps](#desktop-apps) for what they still need.
 
 ## How Legion finds skills
 

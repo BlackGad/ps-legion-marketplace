@@ -1,11 +1,11 @@
-# Local Antigravity reviews
+# Local Antigravity members
 
-Choose a [registered account](accounts.md) for a fresh local review. Even a local review sends material to Google. Confirm the owner may share the commit, brief and attachments. Keep confidential material out. The review runs with the owner's host rights and no operating system isolation. Personal hooks and plugins can run independently of the CLI permissions.
+Use the [dispatch checklist](../../legion-overseer/references/task-loop.md#dispatch-checklist) and the [frozen review route](../../legion-overseer/references/reviews.md#frozen-review-route). Choose a [registered account](accounts.md) and a fresh dispatch. Omit `resume`. If the owner chose a model, pass its CLI name, for example `gemini-4-neon-low`.
 
-Use `dispatch` with `mode` set to `review` and a pinned `commit`. Omit `resume`. Include any required history and strategy in the brief. Name attachments by inbox basename. Ask for findings with file and line references and any blocked reads. Request only a Markdown final answer. Legion supplies no skills, hooks or MCP to this reviewer.
+Legion starts `agy -p` in the private checkout with closed input, `--add-dir` for the run, `--output-format json` and `--no-server`. The prompt names the staged brief and the two packaged skill files. The member reads repository rules and writes `../out/report.md`. There is no fallback from the JSON response.
 
-Admission checks the [CLI version](install.md) before reservation. The runner then checks sign-in before quota or staging. It runs `agy login --status` silently for up to five seconds. Only exit 0 proceeds. For exit 1, ask the owner to [sign in](accounts.md). Other failures leave login status unknown and stop the run.
+- **Full access** uses `--dangerously-skip-permissions`. Nobody is present to approve prompts.
+- **Limited** grants reads of the run, packaged skills and extra readable folders and file writes in the supplied writable folders. It denies commands, MCP and URL tools. Ask another member to run checks. Legion commits Limited build changes.
+- Both modes set `useG1Credits` to false in `--settings` and request no self-update with `AGY_CLI_DISABLE_AUTO_UPDATE=true`. Keep Legion MCP and plugins out of the fixed login. The launch has no verified switch to disable independently configured integrations.
 
-Legion starts `agy` in the empty `out/` directory with a 30-minute print timeout. The session allows reads of the brief, checkout and supplied inbox. It denies writes, commands and URL access, disables slash commands and leaves paid credits off. Legion publishes the final Markdown answer only when `agy` exits successfully with empty or whitespace-only stderr and returns one UTF-8 JSON object of at most 8 MiB with status `SUCCESS` and a nonblank `response` string. A denial or warning on stderr fails the review. A valid report can still describe blocked operations.
-
-If you supply `model`, use a slug from `agy models`. Legion passes it unchanged and makes one attempt.
+[Settle and close](../../legion-overseer/references/task-loop.md#settle-and-close) the dispatch. Inspect the written report and changes. A denied action can still produce exit 0, `SUCCESS` and empty stderr. Tell the owner what could not be done. Follow the [limit procedure](../../legion-overseer/references/task-loop.md#when-an-account-hits-a-limit) when capacity runs out.

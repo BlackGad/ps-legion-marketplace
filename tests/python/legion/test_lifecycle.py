@@ -386,9 +386,10 @@ def test_first_account_guidance(lifecycle: Lifecycle, monkeypatch: pytest.Monkey
         "Next: add your first account\n"
         "  An account lets Legion use one AI subscription that you sign in to yourself.\n\n"
         "  Tools you can use\n"
-        "    claude   Claude Code  Legion can install it\n"
-        f"    codex    Codex        {'Found on this computer' if found else 'Legion can install it'}\n"
-        "    copilot  Copilot CLI  Legion can install it\n\n"
+        "    agy      Antigravity CLI  Install it first using https://antigravity.google/cli/install.sh.\n"
+        "    claude   Claude Code      Legion can install it\n"
+        f"    codex    Codex            {'Found on this computer' if found else 'Legion can install it'}\n"
+        "    copilot  Copilot CLI      Legion can install it\n\n"
         f"  {legion} account add <tool> <name>\n"
         f"  Example: {legion} account add {'codex codex' if found else 'claude claude'}-personal\n\n"
         "  Start the name with a lowercase letter. Use lowercase letters, digits and hyphens.\n"
@@ -460,7 +461,7 @@ def test_status_guides_first_run(lifecycle: Lifecycle, monkeypatch: pytest.Monke
     add = CliRunner().invoke(main, ["account", "add"])
     assert add.exit_code == 2
     guidance = add.stderr
-    assert "    fourth   Fourth CLI   Install it first using https://fixture.test/install.\n" in guidance
+    assert "    fourth   Fourth CLI       Install it first using https://fixture.test/install.\n" in guidance
     out = invoke("status").output
     ordered(out, "Next: add your first account", "Tools you can use", "Fourth CLI", "legion account add <tool> <name>", "Example: legion account add codex codex-personal")
     assert "No accounts yet." in out
@@ -1149,9 +1150,9 @@ def test_install_skips_copilot_stand_in_and_installs_legion(lifecycle: Lifecycle
     assert read_json(lifecycle.uv)["version"] == lifecycle.version
     if with_codex:
         lifecycle.assert_plugin("codex", lifecycle.outlander("codex"), lifecycle.version)
-        ordered(output, FIRST_ACCOUNT, "codex    Codex        Found on this computer", f"Example: {lifecycle.legion} account add codex codex-personal")
+        ordered(output, FIRST_ACCOUNT, "codex    Codex            Found on this computer", f"Example: {lifecycle.legion} account add codex codex-personal")
     else:
-        ordered(output, FIRST_ACCOUNT, "copilot  Copilot CLI  Install a supported version first.", lifecycle.add_form, INSTALL_DONE)
+        ordered(output, FIRST_ACCOUNT, "copilot  Copilot CLI      Install a supported version first.", lifecycle.add_form, INSTALL_DONE)
     assert output.splitlines()[-1] == INSTALL_DONE
 
 
@@ -1165,7 +1166,7 @@ def test_install_avoids_rejected_guardian_tools(lifecycle: Lifecycle, monkeypatc
 
     output = lifecycle.install().output
 
-    ordered(output, "skip: claude (could not verify the Claude Code version on PATH)", FIRST_ACCOUNT, "claude   Claude Code  Install a supported version first.", lifecycle.add_form)
+    ordered(output, "skip: claude (could not verify the Claude Code version on PATH)", FIRST_ACCOUNT, "claude   Claude Code      Install a supported version first.", lifecycle.add_form)
     if len(rejected) == 1:
         assert f"Example: {lifecycle.legion} account add codex codex-personal" in output
     else:
@@ -1307,7 +1308,7 @@ def test_install_skips_unusable_copilot_on_every_run(lifecycle: Lifecycle, monke
         if attempt:
             assert "Nothing to do." in output
         ordered(output, "Checking the Copilot CLI version on PATH...", f"skip: copilot ({reason})", hint)
-        ordered(output, FIRST_ACCOUNT, "copilot  Copilot CLI  Install a supported version first.", lifecycle.add_form, INSTALL_CURRENT if attempt else INSTALL_DONE)
+        ordered(output, FIRST_ACCOUNT, "copilot  Copilot CLI      Install a supported version first.", lifecycle.add_form, INSTALL_CURRENT if attempt else INSTALL_DONE)
         assert not lifecycle.outlander("copilot").exists()
         assert read_json(lifecycle.uv)["version"] == lifecycle.version
 

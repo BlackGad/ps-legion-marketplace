@@ -4,7 +4,7 @@ This spec says what any agent tool must be and do for Legion, how to tell
 whether a tool fits, and how to add one. What one tool supports is
 declared in its own skill, and the design of each tool says how it does it:
 [Claude Code](claude-code.md), [Codex](codex.md) and
-[Copilot CLI](copilot-cli.md).
+[Copilot CLI](copilot-cli.md), plus [Antigravity CLI](antigravity.md) for local members.
 
 **Built.** The manifest describes each role. Starts and wakes go through
 the skill's scripts, and the Options page changes the tool's options. See
@@ -79,7 +79,7 @@ interactive session then do not apply. See
 | An interactive session started in the selected folder, with a way to deliver a first prompt | Overseer | Yes | Legion starts it in that folder and the skill passes `start overseer`, which asks the model to call the `overseer` tool. |
 | A headless mode: runs one task and exits without prompts | Member | Yes | No. A run that waits for approval never ends. |
 | The agent writes the report file named in its prompt | Member | Yes | No. Legion collects that file or the start reply's fallback. |
-| An exit status that tells failure from success | Member | Yes | No. A tool that exits 0 after a refused action reports success. |
+| An exit status that tells failure from success | Member | Yes | Check the report for individual refusals even on success. See the [Antigravity gap](antigravity.md#limits). |
 | A version reply to `--version` | Both | No | Install skips the version check and no minimum version can be enforced. |
 | A quota reply from a process | Both | No | Point the reader at a command that exits without a window, such as the install check, and report `no limit readout`. Capacity shows as unknown, which does not block dispatch. |
 | A rules file the tool reads by itself | Both | No | The agent must read repository instructions without help; Legion never writes imports. |
@@ -140,7 +140,7 @@ dispatch and quota records. A fixed tool with a plugin must declare
 | --- | --- |
 | Tool | The agent program Legion works through, whatever its form. |
 | Skill | The one folder in the plugin that describes a tool to Legion and to agents. |
-| Account | The owner's login in one tool, with its own profile folder and one place where it runs. See [Accounts](#accounts). |
+| Account | The owner's login in one tool, with a dedicated or fixed profile and one place where it runs. See [Accounts](#accounts). |
 | Profile | The account's folder. The tool finds it through `configEnv` or uses its fixed folder. |
 | Overseer | The interactive session that talks to the owner, plans and dispatches. |
 | Member | An unattended run that does one task in a private checkout and writes a report ([member boundary](members.md)). |
@@ -290,8 +290,8 @@ back to a fresh run silently.
 
 ## Accounts
 
-An account is the owner's login in one tool. It has its own profile
-folder and one place where it runs: this machine, a container or an SSH
+An account is the owner's login in one tool. It has a dedicated or fixed
+profile and one place where it runs: this machine, a container or an SSH
 worker. A tool with a profile variable can have many accounts side by side, for example two
 logins on two subscriptions.
 
@@ -372,7 +372,7 @@ holds each tool's version banner instead of reading the descriptor.
 | Case | What Legion does |
 | --- | --- |
 | Tool missing | Launch and dispatch refuse with "`<tool>` is not installed" and the fixing command. A limits check reports "tool missing". |
-| Tool too old | With a version banner, install and update check the command on `PATH`; for plugin tools. When it is too old or unreadable, they skip the accounts that use it and go on with accounts that register their own command. Dispatch checks the member's executable and refuses with "older than `<minimum>`; update it and dispatch again", or "cannot read the version". |
+| Tool too old | For plugin tools with a version banner, install and update check the command on `PATH`. When it is too old or unreadable, they skip the accounts that use it and go on with accounts that register their own command. Dispatch checks the member's executable and refuses with "older than `<minimum>`; update it and dispatch again", or "cannot read the version". |
 | Role not declared | Automatic selection skips the account. An explicit request is refused: "cannot oversee this repository" or "cannot run as a member". |
 | Account in another place | A launch or direct run on a container or SSH account is refused, naming where it runs. |
 | Signed out | The detailed limits list shows the reason. For a container or worker account with a live check, the runner stops before staging and names `legion account signin <id>`. |
@@ -650,8 +650,9 @@ if __name__ == "__main__":
 - [ ] **Report.** A real run writes the report at the given path and
   exits. Not built: turning the tool's own result envelope into the
   report after exit.
-- [ ] **Exit status.** A refused action must give a nonzero exit. Not
-  supported: a tool that exits 0 after failing.
+- [ ] **Exit status.** Check that failed runs exit nonzero. If a run succeeds
+  with a refused action, the member must report it. Document the gap and
+  ask for refusals in the first prompt. See [member limits](safety.md).
 - [ ] **Resume** *(optional)*. `resume` carries the session ID recorded
   for the earlier dispatch. Echo it in `session` and pass it to the tool;
   or set `memberResume` and supply a fresh UUID. Without it: refuse resume
@@ -733,9 +734,9 @@ authority. Roles: **O** overseer, **M** member, **O, M** both.
 | `hooks.threadEvidence` | A session event reports a conversation ID | O | `[field, value, idField]`. Separate matching values with `\|`. The latest matching event records the ID, except that a `startup` event or an event without a source only fills an empty record. |
 | `displayName` | Full tool name | O, M | Owner-facing name in setup and version messages. Defaults to the tool ID. |
 | `mcpClientAliases` | MCP client reports a name outside its tool ID | O | Extra lowercase names for identifying an open chat. The name matches the tool ID or alias exactly, or starts with it followed by a space or hyphen. |
-| `accountColor`, `accountColor16` | Account colours | O | RGB colour and its 16-colour equivalent. The console uses them for the tool's account names and dots. |
+| `accountColor`, `accountColor16` | Account colours | O, M | RGB colour and its 16-colour equivalent. The console uses them for the tool's account names and dots. |
 | `versionBanner`, `versionCheckArgs` | Version check | O, M | Pattern with `{version}` for the `--version` reply; flags before `--version`. Without it, install skips the version probe of the command on `PATH`. |
-| `minimumMemberVersion` | Older releases lack a feature | O, M | For plugin tools install and update check the command on `PATH` against it. dispatch checks the member's executable. Needs `versionBanner`. |
+| `minimumMemberVersion` | Older releases lack a feature | O, M | For plugin tools install and update check the command on `PATH` against it. Dispatch checks the member's executable. Needs `versionBanner`. |
 | `identityEnvironment.prefixes`, `identityEnvironment.reserved`, `identityEnvironment.clearOnLaunch` | Tool reads identity from the environment | O, M | `prefixes`: names removed from this tool's launches; account probes remove every tool's prefixes. `reserved` and `clearOnLaunch`: names removed from every launch. |
 | `identityEnvironment.defaults` | Optional | O, M | Fixed environment values for tool processes including probes, applied after identity filtering. |
 | `identityEnvironment.configVariable`, `identityEnvironment.directory`, `identityEnvironment.probeDefaults` | Probe needs a scratch identity | O, M | A second identity variable set to a scratch folder named `directory` during probes, and fixed values for probes. |
@@ -889,6 +890,6 @@ shipped catalog and wheel.
 - [Tool roles, scripts and options](tool-roles.md) for the approved role
   sections, script calls and options.
 - How each supported tool does it: [Claude Code](claude-code.md),
-  [Codex](codex.md) and [Copilot CLI](copilot-cli.md).
+  [Codex](codex.md) and [Copilot CLI](copilot-cli.md), plus [Antigravity CLI](antigravity.md) for local members.
 - [The member boundary](members.md) for what a member may reach.
 - [Commands and answers](commands.md) for the shell bridge.

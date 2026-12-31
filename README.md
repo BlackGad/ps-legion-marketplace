@@ -36,7 +36,7 @@ The overseer is a role. The one who plays it for you is a **Guardian**: a lastin
 
 ### Work keeps moving across subscriptions
 
-Start with one subscription of a supported tool: today Claude Code, Codex CLI or Copilot CLI, with more on the way. When you have others, bring them too. The overseer balances tasks between them by fit, room left and cost, so when one account runs low the work simply goes on elsewhere. Providers and models mix freely in one team.
+Start with a Claude Code, Codex CLI or Copilot CLI subscription. Antigravity CLI can join as a local member. When you have others, bring them too. The overseer balances tasks between them by fit, room left and cost, so when one account runs low the work simply goes on elsewhere. Providers and models mix freely in one team.
 
 In Legion, a subscription you signed in to is an **account**. An account on this computer also stays an ordinary command line tool. You can open it yourself, for example to sign in again or add a plugin. [Run an account's tool directly](docs/reference.md#run-an-accounts-tool-directly)
 
@@ -141,7 +141,7 @@ These are things you can run into. Your flow may go differently from what you ex
 Legion grows with the way I work. Next on the road:
 
 - **More channels:** Microsoft Teams and Slack next to Telegram.
-- **More tools and models:** Google's Antigravity CLI, OpenCode and models that run on your own computer.
+- **More tools and models:** OpenCode and models that run on your own computer.
 
 ## Security
 

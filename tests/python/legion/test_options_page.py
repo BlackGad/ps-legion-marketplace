@@ -759,7 +759,7 @@ def test_many_letters_are_deleted_in_parts(tmp_path: Path, clock: Clock) -> None
 
 
 def test_start_page_opens_options(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    with terminal(monkeypatch, None, rows=30) as screen, ThreadPoolExecutor(max_workers=1) as driver:
+    with terminal(monkeypatch, None, rows=36) as screen, ThreadPoolExecutor(max_workers=1) as driver:
         pipe = cast(PipeInput, get_app_session().input)
 
         def walk() -> None:

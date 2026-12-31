@@ -14,7 +14,7 @@ Use the [remember guide](remember.md) to save durable owner choices. Read `~/.le
 | `member_mode` | `Full access` or `Limited` supplies `mode` to local members of every tool that offers it. Custom omits the field and uses each tool's choice. Saved member modes accept the same two words. The owner changes Access under Local members on the Options page. |
 | `agents[].id` | Account operations, `legion --account <id>` and member runs select the account by id. |
 | `agents[].tool` | Tool discovery chooses account, Foundry and launch adapters. |
-| `agents[].configDir` | The account launch, Foundry adapters and root installer select the account folder. Use a concrete folder, never `default`. |
+| `agents[].configDir` | The account launch, Foundry adapters and root installer select the account folder. Use a concrete folder, never `default`. For a fixed profile without a plugin, this path only identifies the account. |
 | `agents[].command` | Optional. The account's own CLI program for a local subscription account. Set it in the account record with the owner's approval. |
 | `agents[].worker` | Omit for local or set to `local`. Use `container` for the packaged default or `container:<name>` for an environment approved in the host repository. Both use a dedicated container profile. Follow the [named container rules](https://github.com/BlackGad/ps-legion-marketplace/blob/main/docs/reference.md#named-container-base). For SSH, name an enrolled alias. Qualify SSH aliases named `local` or `container` with `ssh:`. |
 | `agents[].provider.kind` | Foundry runner selects provider dispatch; only Foundry is implemented. |
@@ -37,8 +37,8 @@ For tool operations read `skills/legion-<agent.tool>/SKILL.md`; stop if missing.
 
 ## Account setup
 
-Create a local account with `legion account add <tool>`. It gets a fresh folder at `~/.legion/agents/<id>`. Never read credentials or test sign-in. Only the owner logs in, using the printed `legion account signin <id>` command to open the tool with the account folder set. Use the matching tool's account guide for commands.
+Create a local account with `legion account add <tool>`. A tool with a profile variable gets a fresh folder at `~/.legion/agents/<id>`. Never read credentials or test sign-in. Only the owner logs in, using the printed `legion account signin <id>` command to open the tool with its selected or fixed profile. Use the matching tool's account guide for commands.
 
-Each local account needs a registered marketplace and an enabled Legion plugin in its recorded config folder. Use [setup and approval](create.md) for missing CLIs, a missing registration or a disabled plugin. Use the update flow to change versions.
+A local account whose tool declares a plugin needs a registered marketplace and an enabled Legion plugin in its recorded config folder. Use [setup and approval](create.md) for missing CLIs, a missing registration or a disabled plugin. Use the update flow to change versions.
 
 For an SSH account, follow the [remote account commands](create.md#ssh-worker-accounts) and the [Remote workers checklist](https://github.com/BlackGad/ps-legion-marketplace/blob/main/docs/reference.md#remote-workers).

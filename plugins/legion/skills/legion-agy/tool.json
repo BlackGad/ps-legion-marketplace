@@ -1,17 +1,25 @@
 {
   "schemaVersion": 1,
-  "id": "agy", "displayName": "Antigravity CLI", "command": "agy",
-  "roles": ["member"],
-  "signinArgs": ["login"], "loginFiles": {},
+  "id": "agy",
+  "displayName": "Antigravity CLI",
+  "command": "agy",
+  "accountColor": "#64B878", "accountColor16": "green",
+  "member": {"script": "member.py", "options": "member.options.json", "capabilities": []},
+  "signinArgs": ["login"],
+  "loginFiles": {},
   "foundry": null,
-  "hooks": {"hint": ""},
+  "hooks": {"hint": "", "rulesFile": "AGENTS.md"},
   "install": {
-    "check": ["agy", "--version"], "hint": "curl -fsSL https://antigravity.google/cli/install.sh | bash",
+    "check": ["agy", "--version"],
+    "hint": "Install Antigravity CLI with https://antigravity.google/cli/install.sh",
     "windows": null,
-    "macos": {"needs": [], "commands": [], "docs": "curl -fsSL https://antigravity.google/cli/install.sh | bash"},
-    "linux": {"needs": [], "commands": [], "docs": "curl -fsSL https://antigravity.google/cli/install.sh | bash"}
+    "macos": {"needs": [], "commands": [], "docs": "https://antigravity.google/cli/install.sh"},
+    "linux": {"needs": [], "commands": [], "docs": "https://antigravity.google/cli/install.sh"}
   },
-  "minimumMemberVersion": "1.5.30",
+  "minimumMemberVersion": "1.6.7",
   "versionBanner": "{version}(?:\\r?\\n)?",
-  "identityEnvironment": {"prefixes": ["GEMINI_", "GOOGLE_", "AGY_"]}
+  "identityEnvironment": {
+    "prefixes": ["GEMINI_", "GOOGLE_", "AGY_"],
+    "defaults": {"AGY_CLI_DISABLE_AUTO_UPDATE": "true"}
+  }
 }

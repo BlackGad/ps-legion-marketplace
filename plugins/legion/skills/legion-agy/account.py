@@ -1,0 +1,3 @@
+INTERACTIVE_MODES = ()
+NONINTERACTIVE_MODES = {"-p", "--print"}
+PROFILE = None

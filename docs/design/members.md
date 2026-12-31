@@ -29,7 +29,7 @@ that every new tool would otherwise need.
 
 | Input | Holds |
 | --- | --- |
-| Staged brief | A request to read to the end, an explicit new-task notice on resume, the member's context pack (fixed boundaries, safety defaults and the member and tool skills, by installed name on local and SSH workers or by absolute image path in containers), the report destination, and the task with its plan and any owner rulings |
+| Staged brief | A request to read to the end, an explicit new-task notice on resume, the member's context pack (fixed boundaries, safety defaults and the member and tool skills, by installed name on local and SSH workers or by absolute image path in containers, with the launch prompt giving packaged paths to local members without plugins), the report destination, and the task with its plan and any owner rulings |
 | Attachments | Read-only copies of files the overseer names in the dispatch, and of the [artifacts](work-items.md) of the run's task, milestone and goal, in the folder that `LEGION_INBOX` points to. A missing one is named in the receipt and stops nothing |
 | Its checkout | The repository at the admitted commit, with the repository's own rules and design files |
 
@@ -112,7 +112,9 @@ environment, so either one alone is enough to apply the boundary.
 
 - **Launch without the Legion server.** The member script of each tool starts
   it without Legion's MCP server, on fresh and resumed launches in every
-  placement. Overseer launches keep the server.
+  placement. Overseer launches keep the server. For [Antigravity](antigravity.md#limits),
+  Legion installs no server. Keep separately configured Legion integrations
+  out of that login. Limited denies MCP calls.
 - **Bridge.** `legion mcp` refuses member startup, help and tool calls
   before selecting a home, reading an input file or running a tool.
 - **One refusal for every command.** The root `legion` group refuses a
