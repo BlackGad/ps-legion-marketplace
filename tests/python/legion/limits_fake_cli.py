@@ -11,7 +11,8 @@ from pathlib import Path
 from fake_log import append_json_line
 from waiting import WaitTimeoutError, eventually
 
-# Publish readiness only after closing the PID file. Readers never need to open the marker.
+HANG_SECONDS = 20
+# The PID file itself is the ready signal. Publish it only after closing it.
 SLEEPER = """
 import os, sys, time
 from pathlib import Path
@@ -20,8 +21,8 @@ pid = Path(sys.argv[1])
 part = pid.with_suffix(".part")
 part.write_text(str(os.getpid()), encoding="utf-8")
 part.replace(pid)
-pid.with_suffix(".ready").touch()
-time.sleep(60)
+time.sleep(float(sys.argv[2]))
+pid.with_name("outlived").touch()
 """
 
 
@@ -70,8 +71,10 @@ def metadata(name: str, fixture: str) -> int:
         response = responses[method]
         if response == "hang":
             marker = Path(setting("LOG")) / "grandchild.pid"
-            subprocess.Popen([sys.executable, "-c", SLEEPER, str(marker)])
-            time.sleep(60)  # wait-ok: emulate a hung metadata request until the probe times out
+            subprocess.Popen([sys.executable, "-c", SLEEPER, str(marker), str(HANG_SECONDS)])
+            eventually(marker.is_file, "fake metadata grandchild to publish its PID")
+            time.sleep(HANG_SECONDS)  # wait-ok: give a surviving fake time to mark the failed cleanup
+            marker.with_name("outlived").touch()
             return 1
         if isinstance(response, str):
             output.write(response.encode("utf-8") + b"\n")
@@ -149,12 +152,12 @@ def main() -> int:
     if name == "git" and not own_setting(name, "EXIT") and not own_setting(name, "SLEEP"):
         (Path(sys.argv[2]) / ".git").mkdir()
         return 0
-    if own_setting(name, "SLEEP"):
+    if sleep_seconds := own_setting(name, "SLEEP"):
         marker = Path(setting("LOG")) / "grandchild.pid"
-        subprocess.Popen([sys.executable, "-c", SLEEPER, str(marker)], start_new_session=bool(own_setting(name, "DETACH")))
+        subprocess.Popen([sys.executable, "-c", SLEEPER, str(marker), sleep_seconds], start_new_session=bool(own_setting(name, "DETACH")))
         with suppress(WaitTimeoutError):
             eventually(marker.is_file, "fake CLI grandchild PID file", timeout=20)
-        time.sleep(float(own_setting(name, "SLEEP")))  # wait-ok: model an unresponsive CLI for the configured duration
+        time.sleep(float(sleep_seconds))  # wait-ok: model an unresponsive CLI for the configured duration
     if own_setting(name, "STDOUT"):
         sys.stdout.write(Path(own_setting(name, "STDOUT")).read_text(encoding="utf-8"))
     if own_setting(name, "STDERR"):

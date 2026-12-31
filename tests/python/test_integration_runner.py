@@ -5,14 +5,18 @@ import shutil
 import subprocess
 import sys
 import time
+from collections.abc import Callable
 from pathlib import Path
+from queue import Empty, Queue
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import Mock, call
 
 import pytest
+from probe_fakes import wait_for_reply
 from waiting import eventually
 
-from legion.core._process import process_started_at
+from legion.core._process import process_started_at, same_start_time
 
 
 RUNNER = Path(__file__).resolve().parents[1] / "integration" / "run.py"
@@ -940,9 +944,41 @@ for line in sys.stdin:
         continue
     result = {"thread": {"id": "t1"}} if message["method"] == "thread/start" else {}
     if message["method"] == "mcpServerStatus/list":
+        with open("lists.jsonl", "a", encoding="utf-8") as log:
+            log.write(json.dumps(message["params"]) + "\\n")
         result = {"data": [{"name": "legion", "runtimeStatus": STATUS}]}
     print(json.dumps({"id": message["id"], "result": result}), flush=True)
 """
+
+
+class ProbeReplies(Queue[dict[str, Any] | Exception]):
+    def get(self, block: bool = True, timeout: float | None = None) -> dict[str, Any] | Exception:
+        assert timeout is not None
+        assert 0 <= timeout <= 3
+        if timeout == 0:
+            raise Empty
+        read = super().get
+        return wait_for_reply(lambda: read(block=False))
+
+
+@pytest.fixture
+def advance_probe_clock(monkeypatch: pytest.MonkeyPatch) -> Callable[[float], None]:
+    now = 0.0
+
+    def advance(seconds: float) -> None:
+        nonlocal now
+        now += seconds
+
+    def stop(process: subprocess.Popen[str]) -> None:
+        with monkeypatch.context() as cleanup:
+            cleanup.setattr(runner, "time", time)
+            stop_process_tree(process)
+
+    stop_process_tree = runner.stop_process_tree
+    monkeypatch.setattr(runner, "time", SimpleNamespace(monotonic=lambda: now, sleep=advance))
+    monkeypatch.setattr(runner, "stop_process_tree", stop)
+    monkeypatch.setattr(runner, "queue", SimpleNamespace(Queue=ProbeReplies, Empty=Empty))
+    return advance
 
 
 def probe(tmp_path: Path, script: str, seconds: float) -> list[dict[str, Any]]:
@@ -968,23 +1004,43 @@ def test_codex_probe_fails_on_unreadable_output(tmp_path: Path) -> None:
 
 
 @pytest.mark.integration
-def test_codex_probe_stops_at_one_deadline_and_ends_the_process_tree(tmp_path: Path) -> None:
+def test_codex_probe_stops_at_one_deadline_and_ends_the_process_tree(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, advance_probe_clock: Callable[[float], None]) -> None:
     # The fake ignores closed stdin and keeps a child alive, like an npm shim around a native server.
-    pid_file = tmp_path / "child.pid"
-    script = f"""
-import subprocess, sys, time
-child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)"])
-open({str(pid_file)!r}, "w").write(str(child.pid))
-for line in sys.stdin:
-    print('{{"method": "noise"}}', flush=True)
-time.sleep(120)
+    script = """
+import json, sys
+import subprocess
+from threading import Event
+child = subprocess.Popen([sys.executable, "-c", "from threading import Event; Event().wait(60)"])
+for _ in range(2):
+    print(json.dumps({"method": "noise", "child": child.pid}), flush=True)
+Event().wait(60)
 """
-    start = time.monotonic()
-    with pytest.raises(AssertionError, match="timed out"):
+    reads = 0
+    child_pid = 0
+    child_start = None
+
+    class NoisyReplies(ProbeReplies):
+        def get(self, block: bool = True, timeout: float | None = None) -> dict[str, Any] | Exception:
+            nonlocal reads, child_pid, child_start
+            assert timeout == 2 - reads
+            reads += 1
+            reply = super().get(block, timeout)
+            assert isinstance(reply, dict)
+            assert reply["method"] == "noise"
+            if child_start is None:
+                child_pid = reply["child"]
+                child_start = process_started_at(child_pid)
+                assert child_start is not None
+            advance_probe_clock(1)
+            return reply
+
+    monkeypatch.setattr(runner.queue, "Queue", NoisyReplies)
+    with pytest.raises(AssertionError, match="timed out in initialize"):
         probe(tmp_path, script, 2)
-    assert time.monotonic() - start < 40
-    child_pid = int(pid_file.read_text(encoding="utf-8"))
-    eventually(lambda: process_started_at(child_pid) is None, f"probe child {child_pid} to exit", timeout=5)
+    assert reads == 3
+    birth = child_start
+    assert birth is not None
+    eventually(lambda: (now := process_started_at(child_pid)) is None or not same_start_time(birth, now), f"probe child {child_pid} to exit", timeout=5)
 
 
 @pytest.mark.integration
@@ -997,10 +1053,10 @@ def test_codex_probe_retries_until_legion_appears(tmp_path: Path) -> None:
     ("status", "problem"),
     [("disabled", None), ("connected", "started the legion MCP server"), ("failed", "failed (failed)"), ("starting", "still starting")],
 )
+@pytest.mark.usefixtures("advance_probe_clock")
 def test_codex_member_probe_judges_the_listed_legion_server(tmp_path: Path, status: str, problem: str | None) -> None:
-    start = time.monotonic()
     servers = probe(tmp_path, f"STATUS = {status!r}" + FAKE_MEMBER_SERVER, 3)
     reason = runner.codex_member_legion_problem(servers)
     assert (reason is None) if problem is None else (problem in str(reason))
-    # A listed server that has settled ends the probe at once; only a starting one waits out the limit.
-    assert (time.monotonic() - start < 3) == (status != "starting")
+    requests = [json.loads(line) for line in (tmp_path / "lists.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert requests == [{"threadId": "t1", "serverName": "legion"}] * (3 if status == "starting" else 1)
