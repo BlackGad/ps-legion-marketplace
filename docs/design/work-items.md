@@ -13,8 +13,8 @@ Most work follows one goal and one milestone in it. But random ideas come all th
 - **Work item**: a goal, a milestone, a task or a backlog item. **Kind** says which one.
 - **Goal**: something big. **Milestone**: one big step. **Task**: one piece of a milestone, or a small request on its own.
 - **Backlog item**: something to come back to in the future.
-- **Pack**: a bunch of things that belong together, with one index. For example a report, its evidence, a picture and a list of links. One link, one note or one file is something *in* a pack. A new pack can start with its index alone and fill up later.
-- **Artifacts**: all the packs of a project or of a Guardian.
+- **Artifact**: a bunch of things that belong together, with one index. For example a report, its evidence, a picture and a list of links. One link, one note or one file is something *in* an artifact. A new artifact can start with its index alone and fill up later.
+- **Artifacts**: all of them for a project or a Guardian.
 - **Documents** shows the files under `docs/` in the project's last saved state.
 
 ## What happens with a request
@@ -23,7 +23,7 @@ Most work follows one goal and one milestone in it. But random ideas come all th
 2. **Quick action**: the Guardian does it. Only the result stays. A decision goes into the notes. A quick action can be undone and changes no code: anything that needs a review or a merge is at least a small change.
 3. **Thought for later**: a backlog item.
 4. **Small change**: a task without a milestone.
-5. **Research**: a task without a milestone, plus a pack with the report and evidence.
+5. **Research**: a task without a milestone, plus an artifact with the report and evidence.
 6. **Big idea**: a milestone without a goal. It has the same closing steps as every milestone.
 7. **Big idea that interrupts**: the same, and the work in hand is paused.
 
@@ -97,9 +97,9 @@ A proposal shows up to five choices and five waiting items with their reasons, w
 | `.legion/docs/` in a project's main checkout | The work on that project | Any Guardian |
 | `docs/` in the Guardian's folder of the Legion home | That Guardian, in every project and in none | That Guardian only |
 
-The last two hold packs. They are on this computer only and Legion keeps no copy, so deleting is final.
+The last two hold artifacts. They are on this computer only and Legion keeps no copy, so deleting is final.
 
-A pack is a folder with an `index.json`:
+An artifact is a folder with an `index.json`:
 
     .legion/docs/20260314-174455-ab12/
       index.json
@@ -111,52 +111,39 @@ A pack is a folder with an `index.json`:
 - The index alone is enough to start. Files can come later. There are no folders inside.
 - The index does not list the files. The folder is the truth, so a file put there by hand shows too, also one whose name starts with a dot.
 - A file's name is what the owner sees, so it must be a good name.
-- Links go in a Markdown file of the pack, as many as needed, each with words that say what it is.
-- A pack survives when its work item is closed. It can also exist without one.
-- Plans in `.legion/docs/plans/` are not packs.
+- Links go in a Markdown file of the artifact, as many as needed, each with words that say what it is.
+- An artifact survives when its work item is closed. It can also exist without one.
+- Plans in `.legion/docs/plans/` are not artifacts.
 
-**The index holds** `title` (required), `description`, `tags` and `pinned`. The description also says why the pack exists. When a Guardian sets tags, the tool shows the tags in use, so that the same tag is not written in three ways.
+**The index holds** `title` (required), `description`, `tags` and `pinned`. The description also says why the artifact exists. When a Guardian sets tags, the tool shows the tags in use, so that the same tag is not written in three ways.
 
-**Work holds its artifacts.** A goal, milestone, task or backlog item keeps `artifactIds`, an ordered list of project pack IDs. A write checks that a newly added ID exists; one that has gone later stays and blocks nothing. Pickup from the backlog hands the list on. The header of a history file holds one list: the item's own and those of everything inside. A read of one item names the artifacts of the item and of what it stands in, with full folder paths and file names, and the path of its notes file when it has one. No path is saved in a work item or pack. The read marks a gone or damaged one as missing. Listing a project artifact by ID names its users, including History. When a write files work, it identifies the available artifacts that no other work uses, including any artifacts inherited into the filed entry. A read problem leaves the list out.
+**Work holds its artifacts.** A goal, milestone, task or backlog item keeps `artifactIds`, an ordered list of project artifact IDs. A write checks that a newly added ID exists; one that has gone later stays and blocks nothing. Pickup from the backlog hands the list on. The header of a history file holds one list: the item's own and those of everything inside. A read of one item names the artifacts of the item and of what it stands in, with full folder paths and file names, and the path of its notes file when it has one. No path is saved in a work item or artifact. The read marks a gone or damaged one as missing. Listing a project artifact by ID names its users, including History. When a write files work, it identifies the available artifacts that no other work uses, including any artifacts inherited into the filed entry. A read problem leaves the list out.
 
-**One tool for agents, `artifacts`:** create, rename, delete and list packs and change their index. Add, rename, replace and remove files. Replacing swaps the whole file in one step: a reader sees the old file or the new one, and a failed replacement leaves the old one. On Windows, Legion leaves a read-only file in place when it tries to replace it. Secrets and private data do not belong in a pack.
+**One tool for agents, `artifacts`:** create, rename, delete and list artifacts and change their index. Add, rename, replace and remove files. Replacing swaps the whole file in one step: a reader sees the old file or the new one, and a failed replacement leaves the old one. On Windows, Legion leaves a read-only file in place when it tries to replace it. Secrets and private data do not belong in an artifact.
 
-**Two at once.** Each change takes the [repository guard](coordination.md#the-repository-guard), reads the pack again, changes only what was asked and saves. So a pin and a new title at the same moment both stay. Guardian packs use the same guard on the Legion home, and deleting a Guardian takes it too. An edit by hand does not take the guard.
+**Two at once.** Each change takes the [repository guard](coordination.md#the-repository-guard), reads the artifact again, changes only what was asked and saves. So a pin and a new title at the same moment both stay. Guardian artifacts use the same guard on the Legion home, and deleting a Guardian takes it too. An edit by hand does not take the guard.
 
-A file saved by hand under the same name during an add stays in place when the last check sees it. A save in the instant between the last check and the filesystem operation can still collide, including on a rename on Linux or macOS. Outside Git, a project is identified by its `.legion/` directory. Removing that directory by hand just before a pack change takes the guard can let the guard recreate it.
+A file saved by hand under the same name during an add stays in place when the last check sees it. A save in the instant between the last check and the filesystem operation can still collide, including on a rename on Linux or macOS. Outside Git, a project is identified by its `.legion/` directory. Removing that directory by hand just before an artifact change takes the guard can let the guard recreate it.
 
-**Which place.** The tool uses the project of the chat. With `scope: guardian` it uses the packs of the Guardian that calls. Legion takes that Guardian from the call ID, so there is no field for another Guardian's name.
+**Which place.** The tool uses the project of the chat. With `scope: guardian` it uses the artifacts of the Guardian that calls. Legion takes that Guardian from the call ID, so there is no field for another Guardian's name.
 
-**Another Guardian's packs.** A Guardian cannot list or change them with the tool, and cannot add a file from another Guardian's folder. It sends that Guardian a letter, with files if needed. Things for several Guardians go in a project. This keeps things in order. It is not a wall, because an agent can read the owner's files with its own tools. The owner sees all packs on the dashboard.
+**Another Guardian's artifacts.** A Guardian cannot list or change them with the tool, and cannot add a file from another Guardian's folder. It sends that Guardian a letter, with files if needed. Things for several Guardians go in a project. This keeps things in order. It is not a wall, because an agent can read the owner's files with its own tools. The owner sees all artifacts on the dashboard.
 
-**Damaged packs.** A pack with a missing or unreadable index, a folder or a link inside is named as a problem. Legion reads again after a short wait before reporting a problem, so a file swap during the first read can finish. The other packs still show. Legion changes or deletes it only after the owner or the Guardian has repaired the folder.
+**Damaged artifacts.** An artifact with a missing or unreadable index, a folder or a link inside is named as a problem. Legion reads again after a short wait before reporting a problem, so a file swap during the first read can finish. The other artifacts still show. Legion changes or deletes it only after the owner or the Guardian has repaired the folder.
 
 ## On the dashboard
 
 The selected project opens its Goals, Backlog, Artifacts and History pages in the terminal and browser. Goal, milestone and task details show the owner's words and any saved pause note.
 
-- Artifacts stands between Backlog and History below the selected project and shows its pack count. It also stands below the selected Guardian when the Guardian has a profile.
+- Artifacts stands between Backlog and History below the selected project and shows its artifact count. It also stands below the selected Guardian when the Guardian has a profile.
 - Small requests and milestones without a goal stand in the open, beside the goals.
-- A work item counts its packs as “1 artifact” or “2 artifacts” and lists their names under “Artifacts” in its details. The heading and names follow the milestones in goal details. In Backlog they come before the long text. History puts the closed item's own packs below its story. A pack's name there opens it on the Artifacts page. A dropped milestone in a goal has no count in the goal panel. Its packs stay on the Artifacts page.
-- All lists the project's packs with their dates, descriptions and tags. Pinned packs come first, with each group sorted by title.
-- The owner pins and unpins. In the terminal `P` switches the pin of the chosen pack. In the browser each pack has a star. A pinned star always shows. The others appear when the mouse is over the row or the keyboard is in it, and always on a touch screen. A Guardian pins when the owner says so.
-- Search works while you type. Both views compare the query, title, description and tags in lowercase NFC. Plain words look at title and description, and `#res` looks for tags starting with `res`. Every word must match. An open pack stays visible until you close it. When a search finds no pack, the page says “Nothing found.”
+- A work item counts its artifacts as “1 artifact” or “2 artifacts” and lists their names under “Artifacts” in its details. The heading and names follow the milestones in goal details. In Backlog they come before the long text. History puts the closed item's own artifacts below its story. An artifact's name there opens it on the Artifacts page. A dropped milestone in a goal has no count in the goal panel. Its artifacts stay on the Artifacts page.
+- All lists the project's artifacts with their dates, descriptions and tags. Pinned artifacts come first, with each group sorted by title.
+- The owner pins and unpins. In the terminal `P` switches the pin of the chosen artifact. In the browser each artifact has a star. A pinned star always shows. The others appear when the mouse is over the row or the keyboard is in it, and always on a touch screen. A Guardian pins when the owner says so.
+- Search works while you type. Both views compare the query, title, description and tags in lowercase NFC. Plain words look at title and description, and `#res` looks for tags starting with `res`. Every word must match. An open artifact stays visible until you close it. When a search finds no artifact, the page says “Nothing found.”
 - Documents lists the top-level folders first, then each top-level file. Each row shows its file count and opens the same file choices and preview as Artifacts. Search matches names and paths.
 
-**What can be shown**
-
-| Kind | Browser | Terminal |
-| --- | --- | --- |
-| Markdown | Formatted | Headings, bullets and tables below the file name |
-| Any other readable text: program code, JSON, YAML, XML, TOML, INI, scripts, diffs, logs, CSV | Supported languages get colours within their [length and time limits](dashboard.md#formatted-text). Logs and CSV are plain | As plain text |
-| Pictures, SVG | Shown | Enter opens the browser at the file |
-| Sound, video | A player that waits for play | Enter opens the browser at the file |
-| HTML | Its HTML and CSS, in a closed box | Enter opens the browser at the file |
-| Anything else, or too large | Name, size and the reason | The same for text. Pictures, sound, video and pages give the reason in the browser |
-
-Files are read when the owner opens them. The pack details list file names and sizes.
-
-An HTML page runs no scripts and gets no data from Legion, because an agent wrote it and it may hold text from the internet. [Dashboard](dashboard.md#files) says what the box keeps out and what it cannot.
+**What can be shown.** [Dashboard](dashboard.md#files) says how each kind of file is shown, the size limits and what happens to the rest. An HTML page runs no scripts and gets no data from Legion, because an agent wrote it and it may hold text from the internet.
 
 ## How it looks
 
@@ -249,19 +236,11 @@ The full list in the owner's order, with a date and up to two lines of the reaso
 
 ### Documents
 
-The list starts with the folders directly in `docs/`, followed by the files there. Each row gives its file count and says “last saved state”. Search by name or path with `/`. Every word must match. Open a row to see its files and their sizes. Names in deeper folders show their path within the selected folder. Open a file the same way as in a pack. Git lists the documents only while this page is open.
+The list starts with the folders directly in `docs/`, followed by the files there. Each row gives its file count and says “last saved state”. Search by name or path with `/`. Every word must match. Open a row to see its files and their sizes. Names in deeper folders show their path within the selected folder. Open a file the same way as in an artifact. Git lists the documents only while this page is open.
 
 ### Artifacts
 
-Enter or a click opens a pack in the preview with its file count, day, description and files. **Used by** lists the titles of work that holds it, including History. Each title opens its item. A selected file opens below the file choices. The preview starts closed.
-
-The Guardian page shows the same pack list and file details. Work item titles appear only in project packs.
-
-`[P]` switches the pin of the selected pack. In the browser, click its star.
-
-Press `/` to start a search. In the browser you can also click a tag to search for it. Left and Right change the terminal filter from the list. Enter moves from the open preview into its file choices. Esc steps back from the file and closes the preview.
-
-See the [terminal layout](visual-identity.md#artifacts-and-documents).
+[Dashboard](dashboard.md#files) says how artifacts open, preview, search and pin. See the [terminal layout](visual-identity.md#artifacts-and-documents).
 
 ### History
 

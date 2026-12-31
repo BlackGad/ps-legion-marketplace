@@ -60,34 +60,18 @@ def test_artifacts_of_task_milestone_and_goal_arrive_once_and_the_brief_lists_th
     notes = artifact(dispatch, "Notes", notes="notes")
     rules = artifact(dispatch, "Rules", rules="rules")
     roadmap(dispatch, task=[drawing], milestone=[notes, drawing], goal=[rules, notes])
-    named = tmp_path / "input.txt"
+    # A named file that holds the first agreed name, in other capitals.
+    named = tmp_path / "Agreed-1-ENTWURF--.html"
     named.write_text("named", encoding="utf-8")
     record = run(dispatch, "run-1", task_key=KEY, attachments=[named])
-    assert sorted(record["inbox_files"]) == ["agreed-1-Entwurf--.html", "agreed-2-notes.html", "agreed-3-rules.html", "input.txt"]
+    supplied = {"Agreed-1-ENTWURF--.html": "named", "agreed-2-Entwurf--.html": "drawing", "agreed-3-notes.html": "notes", "agreed-4-rules.html": "rules"}
+    assert record["inbox_files"] == {name: [text.encode().hex(), False] for name, text in supplied.items()}
     listed = [
-        f"`agreed-1-Entwurf--.html` (artifact {drawing}, file `{unicodedata.normalize('NFC', 'Entwurf-é')}.html`)",
-        f"`agreed-2-notes.html` (artifact {notes}, file `notes.html`)",
-        f"`agreed-3-rules.html` (artifact {rules}, file `rules.html`)",
+        f"`agreed-2-Entwurf--.html` (artifact {drawing}, file `{unicodedata.normalize('NFC', 'Entwurf-é')}.html`)",
+        f"`agreed-3-notes.html` (artifact {notes}, file `notes.html`)",
+        f"`agreed-4-rules.html` (artifact {rules}, file `rules.html`)",
     ]
     assert f"Agreed files are {', '.join(listed)}." in record["stdin"]
-
-
-def test_a_name_taken_by_a_named_file_in_any_capitals_gets_the_next_number(dispatch: DispatchBench, tmp_path: Path) -> None:
-    drawing = artifact(dispatch, "Drawing", page="new")
-    roadmap(dispatch, task=[drawing])
-    named = tmp_path / "Agreed-1-Page.html"
-    named.write_text("old", encoding="utf-8")
-    record = run(dispatch, "run-1", task_key=KEY, attachments=[named])
-    assert record["inbox_files"] == {"Agreed-1-Page.html": [b"old".hex(), False], "agreed-2-page.html": [b"new".hex(), False]}
-    assert f"Agreed files are `agreed-2-page.html` (artifact {drawing}, file `page.html`)." in record["stdin"]
-
-
-def test_the_brief_names_the_agreed_artifacts_that_were_not_supplied(dispatch: DispatchBench) -> None:
-    kept = artifact(dispatch, "Research", page="research")
-    roadmap(dispatch, task=[GONE], goal=[kept])
-    brief = run(dispatch, "run-1", task_key=KEY)["stdin"]
-    assert f"Agreed files are `agreed-1-page.html` (artifact {kept}, file `page.html`)." in brief
-    assert f"Agreed files not supplied: {GONE}." in brief
 
 
 def test_a_file_that_cannot_be_supplied_leaves_all_agreed_files_out(dispatch: DispatchBench, tmp_path: Path) -> None:
@@ -113,8 +97,12 @@ def test_missing_and_damaged_artifacts_are_named_and_the_others_arrive(dispatch:
     kept, damaged = artifact(dispatch, "Drawing", page="kept"), artifact(dispatch, "Damaged", page="x")
     (dispatch.repo / ".legion/docs" / damaged / "index.json").write_text("{", encoding="utf-8")
     roadmap(dispatch, task=[GONE, kept], milestone=[damaged])
-    assert admit_without_running(dispatch, "run-1", task_key=KEY).warning == f"Agreed files not supplied: {GONE}, {damaged}."
-    assert inbox(dispatch) == {"agreed-1-page.html": "kept"}
+    warning = f"Agreed files not supplied: {GONE}, {damaged}."
+    assert dispatch.admit("run-1", task_key=KEY).warning == warning
+    assert dispatch.wait("run-1").returncode == 0
+    record = dispatch.member_records()[-1]
+    assert record["inbox_files"] == {"agreed-1-page.html": [b"kept".hex(), False]}
+    assert f"Agreed files are `agreed-1-page.html` (artifact {kept}, file `page.html`).\n\n{warning}" in record["stdin"]
 
 
 @pytest.mark.parametrize("fault", ["damaged task", "no such task", "recased milestone folder"])

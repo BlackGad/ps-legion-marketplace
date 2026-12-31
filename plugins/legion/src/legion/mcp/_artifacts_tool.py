@@ -45,14 +45,14 @@ def _list_with_users(packs: Packs, identifier: str | None, project: Path | None)
 def add_artifacts_tool(server: FastMCP) -> None:
     @server.tool(
         description=(
-            "Keep related files together in packs for a project (scope repo, the default) or for yourself (scope guardian, without repo). "
-            "list gives pack IDs, exact file names, tags in use and the folder. Listing one pack also gives usedBy when the work can be read. "
+            "Keep related files together as artifacts of a project (scope repo, the default) or for yourself (scope guardian, without repo). "
+            "list gives artifact IDs, exact file names, tags in use and the folder. Listing one artifact also gives usedBy when the work can be read. "
             "create needs a title. set changes only the fields you pass. "
             "An empty description or tag list clears that field. add_file and replace_file take either an absolute local path or text. "
             "For text in add_file, also give a name. "
-            "All actions but list and create need id (list takes it to show one pack). rename_file, replace_file and remove_file need the file's exact name, "
+            "All actions but list and create need id (list takes it to show one artifact). rename_file, replace_file and remove_file need the file's exact name, "
             "rename_file also new_name; add_file with path may omit name. "
-            "Deleting, replacing or removing is final. Ask the owner before deleting a pack or removing a file. tag only continues a paged list."
+            "Deleting, replacing or removing is final. Ask the owner before deleting an artifact or removing a file. tag only continues a paged list."
         ),
         annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=True, openWorldHint=False),
     )
@@ -77,7 +77,7 @@ def add_artifacts_tool(server: FastMCP) -> None:
         caller = ctx.caller
         folder = Path(repo) if repo is not None else chat_folder(caller)
         if scope == "guardian" and repo is not None:
-            raise ValueError("A Guardian's own packs belong to no project. Leave out repo, or use scope repo.")
+            raise ValueError("A Guardian's own artifacts belong to no project. Leave out repo, or use scope repo.")
         home = ctx.stores.home
         if action != "list" or scope == "guardian":
             caller = require_launch(caller, folder if scope == "repo" else None)

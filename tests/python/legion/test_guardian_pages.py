@@ -316,9 +316,9 @@ def test_the_delete_question_counts_the_packs_and_stops_at_new_ones(tmp_path: Pa
         return True
 
     monkeypatch.setattr(_guardian_page, "confirm_danger", confirm)
-    with pytest.raises(ValueError, match=rf"^New packs since the question: {late.name}\. Start again to review them\.$"):
+    with pytest.raises(ValueError, match=rf"^New artifacts since the question: {late.name}\. Start again to review them\.$"):
         GuardianPage(Stores(tmp_path), color=False).delete("river", "River")
-    assert messages[0].last_line == "Its 1 pack is deleted too. This cannot be undone."
+    assert messages[0].last_line == "Its 1 artifact is deleted too. This cannot be undone."
     assert profile.is_file()
     assert shown.is_dir()
     assert late.is_dir()

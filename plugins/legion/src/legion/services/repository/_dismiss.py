@@ -245,7 +245,7 @@ def dismiss(repo: Path, sessions: SessionStore, yes: bool, *, caller: GuardianLa
     packs = project_packs(repo)
     shown_packs = packs.ids()
     if shown_packs:
-        pack_label = "Pack" if len(shown_packs) == 1 else "Packs"
+        pack_label = "Artifact" if len(shown_packs) == 1 else "Artifacts"
         click.echo(f"{pack_label} deleted with it: {len(shown_packs)}.")
     if (legion / ".git").exists():
         click.echo("Warning: this repository's legion history in .legion/ is deleted with it.")

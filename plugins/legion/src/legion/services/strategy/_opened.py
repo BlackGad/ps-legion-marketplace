@@ -6,22 +6,17 @@ from pathlib import Path
 from typing import cast
 
 from legion.core._strategy_models import (
-    BacklogItem,
     BacklogList,
-    ClosedItem,
-    Goal,
     GoalShow,
-    Milestone,
     ShownArtifact,
-    Task,
 )
 
 # _packs imports the strategy package, so take the module here and look inside it when called.
 from legion.services.artifacts import _packs
-from legion.services.strategy._read import artifact_owner
+from legion.services.strategy._read import ArtifactUser, artifact_owner
 
 
-def with_artifacts[Report: (GoalShow, BacklogList)](repo: Path, report: Report, chain: Sequence[Goal | Milestone | Task | BacklogItem | ClosedItem]) -> Report:
+def with_artifacts[Report: (GoalShow, BacklogList)](repo: Path, report: Report, chain: Sequence[ArtifactUser]) -> Report:
     packs = _packs.project_packs(repo)
     shown = []
     for item in chain:

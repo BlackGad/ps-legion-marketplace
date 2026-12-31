@@ -2455,6 +2455,6 @@ def test_artifacts_distinguish_an_empty_and_unreadable_folder(tmp_path: Path, li
     count = "Not known" if linked else "0"
     assert next(entry.badge.text for entry in book.entries if entry.id == selection) == count
     assert result["texts"][result["texts"].index("Artifacts") + 1] == count
-    message = "The packs folder is a link. Use a real folder." if linked else "No artifacts yet."
+    message = "The artifacts folder is a link. Use a real folder." if linked else "No artifacts yet."
     assert message in drawn_view(book.view(selection))
     assert message in result["texts"]
