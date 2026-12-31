@@ -27,7 +27,6 @@ if TYPE_CHECKING:
 
 CONFIG_ENV = "CLAUDE_CONFIG_DIR"
 LABEL = "Claude"
-PLAN_LABELS = {"free": "Free", "pro": "Pro", "max": "Max", "team": "Team", "enterprise": "Enterprise"}
 _SESSION = ("5h", "five_hour", "session")
 _WEEKLY = ("7d", "seven_day", "weekly", "weekly_all")
 TABLE_WINDOWS = [_SESSION, _WEEKLY, []]

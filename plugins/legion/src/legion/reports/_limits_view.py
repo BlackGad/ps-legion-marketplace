@@ -191,7 +191,7 @@ def _subscription_title(report: AccountLimits, descriptor: ToolDescriptor | None
         name = display.LABEL
         level = (report.plan or "").strip().casefold()
         plan = getattr(display, "PLAN_LABELS", {}).get(level)
-        if plan is None and report.tool == "codex":
+        if plan is None:
             plan = " ".join(level.replace("_", " ").split()).capitalize()
         if plan:
             return f"{name} {plan}"
