@@ -48,8 +48,6 @@ from legion.services.stores import Stores
 from legion.services.strategy import _activity
 
 SILENCE_SECONDS = 15 * 60
-# The detached runner has nobody to try again for it, so it waits longer for a busy journal.
-RUNNER_BUSY_SECONDS = 60
 
 
 class CollectResult(BaseModel):
@@ -94,13 +92,18 @@ def _placement(home: Path, id: str, launch: Mapping[str, str]) -> Placement | No
 
 
 def run_dispatch(sessions: SessionStore, id: str, *, monotonic: Callable[[], float] = time.monotonic) -> int:
+    with _journal.runner_waits():
+        return _run_claimed(sessions, id, monotonic)
+
+
+def _run_claimed(sessions: SessionStore, id: str, monotonic: Callable[[], float]) -> int:
     home = sessions.home
-    row = _journal.get(home, id, busy_seconds=RUNNER_BUSY_SECONDS)
+    row = _journal.get(home, id)
     pid = os.getpid()
     claimed = False
     if row is not None:
         started = psutil.Process(pid).create_time()
-        claimed = _journal.claim(home, id, pid, started, busy_seconds=RUNNER_BUSY_SECONDS)
+        claimed = _journal.claim(home, id, pid, started)
     if row is None or not claimed:
         print(f"dispatch {id} could not claim the run", file=sys.stderr)
         return 0
@@ -218,7 +221,7 @@ def _stage(home: Path, request: Mapping[str, str], launch: _exchange.Launch, pla
 
 def _finish_exchange(home: Path, id: str, pid: int, state: str, reason: str, *, settlement_cleanup: bool = False, clear_pending: bool = False) -> int:
     print(reason, file=sys.stderr, flush=True)
-    finished = _journal.finish(home, id, pid, state, exit_code=None, reason=reason, settlement_cleanup=settlement_cleanup, clear_pending=clear_pending, busy_seconds=RUNNER_BUSY_SECONDS)
+    finished = _journal.finish(home, id, pid, state, exit_code=None, reason=reason, settlement_cleanup=settlement_cleanup, clear_pending=clear_pending)
     if not finished:
         print(f"dispatch {id} could not record the outcome because the runner no longer holds the claim", file=sys.stderr)
         return 1
@@ -366,7 +369,6 @@ def _settle(
                 checkout=checkout,
                 settlement_cleanup=True,
                 result_collected=True,
-                busy_seconds=RUNNER_BUSY_SECONDS,
             ):
                 return False
         note(f"dispatch: collected {id} {state}")

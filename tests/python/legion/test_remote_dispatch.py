@@ -13,6 +13,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing, suppress
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath, PureWindowsPath
+from types import ModuleType
 from typing import Any
 
 import psutil
@@ -864,20 +865,21 @@ def test_lost_start_reply_still_imports_checked_commit_and_attachment(bench: Ben
 
 
 @pytest.mark.integration
-def test_finished_member_keeps_its_result_while_the_journal_is_locked(bench: Bench, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize(("owner", "moment"), [(_runner, "collect_result"), (_journal, "finish"), (_journal, "clear_cleanup")])
+def test_finished_member_keeps_its_result_while_the_journal_is_locked(bench: Bench, monkeypatch: pytest.MonkeyPatch, owner: ModuleType, moment: str) -> None:
     bench.reserve()
     monkeypatch.setattr(_journal, "BUSY_SECONDS", 0.05)
     path = _home.dispatch_journal(bench.home)
-    finish = _journal.finish
+    step = getattr(owner, moment)
     with closing(sqlite3.connect(path, isolation_level=None, check_same_thread=False)) as holder:
         releaser = threading.Timer(0.5, holder.commit)
 
-        def finish_while_locked(*args: Any, **kwargs: Any) -> bool:
+        def while_locked(*args: Any, **kwargs: Any) -> Any:
             holder.execute("BEGIN IMMEDIATE")
             releaser.start()
-            return finish(*args, **kwargs)
+            return step(*args, **kwargs)
 
-        monkeypatch.setattr(_journal, "finish", finish_while_locked)
+        monkeypatch.setattr(owner, moment, while_locked)
         try:
             assert run_dispatch(SessionStore(bench.home), ID) == 0
         finally:
