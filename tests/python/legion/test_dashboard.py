@@ -2800,6 +2800,58 @@ def test_terminal_backlog_preview_follows_rows_and_closes_on_filter(place: Dashb
     terminal_project(place, monkeypatch, check, columns=width, rows=28)
 
 
+def test_terminal_opens_backlog_when_project_pages_are_still_loading(place: DashboardHome, monkeypatch: pytest.MonkeyPatch) -> None:
+    shop = place.project("shop")
+    write_json(shop / f".legion/state/backlog/{GOAL}.json", item(GOAL, "First idea", "open", origin="owner", reason="Fixture reason"))
+    project_id = repo_key(shop)
+    release = Event()
+    read = DashboardPage.read
+
+    def read_project(page: DashboardPage, address: str = "") -> WidgetBook:
+        if address == project_id:
+            assert release.wait(timeout=5)
+        return read(page, address)
+
+    monkeypatch.setattr(DashboardPage, "read", read_project)
+
+    def check(pipe: PipeInput, see: Callable[[str], list[str]]) -> None:
+        see("❯ Now")
+        pipe.send_text("\x1b[D")
+        assert any(line.partition("│")[0].strip() == "Backlog" for line in see("❯ shop"))
+        pipe.send_text("\x1b[B\x1b[B\r")
+        assert any("Loading…" in line for line in see("❯ Backlog"))
+        release.set()
+        assert any("❯▤ First idea" in line for line in see("[All 1]"))
+
+    try:
+        terminal_project(place, monkeypatch, check, columns=100, rows=28)
+    finally:
+        release.set()
+
+
+def test_terminal_sidebar_still_moves_after_a_failed_project_read(place: DashboardHome, monkeypatch: pytest.MonkeyPatch) -> None:
+    project_id = repo_key(place.project("shop"))
+    read = DashboardPage.read
+
+    def read_project(page: DashboardPage, address: str = "") -> WidgetBook:
+        if address == project_id:
+            raise OSError("Fixture project read failed")
+        return read(page, address)
+
+    monkeypatch.setattr(DashboardPage, "read", read_project)
+
+    def check(pipe: PipeInput, see: Callable[[str], list[str]]) -> None:
+        see("Read failed.")
+        pipe.send_text("\x1b[D")
+        see("❯ shop")
+        pipe.send_text("\x1b[B")
+        see("❯   Goals")
+        pipe.send_text("\x1b[A")
+        see("❯ shop")
+
+    terminal_project(place, monkeypatch, check, columns=100, rows=28)
+
+
 def test_goals_filters_count_waiting_once(place: DashboardHome) -> None:
     shop = place.project("shop", "Spring shop", "Payment")
     seed_small_request(shop, status="planned")

@@ -400,7 +400,7 @@ class WidgetPage:
             if self.focus == "row":
                 self.focus = "box"
             self.follow = True
-        if box and (box.id == "history" or box.searchable) and self.focus == "box" and not self.opener:
+        if box and box.is_list and self.focus == "box" and not self.opener:
             self._focus_box(box.id, row=0)
         self._refresh(immediate=False)
 
