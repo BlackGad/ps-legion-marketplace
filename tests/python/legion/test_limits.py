@@ -40,6 +40,7 @@ from legion.core._launch_record import LAUNCH_ID
 from legion.core._process import process_started_at
 from legion.core._settings_io import load
 from legion.core._settings_models import Agent, ResolvedWorker, resolve_worker
+from legion.reports import _limits_view
 from legion.services import limits as limit_service
 from legion.services.accounts._account_command import account_command
 from legion.services.dispatch._remote_run import probe_worker_account
@@ -667,8 +668,21 @@ def test_cli_limits_displays_copilot_session_weekly_and_included_budgets(bench: 
     assert cells[2][1:4] == ["not started"] * 3
 
 
-@pytest.mark.parametrize(("plan", "heading"), [("business", "Codex Business"), ("self_serve_business_usage_based", "Codex Business (usage-based)"), ("unrecognized", "Codex")])
-def test_dashboard_limits_keep_one_box_per_subscription_and_omit_unknown_level(plan: str, heading: str) -> None:
+@pytest.mark.parametrize(
+    ("plan", "heading"),
+    [
+        (None, "Codex"),
+        ("business", "Codex Business"),
+        ("edu_plus", "Codex Edu plus"),
+        ("prolite", "Codex Pro Lite"),
+        ("promax", "Codex Pro Max"),
+        ("self_serve_business_prolite", "Codex Business Pro Lite"),
+        ("self_serve_business_usage_based", "Codex Business (usage-based)"),
+        ("enterprise_cbp_automation", "Codex Enterprise"),
+        ("enterprise_cbp_usage_based", "Codex Enterprise"),
+    ],
+)
+def test_dashboard_limits_keep_one_box_per_subscription_and_show_its_level(plan: str | None, heading: str) -> None:
     pool = ["cloud-b", "cloud-a", "desk", "box"]
     reports = [
         AccountLimits(account="separate", tool="copilot", running=0, state="unknown", rows=[]),
@@ -679,6 +693,18 @@ def test_dashboard_limits_keep_one_box_per_subscription_and_omit_unknown_level(p
     assert (shared.heading, separate.heading) == (heading, "Copilot")
     assert [account.name for account in shared.accounts] == ["desk", "box", "cloud-a", "cloud-b"]
     assert [account.name for account in separate.accounts] == ["separate"]
+
+
+@pytest.mark.parametrize("encoding", ["utf-8", "utf-16-le"])
+def test_dashboard_limits_refuse_tool_icons_with_dtds(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, encoding: str) -> None:
+    svg = tmp_path / "icon.svg"
+    svg.write_bytes('<!DOCTYPE svg [<!ENTITY label "Codex">]><svg xmlns="http://www.w3.org/2000/svg"><title>&label;</title></svg>'.encode(encoding))
+    monkeypatch.setattr(_limits_view, "tool_file", lambda _tool, _path: svg)
+    report = AccountLimits(account="codex-a", tool="codex", running=0, state="unknown", rows=[])
+
+    [subscription] = browser_limits([report], datetime.now(UTC), grouped=True)
+
+    assert subscription.icon is None
 
 
 def test_browser_limits_shows_block_for_an_exhausted_budget_without_a_column() -> None:

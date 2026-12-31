@@ -22,15 +22,12 @@ if TYPE_CHECKING:
 
 LABEL = "Codex"
 PLAN_LABELS = {
-    "free": "Free",
-    "go": "Go",
-    "plus": "Plus",
-    "pro": "Pro",
-    "team": "Team",
-    "business": "Business",
+    "prolite": "Pro Lite",
+    "promax": "Pro Max",
+    "self_serve_business_prolite": "Business Pro Lite",
     "self_serve_business_usage_based": "Business (usage-based)",
-    "enterprise": "Enterprise",
-    "edu": "Edu",
+    "enterprise_cbp_automation": "Enterprise",
+    "enterprise_cbp_usage_based": "Enterprise",
 }
 TABLE_WINDOWS = [["5h"], ["7d"], []]
 WINDOW_SCOPES = {"codex": None}

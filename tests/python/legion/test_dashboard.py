@@ -3398,6 +3398,51 @@ def test_terminal_limits_popup_covers_its_column_and_closes(
     terminal_project(place, monkeypatch, check, columns=104, rows=29, ready="codex-d", initial="\r")
 
 
+def test_terminal_limits_popup_covers_a_short_box_beside_a_tall_one(place: DashboardHome, monkeypatch: pytest.MonkeyPatch, terminal_limits: DashboardLimits) -> None:
+    assert terminal_limits.subscriptions is not None
+    short, tall, *_ = terminal_limits.subscriptions
+    assert len(short.accounts) == 1
+    tall.windows.insert(0, tall.windows[0].model_copy(update={"label": "5 hours"}))
+
+    def check(pipe: PipeInput, see: Callable[[str], list[str]]) -> None:
+        see("❯ Limits")
+        pipe.send_text("\x1b[B")
+        closed = see("╭─ ❯")
+        top, left = next((index, line.index("╭─ ❯")) for index, line in enumerate(closed) if "╭─ ❯" in line)
+        bottom = next(index for index in range(top, len(closed)) if closed[index][left : left + 1] == "╰")
+        assert closed[bottom][left + 38 :].startswith("╰")
+        pipe.send_text("\r")
+        opened = see("[Enter] Close  [Esc] Close")
+        assert [index for index in range(top, bottom + 1) if opened[index][left : left + 1] == "╰"] == [bottom]
+        assert [line[left + 36 :] for line in opened[top : bottom + 1]] == [line[left + 36 :] for line in closed[top : bottom + 1]]
+
+    terminal_project(place, monkeypatch, check, columns=104, rows=29, ready="codex-d", initial="\r")
+
+
+def test_terminal_limits_arrows_reach_the_end_of_a_shorter_row(place: DashboardHome, monkeypatch: pytest.MonkeyPatch, terminal_limits: DashboardLimits) -> None:
+    assert terminal_limits.subscriptions is not None
+    terminal_limits.subscriptions.extend(browser_limits([AccountLimits(account="codex-e", tool="codex", running=0, state="unknown", rows=[])], datetime.now(UTC)))
+
+    def check(pipe: PipeInput, see: Callable[[str], list[str]]) -> None:
+        def selected_account(account: str) -> None:
+            pipe.send_text("\r")
+            opened = see("[Enter] Close  [Esc] Close")
+            top, left = next((index, line.index("╭─ ❯")) for index, line in enumerate(opened) if "╭─ ❯" in line)
+            assert account in opened[top + 2][left : left + 36]
+            pipe.send_text("\x1b")
+            see("[Enter] Open")
+
+        see("❯ Limits")
+        pipe.send_text("\x1b[B\x1b[C\x1b[C")
+        selected_account("codex-c")
+        pipe.send_text("\x1b[B")
+        selected_account("codex-e")
+        pipe.send_text("\x1b[A")
+        selected_account("codex-b")
+
+    terminal_project(place, monkeypatch, check, columns=136, rows=29, ready="codex-e", initial="\r")
+
+
 @pytest.mark.parametrize("columns", [24, 32])
 def test_terminal_limits_popup_tracks_refresh_and_uses_the_available_height(
     place: DashboardHome,

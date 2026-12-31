@@ -189,7 +189,10 @@ def _subscription_title(report: AccountLimits, descriptor: ToolDescriptor | None
     with suppress(PackagedToolsError):
         display = load_limits(report.tool, "LABEL")
         name = display.LABEL
-        plan = getattr(display, "PLAN_LABELS", {}).get((report.plan or "").casefold())
+        level = (report.plan or "").strip().casefold()
+        plan = getattr(display, "PLAN_LABELS", {}).get(level)
+        if plan is None and report.tool == "codex":
+            plan = " ".join(level.replace("_", " ").split()).capitalize()
         if plan:
             return f"{name} {plan}"
     return name
@@ -317,9 +320,9 @@ def _icon(descriptor: ToolDescriptor | None) -> str | None:
             with tool_file(descriptor.id, descriptor.icon).open("rb") as file:
                 data = file.read(16385)
             svg = data.decode("utf-8")
-            if len(data) > 16384 or "<!DOCTYPE" in svg:
+            if len(data) > 16384 or "\x00" in svg or "<!DOCTYPE" in svg:
                 return None
-            if ElementTree.fromstring(svg).tag == "{http://www.w3.org/2000/svg}svg":  # noqa: S314 - Small SVGs only, with DTDs refused.
+            if ElementTree.fromstring(svg).tag == "{http://www.w3.org/2000/svg}svg":
                 return "data:image/svg+xml;base64," + b64encode(data).decode("ascii")
     return None
 

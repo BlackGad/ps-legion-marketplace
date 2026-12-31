@@ -566,7 +566,10 @@ class WidgetPage:
             boxes = grid.columns[0]
             side = _sidebar_width(width)
             count = boxes_per_row(grid, width - (side + 2 if side else 0))
-            index = boxes.index(box) + {"left": -1, "right": 1, "up": -count, "down": count}[key]
+            current = boxes.index(box)
+            index = current + {"left": -1, "right": 1, "up": -count, "down": count}[key]
+            if key == "down" and current // count < (len(boxes) - 1) // count:
+                index = min(index, len(boxes) - 1)
             if 0 <= index < len(boxes):
                 self._focus_box(boxes[index].id)
                 return
@@ -749,6 +752,10 @@ class WidgetPage:
             accounts = [*accounts[: room - 1], BoxRow(Cell(f"  and {len(accounts) - room + 1} more", role="muted"))]
         popup = draw([title, *accounts, *windows])
         if width >= 8:
+            # A blank line separates this row of boxes from the next row or widget.
+            end = next((index for index in range(anchor + 1, len(lines)) if not lines[index].plain), len(lines))
+            padding = Text("│" + " " * (width - 2) + "│")
+            popup[-1:-1] = [padding.copy() for _ in range(end - anchor - len(popup))]
             popup[0].stylize("hint")
             popup[-1].stylize("hint")
             for line in popup[1:-1]:
