@@ -1,4 +1,5 @@
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import cast
 from unicodedata import normalize
 
@@ -9,12 +10,13 @@ from legion.console import (
     Piece,
     View,
 )
-from legion.console._box import Box
+from legion.console._box import Box, ListFilter
 from legion.console._box_grid import BoxGrid
 from legion.console._box_row import BoxRow
+from legion.console._view import Markdown
 from legion.reports._dashboard_work import count
 from legion.reports._inbox_view import file_size
-from legion.services.artifacts._file_kinds import file_kind
+from legion.services.artifacts._file_kinds import file_icon, file_kind
 from legion.services.dashboard._models import Dashboard, ProjectDetails
 
 
@@ -26,6 +28,13 @@ class ArtifactRows:
     @property
     def count(self) -> str:
         return "Not known" if self.problems and not self.packs else str(len(self.packs))
+
+    @property
+    def filters(self) -> list[ListFilter]:
+        filters = [ListFilter("all", "All", len(self.packs))]
+        if pinned := sum(bool(pack["pinned"]) for pack in self.packs):
+            filters.append(ListFilter("pinned", "Pinned", pinned))
+        return filters
 
 
 PacksByItem = dict[str, list[dict[str, str]]]
@@ -69,13 +78,22 @@ def _work_titles(project: ProjectDetails) -> dict[str, str]:
 
 def artifact_rows(data: Dashboard) -> ArtifactRows:
     titles = _work_titles(data.project) if data.project else {}
+    today = datetime.now().date()
     rows = []
     for pack in cast(list[dict], data.artifacts.get("packs", [])):
         identifier = pack["id"]
         address = f"{data.artifact_owner}/artifacts/{identifier}"
-        files = [{**file, "kind": file_kind(file["name"]), "address": f"{address}/{file['name']}", "sizeText": file_size(file["size"])} for file in pack["files"]]
-        rows.append({**pack, "date": f"{identifier[:4]}-{identifier[4:6]}-{identifier[6:8]}", "address": address, "files": files, "workTitle": titles.get(pack.get("workItem", ""))})
-    return ArtifactRows(rows, cast(list[dict[str, str]], data.artifacts.get("problems", [])))
+        files = [{**file, "kind": file_kind(file["name"]), "icon": file_icon(file["name"]), "address": f"{address}/{file['name']}", "sizeText": file_size(file["size"])} for file in pack["files"]]
+        day = datetime.strptime(identifier[:15], "%Y%m%d-%H%M%S").replace(tzinfo=UTC).astimezone().date()
+        date = "today" if day == today else f"{day.day} {day:%B}" + (f" {day.year}" if day.year != today.year else "")
+        rows.append({**pack, "date": date, "address": address, "files": files, "fileCount": count(len(files), "file"), "usedBy": []})
+    reading = ArtifactRows(rows, cast(list[dict[str, str]], data.artifacts.get("problems", [])))
+    by_address = {pack["address"]: pack for pack in rows}
+    for item, links in packs_by_item(reading).items():
+        if title := titles.get(item):
+            for link in links:
+                by_address[link["address"]]["usedBy"].append(title)
+    return reading
 
 
 def document_rows(data: Dashboard) -> dict | None:
@@ -96,15 +114,20 @@ def document_rows(data: Dashboard) -> dict | None:
     }
 
 
-def _file_row(data: Dashboard, file: dict) -> ListPiece:
+def _file_row(data: Dashboard, file: dict, *, inline: bool = False) -> ListPiece:
     address = file["address"]
     label, size = Cell(file["name"]), Cell(file["sizeText"], role="muted")
     detail = None
     if file["kind"] in {"text", "markdown"}:
         opened = data.artifact_file
-        content = Cell(opened[2] or opened[1] or "") if opened and address == opened[0] else Cell("Loading…", role="muted")
-        detail = View([Lines([label, size, content])])
-    return ListPiece([], [[label, size]], right_state=True, opener=BoxRow(label, size, id=address, detail=detail, context=address))
+        if inline and opened and address == opened[0] and opened[1] is not None:
+            text = opened[1]
+            detail = View([Markdown(text) if file["kind"] == "markdown" else Lines(text.expandtabs(4).splitlines())])
+        else:
+            content = Cell(opened[2] or opened[1] or "") if opened and address == opened[0] else Cell("Loading…", role="muted")
+            detail = View([Lines([content] if inline else [label, size, content])])
+    shown = Cell("  ", parts=[label]) if inline else label
+    return ListPiece([], [[shown, size]], right_state=True, opener=BoxRow(label, size, id=address, detail=detail, context=address, inline=inline))
 
 
 def artifacts_view(data: Dashboard, reading: ArtifactRows) -> list[Piece]:
@@ -112,32 +135,33 @@ def artifacts_view(data: Dashboard, reading: ArtifactRows) -> list[Piece]:
     for pack in reading.packs:
         description, tags = pack.get("description") or "", pack["tags"]
         tag_line = " ".join("#" + tag for tag in tags)
-        notes = [Cell(text, role="muted") for text in (description, tag_line) if text]
-        title = Cell(pack["title"], role="title")
-        mark = Cell("★ ", role="strong") if pack["pinned"] else Cell()
-        lines: list[str | Cell] = [title, pack["date"], *notes]
-        if work := pack["workTitle"]:
-            lines.append(Cell(f"Belongs to · {work}", role="muted"))
-        detail: list[Piece] = [Lines(lines)]
-        detail.extend(_file_row(data, file) for file in pack["files"])
+        summary = "  ".join(filter(None, (" ".join(description.split()), tag_line)))
+        title = Cell(pack["title"])
+        meta = f"{pack['fileCount']} · {pack['date']}"
+        if pack["usedBy"]:
+            meta += " · belongs to " + ", ".join(pack["usedBy"])
+        detail: list[Piece] = [Lines([Cell(meta, role="muted"), Cell(description), Cell(), Cell("Files", role="strong")])]
+        detail.extend(_file_row(data, file, inline=True) for file in pack["files"])
+        if not data.artifact_file or all(file["address"] != data.artifact_file[0] for file in pack["files"]):
+            detail.append(Lines([Cell("Enter on a file shows it here.", role="muted")]))
         rows.append(
             BoxRow(
                 title,
-                Cell(pack["date"], role="muted"),
+                Cell(pack["fileCount"], role="muted"),
                 id=pack["address"],
-                notes=notes,
-                detail=View(detail),
-                mark=mark,
+                notes=[Cell("  " + summary, role="muted")],
+                fit_notes=True,
+                detail=View(detail, frame_title=title.text),
+                mark=Cell("★ " if pack["pinned"] else "  "),
                 search_text=normalize("NFC", f"{title.text} {description}".lower()),
                 tags=tuple(normalize("NFC", tag.lower()) for tag in tags),
+                list_tags=("all", "pinned") if pack["pinned"] else ("all",),
+                note_value=Cell(pack["date"], role="muted"),
             )
         )
     pieces: list[Piece] = [Lines([Cell(problem["message"], role="low")]) for problem in reading.problems]
-    boxes = []
-    if rows:
-        boxes.append(Box("artifacts", Cell("All"), rows))
-    elif not pieces:
-        pieces.append(Lines([], empty="No artifacts yet."))
+    empty = [] if pieces else [BoxRow(Cell("No artifacts yet.", role="muted"))]
+    boxes = [Box("artifacts", Cell("Artifacts"), rows or empty, Cell(reading.count), filters=reading.filters)]
     if (documents := document_rows(data)) is not None:
         folders = [
             BoxRow(Cell(folder["title"]), Cell(str(len(folder["files"])), role="muted"), id=folder["address"], detail=View([_file_row(data, file) for file in folder["files"]]))
@@ -146,6 +170,5 @@ def artifacts_view(data: Dashboard, reading: ArtifactRows) -> list[Piece]:
         message = documents["message"]
         intro = [Cell(message, role="muted")] if message else []
         boxes.append(Box("project-documents", Cell("Project documents"), folders, intro=intro, read_failed=documents["failed"]))
-    if boxes:
-        pieces.append(BoxGrid([boxes]))
+    pieces.append(BoxGrid([boxes]))
     return pieces

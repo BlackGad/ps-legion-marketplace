@@ -144,7 +144,7 @@ The selected project opens its Goals, Backlog, Artifacts and History pages in th
 
 | Kind | Browser | Terminal |
 | --- | --- | --- |
-| Markdown | Formatted | As plain text |
+| Markdown | Formatted | Headings, bullets and tables below the file name |
 | Any other readable text: program code, JSON, YAML, XML, TOML, INI, scripts, diffs, logs, CSV | Supported languages get colours within their [length and time limits](dashboard.md#formatted-text). Logs and CSV are plain | As plain text |
 | Pictures, SVG | Shown | Enter opens the browser at the file |
 | Sound, video | A player that waits for play | Enter opens the browser at the file |
@@ -246,51 +246,17 @@ The full list in the owner's order, with a date and up to two lines of the reaso
 
 ### Artifacts
 
-Enter or a click opens a pack in the side panel with its description, tags, open work item if known and files. Enter or a click on a file opens it in the same panel. Esc steps back to the pack. The panel starts closed.
+Enter or a click opens a pack in the preview with its file count, day, description, work names and files. A selected file opens below the file choices. The preview starts closed.
 
 The Guardian page shows the same pack list and file details. Work item titles appear only in project packs.
 
 `[P]` switches the pin of the selected pack. In the browser, click its star.
 
-Press `/` to start a search. In the browser you can also click a tag to search for it.
+Press `/` to start a search. In the browser you can also click a tag to search for it. Left and Right change the terminal filter from the list. Enter moves from the open preview into its file choices. Esc steps back from the file and closes the preview.
 
 Open a folder in Project documents to see its files. Open a file the same way as in a pack.
 
-```text
- Legion            │ shop › Artifacts                                                            Find: words or #tag
-                   │
-  All work       3 │ ╭─ All ──────────────────────────────────────────╮  ┏━ Three hosts compared ━━━━━━━━ 4 files ━┓
-                   │ │ ★ Market position                       20 Dec │  ┃ Which host costs less and makes         ┃
-  Projects         │ │   Who else sells this and what we do better.   │  ┃ backups.                                ┃
-  shop           2 │ │   #research                                    │  ┃ For the task Compare three hosts        ┃
-    Goals        5 │ │ ★ Payment design                        11 Dec │  ┃                                         ┃
-    Backlog      7 │ │   How paying by card works.                    │  ┃ Answer and recommendation.md  read here ┃
-    Artifacts    7 │ │   #design                                      │  ┃ Prices.json                   read here ┃
-    History     24 │ │   Cart review                            9 Dec │  ┃ How the backup works.mp4        browser ┃
-  blog             │ │   What the review found in the cart.           │  ┃ Speed test.html                 browser ┃
-                   │ │   #review                                      │  ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
-  Guardians        │ │   Gift card texts                       26 Dec │
-  River          2 │ │   Mails and texts for gift cards.              │
-  Stone          1 │ │   #design                                      │
-                   │ │   Test with real cards                  15 Dec │
-                   │ │   What to try before the shop opens.           │
-                   │ │   #review                                      │
-                   │ │❯  Three hosts compared                  28 Dec │
-                   │ │   Which host costs less and makes backups.     │
-                   │ │   #research                                    │
-                   │ │   Voice on the phone                    24 Dec │
-                   │ │   Can customers order by voice?                │
-                   │ │   #research #voice                             │
-                   │ ╰────────────────────────────────────────────────╯
-                   │ ╭─ Project documents ───────────────────────────╮
-                   │ │ docs/design                                 9 │
-                   │ │ docs/guides                                  3 │
-                   │ ╰────────────────────────────────────────────────╯
-                   │
-
-────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-[↑↓←→] Move  [Enter] Open  [/] Find  [P] Pin  [Esc] Back
-```
+See the [terminal layout](visual-identity.md#artifacts-and-documents).
 
 ### History
 

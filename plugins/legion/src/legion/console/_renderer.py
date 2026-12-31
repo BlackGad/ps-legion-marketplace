@@ -9,12 +9,13 @@ from unicodedata import category
 from rich.cells import cell_len, set_cell_size
 from rich.color import Color, ColorSystem
 from rich.console import Console
+from rich.markdown import Markdown as RichMarkdown
 from rich.style import Style
 from rich.text import Text
 from rich.theme import Theme
 
 from legion.console import _style
-from legion.console._box_drawing import draw_grid, fitted, padded
+from legion.console._box_drawing import draw_grid, fitted, frame_lines
 from legion.console._box_grid import BoxGrid
 from legion.console._cell import Cell
 from legion.console._danger_box import DangerBox
@@ -24,7 +25,7 @@ from legion.console._list_piece import ListPiece
 from legion.console._problem import Problem
 from legion.console._section import Section
 from legion.console._table import Table
-from legion.console._view import Gutter, View
+from legion.console._view import Gutter, Markdown, View
 
 _TEXT_BREAKS = str.maketrans(dict.fromkeys("\t\n\r\v\f\x1c\x1d\x1e\x85\u2028\u2029", " "))
 _THEME = Theme(_style.COLORS)
@@ -335,18 +336,27 @@ class Renderer:
         inner = Renderer(width=width, selected=self.selected)
         full_title = _text(view.frame_title, "box_title")
         title = fitted(full_title, width - 7)
-        top = Text("╭─ ", _style.BORDER).append(title).append(" " + "─" * (width - title.cell_len - 7) + " Esc ─╮", _style.BORDER)
         stop = len(view.pieces) - view.frame_tail
-        body = inner._draw_view(replace(view, frame_title="", pieces=view.pieces[:stop]), console, screen=screen)
+        body = inner._draw_view(replace(view, frame_title="", inline_detail=None, pieces=view.pieces[:stop]), console, screen=screen)
         if view.repeat_cut_title and title.plain != full_title.plain:
             body = [*inner._wrap(_text(view.frame_title), console), Text(), *body]
-        bottom = Text("╰" + "─" * (outer_width - 2) + "╯", _style.BORDER)
+        inline = None
+        if view.inline_detail:
+            label, opened = view.inline_detail
+            inline = _cell_text(label, console), inner._draw_view(opened, console, screen=screen)
         tail = [Text(), *self._draw_view(View(view.pieces[stop:]), console, screen=screen)] if view.frame_tail else []
-        return [top, *(Text("│ ", _style.BORDER).append(padded(line, width)).append(" │", _style.BORDER) for line in body), bottom, *tail]
+        return [*frame_lines(title, body, outer_width, inline), *tail]
 
     def _draw_view(self, view: View, console: Console, *, screen: bool) -> list[Text]:
         if view.frame_title and self.width and self.width >= 14:
             return self._draw_frame(view, console, self.width, screen=screen)
+        lines = self._draw_pieces(view, console, screen=screen)
+        if view.inline_detail:
+            label, opened = view.inline_detail
+            lines.extend([_cell_text(label, console), *self._draw_view(opened, console, screen=screen)])
+        return lines
+
+    def _draw_pieces(self, view: View, console: Console, *, screen: bool) -> list[Text]:
         lines: list[Text] = []
         headings: list[Text] = []
         previous = None
@@ -364,6 +374,11 @@ class Renderer:
                 lines.extend(self._draw_list(piece, console))
             elif isinstance(piece, Lines):
                 lines.extend(self._draw_lines(piece, console))
+            elif isinstance(piece, Markdown):
+                text = "\n".join(_text(line).plain for line in piece.text.expandtabs(4).splitlines())
+                options = console.options.update(width=self.width or console.width)
+                rendered = console.render_lines(RichMarkdown(text, hyperlinks=False), options, pad=False)
+                lines.extend(Text.assemble(*((segment.text, segment.style or "") for segment in line if not segment.control)) for line in rendered)
             elif isinstance(piece, Gutter):
                 lines.extend(self._draw_gutter(piece, console, screen=screen))
             elif isinstance(piece, Facts):

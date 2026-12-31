@@ -15,7 +15,7 @@ def size_limit(name: str) -> tuple[int, str]:
     kind = file_kind(name)
     if kind in {"text", "markdown"}:
         return TEXT_LIMIT, TOO_LARGE
-    if kind == "page":
+    if kind in {"page", "svg"}:
         return PAGE_LIMIT, FILE_TOO_LARGE
     return FILE_LIMIT, FILE_TOO_LARGE
 
@@ -58,8 +58,18 @@ def file_kind(name: str) -> str:
     ending = PurePosixPath(name).suffix.lower()
     if ending in {".md", ".markdown"}:
         return "markdown"
-    if ending in {".html", ".htm", ".svg"}:
+    if ending == ".svg":
+        return "svg"
+    if ending in {".html", ".htm"}:
         return "page"
     if mime := _MEDIA_TYPES.get(ending):
         return {"image": "picture", "audio": "sound", "video": "video"}[mime.split("/", 1)[0]]
     return "text"
+
+
+def file_icon(name: str) -> str:
+    ending = PurePosixPath(name).suffix.lower()
+    if ending in {".json", ".yaml", ".yml", ".toml", ".py", ".js", ".css", ".sh", ".ps1", ".xml"}:
+        return "code"
+    kind = file_kind(name)
+    return {"markdown": "text", "svg": "picture"}.get(kind, kind)

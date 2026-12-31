@@ -19,7 +19,12 @@ class Gutter:
     rest: Cell
 
 
-Piece = Section | Table | ListPiece | Lines | Facts | Problem | DangerBox | BoxGrid | Gutter
+@dataclass(frozen=True)
+class Markdown:
+    text: str
+
+
+Piece = Section | Table | ListPiece | Lines | Facts | Problem | DangerBox | BoxGrid | Gutter | Markdown
 
 
 @dataclass(frozen=True)
@@ -32,3 +37,4 @@ class View:
     frame_title: str = ""
     frame_tail: int = 0
     repeat_cut_title: bool = False
+    inline_detail: tuple[Cell, "View"] | None = None

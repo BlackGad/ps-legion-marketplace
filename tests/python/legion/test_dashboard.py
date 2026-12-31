@@ -2798,15 +2798,15 @@ def test_terminal_backlog_preview_follows_rows_and_closes_on_filter(place: Dashb
                 first = see("Reason for First idea")
                 assert any("▤ Next idea" in line for line in first) == (width == 100)
                 pipe.send_text("\x1b[B")
-                see("Reason for Next idea")
-                pipe.send_text("\x1b[C")
                 if width == 99:
                     pipe.send_text("\x1b")
-                    see("[All 2]")
+                    see("❯▤ First idea")
                 else:
-                    filtered = see("No matching items")
-                    assert "[New this week 0]" in "\n".join(filtered)
-                    assert "Reason for" not in "\n".join(filtered)
+                    see("Reason for Next idea")
+                pipe.send_text("\x1b[C")
+                filtered = see("No matching items")
+                assert "[New this week 0]" in "\n".join(filtered)
+                assert "Reason for" not in "\n".join(filtered)
             finally:
                 pipe.send_text("\x03")
 
@@ -2949,7 +2949,6 @@ def test_terminal_history_keeps_an_invalid_date_and_applies_the_sorted_range(pla
     )
 
     def check(pipe: PipeInput, see: Callable[[str], list[str]]) -> None:
-        pipe.send_text("\x1b[D\x1b[B\r")
         see("[Week 0]")
         see("All 2")
         pipe.send_text("\x1b[C\x1b[C\r\x1b[3~2020-03-02\r2020-02-30\r")
@@ -2963,7 +2962,7 @@ def test_terminal_history_keeps_an_invalid_date_and_applies_the_sorted_range(pla
         preview = see("What came out")
         assert any("In range" in line and "╭─" in line for line in preview)
 
-    terminal_artifacts(place, monkeypatch, "shop", check)
+    terminal_artifacts(place, monkeypatch, "shop", check, page_name="History")
 
 
 @pytest.mark.parametrize("history_fact", ["reason", "result"])
@@ -3247,14 +3246,16 @@ def test_packs_of_items_closed_inside_a_goal_stay_on_the_artifacts_page(place: D
     assert {pack["title"] for pack in reading["display"]["artifacts"]["packs"]} == {"Goal evidence", "Task evidence", "Milestone evidence"}
 
 
-def terminal_artifacts(place: DashboardHome, monkeypatch: pytest.MonkeyPatch, owner: str, check: Callable[[PipeInput, Callable[[str], list[str]]], None]) -> None:
+def terminal_artifacts(
+    place: DashboardHome, monkeypatch: pytest.MonkeyPatch, owner: str, check: Callable[[PipeInput, Callable[[str], list[str]]], None], *, columns: int = 116, page_name: str = "Artifacts"
+) -> None:
     page = DashboardPage(report(place), color=False, interval=0.1)
-    with terminal(monkeypatch, None, columns=116, rows=36) as screen, ThreadPoolExecutor(max_workers=1) as driver:
+    with terminal(monkeypatch, None, columns=columns, rows=36) as screen, ThreadPoolExecutor(max_workers=1) as driver:
         pipe = cast(PipeInput, get_app_session().input)
 
         def see(words: str) -> list[str]:
             def lines() -> list[str]:
-                visible = shown(screen.getvalue(), 116, 36)
+                visible = shown(screen.getvalue(), columns, 36)
                 return visible if any(words in line for line in visible) else []
 
             return eventually(lines, words, timeout=5)
@@ -3264,9 +3265,10 @@ def terminal_artifacts(place: DashboardHome, monkeypatch: pytest.MonkeyPatch, ow
                 see("Quiet")
                 pipe.send_text("\x1b[B\r")
                 see("│ " + owner)
-                see("Artifacts")
-                pipe.send_text("\x1b[D" + "\x1b[B" * (3 if owner == "shop" else 1) + "\r")
-                see(f"{owner} › Artifacts")
+                see(page_name)
+                steps = 4 if page_name == "History" else 3 if owner == "shop" else 1
+                pipe.send_text("\x1b[D" + "\x1b[B" * steps + "\r")
+                see(f"{owner} › {page_name}")
                 check(pipe, see)
             finally:
                 pipe.send_text("\x03")
@@ -3275,6 +3277,70 @@ def terminal_artifacts(place: DashboardHome, monkeypatch: pytest.MonkeyPatch, ow
         with suppress(KeyboardInterrupt):
             page.show()
         visiting.result()
+
+
+@pytest.mark.parametrize(
+    ("name", "content", "last_line"),
+    [
+        ("numbers.json", '{\n  "first": 1,\n  "second": 2\n}\n', '"second": 2'),
+        ("choices.md", "# Choices\n\n- First option\n\n| Price | Good for |\n| --- | --- |\n| 10 | Small shops |\n", "Small shops"),
+    ],
+)
+def test_terminal_artifact_shows_the_file_below_its_named_divider(place: DashboardHome, monkeypatch: pytest.MonkeyPatch, name: str, content: str, last_line: str) -> None:
+    pack = artifact(place.project("shop"))
+    (pack / name).write_text(content, encoding="utf-8")
+
+    def check(pipe: PipeInput, see: Callable[[str], list[str]]) -> None:
+        pipe.send_text("\r\r\r")
+        screen = see(last_line)
+        assert any(f"▸ {name}" in line for line in screen)
+        assert any(f"├─ {name} " in line and "┤" in line for line in screen)
+        assert any("╭─ Evidence" in line and "╮" in line for line in screen)
+        if name.endswith(".json"):
+            assert any('"first": 1,' in line and '"second":' not in line for line in screen)
+        else:
+            assert any("Choices" in line and "# Choices" not in line for line in screen)
+            assert any("• First option" in line for line in screen)
+            assert any("Price" in line and "Good for" in line and "|" not in line for line in screen)
+
+    terminal_artifacts(place, monkeypatch, "shop", check)
+
+
+def test_terminal_arrows_stay_in_the_covered_preview(place: DashboardHome, monkeypatch: pytest.MonkeyPatch) -> None:
+    shop = place.project("shop")
+    (artifact(shop) / "note.txt").write_text("Opened evidence", encoding="utf-8")
+    artifact(shop, "Other pack", identifier="20260501-100200-a002")
+
+    def check(pipe: PipeInput, see: Callable[[str], list[str]]) -> None:
+        pipe.send_text("\r")
+        see("Enter on a file")
+        pipe.send_text("\x1b[B")
+        see("❯  note.txt")
+        pipe.send_text("\r")
+        see("Opened evidence")
+        pipe.send_text("\x1b")
+        see("Enter on a file")
+        pipe.send_text("\x1b")
+        screen = see("Other pack")
+        assert all("╭─ Evidence" not in line for line in screen)
+
+    terminal_artifacts(place, monkeypatch, "shop", check, columns=94)
+
+
+def test_terminal_unpin_moves_the_selection_without_a_notice(place: DashboardHome, monkeypatch: pytest.MonkeyPatch) -> None:
+    shop = place.project("shop")
+    artifact(shop, "Earlier", pinned=True)
+    artifact(shop, "Later", pinned=True, identifier="20260501-100200-a002")
+
+    def check(pipe: PipeInput, see: Callable[[str], list[str]]) -> None:
+        pipe.send_text("\x1b[C")
+        see("[Pinned 2]")
+        pipe.send_text("p")
+        screen = see("[Pinned 1]")
+        assert any("❯★ Later" in line for line in screen)
+        assert all("The item is no longer shown." not in line for line in screen)
+
+    terminal_artifacts(place, monkeypatch, "shop", check)
 
 
 def test_typing_p_in_a_search_does_not_pin(place: DashboardHome, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -3323,9 +3389,9 @@ def test_terminal_keeps_a_file_through_a_failed_pack_list(place: DashboardHome, 
     assert second != pack
 
     def check(pipe: PipeInput, see: Callable[[str], list[str]]) -> None:
-        pipe.send_text("\x1b[C\x1b[C\r")
-        see("┃ Evidence")
-        pipe.send_text("\x1b[B\r")
+        pipe.send_text("\r")
+        see("╭─ Evidence")
+        pipe.send_text("\r\r")
         see("Opened evidence")
         index.write_text("{", encoding="utf-8")
         assert any("Opened evidence" in line for line in see("Artifacts    1"))
@@ -3333,7 +3399,7 @@ def test_terminal_keeps_a_file_through_a_failed_pack_list(place: DashboardHome, 
         (second / "index.json").write_text("{", encoding="utf-8")
         write_json(index, {"title": "Evidence"})
         lines = see("The item is no longer shown.")
-        assert any("┃ Evidence" in line for line in lines)
+        assert any("╭─ Evidence" in line for line in lines)
         assert all("Opened evidence" not in line for line in lines)
 
     terminal_artifacts(place, monkeypatch, "shop", check)
@@ -3400,13 +3466,13 @@ def test_a_removed_file_closes_only_its_panel(place: DashboardHome, monkeypatch:
     source.write_bytes(b"# Opened fixture")
 
     def check(pipe: PipeInput, see: Callable[[str], list[str]]) -> None:
-        pipe.send_text("\x1b[C\x1b[C\r")
+        pipe.send_text("\r")
         see("notes.md")
-        pipe.send_text("\x1b[B\r")
-        see("# Opened fixture")
+        pipe.send_text("\r\r")
+        see("Opened fixture")
         retry_busy(source.unlink)
         see("The item is no longer shown.")
-        see("┃ Evidence")
+        see("╭─ Evidence")
 
     terminal_artifacts(place, monkeypatch, "shop", check)
 
@@ -3450,11 +3516,14 @@ def test_p_switches_the_pin_of_the_chosen_pack(place: DashboardHome, monkeypatch
     shop = place.project("shop")
     other = artifact(shop, "Earlier", identifier="20260501-100200-b002") / "index.json"
     chosen = artifact(shop, "Evidence") / "index.json"
+    (chosen.parent / "note.txt").write_text("Opened evidence", encoding="utf-8")
 
     def check(pipe: PipeInput, see: Callable[[str], list[str]]) -> None:
-        pipe.send_text("\x1b[C\x1b[C\x1b[Bp")
+        pipe.send_text("\x1b[B\r\r\r")
+        see("Opened evidence")
+        pipe.send_text("p")
         eventually(lambda: b'"pinned":true' in retry_busy(chosen.read_bytes), "The chosen pack was pinned", timeout=5)
-        see("★")
+        assert any("Opened evidence" in line for line in see("★"))
         pipe.send_text("P")
         eventually(lambda: b'"pinned":false' in retry_busy(chosen.read_bytes), "The chosen pack was unpinned", timeout=5)
         assert json.loads(other.read_bytes()) == {"title": "Earlier"}
@@ -3467,7 +3536,9 @@ def test_p_switches_the_pin_of_the_chosen_pack(place: DashboardHome, monkeypatch
 def test_enter_on_a_video_opens_the_browser_at_the_file(place: DashboardHome, monkeypatch: pytest.MonkeyPatch, running: bool) -> None:
     shop = place.project("shop")
     name = "walk & look.mp4"
-    (artifact(shop) / name).write_bytes(b"video fixture")
+    pack = artifact(shop)
+    (pack / name).write_bytes(b"video fixture")
+    (pack / "note.txt").write_text("Earlier file contents", encoding="utf-8")
     opener = Mock(return_value=True)
     monkeypatch.setattr(webbrowser, "open", opener)
     code = "dc-" + "b" * 64
@@ -3478,13 +3549,16 @@ def test_enter_on_a_video_opens_the_browser_at_the_file(place: DashboardHome, mo
         monkeypatch.setattr(httpx.HTTPTransport, "handle_request", lambda *_: httpx.Response(200, json={"code": code}))
 
     def check(pipe: PipeInput, see: Callable[[str], list[str]]) -> None:
-        pipe.send_text("\x1b[C\x1b[C\r")
+        pipe.send_text("\r")
         see(name)
+        pipe.send_text("\r\r")
+        see("Earlier file contents")
         pipe.send_text("\x1b[B\r")
         if running:
             eventually(lambda: opener.called, "The browser opened", timeout=5)
         else:
             see("The dashboard needs the Legion service.")
+        assert all("Earlier file contents" not in line for line in see("Enter on a file shows it here."))
 
     terminal_artifacts(place, monkeypatch, "shop", check)
     if running:
@@ -3620,7 +3694,7 @@ def test_a_document_opens_as_it_was_committed(document_repo: tuple[DashboardHome
     assert b"Committed text" in bytes(response.body)
     view = DashboardPage(report(home), color=False).read(file["address"]).view(f"project:{repo_key(repo)}/artifacts")
     grid = next(piece for piece in view.pieces if isinstance(piece, BoxGrid))
-    folder_view = grid.columns[-1][0].rows[0].detail
+    folder_view = next(box for box in grid.columns[0] if box.id == "project-documents").rows[0].detail
     assert folder_view is not None
     (row,) = (piece.opener for piece in folder_view.pieces if isinstance(piece, ListPiece) and piece.opener is not None)
     assert row.detail is not None

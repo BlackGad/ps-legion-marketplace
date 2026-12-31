@@ -24,6 +24,23 @@ def padded(line: Text, width: int) -> Text:
     return Text().append(line).append(" " * max(0, width - line.cell_len))
 
 
+def frame_lines(title: Text, body: list[Text], width: int, inline_detail: tuple[Text, list[Text]] | None = None) -> list[Text]:
+    title = fitted(title, width - 12)
+    lines = [Text("╭─ ", _style.BORDER).append(title).append(" " + "─" * (width - title.cell_len - 11) + " Esc ─╮", _style.BORDER)]
+
+    def add_body(body: list[Text]) -> None:
+        lines.extend(Text("│ ", _style.BORDER).append(padded(line, width - 4)).append(" │", _style.BORDER) for line in body)
+
+    add_body(body)
+    if inline_detail:
+        name, content = inline_detail
+        label = fitted(name, width - 6)
+        lines.append(Text("├─ ", _style.BORDER).append(label).append(" " + "─" * (width - label.cell_len - 5) + "┤", _style.BORDER))
+        add_body(content)
+    lines.append(Text("╰" + "─" * (width - 2) + "╯", _style.BORDER))
+    return lines
+
+
 def right_aligned(label: Text, value: Text, width: int) -> Text:
     if not value.plain:
         return fitted(label, width)

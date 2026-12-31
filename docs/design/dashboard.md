@@ -104,10 +104,12 @@ Every widget opens its details in the same place. The panel covers the widgets i
 | Enter | On a list entry or a project card, show that project or Guardian. On All work in the list, move into its widgets. On a widget or a row, open its details. In the details of a line with a link, open the link |
 | Esc | Close the details, then go back from Goals or Backlog to the project, then to All work, then leave the page. In the browser, after a click inside an HTML page, click outside it before pressing Esc |
 | Page Up, Page Down | Scroll what is longer than the window |
-| P | On a pack, switch its pin |
+| P | On an artifact row or its preview, switch its pin |
 | / | On Artifacts, start the search |
 
 In the terminal Goals list, Left and Right change the filter. Enter opens the preview, and Page Up or Page Down scrolls it. Press Enter again to select a linked artifact. Esc closes the preview.
+
+On the terminal Artifacts list, Left and Right change the filter. Enter opens the selected artifact, then moves into its file list. Enter on a file opens it. Esc steps back to the preview and list. When a preview covers the list, Up and Down stay inside the preview and Esc closes it after stepping back from any open file.
 
 The browser star is a button named "Pin <title>" that says pressed or not pressed. Tab reaches it, and Enter or Space switches it. The arrow keys pass over it.
 
@@ -377,17 +379,17 @@ Needs you and the story keep their own rules for checking and removing links. Th
 
 ## Files
 
-The browser renders text from project and Guardian packs using the parts of [Formatted text](#formatted-text). The terminal shows the same text files as plain text. Open a picture, sound, video or HTML file in the terminal to jump to it in the browser.
+The Artifacts page for a project or Guardian shows a single list with All and, when available, Pinned. An artifact opens in the preview beside the list. The file buttons stay above the selected file. The browser renders text using the parts of [Formatted text](#formatted-text). In the terminal, the selected file has a mark and its contents follow a divider with its name. Markdown shows headings, bullets and tables. Other text keeps its line breaks. Open a picture, sound, video, HTML or SVG file in the terminal to jump to it in the browser.
 
 - Files ending in `.md` or `.markdown` are shown as Markdown.
 - For other text, Pygments uses the file name to choose the language. The limits above decide whether it gets colours. A damaged JSON file still shows.
 - A file must be text in UTF-8, or in UTF-16 or UTF-32 with its mark at the start. Up to 256 KiB is shown, never a part of a larger file.
 
-The browser fetches a file when the owner opens it. The file worker reads files separately from the dashboard worker. The browser keeps the open file and its scroll position through refreshes, so a video plays on. It replaces the open file when a new version is ready. A pack file's version depends on its size and modification time. A replacement by hand that keeps both is noticed when the file is reopened. A project document's version is its Git object ID. Git LFS pointers display as plain text. If a refresh request fails, the browser keeps what it shows and tries again on the next page reading. The service formats each opened Markdown file without putting it in the cache for dashboard words and reasons. A late reply is dropped if the owner has moved on. When the file disappears, the panel returns to the pack or document folder and shows “The item is no longer shown.” inside the panel.
+The browser fetches a file when the owner opens it. A file link opens the artifact preview with that file selected. The tab keeps the open file address on reload. The file worker reads files separately from the dashboard worker. A polling refresh keeps the open file and scroll position, and replaces the contents when a new version is ready. A pack file's version depends on its size and modification time. A replacement by hand that keeps both is noticed when the file is reopened. A project document's version is its Git object ID. Git LFS pointers display as plain text. If a refresh request fails, the browser keeps what it shows and tries again on the next page reading. The service formats each opened Markdown file without putting it in the cache for dashboard words and reasons. A late reply is dropped if the owner has moved on. A removed artifact closes its preview. A removed file leaves the artifact preview open or returns the document viewer to its folder.
 
-**Pictures, sound and video.** The script fetches the bytes with the view key and gives them to the page as a local copy. Closing or changing the file panel frees the copy. A player starts only when the owner presses play. The largest file is 100 MiB. The browser decides which codecs it can play.
+**Pictures, sound and video.** The script fetches the bytes with the view key and gives them to the page as a local copy. Closing or changing the selected file frees the copy. A player starts only when the owner presses play. The largest file is 100 MiB. The browser decides which codecs it can play.
 
-The closed box shows HTML up to 5 MiB. The script asks with the view key and gets an address that works once and for 30 seconds. The service drops expired boxes on dashboard readings and file requests. It keeps up to eight pending boxes in memory and drops the oldest first when it needs space. An SVG is a picture in a small page that Legion writes, so its links and scripts do nothing.
+HTML and SVG can each be up to 5 MiB. The script asks with the view key and gets an address that works once and for 30 seconds. The service drops expired boxes on dashboard readings and file requests. It keeps up to eight pending boxes in memory and drops the oldest first when it needs space. The browser opens HTML in a closed frame and loads SVG as a picture from the isolated address.
 
 | The box | How |
 | --- | --- |

@@ -10,7 +10,7 @@ const tabKey = "legion-dashboard-tab";
 let key, timer, reading = false, changed = false, attempt = 0;
 let by, selection, data, work, known, display, projectView, historyPage, artifacts, activeFile, roles, guardianRepairs, quietIds, overviewNeeds, overview, workById, previous;
 const addresses = [];
-let packCard, packEmpty, packRows = [];
+let packEmpty, packRows = [], packPage;
 let pinFocus;
 let listFilter = "all", previewScroll = 0;
 let rangeDates = [];
@@ -20,7 +20,9 @@ const resetUnits = ["{resetUnits}"];
 let quota, quotaTimer, quotaDue = 0, quotaReading = false, quotaFailed = false;
 
 function remember() {
-  const place = /\/(backlog|goals|history)$/.test(selection) ? addresses[0]?.place : undefined;
+  const first = addresses[0];
+  const place = first?.id.startsWith("pack:") ? addresses.at(-1).id.replace(/^(pack|file):/, "")
+    : /\/(backlog|goals|history)$/.test(selection) ? first?.place : undefined;
   const filters = selection?.endsWith("/history") ? {row:addresses[0]?.id, listFilter, rangeDates} : {};
   if (key) try { sessionStorage.setItem(tabKey, JSON.stringify({key, by, selection, place, ...filters})); } catch {}
 }
@@ -247,10 +249,7 @@ function opener(parent, source, text, id = source, style, place) {
 
 function showPanel(render, file) {
   if (file && activeFile?.address === file.address) {
-    if (activeFile.retry || activeFile.version !== file.version) {
-      activeFile = {...activeFile, ...file};
-      readFile(activeFile);
-    }
+    updateFile(file);
     return;
   }
   releaseFileCopy(activeFile);
@@ -702,18 +701,15 @@ function packCount(parent, packs) {
   if (packs?.length) element("div", parent, count(packs.length, "artifact"), "muted");
 }
 
-function packLinks(packs = [], parent = details, inGoals = false) {
-  if (packs.length) element(inGoals ? "h4" : "div", parent, "Artifacts", parent === details ? "muted" : "label");
+function packLinks(packs = [], parent = details) {
+  if (packs.length) element("h4", parent, "Artifacts", parent === details ? "muted" : "label");
   for (const {title, address, file_count} of packs) {
     const id = "pack:" + address;
     const open = () => choose("project:" + address.slice(0, address.lastIndexOf("/")), {id, source:id});
-    const link = button(parent, "work-pack:" + address, inGoals ? null : title, open, "work-detail");
-    if (inGoals) {
-      link.classList.add("goal-pack");
-      link.append($("#kind-folder").content.cloneNode(true));
-      element("span", link, title);
-      element("small", link, file_count, "muted");
-    }
+    const link = button(parent, "work-pack:" + address, null, open, "work-detail goal-pack");
+    link.append($("#kind-folder").content.cloneNode(true));
+    element("span", link, title);
+    if (file_count != null) element("small", link, file_count, "muted");
   }
 }
 
@@ -787,15 +783,14 @@ function detailFor(address) {
     return runs.length ? () => accountWorkPanel(account, runs) : known ? null : undefined;
   }
   if (kind === "limits") return quotaFailed ? undefined : quota?.subscriptions?.length === 0 ? null : limitsPanel;
-  if (["pack", "documents", "file"].includes(kind)) {
+  if (["documents", "file"].includes(kind)) {
     if (artifacts?.owner + "/artifacts" !== selection.replace(/^project:/, "")) return;
     const container = kind === "file" ? addresses.at(-2).id : id;
-    const address = container.slice(container.indexOf(":") + 1), documents = container.startsWith("documents:");
-    if (documents ? artifacts.documents?.failed : artifacts.problems?.some(problem => !problem.id || address.endsWith("/" + problem.id))) return;
-    const folder = (documents ? artifacts.documents?.folders : artifacts.packs)?.find(item => item.address === address);
+    if (artifacts.documents?.failed) return;
+    const folder = artifacts.documents?.folders?.find(item => item.address === container.slice("documents:".length));
     if (!folder) return null;
     if (kind === "file") return folder.files?.find(file => file.address === key) ?? null;
-    return documents ? () => { title("Project documents", folder.title); fileRows(folder.files); } : () => packPanel(folder);
+    return () => { title("Project documents", folder.title); fileRows(folder.files); };
   }
   if (!projectView) return;
   return workDetail(id) || (projectView.goals_box.read_failed ? undefined : null);
@@ -803,8 +798,9 @@ function detailFor(address) {
 
 function drawPanel(previousPreview) {
   if (selection.endsWith("/backlog")) return drawListPreview(projectView?.backlog, backlogPreview, previousPreview);
-  if (selection.endsWith("/goals")) return drawListPreview(projectView?.goals_page, goalsPreview, previousPreview);
-  if (selection.endsWith("/history")) return drawListPreview(historyPage, historyPreview, previousPreview);
+  if (selection.endsWith("/goals")) return drawListPreview(projectView?.goals_page, goalsPreview, previousPreview, goalOpening);
+  if (selection.endsWith("/history")) return drawListPreview(historyPage, historyPreview, previousPreview, historyOpening);
+  if (addresses[0]?.id.startsWith("pack:")) return drawListPreview(packPage, packPreview, previousPreview, packOpening);
   view.querySelector("[data-selected]")?.removeAttribute("data-selected");
   let notice;
   while (addresses.length) {
@@ -897,61 +893,56 @@ function milestonePanel(goal, milestone) {
 }
 
 const pageNames = {goals:"Goals", backlog:"Backlog", artifacts:"Artifacts", history:"History"};
-const tagsText = pack => (pack.tags || []).map(tag => "#" + tag).join(" ");
 const searchForm = text => text.toLowerCase().normalize("NFC");
 const packSearch = element("input", view, null, "pack-search");
 packSearch.dataset.id = "pack-search";
 packSearch.setAttribute("aria-label", "Search");
-packSearch.placeholder = "Search";
+packSearch.placeholder = "Find by name or #tag";
 packSearch.hidden = true;
-packSearch.oninput = () => {
-  if (folded) packCard?.parentElement.setOpen(true);
-  filterPacks();
-};
+packSearch.oninput = filterPacks;
 
 function filterPacks() {
   if (!packEmpty) return;
   const words = searchForm(packSearch.value).split(/[\p{White_Space}\x1c-\x1f]+/u).filter(Boolean);
   for (const [pack, row] of packRows) {
     const text = searchForm(pack.title + " " + (pack.description || ""));
-    row.hidden = addresses[0]?.id !== "pack:" + pack.address && !words.every(word =>
-      word.startsWith("#") ? (pack.tags || []).some(tag => searchForm(tag).startsWith(word.slice(1))) : text.includes(word));
+    row.hidden = !words.every(word =>
+      word.startsWith("#") ? pack.searchTags.some(tag => searchForm(tag).startsWith(word.slice(1))) : text.includes(word));
   }
   const noResults = words.length > 0 && !packRows.some(([, row]) => !row.hidden);
-  if (packCard) packCard.hidden = noResults;
-  packEmpty.hidden = !noResults && artifacts?.count !== "0";
-  packEmpty.textContent = noResults ? "Nothing found." : packEmpty.hidden ? "" : "No artifacts yet.";
+  packEmpty.hidden = !noResults || !packRows.length;
+  packEmpty.textContent = "Nothing found.";
 }
 
 function artifactsView() {
-  packSearch.before(...[...view.children].filter(child => child !== packSearch));
-  for (const problem of artifacts?.problems || []) element("div", view, problem.message, "low");
-  packEmpty = element("p", view, null, "muted");
-  if (artifacts?.packs?.length) {
-    packCard = element("section", folding(view, "artifacts", "All", artifacts.count, "muted", true), null, "project-box");
-    element("h2", packCard, "All");
+  packSearch.before(...[...view.children].filter(child => child !== packSearch && child.className !== "list-view"));
+  const {packs = [], problems = [], filters} = artifacts;
+  const tags = element("span", view, null, "pack-tags");
+  for (const tag of [...new Set(packs.flatMap(pack => pack.tags || []))].sort()) {
+    button(tags, "tag:" + tag, "#" + tag, () => {
+      packSearch.value = "#" + tag;
+      packSearch.focus();
+      filterPacks();
+    }, "pack-tag");
   }
-  for (const pack of artifacts?.packs || []) {
-    const row = element("div", packCard, null, "row pack-row");
-    const star = button(row, "pin:" + pack.address, pack.pinned ? "★" : "☆", event => {
+  for (const problem of problems) element("div", view, problem.message, "low");
+  packPage = {
+    rows:packs.map(pack => ({...pack, id:"pack:" + pack.address, place:pack.address, value:pack.fileCount,
+      subtitle:pack.description,
+      searchTags:pack.tags || [], tags:pack.pinned ? ["all", "pinned"] : ["all"]})),
+    filters, read_failed:problems.length > 0, empty:"No artifacts yet.",
+  };
+  const list = listView(packPage, "artifacts", (list, pack) => {
+    const row = element("div", list, null, "pack-row");
+    const star = button(row, "pin:" + pack.address, null, event => {
       if (event.detail < 2) return pinPack(pack, event.detail === 0);
     }, "pack-pin");
+    star.append($("#kind-star").content.cloneNode(true));
     star.setAttribute("aria-label", "Pin " + pack.title);
     star.setAttribute("aria-pressed", String(pack.pinned));
-    const id = "pack:" + pack.address;
-    const node = opener(row, id, null, id, "pack-open");
-    split(node, pack.title, pack.date, "muted");
-    description(node, pack.description);
-    if (pack.tags?.length) {
-      const tags = element("div", row, null, "pack-tags");
-      for (const tag of pack.tags) button(tags, "tag:" + pack.address + ":" + tag, "#" + tag, () => {
-        packSearch.value = "#" + tag;
-        packSearch.focus();
-        packSearch.oninput();
-      }, "pack-tag");
-    }
-    packRows.push([pack, row, node]);
-  }
+    return row;
+  });
+  packEmpty = element("p", list, null, "muted");
   filterPacks();
   projectDocumentsView();
 }
@@ -982,27 +973,78 @@ async function pinPack(pack, keyboard) {
   }
 }
 
-function packPanel(pack) {
-  title("Artifacts", pack.title);
-  element("div", details, pack.date, "muted");
-  description(details, pack.description);
-  description(details, tagsText(pack));
-  if (pack.workTitle) element("div", details, "Belongs to · " + pack.workTitle, "muted");
-  fileRows(pack.files);
+function packPreview(preview, pack) {
+  const meta = [pack.fileCount, pack.date];
+  if (pack.usedBy?.length) meta.push("belongs to " + pack.usedBy.join(", "));
+  element("p", preview, meta.join(" · "), "muted");
+  if (pack.description) element("p", preview, pack.description);
+  const chosen = addresses[1], file = pack.files?.find(file => "file:" + file.address === chosen?.id);
+  if (chosen && !file) {
+    addresses.length = 1;
+    remember();
+    setNotice("The item is no longer shown.");
+  }
+  fileRows(pack.files, preview, file);
+  if (file) showFile(file, preview);
+  else {
+    releaseFileCopy(activeFile);
+    activeFile?.body.remove();
+    activeFile = null;
+    element("p", preview, "Click a file to see it here.", "muted");
+  }
 }
 
-function fileRows(files) {
+const fileReadProblem = "{fileReadProblem}";
+
+function fileRows(files, parent = details, selected) {
+  const inline = parent !== details;
+  const buttons = inline ? element("div", parent, null, "file-buttons") : parent;
   for (const file of files || []) {
-    split(childOpener(details, "file:" + file.address, null, "", "row work-detail"), file.name, file.sizeText, "muted");
+    const id = "file:" + file.address, source = "detail:" + id;
+    if (!inline) {
+      split(childOpener(buttons, id, null, "", "row work-detail"), file.name, file.sizeText, "muted");
+      continue;
+    }
+    const node = button(buttons, source, null, () => {
+      setNotice("");
+      addresses.splice(1, 1, {id, source});
+      remember();
+      previewScroll = parent.scrollTop;
+      drawPanel();
+      find(source)?.focus({preventScroll:true});
+    }, "file-button");
+    node.append($("#kind-file-" + file.icon).content.cloneNode(true));
+    element("span", node, file.name);
+    element("small", node, file.sizeText);
+    node.setAttribute("aria-pressed", String(selected === file));
   }
 }
 
 function filePanel(file) {
   title("Artifacts", file.name);
   const sizeNode = element("div", details, file.sizeText, "muted");
-  const body = element("div", details, "Loading…");
-  activeFile = {...file, sizeNode, body};
-  readFile(activeFile);
+  showFile(file, details, sizeNode);
+}
+
+function showFile(file, parent, sizeNode) {
+  const scroller = sizeNode ? panel : parent;
+  if (activeFile?.address === file.address) {
+    activeFile.scroller = scroller;
+    if (activeFile.body.parentElement !== parent) parent.append(activeFile.body);
+    updateFile(file);
+  } else {
+    releaseFileCopy(activeFile);
+    const body = element("div", parent, "Loading…", "file-content");
+    activeFile = {...file, sizeNode, body, scroller};
+    readFile(activeFile);
+  }
+}
+
+function updateFile(file) {
+  if (activeFile.retry || activeFile.version !== file.version) {
+    activeFile = {...activeFile, ...file};
+    readFile(activeFile);
+  }
 }
 
 async function readFile(file) {
@@ -1023,7 +1065,7 @@ async function readFile(file) {
       }
       media.onerror = () => {
         file.shown = false;
-        if (activeFile === file) replaceFile(file, {problem:tag === "img" ? "This file could not be read. Try again." : "Your browser cannot play this file."});
+        if (activeFile === file) replaceFile(file, {problem:tag === "img" ? fileReadProblem : "Your browser cannot play this file."});
       };
       replaceFile(file, {}, media);
       file.objectUrl = URL.createObjectURL(copy);
@@ -1033,16 +1075,26 @@ async function readFile(file) {
     }
     const answer = await reply.json();
     if (activeFile !== file) return;
-    if (answer.problem && file.shown) {
+    if (answer.problem === fileReadProblem && file.shown) {
       file.retry = true;
       return;
     }
-    if (file.kind === "page" && /^dt-[0-9a-f]{64}$/.test(answer.box)) {
-      const frame = document.createElement("iframe");
-      frame.title = file.name;
-      frame.setAttribute("sandbox", "");
-      frame.src = "/dashboard/box?" + new URLSearchParams({page:answer.box});
-      replaceFile(file, {}, frame);
+    if (["page", "svg"].includes(file.kind) && /^dt-[0-9a-f]{64}$/.test(answer.box)) {
+      const node = document.createElement(file.kind === "svg" ? "img" : "iframe");
+      if (file.kind === "svg") {
+        node.alt = file.name;
+        node.className = "svg-image";
+        node.onerror = () => {
+          if (activeFile !== file) return;
+          file.shown = false;
+          replaceFile(file, {problem:fileReadProblem});
+        };
+      } else {
+        node.title = file.name;
+        node.setAttribute("sandbox", "");
+      }
+      node.src = "/dashboard/box?" + new URLSearchParams({page:answer.box});
+      replaceFile(file, {}, node);
       file.shown = true;
     } else {
       replaceFile(file, answer);
@@ -1051,7 +1103,7 @@ async function readFile(file) {
   } catch {
     if (activeFile !== file) return;
     if (file.shown) file.retry = true;
-    else replaceFile(file, {problem:"This file could not be read. Try again."});
+    else replaceFile(file, {problem:fileReadProblem});
   }
 }
 
@@ -1062,13 +1114,13 @@ function releaseFileCopy(file) {
 }
 
 function replaceFile(file, answer, node) {
-  const scroll = panel.scrollTop;
+  const scroll = file.scroller.scrollTop;
   releaseFileCopy(file);
-  file.sizeNode.textContent = file.sizeText;
+  if (file.sizeNode) file.sizeNode.textContent = file.sizeText;
   file.body.textContent = answer.problem || "";
   if (node) file.body.append(node);
   else formattedText(file.body, answer);
-  panel.scrollTop = scroll;
+  file.scroller.scrollTop = scroll;
 }
 
 function historyPreview(preview, row) {
@@ -1080,7 +1132,7 @@ function historyPreview(preview, row) {
     if (line.parts) formattedText(line.role === "owner" ? element("div", preview, null, "list-quote") : preview, line);
     else element(line.role === "strong" ? "h4" : "div", preview, line.text, "history-text");
   }
-  if (!loaded && row.place) element("p", preview, historyPage.failed === row.place ? historyPage.problem : "Loading…", "muted history-loading");
+  if (!loaded && row.place) element("p", preview, historyPage.failed === row.place ? historyPage.problem : "Loading…", "muted history-loading preview-loading");
   packLinks(itemPacks(row.item), preview);
 }
 
@@ -1116,10 +1168,15 @@ function applyRange() {
   draw();
 }
 
-function listView(page, name) {
+function listView(page, name, wrap) {
   const filters = element("div", view, null, "list-filters");
   const rows = page.rows || [];
   const history = name === "history";
+  if (!page.read_failed && !page.filters.some(filter => filter.id === listFilter)) {
+    const chosen = rows.find(row => row.id === addresses[0]?.id);
+    if (chosen && !chosen.tags.includes(listFilter)) closePanel(false);
+    listFilter = "all";
+  }
   for (const filter of page.filters) {
     const node = button(filters, "filter:" + filter.id, filter.label, () => {
       if (filter.id === "custom" && !rangeDates.length) rangeDates = [page.today, page.today];
@@ -1131,19 +1188,24 @@ function listView(page, name) {
     node.setAttribute("aria-pressed", String(filter.id === listFilter));
     if (filter.count != null) element("span", node, filter.count);
   }
+  const kept = wrap && view.querySelector(".list-view");
+  const list = kept ? kept.querySelector(".list-rows") : element("div", element("div", view, null, "list-view"), null, "list-rows");
+  if (kept) {
+    const children = [...view.children];
+    kept.before(...children.slice(children.indexOf(kept) + 1));
+    list.replaceChildren();
+  }
   if (history && listFilter === "custom") {
     if (rangeEditor.hidden) dateInputs.forEach((input, i) => { input.value = rangeDates[i] ?? page.today; });
     rangeEditor.before(...[...view.children].filter(child => child !== rangeEditor && child !== packSearch));
     rangeEditor.hidden = false;
   }
-  const layout = element("div", view, null, "list-view");
-  if (history) layout.setAttribute("data-history", "");
-  const list = element("div", layout, null, "list-rows");
+  if (history) list.parentElement.setAttribute("data-history", "");
   const visible = rows.filter(matchesList);
   if (!visible.length) {
     const unfiltered = history ? !rows.length : listFilter === "all";
     const unknown = page.read_failed && (!history || !rows.length);
-    element("p", list, unknown ? "Not known" : unfiltered ? page.empty : "No matching items", "muted");
+    element("p", list, unknown ? "Not known" : unfiltered ? page.empty || "No open items" : "No matching items", "muted");
   }
   let group = "", parent = list;
   for (const row of visible) {
@@ -1153,69 +1215,101 @@ function listView(page, name) {
       if (row.day) parent.dataset.day = row.day;
       element("small", element("h2", parent, row.group_label || group), row.group_date || visible.filter(item => item.group === group).length);
     }
-    const source = history ? row.id : name + ":" + row.id;
-    const node = button(parent, source, null, () => {
+    const source = history || wrap ? row.id : name + ":" + row.id;
+    const node = button(wrap ? wrap(parent, row) : parent, source, null, () => {
       if ((addresses[0]?.root || addresses[0]?.id) === row.id) return closePanel();
       previewScroll = 0;
-      openDetail({id:row.id, place:row.place, source});
+      openDetail({id:row.id, place:wrap ? undefined : row.place, source});
       remember();
       find("close-preview")?.focus({preventScroll:true});
-    }, "it" + (name === "goals" ? " goal-state " + row.mark : row.value === "removed" ? " off" : ""));
+    }, "it" + (wrap ? " pack-open" : name === "goals" ? " goal-state " + row.mark : row.value === "removed" ? " off" : ""));
     node.setAttribute("aria-expanded", "false");
-    node.append($("#kind-" + row.mark).content.cloneNode(true));
+    if (wrap) {
+      element("span", node);
+      packRows.push([row, node.parentElement, node]);
+    } else node.append($("#kind-" + row.mark).content.cloneNode(true));
     const text = element("span", node);
     element("b", text, row.title);
-    element("small", text, row.subtitle);
+    const subtitle = element("small", text, row.subtitle);
+    if (wrap && row.searchTags.length) element("span", subtitle, row.searchTags.map(tag => "#" + tag).join("  "), "pack-row-tags");
     const state = element("span", node, null, "stt");
     element("span", state, row.value);
-    if (row.tally) element("small", state, row.tally);
+    if (row.tally || row.date) element("small", state, row.tally || row.date);
   }
+  return list;
 }
 
-function drawListPreview(page, render, previousPreview) {
-  const address = addresses[0], list = view.querySelector(".list-view");
-  if (!address || !list || !page) return true;
-  const goals = render === goalsPreview;
-  const history = render === historyPreview;
-  const missing = history && address.place && page.unavailable === address.place;
-  const failed = history && address.place && page.failed === address.place;
-  const keepPreview = previousPreview?.dataset.row === address.id;
-  const listed = page.preview && (goals ? page.requested === address.id : page.preview.id === address.id) ? page.preview : null;
-  const root = goals ? listed?.id || address.root || address.id : address.id;
-  if (goals && listed) {
-    address.root = root;
-    address.source = "goals:" + root;
+function listOpening(page, address) {
+  return {row:page.rows?.find(row => row.id === address.id),
+    opened:page.preview?.id === address.id ? page.preview : null, waiting:page.read_failed};
+}
+
+function goalOpening(page, address) {
+  const opened = page.requested === address.id ? page.preview : null;
+  if (opened) {
+    address.root = opened.id;
+    address.source = "goals:" + opened.id;
   }
-  const row = missing ? undefined : page.rows?.find(row => row.id === root) ||
-    (history && address.place ? page.rows?.find(row => row.place === address.place && (root === "history:" || !row.legacy)) : undefined);
-  const opened = history ? row : listed;
-  if (history && row) {
+  return {row:page.rows?.find(row => row.id === (address.root || address.id)), opened,
+    waiting:(!opened && (page.read_failed || page.requested !== address.id)),
+    unavailable:page.requested === address.id && !opened ? "That item is no longer available." : undefined,
+    style:"goal-preview", target:opened && address.id !== opened.id ? "goal-preview:" + address.id : ""};
+}
+
+function historyOpening(page, address) {
+  const unavailable = "The item is no longer shown.";
+  if (address.place && page.unavailable === address.place) return {unavailable};
+  const row = page.rows?.find(row => row.id === address.id) ||
+    (address.place && page.rows?.find(row => row.place === address.place && (address.id === "history:" || !row.legacy)));
+  if (row) {
     address.id = address.source = row.id;
     remember();
   }
+  return {row, opened:row, unavailable, waiting:address.place && page.failed === address.place || (!row && page.read_failed),
+    problem:page.failed === address.place ? page.problem : ""};
+}
+
+function packOpening(page, address) {
+  const row = page.rows.find(row => row.id === address.id);
+  if (row && !matchesList(row)) return {unavailable:false};
+  const waiting = artifacts.problems?.some(problem => !problem.id || address.id.endsWith("/" + problem.id));
+  return {row, opened:row, waiting, unavailable:"The item is no longer shown."};
+}
+
+function drawListPreview(page, render, previousPreview = view.querySelector(".list-preview"), resolve = listOpening) {
+  const address = addresses[0], list = view.querySelector(".list-view");
+  if (!address || !list || !page) return true;
+  const opening = resolve(page, address);
+  const {row, opened, waiting, unavailable, problem, style, target} = opening;
   const old = list.querySelector(".list-preview");
-  if ((failed && keepPreview) || (!row && !(goals && opened)) || (goals && page.requested === address.id && !opened)) {
-    if (!missing && (page.read_failed || (goals && page.requested !== address.id))) {
-      if (keepPreview) {
-        list.append(previousPreview);
-        if (failed) {
-          const message = previousPreview.querySelector(".history-loading") || element("p", previousPreview, null, "muted history-loading");
-          message.textContent = page.problem;
-          find(address.source)?.setAttribute("aria-expanded", "true");
-        }
+  const keep = previousPreview?.dataset.row === address.id;
+  if (waiting && (keep || !row)) {
+    if (keep) {
+      if (!old) list.append(previousPreview);
+      find(address.source)?.setAttribute("aria-expanded", "true");
+      if (problem) {
+        const message = previousPreview.querySelector(".preview-loading") || element("p", previousPreview, null, "muted preview-loading");
+        message.textContent = problem;
       }
-      return true;
     }
+    return true;
+  }
+  if ((!row && !opened) || (unavailable && !opened && !waiting)) {
     closePanel(false);
-    setNotice(history ? "The item is no longer shown." : "That item is no longer available.");
+    if (unavailable !== false) setNotice(unavailable || "That item is no longer available.");
     return false;
   }
-  if (old) list.removeChild(old);
+  if (old?.dataset.row === address.id) previewScroll = old.scrollTop;
+  // An attached file keeps its player or one-use frame through a redraw.
+  const body = old && activeFile?.scroller === old && addresses[1]?.id === "file:" + activeFile.address ? activeFile.body : null;
+  if (body) {
+    for (const child of [...old.children]) if (child !== body) child.remove();
+  } else if (old) list.removeChild(old);
   const selected = find(address.source);
   list.querySelector('[aria-expanded="true"]')?.setAttribute("aria-expanded", "false");
   selected?.setAttribute("aria-expanded", "true");
-  const preview = element("aside", list, null, "list-preview");
-  if (goals) preview.classList.add("goal-preview");
+  const preview = body ? old : element("aside", list, null, "list-preview");
+  if (style) preview.classList.add(style);
   const title = row?.title || opened.title;
   preview.dataset.row = address.id;
   preview.setAttribute("aria-label", title);
@@ -1223,12 +1317,13 @@ function drawListPreview(page, render, previousPreview) {
   element("h2", preview, title);
   if (opened) render(preview, opened, address.id);
   else element("p", preview, "Loading…", "muted");
+  if (body?.parentElement === preview) body.before(...[...preview.children].filter(child => child !== body));
   preview.scrollTop = previewScroll;
-  if (goals && opened && previousPreview?.dataset.target !== address.id && address.id !== root) {
-    const target = find("goal-preview:" + address.id);
-    if (target) preview.scrollTop = target.offsetTop;
+  if (target && previousPreview?.dataset.target !== target) {
+    const anchor = find(target);
+    if (anchor) preview.scrollTop = anchor.offsetTop;
   }
-  if (goals && opened) preview.dataset.target = address.id;
+  if (target) preview.dataset.target = target;
   return true;
 }
 
@@ -1273,12 +1368,12 @@ function goalsPreview(preview, opened, id) {
     }
   }
   const packs = opened.pack_keys.flatMap(itemPacks);
-  packLinks([...new Map(packs.map(pack => [pack.address, pack])).values()], preview, true);
+  packLinks([...new Map(packs.map(pack => [pack.address, pack])).values()], preview);
 }
 
 function pageView(group, page) {
   const heading = element("header", view);
-  if (page === "backlog" || page === "goals" || page === "history") {
+  if (page in pageNames) {
     button(heading, "list-parent", group.name, () => choose(groupId(group)), "list-parent");
     element("h1", heading, pageNames[page], "list-heading");
   } else element("b", heading, group.name + " › " + pageNames[page], "project");
@@ -1578,6 +1673,7 @@ function draw() {
   let focus = document.activeElement.dataset.id;
   const top = main.scrollTop, offset = nav.scrollTop;
   const previousPreview = view.querySelector(".list-preview");
+  const fileLayout = previousPreview && activeFile?.scroller === previousPreview ? previousPreview.parentElement : null;
   previewScroll = previousPreview?.scrollTop ?? previewScroll;
   folded = narrow();
   firstShown = false;
@@ -1619,11 +1715,11 @@ function draw() {
     summary.append(...[...current.childNodes].map(child => child.cloneNode(true)));
     summary.setAttribute("aria-label", current.getAttribute("aria-label"));
   }
-  for (const child of [...view.children]) if (child !== packSearch && child !== rangeEditor) view.removeChild(child);
+  for (const child of [...view.children]) if (child !== packSearch && child !== rangeEditor && child !== fileLayout) view.removeChild(child);
   if (page !== "history" || listFilter !== "custom") rangeEditor.hidden = true;
   packSearch.hidden = !(group && page === "artifacts" && artifacts?.owner === groupKey.replace(/^project:/, ""));
   view.className = "";
-  packCard = packEmpty = null;
+  packPage = packEmpty = null;
   packRows = [];
   if (group && page) {
     workProblems();
@@ -1653,7 +1749,8 @@ document.addEventListener("keydown", event => {
     event.preventDefault();
     const row = find(addresses[0]?.source), down = key === "ArrowDown";
     if (row && getComputedStyle(row).visibility === "visible") {
-      (down ? row.nextElementSibling : row.previousElementSibling)?.focus();
+      const rows = packRows.filter(([, parent]) => !parent.hidden).map(([, , node]) => node);
+      (rows.length ? rows[rows.indexOf(row) + (down ? 1 : -1)] : down ? row.nextElementSibling : row.previousElementSibling)?.focus();
     } else preview.scrollBy(0, down ? 65 : -65);
     return;
   }

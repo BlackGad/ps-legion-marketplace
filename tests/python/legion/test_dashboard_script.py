@@ -62,6 +62,7 @@ const edge = {attributes: {}, setAttribute(name, value) { this.attributes[name] 
 const body = {clientWidth: scenario.viewport ?? 1600, style: anything()};
 page.body = body;
 shell.querySelector = selector => {
+  if (selector === ".list-view") return shellChildren.find(node => node.className === "list-view");
   if (selector === ".list-preview") return made.findLast(node => node.className === "list-preview" && within(node, shell));
   return selector.startsWith(".list-") ? made.slice(shown).find(node =>
     node.className === selector.slice(1) || (selector.includes("aria-expanded") && node.attributes["aria-expanded"] === "true")) : null;
@@ -133,7 +134,7 @@ page.createElement = tag => {
       get: () => text,
       set: value => {
         // A shorter body can clamp the dialog's scroll position during replacement.
-        if (node.fileBody === true) dialog.scrollTop = 0;
+        if (node.fileBody === true) fileScroller().scrollTop = 0;
         if (value === "Loading…") node.fileBody = true;
         text = value;
       },
@@ -146,9 +147,11 @@ page.createElement = tag => {
     }
   };
   node.removeChild = child => { child.parentElement = null; };
+  node.remove = () => { node.parentElement = null; };
+  node.replaceChildren = () => { for (const child of node.childNodes) child.remove(); };
   node.querySelector = selector => node.className === "list-preview" ? made.findLast(child => within(child, node) && String(child.className).split(" ").includes(selector.slice(1)))
     : node.className === "list-view" ? made.findLast(child => child.parentElement === node && child.className === selector.slice(1))
-    || (selector.includes("aria-expanded") && made.slice(shown).find(child => within(child, node) && child.attributes["aria-expanded"] === "true")) : anything();
+    || (selector.includes("aria-expanded") && made.slice(shown).find(child => within(child, node) && child.attributes["aria-expanded"] === "true")) || null : anything();
   for (const [name, step] of [["nextElementSibling", 1], ["previousElementSibling", -1]]) {
     Object.defineProperty(node, name, {get: () => {
       const parent = node.parentElement;
@@ -159,8 +162,9 @@ page.createElement = tag => {
   }
   node.scrollBy = (x, y) => { if (node.className === "list-preview") listScroll.push(y); };
   Object.defineProperty(node, "childNodes", {get: () => made.filter(child => child.parentElement === node)});
+  Object.defineProperty(node, "children", {get: () => node.childNodes});
   node.closest = selector => {
-    if (selector === ".pack-row" && node.parentElement.className === "row pack-row") return node.parentElement;
+    if (selector === ".pack-row" && node.parentElement?.className === "pack-row") return node.parentElement;
     if (selector.startsWith("details:not") && node.tag !== "summary") {
       return made.find(parent => parent.tag === "details" && parent.open === false && within(node, parent));
     }
@@ -187,6 +191,7 @@ globalThis.location = {hash: scenario.hash, pathname: "/dashboard"};
 globalThis.setTimeout = () => 0;
 let releaseFile, releaseView;
 const pinRequests = [];
+const fileScroller = () => activeFile?.scroller || dialog;
 const pinScrolls = [];
 const navScrolls = [];
 globalThis.fetch = async (path, options) => {
@@ -203,13 +208,16 @@ globalThis.fetch = async (path, options) => {
   }
   if (path.startsWith("/dashboard/file")) {
     const refresh = scenario.fileRefresh && requests.filter(([url]) => url.startsWith("/dashboard/file")).length > 1;
-    if (scenario.holdFile || refresh) {
+    if ((scenario.holdFile && !releaseFile) || refresh) {
       const status = await new Promise(resolve => { releaseFile = resolve; });
       if (status) return {ok: false, status};
     }
+    if (scenario.fileProblem && requests.filter(([url]) => url.startsWith("/dashboard/file")).length > 1) {
+      return {ok:true, status:200, json:async () => ({problem:scenario.fileProblem})};
+    }
     if (scenario.box) return {ok:true, status:200, headers:{get:() => "application/json"}, json:async () => ({box:scenario.box})};
     if (scenario.media) return {ok:true, status:200, headers:{get:() => scenario.media}, blob:async () => new Blob(["fixture"], {type:scenario.media})};
-    return {ok: true, status: 200, json: async () => ({parts: [["p", null, refresh ? "Updated fixture" : "Opened fixture"]]})};
+    return {ok: true, status: 200, json: async () => ({parts: [["p", null, refresh ? "Updated fixture" : path.endsWith("next.txt") ? "Next fixture" : "Opened fixture"]]})};
   }
   const answer = scenario.answer;
   if (answer && path.startsWith("/dashboard/view")) {
@@ -237,7 +245,7 @@ process.once("beforeExit", async () => {
     if (button) {
       page.activeElement = button;
       button.closest = selector => selector === ".pack-row" ? button.parentElement : null;
-      button.parentElement.querySelector = selector => made.find(node => node.parentElement === button.parentElement && node.className === selector.slice(1));
+      button.parentElement.querySelector = selector => made.find(node => node.parentElement === button.parentElement && node.className.split(" ").includes(selector.slice(1)));
       const row = button.parentElement.querySelector(".pack-open");
       if (row) row.closest = () => null;
       if (scenario.pin) {
@@ -275,6 +283,9 @@ process.once("beforeExit", async () => {
       const target = find(value);
       page.activeElement = target;
       target.onclick();
+    } else if (action === "pin") {
+      await find(value).onclick({detail:1});
+      await new Promise(resolve => setImmediate(resolve));
     } else if (action === "focus") {
       page.activeElement = find(value);
       page.activeElement.focus();
@@ -304,6 +315,7 @@ process.once("beforeExit", async () => {
       dates: ["date:0", "date:1"].map(find).filter(node => node && within(node, shell) && !node.parentElement.parentElement.hidden).map(node => node.value),
       dateEditing: [...dateEditors].map(([id, node]) => [find(id) === node, page.activeElement === node]),
       selection, opened: addresses[0]?.source ?? null, focus: focused.at(-1) ?? null,
+      preview: shell.querySelector(".list-preview")?.childNodes.find(node => node.tag === "h2")?.textContent ?? null,
     });
   }
   for (const action of scenario.actions || []) {
@@ -327,39 +339,40 @@ process.once("beforeExit", async () => {
     if (scenario.thenStatus) scenario.service = scenario.thenStatus;
     await read();
   }
-  if (scenario.fileRefresh) dialog.scrollTop = 900;
-  const beforeUpdate = detailsStart;
+  if (scenario.fileRefresh) fileScroller().scrollTop = 900;
+  const beforeUpdate = activeFile?.body;
+  const beforeParent = beforeUpdate?.parentElement;
+  const beforeDraw = made.length;
   if (scenario.after) {
     scenario.answer = scenario.after;
     await read();
   }
   if (scenario.fileRefresh) {
-    scenario.detailsKept = beforeUpdate === detailsStart;
-    scenario.loadingAgain = made.slice(detailsStart).some(node => node.textContent === "Loading…");
-    dialog.scrollTop = 910;
+    scenario.detailsKept = beforeUpdate === activeFile?.body && beforeParent === activeFile?.body.parentElement;
+    scenario.loadingAgain = made.slice(beforeDraw).some(node => node.className === "file-content" && node.textContent === "Loading…");
+    fileScroller().scrollTop = 910;
   }
   if (scenario.failRefresh) {
     releaseFile(500);
     await new Promise(resolve => setImmediate(resolve));
-    scenario.fileTextAfterFailure = made.slice(detailsStart).find(node => node.fileBody === true)?.textContent;
-    scenario.scrollAfterFailure = dialog.scrollTop;
+    scenario.fileTextAfterFailure = activeFile?.body.textContent;
+    scenario.scrollAfterFailure = fileScroller().scrollTop;
     await read();
   }
   releaseFile?.();
   if (scenario.flush) setImmediate(() => read());
   if (scenario.reopen) {
     await new Promise(resolve => setImmediate(resolve));
-    if (!dialog.open) throw new Error("The first file did not open");
+    if (!activeFile) throw new Error("The first file did not open");
     location.hash = scenario.reopen;
     await hashchange();
-    if (!releaseView || dialog.open) throw new Error("The next reading is not waiting on its reply");
+    if (!releaseView || activeFile) throw new Error("The next reading is not waiting on its reply");
     dialog.onclose();
     releaseView();
     await new Promise(resolve => setImmediate(resolve));
-    scenario.reopened = dialog.open;
-    if (dialog.open) {
-      dialog.close();
-      dialog.onclose();
+    scenario.reopened = activeFile?.address;
+    if (activeFile) {
+      closePanel();
     }
   }
   if (scenario.closeMedia) {
@@ -418,7 +431,7 @@ process.on("exit", () => {
   drawn.navScrolls = navScrolls;
   drawn.local = Object.fromEntries(local);
   drawn.navWidth = edge.attributes["aria-valuenow"];
-  drawn.stars = made.filter(node => node.className === "pack-pin").map(node => [node.tag, node.attributes["aria-label"], node.attributes["aria-pressed"], node.textContent, node.parentElement.tag]);
+  drawn.stars = made.filter(node => node.className === "pack-pin").map(node => [node.tag, node.attributes["aria-label"], node.attributes["aria-pressed"], node.parentElement.tag]);
   drawn.media = made.filter(node => ["img", "audio", "video", "iframe"].includes(node.tag)).map(node => ({
     tag:node.tag, src:node.src, controls:node.controls === true, autoplay:node.autoplay === true, attributes:node.attributes,
   }));
@@ -437,7 +450,9 @@ process.on("exit", () => {
     detailTitle: drawn.preview ?? made.slice(detailsStart).findLast(node => node.id === "title")?.textContent ?? null,
     historyMessage: preview?.querySelector(".history-loading")?.textContent ?? null,
     notice: notice.textContent, panelStatus: panelStatus.textContent, detailsKept: scenario.detailsKept, loadingAgain: scenario.loadingAgain,
-    scroll: dialog.scrollTop, fileTextAfterFailure: scenario.fileTextAfterFailure, scrollAfterFailure: scenario.scrollAfterFailure,
+    scroll: fileScroller().scrollTop, fileTextAfterFailure: scenario.fileTextAfterFailure, scrollAfterFailure: scenario.scrollAfterFailure,
+    selectedFile: preview?.childNodes.find(node => node.className === "file-buttons")?.childNodes.find(node => node.attributes["aria-pressed"] === "true")?.dataset.id ?? null,
+    fileProblem: activeFile?.body.textContent,
     fileRows: made.filter(node => String(node.dataset.id).startsWith("detail:file:")).map(node => node.className), clicked, actions, focused: focused.at(-1) ?? null,
     reopened: scenario.reopened};
   console.log(JSON.stringify({...drawn, ...left, status: status.textContent, stored: Object.fromEntries(stored), requests}));
@@ -875,10 +890,9 @@ def test_phone_search_keeps_artifacts_open_after_refresh(tmp_path: Path) -> None
         stored=fixture["stored"],
         answer=reading,
         viewport=390,
-        click=("fold:artifacts",),
-        findSteps=[("query", "#"), ("refresh", changed)],
+        findSteps=[("query", "#"), ("open", fixture["click"][0]), ("refresh", changed)],
     )
-    assert next(is_open for name, _, is_open, _ in result["folds"] if name == "fold:artifacts") is True
+    assert result["preview"] == "Evidence"
 
 
 @pytest.mark.integration
@@ -1703,13 +1717,14 @@ def test_both_views_show_pinned_by_name_then_the_rest_with_files(tmp_path: Path)
     assert initial["detailTitle"] is None
     assert "note.txt" not in initial["texts"]
     result = opened(tmp_path, answer=reading, stored=kept, click=(f"pack:{address}/{PACK}",))
-    assert result["detailTitle"] == "Winter evidence"
-    assert all(word in result["texts"] for word in ("note.txt", "Test results", "Belongs to · Spring shop", "2 KB"))
+    assert result["preview"] == "Winter evidence"
+    assert all(word in result["texts"] for word in ("note.txt", "Test results", "2 KB", "Click a file to see it here."))
+    assert any("belongs to Spring shop" in word for word in result["texts"])
     assert any("review" in word for word in result["texts"])
-    assert result["fileRows"] == ["row work-detail"]
+    assert result["fileRows"] == ["file-button"]
     pack_detail = next(row.detail for piece in book.view(selection).pieces if isinstance(piece, BoxGrid) for box in piece.columns[0] for row in box.rows if row.id.endswith(PACK))
     assert pack_detail is not None
-    assert "Belongs to · Spring shop" in drawn_view(pack_detail)
+    assert "belongs to Spring shop" in drawn_view(pack_detail)
     assert "2 KB" in drawn_view(pack_detail)
     assert not any(path.startswith("/dashboard/file") for path, _ in result["requests"])
 
@@ -1809,7 +1824,7 @@ def test_a_pack_opens_from_its_work_item(tmp_path: Path, monkeypatch: pytest.Mon
     if page == "goals":
         assert "Old idea 39" not in texts
         assert texts.index("Close-out") < heading
-    assert result["panelTitles"][-1] == "Evidence"
+    assert result["findResults"][-1]["preview"] == "Evidence"
     assert result["findResults"][-1]["query"] == ""
     assert result["findResults"][-1]["selection"] == json.loads(result["stored"][TAB])["selection"] == shelf
     assert not result["actions"][0]["open"]
@@ -1817,7 +1832,11 @@ def test_a_pack_opens_from_its_work_item(tmp_path: Path, monkeypatch: pytest.Mon
     def check(pipe: PipeInput, see: Callable[[str], list[str]]) -> None:
         pipe.send_text("/unmatched\r")
         see("/unmatched")
-        pipe.send_text("\x1b[D" + ("\x1b[A\x1b[A" if page == "goals" else "\x1b[B") + "\r")
+        pipe.send_text("\x1b")
+        see("[Esc] Back")
+        pipe.send_text("\x1b")
+        see("❯ shop")
+        pipe.send_text("\x1b[B" * (1 if page == "goals" else 4) + "\r")
         screen = see(f"shop › {page.title()}")
         assert all("Evidence" not in line for line in screen)
         if page == "history":
@@ -1833,11 +1852,12 @@ def test_a_pack_opens_from_its_work_item(tmp_path: Path, monkeypatch: pytest.Mon
             pipe.send_text("\r")
         see("❯Evidence")
         pipe.send_text("\r")
-        see("┃ Evidence")
-        pipe.send_text("\x1b[B\r")
-        see("┃ Saved measurements")
+        see("╭─ Evidence")
+        see("Saved measurements")
         pipe.send_text("\x1b")
-        assert all("┃" not in line and "/unmatched" not in line for line in see("❯Evidence"))
+        screen = see("[Esc] Back")
+        assert any("❯  Evidence" in line for line in screen)
+        assert all("╭─ Evidence" not in line and "/unmatched" not in line for line in screen)
 
     terminal_artifacts(place, monkeypatch, "shop", check)
 
@@ -1853,17 +1873,16 @@ def test_escape_clears_the_search_before_it_leaves_the_page(tmp_path: Path, monk
     ]
     assert result[1]["packs"] == [PACK]
     assert result[1]["requests"] == 0
-    assert [(step["empty"], step["allBox"]) for step in result[:2]] == [(True, False), (False, True)]
+    assert [step["empty"] for step in result[:2]] == [True, False]
 
     def check(pipe: PipeInput, see: Callable[[str], list[str]]) -> None:
         pipe.send_text("/#missing\r")
-        see("[Esc] Clear  [/] Search")
-        screen = see("Project documents")
+        screen = see("Nothing found.")
         nothing = next(index for index, line in enumerate(screen) if "Nothing found." in line)
         documents = next(index for index, line in enumerate(screen) if "Project documents" in line)
         assert nothing < documents
         assert all("Evidence" not in line and "╭─ All" not in line for line in screen)
-        assert any("[Esc] Clear" in line and "[Enter] Open" in line for line in screen)
+        assert any("[/] Search" in line for line in screen)
         pipe.send_text("\x1b")
         assert any("shop › Artifacts" in line for line in see("Evidence"))
         pipe.send_text("\x1b")
@@ -1916,7 +1935,7 @@ def test_a_refresh_keeps_the_search_the_pointer_and_the_open_pack(tmp_path: Path
     result = opened(tmp_path, answer=reading, stored=steps["stored"], findSteps=actions)["findResults"]
     assert result[2]["query"] == "#rev"
     assert result[2]["focus"] == pack
-    assert result[4]["packs"] == [other, PACK]
+    assert result[4]["packs"] == [other]
     assert result[4]["opened"] == pack
     assert result[5]["packs"] == [other]
     assert result[5]["requests"] == 0
@@ -1925,15 +1944,15 @@ def test_a_refresh_keeps_the_search_the_pointer_and_the_open_pack(tmp_path: Path
 
     def check(pipe: PipeInput, see: Callable[[str], list[str]]) -> None:
         pipe.send_text("/#rev\r\x1b[C\x1b[C\x1b[B")
-        see("❯Evidence")
+        see("❯  Evidence")
         write_json(index, {"title": "Evidence updated", "tags": ["review"]})
-        assert any("/#rev" in line for line in see("❯Evidence updated"))
+        assert any("/#rev" in line for line in see("❯  Evidence updated"))
         pipe.send_text("\r")
-        see("┃ Evidence updated")
+        see("╭─ Evidence updated")
         write_json(index, {"title": "Evidence kept open"})
-        assert any("/#rev" in line for line in see("┃ Evidence kept open"))
+        assert any("/#rev" in line for line in see("╭─ Evidence kept open"))
         pipe.send_text("\x1b")
-        screen = see("❯Another pack")
+        screen = see("❯  Another pack")
         assert any("/#rev" in line for line in screen)
         assert all("Evidence kept open" not in line for line in screen)
 
@@ -1949,6 +1968,35 @@ def artifact_page(tmp_path: Path) -> tuple[DashboardHome, Path, str, str, dict]:
     file = f"{address}/{PACK}/{ARTIFACT_NAME}"
     kept = json.dumps({"key": "k", "selection": f"project:{address}"})
     return place, source, address, file, {"stored": kept, "click": (f"pack:{address}/{PACK}", f"detail:file:{file}")}
+
+
+@pytest.mark.integration
+def test_search_keeps_the_open_file_and_pinned_filter_closes_it(tmp_path: Path) -> None:
+    place, source, address, file, steps = artifact_page(tmp_path)
+    other = "20260501-100200-b002"
+    write_json(source.parent.parent / other / "index.json", {"title": "Later", "pinned": True})
+    result = opened(tmp_path, answer=browser_read(place, address), findSteps=[("query", "Later")], **steps)
+    assert result["preview"] == "Evidence"
+    assert result["findResults"][0]["packs"] == [other]
+    assert json.loads(result["stored"][TAB])["place"] == file
+    result = opened(tmp_path, answer=browser_read(place, address), findSteps=[("open", "filter:pinned")], **steps)
+    assert result["preview"] is None
+    assert json.loads(result["stored"][TAB]).get("place") is None
+
+
+@pytest.mark.integration
+def test_pin_moves_the_row_with_its_file_open(tmp_path: Path) -> None:
+    place, source, address, file, steps = artifact_page(tmp_path)
+    other = "20260501-100200-b002"
+    write_json(source.parent.parent / other / "index.json", {"title": "Later", "pinned": True})
+    before = browser_read(place, address)
+    write_json(source.parent / "index.json", {"title": "Evidence", "pinned": True})
+    after = browser_read(place, address)
+    result = opened(tmp_path, answer=before, pinAnswer=after, findSteps=[("pin", f"pin:{address}/{PACK}")], **steps)
+    assert result["findResults"][0]["packs"] == [PACK, other]
+    assert result["preview"] == "Evidence"
+    assert result["selectedFile"] == "detail:file:" + file
+    assert len([url for url, _ in result["requests"] if url.startswith("/dashboard/file?")]) == 1
 
 
 @pytest.mark.integration
@@ -1971,13 +2019,13 @@ def test_the_star_says_its_name_and_state_and_keeps_focus(tmp_path: Path, saved:
         pinAnswer=after if saved else None,
         secondPin=f"pin:{address}/{other}" if saved and not keyboard else None,
     )
-    assert result["stars"][:2] == [["button", "Pin Later", "true", "★", "div"], ["button", "Pin Evidence", "false", "☆", "div"]]
+    assert result["stars"][:2] == [["button", "Pin Later", "true", "div"], ["button", "Pin Evidence", "false", "div"]]
     route = "/dashboard/pin?" + urlencode({"place": pack, "pinned": "true"})
     assert result["pinRequests"] == [[route, "POST", "same-origin", None]]
     assert result["pinScrolls"] == ([[star, {"block": "nearest"}]] if keyboard else [])
     assert [route, "Bearer k"] in result["requests"]
     if saved:
-        assert result["stars"][2] == ["button", "Pin Evidence", "true", "★", "div"]
+        assert result["stars"][2] == ["button", "Pin Evidence", "true", "div"]
         assert result["focused"] == star
         assert result["opened"] is None
     else:
@@ -1995,7 +2043,7 @@ def test_arrows_pass_over_the_stars(tmp_path: Path, prefix: str) -> None:
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize(("name", "tag", "mime"), [("sample.png", "img", "image/png"), ("sample.html", "iframe", "application/json")])
+@pytest.mark.parametrize(("name", "tag", "mime"), [("sample.png", "img", "image/png"), ("sample.html", "iframe", "application/json"), ("sample.svg", "img", "application/json")])
 def test_nothing_is_fetched_before_a_file_is_opened(tmp_path: Path, name: str, tag: str, mime: str) -> None:
     place, source, address, _, steps = artifact_page(tmp_path)
     source.rename(source.with_name(name))
@@ -2006,17 +2054,23 @@ def test_nothing_is_fetched_before_a_file_is_opened(tmp_path: Path, name: str, t
     assert result["media"] == []
     file = f"{address}/{PACK}/{name}"
     box = "dt-" + "a" * 64
-    result = opened(tmp_path, hash="#" + urlencode({"code": "fresh", "place": file}), answer=answer, media=mime, box=box if tag == "iframe" else None)
+    result = opened(tmp_path, hash="#" + urlencode({"code": "fresh", "place": file}), answer=answer, media=mime, box=box if mime == "application/json" else None)
     assert result["requests"][1] == ["/dashboard/view?" + urlencode({"place": address}), "Bearer new-key"]
     assert ["/dashboard/file?" + urlencode({"place": file}), "Bearer new-key"] in result["requests"]
-    assert result["detailTitle"] == name
+    assert result["preview"] == "Evidence"
+    assert result["selectedFile"] == "detail:file:" + file
     [node] = result["media"]
     assert node["tag"] == tag
     if tag == "iframe":
         assert node["src"] == "/dashboard/box?page=" + box
         assert node["attributes"]["sandbox"] == ""
+    elif name.endswith(".svg"):
+        assert node["src"] == "/dashboard/box?page=" + box
     else:
         assert node["src"].startswith("blob:")
+        reloaded = opened(tmp_path, stored=result["stored"][TAB], answer=answer, media=mime)
+        assert reloaded["selectedFile"] == "detail:file:" + file
+        assert ["/dashboard/file?" + urlencode({"place": file}), "Bearer new-key"] in reloaded["requests"]
 
 
 @pytest.mark.integration
@@ -2083,8 +2137,7 @@ def test_a_late_close_leaves_the_next_file_open_until_the_owner_closes_it(tmp_pa
     file = f"{address}/{PACK}/{name}"
     reopen = "#" + urlencode({"code": "fresh", "place": file})
     result = opened(tmp_path, answer=browser_read(place, address), reopen=reopen, **steps)
-    assert result["reopened"]
-    assert result["panelTitle"] == name
+    assert result["reopened"] == file
     assert ["/dashboard/file?" + urlencode({"place": file}), "Bearer new-key"] in result["requests"]
     assert result["opened"] is None
     assert result["detailTitle"] is None
@@ -2121,12 +2174,27 @@ def test_failed_refresh_keeps_the_file_and_retries_on_an_unchanged_reading(tmp_p
 
 
 @pytest.mark.integration
+def test_a_file_that_grows_too_big_replaces_the_old_preview(tmp_path: Path) -> None:
+    place, source, address, file, steps = artifact_page(tmp_path)
+    before = browser_read(place, address)
+    source.write_bytes(b"x" * (256 * 1024 + 1))
+    grown = browser_read(place, address)
+    problem = "This text is too large to show here."
+    result = opened(tmp_path, answer=before, findSteps=[("refresh", grown), ("refresh", grown)], fileProblem=problem, **steps)
+    assert result["fileProblem"] == problem
+    assert result["requests"].count(["/dashboard/file?" + urlencode({"place": file}), "Bearer k"]) == 2
+
+
+@pytest.mark.integration
 def test_a_late_file_reply_is_dropped(tmp_path: Path) -> None:
-    place, _, address, _, steps = artifact_page(tmp_path)
-    result = opened(tmp_path, answer=browser_read(place, address), holdFile=True, actions=["Escape"], **steps)
-    assert result["detailTitle"] == "Evidence"
+    place, source, address, _, steps = artifact_page(tmp_path)
+    source.with_name("next.txt").write_text("Next fixture", encoding="utf-8")
+    next_file = f"detail:file:{address}/{PACK}/next.txt"
+    result = opened(tmp_path, answer=browser_read(place, address), holdFile=True, findSteps=[("open", next_file)], **steps)
+    assert result["preview"] == "Evidence"
+    assert result["selectedFile"] == next_file
+    assert "Next fixture" in result["texts"]
     assert "Opened fixture" not in result["texts"]
-    assert len([path for path, _ in result["requests"] if path.startswith("/dashboard/file")]) == 1
 
 
 @pytest.mark.integration
@@ -2135,9 +2203,20 @@ def test_a_removed_file_closes_only_its_panel(tmp_path: Path) -> None:
     before = browser_read(place, address)
     source.unlink()
     result = opened(tmp_path, answer=before, then=browser_read(place, address), **steps)
-    assert result["detailTitle"] == "Evidence"
+    assert result["preview"] == "Evidence"
+    assert result["selectedFile"] is None
     assert result["notice"] == "The item is no longer shown."
     assert result["panelStatus"] == result["notice"]
+
+
+@pytest.mark.integration
+def test_a_removed_artifact_closes_its_inline_preview(tmp_path: Path) -> None:
+    place, source, address, _, steps = artifact_page(tmp_path)
+    before = browser_read(place, address)
+    shutil.rmtree(source.parent)
+    result = opened(tmp_path, answer=before, then=browser_read(place, address), **steps)
+    assert result["preview"] is None
+    assert json.loads(result["stored"][TAB]).get("place") is None
 
 
 @pytest.mark.integration
@@ -2147,7 +2226,8 @@ def test_a_failed_artifact_listing_keeps_the_open_file(tmp_path: Path) -> None:
     failed = browser_read(place, address)
     failed["display"]["artifacts"].update(packs=[], problems=[{"message": "Fixture failure"}])
     result = opened(tmp_path, answer=before, then=failed, **steps)
-    assert result["detailTitle"] == ARTIFACT_NAME
+    assert result["preview"] == "Evidence"
+    assert result["selectedFile"] == steps["click"][1]
     assert result["notice"] == ""
     assert sum(url.startswith("/dashboard/file?") for url, _ in result["requests"]) == 1
 
@@ -2267,7 +2347,7 @@ def test_both_views_open_the_artifacts_of_a_guardian(tmp_path: Path) -> None:
     entry = next(entry for entry in book.entries if entry.id == address)
     assert (entry.parent, entry.context, entry.badge.text) == (owner, address, "1")
     reading = browser_read(place, address)
-    assert reading["display"]["artifacts"]["packs"][0].get("workTitle") is None
+    assert not reading["display"]["artifacts"]["packs"][0].get("usedBy")
     kept = json.dumps({"key": "k", "selection": owner})
     initial = opened(tmp_path, answer=browser_read(place, owner), stored=kept, click=(address,))
     assert ["/dashboard/view?" + urlencode({"place": address}), "Bearer k"] in initial["requests"]
@@ -2279,7 +2359,7 @@ def test_both_views_open_the_artifacts_of_a_guardian(tmp_path: Path) -> None:
     assert "Evidence" in stale["texts"]
     assert other_title not in stale["texts"]
     opened_pack = opened(tmp_path, answer=reading, stored=kept, click=(f"pack:{address}/{PACK}",))
-    assert opened_pack["detailTitle"] == "Evidence"
+    assert opened_pack["preview"] == "Evidence"
     assert ARTIFACT_NAME in opened_pack["texts"]
     assert other_title not in opened_pack["texts"]
     assert not any(path.startswith("/dashboard/file") for path, _ in opened_pack["requests"])
@@ -2294,7 +2374,7 @@ def test_both_views_open_the_artifacts_of_a_guardian(tmp_path: Path) -> None:
     assert detail is not None
     (row,) = (piece.opener for piece in detail.pieces if isinstance(piece, ListPiece) and piece.opener is not None)
     assert row.detail is not None
-    assert "# Opened fixture" in drawn_view(row.detail)
+    assert drawn_view(row.detail).strip() == "Opened fixture"
 
 
 @pytest.mark.integration
