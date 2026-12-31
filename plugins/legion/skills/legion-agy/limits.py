@@ -61,6 +61,7 @@ def read_pipe(pipe: Stdio) -> Measurement:
                 continue
             fraction = number(fields.get("remaining_fraction"))
             if fraction is None or not 0 <= fraction <= 1:
+                group_rows.append(LimitRow(limit_id=name, window=window, status="no readable percentage", reset_at=instant(fields.get("reset_time"))))
                 continue
             used = 100 - round(100 * fraction)
             group_rows.append(LimitRow(limit_id=name, window=window, used=f"{used}%", reset_at=instant(fields.get("reset_time"))))

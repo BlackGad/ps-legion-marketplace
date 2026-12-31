@@ -81,6 +81,14 @@ def test_unknown_group(group: dict) -> None:
     assert capacity == "not known"
 
 
+def test_week_without_a_fraction() -> None:
+    gemini = {"buckets": [{"window": "5h", "remaining_fraction": 0.97}, {"window": "weekly"}]}
+    table, capacity = quota_table(gemini, {"buckets": []})
+    assert "97%" in table
+    assert "unknown" in table
+    assert capacity == "not known"
+
+
 def test_third_party_outside_plan() -> None:
     table, capacity = quota_table(GEMINI, {"buckets": []})
     assert "Gemini Models" not in table

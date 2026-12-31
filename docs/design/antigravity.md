@@ -19,7 +19,7 @@ There is no visible progress during the run. With `--output-format json`, agy pr
 
 The owner installs the CLI and runs `agy login`. One [fixed profile](tools.md#one-fixed-profile) serves the login. Changing `HOME` can trigger a macOS keychain prompt. Legion sets `AGY_CLI_DISABLE_AUTO_UPDATE=true` for the process.
 
-For `agy usage --json`, the helper forwards stdout on success and checks stderr for the sign-out message only on exit 1. The reader shows each group's weekly and five-hour windows, including percentages without reset times. A known group with no readable window shows as unknown, including Gemini with an empty list. An empty Third-Party list means the plan excludes those models, so Legion omits that group. Group names do not identify individual models for a dispatch block.
+For `agy usage --json`, the helper forwards stdout on success and checks stderr for the sign-out message only on exit 1. The reader shows each group's weekly and five-hour windows, including percentages without reset times. A reported window with a missing or invalid `remaining_fraction` shows as unknown. A known group with no recognized window also shows as unknown, including Gemini with an empty list. An empty Third-Party list means the plan excludes those models, so Legion omits that group. Group names do not identify individual models for a dispatch block.
 
 ## Options
 
