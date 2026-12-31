@@ -857,7 +857,7 @@ input is one JSON object:
 | `cwd` (path) | Fixed, optional | The repository. |
 
 The hook uses `LEGION_LAUNCH_ID` from its environment to find a Legion launch. The reply is `{}`, `{"decision": "block", "reason": ...}`
-naming runs to wait for or collect, a context reread or stale skills, or
+naming runs to wait for or collect, an unsaved story or handoff after finished work, a context reread or stale skills, or
 `{"systemMessage": ...}` for pairing. A tool
 whose stop event or reply uses other fixed keys gets no reminders. Not
 built: a mapping for those keys.

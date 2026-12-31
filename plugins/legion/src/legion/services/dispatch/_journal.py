@@ -129,6 +129,17 @@ def read_dispatches(
     return _query_dispatches(home, repo, query + " ORDER BY requested_at, id", parameters, busy_seconds=busy_seconds, damaged=damaged)
 
 
+# A run of this window was closed since `since`, or one waits to be collected, and no other run of the Guardian, in any window, is open.
+def run_just_finished(home: Path, *, guardian: str, launch_id: str, since: float, busy_seconds: float) -> bool:
+    query = "SELECT * FROM dispatches WHERE caller = ? AND (closed_at IS NULL OR closed_at > ?)"
+    rows = _query_dispatches(home, None, query, (guardian, since), busy_seconds=busy_seconds)
+    open_runs = [row for row in rows if row.closed_at is None]
+    finished = [row for row in rows if row.launch_id == launch_id and row.state in TERMINAL]
+    if open_runs:
+        return len(finished) == 1 and open_runs == finished
+    return bool(finished)
+
+
 def read_recent_dispatches(home: Path, repo: Path) -> list[Dispatch]:
     now = time.time()
     query = "SELECT * FROM dispatches WHERE closed_at IS NOT NULL AND ended_at BETWEEN ? AND ? ORDER BY ended_at DESC, requested_at, id"

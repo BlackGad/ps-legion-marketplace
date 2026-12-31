@@ -13,6 +13,7 @@ from typing import cast
 import pytest
 from cli_runner import terminal
 from dashboard_home import DashboardHome
+from launch_fakes import read_contexts
 from legion.cli._dashboard_page import DashboardPage
 from legion.console._box import Box
 from legion.console._box_grid import BoxGrid
@@ -82,9 +83,9 @@ def prompt(monkeypatch: pytest.MonkeyPatch, place: DashboardHome, launch: Guardi
     assert main(["--format", mode]) == 0
 
 
-def stop(place: DashboardHome, launch: GuardianLaunch, **event: object) -> None:
+def stop(place: DashboardHome, launch: GuardianLaunch, **event: object) -> str:
     body = {"hook_event_name": "Stop", "stop_hook_active": False, "session_id": launch.thread, **event}
-    turn_end(json.dumps(body), place.home, environment(place, launch))
+    return turn_end(json.dumps(body), place.home, environment(place, launch))
 
 
 def tools(place: DashboardHome) -> dict:
@@ -235,6 +236,64 @@ def test_the_story_stays_over_a_stop_and_each_window_keeps_its_own(monkeypatch: 
 
     save_old_choice(place.home, False)
     assert {chat.title: chat.story for chat in read(place).guardians[0].conversations} == {"Requests": STORY, "Checkout": None}
+
+
+BOTH = "story and your handoff were"
+# Runs as (state, minutes since it was closed or None while open, window); what was saved in this turn; what the reminder names.
+REMINDERS = {
+    "a closed run": ([("done", 0, "own")], (), BOTH),
+    "a run to collect": ([("done", None, "own")], (), BOTH),
+    "only the story saved": ([("done", 0, "own")], ("story",), "handoff was"),
+    "only the handoff saved": ([("done", 0, "own")], ("handoff",), "story was"),
+    "both saved": ([("done", 0, "own")], ("story", "handoff"), ""),
+    "no run": ([], (), ""),
+    "closed before this turn": ([("done", 2, "own")], (), ""),
+    "a run of another window": ([("done", 0, "other")], (), ""),
+    "another run is starting": ([("done", 0, "own"), ("starting", None, "own")], (), ""),
+    "another window has a run open": ([("done", 0, "own"), ("running", None, "other")], (), ""),
+    "another run waits to be collected": ([("done", 0, "own"), ("failed", None, "own")], (), ""),
+    "two runs wait to be collected": ([("done", None, "own"), ("done", None, "own")], (), ""),
+}
+
+
+def finished_work(place: DashboardHome, monkeypatch: pytest.MonkeyPatch, runs: list[tuple[str, float | None, str]], saved: tuple[str, ...] = ()) -> GuardianLaunch:
+    # A window whose turn began a minute ago. The budget counts from the start of the process, which here is the test run.
+    monkeypatch.setattr("legion.hook._turn_end.BUDGET_SECONDS", float("inf"))
+    launch = window(place)
+    now = time.time()
+    publish_launch(place.home, replace(launch, working=True, working_at=now - 60, story=STORY, story_at=now if "story" in saved else now - 3600))
+    place.handoff(launch.session_id, days=0 if "handoff" in saved else 1)
+    read_contexts(place.home, launch.launch_id)
+    for number, (state, closed, owner) in enumerate(runs):
+        place.run(f"run-{number}", "river", None, "Check", state=state, launch_id=launch.launch_id if owner == "own" else "b" * 32)
+        if closed is not None:
+            place.change("UPDATE dispatches SET closed_at = ? WHERE id = ?", now - 60 * closed, f"run-{number}")
+    return launch
+
+
+@pytest.mark.parametrize("case", REMINDERS)
+def test_finished_work_without_a_save_is_told_once(monkeypatch: pytest.MonkeyPatch, place: DashboardHome, case: str) -> None:
+    runs, saved, named = REMINDERS[case]
+    launch = finished_work(place, monkeypatch, runs, saved)
+    reason = json.loads(stop(place, launch)).get("reason", "")
+    assert (f"Work finished, but your {named} not saved since." in reason) if named else ("Work finished" not in reason)
+    if named and runs[0][1] is None:
+        assert reason.startswith("Collect run run-0.\n")
+    assert stop(place, launch, stop_hook_active=True) == "{}"
+
+
+def test_the_same_closed_run_is_not_told_again(monkeypatch: pytest.MonkeyPatch, place: DashboardHome) -> None:
+    launch = finished_work(place, monkeypatch, [("done", 0, "own")])
+    assert "Work finished" in stop(place, launch)
+    assert stop(place, launch) == "{}"
+
+
+def test_an_unreadable_handoff_keeps_only_the_older_reminders(monkeypatch: pytest.MonkeyPatch, place: DashboardHome) -> None:
+    launch = finished_work(place, monkeypatch, [("done", None, "own")])
+    path = place.handoff(launch.session_id, days=1)
+    path.unlink()
+    path.mkdir()
+    assert json.loads(stop(place, launch))["reason"] == "Collect run run-0."
 
 
 def test_a_closed_window_leaves_the_dashboard(place: DashboardHome) -> None:

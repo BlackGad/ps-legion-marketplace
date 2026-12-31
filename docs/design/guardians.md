@@ -297,7 +297,7 @@ Before a Guardian writes goals, backlog or notes of a repository, or starts memb
 
 Not every tool reports compaction to the start hook. The base context tells every Guardian to reread after compaction. [Hook payloads](tools.md#hook-payloads)
 
-In a Legion launch the turn-end hook reports due reads alongside unreadable files. It checks for runs needing waits or collection in the launch place, and for this Guardian's own runs in every repository.
+In a Legion launch the turn-end hook reports due reads alongside unreadable files. It checks for runs needing waits or collection in the launch place, and for this Guardian's own runs in every repository. Once a window's run has finished and no other run of the Guardian is open, it asks to save a story or handoff that was not saved since the last turn boundary. [Turn-end hook](../../DESIGN.md#turn-end-hook)
 
 ## Finding the right Guardian
 

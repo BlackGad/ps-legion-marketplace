@@ -1,4 +1,4 @@
-# The turn-end hook checks for pending runs and context rereads.
+# The turn-end hook checks for pending runs, unsaved news of finished work and context rereads.
 # Anything unclear, late or marked for shutdown allows the turn to end.
 
 from __future__ import annotations
@@ -53,11 +53,10 @@ def turn_end(text: str, home: Path, environment: Mapping[str, str]) -> str:
         if launch.thread and evidence and event.get(evidence[2]) != launch.thread:
             return "{}"
         answer = _reminder(home, event, environment, launch)
-        if not answer:
-            from legion.core._launch_writer import mark_turn
+        from legion.core._launch_writer import mark_turn
 
-            # The turn really ends. A reminder keeps it working.
-            mark_turn(home, launch, event, working=False)
+        # A reminder keeps the turn working. Both answers move the turn boundary.
+        mark_turn(home, launch, event, working=bool(answer))
     except Exception:
         answer = {}
     return json.dumps(answer, separators=(",", ":"))
@@ -99,6 +98,8 @@ def _decide(stores: Stores, environment: Mapping[str, str], deadline: float, lau
     reasons = [reason] if (reason := attention_reason(found)) else []
     if time.monotonic() >= deadline:
         return {}
+    if unsaved := _unsaved_reason(stores.sessions, launch, deadline):
+        reasons.append(unsaved)
     context_messages = ""
     try:
         launch_place = find_place(launch.repo, home) if launch.repo.is_dir() else None
@@ -111,6 +112,30 @@ def _decide(stores: Stores, environment: Mapping[str, str], deadline: float, lau
     if context_messages and time.monotonic() < deadline:
         reasons.append(context_messages)
     return {"decision": "block", "reason": "\n".join(reasons)} if reasons else {}
+
+
+# Work finished and the story or the handoff was not saved since the last turn boundary. A failed read says nothing.
+def _unsaved_reason(sessions: SessionStore, launch: GuardianLaunch, deadline: float) -> str:
+    from legion.services.dispatch import DispatchError, run_just_finished
+
+    since, busy_seconds = launch.working_at, min(0.25, deadline - time.monotonic())
+    if not since or busy_seconds <= 0:
+        return ""
+    try:
+        if not run_just_finished(sessions.home, guardian=launch.guardian, launch_id=launch.launch_id, since=since, busy_seconds=busy_seconds):
+            return ""
+        handoff = sessions.read_handoff(launch.session_id)
+        if handoff.text is None:
+            return ""
+        saved = {"story": launch.story_at, "handoff": handoff.path.stat().st_mtime}
+    except (DispatchError, OSError, ValueError):
+        return ""
+    if not (missing := [name for name, at in saved.items() if at <= since]):
+        return ""
+    return (
+        f"Work finished, but your {' and your '.join(missing)} {'was' if len(missing) == 1 else 'were'} not saved since. "
+        "If the story or `## Needs you` is out of date, save it now. If not, change nothing. End with your open question, if you have one."
+    )
 
 
 def _session_places(sessions: SessionStore, launch: GuardianLaunch, launch_place: Place | None) -> list[Place]:
