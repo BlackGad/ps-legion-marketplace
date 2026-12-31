@@ -63,6 +63,7 @@ from legion.services.limits.limit_probes import (
     ThrottledError,
     probe,
 )
+from probe_fakes import hold_stdio_deadline
 from waiting import eventually
 
 FIXTURES = REPO / "tests" / "fixtures" / "limits"
@@ -1222,21 +1223,16 @@ def test_explicit_metadata_timeout_ends_process_tree(bench: Bench, capsys: pytes
     bench.monkeypatch.setattr(limit_service, "PROBE_SECONDS", 3)
     write_settings(bench.home, ACCOUNTS)
     bench.metadata("codex", codex_replies("hang"))
-    start = time.monotonic()
+    pid_file = bench.logs / "grandchild.pid"
+    # Initialize and account/read complete before the quota request hangs.
+    hold_stdio_deadline(bench.monkeypatch, pid_file, before_hang=2)
     result = explicit_limits(bench, capsys, "codex-a")
     assert (result["reason"], result["state"], result["observed_at"]) == ("check timed out", "unknown", None)
-    assert 2.5 <= time.monotonic() - start < 4.5
     [call] = bench.calls("codex")
-    pid = call["pid"]
-    eventually(lambda: process_started_at(pid) is None, f"fake Codex process {pid} to exit", timeout=5)
-    grandchild = wait_for_fixture_pid(bench.logs / "grandchild.pid")
-    eventually(lambda: process_started_at(grandchild) is None, f"fake CLI grandchild {grandchild} to exit", timeout=5)
+    for pid in (call["pid"], int(pid_file.read_text(encoding="utf-8"))):
+        eventually(lambda pid=pid: process_started_at(pid) is None, f"fake Codex process {pid} to exit", timeout=5)
+    assert not (bench.logs / "outlived").exists(), "a fake Codex process outlived the probe"
     assert_disposable_folder(call["folder"])
-
-
-def wait_for_fixture_pid(path: Path) -> int:
-    assert path.with_suffix(".ready").exists()
-    return int(path.read_text(encoding="utf-8"))
 
 
 def test_explicit_foundry_and_guest_do_not_launch_any_client(bench: Bench, capsys: pytest.CaptureFixture[str]) -> None:

@@ -99,8 +99,9 @@ if __name__ == "__main__":
         connection.ready()
         connection.send("tools/call", {"name": "goals", "arguments": {"action": "list", "repo": sys.argv[3]}}, 3)
         pid = Path(sys.argv[2])
-        pid.write_text(str(connection.process.pid), encoding="utf-8")
-        pid.with_suffix(".ready").touch()
+        part = pid.with_suffix(".part")
+        part.write_text(str(connection.process.pid), encoding="utf-8")
+        part.replace(pid)
         os.read(sys.stdin.fileno(), 1)
     finally:
         connection.close()
