@@ -11,6 +11,7 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import IO
 
+from legion.core import _files
 from legion.core._attachment_inbox import DELIVERY_FAILED, INBOX, portable_name
 
 INPUT_PACK = "input.pack"
@@ -79,9 +80,9 @@ def build_repository(root: Path, commit: str, *, stderr: int | None = None) -> N
     repo.mkdir()
     object_format = "sha1" if len(commit) == 40 else "sha256"
     git(repo, "init", "--quiet", "--template=", f"--object-format={object_format}", stderr=stderr)
-    with (root / INPUT_PACK).open("rb") as pack:
+    with _files.open_read(root / INPUT_PACK) as pack:
         git(repo, "index-pack", "--stdin", stdin=pack, stderr=stderr)
-    (repo / ".git" / "shallow").write_text(f"{commit}\n", encoding="ascii", newline="\n")
+    _files.write_text(repo / ".git" / "shallow", f"{commit}\n")
     git(repo, "switch", "--quiet", "--create", RESULT_BRANCH, commit, stderr=stderr)
 
 

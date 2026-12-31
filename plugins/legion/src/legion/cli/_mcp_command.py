@@ -5,6 +5,7 @@ from pathlib import Path
 
 import click
 
+from legion.core import _files
 from legion.cli._command_context import select_home
 from legion.mcp._bridge import (
     MEMBER_BRIDGE_REFUSAL,
@@ -82,7 +83,7 @@ def mcp_command(context: click.Context, tool: str | None, show_help: bool, assig
 
 def _read_input(source: str) -> JsonObject:
     try:
-        data = sys.stdin.buffer.read() if source == "-" else Path(source).read_bytes()
+        data = sys.stdin.buffer.read() if source == "-" else _files.read_bytes(Path(source))
         text = data.decode("utf-8")
     except OSError as error:
         raise ValueError(f"cannot read the input: {error}") from None

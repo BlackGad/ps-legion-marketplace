@@ -16,7 +16,7 @@ from typing import Literal
 import psutil
 
 from legion.core import _process
-from legion.core._atomic_write import atomic_write_bytes, retry_busy
+from legion.core import _files
 from legion.core._home import owner_path_safe, repo_key, run_folder
 from legion.core._launch_record import LAUNCH_ID_PATTERN, GuardianLaunch
 
@@ -38,7 +38,7 @@ def stop_raised(home: Path, *, pid: int | None = None) -> bool:
     try:
         if time.time() - path.stat().st_mtime >= STOP_VALID_SECONDS:
             return False
-        return pid is None or str(pid).encode("ascii") not in path.read_bytes().split()[1:]
+        return pid is None or str(pid).encode("ascii") not in _files.read_bytes(path).split()[1:]
     except OSError:
         return False
 
@@ -61,13 +61,13 @@ def registered(
         contents += f"\n{launch_id}"
     if guardian:
         contents += f"\n{guardian}\n{repo}"
-    retry_busy(lambda: atomic_write_bytes(registration, contents.encode("utf-8"), keep_mode=False))
+    _files.write_bytes(registration, contents.encode("utf-8"), keep_mode=False)
     try:
         with watching(home, on_stop, wait_for_stop=False) if on_stop else contextlib.nullcontext():
             yield
     finally:
         try:
-            registration.unlink(missing_ok=True)
+            _files.delete_file(registration, missing_ok=True)
         except PermissionError as error:
             # Another program is reading the file. The sweep of stale registrations removes it later.
             if getattr(error, "winerror", None) != SHARING_VIOLATION:
@@ -107,16 +107,16 @@ def running_members(home: Path) -> Counter[tuple[str, str]]:
 def raise_stop(home: Path, protected: set[int] | None = None) -> None:
     # Store the exclusions for the entire handover, including after the updater exits.
     contents = "\n".join(map(str, [os.getpid(), *sorted(protected or ())]))
-    atomic_write_bytes(stop_path(home), contents.encode("ascii"), keep_mode=False)
+    _files.write_bytes(stop_path(home), contents.encode("ascii"), keep_mode=False)
 
 
 def clear_stop(home: Path) -> None:
-    stop_path(home).unlink(missing_ok=True)
+    _files.delete_file(stop_path(home), missing_ok=True)
 
 
 def _read_registration(registration: Path) -> tuple[psutil.Process, list[str]] | None:
     try:
-        lines = registration.read_text(encoding="utf-8").splitlines()
+        lines = _files.read_text(registration).splitlines()
         pid = int(lines[0])
         if pid > 0 and registration.stem == str(pid):
             written = datetime.fromtimestamp(registration.stat().st_mtime, UTC)
@@ -138,7 +138,7 @@ def _registered_processes(home: Path, *, discard_stale: bool = True) -> list[psu
         elif discard_stale:
             # On Windows a process can be deleting its own registration at the same time.
             with contextlib.suppress(PermissionError):
-                registration.unlink(missing_ok=True)
+                registration.unlink(missing_ok=True)  # file-ok: a sweep tries once; the next one comes again
     return alive
 
 
@@ -173,7 +173,7 @@ def discard_crashed_launches(home: Path) -> None:
                 continue
             if not owner_path_safe(registration, home):
                 return
-            lines = registration.read_text(encoding="utf-8").splitlines()
+            lines = _files.read_text(registration).splitlines()
             pid = int(lines[0])
             if pid <= 0 or registration.stem != str(pid):
                 return
@@ -182,7 +182,7 @@ def discard_crashed_launches(home: Path) -> None:
         for path in notes:
             if path.stem not in live:
                 with contextlib.suppress(OSError):
-                    path.unlink(missing_ok=True)
+                    path.unlink(missing_ok=True)  # file-ok: a sweep tries once; the next one comes again
 
 
 def has_registered_ancestor(home: Path) -> bool:

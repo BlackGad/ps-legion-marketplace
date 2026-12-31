@@ -493,6 +493,10 @@ A host and a worker on different protocols refuse each other (`services/workers/
 
 Legion validates executable basenames in packaged commands. A skill's `versionBanner` must capture `{version}`. Legion uses the banner and version arguments to parse host and image output and applies the same minimum-version comparison wherever one is declared. The guest helper checks the member UID for image verification and before the selected executable runs.
 
+## Work with files
+
+`core/_files.py` is the one place where Legion reads, writes, deletes and moves files. A write is staged once and replaces the file in one step; a supplied check runs again before each try. On Windows, where another program can hold a file, a refused operation is tried again in short steps for about one second; on Linux and macOS a refusal is lasting and is reported at once, as is a missing file. A save or delete that follows a read passes `unchanged(path, original)` as its check, so an edit made meanwhile is refused, not overwritten. Cleanup that comes again tries once. Permission bits a caller asks for apply to new files only. The caller gets the real `OSError` with its path. An operation that must repeat together with its own check uses `when_free` and does not wait again inside. A direct file call elsewhere carries a `# file-ok:` reason; streams that stay open, guarded opens, exclusive creation and code that runs without the package keep their own way.
+
 ## Key decisions and trade-offs
 
 | Decision | Why | What it costs |

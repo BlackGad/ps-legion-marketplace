@@ -97,5 +97,5 @@ def _initialize_notes(home: Path, notes: Path, say: Say) -> str:
         if notes.is_file():
             say("skip: notes (already done)")
             return "already done"
-        _generated.write_generated(notes, NOTES_TEMPLATE.read_text(encoding="utf-8-sig"), executable=False)
+        _generated.write_generated(notes, NOTES_TEMPLATE.read_text(encoding="utf-8-sig"), executable=False)  # file-ok: Legion's own package
     return "created"

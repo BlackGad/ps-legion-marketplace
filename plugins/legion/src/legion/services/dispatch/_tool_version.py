@@ -3,6 +3,7 @@ import re
 import tempfile
 from pathlib import Path
 
+from legion.core import _files
 from legion.core._home import resolve_directory, same_path
 from legion.core._run import (
     CommandTimeoutError,
@@ -37,7 +38,7 @@ def _identity(program: Path) -> os.stat_result | None:
     if program.with_suffix(".shim").is_file():
         return None
     try:
-        with program.open("rb") as stream:
+        with _files.open_read(program) as stream:
             return info if stream.read(4).startswith(_NATIVE_HEADERS) else None
     except PermissionError:
         return None

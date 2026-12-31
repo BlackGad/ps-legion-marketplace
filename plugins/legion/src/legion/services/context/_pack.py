@@ -25,6 +25,7 @@ from legion.core._text import (
     outside_fences,
     text_tag,
 )
+from legion.core import _files
 from legion.core._validate import finding, problem_line
 from legion.services.guardians._guardian import Guardian
 from legion.services.guardians._guardian_store import (
@@ -135,7 +136,7 @@ def _read(path: Path, root: Path, label: str) -> _Source:
         if not owner_path_safe(path, root):
             reason = f"`{path}` goes through a link. Use the real file: replace the link, or for a rules file name the real one in `workflow.md`."
         elif stat.S_ISREG(path.stat().st_mode):
-            return _Source(label, path.read_text(encoding="utf-8-sig"), path=path)
+            return _Source(label, _files.read_text(path), path=path)
     except FileNotFoundError:
         return _Source(label, issue="missing", path=path)
     except UnicodeError:

@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING, Annotated, Literal
 
 from pydantic import BaseModel, Field, ValidationError
 
-from legion.core._atomic_write import atomic_write_bytes, retry_busy
+from legion.core import _files
 from legion.core._home import (
     is_reparse,
     resolve_directory,
@@ -105,7 +105,7 @@ def bytes_digest(data: bytes) -> str:
 
 def file_digest(state: Path, path: Path) -> str | None:
     try:
-        return bytes_digest(path.read_bytes())
+        return bytes_digest(_files.read_bytes(path))
     except FileNotFoundError:
         return None
     except OSError:
@@ -130,7 +130,7 @@ def _read_state(state: Path) -> _read.StateFiles:
             if name == ".git" or is_reparse(path):
                 continue
             try:
-                files[prefix + name] = path.read_bytes()
+                files[prefix + name] = _files.read_bytes(path)
             except FileNotFoundError:
                 continue
             except OSError:
@@ -155,21 +155,26 @@ def _head_path(guard: Path) -> Path:
 
 def _read_head(path: Path) -> Head | None:
     try:
-        return Head.model_validate_json(retry_busy(path.read_bytes, _busy_error))
+        return Head.model_validate_json(_files.read_bytes(path))
     except FileNotFoundError:
         return None
+    except OSError as error:
+        raise _busy_error(error) from None
 
 
-def _busy_error(error: OSError) -> OSError | StrategyError:
-    if isinstance(error, FileNotFoundError):
-        return error
+def _busy_error(error: OSError) -> StrategyError:
     if isinstance(error, PermissionError):
         return StrategyError(BUSY)
     return StrategyError(f"could not access the activity store: {error}")
 
 
 def _save(path: Path, value: BaseModel) -> None:
-    retry_busy(lambda: atomic_write_bytes(path, value.model_dump_json().encode()), _busy_error)
+    try:
+        _files.write_bytes(path, value.model_dump_json().encode())
+    except FileNotFoundError:
+        raise
+    except OSError as error:
+        raise _busy_error(error) from None
 
 
 def newest_tag(repo: Path) -> str | None:
@@ -335,8 +340,13 @@ class StrategySession:
         if self.corrupt_log:
             bad = self.log_path.with_suffix(".json.bad")
             # Windows rename requires an absent destination.
-            retry_busy(lambda: bad.unlink(missing_ok=True), _busy_error)
-            retry_busy(lambda: self.log_path.rename(bad), _busy_error)
+            try:
+                _files.delete_file(bad, missing_ok=True)
+                _files.move(self.log_path, bad)
+            except FileNotFoundError:
+                raise
+            except OSError as error:
+                raise _busy_error(error) from None
             self.corrupt_log = False
         self.save_head(tag, self.head.pending)
         self.append(ActivityEntry(tag=tag, by="", what="log started" if missing else "changed outside Legion", files=changed), hashes)
@@ -352,9 +362,11 @@ def _load_session(state: Path, guard: Path, temp: Path, *, repair: bool) -> Stra
         head, unreadable = None, True
     activity, corrupt = None, False
     try:
-        activity = Activity.model_validate_json(retry_busy(log_path.read_bytes, _busy_error))
+        activity = Activity.model_validate_json(_files.read_bytes(log_path))
     except FileNotFoundError:
         pass
+    except OSError as error:
+        raise _busy_error(error) from None
     except ValidationError:
         corrupt = True
     current = StrategySession(state, head_path, log_path, head or Head(last="", pending=None), activity, corrupt_log=corrupt)

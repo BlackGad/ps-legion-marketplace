@@ -7,13 +7,12 @@ from collections.abc import Callable
 from contextlib import suppress
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
-from functools import partial
 from os import utime
 from os.path import lexists
 from pathlib import Path
 from uuid import uuid4
 
-from legion.core._atomic_write import FileChangedError, atomic_write_bytes, retry_busy
+from legion.core import _files
 from legion.core._clear_folder import clear_folder
 from legion.core._home import owner_path_safe, resolve_directory
 from legion.core._launch_record import LAUNCH_ID_PATTERN, SHORT_ID
@@ -101,11 +100,6 @@ class SessionStore:
     def _write_session(self, session: Session, *, previous: bytes | None = None) -> None:
         path = self._record_path(session.id, "session.json")
 
-        def unchanged() -> bool:
-            with suppress(FileNotFoundError):
-                return path.read_bytes() == previous
-            return False
-
         if not path.parent.is_dir():
             raise ValueError(f"session {session.id} is missing")
         data = {
@@ -116,7 +110,13 @@ class SessionStore:
             "title_by_owner": session.title_by_owner,
             "pinned": session.pinned,
         }
-        atomic_write_bytes(path, (json.dumps(data, indent=2) + "\n").encode(), keep_mode=False, verify=unchanged if previous is not None else None)
+
+        def verify() -> bool:
+            current = previous is None or _files.unchanged(path, previous)()
+            self._record_path(session.id, "session.json")  # Raises if a link appeared in the path.
+            return current
+
+        _files.write_bytes(path, (json.dumps(data, indent=2) + "\n").encode(), keep_mode=False, verify=verify)
 
     def edit_session(self, session_id: str, edit: Callable[[Session], Session]) -> Session | None:
         while True:
@@ -125,8 +125,8 @@ class SessionStore:
             if updated == snapshot.session:
                 return None
             try:
-                retry_busy(partial(self._write_session, updated, previous=snapshot.data))
-            except FileChangedError:
+                self._write_session(updated, previous=snapshot.data)
+            except _files.FileChangedError:
                 continue
             return updated
 
@@ -159,7 +159,7 @@ class SessionStore:
 
     def _remove_unstarted_session(self, session_id: str) -> None:
         self.delete(session_id)
-        (self.sessions_folder() / session_id).rmdir()
+        _files.delete_folder(self.sessions_folder() / session_id)
 
     def read(self, session_id: str) -> Session:
         session = self._read_session_snapshot(session_id).session
@@ -169,7 +169,7 @@ class SessionStore:
     def _read_session_snapshot(self, session_id: str) -> SessionSnapshot:
         try:
             path = self._record_path(session_id, "session.json")
-            with retry_busy(lambda: path.open("rb")) as record:
+            with _files.open_read(path) as record:
                 raw = record.read()
             data = json.loads(raw)
             if not isinstance(data, dict) or data.get("id") != session_id:
@@ -268,10 +268,9 @@ class SessionStore:
         return replace(conversation, last_activity=datetime.fromtimestamp(path.stat().st_mtime, UTC))
 
     def discard_unstarted_conversation(self, session_id: str, conversation: Conversation) -> None:
-        with suppress(FileNotFoundError):
+        with suppress(FileNotFoundError, _files.FileChangedError):
             path = self._conversation_path(session_id, conversation.id)
-            if Conversation.read(path) == conversation:
-                self._conversation_path(session_id, conversation.id).unlink(missing_ok=True)
+            _files.delete_file(path, missing_ok=True, verify=lambda: Conversation.read(path) == conversation and self._conversation_path(session_id, conversation.id) == path)
 
     def touch_conversation(self, session_id: str, conversation_id: str) -> None:
         if session_id and conversation_id:
@@ -328,7 +327,7 @@ class SessionStore:
         text = None
         whole = True
         try:
-            data = retry_busy(read)
+            data = _files.when_free(read)
             whole = len(data) <= _HANDOFF_MAX_BYTES
             text = data.decode("utf-8")
             _check_size(data)
@@ -361,7 +360,7 @@ class SessionStore:
             raise ValueError("Use short session IDs in the handoff. Remove any call IDs.")
         try:
             if self.session_removed(session_id):
-                raise FileChangedError
+                raise _files.FileChangedError
             with suppress(FileNotFoundError):
                 self._check_handoff_file(path)
 
@@ -370,11 +369,13 @@ class SessionStore:
 
             if not path.parent.is_dir():
                 raise FileNotFoundError
-            retry_busy(lambda: atomic_write_bytes(path, data, keep_mode=False, verify=current))
-        except FileChangedError:
+            _files.write_bytes(path, data, keep_mode=False, verify=current)
+        except _files.FileChangedError:
             raise
-        except PermissionError:
-            raise ValueError(f"Could not save the handoff at {path}. Retry the save. If it still fails, check file access and close any program holding it open.") from None
-        except (OSError, ValueError):
-            raise ValueError(f"Could not save the handoff at {path}. Check that the session folder and file are writable and free of links.") from None
+        except (OSError, ValueError) as error:
+            if isinstance(error, PermissionError):
+                hint = "Retry the save. If it still fails, check file access and close any program holding it open."
+            else:
+                hint = "Check that the session folder and file are writable and free of links."
+            raise ValueError(f"Could not save the handoff at {path}. {hint}") from None
         return {HANDOFF_FILE: text_tag(text)}

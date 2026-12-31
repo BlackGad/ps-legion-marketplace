@@ -17,7 +17,7 @@ from legion.console import (
 from legion.console._action_group import ActionGroup
 from legion.console._page import Page, confirm_danger
 from legion.console._text_page import TextPage
-from legion.core._atomic_write import FileChangedError
+from legion.core import _files
 from legion.services.artifacts import guardian_packs
 from legion.services.guardians._guardian import validate_name
 from legion.services.guardians._guardian_delete import delete_guardian
@@ -147,7 +147,7 @@ class GuardianPage:
             nonlocal source
             try:
                 self.stores.guardians.save_guardian_text(guardian, field, draft, tag=source.tag)
-            except FileChangedError:
+            except _files.FileChangedError:
                 source = self.stores.guardians.read_guardian_text(guardian, field)
                 raise ValueError(TEXT_CHANGED) from None
 

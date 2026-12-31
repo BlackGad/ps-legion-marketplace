@@ -94,10 +94,10 @@ def _display_json(value: object) -> JsonValue:
 
 PAGE = (
     ASSETS.joinpath("dashboard.html")
-    .read_text("utf-8")
-    .replace("{style}", ASSETS.joinpath("dashboard.css").read_text("utf-8"))
+    .read_text("utf-8")  # file-ok: Legion's own package
+    .replace("{style}", ASSETS.joinpath("dashboard.css").read_text("utf-8"))  # file-ok: Legion's own package
     .replace("{palette}", PALETTE)
-    .replace("{script}", ASSETS.joinpath("dashboard.js").read_text("utf-8"))
+    .replace("{script}", ASSETS.joinpath("dashboard.js").read_text("utf-8"))  # file-ok: Legion's own package
     .replace('"{resetCountdown}"', json.dumps(RESET_COUNTDOWN))
     .replace('["{resetUnits}"]', json.dumps([asdict(unit) for unit in RESET_UNITS]))
     .replace('"{limitsInterval}"', str(LIMITS_TTL * 1000))

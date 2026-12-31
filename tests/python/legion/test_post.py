@@ -3,6 +3,7 @@ import hashlib
 import os
 import shutil
 import sqlite3
+import sys
 from collections.abc import Iterable
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
@@ -315,7 +316,7 @@ def test_files_stay_out_of_sql_and_damage_is_reported(tmp_path: Path) -> None:
             post.letters.attachment(_FIRST, letter, "file")
 
 
-@pytest.mark.parametrize("published", [False, True])
+@pytest.mark.parametrize("published", [False, pytest.param(True, marks=pytest.mark.skipif(sys.platform != "win32", reason="only Windows waits for a held file"))])
 def test_restart_cleans_unaccepted_packs(tmp_path: Path, published: bool, monkeypatch: pytest.MonkeyPatch) -> None:
     snapshot = tmp_path / "snapshot"
     target = storage(snapshot)

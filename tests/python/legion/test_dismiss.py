@@ -28,6 +28,12 @@ from legion.services.sessions._session_store import SessionStore
 from legion.services.stores import Stores
 from legion.services.strategy import StrategyError
 from legion.services.strategy._activity import session
+from test_files import (
+    SHARE_READ,
+    edited_during_wait,
+    held,
+    windows_only,
+)
 
 PLAN_LAST = "  Remove .legion/"
 DONE = "Dismissed: legion is released from this repository."
@@ -81,6 +87,20 @@ def test_dismiss_restores_the_repository(repo: Path, mode: Literal["private", "s
     assert (repo / ".gitignore").read_text(encoding="utf-8") == "existing/\n"
     assert (repo / "AGENTS.md").read_text(encoding="utf-8") == "owner rules\n"
     assert git(repo, "worktree", "list").count("\n") == 0
+
+
+@pytest.mark.integration
+@windows_only
+def test_dismiss_keeps_rules_text_added_while_it_waits(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    set_up("shared")
+    rules = repo / "AGENTS.md"
+    edited = rules.read_bytes() + b"added by the owner\n"
+    with held(rules, SHARE_READ) as release:
+        edited_during_wait(monkeypatch, release, rules, edited)
+        result = legion("dismiss", "--yes")
+    assert result.exit_code != 0
+    assert "changed while" in result.output
+    assert rules.read_bytes() == edited
 
 
 @pytest.mark.integration

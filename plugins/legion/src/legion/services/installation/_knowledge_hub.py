@@ -4,7 +4,7 @@ from os.path import lexists
 from pathlib import Path
 from typing import Literal
 
-from legion.core._atomic_write import atomic_write_bytes
+from legion.core import _files
 from legion.core._backup import move_to_backup
 from legion.core._home import (
     full_path,
@@ -18,6 +18,7 @@ from legion.core._run import RunResult, run_command
 from legion.core._validate import read_text
 
 HUB_PATH = "~/.legion/knowledge"
+UNSAFE_HUB = "Legion cannot safely prepare the knowledge hub."
 HUB_FILES = {
     "wikis.json": '{\n  "default": "<HUB>",\n  "wikis": {"hub": {"path": "<HUB>", "description": "Global knowledge base"}},\n  "local_wikis": []\n}\n',
     "_index.md": "# Knowledge hub\n\n| Wiki | Description |\n| --- | --- |\n",
@@ -115,7 +116,7 @@ def _matches(value: object, home: Path, *, follow_links: bool = True) -> bool:
 
 
 def _write_pointer(path: Path, data: dict[str, object], previous: dict[str, object]) -> None:
-    atomic_write_bytes(path, (json.dumps(data, ensure_ascii=False, indent=2) + "\n").encode("utf-8"), verify=lambda: _pointer(path) == previous)
+    _files.write_bytes(path, (json.dumps(data, ensure_ascii=False, indent=2) + "\n").encode("utf-8"), verify=lambda: _pointer(path) == previous)
 
 
 def _git(hub: Path, *args: str) -> RunResult:
@@ -141,7 +142,7 @@ def _has_head(hub: Path) -> bool:
     return _git(hub, "rev-parse", "--verify", "HEAD").exit_code == 0
 
 
-def _track(hub: Path, lines: list[str]) -> bool:
+def _track(home: Path, hub: Path, lines: list[str]) -> bool:
     if shutil.which("git") is None:
         lines.append("knowledge: git is not installed, so the hub has no history yet (knowledge still works)")
         return False
@@ -152,10 +153,13 @@ def _track(hub: Path, lines: list[str]) -> bool:
     if not own:
         _run(hub, "init")
     ignore = hub / ".gitignore"
-    existing = ignore.read_text(encoding="utf-8") if ignore.exists() else ""
-    if ".sessions/" not in existing.splitlines():
-        separator = "" if not existing or existing.endswith("\n") else "\n"
-        ignore.write_text(f"{existing}{separator}.sessions/\n", encoding="utf-8")
+    if not owner_path_safe(ignore, home):  # Git does not follow a linked ignore file, and replacing it would drop the link.
+        raise KnowledgeError(UNSAFE_HUB)
+    original = _files.read_if_present(ignore)
+    existing = original or b""
+    if b".sessions/" not in existing.splitlines():
+        separator = b"" if not existing or existing.endswith(b"\n") else b"\n"
+        _files.write_bytes(ignore, existing + separator + b".sessions/\n", new_mode=0o644, verify=_files.unchanged(ignore, original))
     if not _has_identity(hub):
         _run(hub, "config", "user.name", "legion")
         _run(hub, "config", "user.email", "legion@localhost")
@@ -168,17 +172,17 @@ def _track(hub: Path, lines: list[str]) -> bool:
 def initialize(home: Path, lines: list[str], *, repair_registry: bool = False) -> bool:
     hub = home_path(HUB_PATH, home)
     if not can_prepare_hub(home):
-        raise KnowledgeError("Legion cannot safely prepare the knowledge hub.")
+        raise KnowledgeError(UNSAFE_HUB)
     changed = not (hub / "topics").is_dir()
     (hub / "topics").mkdir(parents=True, exist_ok=True)
     if repair_registry and registry_status(home) == "damaged":
         registry = hub / "wikis.json"
         backup = move_to_backup(home, registry)
         try:
-            atomic_write_bytes(registry, HUB_FILES[registry.name].encode("utf-8"), verify=lambda: not lexists(registry))
+            _files.write_bytes(registry, HUB_FILES[registry.name].encode("utf-8"), verify=_files.unchanged(registry, None))
         except OSError:
             if not lexists(registry):
-                backup.rename(registry)
+                _files.move(backup, registry)
             raise
         changed = True
     for name, content in HUB_FILES.items():
@@ -190,7 +194,7 @@ def initialize(home: Path, lines: list[str], *, repair_registry: bool = False) -
             pass
     lines.append("done: knowledge hub" if changed else "skip: knowledge hub (already done)")
 
-    tracked = _track(hub, lines)
+    tracked = _track(home, hub, lines)
 
     path = home / ".config/llm-wiki/config.json"
     data = _pointer(path)
@@ -218,7 +222,7 @@ def purge(home: Path, lines: list[str]) -> None:
             remaining = {key: value for key, value in data.items() if key not in ("hub_path", "resolved_path") or not _matches(value, home, follow_links=follow_links)}
             if remaining:
                 _write_pointer(path, remaining, data)
-            elif _pointer(path) == data:
-                path.unlink(missing_ok=True)
+            else:
+                _files.delete_file(path, missing_ok=True, verify=lambda: _pointer(path) == data)
     except (OSError, KnowledgeError) as error:
         lines.append(f"knowledge: could not clean up the llm-wiki pointer: {error}")

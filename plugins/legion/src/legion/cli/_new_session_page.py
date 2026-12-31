@@ -17,7 +17,7 @@ from legion.console import (
 from legion.console._action_group import ActionGroup
 from legion.console._page import Page
 from legion.core import _validate
-from legion.core._atomic_write import FileChangedError
+from legion.core import _files
 from legion.core._settings_models import Agent
 from legion.services.guardians._guardian import Guardian, validate_duty, validate_name
 from legion.services.guardians._guardian_choice import GuardianChoice
@@ -106,7 +106,7 @@ class NewSessionPage:
         def save(duty: str) -> None:
             try:
                 self.guardians.save_guardian(Guardian(guardian, name, [duty]), only_if_missing=True)
-            except FileChangedError as error:
+            except _files.FileChangedError as error:
                 raise ValueError(str(error)) from None
             except OSError:
                 raise ValueError("Legion could not save the duty. Check that Legion can write to its Guardian folder, then try again.") from None

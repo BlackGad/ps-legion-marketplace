@@ -19,6 +19,7 @@ from legion.core import (
     _settings_io,
     _stop_event,
 )
+from legion.core import _files
 from legion.core._home import (
     owner_path_safe,
     path_contains,
@@ -90,7 +91,7 @@ def find_uv() -> Optional[str]:
 
 def plugin_version(plugin_root: Path) -> str:
     try:
-        return PluginManifest.model_validate_json((plugin_root / "plugin.json").read_text(encoding="utf-8-sig")).version
+        return PluginManifest.model_validate_json((plugin_root / "plugin.json").read_text(encoding="utf-8-sig")).version  # file-ok: Legion's own package
     except ValueError as error:
         raise UvToolError(str(error)) from error
 
@@ -134,7 +135,7 @@ def _saved_path() -> str:
 def _write_constraints(uv: str, plugin_root: Path, extras: list[str], *, updating: bool = False) -> Path:
     folder = Path(tempfile.mkdtemp(prefix="legion-constraints-"))
     try:
-        (folder / "constraints.txt").write_text(export_constraints(plugin_root, uv, extras=extras), encoding="utf-8")
+        _files.write_text(folder / "constraints.txt", export_constraints(plugin_root, uv, extras=extras))
     except CommandTimeoutError:
         shutil.rmtree(folder, ignore_errors=True)
         raise
@@ -304,7 +305,7 @@ def handover_failure(home: Path) -> HandoverFailure | None:
     if not owner_path_safe(log, home):
         return None
     try:
-        with log.open("rb") as stream:
+        with _files.open_read(log) as stream:
             stream.seek(max(0, os.fstat(stream.fileno()).st_size - 4096))
             for line in reversed(stream.read(4096).splitlines()):
                 if line in (_handover.UPDATE_COMPLETE.encode("ascii"), _handover.INSTALL_COMPLETE.encode("ascii")):
@@ -399,7 +400,7 @@ def plan_command(uv: str, root: Path, home: Path, receipt: str | None, *, updati
     path = home / SOURCE_RECEIPT
     refresh = handover_failed(home)
     if not refresh and receipt is not None:
-        refresh = not owner_path_safe(path, home) or not path.is_file() or path.read_text(encoding="utf-8") != receipt
+        refresh = not owner_path_safe(path, home) or not path.is_file() or _files.read_text(path) != receipt
     if not refresh and not updating and installed is not None and not reachable() and (folder := bin_directory(uv)) is not None:
         refresh = shutil.which(TOOL, path=str(folder)) is None
     if not refresh and not updating and installed == version:
@@ -641,7 +642,7 @@ def uninstall(home: Path, dry_run: bool = False, *, stopped: bool = False, purge
                 result = run_command(command[0], command[1:], progress=progress)
                 if result.exit_code:
                     raise UvToolError(f"uv tool uninstall exited {result.exit_code}")
-                (home / SOURCE_RECEIPT).unlink(missing_ok=True)
+                _files.delete_file(home / SOURCE_RECEIPT, missing_ok=True)
             for path in purge:
                 if progress:
                     progress(f"Removing {path}...")

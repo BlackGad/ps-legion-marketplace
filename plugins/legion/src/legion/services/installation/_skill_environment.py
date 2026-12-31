@@ -12,6 +12,7 @@ from pathlib import Path
 from tempfile import mkdtemp
 from time import time
 
+from legion.core import _files
 from legion.core._home import is_reparse, owner_path_safe
 from legion.core._run import (
     CREATE_SUSPENDED,
@@ -90,7 +91,7 @@ class SkillEnvironment:
 
     def publish(self, temporary: Path, target: Path) -> None:
         try:
-            temporary.rename(target)
+            _files.move(temporary, target)
         except OSError:
             if not self.ready(target):
                 raise
@@ -155,6 +156,6 @@ class SkillEnvironment:
                     elif re.fullmatch(r"[0-9a-f]{12}", folder.name) and (folder not in kept or not self.ready(folder)):
                         temporary = Path(mkdtemp(prefix=_TEMP_PREFIX, dir=skill))
                         try:
-                            folder.rename(temporary / folder.name)
+                            _files.move(folder, temporary / folder.name)
                         finally:
                             shutil.rmtree(temporary)
