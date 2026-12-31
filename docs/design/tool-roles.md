@@ -88,7 +88,7 @@ The ID in the manifest matches the folder name.
 
 `tools.json` stays as the catalog for installing, updating, checking and removing plugins, here and on workers. Install and update can read it from a version whose files are not on this computer yet. It also names the version of the knowledge plugin. Nothing else finds a tool through it.
 
-Each account has a copy of the same skills in its plugin. There the agent reads the texts and the tool runs the hooks. An update renews both.
+**Built.** An overseer requires a plugin. A local member without a plugin reads the skills directly from the installed Legion package and has no catalog entry. A tool that omits `configEnv` shares the login's fixed profile and permits one local account. See [tools and accounts](tools.md#one-fixed-profile).
 
 ## Calling a script
 
@@ -124,7 +124,7 @@ The answer holds arguments for the tool's own program. Legion chooses the progra
 | `options` | The [owner's choices](#options) for members of this tool |
 | `writable` | The [writable places](safety.md#the-places-a-member-writes) for local limits. A container or worker gets `null` |
 | `readable` | Extra folders available for reads in local limits. A container or worker gets `null` |
-| `member_skills` | Only in a container: the folders with Legion's skills |
+| `member_skills` | Member and tool skill folders in a container image or in the installed Legion package for local tools without a plugin |
 
 Names inside the run folder are fixed:
 

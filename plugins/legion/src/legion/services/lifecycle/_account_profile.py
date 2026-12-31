@@ -80,18 +80,26 @@ class AccountProfilePlanner:
 
     def _add_local_steps(self, source: str | None, location: str) -> None:
         home, agent, folder, existing, settings = self._home, self._agent, self._folder, self._existing, self._settings
+        prepare = None
+        if existing is None or (self._tool.config_env and not folder.is_dir()):
+            action = f"Record {agent.id} {location}."
+            if self._tool.config_env:
+                action = f"Create account folder {folder}" + (f" and record {agent.id} {location}" if existing is None else "") + "."
+            prepare = Step(action, agent.id, folder, partial(self._record_account, self._prepare_local))
+        if not self._tool.plugin:
+            _launchers.target(agent, self._tool, home)
+            if prepare:
+                self._changes.steps.append(prepare)
+            return
+
         origin = _plugins.Source.resolve(source or DEFAULT_SOURCE, "release", source is not None)
         catalog = load_catalog(origin.checkout or origin.location, origin.ref)
         entry = catalog_tool(catalog, self._tool.id)
-        if _targets.is_default_folder(home, entry, folder) or any(
+        if (entry.config_env and _targets.is_default_folder(home, entry, folder)) or any(
             other.id != agent.id and resolve_worker(settings, other.worker).kind != "ssh" and same_path(resolve_directory(folder), resolve_directory(_targets.account_folder(home, other)))
             for other in settings.agents
         ):
             raise LifecycleError(f"account {agent.id} shares {folder}; choose an account with a dedicated folder.")
-        prepare = None
-        if existing is None or not folder.is_dir():
-            action = f"Create account folder {folder}" + (f" and record {agent.id} {location}" if existing is None else "") + "."
-            prepare = Step(action, agent.id, folder, partial(self._record_account, self._prepare_local))
         self._add_plugin_steps(entry, origin, needs_plugin=self._plugin_copy(entry, origin) is None, prepare=prepare)
         KnowledgePlanner(self._changes, home, settings, catalog).add_steps([agent], settings.knowledge_enabled, include_hub=False)
 
@@ -153,7 +161,8 @@ class AccountProfilePlanner:
 
     def _prepare_local(self) -> None:
         _launchers.target(self._agent, self._tool, self._home, registered=self._existing is not None)
-        self._folder.mkdir(parents=True, exist_ok=True)
+        if self._tool.config_env:
+            self._folder.mkdir(parents=True, exist_ok=True)
 
     def _recheck(self, run: Callable[[Say], str | StepResult], say: Say) -> str | StepResult:
         _accounts.check_profile(self._home, self._agent, self._existing)

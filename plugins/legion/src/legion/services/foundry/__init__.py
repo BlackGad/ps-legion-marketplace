@@ -64,7 +64,7 @@ def launch(agent: Agent, home: Path, tool: ToolDescriptor, token_check: Callable
     token = token_check()
     environment = foundry.get("environment")
     variables, clear = environment(agent.provider, tool.foundry.aliases) if environment else ({}, [])
-    variables = {tool.config_env: str(home_path(agent.config_dir, home)), **variables}
+    variables = tool.profile_environment(str(home_path(agent.config_dir, home))) | variables
     if (render := foundry.get("render_temporary")) is None:
         return variables, clear, None, None
     if "temporary_prefix" not in foundry or "temporary_suffix" not in foundry or "temporary_env" not in foundry:

@@ -96,7 +96,9 @@ def _execute(entry: CatalogTool, arguments: list[str], folder: Path, listing: bo
         scratch = None
         if tool is not None and tool.identity_environment is not None and tool.identity_environment.directory:
             scratch = Path(scope.enter_context(tempfile.TemporaryDirectory(prefix=f"legion-{tool.id}-")))
-        env = tool_environment(os.environ, tool, empty_config=scratch) | {entry.config_env: str(folder)}
+        env = tool_environment(os.environ, tool, empty_config=scratch)
+        if entry.config_env:
+            env[entry.config_env] = str(folder)
         if listing:
             env.update(entry.plugin.listing_env or {})
         result = run_command(str(program), [*prefix, *arguments], env=env, cwd=Path(tempfile.gettempdir()), progress=progress)
@@ -179,7 +181,8 @@ def _plugin_state(entry: CatalogTool, folder: Path, plugin_id: str, target: Upda
 
 def command_line(entry: CatalogTool, arguments: list[str], folder: Path) -> str:
     program, prefix = command_prefix(Path(entry.command))
-    return f"{entry.config_env}={display_command([str(folder)])} {display_command([str(program), *prefix, *arguments])}"
+    profile = f"{entry.config_env}={display_command([str(folder)])} " if entry.config_env else ""
+    return profile + display_command([str(program), *prefix, *arguments])
 
 
 def run_step(entry: CatalogTool, arguments: list[str], folder: Path, dry_run: bool, say: Say, *, quiet: bool = False) -> None:

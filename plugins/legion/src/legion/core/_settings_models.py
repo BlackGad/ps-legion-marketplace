@@ -530,6 +530,7 @@ class IdentityEnvironment(ToolModel):
     reserved: list[EnvironmentName] = Field(default_factory=list)
     grant_prefixes: list[EnvironmentName] = Field(default_factory=list)
     clear_on_launch: list[EnvironmentName] = Field(default_factory=list)
+    defaults: dict[EnvironmentName, str] = Field(default_factory=dict)
     probe_defaults: dict[EnvironmentName, str] = Field(default_factory=dict)
     guest_defaults: dict[EnvironmentName, str] = Field(default_factory=dict)
 
@@ -542,7 +543,7 @@ class ToolDescriptor(ToolModel):
     account_color: Annotated[str, Field(pattern=r"^#[0-9a-fA-F]{6}$")] | None = None
     account_color_16: Annotated[str, Field(pattern=r"^(bright_)?(black|red|green|yellow|blue|magenta|cyan|white)$")] | None = None
     command: Executable
-    config_env: EnvironmentName
+    config_env: EnvironmentName | None = None
     signin_args: list[str]
     login_files: dict[Literal["ready", "link"], Annotated[str, Field(pattern=r"^\.?[A-Za-z0-9][A-Za-z0-9_.-]*$")]]
     local_login_file_only_on: UniqueItems[list[WorkerSystem]] = Field(default_factory=list, description="Host systems where loginFiles.ready is the only sign-in store.")
@@ -556,7 +557,7 @@ class ToolDescriptor(ToolModel):
     identity_environment: Optional[IdentityEnvironment] = None
     allow_rules: Optional[UniqueItems[list[Text]]] = None
     account_settings: Optional[dict[str, dict[str, str]]] = None
-    plugin: Plugin
+    plugin: Plugin | None = None
     hooks: Hooks
     install: Install
 
@@ -572,6 +573,15 @@ class ToolDescriptor(ToolModel):
     def _check_tool_requirements(self) -> Self:
         if self.overseer is None and self.member is None:
             raise ValueError("a tool needs an overseer or member section")
+        if self.overseer and self.plugin is None:
+            raise ValueError("an overseer needs a plugin")
+        if self.config_env is None:
+            if self.member and self.member.capabilities:
+                raise ValueError("member placement capabilities need configEnv")
+            if self.foundry:
+                raise ValueError("Foundry needs configEnv")
+            if self.plugin and not self.plugin.default_config_dir:
+                raise ValueError("a fixed profile with a plugin needs plugin.defaultConfigDir")
         if self.local_login_file_only_on and "ready" not in self.login_files:
             raise ValueError("localLoginFileOnlyOn needs a loginFiles.ready entry")
         return self
@@ -579,6 +589,9 @@ class ToolDescriptor(ToolModel):
     @property
     def title(self) -> str:
         return self.display_name or self.id
+
+    def profile_environment(self, folder: str) -> dict[str, str]:
+        return {self.config_env: folder} if self.config_env else {}
 
     def can_lead(self, placement: Placement) -> bool:
         return placement == "local" and self.overseer is not None and "start" in self.overseer.capabilities
@@ -591,7 +604,7 @@ class ToolDescriptor(ToolModel):
 class CatalogTool(ToolModel):
     id: Name
     command: Executable
-    config_env: EnvironmentName
+    config_env: EnvironmentName | None = None
     plugin: Plugin
     hooks: CatalogHooks
     install_hint: str

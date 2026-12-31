@@ -9,7 +9,6 @@ from typing import Any
 import pytest
 from click.testing import CliRunner
 
-from legion.core._plugin import packaged_skills
 from legion.core._settings_models import ToolDescriptor, ToolsCatalog
 
 REPO = Path(__file__).resolve().parents[3]
@@ -312,7 +311,8 @@ def test_fourth_tool_projects_literal_arguments(generator: ModuleType, plugin: P
     skill.rename(skills / "legion-aaa")
     content = generator.render_tools_index(skills)
     catalog = ToolsCatalog.model_validate_json(content)
-    assert [tool.id for tool in catalog.tools] == sorted([*packaged_skills(PLUGIN), "aaa"])
+    shipped = ToolsCatalog.model_validate_json((PLUGIN / "tools.json").read_bytes())
+    assert [tool.id for tool in catalog.tools] == sorted(["aaa", *(entry.id for entry in shipped.tools)])
     tool = next(tool for tool in catalog.tools if tool.id == "aaa")
     assert tool.command == "fourth-cli"
     assert tool.hooks.hint == ""
@@ -457,3 +457,15 @@ def test_tool_prerequisites_must_be_helpers(generator: ModuleType, plugin: Path,
     edit_json(plugin / "skills" / "legion-codex" / "tool.json", "install.macos.needs", [need])
     with pytest.raises(ValueError, match=f"unknown helper prerequisite '{need}'"):
         generator.render_tools_index(plugin / "skills")
+
+
+@pytest.mark.parametrize("capability", ["container", "ssh-linux", None])
+def test_unusable_member_descriptor(capability: str | None) -> None:
+    data = json.loads((PLUGIN / "skills/legion-codex/tool.json").read_bytes())
+    if capability:
+        del data["configEnv"]
+        data["member"]["capabilities"] = [capability]
+    else:
+        del data["plugin"]
+    with pytest.raises(ValueError, match="capabilities.*configEnv" if capability else "overseer.*plugin"):
+        ToolDescriptor.model_validate(data)

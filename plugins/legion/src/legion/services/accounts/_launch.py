@@ -185,7 +185,7 @@ def run_account_result(
     command = account_command(agent, home, token_check=token_check)
     child_env = command.environment(environment)
     member = is_member(child_env)
-    arguments, launch = _launch_settings(agent.tool, arguments, child_env, home, overseer=bool(guardian), member=member, launch_id=launch_id)
+    arguments, launch = _launch_settings(agent.tool, arguments, child_env, home, overseer=bool(guardian), member=member or not command.tool.overseer, launch_id=launch_id)
     registration = (agent.tool, agent.id, "member") if member else (agent.tool, agent.id)
     reader = load_output_stream(agent.tool) if member else None
     stdout_reader = reader.for_arguments(arguments) if reader else None

@@ -62,7 +62,7 @@ def folder_key(folder: Path) -> str:
 
 
 def default_folder(home: Path, tool: CatalogTool | ToolDescriptor) -> Path | None:
-    value = tool.plugin.default_config_dir
+    value = tool.plugin.default_config_dir if tool.plugin else None
     return full_path(home_path(value, home)) if value else None
 
 
@@ -188,6 +188,8 @@ def plugin_copy(
     version: str | None = None,
     origin: Path | MarketplaceOrigin | None = None,
 ) -> PluginCopy | None:
+    if tool.plugin is None:
+        return None
     names = plugin_names(pin) if pin else {}
     name = names.get("legion", "legion")
     manifest_path = Path(tool.plugin.manifest_path)

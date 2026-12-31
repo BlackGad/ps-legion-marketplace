@@ -92,7 +92,7 @@ for asset in ("dashboard.html", "dashboard.css", "dashboard.js"):
 tool_ids = json.loads(sys.argv[2])
 assert [tool.id for tool in load_catalog(DEFAULT_SOURCE, "release").tools] == tool_ids
 tools = load_tools()
-assert sorted(tool.id for tool in tools) == sorted(tool_ids)
+assert sorted(tool.id for tool in tools if tool.plugin) == sorted(tool_ids)
 assert find_recipe("uv").check == ["uv", "--version"]
 assert NOTES_TEMPLATE.read_text(encoding="utf-8").strip()
 assert (PLUGIN_ROOT / "skills/legion-overseer/references/takeover.md").is_file()

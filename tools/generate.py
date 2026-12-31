@@ -88,7 +88,7 @@ def render_tools_index(skills: Path) -> str:
             "id": tool.id,
             "command": tool.command,
             "configEnv": tool.config_env,
-            "plugin": source["plugin"],
+            "plugin": source.get("plugin"),
             "hooks": tool.hooks.model_dump(include={"hint", "approval_manifest"}, exclude_none=True, by_alias=True),
             "installHint": tool.install.hint,
         }
@@ -102,7 +102,7 @@ def render_tools_index(skills: Path) -> str:
         raise skill_error
     _check_helpers(skills.parent / "helpers.json", tools)
 
-    data = {"schemaVersion": 1, "wiki": WIKI, "tools": [entries[tool_id] for tool_id in sorted(entries)]}
+    data = {"schemaVersion": 1, "wiki": WIKI, "tools": [entries[tool_id] for tool_id in sorted(entries) if tools[tool_id].plugin]}
     ToolsCatalog.model_validate(data)
     return json.dumps(data, ensure_ascii=False, indent=2) + "\n"
 

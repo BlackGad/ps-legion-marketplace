@@ -70,7 +70,7 @@ def _log_checkout_failure(code: int, stderr: bytes) -> None:
 def guest_probe_words(agent: Agent, token: str, deadline: float) -> list[str]:
     tool = get_tool(agent.tool)
     environment = tool_environment({"PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": "/home/member"}, tool, probe=PurePosixPath("/"), guest=True)
-    environment[tool.config_env] = GUEST_ACCOUNT
+    environment.update(tool.profile_environment(GUEST_ACCOUNT))
     cutoff = time.time() + (deadline - time.monotonic()) - CLEANUP_SECONDS
     return [
         "/usr/bin/env",

@@ -197,6 +197,14 @@
           },
           "type": "array"
         },
+        "defaults": {
+          "patternProperties": {
+            "^[A-Z_][A-Z0-9_]*$": {
+              "type": "string"
+            }
+          },
+          "type": "object"
+        },
         "probeDefaults": {
           "patternProperties": {
             "^[A-Z_][A-Z0-9_]*$": {
@@ -791,11 +799,9 @@
     "schemaVersion",
     "id",
     "command",
-    "configEnv",
     "signinArgs",
     "loginFiles",
     "foundry",
-    "plugin",
     "hooks",
     "install"
   ],

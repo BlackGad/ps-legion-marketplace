@@ -13,7 +13,7 @@ the skill's scripts, and the Options page changes the tool's options. See
 ## What a tool is to Legion
 
 A tool is a program Legion starts by a command, with an account's profile
-folder in one environment variable. It takes one or both roles: the
+folder selected by one variable or fixed by the tool. It takes one or both roles: the
 overseer, the interactive session that talks to the owner, or a member,
 an unattended run that does one task. Everything specific to one tool
 lives in its skill, `plugins/legion/skills/legion-<id>/`. Shared code
@@ -68,12 +68,12 @@ interactive session then do not apply. See
 | Need | Role | Required | Without it |
 | --- | --- | --- | --- |
 | An executable that Legion starts as a child process: a bare name on `PATH`, or a path an account registers | Both | Yes | No. Every launch, install check, sign-in and plugin step runs a command. |
-| One environment variable that selects the account's profile folder | Both | Yes | No. Not built: a tool that reads only one fixed folder, used as a single account; see [One fixed profile](#one-fixed-profile). Not supported: switching accounts through a variable all programs share, such as `HOME`. |
-| An executable name and a profile variable that no other tool in the catalog uses | Both | Yes | No. Not supported: two tools sharing either, such as a desktop app beside its command-line sibling. Install finds a tool by its command, and every launch clears all tools' profile variables before setting the account's. |
+| A separate variable that selects the account's profile folder | Both | For multiple accounts or placement elsewhere | [One fixed profile](#one-fixed-profile) on this computer. Legion does not switch accounts through `HOME`. |
+| A unique command and, if used, a unique profile variable | Both | Yes | Install finds a tool by command. Launch clears the other tools' profile variables. |
 | An install check: a command that exits 0 without opening a window | Both | Yes | No. Install runs it to see that the tool works. A desktop app qualifies when its executable has such a command, for example `--version`. |
 | The started process lives as long as the session | Overseer | Yes | No. A start that hands off to another process and exits ends the Guardian receipt. |
-| Legion can put its skills into the account's profile, at its own version, and update and remove them there | Both | Yes | No. Today this needs plugin commands: add, remove and list a marketplace; install, uninstall and list plugins, with JSON listings; a marketplace row that shows its source. Update commands may be absent. Not built: a tool without these commands that loads skills another way, such as from a folder; see [Skills without a plugin](#skills-without-a-plugin). |
-| The tool loads Legion's skills by itself | Both | Yes | No. The session cannot follow the overseer or member workflow. |
+| Plugin commands for marketplace and plugin installation, listing and removal | Overseer | Yes | A member can read [skills without a plugin](#skills-without-a-plugin). |
+| Read the skills matching the installed Legion version | Both | Yes | The session cannot follow the overseer or member workflow. |
 | The session can call Legion's MCP tools with its launch ID | Overseer | Yes | No. It cannot dispatch. Either the tool starts Legion's MCP server on this machine over standard input and output, connected in the tool's own way (a plugin, a settings file or an app's local connector), or the agent runs `legion mcp <tool>` in its shell. The launch ID comes from the inherited environment, or for the server from launch arguments the account code adds (`LAUNCH_OVERRIDES`). Not supported: a connector that runs on the provider's servers, which cannot reach this machine. |
 | A shell the agent can run commands in | Overseer | Yes | No. Waits and the context fallback run in the shell. |
 | An interactive session started in the selected folder, with a way to deliver a first prompt | Overseer | Yes | Legion starts it in that folder and the skill passes `start overseer`, which asks the model to call the `overseer` tool. |
@@ -114,33 +114,25 @@ exist. "Not supported" means the current design rules it out.
 
 ### Skills without a plugin
 
-A plugin is how Legion delivers its skills today, not a goal in itself. A
-tool that loads skills another way needs a shared contract that is not
-built. It must keep what the plugin gives:
-
-- the skills in each account's profile match the installed Legion version;
-- install, status and update can tell whether they are there and current;
-- uninstall removes them and nothing else.
-
-Hooks and the MCP server are optional for such a tool, as in the table
-above. Until this is built, `plugin` is required in `tool.json`.
+**Built for local members.** A member-only skill may omit `plugin`.
+The tool stays out of the plugin catalog and uses a separately installed
+executable. The start call supplies `member_skills`, the member and tool
+directories packed with Legion. Name their `SKILL.md` files in the prompt
+and grant read access. Status shows the installed Legion version. Install,
+update and uninstall have no account plugin or knowledge plugin to manage.
+SSH workers still require plugins. Containers use their image's skills.
 
 ### One fixed profile
 
-Some tools read one fixed folder for each login on the computer and
-cannot be pointed at another. Legion already installs its plugin into a
-tool's default folder when the stock command is on `PATH`, but treats it
-as the owner's own installation, not as an account: the launcher does not
-offer it and dispatch cannot name it. The missing shared contract is a
-tool that declares no profile variable and may have one account on this
-machine, which is that default folder. It would have limits the owner
-must accept:
+**Built.** Omit `configEnv` for one local account per tool in the settings.
+The tool uses the login's own settings, history and limits. Legion passes
+no profile variable, keeps the calling home even for version checks and
+creates no profile directory. Sign-in uses `signinArgs`. Removing the account
+leaves the tool and its login alone. Containers, SSH and Foundry need a profile variable.
 
-- one account of that tool on this machine; more need a container or a
-  worker, where the skill supports them;
-- Legion's sessions share the owner's login, settings, history and limits
-  in that tool;
-- removing the account forgets it and leaves the installation alone.
+Without a plugin the usual `configDir` is only an account identifier for
+dispatch and quota records. A fixed tool with a plugin must declare
+`plugin.defaultConfigDir` so Legion can locate the installed copy.
 
 ## Words
 
@@ -149,7 +141,7 @@ must accept:
 | Tool | The agent program Legion works through, whatever its form. |
 | Skill | The one folder in the plugin that describes a tool to Legion and to agents. |
 | Account | The owner's login in one tool, with its own profile folder and one place where it runs. See [Accounts](#accounts). |
-| Profile | The account's folder. The tool finds it through the variable named in `configEnv`. |
+| Profile | The account's folder. The tool finds it through `configEnv` or uses its fixed folder. |
 | Overseer | The interactive session that talks to the owner, plans and dispatches. |
 | Member | An unattended run that does one task in a private checkout and writes a report ([member boundary](members.md)). |
 | Guardian | A named overseer, with its own profile and handoff. Several can oversee one repository. A Guardian needs its own launch to change a roadmap or dispatch. |
@@ -201,7 +193,7 @@ sequenceDiagram
     O->>L: legion (repository, Guardian, account)
     L->>L: Pick a local overseer account, new launch ID
     L->>L: Write the receipt for this launch
-    L->>T: command + args, cwd = repository,<br/>profile in configEnv, LEGION_LAUNCH_ID, LEGION_HOME
+    L->>T: command + args, cwd = repository,<br/>profile in configEnv if declared, LEGION_LAUNCH_ID, LEGION_HOME
     T->>S: Optional startup hook
     S-->>T: Call ID, thread ID recorded
     T->>M: Start Legion's MCP server with LEGION_LAUNCH_ID,<br/>or run legion mcp in the shell
@@ -218,7 +210,7 @@ Windows get `start overseer`.
 Legion prepends any `LAUNCH_OVERRIDES` and waits on the process. The receipt
 and Guardian registration last until it exits, and an update stops it.
 
-A launch gets a receipt when it is an overseer launch, or a direct
+An overseer tool gets a receipt for a Guardian launch or a direct
 `legion run` whose first argument (before any `=`) is empty or in
 `INTERACTIVE_MODES`. In both, a token in `NONINTERACTIVE_MODES` before
 `--` drops the receipt and `LAUNCH_OVERRIDES`. Members never get one.
@@ -263,7 +255,7 @@ sequenceDiagram
     P-->>L: {args, stdin, fallback, session}
     L->>L: Container checks, stage attachments,<br/>check the fallback, start the runner
     L->>L: Runner: sign-in and quota checks, then stage<br/>the brief and private checkout
-    L->>M: command + args, cwd = checkout, profile in configEnv,<br/>LEGION_ROLE=member, LEGION_TASK, LEGION_INBOX
+    L->>M: command + args, cwd = checkout, profile in configEnv if declared,<br/>LEGION_ROLE=member, LEGION_TASK, LEGION_INBOX
     M->>M: Optional startup hook prints member text
     M-->>L: Writes the report, exits
     L->>L: Session ID from the start reply or the output, limit hits from limits.py
@@ -300,7 +292,7 @@ back to a fresh run silently.
 
 An account is the owner's login in one tool. It has its own profile
 folder and one place where it runs: this machine, a container or an SSH
-worker. One tool can have many accounts side by side, for example two
+worker. A tool with a profile variable can have many accounts side by side, for example two
 logins on two subscriptions.
 
 | Place | Overseer | Member |
@@ -317,7 +309,7 @@ check.
 
 **Signing in.** The owner signs in, in their own terminal, where the
 account runs. Legion prints the sign-in command: on this machine it
-opens the tool bare with the account's profile; in a container or on a
+opens the tool bare for a dedicated profile or uses `signinArgs` for a fixed profile; in a container or on a
 worker it runs `signinArgs`. Legion leaves the login to the tool. It does
 not copy, store or print a login, and never answers the tool's questions
 about where to keep one. A quota check may use the account's own login to
@@ -346,7 +338,7 @@ cannot take the role or run in its place, and stops a run on an account
 whose limit is spent. The owner approves paid use and is asked when a rule
 conflicts with limits or placement.
 
-**Add, rename, remove.** Adding prepares the folder and the Legion plugin,
+**Add, rename, remove.** Adding prepares any dedicated folder and plugin,
 installs a missing tool after the owner's yes, and prints the sign-in
 command. Renaming keeps the folder; an SSH account is removed and added
 again instead. Removing forgets the account, its pool and sign-in check,
@@ -380,7 +372,7 @@ holds each tool's version banner instead of reading the descriptor.
 | Case | What Legion does |
 | --- | --- |
 | Tool missing | Launch and dispatch refuse with "`<tool>` is not installed" and the fixing command. A limits check reports "tool missing". |
-| Tool too old | With a version banner, install and update check the command on `PATH`; when it is too old or unreadable, they skip the accounts that use it and go on with accounts that register their own command. Dispatch checks the member's executable and refuses with "older than `<minimum>`; update it and dispatch again", or "cannot read the version". |
+| Tool too old | With a version banner, install and update check the command on `PATH`; for plugin tools. When it is too old or unreadable, they skip the accounts that use it and go on with accounts that register their own command. Dispatch checks the member's executable and refuses with "older than `<minimum>`; update it and dispatch again", or "cannot read the version". |
 | Role not declared | Automatic selection skips the account. An explicit request is refused: "cannot oversee this repository" or "cannot run as a member". |
 | Account in another place | A launch or direct run on a container or SSH account is refused, naming where it runs. |
 | Signed out | The detailed limits list shows the reason. For a container or worker account with a live check, the runner stops before staging and names `legion account signin <id>`. |
@@ -487,7 +479,7 @@ Shared checklist:
   with a letter; the folder and the `SKILL.md` `name` are `legion-<id>`.
   The generator rejects a duplicate ID or a
   [helper](../../plugins/legion/helpers.json) ID. Check by hand that no
-  other tool in the [catalog](../../plugins/legion/tools.json) uses your
+  other tool in the [skills](../../plugins/legion/skills) uses your
   `command` or `configEnv`, ignoring case; nothing checks it for you.
 - [ ] **Install.** `install.check` must exit 0 without opening a window. A
   system with empty `commands` shows its `docs` as a manual install;
@@ -496,7 +488,7 @@ Shared checklist:
 - [ ] **Version** *(optional)*. Set `versionBanner` with `{version}` to
   check `command --version`; `versionCheckArgs` go before `--version`.
   Without a banner, install skips the version check.
-- [ ] **Plugin.** Fill `plugin` from the recorded replies. Legion must
+- [ ] **Plugin** *(optional for members without an overseer role)*. Fill `plugin` from the recorded replies. Legion must
   find the installed copy: set `plugin.installedRoot`, or export
   `installed_manifests`. Each marketplace row must show its source: a
   `path` to the checkout, or `owner/repo` with a `ref`, which
@@ -717,17 +709,18 @@ authority. Roles: **O** overseer, **M** member, **O, M** both.
 
 | Field | Need | Roles | Meaning |
 | --- | --- | --- | --- |
-| `schemaVersion`, `id`, `command`, `configEnv` | Required | O, M | `1`, the ID, a bare executable name and the profile variable. |
+| `schemaVersion`, `id`, `command` | Required | O, M | `1`, the ID and a bare executable name. |
+| `configEnv` | Optional | O, M | Profile variable. Omit for [one fixed profile](#one-fixed-profile). |
 | `overseer`, `member` | At least one | O, M | Each role section names its script, options schema and capabilities. |
-| `signinArgs` | Required | O, M | Sign-in arguments in a container or on a worker; `[]` starts the tool bare. On this machine sign-in always starts it bare. |
+| `signinArgs` | Required | O, M | Sign-in arguments in a container or on a worker; `[]` starts the tool bare. Fixed profiles also use these arguments locally. |
 | `loginFiles`, `loginFiles.ready`, `loginFiles.link` | Required (`{}` if none) | O, M | `ready`: a file in the profile that proves sign-in, checked for container accounts. `link`: a file refused if it is a filesystem link, checked before each run in a container or on a worker. |
 | `foundry` | Required | O, M | `null` without Foundry support. |
 | `install`, `install.check`, `install.hint`, `install.windows`, `install.macos`, `install.linux` | Required | O, M | Check command (first word is the executable), owner hint, and a recipe per system; `windows` may be `null`. |
 | `install.macos.needs`, `install.macos.commands`, `install.macos.docs`, `install.linux.needs`, `install.linux.commands`, `install.linux.docs` | Required | O, M | Helper IDs, commands as argument arrays (empty for manual), documentation link. The same recipe runs on supported SSH workers. |
 | `install.windows.wingetId`, `install.windows.portableCommand`, `install.windows.download`, `install.windows.npmWhenAvailable` | Windows recipe | O, M | The first three are required for a recipe; the download forms are in the schema. |
-| `plugin`, `plugin.marketplaceAdd`, `plugin.marketplaceAddRef`, `plugin.marketplaceRemove`, `plugin.marketplaceUpdate`, `plugin.marketplaceList` | Required | O, M | Arguments without the executable. `{source}` is the checkout path or the published source; `{ref}` is `main`, `stable` or a tag. `marketplaceAdd` serves a local checkout, `marketplaceAddRef` the rest. `marketplaceUpdate` may be `[]`. |
-| `plugin.install`, `plugin.uninstall`, `plugin.update`, `plugin.list` | Required | O, M | Name the marketplace `ps-legion-marketplace` and the plugin `legion@ps-legion-marketplace`, or `legion` with `marketplaceField`. Legion reuses install, uninstall and marketplace removal for the optional wiki plugin by swapping these whole words. `update` may be `[]`; `{marketplace}` works only in `list`. |
-| `plugin.marketplaceListing`, `plugin.listing`, `plugin.marketplaceListing.format`, `plugin.marketplaceListing.nameField`, `plugin.listing.format`, `plugin.listing.idField`, `plugin.listing.enabledField` | Required | O, M | `json` and the row keys. The enabled value is a boolean. A plugin row's `version`, when present, must match the installed manifest. |
+| `plugin`, `plugin.marketplaceAdd`, `plugin.marketplaceAddRef`, `plugin.marketplaceRemove`, `plugin.marketplaceUpdate`, `plugin.marketplaceList` | Required for overseers | O, M | Arguments without the executable. `{source}` is the checkout path or the published source; `{ref}` is `main`, `stable` or a tag. `marketplaceAdd` serves a local checkout, `marketplaceAddRef` the rest. `marketplaceUpdate` may be `[]`. |
+| `plugin.install`, `plugin.uninstall`, `plugin.update`, `plugin.list` | With a plugin | O, M | Name the marketplace `ps-legion-marketplace` and the plugin `legion@ps-legion-marketplace`, or `legion` with `marketplaceField`. Legion reuses install, uninstall and marketplace removal for the optional wiki plugin by swapping these whole words. `update` may be `[]`; `{marketplace}` works only in `list`. |
+| `plugin.marketplaceListing`, `plugin.listing`, `plugin.marketplaceListing.format`, `plugin.marketplaceListing.nameField`, `plugin.listing.format`, `plugin.listing.idField`, `plugin.listing.enabledField` | With a plugin | O, M | `json` and the row keys. The enabled value is a boolean. A plugin row's `version`, when present, must match the installed manifest. |
 | `plugin.marketplaceListing.collectionField`, `plugin.marketplaceListing.rootField`, `plugin.listing.collectionField`, `plugin.listing.marketplaceField` | Nested listings | O, M | A dotted path to the array of rows; the row key holding the source root; the row key holding the marketplace. |
 | `plugin.defaultConfigDir`, `plugin.listingEnv` | Tool needs them | O, M | Default profile folder and extra environment for listings. |
 | `plugin.installedRoot`, `plugin.manifestPath`, `plugin.rootEnv` | `installedRoot` unless `installed_manifests` | O, M | Cache path relative to the profile, searched for copies; manifest path in each copy (`plugin.json` by default); the plugin root variable the hook command uses. |
@@ -742,8 +735,9 @@ authority. Roles: **O** overseer, **M** member, **O, M** both.
 | `mcpClientAliases` | MCP client reports a name outside its tool ID | O | Extra lowercase names for identifying an open chat. The name matches the tool ID or alias exactly, or starts with it followed by a space or hyphen. |
 | `accountColor`, `accountColor16` | Account colours | O | RGB colour and its 16-colour equivalent. The console uses them for the tool's account names and dots. |
 | `versionBanner`, `versionCheckArgs` | Version check | O, M | Pattern with `{version}` for the `--version` reply; flags before `--version`. Without it, install skips the version probe of the command on `PATH`. |
-| `minimumMemberVersion` | Older releases lack a feature | O, M | Install and update check the command on `PATH` against it, whatever the roles; dispatch checks the member's executable. Needs `versionBanner`. |
+| `minimumMemberVersion` | Older releases lack a feature | O, M | For plugin tools install and update check the command on `PATH` against it. dispatch checks the member's executable. Needs `versionBanner`. |
 | `identityEnvironment.prefixes`, `identityEnvironment.reserved`, `identityEnvironment.clearOnLaunch` | Tool reads identity from the environment | O, M | `prefixes`: names removed from this tool's launches; account probes remove every tool's prefixes. `reserved` and `clearOnLaunch`: names removed from every launch. |
+| `identityEnvironment.defaults` | Optional | O, M | Fixed environment values for tool processes including probes, applied after identity filtering. |
 | `identityEnvironment.configVariable`, `identityEnvironment.directory`, `identityEnvironment.probeDefaults` | Probe needs a scratch identity | O, M | A second identity variable set to a scratch folder named `directory` during probes, and fixed values for probes. |
 | `identityEnvironment.grantPrefixes`, `identityEnvironment.guestDefaults`, `identityEnvironment.localPresenceOnly`, `identityEnvironment.requiresTerminal` | Container or worker | M | Names owners may not grant to containers; guest values; a file-presence sign-in check with `loginFiles.ready`; sign-in needs a terminal. |
 | `localLoginFileOnlyOn` | Local status | M | Host systems where `loginFiles.ready` is the only sign-in store. |

@@ -95,7 +95,7 @@ def installed_version(recipe: InstallRecipe, *, program: Path | None = None) -> 
             if tool is not None:
                 found = str(Path(found).absolute())
                 scratch = Path(scope.enter_context(tempfile.TemporaryDirectory(prefix=f"legion-{tool.id}-")))
-                environment = tool_environment(os.environ, tool, probe=scratch) | {tool.config_env: str(scratch)}
+                environment = tool_environment(os.environ, tool, probe=scratch) | tool.profile_environment(str(scratch))
                 if program is not None:
                     arguments = [*tool.version_check_args, *arguments]
             result = run_command(found, arguments, timeout=60, env=environment, cwd=scratch)

@@ -41,6 +41,7 @@ from pydantic import (
 from legion.core import (
     _exchange_archive,
     _home,
+    _plugin,
     _settings_io,
     _stop_event,
 )
@@ -292,6 +293,9 @@ def _plan(tool: ToolDescriptor, settings: PersonalisationSettings, request: Requ
     }
     if placement == "container":
         payload["member_skills"] = [str(path) for path in container_member_skill_dirs(tool.id)]
+    elif local and not tool.plugin:
+        root = _plugin.PLUGIN_ROOT / "skills"
+        payload["member_skills"] = [str(root / "legion-member"), str(root / f"legion-{tool.id}")]
     try:
         plan = run_role_script(tool.id, tool.member.script, request._checkout, payload, _Plan)
     except ValueError as error:

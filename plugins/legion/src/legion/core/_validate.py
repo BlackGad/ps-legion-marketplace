@@ -189,13 +189,14 @@ def identity_controls(*, grants: bool = False, account_probe: bool = False) -> t
     names: set[str] = set()
     prefixes: list[str] = []
     for tool in load_descriptors():
-        names.add(tool.config_env)
+        if tool.config_env:
+            names.add(tool.config_env)
         if account_probe:
             prefixes.extend(getattr(load_limits(tool.id), "PROBE_IDENTITY_PREFIXES", ()))
         if policy := tool.identity_environment:
             names.update(policy.reserved, policy.clear_on_launch)
             if grants:
-                names.update(policy.probe_defaults, policy.guest_defaults, (policy.config_variable,) if policy.config_variable else ())
+                names.update(policy.defaults, policy.probe_defaults, policy.guest_defaults, (policy.config_variable,) if policy.config_variable else ())
                 prefixes.extend(policy.grant_prefixes)
             if account_probe:
                 prefixes.extend(policy.prefixes)
@@ -207,7 +208,7 @@ def placement_refusal(tool: ToolDescriptor, placement: Placement, system: Worker
     if placement == "container" and "container" not in capabilities:
         return f"{tool.title} does not run in a container"
     if placement == "ssh":
-        if tool.id not in EXCHANGE_TOOLS:
+        if tool.id not in EXCHANGE_TOOLS or tool.plugin is None:
             return f"{tool.title} does not run on SSH workers."
         systems = [capability.removeprefix("ssh-") for capability in capabilities if capability.startswith("ssh-")]
         if system not in systems and (system is not None or not systems):
@@ -233,11 +234,14 @@ def _account_problems(settings: PersonalisationSettings, tools: dict[str, ToolDe
                 )
             )
     accounts: dict[str, int] = {}
+    fixed: dict[str, int] = {}
     for index, agent in enumerate(settings.agents):
         label = f"Account {agent.id} (agents[{index}])"
         if (first := _first_use(accounts, agent.id, index)) is not None:
             problems.append(finding(f"{label} duplicates account {agent.id} (agents[{first}])", "Remove the duplicate account row or give it a unique ID"))
         tool = tools.get(agent.tool) if tools is not None else None
+        if tool and not tool.config_env and _first_use(fixed, tool.id, index) is not None:
+            problems.append(finding(f"{tool.title} supports only one account on this computer.", "Remove the extra account"))
         if tools is not None and tool is None:
             problems.append(finding(f"{label} uses an unknown tool", f"Set tool to one of: {', '.join(sorted(tools))}"))
         try:

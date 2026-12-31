@@ -652,6 +652,7 @@ def test_repository_without_git_is_none(tmp_path: Path, monkeypatch: pytest.Monk
 @pytest.mark.parametrize("tool_id", ["claude", "codex", "copilot"])
 def test_installed_versions_use_descriptor_root_and_semantic_order(tmp_path: Path, tool_id: str) -> None:
     tool = next(tool for tool in _validate.load_descriptors() if tool.id == tool_id)
+    assert tool.plugin is not None
     assert tool.plugin.installed_root is not None
     for index, (name, version) in enumerate([("legion", "0.6.0"), ("legion", "0.10.0-beta.2"), ("legion", "0.10.0-beta.10"), ("legion", "0.10.0"), ("other", "99.0.0"), ("legion", "bad")]):
         write(tmp_path / tool.plugin.installed_root / str(index) / "plugin.json", json.dumps({"name": name, "version": version}))
@@ -662,6 +663,7 @@ def test_installed_versions_use_descriptor_root_and_semantic_order(tmp_path: Pat
 @pytest.mark.parametrize("registration", ["directory", "disabled-value", "not-enabled", "remote", "broken", "missing-manifest", "wrong-root"])
 def test_copilot_local_marketplace_takes_precedence(tmp_path: Path, registration: str) -> None:
     tool = next(tool for tool in _validate.load_descriptors() if tool.id == "copilot")
+    assert tool.plugin is not None
     assert tool.plugin.installed_root is not None
     write(tmp_path / tool.plugin.installed_root / "cached/plugin.json", '{"name":"legion","version":"9.0.0"}')
     marketplace = tmp_path / "local marketplace"

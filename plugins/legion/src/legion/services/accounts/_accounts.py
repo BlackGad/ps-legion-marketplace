@@ -141,10 +141,20 @@ def profile_request(home: Path, settings: PersonalisationSettings, tool: str, ac
     folder = home / ".legion" / "agents" / account
     if wanted.kind == "container" and os.path.lexists(folder):
         raise OccupiedContainerFolderError(folder)
-    data = {"id": account, "tool": tool, "configDir": str(new_folder(home, account))}
+    descriptor = get_tool(tool)
+    if descriptor.config_env:
+        folder = new_folder(home, account)
+    elif descriptor.plugin and descriptor.plugin.default_config_dir:
+        folder = descriptor.plugin.default_config_dir
+    data = {"id": account, "tool": tool, "configDir": str(folder)}
     if worker is not None:
         data["worker"] = worker
-    return Agent.model_validate(data)
+    agent = Agent.model_validate(data)
+    if not descriptor.config_env:
+        issues = settings_issues(settings.model_copy(update={"agents": [*settings.agents, agent]}))
+        if issues:
+            raise AccountError(issues[0])
+    return agent
 
 
 def check_profile(home: Path, agent: Agent, expected: Agent | None) -> None:
@@ -385,4 +395,6 @@ def rename(home: Path, account: str, new_id: str) -> list[str]:
             raise AccountError("remote accounts cannot be renamed yet; remove and add it again.")
         old.id = new_id
         _settings_io.save_locked(home, settings)
+    if not get_tool(old.tool).config_env:
+        return [f"Renamed {account} to {new_id}."]
     return [f"Config folder kept at {old.config_dir}; rename it yourself only if you want to."]
