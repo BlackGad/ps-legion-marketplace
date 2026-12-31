@@ -504,7 +504,7 @@ When you dispatch from the same checkout again, Legion moves a settled and close
 
 #### Account limits
 
-In the live dashboard, All work shows one Limits box per subscription in provider order. The heading matches the Limits table, with shared accounts listed underneath. An account whose subscription is unknown keeps its own box. Boxes show the reason when capacity is unknown. The browser and terminal share the service reading.
+In the live dashboard, All work shows one Limits box per subscription in provider order. The heading matches the Limits table. In the terminal, Enter on a box shows its accounts and windows in place. Enter on the Limits heading opens full details. An account whose subscription is unknown keeps its own box. Boxes show the reason when capacity is unknown. The browser and terminal share the service reading.
 
 `legion limits [--id <id>]... [--details] [--json] [--no-color] [--width <columns>]` checks quota. Repeat `--id` to select accounts. Bare text selects all configured accounts. JSON requires explicit IDs when accounts exist and puts the readings in `data`. A bare read with no accounts gives the add-account hint in text and an empty array in JSON. `--details` applies to text output. Limits JSON carries the count of running members per account.
 

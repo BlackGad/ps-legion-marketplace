@@ -261,6 +261,8 @@ Pages follow the same rules everywhere:
 - A long list shows the newest entries and one row that opens the rest. The command prints all of them.
 - **Built.** Pages use their own screen, so any final message appears in the original terminal after the page closes.
 
+**Built.** On the dashboard's All work page, Enter on a limits box paints it over the finished board in its own column. The board keeps its layout and colours outside that rectangle. The key line shows Close. Enter or Esc closes the box and keeps the pointer there. An arrow closes it and moves the pointer. A refresh keeps the box open for the same subscription and closes it when the subscription disappears. Enter on the Limits heading opens the full details for all subscriptions.
+
 **Built** for Start and New session. Up and Down move the pointer, Enter chooses the highlighted row and Ctrl+C cancels the launch. The list scrolls to keep the pointer visible under the heading and question. An explicit Guardian fills the Guardian choice. Launch opens the selected folder without project setup. The takeover brief reports repository facts and project file problems from a subfolder. An explicit or sole eligible account fills the account choice. When an account list marks the last used account, the pointer starts there. Leaving the start page before making a choice leaves the configuration and session records as they were. Legion closes the page, prints launch notices and opens the tool in the same terminal. It ends when the tool exits.
 
 Post draws the skill's pairing steps. It masks a secret while typing and asks the owner to confirm the writer and place.

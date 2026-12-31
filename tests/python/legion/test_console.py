@@ -18,12 +18,14 @@ from legion.console import (
     View,
 )
 from legion.core._settings_models import ToolDescriptor
+from legion.console._box_drawing import paint_box
 from legion.core._validate import load_descriptors, load_tool_descriptor
 from legion.services.guardians._guardian_row import GuardianRow
 from legion.services.limits import AccountLimits
 from legion.services.limits._models import LimitRow
 from rich import console as rich_console
 from rich.cells import cell_len
+from rich.text import Text
 
 
 @pytest.mark.parametrize("width", [40, 80])
@@ -103,6 +105,16 @@ def test_renderer_draws_literal_values_and_counts_wide_characters() -> None:
         "│ 界   │ [red]x[31m  y z w v │",
         "└──────┴─────────────────────┘",
     ]
+
+
+def test_painted_box_keeps_colours_and_clears_a_split_wide_glyph() -> None:
+    line = Text.assemble(("a界", "red"), "b", ("あç", "blue"))
+    lines = [Text("above"), line, Text("below")]
+    paint_box(lines, [Text("新", "green")], 1, 2, 3)
+
+    assert [line.plain for line in lines] == ["above", "a 新  ç", "below"]
+    assert lines[1].cell_len == line.cell_len
+    assert [(span.start, span.end, span.style) for span in lines[1].spans] == [(0, 1, "red"), (2, 3, "green"), (5, 6, "blue")]
 
 
 @pytest.mark.parametrize(

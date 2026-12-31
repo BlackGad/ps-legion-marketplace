@@ -1232,7 +1232,8 @@ Each subscription has one box. An account whose subscription is unknown has its 
 - A bar and its number are green, sand below 25% and red at 0%, in every box. `!` follows a sand or red number.
 - **Paid** is the last row when it is known. It has a bar but no reset. An amount without a percentage stands in place of the bar.
 - An opened browser box overlays its row and lists every account with its kind picture, name and kind. Long lists scroll within the box.
-- The terminal uses the closed boxes with a one-character tool sign and the bars `▰▱`. The [Limits page](#limits) uses the table, with a row for each account.
+- The terminal uses a one-character tool sign and the bars `▰▱`. Enter opens a box over the board at its own place. Each account has its kind sign and name on the left and its kind on the right, above the quota windows. If the box needs more room it moves up. When some accounts still cannot fit, the list ends with `and N more`.
+- The [Limits page](#limits) uses the table, with a row for each account.
 
 ### Accounts at work
 

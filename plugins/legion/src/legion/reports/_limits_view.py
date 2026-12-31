@@ -376,13 +376,14 @@ def dashboard_limits_view(reading: DashboardLimits, now: datetime) -> list[Lines
         heading += " · Limits read failed."
     tools = account_tools(item.tool for item in subscriptions)
     boxes = []
+    details: list[Cell] = []
     for item in subscriptions:
         title = _tool_heading(item.heading, tools.get(item.tool))
         first, *others = item.accounts
         more = f" and {len(others)} more" if others else ""
         preview = Cell("  ", parts=[_account_sign(first.kind), Cell(f" {first.name}"), Cell(more, role="muted")])
         rows = [BoxRow(title), BoxRow(preview)]
-        details: list[Cell] = [title]
+        details.append(title)
         if item.blocked:
             rows.append(BoxRow(_reset(item.blocked.reset_at, now, blocked=True)))
         if item.status:
@@ -396,11 +397,13 @@ def dashboard_limits_view(reading: DashboardLimits, now: datetime) -> list[Lines
         details.extend(Cell(f"↳ {account.name} · {account.kind}", role="muted") for account in item.accounts)
         for row in rows[2:]:
             details.extend([Cell(parts=[row.label, Cell(" "), row.value]), *row.notes])
-        boxes.append(Box(f"limit:{item.key}", Cell(), rows, detail=View([Lines(details)])))
-    pieces: list[Lines | BoxGrid] = [Lines([Cell(heading, role="muted")])]
-    if boxes:
-        pieces.append(BoxGrid([boxes], box_width=36))
-    return pieces
+        accounts = [BoxRow(Cell("  ", parts=[_account_sign(account.kind), Cell(f" {account.name}")]), _account_sign(account.kind, account.kind)) for account in item.accounts]
+        boxes.append(Box(f"limit:{item.key}", Cell(), rows, popup_accounts=accounts))
+    label = Cell(heading, role="muted")
+    if not boxes:
+        return [Lines([label])]
+    limits = Box("limits", Cell(), [BoxRow(label)], detail=View([Lines(details)]), framed=False)
+    return [BoxGrid([[limits]]), BoxGrid([boxes], box_width=36)]
 
 
 _DETAIL_HEADERS = ["Account", "Tool", "Plan", "Window", "Left", "Resets at", "Status"]

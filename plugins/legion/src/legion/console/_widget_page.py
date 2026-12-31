@@ -23,8 +23,10 @@ from rich.text import Text
 from legion.console import _style
 from legion.console._box import Box
 from legion.console._box_drawing import (
+    boxes_per_row,
     grid_columns,
     padded,
+    paint_box,
     right_aligned,
 )
 from legion.console._box_grid import BoxGrid
@@ -121,6 +123,7 @@ class WidgetPage:
         self.focus: Literal["list", "box", "row"] = "list"
         self.box = self.row = ""
         self.opener: Box | BoxRow | None = None
+        self.popup = False
         self.panel_path: list[str] = []
         self.panel_row = ""
         self.filter = "all"
@@ -173,8 +176,10 @@ class WidgetPage:
                     if self._link():
                         text = "[Enter] Open link  " + text
             else:
-                escape = "Clear" if self.query else "Back"
-                text = f"[↑↓←→] Move  [Enter] Open  [Esc] {escape}"
+                escape = "Close" if self.popup else "Clear" if self.query else "Back"
+                enter = "Close" if self.popup else "Open"
+                prefix = "[↑↓←→] Move  " if get_app().output.get_size().columns >= 40 else ""
+                text = "[Enter/Esc] Close" if self.popup and not prefix else f"{prefix}[Enter] {enter}  [Esc] {escape}"
             if self._pin_row():
                 text += "  [P] Pin"
             if self.searching:
@@ -377,6 +382,7 @@ class WidgetPage:
         self.unfiltered_view = book.view(self.entry)
         self._apply_search()
         box = self._box()
+        self.popup = self.popup and bool(box and box.popup_accounts)
         missing_notice = "The item is no longer shown."
         if self.opener and not (self.view.read_failed or self.opener.id in self.view.failed_openers or (box and box.read_failed)):
             previous = self.opener
@@ -420,6 +426,7 @@ class WidgetPage:
         self._apply_search()
         self.row = self.notice = ""
         self._close_details()
+        self.popup = False
         self.offset = self.panel_offset = 0
         self.focus = "box" if self.box else "list"
         if (box := self._box()) and box.is_list:
@@ -506,6 +513,7 @@ class WidgetPage:
         self._apply_search()
 
     def _arrow(self, event: KeyPressEvent) -> None:
+        self.popup = False
         key = event.key_sequence[0].key
         step = -1 if key == "up" else 1
         if (box := self._box()) and box.is_list and self._list_has_focus(event.app.output.get_size().columns):
@@ -529,22 +537,35 @@ class WidgetPage:
                 ids = [entry.id for entry in self._entries() if entry.id]
                 self.nav = _move(ids, self.nav, step)
         elif self.focus == "box":
-            if key == "left":
-                self.focus = "list"
-            elif key == "right":
-                if rows := self._rows():
-                    self.row = rows[0].id
-                    self.focus = "row"
-            else:
-                boxes = [box.id for box in self._boxes()]
-                if boxes:
-                    self.box = _move(boxes, self.box, step)
+            self._box_arrow(key, event.app.output.get_size().columns)
         elif key in ("left", "right"):
             self._sideways(event.app.output.get_size().columns, -1 if key == "left" else 1)
         else:
             self._move_row(step)
 
+    def _box_arrow(self, key: str, width: int) -> None:
+        if (box := self._box()) and box.popup_accounts:
+            grid = self._popup_grid(box)
+            boxes = grid.columns[0]
+            side = _sidebar_width(width)
+            count = boxes_per_row(grid, width - (side + 2 if side else 0))
+            index = boxes.index(box) + {"left": -1, "right": 1, "up": -count, "down": count}[key]
+            if 0 <= index < len(boxes):
+                self._focus_box(boxes[index].id)
+                return
+            if key in ("up", "down"):
+                self.box = (boxes[0] if key == "up" else boxes[-1]).id
+        if key == "left":
+            self.focus = "list"
+        elif key == "right":
+            if rows := self._rows():
+                self.row, self.focus = rows[0].id, "row"
+        elif boxes := [item.id for item in self._boxes()]:
+            self.box = _move(boxes, self.box, -1 if key == "up" else 1)
+
     def _page(self, event: KeyPressEvent) -> None:
+        if self.popup:
+            return
         distance = max(1, event.app.output.get_size().rows - 5)
         step = -distance if event.key_sequence[0].key == "pageup" else distance
         if self.opener:
@@ -613,10 +634,16 @@ class WidgetPage:
             elif self._link():
                 self._open_link()
             return
+        self._open_selection()
+
+    def _open_selection(self) -> None:
         if self.focus == "list":
             self._choose(self.nav)
         elif target := (row.target if (row := self._row()) else box.target if (box := self._box()) else ""):
             self._choose(target)
+        elif (box := self._box()) and box.popup_accounts:
+            self.popup = not self.popup
+            self.follow = True
         elif opener := row if row and row.detail is not None else self._box():
             if opener.detail is None:
                 return
@@ -626,7 +653,9 @@ class WidgetPage:
             self._refresh()
 
     def _back(self, event: KeyPressEvent) -> None:
-        if self.range_input or self.range_selected:
+        if self.popup:
+            self.popup = False
+        elif self.range_input or self.range_selected:
             self.range_input = []
             self.range_selected = False
             self._apply_search()
@@ -680,6 +709,41 @@ class WidgetPage:
         self.nav_offset = _offset(self.nav_offset, len(rows), height, at)
         return rows[self.nav_offset : self.nav_offset + height]
 
+    def _paint_popup(self, lines: list[Text], box: Box, anchor: int, width: int, height: int) -> None:
+        marker = next(span for span in lines[anchor].spans if span.style == _style.POINTER_ROLE)
+        left = max(0, cell_len(lines[anchor].plain[: marker.start]) - 3)  # The frame starts with "╭─ ".
+        width = min(self._popup_grid(box).box_width, width - left)
+        renderer = page_renderer(width, self.color, selected=box.id)
+
+        def draw(rows: list[BoxRow]) -> list[Text]:
+            return renderer.screen_lines(View([BoxGrid([[replace(box, rows=rows)]])]))
+
+        title, _, *windows = box.rows
+        if width == 36:
+            windows = [
+                replace(row, label=Cell("  ", parts=[replace(row.label, text=row.label.text.ljust(8)), row.value]), value=Cell(), notes=[Cell(" " * 10, parts=[note]) for note in row.notes])
+                if row.value.text or row.value.parts
+                else row
+                for row in windows
+            ]
+        accounts = box.popup_accounts
+        room = max(1, height - len(draw([title, *windows])))
+        if len(accounts) > room:
+            accounts = [*accounts[: room - 1], BoxRow(Cell(f"  and {len(accounts) - room + 1} more", role="muted"))]
+        popup = draw([title, *accounts, *windows])
+        if width >= 8:
+            popup[0].stylize("hint")
+            popup[-1].stylize("hint")
+            for line in popup[1:-1]:
+                line.stylize("hint", 0, 1)
+                line.stylize("hint", len(line) - 1)
+        if len(popup) > height:
+            popup = [*popup[: height - 1], popup[-1]] if height >= 4 else popup[1 : height + 1]
+        paint_box(lines, popup, min(anchor, height - len(popup)), left, width)
+
+    def _popup_grid(self, box: Box) -> BoxGrid:
+        return next(piece for piece in self.view.pieces if isinstance(piece, BoxGrid) and box in piece.columns[0])
+
     def _screen(self) -> ANSI:
         size = get_app().output.get_size()
         width, height = size.columns, max(1, size.rows - (2 if size.rows >= 8 else 1))
@@ -716,6 +780,8 @@ class WidgetPage:
         if detail is None or split_list:
             self.offset = _offset(self.offset, len(main), height, at if self.follow else None)
         main = main[self.offset : self.offset + height]
+        if self.popup and box and at is not None and 0 <= at - self.offset < height:
+            self._paint_popup(main, box, at - self.offset, content, height)
         panel_lines = []
         if detail is not None:
             panel_lines = page_renderer((panel or content) - 2, self.color, selected=self.panel_row).screen_lines(detail)

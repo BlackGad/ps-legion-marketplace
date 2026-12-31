@@ -36,6 +36,7 @@ class Box:
     filters: list[ListFilter] = field(default_factory=list)
     searchable: bool = False
     default_filter: str = "all"
+    popup_accounts: list[BoxRow] = field(default_factory=list)
 
     @property
     def is_list(self) -> bool:

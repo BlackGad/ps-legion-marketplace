@@ -59,6 +59,7 @@ from legion.core._strategy_models import MilestoneStage
 from legion.host import _text_parts
 from legion.host._dashboard_door import DashboardDoor
 from legion.host._health import Health
+from legion.host._host_client import HostClient
 from legion.host._post_refusal import PostRefusalError
 from legion.host._service_folder import ServiceFolder
 from legion.host._service_state import ServiceState
@@ -67,12 +68,15 @@ from legion.mcp._paging import Page
 from legion.reports._dashboard import DashboardGroup, DashboardReport
 from legion.reports._dashboard_history import history_lines, history_rows
 from legion.reports._dashboard_roadmap import CLOSING_STEPS
+from legion.reports._limits_view import DashboardLimits, browser_limits
 from legion.reports._report import ReportError
 from legion.services.artifacts import _project_docs
 from legion.services.artifacts._packs import Packs
 from legion.services.dashboard import _reader as dashboard_reader
 from legion.services.dashboard._models import Dashboard, DashboardProject, ProjectDetails
 from legion.services.dispatch import read_dispatches
+from legion.services.limits import AccountLimits
+from legion.services.limits._models import LimitRow
 from legion.services.post.letters import (
     InboxListing,
     InboxReason,
@@ -3300,7 +3304,17 @@ def test_artifacts_reports_a_damaged_history_entry(place: DashboardHome) -> None
     assert "history_count" not in reading["data"]["project"]
 
 
-def terminal_project(place: DashboardHome, monkeypatch: pytest.MonkeyPatch, check: Callable[[PipeInput, Callable[[str], list[str]]], None], *, columns: int, rows: int, interval: float = 2) -> None:
+def terminal_project(
+    place: DashboardHome,
+    monkeypatch: pytest.MonkeyPatch,
+    check: Callable[[PipeInput, Callable[[str], list[str]]], None],
+    *,
+    columns: int,
+    rows: int,
+    interval: float = 2,
+    ready: str = "Quiet",
+    initial: str = "\x1b[B\r",
+) -> None:
     page = DashboardPage(report(place), color=False, interval=interval)
     with terminal(monkeypatch, None, columns=columns, rows=rows) as screen, ThreadPoolExecutor(max_workers=1) as driver:
         pipe = cast(PipeInput, get_app_session().input)
@@ -3314,8 +3328,8 @@ def terminal_project(place: DashboardHome, monkeypatch: pytest.MonkeyPatch, chec
 
         def visit() -> None:
             try:
-                see("Quiet")
-                pipe.send_text("\x1b[B\r")
+                see(ready)
+                pipe.send_text(initial)
                 check(pipe, see)
             finally:
                 pipe.send_text("\x03")
@@ -3324,6 +3338,90 @@ def terminal_project(place: DashboardHome, monkeypatch: pytest.MonkeyPatch, chec
         with suppress(KeyboardInterrupt):
             page.show()
         visiting.result()
+
+
+@pytest.fixture
+def terminal_limits(monkeypatch: pytest.MonkeyPatch) -> DashboardLimits:
+    remotes = [f"worker-{index:02d}" for index in range(12)]
+    reports = [AccountLimits(account=name, tool="codex", running=0, state="current", rows=[LimitRow(window="7d", used="20%")]) for name in ("codex-a", "codex-b", "codex-c", "codex-d")]
+    reports[1] = reports[1].model_copy(update={"plan": "plus", "pool": ["codex-b", "sandbox", *remotes], "kinds": {"sandbox": "container", **dict.fromkeys(remotes, "remote")}})
+    reading = DashboardLimits(subscriptions=browser_limits(reports, datetime.now(UTC), grouped=True))
+    monkeypatch.setattr(HostClient, "dashboard_limits", lambda _client: reading.model_copy(deep=True))
+    return reading
+
+
+@pytest.mark.usefixtures("terminal_limits")
+@pytest.mark.parametrize("key", ["\r", "\x1b", "\x1b[D"])
+def test_terminal_limits_popup_covers_its_column_and_closes(
+    place: DashboardHome,
+    monkeypatch: pytest.MonkeyPatch,
+    key: str,
+) -> None:
+    def check(pipe: PipeInput, see: Callable[[str], list[str]]) -> None:
+        see("❯ Limits")
+        pipe.send_text("\r")
+        see("codex-b · local")
+        pipe.send_text("\x1b")
+        see("❯ Limits")
+        pipe.send_text("\x1b[B\x1b[C")
+        before = see("╮  ╭─ ❯")
+        top = next(index for index, line in enumerate(before) if "❯" in line and "╭─" in line)
+        pipe.send_text("\r")
+        opened = see("↗ worker-11")
+        assert "│" in opened[top]
+        assert "╭" in opened[top]
+        assert any("⌂ codex-b" in line and "local" in line for line in opened)
+        assert any("▣ sandbox" in line and "container" in line for line in opened)
+        assert any("Week" in line and "80%" in line for line in opened)
+        assert all("codex-d" not in line for line in opened)
+        left = before[top].index("╭─ ❯")
+        bottom = next(index for index in range(top, len(opened)) if opened[index][left : left + 1] == "╰")
+        week = next(index for index in range(top, bottom) if "Week" in opened[index][left : left + 36])
+        assert opened[week].index("▰", left) == opened[week + 1].index("not started", left)
+        for index, (original, updated) in enumerate(zip(before[:-2], opened[:-2], strict=True)):
+            if top <= index <= bottom:
+                assert original.ljust(left)[:left] == updated.ljust(left)[:left]
+                assert original[left + 36 :] == updated[left + 36 :]
+            else:
+                assert original == updated
+        assert "[Enter] Close  [Esc] Close" in opened[-1]
+        pipe.send_text(key)
+        closed = see("[Enter] Open")
+        assert all("worker-11" not in line for line in closed)
+        assert "codex-d" in "\n".join(closed)
+        assert closed[top].index("❯") == (left - 35 if key == "\x1b[D" else left + 3)
+
+    terminal_project(place, monkeypatch, check, columns=104, rows=29, ready="codex-d", initial="\r")
+
+
+@pytest.mark.parametrize("columns", [24, 32])
+def test_terminal_limits_popup_tracks_refresh_and_uses_the_available_height(
+    place: DashboardHome,
+    monkeypatch: pytest.MonkeyPatch,
+    terminal_limits: DashboardLimits,
+    columns: int,
+) -> None:
+    def check(pipe: PipeInput, see: Callable[[str], list[str]]) -> None:
+        see("❯ Limits")
+        pipe.send_text("\x1b[B\x1b[B")
+        before = see("╭─ ❯")
+        pipe.send_text("\r")
+        opened = see("│   and ")
+        assert next(index for index, line in enumerate(opened) if "╭─ ❯" in line) < next(index for index, line in enumerate(before) if "╭─ ❯" in line)
+        assert "[Enter/Esc] Close" in opened[-1]
+        accounts_shown = sum("⌂ " in line or "▣ " in line or "↗ " in line for line in opened)
+        assert any(f"and {14 - accounts_shown} more" in line for line in opened)
+        assert any("Week" in line and "80%" in line for line in opened)
+        assert terminal_limits.subscriptions is not None
+        subscription = terminal_limits.subscriptions[1]
+        subscription.heading = "Codex Pro"
+        see("Codex Pro")
+        assert "[Enter/Esc] Close" in see("Codex Pro")[-1]
+        terminal_limits.subscriptions = [item for item in terminal_limits.subscriptions if item is not subscription]
+        closed = see("[Enter] Open")
+        assert all("Codex Pro" not in line for line in closed)
+
+    terminal_project(place, monkeypatch, check, columns=columns, rows=16, interval=0.1, ready="codex-a", initial="\r")
 
 
 def terminal_artifacts(
