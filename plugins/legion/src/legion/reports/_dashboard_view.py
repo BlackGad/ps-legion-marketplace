@@ -20,6 +20,7 @@ from legion.reports._dashboard_artifacts import (
     PacksByItem,
     artifact_rows,
     artifacts_view,
+    documents_box,
     packs_by_item,
 )
 from legion.reports._dashboard_goals import goals_badge, goals_box
@@ -415,6 +416,9 @@ def _page(cells: WorkCells, project: DashboardProject, page: str, details: Proje
             failed = bool(opened.problem and not opened.missing) if opened else bool(details.history.problems)
     elif page == "backlog":
         body = BoxGrid([[backlog_box(details, packs, cells.data.read_at.astimezone().date())]])
+    elif page == "documents":
+        body = BoxGrid([[documents_box(cells.data)]])
+        failed = bool(cells.data.artifact_file and cells.data.artifact_file[2] == READ_FAILED)
     else:
         body = BoxGrid([[goals_box(details, packs, cells.data.read_at.astimezone().date())]])
     problems = _problems(cells, (problem for problem in cells.data.work_problems if problem.id == project.id))
@@ -465,6 +469,7 @@ def dashboard_book(data: Dashboard, *, limits: DashboardLimits | None = None) ->
                 badges = (
                     goals_badge(details),
                     list_badge(details.backlog, details.backlog_problems),
+                    Cell(),
                     artifact_badge,
                     list_badge(len(details.history.items), details.history.problems) if details.history else Cell(),
                 )

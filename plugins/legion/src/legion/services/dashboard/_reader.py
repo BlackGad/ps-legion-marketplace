@@ -16,10 +16,10 @@ from legion.core._strategy_models import (
     Milestone,
 )
 from legion.core._text import text_tag
-from legion.services.artifacts._address import artifact_address
+from legion.services.artifacts._address import artifact_address, document_address
 from legion.services.artifacts._file_kinds import READ_FAILED, file_kind, file_text
 from legion.services.artifacts._packs import Packs, guardian_packs, project_packs
-from legion.services.artifacts._project_docs import ProjectDocuments, list_documents
+from legion.services.artifacts._project_docs import list_documents
 from legion.services.dashboard._item_detail import backlog_words, opened_words
 from legion.services.dashboard._models import (
     Dashboard,
@@ -58,7 +58,7 @@ from legion.services.strategy._read import (
 _CONFIRMED_FOR = timedelta(days=7)
 
 
-PROJECT_PAGES = ("goals", "backlog", "artifacts", "history")
+PROJECT_PAGES = ("goals", "backlog", "documents", "artifacts", "history")
 
 
 class UnknownDashboardPageError(ValueError):
@@ -115,8 +115,11 @@ class DashboardReader:
         if details is not None:
             owner = details.id
             packs = self.packs_of(owner)
-            if address:
-                documents = list_documents(self.paths[owner])
+            if selected is None and (document := document_address(place)):
+                main = self.paths[owner]
+                documents = list_documents(main)
+                if not documents.failed:
+                    opened = self._opened_file(place, document[1], lambda: documents.file(document[1]).read(main))
         if packs is not None:
             try:
                 artifacts = packs.list(versions=True)
@@ -125,7 +128,8 @@ class DashboardReader:
             except OSError:
                 artifacts = {"problems": [{"message": READ_FAILED}]}
             if address:
-                opened = self._opened_file(place, address, packs, documents)
+                _, pack, name = address
+                opened = self._opened_file(place, name, lambda: packs.read(pack, name))
         return Dashboard(
             read_at=self.now,
             guardians=guardians,
@@ -143,15 +147,12 @@ class DashboardReader:
             project_documents=documents,
         )
 
-    def _opened_file(self, place: str, address: tuple[str, str, str], packs: Packs, documents: ProjectDocuments | None) -> tuple[str, str | None, str | None] | None:
-        owner, pack, name = address
+    @staticmethod
+    def _opened_file(place: str, name: str, read: Callable[[], tuple[bytes | None, str | None]]) -> tuple[str, str | None, str | None] | None:
         if not name or file_kind(name) not in {"text", "markdown"}:
             return None
         try:
-            if pack == "docs" and documents is not None:
-                data, problem = documents.file(name).read(self.paths[owner])
-            else:
-                data, problem = packs.read(pack, name)
+            data, problem = read()
         except FileNotFoundError:
             return None
         except OSError:
@@ -478,7 +479,7 @@ class DashboardReader:
             or (page[0] == "goals" and page[1].startswith(("goal:", "milestone:", "task:")))
             or (page[0] == "backlog" and re.fullmatch(TIMESTAMP_ID_PATTERN, page[1].removeprefix("backlog:")))
         )
-        if page and not opened and not artifact_address(place) and (len(page) != 1 or page[0] not in PROJECT_PAGES):
+        if page and not (opened or artifact_address(place) or document_address(place) or (len(page) == 1 and page[0] in PROJECT_PAGES)):
             raise UnknownDashboardPageError("This page is no longer available.")
         if path is not None:
             if self._sealed(path):

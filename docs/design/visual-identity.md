@@ -1006,7 +1006,7 @@ Service ────────────────────────
 
 **Built.** The live browser shares the terminal palette. Browser sections have quiet headings and row rules. Only current Needs you requests tint their section. The quiet line appears when the page has neither current requests nor letters that need the owner. The terminal draws the current requests in an amber frame and keeps the other frames grey. The page list counts running work and current requests.
 
-**Built:** the Project and All work overviews in the browser and terminal. **Not built:** the list and preview changes for Goals, Backlog, Artifacts and History. The decisions on individual features still apply where a whole drawing is **proposed**. What is undecided stands under [Open points](#open-points).
+The Project and All work overviews and the five project lists are built in the browser and terminal. The decisions on individual features still apply. What is undecided stands under [Open points](#open-points).
 
 **Built.** A row, card or heading that lights up under the pointer, when chosen or with keyboard focus has round corners and room around its text, and the text does not move. The line between two rows starts and ends with the text. The lit box is 12 pixels wider on each side, and the lines directly above and below it are hidden. An artifact's star shares its row's highlight. On wide screens, the details leave room for the highlighted row. [On a phone](#on-a-phone) the page list and the sections fold.
 
@@ -1141,7 +1141,7 @@ One Row line of 1 pixel separates rows. The last row of a group has none.
 
 The browser has no frames around the sections of All work, a project or a Guardian. Needs you, account limits and Guardian windows have frames. The terminal has the same sections in the same places, each in a quiet frame with its title in the frame line. In All work, Limits and Now are only headings above their boxes.
 
-The planned page order under a project is Goals, Backlog, Documents, Artifacts, History. Beside a name, an amber count after `◆` says how much needs the owner, and a cyan one how much runs. `?` means the running count is unknown. The drawings leave this list out, and Inbox too.
+The page order under a project is Goals, Backlog, Documents, Artifacts, History. Beside a name, an amber count after `◆` says how much needs the owner, and a cyan one how much runs. `?` means the running count is unknown. The drawings leave this list out, and Inbox too.
 
 **Needs you** stands directly below the page title over the full width. When nothing waits, one Quiet line "Nothing needs you" stands at the same place, without a frame. The columns below start at the same height as each other in both cases. A row has its title, below it the project and what the Guardian says about it, at the right the Guardian and an amber `›` in the browser. A project's own page leaves the project out. A row opens its full text in the panel at the right, as today.
 
@@ -1245,7 +1245,7 @@ This section groups the accounts that work now by Guardian. The Guardian's name 
 
 ### Lists
 
-Goals, Backlog, Artifacts, Documents and History work in the same way. The browser has the path to the project, the title, the filters and the list, without a frame around any of them. In the terminal the list and the preview each have a frame. This is a part of History in the browser. The sign in brackets stands for the icon:
+Goals, Backlog, Documents, Artifacts and History work in the same way. The browser has the path to the project, the title, any filters and the list, without a frame around any of them. In the terminal the list and the preview each have a frame. This is a part of History in the browser. The sign in brackets stands for the icon:
 
 ```text
 Today  29 December ────────                 │ Newsletter                                           ×
@@ -1388,7 +1388,7 @@ shop › Artifacts
 
 - Pinned artifacts stand first. The browser shows an empty star when the pointer or the keyboard is on the row, and always on a touch screen. A full star is always visible. The search field and the tags stand above the filters.
 - The files of an artifact are buttons in its preview, each with an icon and its size. A click or Enter opens a file below them in the same preview. Until then a line says "Click a file to see it here". No file is loaded before that.
-- **Documents** is a page of its own below the project. It holds the documents of the project, which are not on the Artifacts page. They are read only while their page is open. **Proposed:** a folder or a document is a row, with its files in the preview.
+- **Documents** is below Backlog. It shows folders followed by files from the project's last saved state. Each row shows its file count and opens the shared file preview. The search field matches names and paths. The page has no filters and its name has no count.
 
 #### History
 
@@ -1432,7 +1432,6 @@ The terminal uses the same Guardian sections with quiet frames and separates the
 - **Filter keys and a custom range in the terminal.** Left and Right already move between columns, and nothing says how to enter two dates. Recommendation: Left and Right change the filter while the focus is on the list, and Enter on Custom range asks for the dates.
 - **From how many runs the rows get shorter.** Recommendation: from ten on a page.
 - **Backlog filters.** The owner chose All, New this week and Older.
-- **Search and filters on Documents.** Recommendation: the search field and no filters.
 - **Colours for light and for 16 colours.** The new roles have none. Recommendation: choose them together with the light colours of the dashboard. Until then words and signs carry the meaning.
 
 ## Where the look lives

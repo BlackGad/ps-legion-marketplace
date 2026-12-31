@@ -12,6 +12,8 @@ Read `dispatches.items` in the takeover brief for active runs and finished runs 
 
 All work starts with Needs you. Now groups work by project and Accounts at work groups it by Guardian. The live dashboard's page list shows active runs in cyan and marks current Needs you requests with `◆` and a count. A `?` means the run count is unknown.
 
+Under a project, Documents sits between Backlog and Artifacts. It shows the files under `docs/` from the last commit in the main checkout and reads them only while the page is open. To open a file in that page, use `<project>/documents/<path below docs>` as the dashboard place.
+
 ## Shell answers
 
 Use native tool discovery for names and input schemas. Successful `legion mcp overseer` calls print text. Other shell answers use the [JSON answer contract](https://github.com/BlackGad/ps-legion-marketplace/blob/main/AI.md#cli) on stdout (`ok`, `data`, `warnings`, `error`) and diagnostics on stderr. Check the answer before you act. For a nested write, [send a file](strategy-writes.md#add).

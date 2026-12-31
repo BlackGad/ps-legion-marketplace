@@ -151,7 +151,8 @@ main .pack-pin { position:absolute; z-index:1; left:-1px; top:50%; translate:0 -
 @media (hover: none) { main .pack-pin { opacity:1 } }
 .file-buttons { display:flex; flex-wrap:wrap; gap:6px; margin:16px 0 18px }
 main .file-button { display:flex; gap:8px; align-items:center; width:auto; max-width:100%; margin:0; padding:5px 11px; border:1px solid #24364B; color:#C3CEDB }
-.file-button small { color:var(--quiet); white-space:nowrap }
+.file-button span { min-width:0; overflow-wrap:anywhere }
+.file-button small { color:var(--quiet); font-size:13px; white-space:nowrap }
 .file-button .kd { width:15px; height:15px; flex:none; stroke:var(--muted) }
 .file-button:hover { border-color:#4A6076 }
 .file-button[aria-pressed="true"] { background:var(--selected); border-color:var(--selected); color:var(--hint) }
@@ -237,6 +238,8 @@ li.current::before { background:var(--running); border-color:var(--running); box
 .kd.milestone { stroke:var(--milestone) }
 .kd.task { stroke:var(--task) }
 .kd.backlog { stroke:var(--backlog) }
+:where(.it) > .kd { stroke:var(--muted) }
+.it[hidden] { display:none }
 .it.off .kd { opacity:.5 }
 main .list-parent { width:auto; color:var(--muted); font-size:13px }
 .list-heading { padding:0; color:var(--text); font-size:24px; letter-spacing:-.3px }
@@ -245,6 +248,7 @@ main .list-filters button { width:auto; margin:0; border-radius:16px; padding:6p
 .list-filters button span { color:var(--quiet); margin-left:7px }
 .list-filters button[aria-pressed="true"] { background:var(--selected); color:var(--text); font-weight:600 }
 .list-view { display:grid; grid-template-columns:minmax(0,1fr); gap:44px; align-items:start; margin-top:18px }
+.pack-search + .list-view { margin-top:0 }
 .list-view:has(.list-preview) { grid-template-columns:minmax(260px,5fr) minmax(0,7fr) }
 main .list-rows .it { position:relative; width:calc(100% + 24px); margin:0 -12px; padding:10px 12px }
 .list-rows .it b { white-space:nowrap; overflow:hidden; text-overflow:ellipsis }

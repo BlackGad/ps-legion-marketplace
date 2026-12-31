@@ -415,7 +415,7 @@ def test_live_history_keeps_failed_details_until_the_file_is_deleted(place: Dash
                 see("Quiet shop")
                 pipe.send_text("\x1b[B\r")
                 see("History")
-                pipe.send_text("\x1b[D" + "\x1b[B" * 4 + "\r")
+                pipe.send_text("\x1b[D" + "\x1b[B" * 5 + "\r")
                 see("[Week 0]")
                 pipe.send_text("\x1b[C")
                 see("Saturday 14 March 2020")
@@ -1316,7 +1316,7 @@ def test_live_dashboard_reopens_a_quiet_project_during_an_overview_read(place: D
                 see("◉  Sensors")
                 pipe.send_text("\x1b")
                 see("❯ Goal")
-                pipe.send_text("\x1b[D" + "\x1b[B" * 5 + "\r")  # Goals, Backlog, Artifacts, History, then River.
+                pipe.send_text("\x1b[D" + "\x1b[B" * 6 + "\r")  # Goals, Backlog, Documents, Artifacts, History, then River.
                 see("Accounts at work")
                 # Block the overview read after the project has loaded, then reopen the same project.
                 pipe.send_text("\x1b")
@@ -3266,7 +3266,7 @@ def terminal_artifacts(
                 pipe.send_text("\x1b[B\r")
                 see("│ " + owner)
                 see(page_name)
-                steps = 4 if page_name == "History" else 3 if owner == "shop" else 1
+                steps = {"Documents": 3, "Artifacts": 4, "History": 5}[page_name] if owner == "shop" else 1
                 pipe.send_text("\x1b[D" + "\x1b[B" * steps + "\r")
                 see(f"{owner} › {page_name}")
                 check(pipe, see)
@@ -3597,7 +3597,7 @@ def test_a_listed_hard_link_shows_the_read_error_in_the_terminal(place: Dashboar
 
 
 def document_page(place: DashboardHome, shop: Path) -> dict:
-    return browser_read(place, f"{repo_key(shop)}/artifacts")["display"]["artifacts"]["documents"]
+    return browser_read(place, f"{repo_key(shop)}/documents")["display"]["documents"]
 
 
 def document_git(repo: Path, *args: str) -> str:
@@ -3643,12 +3643,12 @@ def test_only_committed_documents_are_listed(document_repo: tuple[DashboardHome,
     (repo / "docs/design/draft.md").write_text("Draft", encoding="utf-8")
     document_git(repo, "add", "--", "docs/design/draft.md")
     documents = document_page(home, repo)
-    (folder,) = documents["folders"]
-    assert folder["title"] == "docs/design"
+    (folder,) = documents["rows"]
+    assert folder["title"] == "design"
     assert [file["name"] for file in folder["files"]] == ["Plan.md"]
-    address = f"{repo_key(repo)}/artifacts"
+    address = f"{repo_key(repo)}/documents"
     book = DashboardPage(report(home), color=False).read(address)
-    assert "Project documents" in drawn_view(book.view(f"project:{address}"))
+    assert "Documents" in drawn_view(book.view(f"project:{address}"))
 
 
 @pytest.mark.integration
@@ -3660,12 +3660,12 @@ def test_links_and_submodules_are_not_offered(document_repo: tuple[DashboardHome
     document_git(repo, "update-index", "--add", "--cacheinfo", f"120000,{blob},docs/link")
     document_git(repo, "update-index", "--add", "--cacheinfo", f"160000,{commit},docs/module")
     document_git(repo, "commit", "-qm", "Other entries")
-    (folder,) = document_page(home, repo)["folders"]
+    (folder,) = document_page(home, repo)["rows"]
     assert [file["name"] for file in folder["files"]] == ["note.txt"]
     with ThreadPoolExecutor() as worker:
         door = DashboardDoor(home.stores, home.inbox, worker, monotonic, limits_worker=worker, file_worker=worker)
         for name in ("link", "module", "../note.txt", "NOTE.txt"):
-            response = door.render_file(repo_key(repo), "docs", name)
+            response = door.render_file(repo_key(repo), None, name)
             assert isinstance(response, Response)
             assert response.status_code == 404
 
@@ -3682,7 +3682,7 @@ def test_a_document_opens_as_it_was_committed(document_repo: tuple[DashboardHome
     note.write_text("Uncommitted text", encoding="utf-8")
     home.guardian("River")
     home.run("run", "river", worktree, "Compare")
-    (folder,) = document_page(home, repo)["folders"]
+    (folder,) = document_page(home, repo)["rows"]
     (file,) = folder["files"]
     assert file["version"] == document_git(repo, "rev-parse", f"HEAD:{name}")
     document_git(repo, "replace", file["version"], document_git(worktree, "rev-parse", f"HEAD:{name}"))
@@ -3692,9 +3692,9 @@ def test_a_document_opens_as_it_was_committed(document_repo: tuple[DashboardHome
         response = asyncio.run(door.file(Request({"type": "http", "query_string": query})))
     assert response.status_code == 200
     assert b"Committed text" in bytes(response.body)
-    view = DashboardPage(report(home), color=False).read(file["address"]).view(f"project:{repo_key(repo)}/artifacts")
+    view = DashboardPage(report(home), color=False).read(file["address"]).view(f"project:{repo_key(repo)}/documents")
     grid = next(piece for piece in view.pieces if isinstance(piece, BoxGrid))
-    folder_view = next(box for box in grid.columns[0] if box.id == "project-documents").rows[0].detail
+    folder_view = next(box for box in grid.columns[0] if box.id == "documents").rows[0].detail
     assert folder_view is not None
     (row,) = (piece.opener for piece in folder_view.pieces if isinstance(piece, ListPiece) and piece.opener is not None)
     assert row.detail is not None
@@ -3705,9 +3705,11 @@ def test_a_document_opens_as_it_was_committed(document_repo: tuple[DashboardHome
 def test_a_folder_named_docs_inside_docs_keeps_its_own_row(document_repo: tuple[DashboardHome, Path]) -> None:
     home, repo = document_repo
     commit_document(repo, "docs/README.md", "Root")
-    commit_document(repo, "docs/docs/inside.md", "Nested")
-    folders = document_page(home, repo)["folders"]
-    assert [(folder["title"], len(folder["files"])) for folder in folders] == [("docs", 1), ("docs/docs", 1)]
+    commit_document(repo, "docs/docs/deeper/inside.md", "Nested")
+    folder, root_file = document_page(home, repo)["rows"]
+    assert (folder["title"], root_file["title"]) == ("docs", "README.md")
+    assert folder["files"][0]["name"] == "deeper/inside.md"
+    assert root_file["files"][0]["name"] == "README.md"
 
 
 @pytest.mark.integration
@@ -3716,7 +3718,7 @@ def test_a_large_file_pointer_is_shown_as_text(document_repo: tuple[DashboardHom
     commit_document(repo, "docs/sample.mp4", "version https://git-lfs.github.com/spec/v1\nsize 1000000000\n")
     with ThreadPoolExecutor() as worker:
         door = DashboardDoor(home.stores, home.inbox, worker, monotonic, limits_worker=worker, file_worker=worker)
-        response = door.render_file(repo_key(repo), "docs", "sample.mp4")
+        response = door.render_file(repo_key(repo), None, "sample.mp4")
     assert isinstance(response, Response)
     assert response.status_code == 200
     assert response.headers["content-type"] == "application/json"
@@ -3747,7 +3749,7 @@ def test_project_documents_show_in_a_shallow_clone(document_repo: tuple[Dashboar
     elsewhere = home.root / "hooks"
     hooks.rename(elsewhere)
     make_link(hooks, elsewhere)
-    (folder,) = document_page(home, clone)["folders"]
+    (folder,) = document_page(home, clone)["rows"]
     assert [file["name"] for file in folder["files"]] == ["note.txt"]
 
 
@@ -3827,7 +3829,7 @@ def test_project_documents_ignore_the_callers_git_environment(document_repo: tup
     monkeypatch.setenv("GIT_WORK_TREE", str(other))
     monkeypatch.setenv("GIT_OBJECT_DIRECTORY", str(other / ".git/objects"))
     monkeypatch.setenv("GIT_ALTERNATE_OBJECT_DIRECTORIES", str(other / ".git/objects"))
-    (folder,) = document_page(home, repo)["folders"]
+    (folder,) = document_page(home, repo)["rows"]
     assert [file["name"] for file in folder["files"]] == ["note.txt"]
     document = _project_docs.list_documents(repo).file("note.txt")
     assert document.read(repo) == (b"Local fixture", None)
@@ -3856,11 +3858,11 @@ def test_project_documents_ignore_git_settings(document_repo: tuple[DashboardHom
     (repo / "other-config").write_text("[broken include\n", encoding="utf-8")
     with (git / name).open("ab") as config:
         config.write(f"\n{setting}".encode())
-    (folder,) = document_page(home, repo)["folders"]
+    (folder,) = document_page(home, repo)["rows"]
     assert [file["name"] for file in folder["files"]] == ["note.txt"]
     with ThreadPoolExecutor() as worker:
         door = DashboardDoor(home.stores, home.inbox, worker, monotonic, limits_worker=worker, file_worker=worker)
-        response = door.render_file(repo_key(repo), "docs", "note.txt")
+        response = door.render_file(repo_key(repo), None, "note.txt")
     assert isinstance(response, Response)
     assert response.status_code == 200
     assert b"Fixture" in bytes(response.body)
@@ -3905,7 +3907,7 @@ def test_project_documents_fail_when_a_blob_is_missing(document_repo: tuple[Dash
 def test_project_documents_refuse_redirected_git_storage(document_repo: tuple[DashboardHome, Path], monkeypatch: pytest.MonkeyPatch, layout: str, entry: str) -> None:
     home, repo = document_repo
     commit_document(repo, "docs/note.txt", "Fixture")
-    (folder,) = document_page(home, repo)["folders"]
+    (folder,) = document_page(home, repo)["rows"]
     (file,) = folder["files"]
     git = repo / ".git"
     elsewhere = home.root / "elsewhere"
@@ -3946,7 +3948,7 @@ def test_project_documents_refuse_redirected_git_storage(document_repo: tuple[Da
     start = Mock(side_effect=AssertionError("Document reads must check Git storage before spawning Git"))
     monkeypatch.setattr(subprocess, "Popen", start)
     documents = document_page(home, repo)
-    assert not documents.get("folders")
+    assert not documents.get("rows")
     assert documents["message"] == "The documents could not be read from the last commit."
     with ThreadPoolExecutor() as worker:
         door = DashboardDoor(home.stores, home.inbox, worker, monotonic, limits_worker=worker, file_worker=worker)
@@ -3965,10 +3967,10 @@ def test_a_failed_document_refresh_keeps_the_terminal_file_open(document_repo: t
     saved_head = head.read_bytes()
 
     def check(pipe: PipeInput, see: Callable[[str], list[str]]) -> None:
-        see("Project documents")
-        pipe.send_text("\x1b[C\x1b[C\r")
-        see("┃ note.txt")
-        pipe.send_text("\x1b[B\r")
+        see("note.txt")
+        pipe.send_text("/NOTE .txt\r\r")
+        see("Enter on a file shows it here.")
+        pipe.send_text("\r\r")
         see("Committed fixture")
         head.write_bytes(b"ref: refs/heads/missing\n")
         screen = see("The documents could not be read")
@@ -3977,25 +3979,68 @@ def test_a_failed_document_refresh_keeps_the_terminal_file_open(document_repo: t
         commit_document(repo, "docs/note.txt", "Updated fixture")
         see("Updated fixture")
 
-    terminal_artifacts(home, monkeypatch, "shop", check)
+    terminal_artifacts(home, monkeypatch, "shop", check, page_name="Documents")
+
+
+@pytest.mark.integration
+def test_terminal_document_preview_opens_the_selected_file(document_repo: tuple[DashboardHome, Path], monkeypatch: pytest.MonkeyPatch) -> None:
+    home, repo = document_repo
+    for name in ("first", "second", "third"):
+        commit_document(repo, f"docs/design/{name}.txt", f"Contents of the {name} file")
+
+    def check(pipe: PipeInput, see: Callable[[str], list[str]]) -> None:
+        see("design")
+        pipe.send_text("\x1b[D\x1b[C\r")
+        hint = see("[Enter] Show")
+        assert all("[←→] Filter" not in line for line in hint)
+        pipe.send_text("\r\x1b[B\x1b[B")
+        see("❯  third.txt")
+        pipe.send_text("\r")
+        see("Contents of the third file")
+
+    terminal_artifacts(home, monkeypatch, "shop", check, page_name="Documents")
 
 
 def test_other_pages_start_no_git_for_documents(place: DashboardHome, monkeypatch: pytest.MonkeyPatch) -> None:
     repo = place.project("shop")
     (repo / ".git").mkdir()
+    (repo / ".git/HEAD").write_text("a" * 40 + "\n", encoding="ascii")
+    (artifact(repo) / "evidence.txt").write_bytes(b"Pack evidence")
+    key = repo_key(repo)
     worktree = place.root / "worktree"
     worktree.mkdir()
     (worktree / ".git").touch()
     place.guardian("River")
     place.run("run", "river", worktree, "Compare")
     calls = fake_git(monkeypatch, worktree, repo)
-    start = Mock(side_effect=AssertionError("The documents page is closed"))
-    monkeypatch.setattr(subprocess, "Popen", start)
-    for page in ("", repo_key(repo), f"{repo_key(repo)}/goals", "guardian:river/artifacts"):
-        display = browser_read(place, page)["display"]
-        assert "documents" not in display.get("artifacts", {})
-    assert len(calls) == 4
-    start.assert_not_called()
+    commands = []
+
+    def receive(command: list[str], _environment: dict[str, str], output: BytesIO, **_options: object) -> tuple[int, bytes]:
+        commands.append(command[3])
+        output.write(b"100644 blob " + b"a" * 40 + b" 8\tdocs/note.txt\0" if command[3] == "ls-tree" else b"Document")
+        return 0, b""
+
+    monkeypatch.setattr(_project_docs, "receive_bytes", receive)
+    for page in ("", key, f"{key}/goals", f"{key}/artifacts", "guardian:river", "guardian:river/artifacts"):
+        assert "documents" not in browser_read(place, page)["display"]
+    assert len(calls) == 6  # Only the worktree lookup runs Git on these pages.
+    browser_read(place, f"{key}/artifacts/docs/note.txt", status=404)
+    browser_read(place, "guardian:river/documents", status=404)
+    assert "Documents" not in drawn(report(place, project=repo))
+    assert "project_documents" not in report(place, project=repo).read().data.model_dump(mode="json")
+    terminal = DashboardPage(report(place), color=False)
+    terminal.read(f"{key}/artifacts/{PACK}/evidence.txt")
+    assert terminal.pin(f"{key}/artifacts/{PACK}", True) == ""
+    with ThreadPoolExecutor() as worker:
+        door = DashboardDoor(place.stores, place.inbox, worker, monotonic, limits_worker=worker, file_worker=worker)
+        for address, expected in ((f"{key}/artifacts/{PACK}/evidence.txt", 200), (f"{key}/artifacts/docs/note.txt", 404)):
+            query = urlencode({"place": address}).encode()
+            assert asyncio.run(door.file(Request({"type": "http", "query_string": query}))).status_code == expected
+    assert commands == []
+    file = document_page(place, repo)["rows"][0]["files"][0]
+    assert commands == ["ls-tree"]
+    terminal.read(file["address"])
+    assert commands == ["ls-tree", "ls-tree", "cat-file"]
 
 
 @pytest.mark.parametrize("overflow", [False, True])
@@ -4016,11 +4061,11 @@ def test_document_listing_is_bounded_and_keeps_exact_readable_names(place: Dashb
 
     monkeypatch.setattr(_project_docs, "receive_bytes", receive)
     documents = document_page(place, repo)
-    folders = documents.get("folders", [])
+    rows = documents.get("rows", [])
     if overflow:
         assert documents["message"] == "The documents could not be read from the last commit."
-        assert not folders
+        assert not rows
     else:
         assert "message" not in documents
         assert "unreadableNames" not in documents
-        assert [file["name"] for file in folders[0]["files"]] == ["Plan\tA.txt", "plan\tA.txt"]
+        assert [row["title"] for row in rows] == ["Plan\tA.txt", "plan\tA.txt"]
