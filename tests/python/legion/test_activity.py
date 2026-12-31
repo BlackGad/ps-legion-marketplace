@@ -1,5 +1,6 @@
 import json
 import os
+import sys
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -434,6 +435,7 @@ def test_readable_head_behind_log_still_allows_a_new_tag(local: Path, monkeypatc
     assert entries(local)[-1]["tag"] > tag
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="only Windows waits for a held file")
 @pytest.mark.parametrize("releases", [False, True])
 @pytest.mark.usefixtures("no_file_retry_delay")
 def test_busy_head_reads_are_retried(local: Path, monkeypatch: pytest.MonkeyPatch, releases: bool) -> None:
