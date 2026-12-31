@@ -157,7 +157,7 @@ Waiting for the hosted tests of pull request 615.
 
 - One top bullet is one line. Indented lines are the full question. `none`, plain paragraphs and code fences make no line.
 - Only a heading in the first column, outside a code fence, starts or ends `## Needs you` and `## Now`. An indented one is part of the question.
-- A bullet that starts with a name followed by a colon and a space stands at that project when exactly one project has that display name. Otherwise the whole bullet stands under All work and the Guardian.
+- A bullet that starts with a name followed by a colon and a space stands at that project when exactly one project has that display name. The dashboard removes the matched name from the text. A bullet without a unique match keeps its whole text under All work and the Guardian. It also appears on the project's page when the session's open conversations show exactly one project.
 - A word with `://` is a link, without the `<>` or `()` around it and the punctuation after it. `[words](url)` at the start of a line or after a space counts by its address, and words with `://` in them are dropped. A link must be `http` or `https` with no user name, password, query part or backslash. Its host is plain ASCII letters, digits, dots and hyphens, or an address in square brackets, with an optional port. Any other such word shows as `[link removed]`.
 - The link at the end of a bullet opens from the details, exactly as checked.
 - The text is shown as text, never as markup. Control characters show as codes.

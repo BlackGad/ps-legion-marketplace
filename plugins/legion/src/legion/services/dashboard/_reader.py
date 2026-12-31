@@ -107,7 +107,7 @@ class DashboardReader:
         if details and len(parts := place.split("/", 2)) == 3 and parts[:2] == [details.id, "goals"]:
             details.opened_work = parts[2]
             details.opened_words = opened_words(self.paths[details.id], details.roadmap, parts[2])
-        self._name_projects(needs, projects)
+        self._name_projects(needs, projects, conversations)
         previews = {row.letter_id: row.first_line for row in inbox.letters if row.first_line} if inbox is not None else {}
         artifacts: dict[str, object] = {}
         opened = None
@@ -357,15 +357,22 @@ class DashboardReader:
             found.append(need)
         return found
 
-    def _name_projects(self, needs: list[DashboardNeed], projects: list[DashboardProject]) -> None:
+    def _name_projects(self, needs: list[DashboardNeed], projects: list[DashboardProject], conversations: dict[str, list[DashboardConversation]]) -> None:
         names: dict[str, list[str]] = defaultdict(list)
         for project in projects:
             names[project.name.casefold()].append(project.id)
+        project_ids = {project.path: project.id for project in projects}
+        session_projects: dict[str, set[str]] = defaultdict(set)
+        for chats in conversations.values():
+            for chat in chats:
+                session_projects[chat.session].update(project_ids[path] for path in chat.projects)
         for need in needs:
             name, _, rest = need.text.partition(": ")
             matches = names.get(name.casefold(), [])
             if rest and len(matches) == 1:
                 need.project, need.text = matches[0], rest
+            elif (candidates := session_projects.get(need.session)) and len(candidates) == 1:
+                need.project = next(iter(candidates))
 
     def _guardians(self, conversations: dict[str, list[DashboardConversation]], runs: list[DashboardRun], needs: list[DashboardNeed]) -> list[DashboardGuardian]:
         names: dict[str, str] = {}

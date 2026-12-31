@@ -90,7 +90,7 @@ def test_only_guardian_requests_wait_for_the_owner_newest_first(place: Dashboard
 
     data = read(place)
     hosts, merge = data.needs
-    assert (hosts.text, hosts.project, hosts.chat_closed, hosts.older) == ("Which of the three hosts do we rent?", None, False, False)
+    assert (hosts.text, hosts.project, hosts.chat_closed, hosts.older) == ("Which of the three hosts do we rent?", repo_key(shop), False, False)
     assert (merge.text, merge.project, merge.guardian, merge.chat_closed, merge.link) == ("Merge pull request 612, the card form", repo_key(shop), "river", True, LINK)
     assert merge.details == "Tests are green."
     assert [(chat.title, chat.window) for chat in data.guardians[0].conversations] == [("Hosts", True)]
@@ -102,13 +102,13 @@ def test_only_guardian_requests_wait_for_the_owner_newest_first(place: Dashboard
     assert everything["inbox"].badge.text == "1"
     assert "open chats" not in everything
     page = boxes(place, f"project:{repo_key(shop)}", repo_key(shop))
-    assert rows(page["needs-you"]) == ["Merge pull request 612, the card form"]
+    assert rows(page["needs-you"]) == ["Which of the three hosts do we rent?", "Merge pull request 612, the card form"]
     assert rows(page["inbox"]) == ["Letter in shop"]
     assert [row.label.text for row in page["now"].rows] == ["River · Hosts"]
     guardian = boxes(place, "guardian:river")
     assert rows(guardian["needs-you"]) == ["Which of the three hosts do we rent?", "Merge pull request 612, the card form"]
     text = drawn_view(book(place).view(f"project:{repo_key(shop)}"))
-    assert "1 needs you" in text
+    assert "2 need you" in text
     assert LINK not in text
 
 
@@ -141,13 +141,32 @@ def test_a_chat_without_a_window_is_quiet(place: DashboardHome) -> None:
     assert not read(place).projects[0].under_work
 
 
-def test_a_name_that_matches_no_project_stays_in_the_text(place: DashboardHome) -> None:
+@pytest.mark.parametrize(
+    ("folders", "minutes", "fallback"),
+    [
+        pytest.param((), 0, None, id="no-project"),
+        pytest.param(("shop",), 0, "shop", id="one-project"),
+        pytest.param(("shop", "blog"), 0, None, id="two-projects"),
+        pytest.param(("shop",), 90, None, id="closed-chat"),
+    ],
+)
+def test_only_a_unique_project_name_is_removed_from_the_text(place: DashboardHome, folders: tuple[str, ...], minutes: int, fallback: str | None) -> None:
     place.guardian("River")
-    place.project("shop")
-    session = place.chat("river", "Payment page")
-    place.handoff(session.id, "- blog: Publish it", "- Shop: Merge it", "- shop:nothing")
+    projects = {name: place.project(name) for name in ("shop", "blog")}
+    keys = {name: repo_key(path) for name, path in projects.items()}
+    place.chat("river", "Other work", projects["blog"])
+    session = place.chat("river", "Payment page", *(projects[name] for name in folders), minutes=minutes)
+    place.handoff(session.id, "- Release: Publish it", "- Blog: Merge it", "- shop:nothing")
 
-    assert [(need.text, need.project is None) for need in read(place).needs] == [("blog: Publish it", True), ("Merge it", False), ("shop:nothing", True)]
+    fallback_key = keys[fallback] if fallback else None
+    expected = [("Release: Publish it", fallback_key), ("Merge it", keys["blog"]), ("shop:nothing", fallback_key)]
+    assert [(need.text, need.project) for need in read(place).needs] == expected
+    for entry in ("all", "guardian:river"):
+        assert rows(boxes(place, entry)["needs-you"]) == [text for text, _ in expected]
+    for key in keys.values():
+        page = boxes(place, f"project:{key}", key)
+        expected_rows = [text for text, project in expected if project == key]
+        assert (rows(page["needs-you"]) if "needs-you" in page else []) == expected_rows
 
 
 @pytest.mark.parametrize("east_first", [True, False])
@@ -164,12 +183,13 @@ def test_an_ambiguous_project_name_stays_in_the_text(place: DashboardHome, east_
     assert [project.name for project in data.projects] == ["work/demo", "work/demo"]
     assert [project.path for project in data.projects] == ([east, west] if east_first else [west, east])
     (need,) = data.needs
-    assert (need.text, need.project, need.guardian) == (text, None, "river")
+    assert (need.text, need.project, need.guardian) == (text, repo_key(east), "river")
     for entry in ("all", "guardian:river"):
         assert rows(boxes(place, entry)["needs-you"]) == [text]
-    for project in (east, west):
-        key = repo_key(project)
-        assert "Nothing needs you" in drawn_view(book(place, key).view(f"project:{key}"))
+    key = repo_key(east)
+    assert rows(boxes(place, f"project:{key}", key)["needs-you"]) == [text]
+    key = repo_key(west)
+    assert "Nothing needs you" in drawn_view(book(place, key).view(f"project:{key}"))
 
 
 @pytest.mark.parametrize("damage", ["binary", "cut", "long now", "folder"])
