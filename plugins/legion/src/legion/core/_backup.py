@@ -2,7 +2,7 @@ from datetime import UTC, datetime
 from os.path import lexists
 from pathlib import Path
 
-from legion.core._atomic_write import retry_busy
+from legion.core import _files
 from legion.core._home import link_refusal, owner_path_safe
 
 
@@ -31,6 +31,6 @@ def move_to_backup(home: Path, path: Path) -> Path:
     def move() -> Path:
         if not owner_path_safe(path, home):
             raise OSError(link_refusal(path))
-        return path.rename(backup_path(home, path.name))
+        return path.rename(backup_path(home, path.name))  # file-ok: the link check repeats with the move
 
-    return retry_busy(move)
+    return _files.when_free(move)

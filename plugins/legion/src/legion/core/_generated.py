@@ -2,16 +2,16 @@ import stat
 import sys
 from pathlib import Path
 
-from legion.core._atomic_write import atomic_write_bytes, retry_busy
+from legion.core import _files
 from legion.core._home import hint_needs_home
 
 
 def write_generated(path: Path, text: str | bytes, executable: bool) -> bool:
     path = path.resolve()
     data = text.encode("utf-8") if isinstance(text, str) else text
-    same = path.is_file() and retry_busy(path.read_bytes) == data
+    same = path.is_file() and _files.read_bytes(path) == data
     if not same:
-        atomic_write_bytes(path, data, add_mode=stat.S_IXUSR if executable and sys.platform != "win32" else 0)
+        _files.write_bytes(path, data, add_mode=stat.S_IXUSR if executable and sys.platform != "win32" else 0)
     changed = not same
     if executable and sys.platform != "win32" and not path.stat().st_mode & stat.S_IXUSR:
         path.chmod(path.stat().st_mode | stat.S_IXUSR)

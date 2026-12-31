@@ -22,7 +22,7 @@ CLEARED_ENVIRONMENT = ("LEGION_ROLE", "LEGION_TASK", "LEGION_HOME", "LEGION_LAUN
 
 @pytest.fixture
 def no_file_retry_delay(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr("legion.core._atomic_write.sleep", lambda _seconds: None)
+    monkeypatch.setattr("legion.core._files.sleep", lambda _seconds: None)
 
 
 # The real user PATH is read only here: value and value type, or None when missing.

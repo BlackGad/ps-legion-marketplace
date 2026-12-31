@@ -12,7 +12,7 @@ from uuid import uuid4
 import httpx
 from pydantic import BaseModel, TypeAdapter, ValidationError
 
-from legion.core._atomic_write import atomic_write
+from legion.core import _files
 from legion.core._launch_record import GuardianLaunch
 from legion.core._service_contract import register_hint
 from legion.host._post_refusal import (
@@ -247,7 +247,7 @@ def save_file(request: AbstractContextManager[httpx.Response], path: Path) -> No
                 stream.write(chunk)
 
         try:
-            atomic_write(path, write, keep_mode=False)
+            _files.write_stream(path, write, keep_mode=False)
         except OSError:
             raise PostError("Post could not save the attachment") from None
 
@@ -256,7 +256,7 @@ def attachment_part(path: Path, part_id: str) -> Part:
     try:
         if not stat.S_ISREG(path.stat().st_mode):
             raise OSError
-        with path.open("rb") as stream:
+        with _files.open_read(path) as stream:
             digest = file_digest(stream, "sha256").hexdigest()
             mime = "audio/ogg" if path.suffix.lower() == ".ogg" else mimetypes.guess_type(path.name)[0]
             return Part(part_id=part_id, display_name=path.name, type=mime or "application/octet-stream", size=stream.tell(), digest=digest)
@@ -270,7 +270,7 @@ def multipart_chunks(boundary: str, submission: PostSubmission | TopicSubmission
     for part, path in zip(submission.manifest.parts, paths, strict=True):
         yield f'\r\n--{boundary}\r\nContent-Disposition: form-data; name="{part.part_id}"; filename="attachment"\r\n\r\n'.encode("ascii")
         try:
-            with path.open("rb") as stream:
+            with _files.open_read(path) as stream:
                 while chunk := stream.read(BLOCK_BYTES):
                     yield chunk
         except OSError:

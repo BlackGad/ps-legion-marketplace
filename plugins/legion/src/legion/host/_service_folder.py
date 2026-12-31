@@ -4,7 +4,7 @@ import stat
 import sys
 from contextlib import suppress
 
-from legion.core._atomic_write import AtomicWriteError, atomic_write_bytes, retry_busy
+from legion.core import _files
 from legion.core._service_directory import ServiceDirectory
 from legion.host._service_state import ServiceState
 
@@ -19,22 +19,22 @@ class ServiceFolder(ServiceDirectory):
         return folder.st_uid == os.geteuid() and not folder.st_mode & (stat.S_IWGRP | stat.S_IWOTH)
 
     def read(self) -> ServiceState:
-        return ServiceState.model_validate_json(retry_busy(self.state.read_bytes))
+        return ServiceState.model_validate_json(_files.read_bytes(self.state))
 
     def publish(self, state: ServiceState) -> None:
         data = state.model_dump(mode="json", exclude={"key"})
         data["key"] = state.key.get_secret_value()
-        atomic_write_bytes(self.state, json.dumps(data).encode("utf-8"), keep_mode=False)
+        _files.write_bytes(self.state, json.dumps(data).encode("utf-8"), keep_mode=False)
 
     # Programs only find the service through this file, so a failure never stops the service.
     def publish_address(self, address: str) -> bool:
         try:
-            atomic_write_bytes(self.address, json.dumps({"address": address}).encode("utf-8"), keep_mode=False)
-        except AtomicWriteError:
+            _files.write_bytes(self.address, json.dumps({"address": address}).encode("utf-8"), keep_mode=False)
+        except OSError:
             return False
         return True
 
     def remove(self) -> None:
-        retry_busy(lambda: self.state.unlink(missing_ok=True))
+        _files.delete_file(self.state, missing_ok=True)
         with suppress(OSError):
-            self.address.unlink(missing_ok=True)
+            _files.delete_file(self.address, missing_ok=True)

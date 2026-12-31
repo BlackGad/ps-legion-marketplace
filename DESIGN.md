@@ -63,8 +63,6 @@ The service reads the owner's `service_port` at startup and publishes its addres
 
 The CLI passes one selected home to commands that use home data. It takes the explicit `--home` first, then `LEGION_HOME`, then the login home. Command hints built by the CLI include `--home` for an alternate home and preserve an explicit `--home`. The CLI and the MCP server find the home with `checked_home` in `core/_home.py`.
 
-Legion stages an atomic save once and retries the final replacement if access is denied. It waits in short steps for about one second and checks any supplied precondition again before each attempt. Reads, deletes and moves that need to wait for a held file use the same schedule. If the file stays busy, the operation reports the system error or the corresponding command message.
-
 | Package | Role |
 | --- | --- |
 | `cli/` | `__init__.py` starts the program and puts the command groups together. Each command group has its own `_<group>_command.py` or `_<group>_commands.py` file, which loads its services when a command runs. |
@@ -494,6 +492,10 @@ A host and a worker on different protocols refuse each other (`services/workers/
 **Foundry.** The selected skill describes the provider format and environment in `account.py`. The descriptor's `foundry.preferredToken` guides the shared deployment selection. Direct launches and local members use the same temporary provider file scope, with exclusive creation and cleanup on exit or failed start.
 
 Legion validates executable basenames in packaged commands. A skill's `versionBanner` must capture `{version}`. Legion uses the banner and version arguments to parse host and image output and applies the same minimum-version comparison wherever one is declared. The guest helper checks the member UID for image verification and before the selected executable runs.
+
+## Work with files
+
+`core/_files.py` is the one place where Legion reads, writes, deletes and moves files. A write is staged once and replaces the file in one step; a supplied check runs again before each try. A file that another program holds is waited for in short steps for about one second, and a missing file is reported at once. The caller gets the real `OSError` with its path. An operation that must repeat together with its own check uses `when_free` and does not wait again inside. A direct file call elsewhere carries a `# file-ok:` reason; streams that stay open, guarded opens, exclusive creation and code that runs without the package keep their own way.
 
 ## Key decisions and trade-offs
 
