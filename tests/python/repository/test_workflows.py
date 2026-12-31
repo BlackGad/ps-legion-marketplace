@@ -123,7 +123,7 @@ def test_python_matrix_runs_the_unit_gate_once_per_os() -> None:
     assert "fail-fast: false" in python
     assert "timeout-minutes: 20" in python
     assert "python-version: '>=3.12.4,<3.13'" in python
-    assert "run: uv run --no-project python tools/check.py -n 2" in python
+    assert "run: uv run --no-project python tools/check.py -n 2 -o faulthandler_timeout=300 -o faulthandler_exit_on_timeout=true" in python
     assert "name: python-${{ runner.os }}" in python
     assert "pattern: python-*" in jobs["report"]
     assert "report_paths: results/*/junit.xml" in jobs["report"]
