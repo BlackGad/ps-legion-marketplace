@@ -145,7 +145,7 @@ Names inside the run folder are fixed:
 | --- | --- |
 | `args` | The command line without the program |
 | `stdin` | `brief` sends the task to standard input. `none` sends nothing |
-| `fallback` | What Legion keeps beside the report, for a member that wrote none: `report` for nothing, `stdout` for the end of the printed output, or `last` for the file `out/report.md.last.md` that the tool wrote |
+| `fallback` | `report` makes the report the only answer. A missing or empty report fails the run even on exit 0. `stdout` keeps the end of the printed output as a fallback and `last` keeps `out/report.md.last.md`. |
 | `session` | The same ID when it continues a session. On a new run only for a tool with `memberResume`, which lets the script choose the ID |
 | `limited` | `true` tells Legion to provide the cache and run temp environment, add the Limited instructions to the brief and commit build changes after the process tree stops. Defaults to `false` |
 | `minimum_version` | Optional minimum version for a Limited local start. Legion checks the selected executable using the tool's `versionBanner` |

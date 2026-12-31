@@ -715,7 +715,7 @@ Use `wait` and the `dispatch` tool's `progress`, `collect` and `close` actions a
 
 ### Member placement
 
-[Antigravity CLI](design/antigravity.md#limits) runs fresh tasks on this computer in Full access or Limited mode. Limited suits reviews and small edits. If the report is missing, check the saved stdout and stderr even after exit 0.
+[Antigravity CLI](design/antigravity.md#limits) runs fresh tasks on this computer in Full access or Limited mode. Limited suits reviews and small edits. A missing or empty report fails the run even after exit 0. Check the saved stdout and stderr.
 
 Choose placement per account. A repository can use all three. Only local accounts can lead overseers. Foundry and custom programs use local placement. Claude Code, Codex and Copilot members run locally, in containers or on Windows, Linux and macOS SSH workers.
 

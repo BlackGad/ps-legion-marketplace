@@ -3058,7 +3058,8 @@ def test_a_foundry_member_gets_its_provider_file_and_it_is_removed_afterwards(di
     assert not list((dispatch.home / ".legion" / "temp").glob("copilot-providers-*.json"))
 
 
-def test_antigravity_limited_collects_report(dispatch: DispatchBench, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.fixture
+def agy_account(dispatch: DispatchBench, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     write_shim(tmp_path, "agy", Path(__file__).with_name("fake_agy.py"))
     monkeypatch.setenv("PATH", str(tmp_path) + os.pathsep + os.environ["PATH"])
     (Path.home() / "fixed-login").touch()
@@ -3066,15 +3067,19 @@ def test_antigravity_limited_collects_report(dispatch: DispatchBench, tmp_path: 
     settings = json.loads(path.read_bytes())
     settings["member_mode"] = "Limited"
     path.write_text(json.dumps(settings), encoding="utf-8")
-    runner = CliRunner()
-    prefix = ["--home", str(dispatch.home), "account"]
-    added = runner.invoke(main, [*prefix, "add", "agy", "agy-a", "--yes"])
+    added = CliRunner().invoke(main, ["--home", str(dispatch.home), "account", "add", "agy", "agy-a", "--yes"])
     assert added.exit_code == 0, added.output
     assert not (dispatch.home / ".legion/agents/agy-a").exists()
+
+
+@pytest.mark.usefixtures("agy_account")
+def test_antigravity_limited_collects_report(dispatch: DispatchBench, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    direct = CliRunner().invoke(main, ["--home", str(dispatch.home), "run", "--account", "agy-a", "--", "--version"])
+    assert direct.exit_code == 0, direct.output
     agent = configured_accounts(dispatch.home)[-1]
     monkeypatch.delenv("FAKE_AGY_USAGE", raising=False)
     assert check_account(dispatch.home, agent).reason == "not signed in"
-    signed_in = runner.invoke(main, [*prefix, "signin", "agy-a"])
+    signed_in = CliRunner().invoke(main, ["--home", str(dispatch.home), "account", "signin", "agy-a"])
     assert signed_in.exit_code == 0, signed_in.output
     monkeypatch.setenv("FAKE_AGY_USAGE", str(PLUGIN_ROOT.parents[1] / "tests/fixtures/limits/agy-usage.json"))
     assert check_account(dispatch.home, agent).state == "current"
@@ -3087,3 +3092,23 @@ def test_antigravity_limited_collects_report(dispatch: DispatchBench, tmp_path: 
     assert result.returncode == 0, result.stdout
     assert (dispatch.temp / "small-edit.md").read_text(encoding="utf-8") == "Command refused"
     assert (dispatch.worktree / "edit.txt").read_bytes() == b"edit"
+
+
+@pytest.mark.usefixtures("agy_account")
+@pytest.mark.parametrize("reply", ["error", "missing", "empty"])
+def test_antigravity_failed_run(dispatch: DispatchBench, monkeypatch: pytest.MonkeyPatch, reply: str) -> None:
+    monkeypatch.setenv("FAKE_AGY_REPLY", reply)
+    read_contexts(dispatch.home, dispatch.launch)
+    receipt = dispatch.admit("failed-run", tool="agy", model="gemini-4-neon-low")
+    result = dispatch.wait("failed-run")
+    assert result.returncode == 1, result.stdout
+    answer = json.loads(Path(receipt.log + ".member-stdout").read_bytes())
+    if reply == "error":
+        assert answer["status"] == "ERROR"
+        assert "failed: failed-run exit 1" in result.stdout
+    else:
+        assert answer["denied_actions"][0]["action"] == "write_file"
+        assert "The member wrote no report. See the log for refused actions." in result.stdout
+        assert not (dispatch.worktree / "edit.txt").exists()
+        bundle = _journal.unimported_bundle(dispatch.temp / "failed-run.md", "failed-run")
+        assert " refs/heads/legion-result" in git(dispatch.worktree, "bundle", "list-heads", str(bundle))

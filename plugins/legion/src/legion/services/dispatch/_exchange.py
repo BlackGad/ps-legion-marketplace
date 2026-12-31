@@ -477,7 +477,7 @@ class Outcome:
 
     @property
     def succeeded(self) -> bool:
-        return self.exit_code == 0 and not self.stopped and not self.hit
+        return self.exit_code == 0 and not self.stopped and not self.hit and not self.failure_reason
 
 
 def _timestamp(value: object) -> datetime:
@@ -589,6 +589,10 @@ def settle(
             archive.seek(0)
             with read_result(directory, archive, require_manifest=True) as result:
                 outcome = _read_outcome(result)
+                if outcome.succeeded and request["fallback"] == request["report"]:
+                    report = result.folder / RESULT_REPORTS[0]
+                    if not report.is_file() or not report.stat().st_size:
+                        outcome = replace(outcome, failure_reason="The member wrote no report. See the log for refused actions.")
                 # Archive extraction and cleanup stay outside the repository guard.
                 with importing as note:
                     worktree = Path(request["worktree"])

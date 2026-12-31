@@ -42,7 +42,17 @@ if __name__ == "__main__":
             assert str(folder / "SKILL.md") in args[1]
             grants.add(f"read_file({folder})")
         assert set(rules["allow"]) == grants
+        reply = os.environ.get("FAKE_AGY_REPLY")
+        if reply == "error":
+            print(json.dumps({"status": "ERROR", "response": "Unknown model"}))
+            sys.exit("Unknown model")
         Path("edit.txt").write_bytes(b"edit")
+        if reply in ("missing", "empty"):
+            if reply == "empty":
+                (run / "out/report.md").touch()
+            print(json.dumps({"status": "SUCCESS", "response": "", "denied_actions": [{"action": "write_file", "display_name": "Edit"}]}))
+            print("write_file denied", file=sys.stderr)
+            sys.exit(0)
         (run / "out/report.md").write_text("Command refused", encoding="utf-8")
         print(json.dumps({"conversation_id": "example", "status": "SUCCESS", "response": "Done", "duration_seconds": 1, "num_turns": 1, "usage": {}}))
     else:
