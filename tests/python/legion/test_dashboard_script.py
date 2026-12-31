@@ -50,7 +50,7 @@ from test_dashboard import (
 )
 from test_dashboard_needs import boxes
 
-# Every unknown part of the page accepts anything, so only the status line, the tab storage and the requests are real.
+# Every unknown part of the page accepts anything. The stand-in tracks storage, requests and history.
 STAND_IN = r"""
 const anything = () => new Proxy(function () {}, {
   get: (own, key) => key === Symbol.toPrimitive ? () => "" : key === Symbol.iterator ? function* () {} : key in own && key !== "name" ? own[key] : (own[key] = anything()),
@@ -60,7 +60,7 @@ const scenario = JSON.parse(require("node:fs").readFileSync(process.argv[2], "ut
 const status = {textContent: ""}, stored = new Map(Object.entries(scenario.stored)), requests = [];
 const page = anything();
 const shell = anything();
-const sidebar = anything();
+const sidebar = anything(), mainNode = {scrollTop:0};
 const edge = {attributes: {}, setAttribute(name, value) { this.attributes[name] = Number(value); }, setPointerCapture() {}, focus() { page.activeElement = this; }};
 const body = {clientWidth: scenario.viewport ?? 1600, style: anything(), dataset: {}, closest: () => null};
 page.body = body;
@@ -87,9 +87,10 @@ const dialog = anything(), closeButton = anything(), actions = [];
 dialog.open = false;
 dialog.showModal = () => { dialog.open = true; };
 dialog.close = () => { dialog.open = false; };
+dialog.getBoundingClientRect = () => ({left:10, top:10, right:100, bottom:100});
 const findPageNode = page.querySelector;
 page.querySelector = selector => selector.startsWith("#kind-") ? {content:{cloneNode: () => "[" + selector.slice(6) + " icon]"}}
-  : ({nav:sidebar, dialog, "#details": detailsNode, "#close": closeButton, "#panel-status": panelStatus, "#nav-edge": edge}[selector] || findPageNode(selector));
+  : ({nav:sidebar, main:mainNode, dialog, "#details": detailsNode, "#close": closeButton, "#panel-status": panelStatus, "#nav-edge": edge}[selector] || findPageNode(selector));
 let keydown;
 page.addEventListener = (name, handler) => { if (name === "keydown") keydown = handler; };
 // Only what was made since the page was last emptied is on it.
@@ -183,14 +184,40 @@ page.createElement = tag => {
 globalThis.document = page;
 page.createElementNS = (_namespace, tag) => page.createElement(tag);
 globalThis.window = anything();
-let hashchange;
-let resize;
-window.addEventListener = (name, handler) => { if (name === "hashchange") hashchange = handler; if (name === "resize") resize = handler; };
-globalThis.history = anything();
+let hashchange, resize, popstate;
+window.addEventListener = (name, handler) => {
+  if (name === "hashchange") hashchange = handler;
+  if (name === "resize") resize = handler;
+  if (name === "popstate") popstate = handler;
+};
 const local = new Map(Object.entries(scenario.local ?? {}));
 globalThis.localStorage = {getItem: key => local.get(key) ?? null, setItem: (key, value) => local.set(key, value), removeItem: key => local.delete(key)};
 globalThis.sessionStorage = {getItem: key => stored.get(key) ?? null, setItem: (key, value) => stored.set(key, value), removeItem: key => stored.delete(key)};
 globalThis.location = {hash: scenario.hash, pathname: "/dashboard"};
+const historyEntries = scenario.historyEntries ?? [[null, "/previous"], [null, location.pathname + location.hash]];
+let historyIndex = historyEntries.length - 1;
+const traversals = [];
+const traverse = step => traversals.push(new Promise(resolve => setImmediate(() => {
+  const next = historyIndex + step;
+  if (historyEntries[next]) {
+    historyIndex = next;
+    if (next > 0) popstate?.({state:history.state});
+  }
+  resolve();
+})));
+const settleHistory = async () => { while (traversals.length) await traversals.shift(); };
+globalThis.history = {
+  get state() { return historyEntries[historyIndex][0]; },
+  replaceState(state, _, url = historyEntries[historyIndex][1]) {
+    historyEntries[historyIndex] = [state, url];
+    location.hash = new URL(url, "https://fixture.example").hash;
+  },
+  pushState(state, _, url = historyEntries[historyIndex][1]) {
+    historyEntries.splice(++historyIndex, Infinity, [state, url]);
+  },
+  back: () => traverse(-1),
+  forward: () => traverse(1),
+};
 globalThis.setTimeout = () => 0;
 let releaseFile, releaseView;
 const pinRequests = [];
@@ -286,12 +313,23 @@ process.once("beforeExit", async () => {
       const target = find(value);
       page.activeElement = target;
       target.onclick();
+    } else if (action === "open-after-close") {
+      find("close-preview").onclick();
+      await Promise.resolve();
+      find(value).onclick();
     } else if (action === "pin") {
       await find(value).onclick({detail:1});
       await new Promise(resolve => setImmediate(resolve));
     } else if (action === "focus") {
       page.activeElement = find(value);
       page.activeElement.focus();
+    } else if (action === "back" || action === "forward") {
+      history[action]();
+      await settleHistory();
+    } else if (action === "settle-history") {
+      await settleHistory();
+    } else if (action === "scroll-main") {
+      mainNode.scrollTop = value;
     } else if (action === "refresh") {
       await new Promise(resolve => setImmediate(resolve));
       scenario.answer = value;
@@ -318,7 +356,8 @@ process.once("beforeExit", async () => {
       days: visible.filter(node => typeof node.dataset.day === "string").map(day => made.find(node => node.parentElement === day && node.tag === "h2")?.textContent),
       dates: ["date:0", "date:1"].map(find).filter(node => node && within(node, shell) && !node.parentElement.parentElement.hidden).map(node => node.value),
       dateEditing: [...dateEditors].map(([id, node]) => [find(id) === node, page.activeElement === node]),
-      selection, opened: addresses[0]?.source ?? null, focus: focused.at(-1) ?? null,
+      selection, listFilter, opened: addresses[0]?.source ?? null, focus: focused.at(-1) ?? null,
+      historyIndex, mainScroll: mainNode.scrollTop, file: activeFile?.address ?? null,
       preview: shell.querySelector(".list-preview")?.childNodes.find(node => node.tag === "h2")?.textContent ?? null,
     });
   }
@@ -327,8 +366,20 @@ process.once("beforeExit", async () => {
     const event = {key:"Escape", preventDefault:() => { prevented = true; }};
     if (action === "Escape") keydown(event);
     else if (action === "cancel") dialog.oncancel(event);
-    else closeButton.onclick();
+    else if (action === "outside") {
+      const pointer = {button:0, clientX:1, clientY:1};
+      dialog.onpointerdown(pointer);
+      dialog.onclick(pointer);
+    } else if (action === "Back") {
+      history.back();
+      await settleHistory();
+    } else closeButton.onclick();
     actions.push({open:dialog.open, prevented, title:made.slice(detailsStart).findLast(node => node.id === "title")?.textContent ?? null});
+  }
+  if (scenario.backAfterClose) {
+    await settleHistory();
+    history.back();
+    await settleHistory();
   }
   if (scenario.close) closePanel();
   // A tap on the Now card: the card asks its target which of the named tags it stands in.
@@ -369,6 +420,8 @@ process.once("beforeExit", async () => {
     await new Promise(resolve => setImmediate(resolve));
     if (!activeFile) throw new Error("The first file did not open");
     location.hash = scenario.reopen;
+    history.pushState(null, "", location.pathname + location.hash);
+    popstate?.({state:null});
     await hashchange();
     if (!releaseView || activeFile) throw new Error("The next reading is not waiting on its reply");
     dialog.onclose();
@@ -429,6 +482,8 @@ process.on("exit", () => {
   drawn.overseers = made.filter(node => node.className === "at-own").map(row => inDay(row).filter(text => typeof text === "string"));
   drawn.days = made.filter(node => typeof node.dataset.day === "string").map(day => inDay(day).filter(text => typeof text === "string"));
   drawn.released = released;
+  drawn.historyEntries = historyEntries;
+  drawn.historyIndex = historyIndex;
   drawn.pinRequests = pinRequests;
   drawn.findResults = findResults;
   drawn.pinScrolls = pinScrolls;
@@ -651,7 +706,7 @@ def test_an_open_preview_keeps_its_own_details(tmp_path: Path, change: str) -> N
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize("action", ["Escape", "close", "cancel"])
+@pytest.mark.parametrize("action", ["Escape", "Back", "close", "cancel", "outside"])
 def test_nested_details_handle_escape_and_close(tmp_path: Path, action: str) -> None:
     place = DashboardHome(tmp_path)
     shop = place.project("shop", "Spring shop", "Payment")
@@ -662,16 +717,20 @@ def test_nested_details_handle_escape_and_close(tmp_path: Path, action: str) -> 
         stored=json.dumps({"key": "k", "by": "project", "selection": f"project:{key}"}),
         answer=browser_read(place, key),
         click=(f"goal:{GOAL}", f"detail:milestone:{GOAL}/{MILESTONE}", f"detail:task:{GOAL}/{MILESTONE}/1"),
-        actions=[action] * (3 if action == "Escape" else 1),
+        findSteps=[("settle-history", "")],
+        actions=[action] * (3 if action in ("Back", "Escape") else 1),
+        backAfterClose=True,
     )
-    if action == "Escape":
+    if action in ("Back", "Escape"):
         assert result["actions"] == [
-            {"open": True, "prevented": True, "title": "Payment"},
-            {"open": True, "prevented": True, "title": "Spring shop"},
-            {"open": False, "prevented": True, "title": None},
+            {"open": True, "prevented": action == "Escape", "title": "Payment"},
+            {"open": True, "prevented": action == "Escape", "title": "Spring shop"},
+            {"open": False, "prevented": action == "Escape", "title": None},
         ]
     else:
         assert result["actions"] == [{"open": False, "prevented": action == "cancel", "title": None}]
+    assert result["findResults"][0]["historyIndex"] == 2
+    assert result["historyIndex"] == 0
 
 
 @pytest.mark.integration
@@ -1471,6 +1530,17 @@ def test_a_reload_draws_the_chosen_project(tmp_path: Path) -> None:
 
 
 @pytest.mark.integration
+def test_page_choices_without_an_open_item_leave_back_to_the_browser(tmp_path: Path) -> None:
+    place = DashboardHome(tmp_path)
+    shop = place.project("shop")
+    project = f"project:{repo_key(shop)}"
+    result = opened(tmp_path, stored=json.dumps({"key": "k", "selection": "all"}), answer=browser_read(place), findSteps=[("open", project), ("open", "all"), ("back", "")])
+    assert [step["selection"] for step in result["findResults"]] == [project, "all", "all"]
+    assert result["historyIndex"] == 0
+    assert result["historyEntries"] == [[None, "/previous"], [None, "/dashboard"]]
+
+
+@pytest.mark.integration
 @pytest.mark.parametrize("code", ["expired", ""])
 def test_a_refused_opening_code_drops_the_earlier_choice(tmp_path: Path, code: str) -> None:
     result = opened(tmp_path, hash=f"#code={code}&by=project", stored=KEPT, service=403)
@@ -1997,9 +2067,35 @@ def test_pinned_filter_and_open_file_survive_reload(tmp_path: Path) -> None:
     write_json(source.parent.parent / other / "index.json", {"title": "Later"})
     reading = browser_read(place, address)
     before = opened(tmp_path, answer=reading, findSteps=[("open", "filter:pinned")], **steps)
-    after = opened(tmp_path, answer=reading, stored=before["stored"][TAB], findSteps=[("key", "Shift")])
-    assert after["findResults"][0]["packs"] == [PACK]
-    assert after["selectedFile"] == f"detail:file:{file}"
+    after = opened(
+        tmp_path,
+        answer=reading,
+        stored=before["stored"][TAB],
+        historyEntries=before["historyEntries"],
+        findSteps=[("settle-history", ""), ("back", ""), ("forward", ""), ("back", "")],
+    )
+    restored, *traversals = after["findResults"]
+    assert (restored["packs"], restored["file"], restored["historyIndex"]) == ([PACK], file, 2)
+    assert after["historyEntries"] == before["historyEntries"]
+    assert [(step["historyIndex"], step["preview"]) for step in traversals] == [(1, None), (1, None), (0, None)]
+    assert all(step["listFilter"] == "pinned" for step in traversals)
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("switch", ["open", "open-after-close"])
+def test_one_back_closes_the_next_preview(tmp_path: Path, switch: str) -> None:
+    place, source, address, _, steps = artifact_page(tmp_path)
+    other = "20260501-100200-b002"
+    write_json(source.parent.parent / other / "index.json", {"title": "Later"})
+    result = opened(
+        tmp_path,
+        answer=browser_read(place, address),
+        findSteps=[(switch, f"pack:{address}/{other}"), ("settle-history", ""), ("back", "")],
+        **steps,
+    )
+    _, replaced, back = result["findResults"]
+    assert (replaced["preview"], replaced["historyIndex"]) == ("Later", 2)
+    assert (back["preview"], back["historyIndex"]) == (None, 1)
 
 
 @pytest.mark.integration
@@ -2298,7 +2394,7 @@ def test_a_task_link_stays_in_its_goal_after_the_milestone_finishes(tmp_path: Pa
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize("close", ["filter:new", "close-preview", "row", "escape", ""])
+@pytest.mark.parametrize("close", ["filter:new", "close-preview", "row", "escape", "all", "back", ""])
 def test_preview_tracks_rows_and_closes_on_filter(tmp_path: Path, close: str) -> None:
     place = DashboardHome(tmp_path)
     shop = place.project("shop")
@@ -2312,19 +2408,31 @@ def test_preview_tracks_rows_and_closes_on_filter(tmp_path: Path, close: str) ->
     write_json(path, item(item_id, "Updated idea", "open", origin="owner", reason="Fixture idea"))
     after = browser_read(place, selected)
     row = f"backlog:{item_id}"
-    final_step = ("key", "Escape") if close == "escape" else ("open", row if close == "row" else close)
+    steps = [("refresh", after)]
+    if close == "back":
+        steps += [("open", "filter:older"), ("scroll-main", 240), ("back", "")]
+    elif close:
+        steps += [("key", "Escape") if close == "escape" else ("open", row if close == "row" else close)]
+        steps += [("settle-history", ""), ("back", "")]
     result = opened(
         tmp_path,
         hash="#" + urlencode({"code": "fresh", "place": selected}),
         answer=before,
-        findSteps=[("refresh", after), *([final_step] if close else [])],
+        findSteps=steps,
+        viewport=500 if close == "back" else 1600,
     )
     assert result["findResults"][0]["opened"] == row
+    assert result["findResults"][0]["historyIndex"] == 2
     assert result["preview"] == (None if close else "Updated idea")
     assert result["opened"] == (None if close else row)
-    assert result["listRows"] == ([] if close == "filter:new" else [[row, "false" if close else "true"]])
+    assert result["listRows"] == ([] if close in ("filter:new", "all") else [[row, "false" if close else "true"]])
     assert json.loads(result["stored"][TAB]).get("place") == (None if close else selected)
     assert result["notice"] == ""
+    assert result["historyIndex"] == (1 if close == "back" else 0 if close else 2)
+    assert all(url == "/dashboard" for _, url in result["historyEntries"][1:])
+    if close == "back":
+        back = result["findResults"][-1]
+        assert (back["selection"], back["listFilter"], back["mainScroll"], back["focus"]) == (f"project:{address}", "older", 240, row)
 
 
 @pytest.mark.integration

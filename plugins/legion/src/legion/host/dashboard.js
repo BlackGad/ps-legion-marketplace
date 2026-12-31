@@ -258,6 +258,18 @@ function showPanel(render) {
   panel.scrollTop = scroll;
 }
 
+let discardingDetailStep = false;
+
+function syncDetailHistory() {
+  const open = addresses.length > 0;
+  if (discardingDetailStep || open === Boolean(history.state?.dashboardDetail)) return;
+  if (open) history.pushState({dashboardDetail:true}, "");
+  else {
+    discardingDetailStep = true;
+    history.back();
+  }
+}
+
 function closePanel(refresh = true, returnFocus = true) {
   const before = readPlace();
   if (panel.open) panel.close();
@@ -274,11 +286,13 @@ function closePanel(refresh = true, returnFocus = true) {
   filterPacks();
   if (returnFocus) restoreFocus(focus);
   remember();
+  // A page change can close one detail and open another in the same turn.
+  queueMicrotask(syncDetailHistory);
   if (refresh && readPlace() !== before) navigate();
 }
 
 function backPanel() {
-  if (addresses.length < 2) return closePanel();
+  if (!panel.open || view.querySelector(".list-preview") || addresses.length < 2) return closePanel();
   const before = readPlace(), from = addresses.pop();
   if (detailFor(addresses.at(-1)) === undefined) return closePanel();
   panel.scrollTop = 0;
@@ -784,6 +798,7 @@ function detailFor(address) {
 }
 
 function drawPanel(previousPreview) {
+  queueMicrotask(syncDetailHistory);
   if (selection.endsWith("/backlog")) return drawListPreview(projectView?.backlog, backlogPreview, previousPreview);
   if (selection.endsWith("/goals")) return drawListPreview(projectView?.goals_page, goalsPreview, previousPreview, goalOpening);
   if (selection.endsWith("/history")) return drawListPreview(historyPage, historyPreview, previousPreview, historyOpening);
@@ -1701,9 +1716,9 @@ document.addEventListener("keydown", event => {
   if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.isComposing || !data) return;
   const key = event.key;
   const preview = view.querySelector(".list-preview");
-  if (key === "Escape" && preview) {
+  if (key === "Escape" && (preview || panel.open)) {
     event.preventDefault();
-    closePanel();
+    backPanel();
     return;
   }
   if (preview && (document.activeElement === document.body || document.activeElement.dataset.id === "close-preview") && (key === "ArrowUp" || key === "ArrowDown")) {
@@ -1716,10 +1731,7 @@ document.addEventListener("keydown", event => {
     return;
   }
   if (panel.open) {
-    if (key === "Escape") {
-      event.preventDefault();
-      backPanel();
-    } else if (key === "ArrowDown" || key === "ArrowUp") {
+    if (key === "ArrowDown" || key === "ArrowUp") {
       event.preventDefault();
       panel.scrollBy(0, key === "ArrowDown" ? 65 : -65);
     }
@@ -1931,7 +1943,7 @@ function followDetail(place) {
 
 async function openView() {
   const opening = new URLSearchParams(location.hash.slice(1));
-  history.replaceState(null, "", location.pathname);
+  history.replaceState(history.state, "", location.pathname);
   const code = opening.get("code"), current = ++attempt;
   key = null;
   listFilter = "all";
@@ -1975,5 +1987,12 @@ async function openView() {
 
 document.addEventListener("visibilitychange", read);
 document.addEventListener("visibilitychange", readLimits);
+history.scrollRestoration = "manual";
+window.addEventListener("popstate", () => {
+  if (location.hash) return; // The opening link is handled by hashchange.
+  if (!discardingDetailStep && !history.state?.dashboardDetail && addresses.length) backPanel();
+  discardingDetailStep = false;
+  syncDetailHistory();
+});
 window.addEventListener("hashchange", openView);
 openView();
