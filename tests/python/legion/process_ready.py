@@ -1,24 +1,27 @@
-import re
 import subprocess
 import time
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Optional
 
 import pytest
 from waiting import eventually
 
+from legion.core._run import native_command
+
 
 # Start the timeout being tested only after the child publishes readiness. A separate watchdog
 # fails with the scaled deadline. run_command cleans up the tree when the error propagates.
-# With `command`, only that CLI command is gated and keeps its short limit. The others get time for a slow start.
-def timeout_after_ready(monkeypatch: pytest.MonkeyPatch, marker: Path, command: str = "") -> list[float]:
+# With `command`, a program and its arguments, only that exact call is gated and keeps its short limit. The others get time for a slow start.
+def timeout_after_ready(monkeypatch: pytest.MonkeyPatch, marker: Path, command: Sequence[str] = ()) -> list[float]:
     communicate = subprocess.Popen.communicate
     ready: list[float] = []
     startup_checked = False
+    stalled = native_command(command[0], command[1:]) if command else None
 
     def wait(process: subprocess.Popen[bytes], input: Optional[bytes] = None, timeout: Optional[float] = None) -> tuple[bytes, bytes]:
         nonlocal startup_checked
-        if command not in " ".join(re.findall(r"[\w-]+", str(process.args))):
+        if command and process.args != stalled:
             return communicate(process, input=input, timeout=None if timeout is None else max(timeout, 60))
         if not startup_checked:
             if command and (timeout is None or timeout > 60):

@@ -4,6 +4,7 @@ import shutil
 import subprocess
 import sys
 from collections import Counter
+from contextlib import suppress
 from pathlib import Path
 from time import monotonic
 
@@ -89,8 +90,9 @@ def test_login_restarts_after_kill_and_stays_stopped(tmp_path: Path, monkeypatch
             second = eventually(lambda: healthy_pid(first), "a different host answers after the crash")
         except WaitTimeoutError as error:
             error.add_note(f"Killed PID {first}, still running: {killed.is_running()}. Status answers: {dict(answers)}")
-            error.add_note(log.read_text(encoding="utf-8")[-2000:])
-            error.add_note(login_state(env, home))
+            with suppress(OSError, ValueError):  # A missing or unreadable log keeps the restart failure.
+                error.add_note(login_state(env, home))
+                error.add_note(log.read_text(encoding="utf-8")[-2000:])
             raise
         starts = log.read_text(encoding="utf-8").count("Legion service started")
         process = psutil.Process(second)

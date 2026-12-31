@@ -67,7 +67,7 @@ from legion.core._apply import (
     apply,
 )
 from legion.core._exchange_archive import EXCHANGE_PROTOCOL
-from legion.core._run import CommandTimeoutError, RunResult
+from legion.core._run import CommandTimeoutError, RunResult, bound_commands
 from legion.core import _service_contract
 from legion.core._service_contract import (
     CHECK_CURRENT,
@@ -3552,7 +3552,7 @@ def test_update_reports_tool_progress(lifecycle: Lifecycle, dry_run: bool) -> No
 
 @pytest.mark.parametrize(
     ("flag", "stall", "command"),
-    [("--dry-run", "marketplace list", "plugin marketplace list"), ("--yes", "marketplace remove", "plugin marketplace remove")],
+    [("--dry-run", "marketplace list", "plugin marketplace list --json"), ("--yes", "marketplace remove", "plugin marketplace remove ps-legion-marketplace")],
 )
 @pytest.mark.integration
 def test_update_stops_on_a_tool_timeout(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch, flag: str, stall: str, command: str) -> None:
@@ -3567,7 +3567,9 @@ def test_update_stops_on_a_tool_timeout(lifecycle: Lifecycle, monkeypatch: pytes
     marker = folder / "cli-stall-pid"
     with monkeypatch.context() as stalling:
         stalling.setattr(_plugins, "COMMAND_SECONDS", 1.0)
-        timeout_after_ready(stalling, marker, stall)
+        # The version probe keeps its normal limit, so a slow start does not make Update skip Codex.
+        stalling.setattr(_tool_version, "run_command", bound_commands(60)(_tool_version.run_command))
+        timeout_after_ready(stalling, marker, [str(shutil.which("codex")), *command.split()])
         output = lifecycle.invoke("update", "--source", str(lifecycle.source), flag, code=1).output
     pid, created = json.loads(marker.read_text(encoding="ascii"))
 
