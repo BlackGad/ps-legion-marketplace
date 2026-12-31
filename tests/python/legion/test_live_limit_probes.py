@@ -28,6 +28,7 @@ from legion.services.limits.limit_probes import (
     probe_stdio,
 )
 from legion.services.limits.limit_probes import _stdio
+from probe_fakes import hold_stdio_deadline
 from waiting import eventually
 
 
@@ -120,12 +121,13 @@ def test_copilot_login_checks_only_auth_status(tmp_path: Path, copilot_stdio: tu
 
 @pytest.mark.integration
 @pytest.mark.parametrize("end", ["timeout", "stop", "cancel"])
-def test_copilot_login_ends_its_process_tree(tmp_path: Path, copilot_stdio: tuple[list[str], dict[str, str]], end: str) -> None:
+def test_copilot_login_ends_its_process_tree(tmp_path: Path, copilot_stdio: tuple[list[str], dict[str, str]], monkeypatch: pytest.MonkeyPatch, end: str) -> None:
     (tmp_path / "reply.json").write_text('{"auth.getStatus":"hang"}', encoding="utf-8")
     pid_file = tmp_path / "grandchild.pid"
+    hold_stdio_deadline(monkeypatch, pid_file, expire=end == "timeout")
 
     def stopped() -> bool:
-        ready = pid_file.with_suffix(".ready").exists()
+        ready = pid_file.is_file()
         if ready and end == "cancel":
             raise KeyboardInterrupt
         return ready and end == "stop"
@@ -139,9 +141,8 @@ def test_copilot_login_ends_its_process_tree(tmp_path: Path, copilot_stdio: tupl
     else:
         reason = "check timed out" if end == "timeout" else "check stopped"
         with pytest.raises(ProbeError, match=f"^{reason}$"):
-            check(words, environment, tmp_path, deadline, stop_requested=stopped)
+            check(words, environment, tmp_path, deadline, stop_requested=None if end == "timeout" else stopped)
     [line] = (tmp_path / "copilot.jsonl").read_text(encoding="utf-8").splitlines()
-    assert pid_file.with_suffix(".ready").is_file()
     for pid in (json.loads(line)["pid"], int(pid_file.read_text(encoding="utf-8"))):
         eventually(lambda pid=pid: process_started_at(pid) is None, f"fake Copilot process {pid} to exit", timeout=5)
 

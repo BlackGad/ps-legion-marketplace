@@ -11,7 +11,7 @@ from pathlib import Path
 from fake_log import append_json_line
 from waiting import WaitTimeoutError, eventually
 
-# Publish readiness only after closing the PID file. Readers never need to open the marker.
+# The PID file itself is the ready signal. Publish it only after closing it.
 SLEEPER = """
 import os, sys, time
 from pathlib import Path
@@ -20,7 +20,6 @@ pid = Path(sys.argv[1])
 part = pid.with_suffix(".part")
 part.write_text(str(os.getpid()), encoding="utf-8")
 part.replace(pid)
-pid.with_suffix(".ready").touch()
 time.sleep(60)
 """
 
