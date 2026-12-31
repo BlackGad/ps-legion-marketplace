@@ -13,17 +13,6 @@ from prompt_toolkit.output.vt100 import Vt100_Output
 from legion import cli as _cli
 
 
-class _TerminalCapture(io.StringIO):
-    _drawn = ""
-
-    def flush(self) -> None:
-        super().flush()
-        self._drawn = super().getvalue()
-
-    def getvalue(self) -> str:
-        return self._drawn
-
-
 def run(arguments: list[str]) -> int:
     try:
         _cli.main(arguments, prog_name="legion")
@@ -51,7 +40,7 @@ def terminal(
             patch.delenv("NO_COLOR", raising=False)
         else:
             patch.setenv("NO_COLOR", "1")
-        output = _TerminalCapture()
+        output = io.StringIO()
         screen = Vt100_Output(output, lambda: Size(rows=size[1], columns=size[0]), term="xterm", enable_cpr=False, default_color_depth=ColorDepth.TRUE_COLOR if color else None)
         with create_app_session(input=keys, output=screen):
             if keystrokes is not None:

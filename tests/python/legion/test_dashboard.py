@@ -86,8 +86,6 @@ from legion.services.takeover.brief import takeover_brief
 from legion.services.takeover.dispatches import dispatch_status
 from prompt_toolkit.application import Application, get_app_session
 from prompt_toolkit.input import PipeInput
-from prompt_toolkit.key_binding import KeyPress
-from prompt_toolkit.keys import Keys
 from pydantic import SecretStr
 from pygments.lexer import Lexer
 from pygments.lexers import find_lexer_class, get_lexer_by_name
@@ -2819,24 +2817,39 @@ def test_terminal_opens_backlog_when_project_pages_are_still_loading(place: Dash
     def check(pipe: PipeInput, see: Callable[[str], list[str]]) -> None:
         see("❯ Now")
         pipe.send_text("\x1b[D")
-        assert not any("Backlog" in line for line in see("❯ shop"))
-        read_keys = pipe.read_keys
-
-        def consume_navigation() -> list[KeyPress]:
-            keys = read_keys()
-            if any(key.key == Keys.Enter for key in keys):
-                # Release the read after the application processes this input batch.
-                asyncio.get_running_loop().call_soon(release.set)
-            return keys
-
-        monkeypatch.setattr(pipe, "read_keys", consume_navigation)
+        assert any(line.partition("│")[0].strip() == "Backlog" for line in see("❯ shop"))
         pipe.send_text("\x1b[B\x1b[B\r")
+        assert any("Loading…" in line for line in see("❯ Backlog"))
+        release.set()
         assert any("❯▤ First idea" in line for line in see("[All 1]"))
 
     try:
         terminal_project(place, monkeypatch, check, columns=100, rows=28)
     finally:
         release.set()
+
+
+def test_terminal_sidebar_still_moves_after_a_failed_project_read(place: DashboardHome, monkeypatch: pytest.MonkeyPatch) -> None:
+    project_id = repo_key(place.project("shop"))
+    read = DashboardPage.read
+
+    def read_project(page: DashboardPage, address: str = "") -> WidgetBook:
+        if address == project_id:
+            raise OSError("Fixture project read failed")
+        return read(page, address)
+
+    monkeypatch.setattr(DashboardPage, "read", read_project)
+
+    def check(pipe: PipeInput, see: Callable[[str], list[str]]) -> None:
+        see("Read failed.")
+        pipe.send_text("\x1b[D")
+        see("❯ shop")
+        pipe.send_text("\x1b[B")
+        see("❯   Goals")
+        pipe.send_text("\x1b[A")
+        see("❯ shop")
+
+    terminal_project(place, monkeypatch, check, columns=100, rows=28)
 
 
 def test_goals_filters_count_waiting_once(place: DashboardHome) -> None:
@@ -3250,17 +3263,6 @@ def test_packs_of_items_closed_inside_a_goal_stay_on_the_artifacts_page(place: D
     assert "Milestone evidence" not in panel
     reading = browser_read(place, f"{repo_key(shop)}/artifacts")
     assert {pack["title"] for pack in reading["display"]["artifacts"]["rows"]} == {"Goal evidence", "Task evidence", "Milestone evidence"}
-
-
-def test_terminal_capture_only_shows_flushed_output(monkeypatch: pytest.MonkeyPatch) -> None:
-    with terminal(monkeypatch, None) as screen:
-        screen.write("Old frame\r")
-        screen.flush()
-        screen.write("Nothing found.\r\n")
-        assert shown(screen.getvalue(), 100, 15)[0] == "Old frame"
-        screen.write("Search footer")
-        screen.flush()
-        assert shown(screen.getvalue(), 100, 15)[:2] == ["Nothing found.", "Search footer"]
 
 
 def terminal_project(place: DashboardHome, monkeypatch: pytest.MonkeyPatch, check: Callable[[PipeInput, Callable[[str], list[str]]], None], *, columns: int, rows: int, interval: float = 2) -> None:

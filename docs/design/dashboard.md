@@ -254,7 +254,7 @@ flowchart LR
     D --> J["JSON"]
 ```
 
-- The terminal page shows `Loading…` and offers Esc from its first frame through the opening read. It shows the list and navigation hints when that read finishes. Later reads leave the page usable. When the project overview opens before its child pages arrive, the terminal keeps sidebar navigation in order until those pages are ready. Each open page has one read at a time. Closing a page cancels its timer and drops the result of any read still running.
+- The terminal page shows `Loading…` and offers Esc from its first frame through the opening read. It shows the list and navigation hints when that read finishes. Later reads leave the page usable. A project's page names stand in the list at once; their contents and counts arrive with the project read. Each open page has one read at a time. Closing a page cancels its timer and drops the result of any read still running.
 - The terminal library writes only cells that differ, so an identical reading leaves the drawing steady. The pointer follows the same entry, widget and row IDs. Open details follow their item ID. When the selected row is gone, the pointer returns to its widget.
 - For project rows it reads the order and headings of goals and milestones. It also reads tasks for projects with runs under work that name a task. The page of one project reads its full roadmap and backlog.
 - The terminal and browser wait up to one second for a busy dispatch journal. The terminal gives the service at most two seconds to list letters. Whenever it lists the Inbox, the service puts back letters taken by deleted sessions.

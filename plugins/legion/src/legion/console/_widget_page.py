@@ -128,7 +128,6 @@ class WidgetPage:
         self.date_range = ("", "")
         self.range_input: list[str] = []
         self.preview_actions = False
-        self.sidebar_keys: list[Callable[[], None]] = []
         self.offset = self.nav_offset = self.panel_offset = 0
         self.follow = True
         self.notice = ""
@@ -139,9 +138,9 @@ class WidgetPage:
 
     def show(self) -> None:
         keys = PageKeys()
-        keys.bind(["up", "down", "left", "right"], "Move", partial(self._sidebar_key, self._arrow), hint=False)
-        keys.bind(["pageup", "pagedown"], "Scroll", partial(self._sidebar_key, self._page), hint=False)
-        keys.bind("enter", "Open", partial(self._sidebar_key, self._open), hint=False)
+        keys.bind(["up", "down", "left", "right"], "Move", self._arrow, hint=False)
+        keys.bind(["pageup", "pagedown"], "Scroll", self._page, hint=False)
+        keys.bind("enter", "Open", self._open, hint=False)
         keys.bind("escape", "Back", self._back, eager=True, hint=False)
         keys.bind("/", "Search", self._search, hint=False)
         keys.bindings.add("<any>", filter=Condition(lambda: self.searching))(self._type_search)
@@ -191,28 +190,8 @@ class WidgetPage:
             app.after_render -= start
             app.key_processor.before_key_press += lambda _: self._clear_notice()
             self.reading.watch(app)
-            app.before_render += self._apply_sidebar_keys
 
         run_page(Layout(HSplit([body, keys.window(self.color)]), focused_element=body), keys, color=self.color, after_render=start)
-
-    def _sidebar_key(self, action: Callable[[KeyPressEvent], None], event: KeyPressEvent) -> None:
-        if (
-            self.focus == "list"
-            and (self.sidebar_keys or event.key_sequence[0].key in ("up", "down", "pageup", "pagedown"))
-            and self.entry.startswith("project:")
-            and self.book.context != self._context()
-            and not any(entry.parent == self.entry for entry in self.book.entries)
-        ):
-            # The overview is already visible, but its child pages arrive with the project read.
-            self.sidebar_keys.append(partial(self._sidebar_key, action, event))
-        else:
-            action(event)
-
-    def _apply_sidebar_keys(self, app: Application[None]) -> None:
-        if self.sidebar_keys and not app.is_done and self.book.context == self._context():
-            keys, self.sidebar_keys = self.sidebar_keys, []
-            for key in keys:
-                key()
 
     def _clear_notice(self) -> None:
         self.notice = ""
@@ -421,13 +400,12 @@ class WidgetPage:
             if self.focus == "row":
                 self.focus = "box"
             self.follow = True
-        if box and (box.id == "history" or box.searchable) and self.focus == "box" and not self.opener:
+        if box and box.is_list and self.focus == "box" and not self.opener:
             self._focus_box(box.id, row=0)
         self._refresh(immediate=False)
 
     def _choose(self, identity: str) -> None:
         self.entry = self.nav = identity
-        self.sidebar_keys.clear()
         self.query = ""
         self.searching = False
         self.range_selected = False
