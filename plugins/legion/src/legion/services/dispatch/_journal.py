@@ -24,6 +24,7 @@ from legion.services.dispatch._wait_mark import WaitMark
 
 FORMAT_VERSION = 1
 BUSY_SECONDS = 5
+CLAIM_SECONDS = 60
 TERMINAL = ("done", "failed", "stopped", "lost")
 ACTIVE = ("starting", "running")
 UPDATE_FORCE_STOP = "force-stopped by legion update"
@@ -411,7 +412,7 @@ def reserve(
     expected_minutes: int | None,
     streams: Mapping[str, str] | None = None,
     launch: Mapping[str, object] | None = None,
-    claim_seconds: float = 60,
+    claim_seconds: float = CLAIM_SECONDS,
     requested_at: float | None = None,
     task_key: str | None = None,
 ) -> bool:

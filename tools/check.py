@@ -1,12 +1,36 @@
+import json
 import os
 import shutil
 import subprocess
 import sys
+from collections.abc import Iterator
 from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    import pytest
 
 REPO = Path(__file__).resolve().parents[1]
 UV = ["uv", "run", "--project", "plugins/legion", "--frozen", "--extra", "mcp", "--extra", "host", "--group", "dev"]
 RUFF_PATHS = ["plugins/legion/src", "tests/python", "tests/integration", "tools", "tests/playground", "plugins/legion/skills"]
+
+
+def pytest_runtest_logreport(report: "pytest.TestReport") -> None:
+    # Only channel runs load this script as a pytest plugin. Empty collections already fail.
+    if report.skipped:
+        import pytest  # noqa: PLC0415 - Only the project environment has pytest.
+
+        pytest.exit(f"Skipped channel test: {report.nodeid}", returncode=1)
+
+
+def channel_steps() -> Iterator[tuple[str, list[str]]]:
+    for path in sorted((REPO / "plugins/legion/skills").glob("*/channel.json")):
+        channel = json.loads(path.read_text(encoding="utf-8"))
+        if pins := channel.get("dependencies"):
+            packages = [arg for pin in pins for arg in ("--with", pin)]
+            test = f"tests/python/legion/test_{channel['id']}_part.py"
+            # Leave the unit suite's coverage and JUnit reports intact.
+            yield f"pytest {test}", [*UV, *packages, "python", "-m", "pytest", "-p", "tools.check", "-o", "addopts=", "--basetemp=.legion/temp/pt", test]
 
 
 def main(pytest_args: list[str]) -> int:
@@ -30,6 +54,7 @@ def main(pytest_args: list[str]) -> int:
         ("ruff format check", [*UV, "ruff", "format", "--check", *RUFF_PATHS]),
         ("pyright", [*UV, "pyright", "--project", "pyproject.toml"]),
         ("pytest", [*UV, "pytest", *unit_args]),
+        *channel_steps(),
     )
     for name, command in steps:
         print(f"== {name}", flush=True)
