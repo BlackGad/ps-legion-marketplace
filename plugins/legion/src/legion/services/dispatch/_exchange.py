@@ -113,6 +113,7 @@ class Launch(TypedDict):
     environment: NotRequired[dict[str, str | None]]
     commit_title: NotRequired[str]
     attachment_directory: NotRequired[str]
+    agreed_files: NotRequired[list[str]]
     review_git_dir: NotRequired[str]
     generated: NotRequired[str]
 
@@ -203,6 +204,8 @@ def input_archive(home: Path, request: Mapping[str, str], launch: Launch, *, con
         if attachments:
             names = ", ".join(f"`{path.name}`" for path in attachments)
             header += f"Read the attached files from `LEGION_INBOX` (`../{INBOX}` from the private checkout).\nAttached files are {names}.\n\n"
+        if agreed := launch.get("agreed_files"):
+            header += f"Agreed files are {', '.join(f'`{name}`' for name in agreed)}.\n\n"
         if "environment" in launch:
             header += "This is a Limited run. If a write is refused, name the path and the reason in your report. Leave that write alone and continue where you can.\n\n"
         if "commit_title" in launch and request["mode"] == "build":

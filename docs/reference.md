@@ -476,9 +476,9 @@ Use `task_key` to tie a roadmap dispatch to `<milestone-id>/<n>`. If Legion name
 
 ##### Supply private inputs
 
-Dispatch refuses brief references to existing lane or repository files missing from the member's commit. To supply one, pass its absolute host path in the optional `attachments` field, for example `"attachments": ["/home/owner/inputs/sample.csv"]`. Replace the path in the brief with an instruction to read `sample.csv` from `LEGION_INBOX`. The staged brief lists the attached basenames and gives the inbox location. Omit the field or pass `[]` for no attachments.
+Dispatch refuses brief references to existing lane or repository files missing from the member's commit. To supply one, pass its absolute host path in the optional `attachments` field, for example `"attachments": ["/home/owner/inputs/sample.csv"]`. Replace the path in the brief with an instruction to read `sample.csv` from `LEGION_INBOX`. The staged brief lists the attached basenames and gives the inbox location. Omit the field or pass `[]` for no named attachments.
 
-Attachment basenames can start with a letter, digit or underscore. Retries with the same ID and inputs reuse the original snapshot even if sources change or disappear. Each resume takes its own list. MCP clients requesting progress can see the copy. There is no size or count cap. The receipt warns above 1 GiB. A run for a roadmap task also gets the files of the artifacts of the task, milestone and goal; artifacts that are missing or would pass 1 GiB are left out and named in the receipt.
+Attachment basenames can start with a letter, digit or underscore. Retries with the same ID and inputs reuse the original snapshot even if sources change or disappear. Each resume takes its own named list. MCP clients requesting progress can see the copy. There is no size or count cap. The receipt warns above 1 GiB. A run for a roadmap task, a resume included, also gets the files of the artifacts of the task, milestone and goal. The receipt names missing or damaged artifacts; the others arrive. If the files cannot be copied, the run starts without any of them and the receipt names the artifacts.
 
 ##### Check capacity before staging
 

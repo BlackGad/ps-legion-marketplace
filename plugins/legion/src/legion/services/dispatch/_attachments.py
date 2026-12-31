@@ -8,7 +8,7 @@ import stat
 import sys
 import tarfile
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -18,7 +18,6 @@ from uuid import uuid4
 from legion.core import _home
 from legion.core._attachment_inbox import DELIVERY_FAILED, INBOX, portable_name
 from legion.core._regular_file import NotRegularFileError, open_regular, plain_local_path
-from legion.services.dispatch._agreed import Agreed
 
 WARNING_BYTES = 1024**3
 _CHUNK_BYTES = 1024**2
@@ -34,7 +33,7 @@ class AttachmentError(Exception):
 
 @dataclass
 class Snapshot:
-    metadata: dict[str, str] = field(default_factory=dict)
+    metadata: dict[str, object] = field(default_factory=dict)
     reserved: bool = False
 
 
@@ -149,11 +148,10 @@ def try_remove(home: Path, name: object) -> bool:
 
 
 @contextmanager
-def stage(home: Path, repo: Path, worktree: Path, sources: list[Path], *, agreed: Agreed | None = (), progress: Callable[[str], None] | None = None) -> Iterator[Snapshot]:
+def stage(home: Path, repo: Path, worktree: Path, sources: list[Path], *, agreed: Sequence[Path] = (), progress: Callable[[str], None] | None = None) -> Iterator[Snapshot]:
     snapshot = Snapshot()
     fingerprint = identity(sources)
-    if fingerprint is None and not any(files for _, files in agreed or ()):
-        snapshot.metadata = _warning(0, agreed, [identifier for identifier, files in agreed or () if files is None])
+    if fingerprint is None and not agreed:
         yield snapshot
         return
     name = f"attachments-{uuid4().hex}"
@@ -166,66 +164,18 @@ def stage(home: Path, repo: Path, worktree: Path, sources: list[Path], *, agreed
     except (OSError, ValueError):
         raise AttachmentError(_PREPARE_FAILED) from None
     try:
-        total, left_out = _populate(root / INBOX, sources, agreed or (), progress or _stderr_progress)
-        snapshot.metadata = _warning(total, agreed, left_out)
-        if fingerprint is not None:
+        metadata = _populate(root / INBOX, sources, agreed, progress or _stderr_progress)
+        snapshot.metadata = {"attachment_directory": name, **metadata}
+        if fingerprint:
             snapshot.metadata["attachment_identity"] = fingerprint
-        if any((root / INBOX).iterdir()):
-            snapshot.metadata["attachment_directory"] = name
         yield snapshot
     finally:
-        # An inbox that got none of the agreed files is not delivered.
-        if not snapshot.reserved or "attachment_directory" not in snapshot.metadata:
+        if not snapshot.reserved:
             with suppress(AttachmentError):
                 remove(home, name)
 
 
-def _warning(total: int, agreed: Agreed | None, left_out: list[str]) -> dict[str, str]:
-    lines = [f"Warning: attachments exceed {WARNING_BYTES:,} bytes in total."] if total > WARNING_BYTES else []
-    if agreed is None:
-        lines.append("Agreed files not supplied: the roadmap could not be read.")
-    elif left_out:
-        lines.append(f"Agreed files not supplied: {', '.join(left_out)}.")
-    return {"attachment_warning": "\n".join(lines)} if lines else {}
-
-
-def _add_agreed(inbox: Path, agreed: Agreed, taken: set[str], total: int, progress_at: float, report: Callable[[str], None]) -> tuple[int, list[str]]:
-    # An artifact goes in whole or not at all. Over the size limit, it and every later one stay out.
-    left_out: list[str] = []
-    number = 0
-    full = False
-    for identifier, files in agreed:
-        if files == []:
-            continue
-        copied: list[Path] = []
-        try:
-            if files is None or full:
-                left_out.append(identifier)
-                continue
-            size = sum(file.stat().st_size for file in files)
-            if total + size > WARNING_BYTES:
-                full = True
-                left_out.append(identifier)
-                continue
-            for file in files:
-                number += 1
-                output = inbox / re.sub(r"[^A-Za-z0-9._ -]", "-", f"agreed-{number}-{file.name}")
-                if output.name.lower() in taken:
-                    raise AttachmentError(_PREPARE_FAILED)
-                copied.append(output)
-                _, progress_at = _copy(file, output, number, progress_at, report)
-            total += size
-        except (AttachmentError, OSError):
-            left_out.append(identifier)
-            number -= len(copied)
-            for output in copied:
-                if output.exists():
-                    output.chmod(stat.S_IWRITE | stat.S_IREAD)
-                    output.unlink()
-    return total, left_out
-
-
-def _populate(inbox: Path, sources: list[Path], agreed: Agreed, report: Callable[[str], None]) -> tuple[int, list[str]]:
+def _populate(inbox: Path, sources: list[Path], agreed: Sequence[Path], report: Callable[[str], None]) -> dict[str, object]:
     total = 0
     seen: set[str] = set()
     try:
@@ -243,12 +193,26 @@ def _populate(inbox: Path, sources: list[Path], agreed: Agreed, report: Callable
             seen.add(name)
             size, progress_at = _copy(source, inbox / source.name, position, progress_at, report)
             total += size
-        total, left_out = _add_agreed(inbox, agreed, seen, total, progress_at, report)
+        listed: list[str] = []
+        number = 0
+        for source in agreed:
+            name = ""
+            while not name or name.lower() in seen:
+                number += 1
+                name = re.sub(r"[^A-Za-z0-9._ -]", "-", f"agreed-{number}-{source.name}")
+            if not portable_name(name):
+                raise AttachmentError(_PREPARE_FAILED)
+            size, progress_at = _copy(source, inbox / name, number, progress_at, report)
+            total += size
+            listed.append(name)
         if os.name != "nt":
             inbox.chmod(0o555)
     except OSError:
         raise AttachmentError(_PREPARE_FAILED) from None
-    return total, left_out
+    metadata: dict[str, object] = {"agreed_files": listed} if listed else {}
+    if total > WARNING_BYTES:
+        metadata["attachment_warning"] = f"Warning: attachments exceed {WARNING_BYTES:,} bytes in total."
+    return metadata
 
 
 class _ArchiveReader:
