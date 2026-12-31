@@ -38,6 +38,7 @@ from pydantic import (
     model_validator,
 )
 
+from legion.core import _files
 from legion.core import (
     _exchange_archive,
     _home,
@@ -219,7 +220,7 @@ def dispatch_lock(home: Path, *, progress: Callable[[str], None] | None = None, 
         finally:
             if remove_on_exit:
                 # Unlink while held so another operation cannot acquire this inode first.
-                path.unlink(missing_ok=True)
+                _files.delete_file(path, missing_ok=True)
 
 
 def selected_account(home: Path, id: str) -> Agent | None:
@@ -596,7 +597,7 @@ def _spawn(home: Path, request: Request, *, stdout: Path | None, log: Path, cwd:
             with suppress(OSError):
                 current = path.stat(follow_symlinks=False)
                 if stat.S_ISREG(current.st_mode) and current.st_size == 0 and os.path.samestat(original, current):
-                    path.unlink()
+                    _files.delete_file(path)
         with suppress(DispatchError, OSError, ValueError):
             _journal.fail_unclaimed(home, request.id, reason)
         raise _RefusalError(reason) from None
@@ -646,7 +647,7 @@ def _resume_record(home: Path, request: Request, worker: ResolvedWorker, bound_a
 
 
 def _check_brief(request: Request, target: _target_git.Target, *, root: Path) -> None:
-    brief = request.brief.read_text(encoding="utf-8", errors="surrogateescape")
+    brief = _files.read_text(request.brief, errors="surrogateescape")
     if name := _brief_paths.unseen_path(brief, root, request.repo or root, partial(_target_git.commit_paths, target)):
         raise DispatchError(f"The member cannot see {name}. Add it to attachments and refer to it by inbox basename.")
 

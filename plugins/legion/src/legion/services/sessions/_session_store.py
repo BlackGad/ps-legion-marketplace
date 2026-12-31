@@ -12,8 +12,7 @@ from os.path import lexists
 from pathlib import Path
 from uuid import uuid4
 
-from legion.core._atomic_write import AtomicWriteError, FileChangedError
-from legion.core._atomic_write import atomic_write_bytes, retry_busy
+from legion.core import _files
 from legion.core._clear_folder import clear_folder
 from legion.core._home import owner_path_safe, resolve_directory
 from legion.core._launch_record import LAUNCH_ID_PATTERN, SHORT_ID
@@ -103,7 +102,7 @@ class SessionStore:
 
         def unchanged() -> bool:
             with suppress(FileNotFoundError):
-                return retry_busy(path.read_bytes) == previous
+                return _files.read_bytes(path) == previous
             return False
 
         if not path.parent.is_dir():
@@ -116,7 +115,7 @@ class SessionStore:
             "title_by_owner": session.title_by_owner,
             "pinned": session.pinned,
         }
-        atomic_write_bytes(path, (json.dumps(data, indent=2) + "\n").encode(), keep_mode=False, verify=unchanged if previous is not None else None)
+        _files.write_bytes(path, (json.dumps(data, indent=2) + "\n").encode(), keep_mode=False, verify=unchanged if previous is not None else None)
 
     def edit_session(self, session_id: str, edit: Callable[[Session], Session]) -> Session | None:
         while True:
@@ -126,7 +125,7 @@ class SessionStore:
                 return None
             try:
                 self._write_session(updated, previous=snapshot.data)
-            except FileChangedError:
+            except _files.FileChangedError:
                 continue
             return updated
 
@@ -159,7 +158,7 @@ class SessionStore:
 
     def _remove_unstarted_session(self, session_id: str) -> None:
         self.delete(session_id)
-        (self.sessions_folder() / session_id).rmdir()
+        _files.delete_folder(self.sessions_folder() / session_id)
 
     def read(self, session_id: str) -> Session:
         session = self._read_session_snapshot(session_id).session
@@ -169,7 +168,7 @@ class SessionStore:
     def _read_session_snapshot(self, session_id: str) -> SessionSnapshot:
         try:
             path = self._record_path(session_id, "session.json")
-            with retry_busy(lambda: path.open("rb")) as record:
+            with _files.open_read(path) as record:
                 raw = record.read()
             data = json.loads(raw)
             if not isinstance(data, dict) or data.get("id") != session_id:
@@ -271,7 +270,7 @@ class SessionStore:
         with suppress(FileNotFoundError):
             path = self._conversation_path(session_id, conversation.id)
             if Conversation.read(path) == conversation:
-                retry_busy(lambda: self._conversation_path(session_id, conversation.id).unlink(missing_ok=True))
+                _files.delete_file(self._conversation_path(session_id, conversation.id), missing_ok=True)
 
     def touch_conversation(self, session_id: str, conversation_id: str) -> None:
         if session_id and conversation_id:
@@ -328,7 +327,7 @@ class SessionStore:
         text = None
         whole = True
         try:
-            data = retry_busy(read)
+            data = _files.when_free(read)
             whole = len(data) <= _HANDOFF_MAX_BYTES
             text = data.decode("utf-8")
             _check_size(data)
@@ -361,7 +360,7 @@ class SessionStore:
             raise ValueError("Use short session IDs in the handoff. Remove any call IDs.")
         try:
             if self.session_removed(session_id):
-                raise FileChangedError
+                raise _files.FileChangedError
             with suppress(FileNotFoundError):
                 self._check_handoff_file(path)
 
@@ -370,12 +369,11 @@ class SessionStore:
 
             if not path.parent.is_dir():
                 raise FileNotFoundError
-            atomic_write_bytes(path, data, keep_mode=False, verify=current)
-        except FileChangedError:
+            _files.write_bytes(path, data, keep_mode=False, verify=current)
+        except _files.FileChangedError:
             raise
         except (OSError, ValueError) as error:
-            failure = error.failure if isinstance(error, AtomicWriteError) else error
-            if isinstance(failure, PermissionError):
+            if isinstance(error, PermissionError):
                 hint = "Retry the save. If it still fails, check file access and close any program holding it open."
             else:
                 hint = "Check that the session folder and file are writable and free of links."

@@ -9,10 +9,9 @@ from functools import partial
 from pathlib import Path
 from typing import Annotated
 
-import anyio
 from pydantic import BaseModel, Field
 
-from legion.core._atomic_write import atomic_write_bytes, retry_busy
+from legion.core import _files
 from legion.core._home import owner_path_safe, resolve_directory
 from legion.core._text import text_tag
 from legion.mcp._threading import finish_in_thread
@@ -89,11 +88,11 @@ async def _advance(path: Path, rendered: str, page: int, pages: int, complete: C
     if page == pages:
         await complete()
         with suppress(OSError):
-            await anyio.Path(path).unlink(missing_ok=True)
+            await finish_in_thread(partial(_files.delete_file, path, missing_ok=True))
     else:
         snapshot = {"text": rendered, "next": page + 1}
         data = json.dumps(snapshot, ensure_ascii=False).encode()
-        await finish_in_thread(partial(atomic_write_bytes, path, data, keep_mode=False))
+        await finish_in_thread(partial(_files.write_bytes, path, data, keep_mode=False))
 
 
 def _sweep(home: Path) -> None:
@@ -106,7 +105,7 @@ def _sweep(home: Path) -> None:
                     with suppress(OSError):
                         info = entry.lstat()
                         if stat.S_ISREG(info.st_mode) and info.st_mtime <= cutoff:
-                            entry.unlink()
+                            _files.delete_file(entry)
 
 
 def _split(rendered: str, budget: int) -> list[str]:
@@ -138,7 +137,7 @@ def _load(path: Path) -> str:
     with suppress(FileNotFoundError):
         info = path.lstat()
         if stat.S_ISREG(info.st_mode) and info.st_mtime > time.time() - _LIFETIME:
-            return retry_busy(path.read_bytes).decode()
+            return _files.read_bytes(path).decode()
     raise ValueError(_RESTART)
 
 
@@ -146,7 +145,7 @@ def _save(path: Path, data: bytes) -> None:
     if path.is_file():
         os.utime(path)
     else:
-        atomic_write_bytes(path, data, keep_mode=False)
+        _files.write_bytes(path, data, keep_mode=False)
 
 
 async def folder_key_of(folder: Path) -> str:

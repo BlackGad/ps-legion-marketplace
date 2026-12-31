@@ -7,6 +7,7 @@ from pathlib import Path
 from subprocess import TimeoutExpired
 from tempfile import TemporaryDirectory
 
+from legion.core import _files
 from legion.core._home import is_reparse, is_reparse_stat
 from legion.core._run import TransferLimitError, launch_environment, receive_bytes
 from legion.services.artifacts._address import valid_document_path
@@ -50,7 +51,7 @@ def _check_git_folder(git: Path) -> None:
 
 
 def _read_ref(path: Path) -> bytes:
-    with path.open("rb", buffering=0) as source:
+    with _files.open_read(path, raw=True) as source:
         data = source.read(_REF_LIMIT + 1)
     if len(data) > _REF_LIMIT:
         raise OSError
@@ -80,7 +81,7 @@ def _head_commit(git: Path) -> str:
             packed = git / "packed-refs"
             if not packed.is_file():
                 raise OSError from None
-            with packed.open("rb") as refs:
+            with _files.open_read(packed) as refs:
                 for line in refs:
                     if not line.startswith((b"#", b"^")):
                         candidate, _, name = line.rstrip(b"\r\n").partition(b" ")
@@ -111,14 +112,14 @@ def _git(main: Path, version: str = "", *, limit: int, timeout: int = 10) -> byt
     with TemporaryDirectory() as folder, BytesIO() as output:
         isolated = Path(folder)
         environment["GIT_DIR"] = folder
-        (isolated / "HEAD").write_text("ref: refs/heads/none\n", encoding="ascii")
+        _files.write_text(isolated / "HEAD", "ref: refs/heads/none\n")
         (isolated / "objects").mkdir()
         (isolated / "refs").mkdir()
         sha256 = len(commit) == 64
         config = f"[core]\n\trepositoryformatversion = {int(sha256)}\n\tbare = true\n"
         if sha256:
             config += "[extensions]\n\tobjectformat = sha256\n"
-        (isolated / "config").write_text(config, encoding="ascii")
+        _files.write_text(isolated / "config", config)
         code, _ = receive_bytes(command, environment, output, limit=limit, timeout=timeout, label="Project documents")
         if code:
             raise OSError

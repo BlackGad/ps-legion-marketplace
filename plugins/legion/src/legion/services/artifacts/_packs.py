@@ -18,8 +18,7 @@ from pydantic import (
     ValidationError,
 )
 
-from legion.core._atomic_write import AtomicWriteError, FileChangedError
-from legion.core._atomic_write import atomic_write, retry_busy
+from legion.core import _files
 from legion.core._attachment_inbox import windows_device_name
 from legion.core._clear_folder import FolderEntryBusyError, delete_entry
 from legion.core._home import (
@@ -91,13 +90,11 @@ def _busy(name: str) -> ValueError:
 
 def _write(target: Path, write: Callable[[IO[bytes]], object], *, verify: Callable[[], bool] | None = None) -> None:
     try:
-        atomic_write(target, write, verify=verify)
-    except FileChangedError:
+        _files.write_stream(target, write, verify=verify)
+    except _files.FileChangedError:
         raise ValueError(_TAKEN) from None
-    except AtomicWriteError as error:
-        if isinstance(error.failure, PermissionError):
-            raise _busy(target.name) from None
-        raise
+    except PermissionError:
+        raise _busy(target.name) from None
 
 
 def _new_name(folder: Path, name: str, previous: Path | None = None) -> Path:
@@ -375,7 +372,7 @@ class Packs:
                     index = self._index(folder, entries, changing=True)
                 for name in sorted(entries, key=lambda name: name == _INDEX):
                     delete_entry(folder, folder / name, plain=True)
-                retry_busy(folder.rmdir)
+                _files.delete_folder(folder)
             except FolderEntryBusyError as error:
                 raise _busy(error.entry) from None
             except NotRegularFileError:
@@ -430,7 +427,7 @@ class Packs:
     def rename_file(self, identifier: str, name: str, new_name: str) -> dict[str, object]:
         def rename(source: Path) -> None:
             try:
-                retry_busy(lambda: source.rename(_new_name(source.parent, new_name, source)))
+                _files.when_free(lambda: source.rename(_new_name(source.parent, new_name, source)))  # file-ok: the new name is checked before each try
             except FileExistsError:
                 raise ValueError(_TAKEN) from None
             except PermissionError:

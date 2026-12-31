@@ -472,7 +472,7 @@ def test_calls_at_once_answer_apart_and_print_only_protocol_messages(shared_repo
     assert answers[7]["structuredContent"]["result"][0]["account"] == "claude-a"
 
 
-@pytest.mark.parametrize(("module", "step"), [(_paging, "atomic_write_bytes")])
+@pytest.mark.parametrize(("module", "step"), [(_paging._files, "write_bytes")])
 def test_a_slow_disk_step_of_a_read_leaves_other_tools_answering(shared_repo: Path, monkeypatch: pytest.MonkeyPatch, module: ModuleType, step: str) -> None:
     reading, other_answered = threading.Event(), threading.Event()
     waited: list[bool] = []

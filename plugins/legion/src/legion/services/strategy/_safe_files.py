@@ -7,7 +7,7 @@ import tempfile
 from pathlib import Path
 from typing import IO, Optional
 
-from legion.core._atomic_write import atomic_write_bytes, retry_busy
+from legion.core import _files
 from legion.core._home import (
     is_reparse,
     tree_has_reparse,
@@ -125,7 +125,7 @@ class SafeFiles:
         self._done = []
         try:
             if move := self._change.move:
-                retry_busy(lambda: self._move_tree(move))
+                _files.when_free(lambda: self._move_tree(move))
                 self._done.append(move.destination)
             for path, data in self._change.companions.items():
                 path.parent.mkdir(parents=True, exist_ok=True)
@@ -133,7 +133,7 @@ class SafeFiles:
                     file.write(data)
                 self._done.append(path)
             for path, data in self._change.writes.items():
-                atomic_write_bytes(path, data, verify=lambda path=path: self._verify(path))
+                _files.write_bytes(path, data, verify=lambda path=path: self._verify(path))
                 self._done.append(path)
             for path in self._change.removes:
                 self._remove_path(path)
@@ -206,7 +206,7 @@ class SafeFiles:
         if os.path.lexists(move.destination):
             raise _ChangedError(move.destination)
         move.destination.parent.mkdir(parents=True, exist_ok=True)
-        move.source.rename(move.destination)
+        move.source.rename(move.destination)  # file-ok: the caller waits for the move and its checks together
 
     def _remove_tree(self, tree: Path) -> None:
         # Only verified files are deleted, one by one. A folder that still holds anything else stays, with that file.
@@ -217,7 +217,7 @@ class SafeFiles:
         for root, _, _ in os.walk(tree, topdown=False):
             folder = Path(root)
             try:
-                retry_busy(folder.rmdir)
+                _files.delete_folder(folder)
             except OSError as error:
                 if error.errno not in (errno.ENOTEMPTY, errno.EEXIST):
                     raise
@@ -232,8 +232,8 @@ class SafeFiles:
             self._verify(path)
             if not os.path.lexists(path):
                 return False
-            path.unlink(missing_ok=True)
+            path.unlink(missing_ok=True)  # file-ok: the caller waits for the delete and its check together
             return True
 
-        if retry_busy(unlink):
+        if _files.when_free(unlink):
             self._done.append(path)

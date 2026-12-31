@@ -8,7 +8,7 @@ from typing import IO, Any
 from uuid import UUID
 
 import pytest
-from legion.core._atomic_write import FileChangedError
+from legion.core._files import FileChangedError
 from legion.services.sessions import _session_store
 from legion.services.sessions._session import Session
 from legion.services.sessions._session_row import session_rows

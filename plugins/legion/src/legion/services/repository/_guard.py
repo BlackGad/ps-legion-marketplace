@@ -4,6 +4,7 @@ from pathlib import Path
 
 from filelock import FileLock, Timeout
 
+from legion.core import _files
 from legion.core._home import resolve_directory
 
 
@@ -15,7 +16,7 @@ def _gitdir_target(repo: Path) -> Path | None:
     # A linked worktree or submodule has a `.git` file that names its Git directory.
     marker_file = repo / ".git"
     if marker_file.is_file():
-        marker = marker_file.read_text(encoding="utf-8").strip()
+        marker = _files.read_text(marker_file).strip()
         if marker.startswith("gitdir: "):
             return resolve_directory(repo / marker.removeprefix("gitdir: "))
     return None

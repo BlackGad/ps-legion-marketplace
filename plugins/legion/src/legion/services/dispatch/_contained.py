@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import IO
 
+from legion.core import _files
 from legion.core import _home, _run
 from legion.core._plugin import PLUGIN_ROOT
 from legion.core._run import RunResult, run_command
@@ -87,8 +88,8 @@ def definition_profile_issues(config: object) -> list[str]:
 
 def definition_issues(folder: Path) -> list[str]:
     try:
-        config = json.loads((folder / "devcontainer.json").read_text(encoding="utf-8"))
-        base = (folder / "Dockerfile.base").read_text(encoding="utf-8")
+        config = json.loads((folder / "devcontainer.json").read_text(encoding="utf-8"))  # file-ok: Legion's own package
+        base = (folder / "Dockerfile.base").read_text(encoding="utf-8")  # file-ok: Legion's own package
     except (OSError, ValueError) as error:
         return [f"the Legion container definition cannot be read: {error}"]
     issues = definition_profile_issues(config)
@@ -211,15 +212,15 @@ def tool_dockerfile(tool: str) -> Path:
 
 
 def _fixed_files(definition: Path) -> dict[str, bytes]:
-    files = {name: (definition / name).read_bytes() for name in ("Dockerfile", "guest.py", "check.sh")}
+    files = {name: (definition / name).read_bytes() for name in ("Dockerfile", "guest.py", "check.sh")}  # file-ok: Legion's own package
     files["check.sh"] = files["check.sh"].replace(b"\r\n", b"\n")
-    files["plugin.json"] = (PLUGIN_ROOT / "plugin.json").read_bytes()
+    files["plugin.json"] = (PLUGIN_ROOT / "plugin.json").read_bytes()  # file-ok: Legion's own package
     for name, folder in (("skills", PLUGIN_ROOT / "skills"), ("hooks", PLUGIN_ROOT / "hooks"), ("legion", PACKAGE)):
         for path in folder.rglob("*"):
             relative = path.relative_to(folder)
             excluded = {"__pycache__", "_plugin_data"} & set(relative.parts)
             if not excluded and path.is_file() and path.suffix not in {".pyc", ".pyo"}:
-                files[f"{name}/{relative.as_posix()}"] = path.read_bytes()
+                files[f"{name}/{relative.as_posix()}"] = path.read_bytes()  # file-ok: Legion's own package
     return files
 
 
@@ -229,7 +230,7 @@ def _inputs_digest(files: dict[str, bytes]) -> str:
 
 
 def _default_base_files(definition: Path) -> dict[str, bytes]:
-    return {"Dockerfile": (definition / "Dockerfile.base").read_bytes()}
+    return {"Dockerfile": (definition / "Dockerfile.base").read_bytes()}  # file-ok: Legion's own package
 
 
 def base_definition_hash(definition: Path) -> str:
@@ -295,7 +296,7 @@ class _Selection:
 
 def _selection(owner: str, engine: _container_base.BaseEngine, tool: str, fixed: dict[str, bytes], installer: bytes, definition: Path, base: str, base_id: str | None) -> _Selection:
     version = host_tool_version(tool)
-    packaged = _inputs_digest({**fixed, "tool/Dockerfile": installer, "devcontainer.json": (definition / "devcontainer.json").read_bytes()})
+    packaged = _inputs_digest({**fixed, "tool/Dockerfile": installer, "devcontainer.json": (definition / "devcontainer.json").read_bytes()})  # file-ok: Legion's own package
     selection = _fingerprint(engine.platform, tool, packaged, base, version or "")
     family = _fingerprint(engine.platform, tool, base_id or "default")
     return _Selection(version, base_id, {"owner": owner, "kind": "final", "tool": tool, "platform": engine.platform, "selection": selection}, family)
@@ -323,7 +324,16 @@ def _current_image(engine: _container_base.BaseEngine, selected: _Selection) -> 
 
 
 def current_image_id(home: Path, engine: _container_base.BaseEngine, tool: str, base: str, *, base_id: str | None, record: container_environments.LockRecord | None) -> str | None:
-    selected = _selection(container_environments.repository_key(home), engine, tool, _fixed_files(DEFINITION), tool_dockerfile(tool).read_bytes(), DEFINITION, base, base_id)
+    selected = _selection(
+        container_environments.repository_key(home),
+        engine,
+        tool,
+        _fixed_files(DEFINITION),
+        tool_dockerfile(tool).read_bytes(),  # file-ok: Legion's own package
+        DEFINITION,
+        base,
+        base_id,
+    )
     image = _current_image(engine, selected)
     if image is None:
         return None
@@ -362,7 +372,7 @@ def _build(engine: _container_base.BaseEngine, files: dict[str, bytes], options:
                 cwd=root,
                 stdin=context,
             )
-            image_id = iidfile.read_text(encoding="ascii").strip() if result.exit_code == 0 else ""
+            image_id = _files.read_text(iidfile).strip() if result.exit_code == 0 else ""
         except (OSError, ValueError, SecurityError):
             raise SecurityError(failure) from None
     image = engine.inspect(image_id) if IMAGE_ID.fullmatch(image_id) else None
@@ -532,10 +542,10 @@ def preflight(
     base_id = record.base_image_id if record else None
     base_files = {} if record else _default_base_files(definition)
     base = base_id or _inputs_digest(base_files)
-    installer = tool_dockerfile(tool).read_bytes()
+    installer = tool_dockerfile(tool).read_bytes()  # file-ok: Legion's own package
     fixed = _fixed_files(definition)
     owner = container_environments.repository_key(home)
-    selected = _selection(owner, engine, tool, fixed, installer, definition, base, base_id)
+    selected = _selection(owner, engine, tool, fixed, installer, definition, base, base_id)  # file-ok: Legion's own package
     image = _current_image(engine, selected)
     if image is None:
         guard = _home.run_folder(home) / f"container-build-{_fingerprint(engine.id).removeprefix('sha256:')}.lock"

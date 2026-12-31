@@ -6,7 +6,7 @@ from collections.abc import Iterable, Iterator
 from contextlib import contextmanager, suppress
 from pathlib import Path
 
-from legion.core._atomic_write import retry_busy
+from legion.core import _files
 from legion.core._home import (
     full_path,
     is_reparse,
@@ -114,7 +114,7 @@ class PackFiles:
 
     def publish(self, stage: Path, letter_id: str) -> None:
         _sync_directory(stage)
-        retry_busy(lambda: stage.rename(self.root / f"pack-{letter_id}"))
+        _files.move(stage, self.root / f"pack-{letter_id}")
         _sync_directory(self.root)
 
     def manifest(self, letter_id: str, digest: str) -> Manifest:
@@ -123,7 +123,7 @@ class PackFiles:
         try:
             if is_reparse(folder) or not _regular(path):
                 raise OSError
-            data = retry_busy(path.read_bytes)
+            data = _files.read_bytes(path)
             if hashlib.sha256(data).hexdigest() != digest:
                 raise ValueError
             return Manifest.model_validate_json(data)
@@ -142,7 +142,7 @@ class PackFiles:
         try:
             if is_reparse(folder) or not _regular(path) or path.stat().st_size != part.size:
                 raise OSError
-            return Attachment(part, retry_busy(lambda: path.open("rb")), path)
+            return Attachment(part, _files.open_read(path), path)
         except OSError:
             raise PostError("Letter pack has a missing or damaged attachment", code="unavailable") from None
 
@@ -171,6 +171,6 @@ class PackFiles:
                     if not _regular(path):
                         return
             for path in files:
-                path.unlink(missing_ok=True)
-            folder.rmdir()
+                _files.delete_file(path, missing_ok=True)
+            _files.delete_folder(folder)
             _sync_directory(self.root)

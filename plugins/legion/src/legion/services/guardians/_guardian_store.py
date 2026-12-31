@@ -10,7 +10,7 @@ from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 
-from legion.core._atomic_write import FileChangedError, atomic_write_bytes, retry_busy
+from legion.core import _files
 from legion.core._home import (
     check_guardian_id,
     is_reparse,
@@ -71,9 +71,9 @@ def _editable_text(raw: str) -> str:
 
 def _save_edit(path: Path, data: bytes, current: Callable[[], bool], changed: str) -> None:
     try:
-        atomic_write_bytes(path, data, verify=current)
-    except FileChangedError:
-        raise FileChangedError(changed) from None
+        _files.write_bytes(path, data, verify=current)
+    except _files.FileChangedError:
+        raise _files.FileChangedError(changed) from None
 
 
 class GuardianStore:
@@ -101,7 +101,7 @@ class GuardianStore:
         try:
             if not stat.S_ISREG(path.stat().st_mode):
                 raise ValueError("Use a regular file.")
-            data = json.loads(retry_busy(lambda: path.read_text(encoding="utf-8-sig")))
+            data = json.loads(_files.read_text(path))
             if not isinstance(data, dict) or data.keys() != {"name", "duties"}:
                 raise ValueError("Expected name and duties.")
             name, duties = data["name"], data["duties"]
@@ -180,7 +180,7 @@ class GuardianStore:
             raise ValueError(f"{guardian.id} already exists; run legion again") from None
         self._save_guardian_details(guardian)
         # The launcher's profile check sees the Guardian only after its details are ready.
-        atomic_write_bytes(profile, text.encode("utf-8"), keep_mode=False)
+        _files.write_bytes(profile, text.encode("utf-8"), keep_mode=False)
         return profile
 
     def save_guardian(self, guardian: Guardian, *, only_if_missing: bool = False) -> None:
@@ -198,7 +198,7 @@ class GuardianStore:
             return
         with suppress(FileExistsError):
             notes.touch(exist_ok=False)
-        atomic_write_bytes(record, _record_bytes(guardian))
+        _files.write_bytes(record, _record_bytes(guardian))
 
     def edit_guardian(self, guardian: str, edit: Callable[[Guardian], Guardian]) -> Guardian:
         while True:
@@ -215,7 +215,7 @@ class GuardianStore:
                     lambda previous=previous: self.read_guardian(guardian) == previous,
                     "The Guardian name or duties changed meanwhile.",
                 )
-            except FileChangedError:
+            except _files.FileChangedError:
                 continue
             return updated
 
@@ -231,10 +231,10 @@ class GuardianStore:
         def read() -> str:
             if not stat.S_ISREG(path.stat().st_mode):
                 raise ValueError(f"{guardian}/{field} must be a regular file.")
-            return path.read_bytes().decode("utf-8")
+            return _files.read_bytes(path).decode("utf-8")
 
         try:
-            return retry_busy(read)
+            return read()
         except FileNotFoundError:
             if field == "notes.md" and profile.is_file():
                 return None
@@ -253,7 +253,7 @@ class GuardianStore:
         current_tag = text_tag(raw) if raw is not None else None
         changed = f"{guardian}/{field} changed meanwhile."
         if current_tag != tag:
-            raise FileChangedError(changed)
+            raise _files.FileChangedError(changed)
         if _editable_text(raw or "") == text:
             return
         path = self.guardian_profile(guardian).with_name(field)
@@ -294,7 +294,7 @@ class GuardianStore:
                 return identity.name
             profile = self.guardian_profile(guardian)
             if profile.is_file():
-                for line in profile.read_text(encoding="utf-8-sig").split("\n"):
+                for line in _files.read_text(profile).split("\n"):
                     if line.startswith("# ") and (name := line[2:].strip()):
                         try:
                             validate_name(name)

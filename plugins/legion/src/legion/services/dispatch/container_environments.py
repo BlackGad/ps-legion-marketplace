@@ -25,7 +25,7 @@ from pydantic import (
 from pydantic.alias_generators import to_camel
 
 from legion.core import _home, _runtime_grants, _settings_io
-from legion.core._atomic_write import atomic_write_bytes, retry_busy
+from legion.core import _files
 from legion.core._launch_record import is_member
 from legion.core._runtime_grants import (
     ENV_IDENTIFIER,
@@ -297,7 +297,7 @@ def lock_path(home: Path, repo: Path, name: str, *, worktree: Path | None = None
 
 def _read_lock(path: Path) -> LockRecord | None:
     try:
-        data = retry_busy(path.read_bytes)
+        data = _files.read_bytes(path)
     except FileNotFoundError:
         return None
     raw = json.loads(data.decode("utf-8"), object_pairs_hook=unique_object)
@@ -330,7 +330,7 @@ def save_lock(home: Path, repo: Path, name: str, record: LockRecord, *, worktree
         path.parent.mkdir(exist_ok=True, mode=0o700)
         if not _private_paths(path):
             raise OSError
-        atomic_write_bytes(path, data, keep_mode=False, verify=lambda: _private_paths(path))
+        _files.write_bytes(path, data, keep_mode=False, verify=lambda: _private_paths(path))
     except (OSError, ValueError):
         raise ContainerEnvironmentError(f"Could not save the lock for {name}.") from None
     return True
@@ -471,7 +471,7 @@ def _source_for_lock(repo: Path, name: str, progress: Callable[[str], None]) -> 
     try:
         if not _home.owner_path_safe(path, repo):
             raise OSError
-        base = (_contained.DEFINITION / "Dockerfile.base").read_bytes()
+        base = (_contained.DEFINITION / "Dockerfile.base").read_bytes()  # file-ok: Legion's own package
         progress(f"Creating {path.relative_to(repo).as_posix()} from the packaged base:")
         progress(base.decode("utf-8").replace("\r\n", "\n").removesuffix("\n"))
         folder.mkdir(parents=True)

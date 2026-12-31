@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from legion.core import _settings_io
-from legion.core._atomic_write import atomic_write_bytes, retry_busy
+from legion.core import _files
 from legion.core._home import owner_path_safe
 from legion.core._settings_models import (
     Agent,
@@ -42,14 +42,14 @@ def forget(home: Path, agent: Agent, worker: ResolvedWorker) -> None:
     with suppress(OSError, ValueError):
         path = _pool_path(home, agent, worker)
         if owner_path_safe(path, home):
-            path.unlink(missing_ok=True)
+            _files.delete_file(path, missing_ok=True)
 
 
 def forget_identity(home: Path, agent: Agent, worker: ResolvedWorker) -> None:
     path = _identity_path(home, agent, worker)
     if not owner_path_safe(path, home):
         raise ValueError("unsafe identity pin path")
-    retry_busy(lambda: path.unlink(missing_ok=True))
+    _files.delete_file(path, missing_ok=True)
 
 
 def _fingerprint(home: Path, tool: str, identity: Sequence[str], *, create_key: bool = False) -> bytes:
@@ -57,12 +57,12 @@ def _fingerprint(home: Path, tool: str, identity: Sequence[str], *, create_key: 
     if not owner_path_safe(key_path, home):
         raise PermissionError("unsafe identity key path")
     try:
-        key = retry_busy(key_path.read_bytes)
+        key = _files.read_bytes(key_path)
     except FileNotFoundError:
         if not create_key:
             raise
         key = secrets.token_bytes(32)
-        atomic_write_bytes(key_path, key, keep_mode=False)
+        _files.write_bytes(key_path, key, keep_mode=False)
     if len(key) != 32:
         raise ValueError("the quota pool key is malformed (limits/pool-key must contain 32 bytes)")
     message = json.dumps([tool, *identity]).encode("ascii")
@@ -77,9 +77,9 @@ def enroll_identity(home: Path, agent: Agent, worker: ResolvedWorker, identity: 
         if not owner_path_safe(path, home):
             return False
         if identity is None:
-            path.unlink(missing_ok=True)
+            _files.delete_file(path, missing_ok=True)
             return False
-        atomic_write_bytes(path, _fingerprint(home, agent.tool, identity, create_key=True), keep_mode=False)
+        _files.write_bytes(path, _fingerprint(home, agent.tool, identity, create_key=True), keep_mode=False)
         return True
     return False
 
@@ -89,7 +89,7 @@ def pinned_identity_matches(home: Path, agent: Agent, worker: ResolvedWorker, id
     if not owner_path_safe(path, home):
         raise ValueError("unsafe identity pin path")
     try:
-        saved = retry_busy(path.read_bytes)
+        saved = _files.read_bytes(path)
     except FileNotFoundError:
         return None
     if not re.fullmatch(rb"[0-9a-f]{16}", saved):
@@ -109,9 +109,9 @@ def remember(home: Path, agent: Agent, worker: ResolvedWorker, identity: list[st
         if plan:
             record += b"\n" + plan.encode("utf-8")
         with suppress(FileNotFoundError):
-            if retry_busy(path.read_bytes) == record:
+            if _files.read_bytes(path) == record:
                 return
-        atomic_write_bytes(path, record, keep_mode=False)
+        _files.write_bytes(path, record, keep_mode=False)
 
 
 def subscriptions(home: Path, settings: PersonalisationSettings) -> dict[str, Subscription]:
@@ -123,7 +123,7 @@ def subscriptions(home: Path, settings: PersonalisationSettings) -> dict[str, Su
         with suppress(OSError, ValueError):
             path = _pool_path(home, agent, resolve_worker(settings, agent.worker))
             if owner_path_safe(path, home):
-                fingerprint, _, plan_bytes = path.read_bytes().partition(b"\n")
+                fingerprint, _, plan_bytes = _files.read_bytes(path).partition(b"\n")
                 if re.fullmatch(rb"[0-9a-f]{16}", fingerprint):
                     groups.setdefault(fingerprint, []).append(agent.id)
                     plan = plan_bytes.decode("utf-8")

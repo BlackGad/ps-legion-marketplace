@@ -4,7 +4,7 @@ from os.path import lexists
 from pathlib import Path
 from typing import Literal
 
-from legion.core._atomic_write import atomic_write_bytes, retry_busy
+from legion.core import _files
 from legion.core._backup import move_to_backup
 from legion.core._home import (
     full_path,
@@ -115,7 +115,7 @@ def _matches(value: object, home: Path, *, follow_links: bool = True) -> bool:
 
 
 def _write_pointer(path: Path, data: dict[str, object], previous: dict[str, object]) -> None:
-    atomic_write_bytes(path, (json.dumps(data, ensure_ascii=False, indent=2) + "\n").encode("utf-8"), verify=lambda: _pointer(path) == previous)
+    _files.write_bytes(path, (json.dumps(data, ensure_ascii=False, indent=2) + "\n").encode("utf-8"), verify=lambda: _pointer(path) == previous)
 
 
 def _git(hub: Path, *args: str) -> RunResult:
@@ -152,10 +152,10 @@ def _track(hub: Path, lines: list[str]) -> bool:
     if not own:
         _run(hub, "init")
     ignore = hub / ".gitignore"
-    existing = retry_busy(lambda: ignore.read_text(encoding="utf-8")) if ignore.exists() else ""
-    if ".sessions/" not in existing.splitlines():
-        separator = "" if not existing or existing.endswith("\n") else "\n"
-        ignore.write_text(f"{existing}{separator}.sessions/\n", encoding="utf-8")
+    existing = _files.read_bytes(ignore) if ignore.exists() else b""
+    if b".sessions/" not in existing.splitlines():
+        separator = b"" if not existing or existing.endswith(b"\n") else b"\n"
+        _files.write_bytes(ignore, existing + separator + b".sessions/\n", add_mode=0o644)
     if not _has_identity(hub):
         _run(hub, "config", "user.name", "legion")
         _run(hub, "config", "user.email", "legion@localhost")
@@ -175,10 +175,10 @@ def initialize(home: Path, lines: list[str], *, repair_registry: bool = False) -
         registry = hub / "wikis.json"
         backup = move_to_backup(home, registry)
         try:
-            atomic_write_bytes(registry, HUB_FILES[registry.name].encode("utf-8"), verify=lambda: not lexists(registry))
+            _files.write_bytes(registry, HUB_FILES[registry.name].encode("utf-8"), verify=lambda: not lexists(registry))
         except OSError:
             if not lexists(registry):
-                retry_busy(lambda: backup.rename(registry))
+                _files.move(backup, registry)
             raise
         changed = True
     for name, content in HUB_FILES.items():
@@ -219,6 +219,6 @@ def purge(home: Path, lines: list[str]) -> None:
             if remaining:
                 _write_pointer(path, remaining, data)
             elif _pointer(path) == data:
-                retry_busy(lambda: path.unlink(missing_ok=True))
+                _files.delete_file(path, missing_ok=True)
     except (OSError, KnowledgeError) as error:
         lines.append(f"knowledge: could not clean up the llm-wiki pointer: {error}")

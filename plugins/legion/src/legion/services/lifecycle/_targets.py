@@ -10,6 +10,7 @@ from pathlib import Path
 
 import click
 
+from legion.core import _files
 from legion.core._apply import Failure, Plan, Say
 from legion.core._home import (
     full_path,
@@ -275,5 +276,5 @@ def plugin_digest(root: Path) -> str:
             if file.is_file() and "__pycache__" not in relative.parts and not any(part.endswith(".egg-info") for part in relative.parts):
                 digest.update(relative.as_posix().encode())
                 digest.update(b"\0")
-                digest.update(hashlib.sha256(file.read_bytes()).digest())
+                digest.update(hashlib.sha256(_files.read_bytes(file)).digest())
     return digest.hexdigest()

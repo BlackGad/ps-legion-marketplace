@@ -4,6 +4,7 @@ from collections.abc import Callable, Iterator
 from contextlib import closing, contextmanager, suppress
 from pathlib import Path
 
+from legion.core import _files
 from legion.services.post._channel_overview import ChannelHealth
 from legion.services.post._envelope import Envelope, MailView, inbox_revision
 from legion.services.post._error import PostError, storage_error
@@ -242,7 +243,7 @@ class MailIndex:
             if packs:
                 raise store_recovery(path.parent)
             for file in (path, *(path.with_name(path.name + suffix) for suffix in ("-journal", "-wal", "-shm"))):
-                file.unlink(missing_ok=True)
+                _files.delete_file(file, missing_ok=True)
             self.available = True
         with self.connection(create=True) as db:
             db.execute("BEGIN")

@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import TypedDict
 from uuid import uuid4
 
+from legion.core import _files
 from legion.core._generated import write_generated
 from legion.core._home import home_path
 from legion.core._plugin import UPDATE_PLUGIN, PackagedToolsError
@@ -46,7 +47,7 @@ def configure(agent: Agent, home: Path, foundry: FoundryRecipe) -> bool:
     assert agent.provider is not None
     path = home_path(agent.config_dir, home) / foundry["config_file"]
     try:
-        original = path.read_bytes()
+        original = _files.read_bytes(path)
     except FileNotFoundError:
         original = b""
     try:
@@ -77,7 +78,7 @@ def launch(agent: Agent, home: Path, tool: ToolDescriptor, token_check: Callable
         for path in folder.glob(f"{prefix}-*{suffix}"):
             match = pattern.fullmatch(path.name)
             if match and int(match[1]) <= now:
-                path.unlink(missing_ok=True)
+                _files.delete_file(path, missing_ok=True)
     expiry = token.expiry()
     path = folder / f"{prefix}-{int(expiry.timestamp())}-{uuid4()}{suffix}"
     variables[foundry["temporary_env"]] = str(path)
@@ -99,4 +100,4 @@ def provider_file(file: ProviderFile | None) -> Iterator[None]:
             stream.write(content)
         yield
     finally:
-        path.unlink(missing_ok=True)
+        _files.delete_file(path, missing_ok=True)

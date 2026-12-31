@@ -18,6 +18,7 @@ from typing import Optional
 import httpx
 from pydantic import BaseModel
 
+from legion.core import _files
 from legion.core._home import full_path, is_under, owner_path_safe
 from legion.core._http import (
     HttpsError,
@@ -63,7 +64,7 @@ def find_recipe(tool: str) -> InstallRecipe:
     for descriptor in load_tools():
         if descriptor.id == tool:
             return descriptor.install
-    helpers = HelpersCatalog.model_validate_json(HELPERS_PATH.read_bytes())
+    helpers = HelpersCatalog.model_validate_json(HELPERS_PATH.read_bytes())  # file-ok: Legion's own package
     recipe = helpers.root.get(tool)
     if recipe is None:
         raise ToolInstallError(f"unknown tool '{tool}'")
@@ -189,7 +190,7 @@ class Release(BaseModel):
 
 
 def _file_hash(path: Path) -> str:
-    with path.open("rb") as file:
+    with _files.open_read(path) as file:
         return hashlib.file_digest(file, "sha256").hexdigest()
 
 
@@ -277,20 +278,20 @@ class ToolInstaller:
         if replace:
             previous = staging.with_name(staging.name + ".previous")
             try:
-                root.rename(previous)
+                _files.move(root, previous)
             except OSError as error:
                 raise ToolInstallError("the installed program is in use on the worker. Stop it, then run this again.", worker_reason="in use") from error
             try:
-                staging.rename(root)
+                _files.move(staging, root)
             except OSError:
-                previous.rename(root)
+                _files.move(previous, root)
                 raise
             shutil.rmtree(previous, ignore_errors=True)
             return
         try:
             if root.exists():
-                root.rmdir()  # only an empty folder can go; anything else raises
-            staging.rename(root)
+                _files.delete_folder(root)  # only an empty folder can go; anything else raises
+            _files.move(staging, root)
         except OSError as error:
             raise ToolInstallError(f"{tool} folder {root} already has files; move or remove it, then run again", worker_reason="occupied folder") from error
 

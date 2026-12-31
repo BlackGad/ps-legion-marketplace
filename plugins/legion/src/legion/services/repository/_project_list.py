@@ -2,7 +2,7 @@ from collections.abc import Callable, Iterator
 from contextlib import suppress
 from pathlib import Path
 
-from legion.core._atomic_write import atomic_write_bytes, retry_busy
+from legion.core import _files
 from legion.core._home import owner_path_safe, repo_key, repositories_folder
 
 _FILE = "path.txt"
@@ -17,7 +17,7 @@ class ProjectList:
         with suppress(OSError, ValueError):
             path = repositories_folder(self.home) / repo_key(project) / _FILE
             if owner_path_safe(path, self.home) and self._read(path) != project:
-                atomic_write_bytes(path, str(project).encode(), keep_mode=False)
+                _files.write_bytes(path, str(project).encode(), keep_mode=False)
 
     def paths(self, warn: Callable[[str], None]) -> Iterator[Path]:
         root = repositories_folder(self.home)
@@ -39,6 +39,6 @@ class ProjectList:
     @staticmethod
     def _read(path: Path) -> Path | None:
         try:
-            return Path(retry_busy(lambda: path.read_text(encoding="utf-8")))
+            return Path(_files.read_text(path))
         except FileNotFoundError:
             return None

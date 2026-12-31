@@ -18,7 +18,7 @@ from legion.core._apply import (
     apply_steps,
     approve_plan,
 )
-from legion.core._atomic_write import atomic_write_bytes, retry_busy
+from legion.core import _files
 from legion.core._home import same_path
 from legion.core._launch_record import GuardianLaunch, is_member, session_launches
 from legion.core._output import error_line
@@ -66,7 +66,7 @@ def _undo_edits(path: Path, edits: list[ExternalEdit]) -> None:
         created |= edit.created
     if text != original:
         if created and not text:
-            path.unlink()
+            _files.delete_file(path)
         else:
             write_text(path, text)
 
@@ -87,10 +87,10 @@ def _remove_rules(path: Path, section: re.Pattern[str], history: list[ExternalEd
         _undo_edits(path, history)
     if not path.is_file():
         return
-    original, format = decode_text(path.read_bytes())
+    original, format = decode_text(_files.read_bytes(path))
     text = section.sub("", original)
     if text != original:
-        atomic_write_bytes(path, encode_text(text, format))
+        _files.write_bytes(path, encode_text(text, format))
 
 
 def _ignore_step(path: Path, target: str, edits: list[ExternalEdit], lines: tuple[str, ...]) -> Step | None:
@@ -136,7 +136,7 @@ def _prune(repo: Path) -> None:
 # A read-only file (Git objects on Windows) blocks the delete until it is made writable.
 def _force_remove(function: Callable[[str], object], path: str, _error: BaseException) -> None:
     Path(path).chmod(stat.S_IWRITE)
-    retry_busy(lambda: function(path))
+    _files.when_free(lambda: function(path))
 
 
 def _step(line: str, target: str, path: Path, change: Callable[[], None], *, result: str = "removed", restores_file: bool = False) -> Step:
