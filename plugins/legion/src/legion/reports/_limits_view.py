@@ -360,7 +360,8 @@ def browser_limits(reports: list[AccountLimits], now: datetime, *, grouped: bool
             for group, part in _table_groups(report).items():
                 for index, row in enumerate(_table_windows(part, display)):
                     if row is not None:
-                        windows.append(_browser_line(f"{group} {_HEADERS[index + 1]}".strip(), row, now, clock_only=index == 0))
+                        window = _HEADERS[index + 1]
+                        windows.append(_browser_line(f"{window} · {group}" if group else window, row, now, clock_only=index == 0))
         paid = _paid_row(report)
         members = _subscription_accounts(report)
         subscriptions.append(

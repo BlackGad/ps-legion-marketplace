@@ -1,13 +1,15 @@
 import json
 import runpy
+from datetime import UTC, datetime
 from io import StringIO
 from pathlib import Path
 from unittest.mock import Mock
 
 import pytest
 from legion.console import Renderer
-from legion.reports._limits_view import limits_view, remaining_capacity_cell
+from legion.reports._limits_view import browser_limits, limits_view, remaining_capacity_cell
 from legion.services.limits import AccountLimits
+from legion.services.limits._models import LimitRow
 from legion.core._plugin import tool_file
 from legion.core._skill_limits import load_limits
 from conftest import REPO
@@ -102,3 +104,10 @@ def test_spent_group() -> None:
     assert any("Gemini Models" in line and "97%" in line for line in table.splitlines())
     assert any("Third-Party Models" in line and " 0%" in line for line in table.splitlines())
     assert capacity.startswith("0%")
+
+
+def test_dashboard_names_the_window_first() -> None:
+    rows = [LimitRow(limit_id=group, window="5h", used="10%") for group in ("Gemini Models", "Third-Party Models")]
+    report = AccountLimits(account="agy-a", tool="agy", running=0, state="current", rows=rows)
+    [box] = browser_limits([report], datetime.now(UTC), grouped=True)
+    assert [line.label for line in box.windows] == ["5 hours · Gemini Models", "5 hours · Third-Party Models"]
