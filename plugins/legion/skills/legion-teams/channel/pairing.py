@@ -44,7 +44,7 @@ async def pair(client: Client, call: Call, *, expected_account: str | None = Non
         try:
             if not new_post(post):
                 raise ChannelError(NEW_POST)
-            if problem := reason(post, client.keys["tenant_id"]):
+            if problem := reason(post, client.keys["tenant_id"], pairing=True):
                 raise ChannelError(problem)
             attached, uncertain, _ = attachments(post)
             if attached or uncertain:

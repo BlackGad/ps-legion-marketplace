@@ -4,7 +4,16 @@
   "options": "options.schema.json",
   "name": "Microsoft Teams",
   "description": "A private team with a channel for each topic",
-  "dependencies": ["microsoft-teams-apps==2.3.1", "httpx==0.28.1", "pydantic==2.14.4", "truststore==0.10.5"],
+  "dependencies": [
+    "microsoft-teams-apps==2.3.1",
+    "microsoft-teams-api==2.3.1",
+    "microsoft-teams-common==2.3.1",
+    "microsoft-teams-cards==2.3.1",
+    "httpx==0.28.1",
+    "httpx2==2.18.4",
+    "pydantic==2.14.4",
+    "truststore==0.10.5"
+  ],
   "capabilities": {
     "toLegion": ["text"],
     "fromLegion": ["text", "emojis"],

@@ -26,12 +26,14 @@ from legion.services.post.channels import (
     SkillLibrary,
     Topic,
 )
+from legion.services.post.letters import Reader
 from post_fixtures import (
     TEST_BINDING,
     open_test_post,
     set_test_channel,
     set_test_topic,
 )
+from test_post_topics import Clock, submit
 from waiting import eventually
 
 pytest.importorskip("microsoft_teams.apps")
@@ -769,6 +771,21 @@ async def test_stranger_only_counted(pipe: Pipe) -> None:
     assert not pipe.network.sent
 
 
+@pytest.mark.parametrize("joined", [True, False])
+async def test_recheck_before_next_post(pipe: Pipe, joined: bool) -> None:
+    event = {"type": "conversationUpdate", "channelData": {"eventType": "teamMemberAdded", "team": {"id": GENERAL}}}
+    assert await pipe.network.post(**event) == 200
+    assert (await pipe.live())["id"] == "41"
+    pipe.network.members.append(OTHER)
+    assert await pipe.network.post(type="conversationUpdate", channelData=source(team=OTHER) | {"eventType": "teamMemberAdded"}) == 200
+    stranger = {"id": "42", "from": {"id": "29:other", "aadObjectId": OTHER}}
+    assert await pipe.network.post(**(event if joined else stranger)) == 503
+    frame = await pipe.next()
+    assert frame["call"] == "problem"
+    assert frame["data"] == {"code": "channel", "detail": "Use a private team where you are the only member."}
+    assert await pipe.network.post(id="43") == 503
+
+
 async def test_threads_both_ways(pipe: Pipe) -> None:
     channel = (await pipe.entry(ADD))["topic_id"]
     await pipe.entry(MESSAGE | {"topic": "one"})
@@ -788,7 +805,6 @@ async def test_threads_both_ways(pipe: Pipe) -> None:
 @pytest.mark.parametrize(
     ("fields", "answer"),
     [
-        ({"type": "messageUpdate"}, "Send it as a new message."),
         ({"text": None, "attachments": []}, "Send plain text without attachments."),
         ({"text": "<at>Bot</at>", "entities": [MENTION], "attachments": []}, "Send plain text without attachments."),
         ({"attachments": html('<img alt="123 456">')}, "Send plain text without attachments."),
@@ -804,8 +820,6 @@ async def test_threads_both_ways(pipe: Pipe) -> None:
     ],
 )
 async def test_refusal_once_in_thread(pipe: Pipe, fields: dict, answer: str) -> None:
-    if fields.get("type") == "messageUpdate":
-        await pipe.live()
     for _ in range(2):
         assert await pipe.network.post(**({"channelData": source(root="9")} | fields)) == 200
     assert pipe.frames.empty()
@@ -958,15 +972,101 @@ async def test_crash_after_post_accepts_through_service(pipe: Pipe) -> None:
 
 
 async def test_history_mention_emoji_and_edit(pipe: Pipe) -> None:
+    path = pipe.folder / "state.json"
+    state = json.loads(path.read_bytes())
+    state.pop("edits", None)
+    state["brought"][f"{GENERAL}/40/edit"] = True
+    path.write_text(json.dumps(state))
     mention = {"id": 0, "mentioned": {"application": {"id": CLIENT}}, "mentionText": "Bot"}
     body = {"contentType": "html", "content": '<p><at id="0">Bot</at> Hi <emoji alt="🚀"></emoji></p>'}
-    edit = past(-100, id="40", lastEditedDateTime=past(8)["createdDateTime"])
-    pipe.network.history[MAIN] = {"value": [past(10, body=body, mentions=[mention]), edit]}
+    edit = past(-1000, id="40", lastEditedDateTime=past(12)["createdDateTime"])
+    pipe.network.history[MAIN] = {"value": [edit, past(10, body=body, mentions=[mention]), past(-1000, id="39")]}
     await pipe.restart()
     letter = await pipe.letter()
     assert letter["manifest"]["text"] == "Hi 🚀"
     assert "forwarded" not in letter
-    assert pipe.network.sent[0][1]["text"] == "Send it as a new message."
+    correction = await pipe.letter()
+    assert correction["edits"] == "40"
+    assert correction["written_at"] == NOW + 12
+    assert correction["manifest"]["text"] == "Hello\nagain"
+    assert "forwarded" not in correction
+    assert await pipe.network.post(type="conversationUpdate") == 200
+    assert pipe.frames.empty()
+
+
+@pytest.mark.parametrize(("text", "attachments"), [("Hold", []), ("Go", [IMAGE]), ("", [])])
+async def test_edit_ends_order_through_service(pipe: Pipe, text: str, attachments: list) -> None:
+    caps = Capabilities(incoming=frozenset({"text"}), outgoing=frozenset({"text", "emojis"}), modes=frozenset({"topics"}))
+    config = Channel(id="fern", name="Fern", mode="topics", writer=OWNER, place=TEAM, capabilities=caps, binding=TEST_BINDING)
+    reader = Reader("stone", "session", "chat")
+    clock = Clock()
+    with open_test_post(pipe.folder, session_exists=lambda _: True, clock=clock) as mail:
+        set_test_channel(mail, config)
+        set_test_topic(mail, "fern", Topic(id=None, name="Talk", purpose="talk", guardians=frozenset({"stone"})))
+        [topic] = mail.topics.topic_statuses("fern")
+        mail.orders.allow("fern", None, topic.revision)
+        clock.now = NOW + 20
+        inbox = SkillInbox(mail.channel, config, pipe.folder)
+        post = await pipe.live(text="Go", attachments=[], channelData=source(root="9"), timestamp=past(10)["createdDateTime"])
+        original = inbox.bring(post, [], []).letter_id
+        assert original
+        mail.letters.take(reader, original)
+        assert mail.orders.check(reader, original, None).allowed
+
+        edit = await pipe.live(type="messageUpdate", text=text, attachments=attachments, channelData=source(root="9"), timestamp=past(15)["createdDateTime"])
+        assert edit["id"] != edit["edits"] == "41"
+        assert edit["written_at"] == NOW + 15
+        replacement = inbox.bring(edit, [], []).letter_id
+        assert replacement
+        assert not mail.orders.check(reader, original, None).allowed
+        mail.letters.take(reader, replacement)
+        if attachments or not text:
+            assert edit["informational"]
+            assert not mail.orders.check(reader, replacement, None).allowed
+            assert pipe.network.sent[0][1]["text"] == "Send plain text without attachments."
+            return
+        assert edit["manifest"]["text"] == text
+        assert mail.orders.check(reader, replacement, None).allowed
+        mail.letters.react(reader, replacement, "👍")
+        submit(mail, reader, "reply", reply_to=replacement)
+        await pipe.restart()
+        for entry in mail.queue.pending("fern"):
+            if entry.kind in ("message", "reaction"):
+                assert entry.message == "41"
+                await pipe.entry(entry.model_dump() | {"text": "OK"})
+        assert [url.split("/activities")[1] for url, _ in pipe.network.sent] == ["/41/reactions/like", ""]
+        assert all(";messageid=9/" in url for url, _ in pipe.network.sent)
+
+
+async def test_two_live_edits_in_topic(pipe: Pipe) -> None:
+    channel = (await pipe.entry(ADD))["topic_id"]
+    first = await pipe.live(type="messageUpdate", channelData=source(channel))
+    second = await pipe.live(type="messageUpdate", channelData=source(channel), text="> Wait", attachments=[])
+    assert first["topic"] == second["topic"] == "one"
+    assert first["edits"] == second["edits"] == "41"
+    assert first["id"] != second["id"]
+    assert "forwarded" not in first
+    assert second["forwarded"]
+    assert await pipe.network.post(type="messageUpdate", channelData=source(channel)) == 200
+
+
+async def test_history_copy_of_live_edit(pipe: Pipe) -> None:
+    await pipe.live(type="messageUpdate", timestamp=past(8)["createdDateTime"])
+    stamp = datetime.fromtimestamp(NOW + 8.15, UTC).isoformat()
+    copy = past(1, id="41", lastEditedDateTime=stamp, body={"contentType": "html", "content": "<blockquote>123 456</blockquote>"})
+    pipe.network.history[MAIN] = {"value": [copy, past(42)]}
+    await pipe.restart()
+    assert (await pipe.letter())["id"] == "42"
+    # A second edit from Graph with the same words is still a new version.
+    later = datetime.fromtimestamp(NOW + 8.75, UTC).isoformat()
+    pipe.network.history[MAIN] = {"value": [copy | {"lastEditedDateTime": later}]}
+    await pipe.restart()
+    assert (await pipe.letter())["forwarded"]
+    await pipe.live(type="messageUpdate", text="Stop", attachments=[], timestamp=past(9)["createdDateTime"])
+    pipe.network.history[MAIN] = {"value": [copy, past(43)]}
+    await pipe.restart()
+    assert (await pipe.letter())["id"] == "43"
+    assert not pipe.network.sent
 
 
 async def test_history_revoked_key(pipe: Pipe, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1075,11 +1175,19 @@ async def test_history_asks_for_text(pipe: Pipe, markup: str | None) -> None:
 async def test_refusal_keeps_reply_address_and_changed_forgets_only_this_thread(pipe: Pipe) -> None:
     await pipe.entry(MESSAGE)
     await pipe.entry(MESSAGE)
-    assert await pipe.network.post(type="messageUpdate", channelData=source(root="1")) == 200
+    assert await pipe.network.post(attachments=[IMAGE], channelData=source(root="1")) == 200
     for number, root, status, expected in [("10", "1", "changed", "1"), ("11", "1", "accepted", None), ("12", "2", "accepted", "2")]:
         task = asyncio.create_task(pipe.network.post(id=number, channelData=source(root=root)))
         assert (await pipe.letter(status=status)).get("answers") == expected
         assert await task == 200
+
+
+async def test_newer_question_is_not_an_answer_target(pipe: Pipe) -> None:
+    await pipe.entry(MESSAGE)
+    for _ in range(9):
+        await pipe.entry(MESSAGE | {"message": "1"})
+    for kind in ("message", "messageUpdate"):
+        assert "answers" not in await pipe.live(id="9", type=kind, channelData=source(root="1"))
 
 
 @pytest.mark.parametrize(("suffix", "reply"), [(";messageid=1", "opaque"), (";messageid=1", None), ("", "1")])

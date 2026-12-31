@@ -126,7 +126,7 @@ def quoted(text: str, *sources: dict) -> bool:
     )
 
 
-def reason(data: dict, tenant: str) -> str | None:
+def reason(data: dict, tenant: str, *, pairing: bool = False) -> str | None:
     author, chat, source = data["from"], data["conversation"], data["channelData"]
     recipient = data.get("recipient") or {}
     tenants = [chat.get("tenantId"), (source.get("tenant") or {}).get("id")]
@@ -134,7 +134,7 @@ def reason(data: dict, tenant: str) -> str | None:
         return "Use the same organisation as the bot."
     if author.get("type", "person") != "person" or author.get("role", "user") != "user" or not re.fullmatch(r"29:\S+", author.get("id") or ""):
         return OWN_POST
-    if not recipient.get("id") or edited(data) or quoted(without_mentions(data), source, data):
+    if not recipient.get("id") or (pairing and edited(data)) or quoted(without_mentions(data), source, data):
         return OWN_POST
     for entity in data.get("entities") or []:
         if entity.get("type") == "clientInfo":
@@ -168,13 +168,18 @@ class Message:
     attachment: bool
 
 
+def paired_team(source: dict, team: str, general: str) -> bool:
+    info = source.get("team") or {}
+    group = info.get("aadGroupId")
+    return bool(info.get("id") or group) and info.get("id", general) == general and (not group or group.lower() == team.lower())
+
+
 def live(data: dict, keys: dict, team: str, general: str) -> Message | None:
     chat, source, author = data.get("conversation") or {}, data.get("channelData") or {}, data.get("from") or {}
     if data.get("type") not in ("message", "messageUpdate") or data.get("channelId") != "msteams" or chat.get("conversationType") != "channel":
         return None
-    info = source.get("team") or {}
     channel = (source.get("channel") or {}).get("id")
-    if not isinstance(channel, str) or not channel or info.get("id", general) != general or (info.get("aadGroupId") or team).lower() != team.lower() or not (info.get("id") or info.get("aadGroupId")):
+    if not isinstance(channel, str) or not channel or not paired_team(source, team, general):
         return None
     writer = author.get("aadObjectId")
     if not writer or author.get("role") == "bot" or author.get("type") == "bot" or (author.get("id") or "").startswith("28:"):
@@ -218,7 +223,7 @@ def historical(channel: str, item: dict, keys: dict) -> Message | None:
         uncertain = True
     if subject := item.get("subject"):
         text = (subject + "\n" + text).strip()
-    written = datetime.fromisoformat(item["createdDateTime"]).timestamp()
+    written = datetime.fromisoformat(item.get("lastEditedDateTime") or item["createdDateTime"]).timestamp()
     return Message(
         channel,
         item["id"],
