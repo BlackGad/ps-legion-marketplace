@@ -1,0 +1,29 @@
+{
+  "properties": {
+    "client_id": {
+      "description": "Application (client) ID on the bot's Overview in Entra",
+      "title": "Client ID",
+      "type": "string",
+      "writeOnly": true
+    },
+    "tenant_id": {
+      "description": "Directory (tenant) ID on the bot's Overview in Entra",
+      "title": "Tenant ID",
+      "type": "string",
+      "writeOnly": true
+    },
+    "client_secret": {
+      "description": "The value shown when you add a client secret for the bot in Developer Portal",
+      "title": "Client secret",
+      "type": "string",
+      "writeOnly": true
+    }
+  },
+  "required": [
+    "client_id",
+    "tenant_id",
+    "client_secret"
+  ],
+  "title": "ChannelOptions",
+  "type": "object"
+}

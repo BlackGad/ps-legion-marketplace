@@ -1,0 +1,31 @@
+{
+  "$schema": "https://developer.microsoft.com/json-schemas/teams/v1.25/MicrosoftTeams.schema.json",
+  "manifestVersion": "1.25",
+  "version": "1.0.1",
+  "id": "{{teamsAppId}}",
+  "developer": {
+    "name": "Legion topics",
+    "websiteUrl": "https://example.com",
+    "privacyUrl": "https://example.com/privacy",
+    "termsOfUseUrl": "https://example.com/terms"
+  },
+  "name": { "short": "Legion topics", "full": "Legion topics" },
+  "description": {
+    "short": "Talk to Legion in a private team",
+    "full": "Use a channel for each Legion topic and a thread for each piece of work."
+  },
+  "icons": { "color": "color.png", "outline": "outline.png" },
+  "accentColor": "#1F6F8B",
+  "bots": [{ "botId": "{{clientId}}", "scopes": ["team"] }],
+  "supportsChannelFeatures": "tier1",
+  "webApplicationInfo": { "id": "{{clientId}}", "resource": "https://example.com/topics" },
+  "authorization": {
+    "permissions": {
+      "resourceSpecific": [
+        { "name": "ChannelMessage.Read.Group", "type": "Application" },
+        { "name": "Channel.Create.Group", "type": "Application" },
+        { "name": "ChannelSettings.ReadWrite.Group", "type": "Application" }
+      ]
+    }
+  }
+}
