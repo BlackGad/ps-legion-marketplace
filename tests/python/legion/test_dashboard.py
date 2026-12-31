@@ -59,6 +59,7 @@ from legion.core._strategy_models import MilestoneStage
 from legion.host import _text_parts
 from legion.host._dashboard_door import DashboardDoor
 from legion.host._health import Health
+from legion.host._host_client import HostClient
 from legion.host._post_refusal import PostRefusalError
 from legion.host._service_folder import ServiceFolder
 from legion.host._service_state import ServiceState
@@ -67,12 +68,15 @@ from legion.mcp._paging import Page
 from legion.reports._dashboard import DashboardGroup, DashboardReport
 from legion.reports._dashboard_history import history_lines, history_rows
 from legion.reports._dashboard_roadmap import CLOSING_STEPS
+from legion.reports._limits_view import DashboardLimits, browser_limits
 from legion.reports._report import ReportError
 from legion.services.artifacts import _project_docs
 from legion.services.artifacts._packs import Packs
 from legion.services.dashboard import _reader as dashboard_reader
 from legion.services.dashboard._models import Dashboard, DashboardProject, ProjectDetails
 from legion.services.dispatch import read_dispatches
+from legion.services.limits import AccountLimits
+from legion.services.limits._models import LimitRow
 from legion.services.post.letters import (
     InboxListing,
     InboxReason,
@@ -425,7 +429,7 @@ def test_live_history_keeps_failed_details_until_the_file_is_deleted(place: Dash
                 see("History 3")
                 see("Prices are up to date.")
                 file.unlink()
-                see("The item is no longer shown.")
+                see("is no longer shown.")
                 see("Receipts")
                 pipe.send_text("\x1b[B" * 3 + "\r")
                 see("Signed at the end")
@@ -605,9 +609,9 @@ def test_the_page_of_one_project_shows_its_parts_in_order(tmp_path: Path, monkey
         assert title in text
     assert text.index("Needs you") < text.index("Now")
     assert text.index("Now") < text.index("Backlog")
-    assert text.index("Coupons") < text.index("Gift cards") < text.index("Backlog item 3")
+    assert re.findall(r"Backlog item \d+", text) == ["Backlog item 7", "Backlog item 6", "Backlog item 5"]
     html = Renderer(width=100, color=True).html(source.view(source.read()))
-    assert all(title in html for title in ("Coupons", "Backlog item 3"))
+    assert re.findall(r"Backlog item \d+", html) == ["Backlog item 7", "Backlog item 6", "Backlog item 5"]
     assert "Backlog item 4" not in html
     assert text.index("Current milestone") < text.index("╭─ Goal")
     assert "Current milestone" in text
@@ -886,13 +890,14 @@ def test_terminal_returns_to_the_remaining_panel_when_a_nested_task_disappears(p
                     pipe.send_text("\x1b[B")
                 pipe.send_text("\x1b[B\r")
                 see("┃ Refund form")
+                see("┃ Task 1 · Payment")
                 if gone == "task":
                     retry_busy((milestone / "tasks/1.json").unlink)
                 elif gone == "milestone":
                     write_json(milestone / "milestone.json", item(MILESTONE, "Payment", "dropped", goalId=GOAL))
                 else:
                     write_json(goal / "goal.json", item(GOAL, "Spring shop", "done"))
-                see("The item is no longer shown.")
+                see("is no longer shown.")
                 if gone == "goal":
                     assert "┃" not in current()
                 elif via_milestone and gone == "task":
@@ -1189,9 +1194,9 @@ def test_live_dashboard_refreshes_and_reports_partial_failures(place: DashboardH
                     assert "Conversation" in current()
                     assert "Payment page" in current()
                     place.stores.sessions.delete(first.session_id)
-                    eventually(lambda: "The item is no longer shown." in current() and "Last activity" not in current(), "removed conversation panel closed", timeout=5)
+                    eventually(lambda: "is no longer shown." in current() and "Last activity" not in current(), "removed conversation panel closed", timeout=5)
                     pipe.send_text("x")
-                    eventually(lambda: "The item is no longer shown." not in current(), "notice clears on the next key", timeout=5)
+                    eventually(lambda: "is no longer shown." not in current(), "notice clears on the next key", timeout=5)
                     unavailable.set()
                     eventually(lambda: "Fixture Inbox unavailable" in current() and "1 needs you" in current(), "partial failure", timeout=5)
                     assert "Read failed." not in current()
@@ -1403,7 +1408,7 @@ def test_only_a_matching_goals_read_closes_a_finished_goal_panel(place: Dashboar
                 assert "no longer shown" not in current()
                 continue_read.set()
                 see("No open goals")
-                see("The item is no longer shown.")
+                see('"Spring shop" is no longer shown.')
                 assert "shop › Goals" in current()
             finally:
                 released.set()
@@ -1787,6 +1792,7 @@ def test_dashboard_shows_small_requests(place: DashboardHome, has_goal: bool) ->
     assert "Without a goal" in drawn_view(current.detail)
     small = browser_read(place, f"{repo_key(shop)}/goals/task:{SMALL_GOAL}/{SMALL_MILESTONE}/7")["display"]["project"]["goals_page"]
     assert small["preview"]["title"] == "Fix the links"
+    assert small["preview"]["kind"] == "Small request 7"
     assert all(row["title"] != "Fix the links" for row in small["rows"])
 
 
@@ -2675,20 +2681,24 @@ def owner_words_display(place: DashboardHome, text: str) -> dict:
     return browser_read(place, f"{repo_key(shop)}/goals/goal:{GOAL}")["display"]["project"]["opened_words"]["text"]
 
 
-def test_backlog_filters_preserve_order_and_zero_counts(place: DashboardHome) -> None:
+def test_backlog_lists_newest_first_and_keeps_zero_counts(place: DashboardHome) -> None:
     shop = place.project("shop")
     key = repo_key(shop)
     address = f"{key}/backlog"
     empty = browser_read(place, address)["display"]["project"]["backlog"]
     assert [(entry["id"], entry["count"]) for entry in empty["filters"]] == [("all", 0), ("new", 0), ("older", 0)]
     now = datetime.now(UTC)
-    identifiers = [(now + timedelta(days=days)).strftime("%Y%m%d-%H%M%S") + "-0001" for days in (-7, -6, 1)]
+    identifiers = [(now + timedelta(days=days)).strftime("%Y%m%d-%H%M%S") + "-0001" for days in (-14, -8, -5, -2, 1)]
     for index, identifier in enumerate(identifiers):
         write_json(shop / f".legion/state/backlog/{identifier}.json", item(identifier, f"Idea {index}", "open", origin="owner", reason="Private to the preview"))
     write_json(shop / ".legion/state/backlog/order.json", identifiers)
     backlog = browser_read(place, address)["display"]["project"]["backlog"]
-    assert [row["title"] for row in backlog["rows"]] == ["Idea 0", "Idea 1", "Idea 2"]
-    assert [(entry["id"], entry["count"]) for entry in backlog["filters"]] == [("all", 3), ("new", 1), ("older", 1)]
+    assert [(entry["id"], entry["count"]) for entry in backlog["filters"]] == [("all", 5), ("new", 2), ("older", 2)]
+    view = DashboardPage(report(place), color=False).read(address).view(f"project:{address}")
+    terminal_rows = [row for piece in view.pieces if isinstance(piece, BoxGrid) for box in piece.columns[0] for row in box.rows]
+    for filter_id, expected in {"all": [4, 3, 2, 1, 0], "new": [3, 2], "older": [1, 0]}.items():
+        assert [row["title"] for row in backlog["rows"] if filter_id in row["tags"]] == [f"Idea {i}" for i in expected]
+        assert [row.label.text for row in terminal_rows if filter_id in row.tags] == [f"Idea {i}" for i in expected]
 
 
 @pytest.mark.parametrize(
@@ -2775,7 +2785,7 @@ def test_backlog_words_only_on_selection(place: DashboardHome, monkeypatch: pyte
 @pytest.mark.parametrize("width", [99, 100])
 def test_terminal_backlog_preview_follows_rows_and_closes_on_filter(place: DashboardHome, monkeypatch: pytest.MonkeyPatch, width: int) -> None:
     shop = place.project("shop")
-    for suffix, name in (("0001", "First idea"), ("0002", "Next idea")):
+    for suffix, name in (("0002", "First idea"), ("0001", "Next idea")):
         identifier = f"20260501-100200-{suffix}"
         write_json(shop / f".legion/state/backlog/{identifier}.json", item(identifier, name, "open", origin="owner", reason=f"Fixture summary.\n\nReason for {name}"))
     write_json(shop / ".legion/state/backlog/order.json", ["20260501-100200-0001", "20260501-100200-0002"])
@@ -2799,6 +2809,10 @@ def test_terminal_backlog_preview_follows_rows_and_closes_on_filter(place: Dashb
         filtered = see("No matching items")
         assert "[New this week 0]" in "\n".join(filtered)
         assert "Reason for" not in "\n".join(filtered)
+        pipe.send_text("\x1b[D\r")
+        see("Reason for First idea")
+        retry_busy((shop / ".legion/state/backlog/20260501-100200-0002.json").unlink)
+        see('"First idea" is no longer shown.')
 
     terminal_project(place, monkeypatch, check, columns=width, rows=28)
 
@@ -3294,7 +3308,17 @@ def test_artifacts_reports_a_damaged_history_entry(place: DashboardHome) -> None
     assert "history_count" not in reading["data"]["project"]
 
 
-def terminal_project(place: DashboardHome, monkeypatch: pytest.MonkeyPatch, check: Callable[[PipeInput, Callable[[str], list[str]]], None], *, columns: int, rows: int, interval: float = 2) -> None:
+def terminal_project(
+    place: DashboardHome,
+    monkeypatch: pytest.MonkeyPatch,
+    check: Callable[[PipeInput, Callable[[str], list[str]]], None],
+    *,
+    columns: int,
+    rows: int,
+    interval: float = 2,
+    ready: str = "Quiet",
+    initial: str = "\x1b[B\r",
+) -> None:
     page = DashboardPage(report(place), color=False, interval=interval)
     with terminal(monkeypatch, None, columns=columns, rows=rows) as screen, ThreadPoolExecutor(max_workers=1) as driver:
         pipe = cast(PipeInput, get_app_session().input)
@@ -3308,8 +3332,8 @@ def terminal_project(place: DashboardHome, monkeypatch: pytest.MonkeyPatch, chec
 
         def visit() -> None:
             try:
-                see("Quiet")
-                pipe.send_text("\x1b[B\r")
+                see(ready)
+                pipe.send_text(initial)
                 check(pipe, see)
             finally:
                 pipe.send_text("\x03")
@@ -3318,6 +3342,135 @@ def terminal_project(place: DashboardHome, monkeypatch: pytest.MonkeyPatch, chec
         with suppress(KeyboardInterrupt):
             page.show()
         visiting.result()
+
+
+@pytest.fixture
+def terminal_limits(monkeypatch: pytest.MonkeyPatch) -> DashboardLimits:
+    remotes = [f"worker-{index:02d}" for index in range(12)]
+    reports = [AccountLimits(account=name, tool="codex", running=0, state="current", rows=[LimitRow(window="7d", used="20%")]) for name in ("codex-a", "codex-b", "codex-c", "codex-d")]
+    reports[1] = reports[1].model_copy(update={"plan": "plus", "pool": ["codex-b", "sandbox", *remotes], "kinds": {"sandbox": "container", **dict.fromkeys(remotes, "remote")}})
+    reading = DashboardLimits(subscriptions=browser_limits(reports, datetime.now(UTC), grouped=True))
+    monkeypatch.setattr(HostClient, "dashboard_limits", lambda _client: reading.model_copy(deep=True))
+    return reading
+
+
+@pytest.mark.usefixtures("terminal_limits")
+@pytest.mark.parametrize("key", ["\r", "\x1b", "\x1b[D"])
+def test_terminal_limits_popup_covers_its_column_and_closes(
+    place: DashboardHome,
+    monkeypatch: pytest.MonkeyPatch,
+    key: str,
+) -> None:
+    def check(pipe: PipeInput, see: Callable[[str], list[str]]) -> None:
+        see("❯ Limits")
+        pipe.send_text("\r")
+        see("codex-b · local")
+        pipe.send_text("\x1b")
+        see("❯ Limits")
+        pipe.send_text("\x1b[B\x1b[C")
+        before = see("╮  ╭─ ❯")
+        top = next(index for index, line in enumerate(before) if "❯" in line and "╭─" in line)
+        pipe.send_text("\r")
+        opened = see("↗ worker-11")
+        assert "│" in opened[top]
+        assert "╭" in opened[top]
+        assert any("⌂ codex-b" in line and "local" in line for line in opened)
+        assert any("▣ sandbox" in line and "container" in line for line in opened)
+        assert any("Week" in line and "80%" in line for line in opened)
+        assert all("codex-d" not in line for line in opened)
+        left = before[top].index("╭─ ❯")
+        bottom = next(index for index in range(top, len(opened)) if opened[index][left : left + 1] == "╰")
+        week = next(index for index in range(top, bottom) if "Week" in opened[index][left : left + 36])
+        assert opened[week].index("▰", left) == opened[week + 1].index("not started", left)
+        for index, (original, updated) in enumerate(zip(before[:-2], opened[:-2], strict=True)):
+            if top <= index <= bottom:
+                assert original.ljust(left)[:left] == updated.ljust(left)[:left]
+                assert original[left + 36 :] == updated[left + 36 :]
+            else:
+                assert original == updated
+        assert "[Enter] Close  [Esc] Close" in opened[-1]
+        pipe.send_text(key)
+        closed = see("[Enter] Open")
+        assert all("worker-11" not in line for line in closed)
+        assert "codex-d" in "\n".join(closed)
+        assert closed[top].index("❯") == (left - 35 if key == "\x1b[D" else left + 3)
+
+    terminal_project(place, monkeypatch, check, columns=104, rows=29, ready="codex-d", initial="\r")
+
+
+def test_terminal_limits_popup_covers_a_short_box_beside_a_tall_one(place: DashboardHome, monkeypatch: pytest.MonkeyPatch, terminal_limits: DashboardLimits) -> None:
+    assert terminal_limits.subscriptions is not None
+    short, tall, *_ = terminal_limits.subscriptions
+    assert len(short.accounts) == 1
+    tall.windows.insert(0, tall.windows[0].model_copy(update={"label": "5 hours"}))
+
+    def check(pipe: PipeInput, see: Callable[[str], list[str]]) -> None:
+        see("❯ Limits")
+        pipe.send_text("\x1b[B")
+        closed = see("╭─ ❯")
+        top, left = next((index, line.index("╭─ ❯")) for index, line in enumerate(closed) if "╭─ ❯" in line)
+        bottom = next(index for index in range(top, len(closed)) if closed[index][left : left + 1] == "╰")
+        assert closed[bottom][left + 38 :].startswith("╰")
+        pipe.send_text("\r")
+        opened = see("[Enter] Close  [Esc] Close")
+        assert [index for index in range(top, bottom + 1) if opened[index][left : left + 1] == "╰"] == [bottom]
+        assert [line[left + 36 :] for line in opened[top : bottom + 1]] == [line[left + 36 :] for line in closed[top : bottom + 1]]
+
+    terminal_project(place, monkeypatch, check, columns=104, rows=29, ready="codex-d", initial="\r")
+
+
+def test_terminal_limits_arrows_reach_the_end_of_a_shorter_row(place: DashboardHome, monkeypatch: pytest.MonkeyPatch, terminal_limits: DashboardLimits) -> None:
+    assert terminal_limits.subscriptions is not None
+    terminal_limits.subscriptions.extend(browser_limits([AccountLimits(account="codex-e", tool="codex", running=0, state="unknown", rows=[])], datetime.now(UTC)))
+
+    def check(pipe: PipeInput, see: Callable[[str], list[str]]) -> None:
+        def selected_account(account: str) -> None:
+            pipe.send_text("\r")
+            opened = see("[Enter] Close  [Esc] Close")
+            top, left = next((index, line.index("╭─ ❯")) for index, line in enumerate(opened) if "╭─ ❯" in line)
+            assert account in opened[top + 2][left : left + 36]
+            pipe.send_text("\x1b")
+            see("[Enter] Open")
+
+        see("❯ Limits")
+        pipe.send_text("\x1b[B\x1b[C\x1b[C")
+        selected_account("codex-c")
+        pipe.send_text("\x1b[B")
+        selected_account("codex-e")
+        pipe.send_text("\x1b[A")
+        selected_account("codex-b")
+
+    terminal_project(place, monkeypatch, check, columns=136, rows=29, ready="codex-e", initial="\r")
+
+
+@pytest.mark.parametrize("columns", [24, 32])
+def test_terminal_limits_popup_tracks_refresh_and_uses_the_available_height(
+    place: DashboardHome,
+    monkeypatch: pytest.MonkeyPatch,
+    terminal_limits: DashboardLimits,
+    columns: int,
+) -> None:
+    def check(pipe: PipeInput, see: Callable[[str], list[str]]) -> None:
+        see("❯ Limits")
+        pipe.send_text("\x1b[B\x1b[B")
+        before = see("╭─ ❯")
+        pipe.send_text("\r")
+        opened = see("│   and ")
+        assert next(index for index, line in enumerate(opened) if "╭─ ❯" in line) < next(index for index, line in enumerate(before) if "╭─ ❯" in line)
+        assert "[Enter/Esc] Close" in opened[-1]
+        accounts_shown = sum("⌂ " in line or "▣ " in line or "↗ " in line for line in opened)
+        assert any(f"and {14 - accounts_shown} more" in line for line in opened)
+        assert any("Week" in line and "80%" in line for line in opened)
+        assert terminal_limits.subscriptions is not None
+        subscription = terminal_limits.subscriptions[1]
+        subscription.heading = "Codex Pro"
+        see("Codex Pro")
+        assert "[Enter/Esc] Close" in see("Codex Pro")[-1]
+        terminal_limits.subscriptions = [item for item in terminal_limits.subscriptions if item is not subscription]
+        closed = see("[Enter] Open")
+        assert all("Codex Pro" not in line for line in closed)
+
+    terminal_project(place, monkeypatch, check, columns=columns, rows=16, interval=0.1, ready="codex-a", initial="\r")
 
 
 def terminal_artifacts(
@@ -3394,7 +3547,7 @@ def test_terminal_unpin_moves_the_selection_without_a_notice(place: DashboardHom
         pipe.send_text("p")
         screen = see("[Pinned 1]")
         assert any("❯★ Later" in line for line in screen)
-        assert all("The item is no longer shown." not in line for line in screen)
+        assert all("is no longer shown." not in line for line in screen)
 
     terminal_artifacts(place, monkeypatch, "shop", check)
 
@@ -3454,7 +3607,7 @@ def test_terminal_keeps_a_file_through_a_failed_pack_list(place: DashboardHome, 
         note.unlink()
         (second / "index.json").write_text("{", encoding="utf-8")
         write_json(index, {"title": "Evidence"})
-        lines = see("The item is no longer shown.")
+        lines = see("is no longer shown.")
         assert any("╭─ Evidence" in line for line in lines)
         assert all("Opened evidence" not in line for line in lines)
 
@@ -3527,7 +3680,7 @@ def test_a_removed_file_closes_only_its_panel(place: DashboardHome, monkeypatch:
         pipe.send_text("\r\r")
         see("Opened fixture")
         retry_busy(source.unlink)
-        see("The item is no longer shown.")
+        see("is no longer shown.")
         see("╭─ Evidence")
 
     terminal_artifacts(place, monkeypatch, "shop", check)
@@ -4053,7 +4206,7 @@ def test_one_escape_closes_the_preview_after_a_document_disappears(document_repo
         (repo / "docs/design/first.txt").unlink()
         document_git(repo, "add", "-u")
         document_git(repo, "commit", "-m", "Remove first document")
-        see("The item is no longer shown.")
+        see("is no longer shown.")
         pipe.send_text("\x1b")
         assert all("╭─ design" not in line for line in see("[Esc] Back"))
 

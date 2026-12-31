@@ -542,6 +542,8 @@ class ToolDescriptor(ToolModel):
     display_name: Text | None = None
     account_color: Annotated[str, Field(pattern=r"^#[0-9a-fA-F]{6}$")] | None = None
     account_color_16: Annotated[str, Field(pattern=r"^(bright_)?(black|red|green|yellow|blue|magenta|cyan|white)$")] | None = None
+    icon: Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]*\.svg$")] | None = None
+    icon_text: Annotated[str, Field(min_length=1, max_length=1)] | None = None
     command: Executable
     config_env: EnvironmentName | None = None
     signin_args: list[str]
@@ -561,9 +563,9 @@ class ToolDescriptor(ToolModel):
     hooks: Hooks
     install: Install
 
-    @field_validator("account_color", "account_color_16", mode="wrap")
+    @field_validator("account_color", "account_color_16", "icon", "icon_text", mode="wrap")
     @classmethod
-    def _optional_color(cls, value: object, validate: ValidatorFunctionWrapHandler) -> str | None:
+    def _optional_appearance(cls, value: object, validate: ValidatorFunctionWrapHandler) -> str | None:
         try:
             return validate(value)
         except ValidationError:

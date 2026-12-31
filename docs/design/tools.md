@@ -727,6 +727,7 @@ authority. Roles: **O** overseer, **M** member, **O, M** both.
 | `displayName` | Full tool name | O, M | Owner-facing name in setup and version messages. Defaults to the tool ID. |
 | `mcpClientAliases` | MCP client reports a name outside its tool ID | O | Extra lowercase names for identifying an open chat. The name matches the tool ID or alias exactly, or starts with it followed by a space or hyphen. |
 | `accountColor`, `accountColor16` | Account colours | O, M | RGB colour and its 16-colour equivalent. The console uses them for the tool's account names and dots. |
+| `icon`, `iconText` | Subscription icon | O | A bare SVG filename in the tool's own skill folder and a single terminal character one cell wide. The SVG uses its own colours in the browser. The terminal uses the tool's account colour. An unavailable or invalid picture or character falls back to the tool's initial. |
 | `versionBanner`, `versionCheckArgs` | Version check | O, M | Pattern with `{version}` for the `--version` reply; flags before `--version`. Without it, install skips the version probe of the command on `PATH`. |
 | `minimumMemberVersion` | Older releases lack a feature | O, M | For plugin tools install and update check the command on `PATH` against it. Dispatch checks the member's executable. Needs `versionBanner`. |
 | `identityEnvironment.prefixes`, `identityEnvironment.reserved`, `identityEnvironment.clearOnLaunch` | Tool reads identity from the environment | O, M | `prefixes`: names removed from this tool's launches; account probes remove every tool's prefixes. `reserved` and `clearOnLaunch`: names removed from every launch. |
@@ -775,6 +776,7 @@ from `legion.services.limits.limit_probes`.
 | Export | Called | Contract |
 | --- | --- | --- |
 | `LABEL: str` | Limits and login guidance | Short tool name. |
+| `PLAN_LABELS: dict[str, str]` | Limits headings | Optional names for known subscription levels, keyed by the lowercase values reported by the tool. Without a match, the heading shows the tool name alone. |
 | `TABLE_WINDOWS: list` | Default limits table | Three sequences of row window names for 5 hours, Week and Month. For example, `[["5h"], ["weekly"], []]` shows a short and weekly window. |
 | `WINDOW_SCOPES: dict` | Default limits table | Limit IDs map to allowed windows. A value of `None` allows every window for that ID. Rows without a limit ID always pass. `TABLE_WINDOWS` then selects the windows to display. |
 | `GROUP_BY_LIMIT_ID = True` (optional) | Limits table and remaining capacity | Show separate named rows when several scoped limit IDs share the same windows. Use the lowest percentage across groups, or `not known` if any reported window is unknown. |

@@ -35,12 +35,13 @@ if (process.argv[2] !== "guardian") {
 } else {
     assert.ok(joined && fs.existsSync(path));
     const signal = (thread, message, id) => fs.writeFileSync(path, JSON.stringify({ thread, message, signal: id }));
-    const deadline = setTimeout(() => { throw new Error("The watched file was not delivered"); }, 4000);
     const first = new Promise((resolve) => { receive = resolve; });
     // A blocking start would keep macOS from activating the watch before the write.
-    const wake = promisify(execFile)(process.argv[3], ["-I", "-X", "utf8", process.argv[4]], { timeout: 5000 });
+    const wake = promisify(execFile)(process.argv[3], ["-I", "-X", "utf8", process.argv[4]], { timeout: 60000 });
     wake.child.stdin.end(JSON.stringify({ call: "wake", profile: process.env.COPILOT_HOME, launch: process.env.LEGION_LAUNCH_ID, thread: "first", message: "Read Inbox." }));
     assert.deepEqual(JSON.parse((await wake).stdout), { woken: true });
+    // The delivery limit starts once the helper has answered, so its start-up does not count.
+    const deadline = setTimeout(() => { throw new Error("The watched file was not delivered"); }, 4000);
     await first;
     clearTimeout(deadline);
 

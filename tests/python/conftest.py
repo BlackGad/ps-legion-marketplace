@@ -7,6 +7,7 @@ import sys
 import tempfile
 from collections.abc import Buffer, Iterator
 from contextvars import ContextVar
+from itertools import islice
 from pathlib import Path
 from typing import NoReturn, Optional
 
@@ -61,7 +62,12 @@ class Fence:
 
     def remove(self, base: Path) -> None:
         assert self.root.resolve().is_relative_to(base.resolve()), "Unsafe fence cleanup"
-        shutil.rmtree(self.root)
+        try:
+            shutil.rmtree(self.root)
+        except OSError as error:
+            remaining = ", ".join(path.relative_to(self.root).as_posix() for path in islice(self.root.rglob("*"), 20))
+            error.add_note(f"Paths left in the fence: {remaining or '(none found)'}")
+            raise
 
 
 def config_environments() -> list[str]:
@@ -157,9 +163,11 @@ def fence(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPa
     monkeypatch.setenv("PYTHON_TEST_SOCKET_RECORD", str(fence.home / "socket-attempts"))
     try:
         yield fence
-        fence.check()
     finally:
-        fence.remove(base)
+        try:
+            fence.check()
+        finally:
+            fence.remove(base)
 
 
 @pytest.fixture

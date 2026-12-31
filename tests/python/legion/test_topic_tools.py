@@ -371,9 +371,10 @@ def test_a_slow_check_of_the_caller_leaves_the_topics_their_time(post: PostServi
     assert BROKEN in summary_with_a_letter(post, client, session, None)
 
 
-def test_context_reads_topics_while_another_writer_works(post: PostServices, tmp_path: Path, session: Session, client: TestClient) -> None:
+def test_context_reads_topics_while_another_writer_works(post: PostServices, tmp_path: Path, session: Session, client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
     add_channel(post, "example")
     add_topics(post, ("example", "broken", BROKEN))
+    monkeypatch.setattr(asyncio.BaseEventLoop, "time", lambda _: 0.0)
     [index] = tmp_path.rglob("index.sqlite3")
     with closing(sqlite3.connect(index)) as writer:
         writer.execute("BEGIN IMMEDIATE")

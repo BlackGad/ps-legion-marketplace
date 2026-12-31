@@ -27,7 +27,9 @@ from legion.host._dashboard_door import PAGE
 from prompt_toolkit.input import PipeInput
 from strategy_fixtures import (
     SMALL_GOAL,
+    SMALL_MILESTONE,
     item,
+    seed_small_request,
     write_json,
     write_tasks,
 )
@@ -65,6 +67,7 @@ const edge = {attributes: {}, setAttribute(name, value) { this.attributes[name] 
 const body = {clientWidth: scenario.viewport ?? 1600, style: anything(), dataset: {}, closest: () => null};
 page.body = body;
 shell.querySelector = selector => {
+  if (selector === ".limits-place") return made.findLast(node => node.className === "limits-place" && within(node, shell));
   if (selector === ".list-view") return shellChildren.find(node => node.className === "list-view");
   if (selector === ".list-preview") return made.findLast(node => node.className === "list-preview" && within(node, shell));
   return selector.startsWith(".list-") ? made.slice(shown).find(node =>
@@ -228,6 +231,7 @@ globalThis.fetch = async (path, options) => {
   requests.push([path, options.headers.Authorization]);
   if (scenario.service === "gone") throw new TypeError("gone");
   if (path === "/dashboard/key" && options.headers.Authorization === "Bearer fresh") return {ok: true, status: 200, json: async () => ({key: "new-key"})};
+  if (path === "/dashboard/limits" && scenario.quota) return {ok: true, status: 200, json: async () => scenario.quota};
   if (path.startsWith("/dashboard/pin")) {
     pinRequests.push([path, options.method, options.referrerPolicy, options.body ?? null]);
     if (scenario.pinAnswer) {
@@ -358,6 +362,7 @@ process.once("beforeExit", async () => {
       dateEditing: [...dateEditors].map(([id, node]) => [find(id) === node, page.activeElement === node]),
       selection, listFilter, opened: addresses[0]?.source ?? null, focus: focused.at(-1) ?? null,
       historyIndex, mainScroll: mainNode.scrollTop, file: activeFile?.address ?? null,
+      notice: notice.textContent,
       preview: shell.querySelector(".list-preview")?.childNodes.find(node => node.tag === "h2")?.textContent ?? null,
     });
   }
@@ -444,6 +449,8 @@ process.on("exit", () => {
     parts: made.filter(part => part.parentElement === node).map(part => [part.tag, part.attributes]),
   }));
   drawn.tags = strings("tag");
+  drawn.storyParagraphs = made.slice(shown).filter(node => node.className === "story-paragraph")
+    .map(node => [node.parentElement.className, [node.textContent, ...node.childNodes.map(child => child.textContent)].filter(text => typeof text === "string").join("")]);
   if (scenario.sidebar) {
     const widths = [];
     const record = () => widths.push([edge.attributes["aria-valuenow"], edge.hidden === true]);
@@ -873,6 +880,114 @@ def test_history_takes_dates_in_either_order_and_a_link_opens_outside_the_week(t
 
 
 @pytest.mark.integration
+def test_subscription_box_in_chrome(tmp_path: Path) -> None:
+    chrome = shutil.which("chrome") or shutil.which("google-chrome") or shutil.which("chromium")
+    if chrome is None:
+        installed = Path(os.environ.get("PROGRAMFILES", "C:/Program Files")) / "Google/Chrome/Application/chrome.exe"
+        if not installed.is_file():
+            pytest.skip("Chrome is not installed")
+        chrome = str(installed)
+    reading = browser_read(DashboardHome(tmp_path))
+    fixture = r"""
+<script>
+const subscription = {
+  name:"desk", heading:"Codex Business", key:"codex:pool:desk", color:"#5B8DEF",
+  accounts:[{name:"desk",kind:"local"}, ...Array.from({length:12}, (_, i) => ({name:"very-long-container-account-name-" + i,kind:"container"}))],
+  windows:[{label:"Week",percent:60,text:"60%"}]
+};
+const unknown = {name:"cloud",heading:"Copilot",key:"copilot:cloud",accounts:[{name:"cloud",kind:"remote"}],
+                 windows:[],status:"unknown",reason:"worker unreachable"};
+window.fetch = async path => new Response(JSON.stringify(
+  path.endsWith("/key") ? {key:"sample"} : path.endsWith("/limits") ?
+    {subscriptions:[subscription,unknown]} : READING));
+</script>
+""".replace("READING", json.dumps(reading))
+    checks = r"""
+<script>
+{
+const box = () => document.querySelector(".limit-cell .ab");
+const popup = () => document.querySelector(".pop .ab");
+const verify = (ok, message) => { if (!ok) throw new Error(message); };
+const changed = check => new Promise(resolve => {
+  if (check()) { resolve(); return; }
+  const observer = new MutationObserver(() => {
+    if (check()) { observer.disconnect(); resolve(); }
+  });
+  observer.observe(document.querySelector("main"), {childList:true,subtree:true});
+});
+(async () => {
+  try {
+    await changed(box);
+    verify(box().textContent.includes("and 12 more"), "missing count");
+    verify(document.querySelector(".limit-cell:last-child").textContent.includes("worker unreachable"), "missing reason");
+    const next = () => document.querySelector(".limit-cell:last-child");
+    const top = next().getBoundingClientRect().top;
+    box().click();
+    verify(popup() === document.activeElement && next().getBoundingClientRect().top === top, "open focus or layout");
+    const list = popup().querySelector(".accs");
+    verify(list.scrollHeight > list.clientHeight, "long list does not scroll");
+    const kind = list.querySelector("em.container");
+    verify(kind.getBoundingClientRect().height === parseFloat(getComputedStyle(kind).lineHeight), "kind wraps");
+    list.scrollTop = 46;
+    const before = popup();
+    await changed(() => popup() !== before);
+    verify(popup() && popup() === document.activeElement, "refresh lost the popup or focus");
+    verify(popup().querySelector(".accs").scrollTop === 46, "refresh lost the list scroll");
+    popup().click();
+    verify(!popup() && box() === document.activeElement, "second click did not close and refocus");
+    box().click();
+    document.querySelector("main h1").click();
+    verify(!popup() && box() === document.activeElement, "outside click did not close and refocus");
+    box().click();
+    popup().dispatchEvent(new KeyboardEvent("keydown", {key:"Escape",bubbles:true}));
+    verify(!popup() && box() === document.activeElement, "Esc did not close and refocus");
+    const main = document.querySelector("main");
+    const bottom = main.getBoundingClientRect().bottom;
+    document.querySelector(".limits-place").style.marginTop = (bottom - box().getBoundingClientRect().bottom - 10) + "px";
+    box().click();
+    const clipped = popup().getBoundingClientRect().bottom - bottom;
+    verify(clipped < 1, "popup clipped by " + clipped + "px");
+    popup().click();
+    document.querySelector("h2 [data-id='limits']").click();
+    verify(document.querySelector("dialog").open && document.querySelector("#details .accs em.container"), "Limits panel lost the account kinds");
+    document.body.dataset.result = "passed";
+  } catch (error) {
+    document.body.dataset.result = error.message;
+  }
+})();
+}
+</script>
+"""
+    page = tmp_path / "limits.html"
+    shell = PAGE.replace("const limitsInterval = 300000", "const limitsInterval = 100")
+    page.write_text(shell.replace('<script nonce="{nonce}">', fixture + '<script nonce="{nonce}">') + checks, "utf-8")
+    found = subprocess.run(
+        [
+            chrome,
+            "--headless",
+            "--disable-gpu",
+            "--disable-extensions",
+            "--no-first-run",
+            "--no-default-browser-check",
+            "--disable-background-networking",
+            f"--user-data-dir={tmp_path / 'chrome'}",
+            "--window-size=1100,850",
+            "--virtual-time-budget=2500",
+            "--dump-dom",
+            page.as_uri() + "#code=sample",
+        ],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        timeout=30,
+        check=False,
+    )
+    assert "data-result=" in found.stdout, found.stderr[-1000:]
+    body = found.stdout.split("<body", 1)[1].split(">", 1)[0]
+    assert 'data-result="passed"' in body, body
+
+
+@pytest.mark.integration
 def test_a_phone_folds_sections_and_the_page_list_and_keeps_the_choice(tmp_path: Path) -> None:
     place = drawn_home(tmp_path)
     reading = browser_read(place)
@@ -1179,7 +1294,7 @@ def test_history_file_opens_as_text_and_late_reads_leave_the_chosen_panel(tmp_pa
     else:
         assert result["opened"] is None
         assert result["detailTitle"] is None
-        assert result["notice"] == "The item is no longer shown."
+        assert result["notice"] == '"First" is no longer shown.'
         assert any("history/first/d001.md: This old note cannot be opened here. the file is missing" in line for line in result["texts"])
 
 
@@ -1210,7 +1325,7 @@ def test_a_missing_history_file_closes_beside_an_unrelated_bad_file(tmp_path: Pa
         click=(row["id"],),
     )
     assert result["detailTitle"] is None
-    assert result["notice"] == "The item is no longer shown."
+    assert result["notice"] == '"First" is no longer shown.'
 
 
 @pytest.mark.integration
@@ -1288,7 +1403,8 @@ def test_a_finished_goal_closes_only_its_panel(tmp_path: Path, keep_project: boo
     before = browser_read(place, address)
     after = browser_read(place, address)
     if keep_project:
-        write_json(shop / f".legion/state/goals/{GOAL}/goal.json", item(GOAL, "Spring shop", "done"))
+        archive_work(shop, "goal", GOAL)
+        shutil.rmtree(shop / f".legion/state/goals/{GOAL}")
         after = browser_read(place, f"{address}/goal:{GOAL}")
     else:
         after["data"]["projects"] = []
@@ -1303,7 +1419,7 @@ def test_a_finished_goal_closes_only_its_panel(tmp_path: Path, keep_project: boo
     )
     assert result["opened"] is None
     if keep_project:
-        assert result["notice"] == "That item is no longer available."
+        assert result["notice"] == '"Spring shop" is no longer in Goals. Look for it in History.'
         assert "No open goals" in result["texts"]
     else:
         assert "Showing All work." in result["notice"]
@@ -1378,13 +1494,13 @@ def test_an_open_milestone_closes_when_it_is_dropped(tmp_path: Path, moves: bool
         tmp_path,
         stored=json.dumps({"key": "k", "by": "project", "selection": f"project:{key}"}),
         answer=before,
-        then=browser_read(place, key),
+        then=browser_read(place, f"{key}/goals/milestone:{goal}/{milestone_id}"),
         click=(f"goal:{goal}:milestone:{goal}/{milestone_id}",),
     )
     assert result["opened"] is None
     assert result["panelTitles"] == ["Payment"]
     assert result["detailTitle"] is None
-    assert result["notice"] == "That item is no longer available."
+    assert result["notice"] == '"Payment" is no longer in Goals. Look for it in History.'
 
 
 @pytest.mark.integration
@@ -1416,7 +1532,7 @@ def test_a_nested_task_closes_when_it_or_its_parent_disappears(tmp_path: Path, g
     parent = "Payment" if via_milestone else "Spring shop"
     assert result["panelTitles"][:2] == [parent, "Refund form"]
     assert result["detailTitle"] == (None if gone == "goal" or (gone == "milestone" and via_milestone) else parent)
-    assert result["notice"] == "That item is no longer available."
+    assert result["notice"] == '"Refund form" is no longer in Goals. Look for it in History.'
 
 
 @pytest.mark.integration
@@ -1476,6 +1592,25 @@ def test_the_browser_opens_a_nested_task_in_the_same_panel(tmp_path: Path, neste
     if nested:
         assert "Close-out" in result["texts"]
     assert any(request == f"/dashboard/view?place={quote_plus(detail)}" for request, _ in result["requests"])
+
+
+@pytest.mark.integration
+def test_opened_tasks_label_the_number_and_milestone(tmp_path: Path) -> None:
+    place = DashboardHome(tmp_path)
+    shop = place.project("shop", "Spring shop", "No flaky tests")
+    folder = shop / f".legion/state/goals/{GOAL}/milestones/{MILESTONE}"
+    write_tasks(folder, GOAL, MILESTONE, [("7", "Check the build", "active", None)])
+    seed_small_request(shop)
+    key = repo_key(shop)
+    task = opened(tmp_path, stored=json.dumps({"key": "k", "selection": f"project:{key}"}), answer=browser_read(place, key), click=(f"milestone:{GOAL}/{MILESTONE}:task:{GOAL}/{MILESTONE}/7",))
+    assert task["panelTitle"] == "Check the build"
+    assert "Task 7 · No flaky tests" in task["texts"]
+    assert "7" not in task["texts"]
+
+    address = f"{key}/goals/task:{SMALL_GOAL}/{SMALL_MILESTONE}/7"
+    small = opened(tmp_path, hash="#" + urlencode({"code": "fresh", "place": address}), answer=browser_read(place, address))
+    assert small["preview"] == "Fix the links"
+    assert "Small request 7 · in work" in small["texts"]
 
 
 @pytest.mark.integration
@@ -1691,6 +1826,27 @@ def test_the_browser_draws_now_as_story_windows_and_runs(tmp_path: Path, monkeyp
     assert "Free" not in texts
 
 
+@pytest.mark.integration
+def test_an_open_conversation_shows_three_story_paragraphs(tmp_path: Path) -> None:
+    place = DashboardHome(tmp_path)
+    place.guardian("River")
+    shop = place.project("shop")
+    launch = place.launch("river", "Requests", shop)
+    paragraphs = ["First paragraph.", "Second paragraph.", "Third paragraph."]
+    publish_launch(place.home, replace(launch, story="\n\n".join(paragraphs), story_at=time.time()))
+    selection = "guardian:river"
+    chat = f"chat:{launch.session_id}:{launch.conversation_id}"
+    result = opened(tmp_path, stored=json.dumps({"key": "k", "selection": selection}), answer=browser_read(place, selection), click=(f"window/{chat}",))
+
+    assert result["detailTitle"] == "Requests"
+    assert result["storyParagraphs"] == [[section, paragraph] for section in ("window-story", "conversation-story") for paragraph in paragraphs]
+    detail = boxes(place, selection)[f"window:{chat}"].rows[0].detail
+    assert detail is not None
+    lines = [line.strip() for line in drawn_view(detail).splitlines()]
+    start = lines.index(paragraphs[0])
+    assert lines[start : start + 5] == [paragraphs[0], "", paragraphs[1], "", paragraphs[2]]
+
+
 def two_stories(tmp_path: Path, *, apart: float = 60) -> tuple[DashboardHome, str, list[str], dict]:
     # A project with two windows: the first has told its story, the second has not yet.
     place = DashboardHome(tmp_path)
@@ -1745,7 +1901,7 @@ def test_guardian_shows_each_full_window_once_and_labels_its_accounts(tmp_path: 
     assert browser["overseers"] == ([["overseer", "claude-a"], ["overseer", "claude-b"]] if has_windows else [])
     assert accounts.count("overseer") == 2 * has_windows
     if has_windows:
-        assert {"Second line.", "Third line."} <= set(browser["texts"])
+        assert "\nSecond line.\nThird line." in browser["texts"]
         first, second, worker = (accounts.index(name) for name in ("claude-a", "claude-b", "codex-a"))
         assert first < second < worker
         assert set(browser["windowTitles"]) == {"River · Requests", "River · Receipts"}
@@ -2325,7 +2481,7 @@ def test_a_removed_file_closes_only_its_panel(tmp_path: Path) -> None:
     result = opened(tmp_path, answer=before, then=browser_read(place, address), **steps)
     assert result["preview"] == "Evidence"
     assert result["selectedFile"] is None
-    assert result["notice"] == "The item is no longer shown."
+    assert result["notice"] == f'"{ARTIFACT_NAME}" is no longer shown.'
     assert result["panelStatus"] == result["notice"]
 
 
@@ -2436,11 +2592,47 @@ def test_preview_tracks_rows_and_closes_on_filter(tmp_path: Path, close: str) ->
 
 
 @pytest.mark.integration
+@pytest.mark.parametrize(
+    ("named", "action"),
+    [
+        (True, "filter:all"),
+        (True, "all"),
+        (True, "another item"),
+        (False, "filter:all"),
+    ],
+)
+def test_backlog_notice_names_the_missing_item_and_clears(tmp_path: Path, named: bool, action: str) -> None:
+    place = DashboardHome(tmp_path)
+    shop = place.project("shop")
+    address = f"{repo_key(shop)}/backlog"
+    missing, other = "20260501-100200-a001", "20260501-100200-a002"
+    path = shop / f".legion/state/backlog/{missing}.json"
+    write_json(path, item(missing, "Tidy the notes", "open", origin="owner", reason="Fixture idea"))
+    write_json(path.with_name(other + ".json"), item(other, "Another idea", "open", origin="owner", reason="Fixture idea"))
+    before = browser_read(place, f"{address}/{missing}")
+    path.unlink()
+    after = browser_read(place, f"{address}/{missing}")
+    steps: list[tuple[str, object]] = [("refresh", after)] if named else []
+    steps.append(("open", f"backlog:{other}" if action == "another item" else action))
+    result = opened(
+        tmp_path,
+        hash="#" + urlencode({"code": "fresh", "place": f"{address}/{missing}"}),
+        answer=before if named else after,
+        findSteps=[("settle-history", ""), *steps],
+    )
+    closed = result["findResults"][-2]
+    name = '"Tidy the notes"' if named else "This backlog item"
+    assert closed["notice"] == f"{name} is no longer in the Backlog. Look for it in Goals or History."
+    assert closed["opened"] is None
+    assert result["notice"] == ""
+
+
+@pytest.mark.integration
 @pytest.mark.parametrize("covered", [False, True])
 def test_backlog_arrows_after_opening_a_row(tmp_path: Path, covered: bool) -> None:
     place = DashboardHome(tmp_path)
     shop = place.project("shop")
-    identifiers = [f"20260501-100200-{number:04x}" for number in range(1, 4)]
+    identifiers = [f"2026050{day}-100200-0001" for day in (3, 2, 1)]
     for identifier in identifiers:
         write_json(shop / f".legion/state/backlog/{identifier}.json", item(identifier, "Idea", "open", origin="owner", reason="Fixture reason"))
     write_json(shop / ".legion/state/backlog/order.json", identifiers)
@@ -2464,7 +2656,7 @@ def test_backlog_arrows_after_opening_a_row(tmp_path: Path, covered: bool) -> No
 def test_backlog_arrow_from_body_moves_to_the_next_row(tmp_path: Path) -> None:
     place = DashboardHome(tmp_path)
     shop = place.project("shop")
-    first, second = ["20260501-100200-a001", "20260501-100200-a002"]
+    first, second = ["20260502-100200-a001", "20260501-100200-a001"]
     for identifier in (first, second):
         write_json(shop / f".legion/state/backlog/{identifier}.json", item(identifier, "Idea", "open", origin="owner", reason="Fixture reason"))
     write_json(shop / ".legion/state/backlog/order.json", [first, second])

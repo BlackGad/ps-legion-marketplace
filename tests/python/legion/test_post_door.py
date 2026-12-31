@@ -24,6 +24,7 @@ from app_fakes import make_link
 from dashboard_home import DashboardHome
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from legion.console import Renderer, View
 from legion.core._launch_record import GuardianLaunch, launch_path
 from legion.core._home import repo_key, settings_path
 from legion.core._launch_writer import publish_launch
@@ -38,6 +39,7 @@ from legion.host._post_summary import TOPICS_LATE
 from legion.host._service_folder import ServiceFolder
 from legion.host._service_state import ServiceState
 from legion.host._skill_channels import SkillChannels
+from legion.reports._limits_view import DashboardLimits, dashboard_limits_view
 from legion.services.guardians._guardian_store import GuardianStore
 from legion.services.artifacts import _packs
 from legion.services import limits
@@ -323,7 +325,7 @@ def test_slow_dashboard_leaves_status_and_post_available(client: TestClient, mon
         assert 0 <= int(response.headers["Dashboard-Read-Ms"]) <= 1000 * (monotonic() - started) + 1
 
 
-def test_browser_limits_share_a_read_and_keep_last_values_on_failure(tmp_path: Path, state: ServiceState, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_live_limits_share_a_read_and_keep_last_values_on_failure(tmp_path: Path, state: ServiceState, monkeypatch: pytest.MonkeyPatch) -> None:
     names = ["codex-a", "codex-b", "codex-c", "codex-d"]
     config = settings_path(tmp_path)
     config.parent.mkdir(parents=True)
@@ -345,7 +347,7 @@ def test_browser_limits_share_a_read_and_keep_last_values_on_failure(tmp_path: P
             assert release.wait(5)
         if calls == 4:
             raise ProbeError("unreadable reply")
-        rows = [LimitRow(window="7d", used="82%", reset_at=reset_at if calls < 3 else None)]
+        rows = [LimitRow(window="7d", used="82%", reset_at=reset_at)] if calls < 3 else [LimitRow(window="7d", used="60%")]
         rows.append(LimitRow(window="paid", used="11%") if calls < 3 else LimitRow(window="paid", status="paid usage off"))
         return Measurement(rows, time(), {}, identity=["fixture-shared"] if calls < 3 else None)
 
@@ -377,10 +379,8 @@ def test_browser_limits_share_a_read_and_keep_last_values_on_failure(tmp_path: P
         assert first.headers["cache-control"] == "no-store"
         answer = first.json()
         assert browser.get("/limits", headers=owner).json() == answer
-        shared, mate, separate, unknown = answer["subscriptions"]
-        assert shared["name"] == "codex-a"
-        assert shared["mates"] == ["codex-b"]
-        assert (mate["name"], mate["mates"]) == ("codex-b", ["codex-a"])
+        shared, separate, unknown = answer["subscriptions"]
+        assert (shared["name"], shared["status"], shared["reason"]) == (names[0], None, None)
         (week,) = shared["windows"]
         assert (week["label"], week["percent"], week["role"]) == ("Week", 18, "low")
         assert datetime.fromisoformat(week["reset_at"]) == reset_at
@@ -394,6 +394,12 @@ def test_browser_limits_share_a_read_and_keep_last_values_on_failure(tmp_path: P
         assert shared["paid"]["reset_note"] is None
         assert separate["paid"] is None
         assert (unknown["name"], unknown["status"], unknown["reason"]) == ("codex-d", "unknown", "unreadable reply")
+        panels = dashboard_limits_view(DashboardLimits.model_validate(answer), datetime.now(UTC))
+        terminal = "\n".join(line.plain for line in Renderer(width=120).screen_lines(View(list(panels))))
+        assert terminal.count("18%") == 1
+        assert f"⌂ {names[0]} and 1 more" in terminal
+        assert "codex-d" in terminal
+        assert "unreadable reply" in terminal
         clock.return_value = 309.0
         assert read().json() == answer
         assert calls == 4
@@ -1418,7 +1424,7 @@ def test_the_box_and_page_policies_are_exact(artifact_browser: ArtifactBrowser, 
     nonce = shell.text.split('<script nonce="', 1)[1].split('"', 1)[0]
     assert shell.headers["content-security-policy"] == (
         f"default-src 'none'; script-src 'nonce-{nonce}'; style-src 'nonce-{nonce}'; connect-src 'self'; "
-        f"base-uri 'none'; frame-ancestors 'none'; form-action 'none'; img-src blob: http://{state.address}/dashboard/box; media-src blob:; "
+        f"base-uri 'none'; frame-ancestors 'none'; form-action 'none'; img-src data: blob: http://{state.address}/dashboard/box; media-src blob:; "
         f"frame-src http://{state.address}/dashboard/box"
     )
     assert shell.headers["referrer-policy"] == "no-referrer"
