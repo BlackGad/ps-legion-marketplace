@@ -258,9 +258,12 @@ def main(argv: list[str] | None = None) -> int:
     unexplained = [run for run in listed_runs if run.conclusion != "success" and run.id not in explained]
     for run in unexplained:
         print(f"{run.url}: {run.conclusion}, and no failed test explains it", file=sys.stderr)
-    found = "zero failures" if not rows and parsed and not unexplained else f"{len(rows)} tests failed ({flaky} flaky)"
+    # Only a scan that read every listed run's results can call it clean.
+    complete = 0 < parsed == listed and not expired and not errors
+    found = "zero failures" if complete and not rows and not unexplained else f"{len(rows)} tests failed ({flaky} flaky)"
+    missing = f", {listed - parsed} runs without results" if listed > parsed else ""
     unknown = f", {len(unexplained)} runs unexplained" if unexplained else ""
-    print(f"Result: {found}, JUnit in {parsed}/{listed} runs, {expired} expired artifacts, {errors} errors{unknown}.", file=sys.stderr)
+    print(f"Result: {found}, JUnit in {parsed}/{listed} runs{missing}, {expired} expired artifacts, {errors} errors{unknown}.", file=sys.stderr)
     # A newer push cancels a run, so a cancelled run alone is no failure.
     return int(errors > 0 or any(run.conclusion != "cancelled" for run in unexplained))
 

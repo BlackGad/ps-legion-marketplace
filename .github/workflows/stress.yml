@@ -56,4 +56,4 @@ jobs:
         with:
           name: stress-${{ runner.os }}
           path: stress-results
-          if-no-files-found: ignore
+          if-no-files-found: error

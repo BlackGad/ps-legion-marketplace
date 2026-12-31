@@ -217,6 +217,15 @@ def test_repository_workflow_policy(file: Path) -> None:
             assert reserved not in {job_name(key, body).lower() for key, body in jobs.items()}
 
 
+@pytest.mark.parametrize("name", ["integration.yml", "tests.yml", "stress.yml"])
+def test_a_job_without_results_to_upload_fails(name: str) -> None:
+    # tools/flaky.py reads these artifacts, so a successful run has all of them.
+    workflow = (WORKFLOWS / name).read_text(encoding="utf-8")
+    settings = re.findall(r"if-no-files-found: (\w+)", workflow)
+    assert len(settings) == workflow.count("actions/upload-artifact@")
+    assert set(settings) == {"error"}
+
+
 def test_reusable_tests_checkout_the_requested_commit_with_read_only_permissions() -> None:
     tests = (WORKFLOWS / "tests.yml").read_text(encoding="utf-8")
     release = (WORKFLOWS / "release.yml").read_text(encoding="utf-8")

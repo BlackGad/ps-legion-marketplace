@@ -47,7 +47,7 @@ jobs:
           name: python-${{ runner.os }}
           path: .legion/temp/python/junit.xml
           include-hidden-files: true
-          if-no-files-found: ignore
+          if-no-files-found: error
 
   pr-title:
     if: github.event_name == 'pull_request'

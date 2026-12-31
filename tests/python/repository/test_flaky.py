@@ -207,6 +207,32 @@ def test_stress_failure_is_reported_and_no_junit_is_not_called_clean(finder: Mod
     assert "Result: 1 tests failed" in output.err
 
 
+@pytest.mark.parametrize(
+    ("artifact", "note"),
+    [
+        (None, "1 runs without results"),
+        ({"xml": "<testsuite/>", "expired": True}, "1 expired artifacts"),
+        ({"xml": "<broken", "expired": False}, "1 errors"),
+    ],
+)
+def test_a_scan_with_something_missing_is_never_called_clean(
+    finder: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str], artifact: dict | None, note: str
+) -> None:
+    github = GitHub(monkeypatch, finder, tmp_path)
+    for run_id in (1, 2):
+        github.add_run(run_id, f"sha-{run_id}", workflow="stress.yml", event="workflow_dispatch")
+    github.add_xml(1, "stress-Linux", '<testsuite><testcase name="ok"/></testsuite>')
+    # The second run is missing altogether, or sits beside a good run with one artifact that cannot be used.
+    if artifact:
+        github.add_xml(2, "stress-Linux", '<testsuite><testcase name="ok"/></testsuite>')
+        github.add_xml(2, "stress-macOS", artifact["xml"], expired=artifact["expired"])
+
+    finder.main(["--workflow", "stress.yml"])
+    error = capsys.readouterr().err
+    assert "zero failures" not in error
+    assert note in error
+
+
 @pytest.mark.parametrize(("conclusion", "code"), [("failure", 1), ("cancelled", 0)])
 def test_an_unsuccessful_run_without_a_failed_test_is_never_called_clean(
     finder: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str], conclusion: str, code: int
