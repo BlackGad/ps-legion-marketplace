@@ -1061,7 +1061,7 @@ A state always has a word or a different shape, not only a colour. In the browse
 
 In the browser each kind has one icon. It stands in a column of its own, 18 pixels wide. Hover and screen readers get the word. The terminal has the [signs](#lines-and-shapes) `◎` goal, `⚑` milestone, `☑` task and `▤` backlog item in the colour of the kind. Nothing else uses them, and the preview says the word.
 
-**Built** in browser History with all four icons and their colours, and in Backlog with its tray icon or terminal sign. Terminal History writes `goal`, `milestone`, `task` or `backlog` in the colour of the kind before the title.
+**Built** in browser History with all four icons and their colours, and in Backlog with its tray icon or terminal sign. Terminal History uses ◎ for a goal, ⚑ for a milestone, ☑ for a task and ▤ for a backlog item.
 
 That column holds something else in three places: the state in Goals, the star in Artifacts and the kind of the task in Now.
 
@@ -1290,7 +1290,7 @@ In the terminal a list or a left column needs 43 columns, a preview, a right col
 | Goals | All, In work, Paused, Planned | State | State, milestones done | [The goal with its progress line](#a-goal-and-its-progress-line) |
 | Backlog | All, New this week, Older | Kind | Date | When it was parked, why it matters, your words, where it comes from when known |
 | Artifacts | All, Pinned | Star | Number of files, date | Facts, description, files, the open file |
-| History | Today, Yesterday, Week, All, Custom range | Kind | Result, time | Facts, what came out or why it was removed, your words |
+| History | Today, Yesterday, Week, All, Custom range | Kind | Result, time | Facts, what came out or why it was removed, your words, artifacts |
 
 #### A goal and its progress line
 
@@ -1392,9 +1392,7 @@ shop › Artifacts
 
 #### History
 
-The browser page as a whole is **proposed**.
-
-**Built,** in the terminal and the browser: one heading for each day of the owner's local time on which work was finished (the filing day when a history file has no finish time, the saved day for an old table row), the newest first: "Today", "Yesterday", then "Saturday, 20 December", with the year only when it is not this year. A row has its kind, its title, any outcome other than done at the right, and what was inside. The browser shows the kind as an [icon](#kinds-and-icons), with the word for hover and screen readers. **Not built:** the filters, the date beside the heading, the time, the line about what came out and the preview beside the list.
+**Built** in the terminal and browser. Today, Yesterday and weekday headings show the local date beside them, newest day first. The page uses the local finish day, the local filing day when the finish is unknown, or the saved date of an old table row. Rows show the kind, title, a short line, the outcome and any recorded local finish time. Removed rows are quiet, with a blue title when selected. The browser [icon](#kinds-and-icons) names the kind for hover and screen readers. Week is selected on arrival and includes today and the previous six days. Custom range includes both dates and sorts them if entered in reverse order. The preview opens beside the list and fills the screen on a phone. The terminal places it beside the list from 100 columns.
 
 ```text
 shop › History

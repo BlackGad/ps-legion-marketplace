@@ -13,14 +13,16 @@ const addresses = [];
 let packCard, packEmpty, packRows = [];
 let pinFocus;
 let listFilter = "all", previewScroll = 0;
+let rangeDates = [];
 const limitsInterval = "{limitsInterval}";
 const resetCountdown = "{resetCountdown}";
 const resetUnits = ["{resetUnits}"];
 let quota, quotaTimer, quotaDue = 0, quotaReading = false, quotaFailed = false;
 
 function remember() {
-  const place = /\/(backlog|goals)$/.test(selection) ? addresses[0]?.place : undefined;
-  if (key) try { sessionStorage.setItem(tabKey, JSON.stringify({key, by, selection, place})); } catch {}
+  const place = /\/(backlog|goals|history)$/.test(selection) ? addresses[0]?.place : undefined;
+  const filters = selection?.endsWith("/history") ? {row:addresses[0]?.id, listFilter, rangeDates} : {};
+  if (key) try { sessionStorage.setItem(tabKey, JSON.stringify({key, by, selection, place, ...filters})); } catch {}
 }
 
 function recall() {
@@ -198,7 +200,8 @@ function choose(id, detail = null) {
   if (addresses.length) closePanel(false);
   if (id !== selection) {
     packSearch.value = "";
-    listFilter = "all";
+    listFilter = id.endsWith("/history") ? "week" : "all";
+    rangeDates = [];
   }
   selection = id;
   if (detail) addresses.push(detail);
@@ -260,7 +263,7 @@ function showPanel(render, file) {
   panel.scrollTop = scroll;
 }
 
-function closePanel(refresh = true) {
+function closePanel(refresh = true, returnFocus = true) {
   const before = readPlace();
   if (panel.open) panel.close();
   const focus = find(addresses[0]?.source);
@@ -274,7 +277,7 @@ function closePanel(refresh = true) {
   view.querySelector("[data-selected]")?.removeAttribute("data-selected");
   details.replaceChildren();
   filterPacks();
-  restoreFocus(focus);
+  if (returnFocus) restoreFocus(focus);
   remember();
   if (refresh && readPlace() !== before) navigate();
 }
@@ -758,7 +761,7 @@ function workDetail(id) {
 
 // Undefined means the reading cannot settle this address yet. Null means it is gone.
 function detailFor(address) {
-  const {id, place} = address;
+  const {id} = address;
   const splitAt = id.indexOf(":");
   const kind = splitAt < 0 ? id : id.slice(0, splitAt), key = id.slice(splitAt + 1);
   const group = [...data.projects, ...data.guardians].find(item => groupId(item) === selection);
@@ -784,18 +787,6 @@ function detailFor(address) {
     return runs.length ? () => accountWorkPanel(account, runs) : known ? null : undefined;
   }
   if (kind === "limits") return quotaFailed ? undefined : quota?.subscriptions?.length === 0 ? null : limitsPanel;
-  if (kind === "history") {
-    const failed = place && historyPage?.failed === place;
-    if (!historyPage || (failed && panel.open)) return;
-    if (place && historyPage.unavailable === place) return null;
-    const rows = (historyPage.days || []).flatMap(day => day.rows);
-    const row = rows.find(row => row.id === key) || (place && rows.find(row => row.address === place && (!key || !row.legacy)));
-    if (row) {
-      address.source ||= "history:" + row.id;
-      return () => historyPanel(row, place);
-    }
-    return failed || historyPage.has_problems || (place && historyPage.opened?.address === place) ? undefined : null;
-  }
   if (["pack", "documents", "file"].includes(kind)) {
     if (artifacts?.owner + "/artifacts" !== selection.replace(/^project:/, "")) return;
     const container = kind === "file" ? addresses.at(-2).id : id;
@@ -813,6 +804,7 @@ function detailFor(address) {
 function drawPanel(previousPreview) {
   if (selection.endsWith("/backlog")) return drawListPreview(projectView?.backlog, backlogPreview, previousPreview);
   if (selection.endsWith("/goals")) return drawListPreview(projectView?.goals_page, goalsPreview, previousPreview);
+  if (selection.endsWith("/history")) return drawListPreview(historyPage, historyPreview, previousPreview);
   view.querySelector("[data-selected]")?.removeAttribute("data-selected");
   let notice;
   while (addresses.length) {
@@ -821,14 +813,10 @@ function drawPanel(previousPreview) {
       find(addresses[0].source)?.closest(".row, .work, .it, .r, .q")?.setAttribute("data-selected", "");
       if (typeof detail === "function") showPanel(detail);
       else if (detail) showPanel(() => filePanel(detail), detail);
-      else if (address.place && historyPage?.failed === address.place) {
-        const loading = details.querySelector(".history-loading");
-        if (loading) loading.textContent = historyPage.problem;
-      }
       if (notice) setNotice(notice);
       return true;
     }
-    notice ||= /^(history|pack|documents|file):/.test(address.id) ? "The item is no longer shown." : "That item is no longer available.";
+    notice ||= /^(pack|documents|file):/.test(address.id) ? "The item is no longer shown." : "That item is no longer available.";
     if (addresses.length === 1) {
       closePanel(false);
       setNotice(notice);
@@ -1083,80 +1071,96 @@ function replaceFile(file, answer, node) {
   panel.scrollTop = scroll;
 }
 
-function historyPanel(row, place) {
+function historyPreview(preview, row) {
   const openedFile = historyPage?.opened;
-  const loaded = openedFile && openedFile.address === place;
-  title(row.kind[0].toUpperCase() + row.kind.slice(1), row.title);
-  element("div", details, row.outcome + " · " + row.when, "muted");
-  packLinks(row.packs);
-  if (row.why && (row.legacy || !loaded)) element("div", details, row.why, "reason");
-  if (!loaded) {
-    if (row.address) element("div", details, historyPage?.failed === place ? historyPage.problem : "Loading…", "muted history-loading");
-    return;
+  const loaded = openedFile && openedFile.address === row.place;
+  element("p", preview, row.meta, "muted");
+  const lines = loaded ? openedFile.lines || [] : [];
+  for (const line of [...(row.fallback || []), ...lines]) {
+    if (line.parts) formattedText(line.role === "owner" ? element("div", preview, null, "list-quote") : preview, line);
+    else element(line.role === "strong" ? "h4" : "div", preview, line.text, "history-text");
   }
-  for (const line of openedFile.lines || []) {
-    if (line.parts) formattedText(details, line);
-    else element("div", details, line.text, "history-text " + (line.role || ""));
-  }
+  if (!loaded && row.place) element("p", preview, historyPage.failed === row.place ? historyPage.problem : "Loading…", "muted history-loading");
+  packLinks(itemPacks(row.item), preview);
 }
 
-function historyView() {
-  if (data.project.history_count == null) {
-    element("p", view, "Loading…", "muted");
-    return;
-  }
-  const days = historyPage?.days || [];
-  if (!days.length) element("p", view, historyPage?.has_problems ? "Not known" : "No closed items.", "muted");
-  for (const day of days) {
-    const card = element("section", folding(view, "history:" + day.id, day.label, day.rows.length, "muted", true), null, "day");
-    if (!folded) element("h2", card, day.label);
-    for (const row of day.rows) {
-      const style = ["dropped", "removed"].includes(row.outcome) ? "it off" : "it";
-      const node = row.address && historyPage?.unavailable === row.address
-        ? element("div", card, null, style)
-        : opener(card, "history:" + row.id, null, undefined, style, row.address);
-      node.append($("#kind-" + row.kind).content.cloneNode(true));
-      const text = element("span", node);
-      element("b", text, row.title);
-      const second = [row.inside, row.packs?.length && count(row.packs.length, "artifact")].filter(Boolean).join(" · ");
-      if (second) element("small", text, second);
-      if (row.outcome !== "done") element("span", element("span", node, null, "stt"), row.outcome);
-    }
-  }
+const rangeEditor = element("div", view, null, "history-range");
+rangeEditor.hidden = true;
+const dateInputs = ["From", "To"].map((label, index) => {
+  const input = element("input", element("label", rangeEditor, label));
+  input.type = "date";
+  // Typing a year passes 0002, 0020 and 0202. They are not valid yet, so the list waits for the whole year.
+  input.min = "1000-01-01";
+  input.max = "9999-12-31";
+  input.dataset.id = "date:" + index;
+  input.oninput = applyRange;
+  return input;
+});
+
+function matchesList(row) {
+  if (listFilter !== "custom") return row.tags.includes(listFilter);
+  const [from, to] = [...rangeDates].sort();
+  return from <= row.day && row.day <= to;
+}
+
+function closeFilteredPreview(rows, returnFocus = true) {
+  const row = rows.find(row => row.id === (addresses[0]?.root || addresses[0]?.id));
+  if (row && !matchesList(row)) closePanel(true, returnFocus);
+}
+
+function applyRange() {
+  const dates = dateInputs.map(input => input.validity.valid ? input.value : "");
+  if (!dates.every(Boolean)) return;
+  rangeDates = dates;
+  closeFilteredPreview(historyPage.rows || [], false);
+  draw();
 }
 
 function listView(page, name) {
   const filters = element("div", view, null, "list-filters");
   const rows = page.rows || [];
+  const history = name === "history";
   for (const filter of page.filters) {
     const node = button(filters, "filter:" + filter.id, filter.label, () => {
+      if (filter.id === "custom" && !rangeDates.length) rangeDates = [page.today, page.today];
       listFilter = filter.id;
-      const row = rows.find(row => row.id === (addresses[0]?.root || addresses[0]?.id));
-      if (row && !row.tags.includes(listFilter)) closePanel();
+      closeFilteredPreview(rows);
       draw();
       find("filter:" + filter.id)?.focus({preventScroll:true});
     });
     node.setAttribute("aria-pressed", String(filter.id === listFilter));
-    element("span", node, filter.count);
+    if (filter.count != null) element("span", node, filter.count);
   }
-  const list = element("div", element("div", view, null, "list-view"), null, "list-rows");
-  const visible = rows.filter(row => row.tags.includes(listFilter));
-  if (!visible.length) element("p", list, page.read_failed ? "Not known" : listFilter === "all" ? name === "goals" ? "No open goals" : "No open items" : "No matching items", "muted");
+  if (history && listFilter === "custom") {
+    if (rangeEditor.hidden) dateInputs.forEach((input, i) => { input.value = rangeDates[i] ?? page.today; });
+    rangeEditor.before(...[...view.children].filter(child => child !== rangeEditor && child !== packSearch));
+    rangeEditor.hidden = false;
+  }
+  const layout = element("div", view, null, "list-view");
+  if (history) layout.setAttribute("data-history", "");
+  const list = element("div", layout, null, "list-rows");
+  const visible = rows.filter(matchesList);
+  if (!visible.length) {
+    const unfiltered = history ? !rows.length : listFilter === "all";
+    const unknown = page.read_failed && (!history || !rows.length);
+    element("p", list, unknown ? "Not known" : unfiltered ? page.empty : "No matching items", "muted");
+  }
   let group = "", parent = list;
   for (const row of visible) {
     if (row.group && row.group !== group) {
       group = row.group;
       parent = element("section", list, null, "list-group");
-      element("small", element("h2", parent, group), visible.filter(item => item.group === group).length);
+      if (row.day) parent.dataset.day = row.day;
+      element("small", element("h2", parent, row.group_label || group), row.group_date || visible.filter(item => item.group === group).length);
     }
-    const source = name + ":" + row.id;
+    const source = history ? row.id : name + ":" + row.id;
     const node = button(parent, source, null, () => {
       if ((addresses[0]?.root || addresses[0]?.id) === row.id) return closePanel();
       previewScroll = 0;
       openDetail({id:row.id, place:row.place, source});
       remember();
       find("close-preview")?.focus({preventScroll:true});
-    }, "it" + (name === "goals" ? " goal-state " + row.mark : ""));
+    }, "it" + (name === "goals" ? " goal-state " + row.mark : row.value === "removed" ? " off" : ""));
     node.setAttribute("aria-expanded", "false");
     node.append($("#kind-" + row.mark).content.cloneNode(true));
     const text = element("span", node);
@@ -1170,23 +1174,40 @@ function listView(page, name) {
 
 function drawListPreview(page, render, previousPreview) {
   const address = addresses[0], list = view.querySelector(".list-view");
-  if (!address || !list) return true;
+  if (!address || !list || !page) return true;
   const goals = render === goalsPreview;
-  const opened = page.preview && (goals ? page.requested === address.id : page.preview.id === address.id) ? page.preview : null;
-  const root = goals ? opened?.id || address.root || address.id : address.id;
-  if (goals && opened) {
+  const history = render === historyPreview;
+  const missing = history && address.place && page.unavailable === address.place;
+  const failed = history && address.place && page.failed === address.place;
+  const keepPreview = previousPreview?.dataset.row === address.id;
+  const listed = page.preview && (goals ? page.requested === address.id : page.preview.id === address.id) ? page.preview : null;
+  const root = goals ? listed?.id || address.root || address.id : address.id;
+  if (goals && listed) {
     address.root = root;
     address.source = "goals:" + root;
   }
-  const row = page.rows?.find(row => row.id === root);
+  const row = missing ? undefined : page.rows?.find(row => row.id === root) ||
+    (history && address.place ? page.rows?.find(row => row.place === address.place && (root === "history:" || !row.legacy)) : undefined);
+  const opened = history ? row : listed;
+  if (history && row) {
+    address.id = address.source = row.id;
+    remember();
+  }
   const old = list.querySelector(".list-preview");
-  if ((!row && !(goals && opened)) || (goals && page.requested === address.id && !opened)) {
-    if (page.read_failed || (goals && page.requested !== address.id)) {
-      if (previousPreview?.dataset.row === address.id) list.append(previousPreview);
+  if ((failed && keepPreview) || (!row && !(goals && opened)) || (goals && page.requested === address.id && !opened)) {
+    if (!missing && (page.read_failed || (goals && page.requested !== address.id))) {
+      if (keepPreview) {
+        list.append(previousPreview);
+        if (failed) {
+          const message = previousPreview.querySelector(".history-loading") || element("p", previousPreview, null, "muted history-loading");
+          message.textContent = page.problem;
+          find(address.source)?.setAttribute("aria-expanded", "true");
+        }
+      }
       return true;
     }
     closePanel(false);
-    setNotice("That item is no longer available.");
+    setNotice(history ? "The item is no longer shown." : "That item is no longer available.");
     return false;
   }
   if (old) list.removeChild(old);
@@ -1200,7 +1221,7 @@ function drawListPreview(page, render, previousPreview) {
   preview.setAttribute("aria-label", title);
   button(preview, "close-preview", "×", () => closePanel(), "list-close").setAttribute("aria-label", "Close preview");
   element("h2", preview, title);
-  if (opened) render(preview, address.id, opened);
+  if (opened) render(preview, opened, address.id);
   else element("p", preview, "Loading…", "muted");
   preview.scrollTop = previewScroll;
   if (goals && opened && previousPreview?.dataset.target !== address.id && address.id !== root) {
@@ -1211,7 +1232,7 @@ function drawListPreview(page, render, previousPreview) {
   return true;
 }
 
-function backlogPreview(preview, id, opened) {
+function backlogPreview(preview, opened) {
   element("p", preview, "Parked " + opened.day, "muted");
   for (const {label, text} of opened.sections || []) {
     if (!text?.parts?.length) continue;
@@ -1219,10 +1240,10 @@ function backlogPreview(preview, id, opened) {
     formattedText(label === "Your words" ? element("div", preview, null, "list-quote") : preview, text);
   }
   if (opened.error) element("p", preview, opened.error, "muted");
-  packLinks(itemPacks(id.slice("backlog:".length)), preview);
+  packLinks(itemPacks(opened.id.slice("backlog:".length)), preview);
 }
 
-function goalsPreview(preview, id, opened) {
+function goalsPreview(preview, opened, id) {
   element("p", preview, opened.kind + " · " + opened.status, "muted");
   if (opened.description) element("p", preview, opened.description);
   for (const [label, text] of [["Why it is paused", opened.pause], ["Waiting for", opened.waiting]]) {
@@ -1257,7 +1278,7 @@ function goalsPreview(preview, id, opened) {
 
 function pageView(group, page) {
   const heading = element("header", view);
-  if (page === "backlog" || page === "goals") {
+  if (page === "backlog" || page === "goals" || page === "history") {
     button(heading, "list-parent", group.name, () => choose(groupId(group)), "list-parent");
     element("h1", heading, pageNames[page], "list-heading");
   } else element("b", heading, group.name + " › " + pageNames[page], "project");
@@ -1268,7 +1289,8 @@ function pageView(group, page) {
   if (data.project?.id !== group.id || !projectView) return;
   const {goals_page, backlog} = projectView;
   if (page === "history") {
-    historyView();
+    if (historyPage) listView(historyPage, page);
+    else element("p", view, "Loading…", "muted");
     return;
   }
   if (page === "backlog") {
@@ -1597,7 +1619,8 @@ function draw() {
     summary.append(...[...current.childNodes].map(child => child.cloneNode(true)));
     summary.setAttribute("aria-label", current.getAttribute("aria-label"));
   }
-  for (const child of [...view.children]) if (child !== packSearch) view.removeChild(child);
+  for (const child of [...view.children]) if (child !== packSearch && child !== rangeEditor) view.removeChild(child);
+  if (page !== "history" || listFilter !== "custom") rangeEditor.hidden = true;
   packSearch.hidden = !(group && page === "artifacts" && artifacts?.owner === groupKey.replace(/^project:/, ""));
   view.className = "";
   packCard = packEmpty = null;
@@ -1608,7 +1631,7 @@ function draw() {
   } else if (group) focusView(group);
   else allWork();
   if (!drawPanel(previousPreview)) focus = selection;
-  if (focus && (focus !== "pack-search" || packSearch.hidden)) restoreFocus(find(focus === "pack-search" ? selection : focus));
+  if (focus && !dateInputs.includes(document.activeElement) && (focus !== "pack-search" || packSearch.hidden)) restoreFocus(find(focus === "pack-search" ? selection : focus));
   main.scrollTop = top;
   nav.scrollTop = offset;
   if (current && current.dataset.id !== markedPage) {
@@ -1673,7 +1696,7 @@ document.addEventListener("keydown", event => {
     choose(selection.includes("/") ? selection.split("/")[0] : "all");
     restoreFocus();
   }
-  if (!key.startsWith("Arrow")) return;
+  if (!key.startsWith("Arrow") || document.activeElement.type === "date") return;
   event.preventDefault();
   const active = document.activeElement;
   const current = active.closest(".pack-row")?.querySelector(".pack-open") || active;
@@ -1850,6 +1873,7 @@ async function openView() {
   const code = opening.get("code"), current = ++attempt;
   key = null;
   listFilter = "all";
+  rangeEditor.hidden = true;
   packSearch.value = "";
   quota = null;
   quotaDue = 0;
@@ -1875,6 +1899,11 @@ async function openView() {
   if (!tab) return;
   ({key, by, selection} = tab);
   followDetail(opening.get("place") || tab.place);
+  if (!opening.has("place") && tab.row?.startsWith("history:") && selection.endsWith("/history")) {
+    addresses.splice(0, addresses.length, {id:tab.row, place:tab.place, source:tab.row});
+  }
+  listFilter = tab.listFilter || (selection.endsWith("/history") ? "week" : "all");
+  rangeDates = tab.rangeDates || [];
   previous = null;
   remember();
   setStatus("Loading…");

@@ -1,20 +1,36 @@
 import json
 from calendar import day_name, month_name
 from collections import Counter
+from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta
+from datetime import date, datetime
 from itertools import groupby
 from operator import itemgetter
-from typing import Literal
 
-from legion.console import Cell, Lines, View
-from legion.console._box import Box
+from legion.console import Cell
+from legion.console._box import Box, ListFilter
 from legion.console._box_row import BoxRow
 from legion.console._cell import CellRole
 from legion.core._strategy_models import ClosedItem
-from legion.reports._dashboard_artifacts import PacksByItem, pack_links, pack_notes
+from legion.reports._dashboard_artifacts import PacksByItem
+from legion.reports._dashboard_lists import (
+    ListRow,
+    list_empty,
+    list_filters,
+    list_preview,
+    write_day,
+)
+from legion.reports._dashboard_roadmap import list_badge
 from legion.services.dashboard._models import ProjectDetails
 from legion.services.strategy import _history
+
+HISTORY_EMPTY = "No closed items."
+_KIND_MARKS = {
+    "goal": Cell("◎ ", role="goal"),
+    "milestone": Cell("⚑ ", role="milestone"),
+    "task": Cell("☑ ", role="task"),
+    "backlog": Cell("▤ ", role="backlog"),
+}
 
 
 @dataclass(frozen=True)
@@ -23,82 +39,84 @@ class MarkdownText:
     role: CellRole | None = None
 
 
-@dataclass(frozen=True)
-class HistoryRow:
-    id: str
-    kind: Literal["goal", "milestone", "task", "backlog"]
-    title: str
-    outcome: str
-    when: str
-    inside: str
-    why: str
-    address: str
+@dataclass(kw_only=True)
+class HistoryRow(ListRow):
+    item: str
+    day: str
+    group_label: str
+    group_date: str
+    meta: str
+    fallback: list[Cell]
     legacy: bool
-    packs: list[dict[str, str]]
 
 
-@dataclass(frozen=True)
-class HistoryDay:
-    id: str
-    label: str
-    rows: list[HistoryRow]
-
-
-# The day and time on the owner's clock. A row of an old table has its saved day only.
 def _placed(item: ClosedItem) -> tuple[str, float, ClosedItem]:
-    if item.finished is None:
-        return item.date, 0, item
-    local = item.finished.astimezone()
+    recorded = item.finished or (datetime.fromisoformat(item.closed) if item.closed else None)
+    if recorded is None:
+        return item.date, float("-inf"), item
+    local = recorded.astimezone()
     return local.date().isoformat(), local.timestamp(), item
 
 
-def _day_words(day: str, today: date) -> tuple[str, str]:
-    when = date.fromisoformat(day)
-    written = f"{when.day} {month_name[when.month]} {when.year}"
-    if when == today:
-        return "Today", written
-    if when == today - timedelta(days=1):
-        return "Yesterday", written
-    year = "" if when.year == today.year else f" {when.year}"
-    return f"{day_name[when.weekday()]}, {when.day} {month_name[when.month]}{year}", written
+def history_filters(rows: Sequence[ListRow]) -> list[ListFilter]:
+    return list_filters(rows, {"today": "Today", "yesterday": "Yesterday", "week": "Week", "all": "All", "custom": "Custom range"}, without_count="custom")
 
 
-def history_days(details: ProjectDetails, packs: PacksByItem, today: date) -> list[HistoryDay]:
-    days: list[HistoryDay] = []
+def history_rows(details: ProjectDetails, today: date, content: Sequence[Cell | MarkdownText] = ()) -> list[HistoryRow]:
     if details.history is None:
-        return days
+        return []
+    opened = details.history.opened
+    headings = {line.text for line in content if isinstance(line, Cell) and line.role == "strong"}
     seen: Counter[str] = Counter()
+    rows = []
     newest = sorted(map(_placed, details.history.items), key=itemgetter(0, 1), reverse=True)
     for day, placed in groupby(newest, key=itemgetter(0)):
-        label, written = _day_words(day, today)
-        rows = []
+        when = date.fromisoformat(day)
+        age = (today - when).days
+        label = "Today" if age == 0 else "Yesterday" if age == 1 else day_name[when.weekday()]
+        tags = ("all",) + (("week",) if 0 <= age < 7 else ()) + (("today",) if age == 0 else ("yesterday",) if age == 1 else ())
+        written = write_day(when, today, relative=False)
         for _, _, item in placed:
-            identity = json.dumps([item.kind, item.id, item.date, item.file, item.title, item.closed, item.parent])
+            identity = json.dumps([item.kind, item.id, item.date, item.file, item.title, item.closed, item.parent, item.why if not item.closed else ""])
             seen[identity] += 1
-            linked = packs.get(item.id, [])
-            if item.kind == "milestone":
-                linked = [*linked, *(pack for key, group in packs.items() if key.startswith(f"{item.id}/") for pack in group)]
+            name = item.file.removeprefix("history/") if item.file else ""
+            legacy = item.closed is None
+            outcome = _outcome(item.outcome)
+            tally = item.finished.astimezone().strftime("%H:%M") if item.finished else ""
+            description = item.why if item.why != _history.NOT_RECORDED else ""
+            result_heading = _FACT_LABELS["reason" if outcome == "removed" else "result"]
+            kind = "Backlog item" if item.kind == "backlog" else item.kind.title()
+            covered = not legacy and opened and name == opened.name and result_heading in headings
             rows.append(
                 HistoryRow(
-                    id=f"{identity}:{seen[identity]}",
-                    kind=item.kind,
+                    id=f"history:{identity}:{seen[identity]}",
+                    item=item.id,
+                    place=f"{details.id}/history/{name}" if name else "",
+                    mark=item.kind,
                     title=item.title,
-                    outcome=item.outcome,
-                    when=written,
-                    inside=item.inside,
-                    why=item.why,
-                    address=f"{details.id}/history/{item.file.removeprefix('history/')}" if item.file else "",
-                    legacy=item.closed is None,
-                    packs=linked,
+                    subtitle=description or item.inside,
+                    value=outcome,
+                    tally=tally,
+                    tags=tags,
+                    group=day,
+                    day=day,
+                    group_label=label,
+                    group_date=written,
+                    meta=" · ".join([kind, outcome, tally or write_day(when, today, relative=False, with_year=True)]),
+                    fallback=[Cell(result_heading, role="strong"), Cell(description)] if description and not covered else [],
+                    legacy=legacy,
                 )
             )
-        days.append(HistoryDay(day, label, rows))
-    return days
+    return rows
+
+
+def _outcome(value: str) -> str:
+    return "removed" if value in ("dropped", "removed") else value or "done"
 
 
 _FACT_LABELS = {
     "result": "What came out",
-    "reason": "Why it was dropped",
+    "reason": "Why it was removed",
     "description": "Description",
     "finished": "Finished",
     "waitingOn": "Waiting on",
@@ -110,17 +128,23 @@ _PRESENTED_FACTS = {*_FACT_LABELS, "id", "kind", "title", "outcome", "closed", "
 
 def _fact_lines(facts: dict[str, object]) -> list[Cell | MarkdownText]:
     shown: list[Cell | MarkdownText] = []
-    for key, label in _FACT_LABELS.items():
+    removed = facts.get("outcome") in ("dropped", "removed")
+    for key, default_label in _FACT_LABELS.items():
         value = facts.get(key)
         if not isinstance(value, str) or value == _history.NOT_RECORDED:
             continue
+        label = default_label
+        if removed and key == "result":
+            if facts.get("reason") not in (None, "", _history.NOT_RECORDED):
+                continue
+            label = _FACT_LABELS["reason"]
         if key == "finished":
             if value == facts.get("closed"):
                 continue
             try:
                 at = datetime.fromisoformat(value)
             except ValueError:
-                pass
+                continue
             else:
                 value = f"{at.day} {month_name[at.month]} {at.year} at {at:%H:%M:%S} UTC"
         shown.append(Cell(label, role="strong"))
@@ -144,6 +168,7 @@ def _story(heading: str, header: list[str], body: list[str]) -> list[Cell | Mark
     facts: dict[str, object] = {}
     extra = []
     words = []
+    notes = []
     for line in header:
         try:
             key, value = _history.read_fact(line.removeprefix("- "))
@@ -154,25 +179,30 @@ def _story(heading: str, header: list[str], body: list[str]) -> list[Cell | Mark
             facts[key] = value
         else:
             extra.append(Cell(line))
+    shown_headings = {f"## {_FACT_LABELS[key]}" for key in facts if key in _FACT_LABELS}
     for line in body:
         if line.startswith(">"):
             words.append(line[1:].removeprefix(" "))
-        elif line and line not in (_history.OWNER_HEADING, f"# {facts.get('title')}"):
-            extra.append(Cell(line))
+        elif line not in (_history.OWNER_HEADING, f"# {facts.get('title')}") and line not in shown_headings:
+            notes.append(line)
 
     shown: list[Cell | MarkdownText] = []
     if heading:
         outcome = facts.get("outcome")
-        shown.append(Cell(f"{heading} · {outcome}" if outcome else heading, role="strong"))
+        shown.append(Cell(f"{heading} · {_outcome(outcome)}" if isinstance(outcome, str) and outcome else heading, role="strong"))
     shown.extend(_fact_lines(facts))
     if words and words != [_history.NOT_RECORDED]:
         shown.extend([Cell("Your words", role="strong"), MarkdownText("\n".join(words), role="owner")])
+    if note := "\n".join(notes).strip():
+        extra.append(MarkdownText(note))
     return [*shown, *extra]
 
 
 def history_lines(text: str) -> list[Cell | MarkdownText]:
     lines = [line.removesuffix("\r") for line in text.split("\n")]
     if lines[:2] != ["---", _history.MARK]:
+        return [MarkdownText("\n".join(lines))]
+    if "---" not in lines[2:]:
         return [MarkdownText("\n".join(lines))]
     closing = lines.index("---", 2)
     body = lines[closing + 1 :]
@@ -206,39 +236,51 @@ def history_detail(details: ProjectDetails) -> list[Cell | MarkdownText]:
     return history_lines(opened.text) if opened and opened.text is not None else []
 
 
-def history_boxes(details: ProjectDetails, packs: PacksByItem, today: date) -> list[Box]:
-    opened = details.history.opened if details.history else None
-    content: list[Cell] = []
-    for line in history_detail(details):
+def _terminal_story(lines: Sequence[Cell | MarkdownText]) -> list[Cell]:
+    body: list[Cell] = []
+    for line in lines:
         if isinstance(line, MarkdownText):
-            content.extend(Cell(text, role=line.role) for text in line.text.split("\n"))
+            text = f"“{line.text}”" if line.role == "owner" else line.text
+            body.extend(Cell(part, role=line.role) for part in text.split("\n"))
         else:
-            content.append(line)
-    boxes = []
-    for day in history_days(details, packs, today):
-        entries = []
-        for item in day.rows:
-            gone = item.outcome in ("dropped", "removed")
-            title = Cell(parts=[Cell(item.kind, role=item.kind), Cell("  "), Cell(item.title, role="muted" if gone else None)])
-            state = Cell(item.outcome, role="muted") if item.outcome != "done" else Cell()
-            notes = [Cell(item.inside, role="muted")] if item.inside else []
-            notes.extend(pack_notes(item.packs))
-            loaded = opened is not None and item.address == f"{details.id}/history/{opened.name}"
-            if loaded and opened and opened.problem:
-                entries.append(BoxRow(title, state, notes, id=item.id))
-                continue
-            body = [Cell(item.why)] if item.why and (item.legacy or not loaded) else []
-            if loaded:
-                body.extend(content)
-            elif item.address:
-                body.append(Cell("Loading…"))
-            panel = View(
-                [
-                    Lines([Cell(item.kind.title(), role="muted"), Cell(item.title, role="strong"), Cell(f"{item.outcome} · {item.when}", role="muted")]),
-                    *pack_links(item.packs),
-                    Lines(body),
-                ]
+            if line.role == "strong" and body and body[-1].text:
+                body.append(Cell())
+            body.append(line)
+    return body
+
+
+def history_box(details: ProjectDetails, packs: PacksByItem, today: date) -> Box:
+    opened = details.history.opened if details.history else None
+    content = history_detail(details)
+    rows = history_rows(details, today, content)
+    entries = []
+    for row in rows:
+        gone = row.value == "removed"
+        mark = _KIND_MARKS[row.mark]
+        loaded = opened is not None and row.place == f"{details.id}/history/{opened.name}"
+        story: list[Cell | MarkdownText] = [Cell(row.meta, role="muted"), *row.fallback]
+        if loaded:
+            story.extend(content or ([Cell(opened.problem, role="muted")] if opened and opened.problem else []))
+        elif row.place:
+            story.append(Cell("Loading…"))
+        panel = None if loaded and opened and opened.missing else list_preview(row.title, _terminal_story(story), packs.get(row.item, []), repeat_cut_title=True)
+        entries.append(
+            BoxRow(
+                Cell(row.title, role="quiet" if gone else None),
+                Cell(row.value, role="muted"),
+                [Cell("  " + row.subtitle, role="muted")],
+                id=row.id,
+                detail=panel,
+                context=row.place,
+                mark=Cell(mark.text, role="quiet") if gone else mark,
+                fit_notes=True,
+                tags=row.tags,
+                group=row.group_label,
+                group_date=row.group_date,
+                day=row.day,
+                note_value=Cell(row.tally, role="muted"),
             )
-            entries.append(BoxRow(title, state, notes, id=item.id, detail=panel, context=item.address))
-        boxes.append(Box(f"history:{day.id}", Cell(day.label), entries))
-    return boxes
+        )
+    problems = details.history.problems if details.history else []
+    empty = "Loading…" if details.history is None else list_empty(HISTORY_EMPTY, bool(problems))
+    return Box("history", Cell("History"), entries or [BoxRow(Cell(empty, role="muted"))], list_badge(len(entries), problems), filters=history_filters(rows), default_filter="week")

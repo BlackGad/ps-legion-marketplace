@@ -24,9 +24,16 @@ from legion.host._text_parts import file_parts, markdown_parts
 from legion.reports._answer import Answer
 from legion.reports._dashboard import DashboardReport
 from legion.reports._dashboard_artifacts import artifact_rows, document_rows, packs_by_item
-from legion.reports._dashboard_history import MarkdownText, history_days, history_detail
 from legion.reports._dashboard_goals import goal_preview, goals_page
+from legion.reports._dashboard_history import (
+    HISTORY_EMPTY,
+    MarkdownText,
+    history_detail,
+    history_filters,
+    history_rows,
+)
 from legion.reports._dashboard_lists import backlog_page, backlog_preview
+from legion.reports._dashboard_needs import need_summary
 from legion.reports._dashboard_roadmap import ROLES, list_badge, project_display
 from legion.reports._dashboard_view import (
     GUARDIAN_REPAIR_DETAIL,
@@ -36,7 +43,6 @@ from legion.reports._dashboard_view import (
     quiet_ids,
 )
 from legion.reports._dashboard_work import WorkCells, browser_work
-from legion.reports._dashboard_needs import need_summary
 from legion.reports._limits import LimitsReport
 from legion.reports._limits_view import (
     RESET_COUNTDOWN,
@@ -68,7 +74,7 @@ _EMPTY_DISPLAY_VALUES = (None, "", [], {})
 
 def _display_json(value: object) -> JsonValue:
     if isinstance(value, MarkdownText):
-        return {"parts": markdown_parts(value.text)}
+        return {"parts": markdown_parts(value.text), **({"role": value.role} if value.role else {})}
     if is_dataclass(value) and not isinstance(value, type):
         shown = {}
         for field in fields(value):
@@ -364,16 +370,21 @@ class DashboardDoor:
             }
             if details.history is not None:
                 opened = details.history.opened
+                content = history_detail(details)
+                rows = history_rows(details, today, content)
                 display["history"] = {
-                    "days": history_days(details, packs, reading.data.read_at.astimezone().date()),
+                    "rows": rows,
+                    "filters": history_filters(rows),
+                    "today": today.isoformat(),
+                    "empty": HISTORY_EMPTY,
                     "badge": list_badge(len(details.history.items), details.history.problems),
-                    "has_problems": bool(details.history.problems),
+                    "read_failed": bool(details.history.problems or (opened and opened.problem and not opened.missing)),
                     "unavailable": place if opened and opened.missing else None,
                     "failed": place if opened and opened.problem and not opened.missing else None,
                     "problem": opened.problem if opened and not opened.missing else None,
                     "opened": {
                         "address": place,
-                        "lines": history_detail(details),
+                        "lines": content,
                     }
                     if opened and not opened.problem
                     else None,

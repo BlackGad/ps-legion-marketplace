@@ -7,6 +7,7 @@ import shutil
 import sqlite3
 import subprocess
 import sys
+import time
 import webbrowser
 from collections.abc import Callable, Iterable, Iterator
 from concurrent.futures import ThreadPoolExecutor
@@ -64,7 +65,7 @@ from legion.host._service_state import ServiceState
 from legion.mcp._context_view import read_context
 from legion.mcp._paging import Page
 from legion.reports._dashboard import DashboardGroup, DashboardReport
-from legion.reports._dashboard_history import history_days, history_lines
+from legion.reports._dashboard_history import history_lines, history_rows
 from legion.reports._dashboard_roadmap import CLOSING_STEPS
 from legion.reports._report import ReportError
 from legion.services.artifacts import _project_docs
@@ -200,7 +201,7 @@ def test_history_page_reads_one_list_and_shows_only_the_opened_text(tmp_path: Pa
     assert any(entry.id == f"project:{address}" and entry.badge.text == "2" for entry in book.entries)
     page = book.view(f"project:{address}")
     drawing = drawn_view(page)
-    for text in ("Saturday, 14 March 2020", "Saturday, 4 January 2020", "goal  Spring shop", "goal  Winter shop", "dropped", "1 milestone"):
+    for text in ("├─ Saturday 14 March 2020", "├─ Saturday 4 January 2020", "◎ Spring shop", "◎ Winter shop", "removed", "1 milestone"):
         assert text in drawing
     assert drawing.index("Spring shop") < drawing.index("Winter shop")
     assert "Private words" not in drawing
@@ -215,7 +216,8 @@ def test_history_page_reads_one_list_and_shows_only_the_opened_text(tmp_path: Pa
     grid = next(piece for piece in detail_book.view(f"project:{address}").pieces if isinstance(piece, BoxGrid))
     note = next(row.detail for column in grid.columns for box in column for row in box.rows if row.context == entry)
     assert note is not None
-    assert "## Old note\n\n<img> https://example.invalid" in drawn_view(note)
+    assert "## Old note" in drawn_view(note)
+    assert "<img> https://example.invalid" in drawn_view(note)
     assert "This file is no longer in the history." in json.dumps(browser_read(place, f"{address}/invented.md"))
     (folder / modern).write_text("---\nlegion-history: bad\n", encoding="utf-8")
     damaged = browser_read(place, f"{address}/{modern}")
@@ -252,9 +254,10 @@ def test_history_goal_reads_in_plain_words(place: DashboardHome) -> None:
     assert row.detail is not None
     panel = drawn_view(row.detail)
     for label in (
-        "done · 19 July 2026",
+        "Goal · done · " + datetime(2026, 7, 19, 10, tzinfo=UTC).astimezone().strftime("%H:%M"),
         "What came out",
-        "Orders get a receipt.\nCustomers can track it.",
+        "Orders get a receipt.",
+        "Customers can track it.",
         "GitHub 142",
         "Came from the backlog",
         'customField: "Keep this text"',
@@ -262,8 +265,8 @@ def test_history_goal_reads_in_plain_words(place: DashboardHome) -> None:
         "Receipt delivery · done",
         "18 July 2026 at 10:20:30 UTC",
         "1 Sign-up field · done",
-        "Old gallery · dropped",
-        "Why it was dropped",
+        "Old gallery · removed",
+        "Why it was removed",
         "The new gallery is ready.",
     ):
         assert label in panel
@@ -290,21 +293,65 @@ def test_history_days_follow_the_day_the_work_was_finished(tmp_path: Path) -> No
         [
             ("Just after midnight", "2020-12-30T00:05", "2021-01-05T12:00"),
             ("Just before midnight", "2020-12-29T23:55", "2020-12-30T10:00"),
-            ("No finish time", "", "2020-12-29T12:00"),
+            ("No valid finish time", "2020-02-30T12:00:00Z", "2020-12-29T12:00"),
+            ("No finish time", "", "2020-12-29T11:00"),
+            ("Seventh day", "2020-12-24T12:00", "2020-12-30T12:00"),
+            ("Eighth day", "2020-12-23T12:00", "2020-12-30T12:00"),
             ("Filed late", "2020-12-20T12:00", "2020-12-30T12:00"),
             ("Last year", "2019-12-31T12:00", "2020-12-30T12:00"),
         ]
     ):
-        history_file(folder, number, title, local_time(filed), local_time(finished) if finished else "")
+        history_file(folder, number, title, local_time(filed), local_time(finished) if finished and not finished.endswith("Z") else finished)
     (folder / "goals-2020.md").write_text("| old | goal | Older row | - | 2020-12-29 | done | Shipped | - |\n", encoding="utf-8")
 
-    days = history_days(ProjectDetails.model_construct(id="shop", history=closed_list(tmp_path)), {}, date(2020, 12, 30))
-    assert [(day.label, [row.title for row in day.rows]) for day in days] == [
-        ("Today", ["Just after midnight"]),
-        ("Yesterday", ["Just before midnight", "No finish time", "Older row"]),
-        ("Sunday, 20 December", ["Filed late"]),
-        ("Tuesday, 31 December 2019", ["Last year"]),
+    reading = closed_list(tmp_path)
+    assert not reading.problems
+    rows = history_rows(ProjectDetails.model_construct(id="shop", history=reading), date(2020, 12, 30))
+    assert [row.tally for row in rows if row.day == "2020-12-29"] == ["23:55", "", "", ""]
+    assert list(dict.fromkeys(row.day for row in rows if "week" in row.tags)) == ["2020-12-30", "2020-12-29", "2020-12-24"]
+    assert [(row.group_label, row.title) for row in rows] == [
+        ("Today", "Just after midnight"),
+        ("Yesterday", "Just before midnight"),
+        ("Yesterday", "No valid finish time"),
+        ("Yesterday", "No finish time"),
+        ("Yesterday", "Older row"),
+        ("Thursday", "Seventh day"),
+        ("Wednesday", "Eighth day"),
+        ("Sunday", "Filed late"),
+        ("Tuesday", "Last year"),
     ]
+
+
+def test_history_week_uses_calendar_days_over_the_spring_clock_change(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def check() -> None:
+        before = local_time("2020-03-29T02:59")
+        after = local_time("2020-03-29T04:00")
+        if datetime.fromisoformat(after) - datetime.fromisoformat(before) != timedelta(minutes=1):
+            pytest.skip("The local clock does not spring forward at 03:00 on 29 March 2020")
+        folder = tmp_path / ".legion/state/history"
+        folder.mkdir(parents=True)
+        history_file(folder, 1, "Before the jump", before, before)
+        history_file(folder, 2, "After the jump", after, after)
+        history_file(folder, 3, "One day too old", local_time("2020-03-28T23:59"))
+        details = ProjectDetails.model_construct(id="shop", history=closed_list(tmp_path))
+        after_jump, before_jump, saturday = history_rows(details, date(2020, 4, 4))
+        assert after_jump.day == before_jump.day == "2020-03-29"
+        assert "week" in after_jump.tags
+        assert [after_jump.tally, before_jump.tally] == ["04:00", "02:59"]
+        assert saturday.day == "2020-03-28"
+        assert "week" not in saturday.tags
+
+    tzset = getattr(time, "tzset", None)
+    if tzset:
+        try:
+            with monkeypatch.context() as clock:
+                clock.setenv("TZ", "EET-2EEST,M3.5.0/3,M10.5.0/4")
+                tzset()
+                check()
+        finally:
+            tzset()
+    else:
+        check()
 
 
 def test_history_keeps_the_good_rows_beside_an_impossible_date(place: DashboardHome) -> None:
@@ -369,8 +416,10 @@ def test_live_history_keeps_failed_details_until_the_file_is_deleted(place: Dash
                 pipe.send_text("\x1b[B\r")
                 see("History")
                 pipe.send_text("\x1b[D" + "\x1b[B" * 4 + "\r")
-                see("Saturday, 14 March 2020")
-                pipe.send_text("\x1b[C\x1b[C\r")
+                see("[Week 0]")
+                pipe.send_text("\x1b[C")
+                see("Saturday 14 March 2020")
+                pipe.send_text("\r")
                 see("Prices are up to date.")
                 file.write_text("---\nlegion-history: broken\n", encoding="utf-8")
                 see("History 3")
@@ -378,7 +427,7 @@ def test_live_history_keeps_failed_details_until_the_file_is_deleted(place: Dash
                 file.unlink()
                 see("The item is no longer shown.")
                 see("Receipts")
-                pipe.send_text("\x1b[C\x1b[B\x1b[B\r")
+                pipe.send_text("\x1b[B" * 3 + "\r")
                 see("Signed at the end")
             finally:
                 pipe.send_text("\x03")
@@ -2890,7 +2939,35 @@ def test_terminal_goal_preview_at_100_columns(place: DashboardHome, monkeypatch:
         visiting.result()
 
 
-def test_words_reasons_and_history_arrive_as_formatted_parts(place: DashboardHome) -> None:
+def test_terminal_history_keeps_an_invalid_date_and_applies_the_sorted_range(place: DashboardHome, monkeypatch: pytest.MonkeyPatch) -> None:
+    shop = place.project("shop")
+    folder = shop / ".legion/state/history"
+    folder.mkdir(parents=True)
+    (folder / "goals-2020.md").write_text(
+        "| first | goal | In range | - | 2020-03-01 | done | Shipped | - |\n| second | goal | Out of range | - | 2020-02-28 | done | Filed | - |\n",
+        encoding="utf-8",
+    )
+
+    def check(pipe: PipeInput, see: Callable[[str], list[str]]) -> None:
+        pipe.send_text("\x1b[D\x1b[B\r")
+        see("[Week 0]")
+        see("All 2")
+        pipe.send_text("\x1b[C\x1b[C\r\x1b[3~2020-03-02\r2020-02-30\r")
+        invalid = see("[To 2020-02-30▏]")
+        assert any("Out of range" in line for line in invalid)
+        pipe.send_text("\x7f\x7f29\r")
+        applied = see("From 2020-02-29")
+        assert any("In range" in line for line in applied)
+        assert not any("Out of range" in line for line in applied)
+        pipe.send_text("\r")
+        preview = see("What came out")
+        assert any("In range" in line and "╭─" in line for line in preview)
+
+    terminal_artifacts(place, monkeypatch, "shop", check)
+
+
+@pytest.mark.parametrize("history_fact", ["reason", "result"])
+def test_words_reasons_and_history_arrive_as_formatted_parts(place: DashboardHome, history_fact: str) -> None:
     assert owner_words_display(place, "# Plan\n\n- One\n- Two\n\n| A | B |\n| --- | --- |\n| ~~old~~ | new |") == {
         "parts": [
             ["h4", None, "Plan"],
@@ -2907,16 +2984,16 @@ def test_words_reasons_and_history_arrive_as_formatted_parts(place: DashboardHom
     name = "20260719-1000-backlog-idea.md"
     (folder / name).write_text(
         f'---\nlegion-history: 1\nkind: "backlog"\nid: "{identifier}"\ntitle: "Idea"\noutcome: "dropped"\n'
-        'closed: "2026-07-19T10:00:00Z"\nreason: "**Dropped reason**"\nparkedBecause: "*Parked reason*"\n---\n> # Owner heading\n',
+        f'closed: "2026-07-19T10:00:00Z"\n{history_fact}: "**Dropped reason**"\nparkedBecause: "*Parked reason*"\n---\n> # Owner heading\n',
         encoding="utf-8",
     )
     assert browser_read(place, f"{key}/history/{name}")["display"]["history"]["opened"]["lines"] == [
-        {"text": "Why it was dropped", "role": "strong"},
+        {"text": "Why it was removed", "role": "strong"},
         {"text": "**Dropped reason**"},
         {"text": "Why it was parked", "role": "strong"},
         {"parts": [["p", None, ["em", None, "Parked reason"]]]},
         {"text": "Your words", "role": "strong"},
-        {"parts": [["h4", None, "Owner heading"]]},
+        {"parts": [["h4", None, "Owner heading"]], "role": "owner"},
     ]
 
 
@@ -3043,7 +3120,7 @@ def test_line_breaks_of_the_owner_stay(place: DashboardHome) -> None:
     }
 
 
-def test_the_terminal_shows_history_as_before(place: DashboardHome) -> None:
+def test_the_terminal_shows_history_words_before_artifacts(place: DashboardHome) -> None:
     shop = place.project("shop")
     artifact(shop, workItem=GOAL)
     folder = shop / ".legion/state/history"
@@ -3059,7 +3136,8 @@ def test_the_terminal_shows_history_as_before(place: DashboardHome) -> None:
     [panel] = [row.detail for column in grid.columns for box in column for row in box.rows]
     assert panel is not None
     text = drawn_view(panel)
-    assert text.index("Artifacts\nEvidence") < text.index("Why it was parked\n*Wait*\nsecond line\nYour words\n**Keep**\n\n- This")
+    words = ("Why it was parked", "*Wait*", "second line", "Your words", "**Keep**", "- This", "Artifacts", "Evidence")
+    assert [text.index(word) for word in words] == sorted(text.index(word) for word in words)
 
 
 PACK = "20260501-100200-a001"
@@ -3085,7 +3163,7 @@ def pack_history_panel(place: DashboardHome, shop: Path, name: str = "Shop work"
     address = f"{repo_key(shop)}/history"
     page = DashboardPage(report(place), color=False).read(address).view(f"project:{address}")
     rows = [row for grid in page.pieces if isinstance(grid, BoxGrid) for column in grid.columns for box in column for row in box.rows]
-    row = next(row for row in rows if any(name in part.text for part in row.label.parts))
+    row = next(row for row in rows if row.label.text == name)
     assert row.detail is not None
     return drawn_view(row.detail)
 
@@ -3143,14 +3221,15 @@ def test_a_work_item_lists_its_packs_after_it_is_closed(place: DashboardHome, ki
     assert pack.is_dir()
 
 
-def test_a_milestone_in_history_lists_the_packs_of_its_tasks(place: DashboardHome) -> None:
+def test_a_milestone_in_history_lists_only_its_own_packs(place: DashboardHome) -> None:
     shop = place.project("shop")
     artifact(shop, "Task evidence", workItem=f"{MILESTONE}/1")
     artifact(shop, "Milestone evidence", identifier="20260501-100300-a003", workItem=MILESTONE)
     archive_work(shop, "milestone", MILESTONE)
     (shop / ".legion/state/history/goals-2026.md").write_text(f"| {MILESTONE[:-1]} | milestone | Short ID | - | 2026-01-01 | done | - | - |\n", encoding="utf-8")
     panel = pack_history_panel(place, shop)
-    assert all(title in panel for title in ("Task evidence", "Milestone evidence"))
+    assert "Milestone evidence" in panel
+    assert "Task evidence" not in panel
     assert "evidence" not in pack_history_panel(place, shop, "Short ID")
 
 

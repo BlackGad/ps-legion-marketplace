@@ -30,3 +30,5 @@ class View:
     read_failed: bool = False
     failed_openers: frozenset[str] = frozenset()
     frame_title: str = ""
+    frame_tail: int = 0
+    repeat_cut_title: bool = False

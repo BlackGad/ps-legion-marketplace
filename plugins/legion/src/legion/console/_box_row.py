@@ -29,5 +29,7 @@ class BoxRow:
     search_text: str = ""
     tags: tuple[str, ...] = ()
     group: str = ""
+    group_date: str = ""
+    day: str = ""
     note_value: Cell = field(default_factory=Cell)
     columns: tuple[Cell, Cell] | None = None

@@ -330,14 +330,23 @@ class Renderer:
             console.push_theme(_PALETTE_THEME)
         return console
 
+    def _draw_frame(self, view: View, console: Console, outer_width: int, *, screen: bool) -> list[Text]:
+        width = outer_width - 4
+        inner = Renderer(width=width, selected=self.selected)
+        full_title = _text(view.frame_title, "box_title")
+        title = fitted(full_title, width - 7)
+        top = Text("╭─ ", _style.BORDER).append(title).append(" " + "─" * (width - title.cell_len - 7) + " Esc ─╮", _style.BORDER)
+        stop = len(view.pieces) - view.frame_tail
+        body = inner._draw_view(replace(view, frame_title="", pieces=view.pieces[:stop]), console, screen=screen)
+        if view.repeat_cut_title and title.plain != full_title.plain:
+            body = [*inner._wrap(_text(view.frame_title), console), Text(), *body]
+        bottom = Text("╰" + "─" * (outer_width - 2) + "╯", _style.BORDER)
+        tail = [Text(), *self._draw_view(View(view.pieces[stop:]), console, screen=screen)] if view.frame_tail else []
+        return [top, *(Text("│ ", _style.BORDER).append(padded(line, width)).append(" │", _style.BORDER) for line in body), bottom, *tail]
+
     def _draw_view(self, view: View, console: Console, *, screen: bool) -> list[Text]:
         if view.frame_title and self.width and self.width >= 14:
-            width = self.width - 4
-            inner = Renderer(width=width, selected=self.selected)
-            title = fitted(_text(view.frame_title, "box_title"), width - 7)
-            top = Text("╭─ ", _style.BORDER).append(title).append(" " + "─" * (width - title.cell_len - 7) + " Esc ─╮", _style.BORDER)
-            body = inner._draw_view(replace(view, frame_title=""), console, screen=screen)
-            return [top, *(Text("│ ", _style.BORDER).append(padded(line, width)).append(" │", _style.BORDER) for line in body), Text("╰" + "─" * (self.width - 2) + "╯", _style.BORDER)]
+            return self._draw_frame(view, console, self.width, screen=screen)
         lines: list[Text] = []
         headings: list[Text] = []
         previous = None

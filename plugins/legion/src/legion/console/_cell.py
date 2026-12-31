@@ -9,6 +9,7 @@ CellRole = Literal[
     "recent",
     "review",
     "muted",
+    "quiet",
     "low",
     "empty",
     "side",
