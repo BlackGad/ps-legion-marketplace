@@ -779,6 +779,7 @@ from `legion.services.limits.limit_probes`.
 | `LABEL: str` | Limits and login guidance | Short tool name. |
 | `TABLE_WINDOWS: list` | Default limits table | Three sequences of row window names for 5 hours, Week and Month. For example, `[["5h"], ["weekly"], []]` shows a short and weekly window. |
 | `WINDOW_SCOPES: dict` | Default limits table | Limit IDs map to allowed windows. A value of `None` allows every window for that ID. Rows without a limit ID always pass. `TABLE_WINDOWS` then selects the windows to display. |
+| `GROUP_BY_LIMIT_ID = True` (optional) | Limits table and remaining capacity | Show separate named rows when several scoped limit IDs share the same windows. Use the lowest percentage across groups, or `not known` if a group has no reading. |
 | `ARGUMENTS: tuple[str, ...]` | Probe | Arguments after the command. A local probe runs in a scratch folder with the account's profile selected and identity prefixes cleared. |
 | `FRAMED: bool` | Probe | `True` for `Content-Length` framed JSON, `False` for one JSON object per line. |
 | `read_pipe(pipe) -> Measurement` | Probe | `pipe.send(obj)` and `pipe.receive()` exchange JSON on standard output; error output is discarded. Raise `ProbeError(reason)`. |

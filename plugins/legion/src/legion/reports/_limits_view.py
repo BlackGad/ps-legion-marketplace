@@ -137,6 +137,18 @@ def _paid(row: LimitRow | None) -> Cell:
     return Cell(label, role="muted" if label in ("off", "no credits") else None)
 
 
+def _table_groups(report: AccountLimits) -> dict[str, AccountLimits]:
+    groups: dict[str, list[LimitRow]] = {}
+    display = load_limits(report.tool) if report.tool and any(row.limit_id for row in report.rows) else None
+    if display and getattr(display, "GROUP_BY_LIMIT_ID", False):
+        for row in report.rows:
+            if row.limit_id and row.limit_id in display.WINDOW_SCOPES:
+                groups.setdefault(row.limit_id, []).append(row)
+    if len(groups) < 2:
+        return {"": report}
+    return {name: report.model_copy(update={"rows": rows}) for name, rows in groups.items()}
+
+
 def _table_windows(report: AccountLimits, display: ModuleType) -> list[LimitRow | None]:
     windows: dict[str, LimitRow] = {}
     scopes = display.WINDOW_SCOPES
@@ -151,6 +163,10 @@ def remaining_capacity_cell(report: AccountLimits) -> Cell:
         display = load_limits(report.tool, "TABLE_WINDOWS", "WINDOW_SCOPES")
         *shorter, monthly = _table_windows(report, display)
         rows = [monthly] if monthly is not None else shorter
+        if getattr(display, "GROUP_BY_LIMIT_ID", False):
+            rows = [row for row in report.rows if row.limit_id in display.WINDOW_SCOPES]
+            if any(row.left == "unknown" for row in rows):
+                return Cell("not known", role="muted")
         left = [int(row.left.removesuffix("%")) for row in rows if row is not None and row.left.endswith("%")]
         if left:
             return Cell(parts=[_percentage(f"{min(left)}%"), Cell(" left", role="muted")])
@@ -167,7 +183,7 @@ def _mates(report: AccountLimits) -> list[str]:
     return [mate for mate in report.pool or [] if mate != report.account]
 
 
-def _block(report: AccountLimits, now: datetime, session: str, tools: dict[str, ToolDescriptor | None]) -> list[list[Cell]]:
+def _block(report: AccountLimits, group: str, now: datetime, session: str, tools: dict[str, ToolDescriptor | None]) -> list[list[Cell]]:
     empty = Cell()
     if (status := _subscription_status(report)) is not None:
         paid = Cell(mark="missing", role="muted") if report.state == "unlimited" else empty
@@ -177,7 +193,8 @@ def _block(report: AccountLimits, now: datetime, session: str, tools: dict[str, 
         cells = [_window(row, now, clock_only=index == 0) for index, row in enumerate(_table_windows(report, display))]
         cells.append(_paid(_paid_row(report)))
     descriptor = tools.get(report.tool)
-    account = account_cell(report.account, report.tool, descriptor, current=report.account == session)
+    name = f"{report.account} · {group}" if group else report.account
+    account = account_cell(name, report.tool, descriptor, current=report.account == session)
     mates = [account_cell(mate, report.tool, descriptor, current=mate == session, mate=True) for mate in _mates(report)]
     rows = [[replace(account, below=mates), *cells]]
     if report.reset_at is not None:
@@ -197,7 +214,7 @@ def limits_view(reports: list[AccountLimits], *, session: str = "", now: datetim
     if now is None:
         now = datetime.now(UTC)
     tools = account_tools(report.tool for report in reports)
-    blocks = [_block(report, now, session, tools) for report in _subscriptions(reports)]
+    blocks = [_block(part, group, now, session, tools) for report in _subscriptions(reports) for group, part in _table_groups(report).items()]
     legend = [Cell(f"Read at {now.astimezone():%H:%M}{SEPARATOR}left, and when it resets", role="muted")]
     if session and any(session in (report.pool or [report.account]) for report in reports):
         legend.extend([Cell(SEPARATOR), Cell(" this session", mark="current", role="muted")])
@@ -273,7 +290,10 @@ def browser_limits(reports: list[AccountLimits], now: datetime) -> list[BrowserS
         windows = []
         if status is None:
             display = load_limits(report.tool, "TABLE_WINDOWS", "WINDOW_SCOPES")
-            windows = [_browser_line(_HEADERS[index + 1], row, now, clock_only=index == 0) for index, row in enumerate(_table_windows(report, display)) if row is not None]
+            for group, part in _table_groups(report).items():
+                for index, row in enumerate(_table_windows(part, display)):
+                    if row is not None:
+                        windows.append(_browser_line(f"{group} {_HEADERS[index + 1]}".strip(), row, now, clock_only=index == 0))
         paid = _paid_row(report)
         subscriptions.append(
             BrowserSubscription(

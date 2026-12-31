@@ -13,6 +13,7 @@ if TYPE_CHECKING:
     from legion.services.limits.limit_probes._stdio import Stdio
 
 LABEL = "Antigravity"
+GROUP_BY_LIMIT_ID = True
 TABLE_WINDOWS = [["5h"], ["weekly"], []]
 WINDOW_SCOPES = {"Gemini Models": None, "Third-Party Models": None}
 ARGUMENTS = ("usage", "--json")
@@ -46,10 +47,13 @@ def read_pipe(pipe: Stdio) -> Measurement:
         fields = object_fields(group)
         name = fields.get("name")
         buckets = fields.get("buckets")
-        if buckets is None:
-            continue
-        if not identified(name) or not name.isprintable() or not isinstance(buckets, list):
+        if not identified(name) or not name.isprintable():
             raise ProbeError("unreadable reply")
+        if name == "Third-Party Models" and buckets == []:
+            continue
+        if not isinstance(buckets, list):
+            buckets = []
+        group_rows = []
         for bucket in buckets:
             fields = object_fields(bucket)
             window = fields.get("window")
@@ -57,9 +61,12 @@ def read_pipe(pipe: Stdio) -> Measurement:
                 continue
             fraction = number(fields.get("remaining_fraction"))
             if fraction is None or not 0 <= fraction <= 1:
-                raise ProbeError("unreadable reply")
+                continue
             used = 100 - round(100 * fraction)
-            rows.append(LimitRow(limit_id=name, window=window, used=f"{used}%", reset_at=instant(fields.get("reset_time"))))
+            group_rows.append(LimitRow(limit_id=name, window=window, used=f"{used}%", reset_at=instant(fields.get("reset_time"))))
+        if not group_rows and name in WINDOW_SCOPES:
+            group_rows = [LimitRow(limit_id=name, window=window, status="no readable windows") for window in ("5h", "weekly")]
+        rows.extend(group_rows)
     return Measurement(rows, time.time(), {})
 
 

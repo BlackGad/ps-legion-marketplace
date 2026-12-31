@@ -5,6 +5,9 @@ from pathlib import Path
 from unittest.mock import Mock
 
 import pytest
+from legion.console import Renderer
+from legion.reports._limits_view import limits_view, remaining_capacity_cell
+from legion.services.limits import AccountLimits
 from legion.core._plugin import tool_file
 from legion.core._skill_limits import load_limits
 from conftest import REPO
@@ -54,3 +57,40 @@ def test_limited_permissions() -> None:
     rules = settings["permissions"]
     assert set(rules["allow"]) == {f"read_file({run})", "read_file(/skills)", *(f"write_file({path})" for path in writes)}
     assert "--add-dir" not in args
+
+
+def quota_table(gemini: dict, third_party: dict) -> tuple[str, str]:
+    groups = [{"name": "Gemini Models", **gemini}, {"name": "Third-Party Models", **third_party}]
+    reply = {"status": "SUCCESS", "command": {"data": {"groups": groups}}}
+    rows = load_limits("agy").read_pipe(Mock(receive=lambda: reply)).rows
+    report = AccountLimits(account="agy-a", tool="agy", running=0, state="current", rows=rows)
+    output = StringIO()
+    renderer = Renderer(width=110)
+    renderer.write(limits_view([report]), output)
+    return output.getvalue(), renderer.inline([remaining_capacity_cell(report)])
+
+
+GEMINI = {"buckets": [{"window": "5h", "remaining_fraction": 0.97}, {"window": "weekly", "remaining_fraction": 1}]}
+
+
+@pytest.mark.parametrize("group", [{}, {"buckets": None}, {"buckets": []}, {"buckets": [{"window": "daily"}]}, {"buckets": [{"window": "weekly"}]}])
+def test_unknown_group(group: dict) -> None:
+    table, capacity = quota_table(group, {"buckets": [{"window": "5h", "remaining_fraction": 1}]})
+    assert any("Gemini Models" in line and "unknown" in line for line in table.splitlines())
+    assert any("Third-Party Models" in line and "100%" in line for line in table.splitlines())
+    assert capacity == "not known"
+
+
+def test_third_party_outside_plan() -> None:
+    table, capacity = quota_table(GEMINI, {"buckets": []})
+    assert "Gemini Models" not in table
+    assert "Third-Party Models" not in table
+    assert "97%" in table
+    assert capacity == "97% left"
+
+
+def test_spent_group() -> None:
+    table, capacity = quota_table(GEMINI, {"buckets": [{"window": "5h", "remaining_fraction": 0}]})
+    assert any("Gemini Models" in line and "97%" in line for line in table.splitlines())
+    assert any("Third-Party Models" in line and " 0%" in line for line in table.splitlines())
+    assert capacity.startswith("0%")
