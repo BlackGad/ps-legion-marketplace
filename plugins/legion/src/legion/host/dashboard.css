@@ -187,7 +187,7 @@ section:has(h2 button) { cursor:pointer }
 .limits .accs > span { display:flex; justify-content:space-between; align-items:center; gap:10px; font-size:13px; line-height:23px }
 .limits .pop .accs > span { padding-right:6px }
 .limits .accs .nm { display:flex; align-items:center; gap:8px; min-width:0 }
-.limits .accs em { font-style:normal; font-size:12px }
+.limits .accs em { flex:none; font-style:normal; font-size:12px }
 .limits .lb { display:grid; grid-template-columns:48px minmax(0,1fr) 44px; align-items:center; column-gap:6px; font-size:12.5px; line-height:16px; color:#8C9BAE; margin-top:3px }
 .limits .lb u { height:6px; border-radius:3px; background:#1C2C3F; text-decoration:none; overflow:hidden }
 .limits .lb u i { display:block; height:6px; border-radius:3px; background:#5CC98B }

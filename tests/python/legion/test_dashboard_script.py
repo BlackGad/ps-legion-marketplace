@@ -892,7 +892,7 @@ def test_subscription_box_in_chrome(tmp_path: Path) -> None:
 <script>
 const subscription = {
   name:"desk", heading:"Codex Business", key:"codex:pool:desk", color:"#5B8DEF",
-  accounts:[{name:"desk",kind:"local"}, ...Array.from({length:12}, (_, i) => ({name:"box-" + i,kind:"container"}))],
+  accounts:[{name:"desk",kind:"local"}, ...Array.from({length:12}, (_, i) => ({name:"very-long-container-account-name-" + i,kind:"container"}))],
   windows:[{label:"Week",percent:60,text:"60%"}]
 };
 const unknown = {name:"cloud",heading:"Copilot",key:"copilot:cloud",accounts:[{name:"cloud",kind:"remote"}],
@@ -926,9 +926,13 @@ const changed = check => new Promise(resolve => {
     verify(popup() === document.activeElement && next().getBoundingClientRect().top === top, "open focus or layout");
     const list = popup().querySelector(".accs");
     verify(list.scrollHeight > list.clientHeight, "long list does not scroll");
+    const kind = list.querySelector("em.container");
+    verify(kind.getBoundingClientRect().height === parseFloat(getComputedStyle(kind).lineHeight), "kind wraps");
+    list.scrollTop = 46;
     const before = popup();
     await changed(() => popup() !== before);
     verify(popup() && popup() === document.activeElement, "refresh lost the popup or focus");
+    verify(popup().querySelector(".accs").scrollTop === 46, "refresh lost the list scroll");
     popup().click();
     verify(!popup() && box() === document.activeElement, "second click did not close and refocus");
     box().click();
@@ -937,6 +941,13 @@ const changed = check => new Promise(resolve => {
     box().click();
     popup().dispatchEvent(new KeyboardEvent("keydown", {key:"Escape",bubbles:true}));
     verify(!popup() && box() === document.activeElement, "Esc did not close and refocus");
+    const main = document.querySelector("main");
+    const bottom = main.getBoundingClientRect().bottom;
+    document.querySelector(".limits-place").style.marginTop = (bottom - box().getBoundingClientRect().bottom - 10) + "px";
+    box().click();
+    const clipped = popup().getBoundingClientRect().bottom - bottom;
+    verify(clipped < 1, "popup clipped by " + clipped + "px");
+    popup().click();
     document.querySelector("h2 [data-id='limits']").click();
     verify(document.querySelector("dialog").open && document.querySelector("#details .accs em.container"), "Limits panel lost the account kinds");
     document.body.dataset.result = "passed";
@@ -2611,7 +2622,7 @@ def test_backlog_notice_names_the_missing_item_and_clears(tmp_path: Path, named:
     )
     closed = result["findResults"][-2]
     name = '"Tidy the notes"' if named else "This backlog item"
-    assert closed["notice"] == f"{name} is no longer in the Backlog. Look for it in History."
+    assert closed["notice"] == f"{name} is no longer in the Backlog. Look for it in Goals or History."
     assert closed["opened"] is None
     assert result["notice"] == ""
 

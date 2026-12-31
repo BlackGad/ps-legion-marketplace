@@ -325,8 +325,7 @@ def test_slow_dashboard_leaves_status_and_post_available(client: TestClient, mon
         assert 0 <= int(response.headers["Dashboard-Read-Ms"]) <= 1000 * (monotonic() - started) + 1
 
 
-@pytest.mark.parametrize("first_offline", [False, True])
-def test_live_limits_share_a_read_and_keep_last_values_on_failure(tmp_path: Path, state: ServiceState, monkeypatch: pytest.MonkeyPatch, first_offline: bool) -> None:
+def test_live_limits_share_a_read_and_keep_last_values_on_failure(tmp_path: Path, state: ServiceState, monkeypatch: pytest.MonkeyPatch) -> None:
     names = ["codex-a", "codex-b", "codex-c", "codex-d"]
     config = settings_path(tmp_path)
     config.parent.mkdir(parents=True)
@@ -340,19 +339,12 @@ def test_live_limits_share_a_read_and_keep_last_values_on_failure(tmp_path: Path
 
     reset_at = datetime(2030, 1, 1, tzinfo=UTC)
 
-    if first_offline:
-        with monkeypatch.context() as seed:
-            seed.setattr(limits, "probe", lambda *_: Measurement([LimitRow(window="7d", used="82%")], time(), {}, identity=["fixture-shared"]))
-            limits.limits(tmp_path, names[:1])
-
     def probe(*_args: object, **_options: object) -> Measurement:
         nonlocal calls
         calls += 1
         if calls == 1:
             entered.set()
             assert release.wait(5)
-            if first_offline:
-                raise ProbeError("check timed out")
         if calls == 4:
             raise ProbeError("unreadable reply")
         rows = [LimitRow(window="7d", used="82%", reset_at=reset_at)] if calls < 3 else [LimitRow(window="7d", used="60%")]

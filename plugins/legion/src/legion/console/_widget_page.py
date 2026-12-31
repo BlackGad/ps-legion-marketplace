@@ -37,6 +37,7 @@ from legion.console._list_piece import ListPiece
 from legion.console._page_entry import PageEntry
 from legion.console._page_keys import PageKeys, page_renderer, run_page
 from legion.console._page_reload import PageReload
+from legion.console._renderer import Renderer
 from legion.console._view import Gutter, Piece, View
 from legion.console._widget_book import WidgetBook
 
@@ -76,6 +77,20 @@ def _panel_rows(view: View | None) -> list[BoxRow]:
         elif isinstance(piece, Gutter):
             rows.extend(_panel_rows(piece.view))
     return rows
+
+
+def _missing_notice(item: Box | BoxRow | None, path: tuple[str, ...] = ()) -> str:
+    for key in path:
+        if item:
+            item = next((row for row in _panel_rows(item.detail) if row.id == key), item)
+    if isinstance(item, BoxRow):
+        label = item.label
+    elif item:
+        label = item.intro[0] if item.intro and item.intro[0].role == "strong" else item.title
+    else:
+        label = Cell()
+    name = Renderer(color=False).screen_cell(label).plain.strip()
+    return f'"{name}" is no longer shown.' if name else "The item is no longer shown."
 
 
 def _behind_panel(line: Text) -> Text:
@@ -379,11 +394,11 @@ class WidgetPage:
             self._choose(book.entries[0].id)
             self.notice = "The entry is no longer shown."
             return
+        previous_row = self._row() if self.opener is None else None
         self.unfiltered_view = book.view(self.entry)
         self._apply_search()
         box = self._box()
         self.popup = self.popup and bool(box and box.popup_accounts)
-        missing_notice = "The item is no longer shown."
         if self.opener and not (self.view.read_failed or self.opener.id in self.view.failed_openers or (box and box.read_failed)):
             previous = self.opener
             identity = previous.id
@@ -391,17 +406,19 @@ class WidgetPage:
             if self.opener is None and box and box.id == "history":
                 self.opener = self._locate_panel(identity, unfiltered=True)
             if self._details() is None:
+                old_path = self.panel_path[:]
                 while self.panel_path and self._details() is None:
                     self.panel_path.pop()
                 if self._details() is None:
                     self._close_details()
+                    old_path.clear()
                 self.panel_row = ""
                 self.preview_actions = False
                 self.panel_offset = 0
-                self.notice = missing_notice
+                self.notice = _missing_notice(previous, tuple(old_path[: len(self.panel_path) + 1]))
         if (self.box and self._box() is None) or (self.row and self._row() is None):
-            if self.row and self.opener is None:
-                self.notice = missing_notice
+            if self.row and previous_row:
+                self.notice = _missing_notice(previous_row)
             if self._box() is None:
                 self.box = next((box.id for box in self._boxes()), "")
             self.row = ""

@@ -429,7 +429,7 @@ def test_live_history_keeps_failed_details_until_the_file_is_deleted(place: Dash
                 see("History 3")
                 see("Prices are up to date.")
                 file.unlink()
-                see("The item is no longer shown.")
+                see("is no longer shown.")
                 see("Receipts")
                 pipe.send_text("\x1b[B" * 3 + "\r")
                 see("Signed at the end")
@@ -609,9 +609,9 @@ def test_the_page_of_one_project_shows_its_parts_in_order(tmp_path: Path, monkey
         assert title in text
     assert text.index("Needs you") < text.index("Now")
     assert text.index("Now") < text.index("Backlog")
-    assert text.index("Coupons") < text.index("Gift cards") < text.index("Backlog item 3")
+    assert re.findall(r"Backlog item \d+", text) == ["Backlog item 7", "Backlog item 6", "Backlog item 5"]
     html = Renderer(width=100, color=True).html(source.view(source.read()))
-    assert all(title in html for title in ("Coupons", "Backlog item 3"))
+    assert re.findall(r"Backlog item \d+", html) == ["Backlog item 7", "Backlog item 6", "Backlog item 5"]
     assert "Backlog item 4" not in html
     assert text.index("Current milestone") < text.index("╭─ Goal")
     assert "Current milestone" in text
@@ -897,7 +897,7 @@ def test_terminal_returns_to_the_remaining_panel_when_a_nested_task_disappears(p
                     write_json(milestone / "milestone.json", item(MILESTONE, "Payment", "dropped", goalId=GOAL))
                 else:
                     write_json(goal / "goal.json", item(GOAL, "Spring shop", "done"))
-                see("The item is no longer shown.")
+                see("is no longer shown.")
                 if gone == "goal":
                     assert "┃" not in current()
                 elif via_milestone and gone == "task":
@@ -1194,9 +1194,9 @@ def test_live_dashboard_refreshes_and_reports_partial_failures(place: DashboardH
                     assert "Conversation" in current()
                     assert "Payment page" in current()
                     place.stores.sessions.delete(first.session_id)
-                    eventually(lambda: "The item is no longer shown." in current() and "Last activity" not in current(), "removed conversation panel closed", timeout=5)
+                    eventually(lambda: "is no longer shown." in current() and "Last activity" not in current(), "removed conversation panel closed", timeout=5)
                     pipe.send_text("x")
-                    eventually(lambda: "The item is no longer shown." not in current(), "notice clears on the next key", timeout=5)
+                    eventually(lambda: "is no longer shown." not in current(), "notice clears on the next key", timeout=5)
                     unavailable.set()
                     eventually(lambda: "Fixture Inbox unavailable" in current() and "1 needs you" in current(), "partial failure", timeout=5)
                     assert "Read failed." not in current()
@@ -1408,7 +1408,7 @@ def test_only_a_matching_goals_read_closes_a_finished_goal_panel(place: Dashboar
                 assert "no longer shown" not in current()
                 continue_read.set()
                 see("No open goals")
-                see("The item is no longer shown.")
+                see('"Spring shop" is no longer shown.')
                 assert "shop › Goals" in current()
             finally:
                 released.set()
@@ -2809,6 +2809,10 @@ def test_terminal_backlog_preview_follows_rows_and_closes_on_filter(place: Dashb
         filtered = see("No matching items")
         assert "[New this week 0]" in "\n".join(filtered)
         assert "Reason for" not in "\n".join(filtered)
+        pipe.send_text("\x1b[D\r")
+        see("Reason for First idea")
+        retry_busy((shop / ".legion/state/backlog/20260501-100200-0002.json").unlink)
+        see('"First idea" is no longer shown.')
 
     terminal_project(place, monkeypatch, check, columns=width, rows=28)
 
@@ -3196,11 +3200,11 @@ def attach_pack(shop: Path, key: str, pack: Path) -> None:
     write_json(path, data)
 
 
-def archive_work(shop: Path, kind: str, identifier: str, inside: str = "", *, artifacts: tuple[str, ...] = (), outcome: str = "done") -> None:
+def archive_work(shop: Path, kind: str, identifier: str, inside: str = "", *, artifacts: tuple[str, ...] = ()) -> None:
     folder = shop / ".legion/state/history"
     folder.mkdir(exist_ok=True, parents=True)
     (folder / f"20260719-1000-{kind}-fixture.md").write_text(
-        f'---\nlegion-history: 1\nkind: "{kind}"\nid: "{identifier}"\ntitle: "Shop work"\noutcome: "{outcome}"\nclosed: "2026-07-19T10:00:00Z"\nartifactIds: {json.dumps(artifacts)}\n---\n{inside}',
+        f'---\nlegion-history: 1\nkind: "{kind}"\nid: "{identifier}"\ntitle: "Shop work"\noutcome: "done"\nclosed: "2026-07-19T10:00:00Z"\nartifactIds: {json.dumps(artifacts)}\n---\n{inside}',
         encoding="utf-8",
     )
 
@@ -3498,7 +3502,7 @@ def test_terminal_unpin_moves_the_selection_without_a_notice(place: DashboardHom
         pipe.send_text("p")
         screen = see("[Pinned 1]")
         assert any("❯★ Later" in line for line in screen)
-        assert all("The item is no longer shown." not in line for line in screen)
+        assert all("is no longer shown." not in line for line in screen)
 
     terminal_artifacts(place, monkeypatch, "shop", check)
 
@@ -3558,7 +3562,7 @@ def test_terminal_keeps_a_file_through_a_failed_pack_list(place: DashboardHome, 
         note.unlink()
         (second / "index.json").write_text("{", encoding="utf-8")
         write_json(index, {"title": "Evidence"})
-        lines = see("The item is no longer shown.")
+        lines = see("is no longer shown.")
         assert any("╭─ Evidence" in line for line in lines)
         assert all("Opened evidence" not in line for line in lines)
 
@@ -3631,7 +3635,7 @@ def test_a_removed_file_closes_only_its_panel(place: DashboardHome, monkeypatch:
         pipe.send_text("\r\r")
         see("Opened fixture")
         retry_busy(source.unlink)
-        see("The item is no longer shown.")
+        see("is no longer shown.")
         see("╭─ Evidence")
 
     terminal_artifacts(place, monkeypatch, "shop", check)
@@ -4157,7 +4161,7 @@ def test_one_escape_closes_the_preview_after_a_document_disappears(document_repo
         (repo / "docs/design/first.txt").unlink()
         document_git(repo, "add", "-u")
         document_git(repo, "commit", "-m", "Remove first document")
-        see("The item is no longer shown.")
+        see("is no longer shown.")
         pipe.send_text("\x1b")
         assert all("╭─ design" not in line for line in see("[Esc] Back"))
 

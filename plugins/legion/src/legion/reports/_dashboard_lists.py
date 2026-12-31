@@ -6,7 +6,7 @@ from legion.console import Cell, Lines, View
 from legion.console._box import Box, ListFilter
 from legion.console._box_row import BoxRow
 from legion.reports._dashboard_artifacts import PacksByItem, pack_links
-from legion.reports._dashboard_roadmap import list_badge
+from legion.reports._dashboard_roadmap import list_badge, newest_backlog
 from legion.services.dashboard._models import ProjectDetails
 from legion.services.strategy._read import incomplete_items
 
@@ -75,8 +75,7 @@ def _reason_line(reason: str) -> str:
 
 def backlog_page(details: ProjectDetails, today: date) -> ListPage:
     rows = []
-    # The ID starts with the UTC time the item was parked.
-    for item in sorted(details.backlog_items, key=lambda item: item.id, reverse=True):
+    for item in newest_backlog(details):
         day = parked_day(item.id)
         age = (today - day).days
         tags = ("all", "new") if 0 <= age < 7 else ("all", "older") if age >= 7 else ("all",)

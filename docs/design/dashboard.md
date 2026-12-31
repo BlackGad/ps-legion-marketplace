@@ -72,7 +72,7 @@ The first three goals in work each span the page with their own timeline. Every 
 
 The timeline shows archived and recorded milestones from done through now, next and later. Waiting and paused milestones keep their state. When earlier milestones are uncertain, the goal says so in place of the count. The browser wraps the timeline. The terminal turns it into a list when space is tight.
 
-Open details follow their work item between its goal box and Also in work. If the item or its parent leaves the dashboard, the details close and a notice says the item is gone. The browser names the last item shown and gives its outcome when known. A dropped milestone's outcome stays visible in its goal details.
+Open details follow their work item between its goal box and Also in work. If the item or its parent leaves the dashboard, the details close and the notice names the missing item when its name is available. When a backlog item goes away, the browser points to Goals or History. A dropped milestone's outcome stays visible in its goal details.
 
 Needs you spans the page. Now stands on the left above Inbox, with a box for each Guardian window followed by the runs. Current milestone stands on the right. Goal timelines span the bottom. Current milestone shows progress and counts active, waiting and paused tasks separately. It lists those tasks and up to three planned tasks. Pause and waiting notes stay with their work. Finished and dropped tasks can be read in the details. Dropped tasks are outside the progress count. A “more” row opens the full list. Cards stack at narrow widths.
 
@@ -138,7 +138,7 @@ In terminal Backlog, Up and Down choose a row, Enter shows its preview, Esc clos
 
 ### Printed once
 
-`legion dashboard --text` prints the widgets of All work, without the list and the keys. `--by guardian` makes one card for each Guardian. `--project <folder>` prints the project page with the first three backlog items and the total. Saved HTML includes the same preview. From the project folder, `legion goals list` prints the full open roadmap and `legion backlog list` prints the backlog. Add `--all` to include closed work.
+`legion dashboard --text` prints the widgets of All work, without the list and the keys. `--by guardian` makes one card for each Guardian. `--project <folder>` prints the project page with the three newest backlog items and the total. Saved HTML includes the same preview. From the project folder, `legion goals list` prints the full open roadmap and `legion backlog list` prints the backlog. Add `--all` to include closed work.
 
 ## Needs you
 

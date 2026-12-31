@@ -21,7 +21,7 @@ from legion.core._strategy_models import (
 from legion.reports._dashboard_artifacts import PacksByItem, pack_links, pack_notes
 from legion.reports._dashboard_work import count, progress
 from legion.services.dashboard._item_detail import work_key
-from legion.services.dashboard._models import ProjectDetails
+from legion.services.dashboard._models import DashboardBacklogItem, ProjectDetails
 from legion.services.strategy._read import (
     MilestoneHistory,
     current_milestone,
@@ -286,9 +286,14 @@ def list_badge(amount: int, problems: list[str]) -> Cell:
     return Cell(str(amount), role="muted") if amount or not problems else Cell()
 
 
+def newest_backlog(details: ProjectDetails) -> list[DashboardBacklogItem]:
+    # The ID starts with the UTC time the item was parked.
+    return sorted(details.backlog_items, key=lambda item: item.id, reverse=True)
+
+
 def printed_backlog(details: ProjectDetails) -> Box:
     rows = []
-    for item in details.backlog_items[:3]:
+    for item in newest_backlog(details)[:3]:
         day = date.fromisoformat(item.id[:8])
         rows.append(BoxRow(Cell(item.title), Cell(f"{day.day} {day:%b}", role="muted")))
     if details.backlog > len(rows):

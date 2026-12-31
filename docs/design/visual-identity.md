@@ -47,9 +47,9 @@ Legion has one mark. A tool may supply a simple drawing of our own for its subsc
 | Channel | `#B8D86B` | `#4F6B0E` | Channels |
 | ID | `#6FA8DC` | `#2B5F94` | Short IDs and repositories |
 | Action | `#8EC5FF` | `#1F5FA8` | What a person can choose, and the word beside a key |
-| Claude | `#E8835A` | `#A5421A` | Accounts of Claude |
-| Codex | `#5B8CFF` | `#2450C8` | Accounts of Codex |
-| Copilot | `#C9D1D9` | `#4A5560` | Accounts of Copilot |
+| Claude | `#E8825A` | `#A5421A` | Accounts of Claude |
+| Codex | `#5B8DEF` | `#2450C8` | Accounts of Codex |
+| Copilot | `#CFD6DE` | `#4A5560` | Accounts of Copilot |
 | Owner | `#F5A524` | `#875000` | The current choice, a question to the owner, a right only the owner gives |
 | Review | `#A79BFF` | `#5145A6` | Work that fresh eyes check |
 | Success | `#58C98B` | `#1B6E42` | Something works or finished well, enough left, recent activity |
@@ -190,16 +190,21 @@ Legion views ──────────────────────�
 **Built.** The command and page share the quota table. The page adds its title and Back action.
 
 ```text
-Subscription            5 hours      Week         Month        Paid
-✱ Claude Pro            ▰▰▰▰▰▰▰▱▱▱  ▰▰▱▱▱▱▱▱▱▱  –            off
-  ↳ ⌂ claude-a local ◀   in 47 min    in 3 hrs
-  ↳ ↗ claude-mac remote
-  ↳ ↗ claude-remote remote
-❯ Codex Business        –            ▰▰▰▰▰▰▰▰▰▱  –            no credits
-  ↳ ⌂ codex-a local                  in 4 days
-  ↳ ▣ codex-box container
-∞ Copilot               –            –            ▱▱▱▱▱▱▱▱▱▱   89%
-  ↳ ⌂ copilot-a local                             in 8 days
+╭────────────────────────────┬─────────────────┬─────────────────┬─────────────────┬────────────╮
+│ Subscription               │ 5 hours         │ Week            │ Month           │ Paid       │
+├────────────────────────────┼─────────────────┼─────────────────┼─────────────────┼────────────┤
+│ ✱ Claude Pro               │ ▰▰▰▰▰▰▰▱▱▱  70% │ ▰▰▰▱▱▱▱▱▱▱  30% │ –               │ off        │
+│   ↳ ⌂ claude-a local       │ in 47 min       │ in 3 hrs        │                 │            │
+│   ↳ ↗ claude-mac remote    │                 │                 │                 │            │
+│   ↳ ↗ claude-remote remote │                 │                 │                 │            │
+├────────────────────────────┼─────────────────┼─────────────────┼─────────────────┼────────────┤
+│ ❯ Codex Business           │ –               │ ▰▰▰▰▰▰▰▰▰▱  90% │ –               │ no credits │
+│   ↳ ⌂ codex-a local        │                 │ in 4 days       │                 │            │
+│   ↳ ▣ codex-box container  │                 │                 │                 │            │
+├────────────────────────────┼─────────────────┼─────────────────┼─────────────────┼────────────┤
+│ ∞ Copilot                  │ –               │ –               │ ▰▰▰▰▰▰▰▰▰▰ 100% │ 89%        │
+│   ↳ ⌂ copilot-a local      │                 │                 │ in 8 days       │            │
+╰────────────────────────────┴─────────────────┴─────────────────┴─────────────────┴────────────╯
 ```
 
 - A bar and its number are green, sand below 25% and red at 0%. `!` marks sand and red numbers.
@@ -1228,10 +1233,10 @@ Each subscription has one box. An account whose subscription is unknown has its 
 
 - Boxes are 245 pixels wide with 12 pixels between them. They wrap as space runs out, with one column on a phone. Each row is as high as its tallest box.
 - Boxes stand by tool and then by the first account's name. Within a subscription, local accounts come first, then container accounts and remote accounts. Names set the order within each kind.
-- The heading uses the tool's colour for its icon, name and known level. The icon sits in a 24-pixel tinted square. The tool's initial fills the square if its optional SVG is unavailable. Below the heading are the first account's kind picture and name, then `and 3 more` when there are three other accounts. Each available window shows its name, a 6-pixel bar and the percentage left, with the countdown and reset together underneath or `not started`.
+- The heading uses the tool's colour for its name and known level. The icon keeps its own colours in a 24-pixel square tinted with the tool's colour. The tool's initial fills the square if its optional SVG is unavailable. Below the heading are the first account's kind picture and name, then `and 3 more` when there are three other accounts. Each available window shows its name, a 6-pixel bar and the percentage left, with the countdown and reset together underneath or `not started`.
 - A bar and its number are green, sand below 25% and red at 0%, in every box. `!` follows a sand or red number.
 - **Paid** is the last row when it is known. It has a bar but no reset. An amount without a percentage stands in place of the bar.
-- An opened browser box overlays its row and lists every account with its kind picture, name and kind. Long lists scroll within the box.
+- An opened browser box overlays its row and scrolls into view. It lists every account with its kind picture, name and kind. Long lists scroll within the box and keep their place on refresh.
 - The terminal uses a one-character tool sign and the bars `▰▱`. Enter opens a box over the board at its own place. Each account has its kind sign and name on the left and its kind on the right, above the quota windows. If the box needs more room it moves up. When some accounts still cannot fit, the list ends with `and N more`.
 - The [Limits page](#limits) uses the table, with a row for each account.
 

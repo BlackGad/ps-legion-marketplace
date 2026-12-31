@@ -1,12 +1,10 @@
-import re
 from base64 import b64encode
-from collections.abc import Iterator
 from contextlib import suppress
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from math import ceil
 from types import ModuleType
-from typing import Literal, cast
+from typing import Literal
 from xml.etree import ElementTree
 
 from pydantic import BaseModel
@@ -27,7 +25,7 @@ from legion.console._box_grid import BoxGrid
 from legion.console._box_row import BoxRow
 from legion.console._style import SEPARATOR
 from legion.core._plugin import PackagedToolsError, tool_file
-from legion.core._skill_limits import load_limits, tool_label
+from legion.core._skill_limits import load_limits
 from legion.core._settings_models import ToolDescriptor
 from legion.services.limits import AccountKind, AccountLimits
 from legion.services.limits._models import LimitRow, LimitSnapshot
@@ -189,10 +187,11 @@ def _subscription_accounts(report: AccountLimits) -> list[LimitAccount]:
 def _subscription_title(report: AccountLimits, descriptor: ToolDescriptor | None) -> str:
     name = descriptor.title if descriptor else report.tool
     with suppress(PackagedToolsError):
-        name = tool_label(report.tool)
-    plan = report.plan
-    if plan and plan.casefold() not in {"unknown", "none"} and re.fullmatch(r"[A-Za-z][A-Za-z0-9 -]{0,39}", plan):
-        return f"{name} {plan.title()}"
+        display = load_limits(report.tool, "LABEL")
+        name = display.LABEL
+        plan = getattr(display, "PLAN_LABELS", {}).get((report.plan or "").casefold())
+        if plan:
+            return f"{name} {plan}"
     return name
 
 
@@ -318,13 +317,10 @@ def _icon(descriptor: ToolDescriptor | None) -> str | None:
             with tool_file(descriptor.id, descriptor.icon).open("rb") as file:
                 data = file.read(16385)
             svg = data.decode("utf-8")
-            if len(data) <= 16384 and "<!" not in svg:
-                parser = ElementTree.XMLPullParser()
-                parser.feed(svg)
-                parser.close()
-                elements = cast(Iterator[tuple[str, ElementTree.Element]], parser.read_events())
-                if list(elements)[-1][1].tag == "{http://www.w3.org/2000/svg}svg":
-                    return "data:image/svg+xml;base64," + b64encode(data).decode("ascii")
+            if len(data) > 16384 or "<!DOCTYPE" in svg:
+                return None
+            if ElementTree.fromstring(svg).tag == "{http://www.w3.org/2000/svg}svg":  # noqa: S314 - Small SVGs only, with DTDs refused.
+                return "data:image/svg+xml;base64," + b64encode(data).decode("ascii")
     return None
 
 

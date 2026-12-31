@@ -667,15 +667,16 @@ def test_cli_limits_displays_copilot_session_weekly_and_included_budgets(bench: 
     assert cells[2][1:4] == ["not started"] * 3
 
 
-def test_dashboard_limits_keep_one_box_per_subscription_and_omit_unknown_level() -> None:
+@pytest.mark.parametrize(("plan", "heading"), [("business", "Codex Business"), ("self_serve_business_usage_based", "Codex Business (usage-based)"), ("unrecognized", "Codex")])
+def test_dashboard_limits_keep_one_box_per_subscription_and_omit_unknown_level(plan: str, heading: str) -> None:
     pool = ["cloud-b", "cloud-a", "desk", "box"]
     reports = [
         AccountLimits(account="separate", tool="copilot", running=0, state="unknown", rows=[]),
         AccountLimits(account="cloud-b", tool="codex", running=0, state="current", rows=[], pool=pool, kinds={"cloud-b": "remote", "cloud-a": "remote", "desk": "local", "box": "container"}),
-        AccountLimits(account="desk", tool="codex", running=0, state="unknown", rows=[], pool=pool, plan="business"),
+        AccountLimits(account="desk", tool="codex", running=0, state="unknown", rows=[], pool=pool, plan=plan),
     ]
     shared, separate = browser_limits(reports, datetime.now(UTC), grouped=True)
-    assert (shared.heading, separate.heading) == ("Codex Business", "Copilot")
+    assert (shared.heading, separate.heading) == (heading, "Copilot")
     assert [account.name for account in shared.accounts] == ["desk", "box", "cloud-a", "cloud-b"]
     assert [account.name for account in separate.accounts] == ["separate"]
 

@@ -811,7 +811,7 @@ function missingItemNotice(address) {
   const kind = address.id.split(":")[0];
   const names = {backlog:"backlog item", goal:"goal", milestone:"milestone", task:"task", run:"run", chat:"conversation", letter:"letter", need:"request", account:"account", file:"file"};
   const name = address.title ? '"' + address.title + '"' : "This " + (names[kind] || "item");
-  if (kind === "backlog") return name + " is no longer in the Backlog. Look for it in History.";
+  if (kind === "backlog") return name + " is no longer in the Backlog. Look for it in Goals or History.";
   if (["goal", "milestone", "task"].includes(kind)) return name + " is no longer in Goals. Look for it in History.";
   return name + " is no longer shown.";
 }
@@ -1593,15 +1593,17 @@ let openQuota = null;
 function toggleQuota(id) {
   const focus = id || openQuota;
   openQuota = openQuota === id ? null : id;
-  drawLimits(view.querySelector(".limits-place"));
-  find(focus)?.focus({preventScroll:true});
+  drawLimits(view.querySelector(".limits-place"), 0);
+  const button = find(focus);
+  button?.focus({preventScroll:true});
+  if (openQuota) button?.scrollIntoView({block:"nearest", inline:"nearest"});
 }
 
 document.addEventListener("click", event => {
   if (openQuota && !event.target.closest(".limit-cell")) toggleQuota(null);
 }, true);
 
-function drawLimits(place) {
+function drawLimits(place, accountsScroll = place.querySelector(".pop .accs")?.scrollTop ?? 0) {
   const focused = place.contains(document.activeElement) && document.activeElement.dataset.id;
   const subscriptions = quota?.subscriptions;
   if (subscriptions && !subscriptions.some(item => "quota:" + item.key === openQuota)) openQuota = null;
@@ -1628,6 +1630,7 @@ function drawLimits(place) {
       const opened = button(element("div", cell, null, "pop"), id, null, () => toggleQuota(id), "ab");
       opened.setAttribute("aria-expanded", "true");
       quotaBlock(opened, subscription, true);
+      opened.querySelector(".accs").scrollTop = accountsScroll;
     }
   }
   if (focused) restoreFocus(find(focused));
@@ -1673,7 +1676,7 @@ function accountsAtWork(parent, groups, focused = false) {
   return section;
 }
 
-function allWork() {
+function allWork(accountsScroll) {
   view.className = "overview aw";
   element("h1", view, "All work");
   overviewNeedsWidget(view, null);
@@ -1690,7 +1693,7 @@ function allWork() {
   const quiet = groups.filter(group => quietIds.includes(groupId(group))).map(groupName);
   if (known && quiet.length) element("div", accountSection, "Quiet · " + quiet.join(", "), "rest");
   if (folded) view.append(limits);
-  drawLimits(limits);
+  drawLimits(limits, accountsScroll);
 }
 
 function childNavigation(list, id, page, amount) {
@@ -1722,6 +1725,7 @@ function draw() {
   let focus = document.activeElement.dataset.id;
   const top = main.scrollTop, offset = nav.scrollTop;
   const previousPreview = view.querySelector(".list-preview");
+  const accountsScroll = view.querySelector(".limits-place")?.querySelector(".pop .accs")?.scrollTop ?? 0;
   const fileLayout = previousPreview && activeFile?.scroller === previousPreview ? previousPreview.parentElement : null;
   previewScroll = previousPreview?.scrollTop ?? previewScroll;
   folded = narrow();
@@ -1775,7 +1779,7 @@ function draw() {
     workProblems();
     pageView(group, page);
   } else if (group) focusView(group);
-  else allWork();
+  else allWork(accountsScroll);
   if (!drawPanel(previousPreview)) focus = selection;
   if (focus && !dateInputs.includes(document.activeElement) && (focus !== "pack-search" || packSearch.hidden)) restoreFocus(find(focus === "pack-search" ? selection : focus));
   main.scrollTop = top;
