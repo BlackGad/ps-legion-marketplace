@@ -208,7 +208,7 @@ def placement_refusal(tool: ToolDescriptor, placement: Placement, system: Worker
     if placement == "container" and "container" not in capabilities:
         return f"{tool.title} does not run in a container"
     if placement == "ssh":
-        if tool.id not in EXCHANGE_TOOLS or tool.plugin is None:
+        if tool.id not in EXCHANGE_TOOLS:
             return f"{tool.title} does not run on SSH workers."
         systems = [capability.removeprefix("ssh-") for capability in capabilities if capability.startswith("ssh-")]
         if system not in systems and (system is not None or not systems):

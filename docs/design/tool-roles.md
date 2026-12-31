@@ -88,7 +88,7 @@ The ID in the manifest matches the folder name.
 
 `tools.json` stays as the catalog for installing, updating, checking and removing plugins, here and on workers. Install and update can read it from a version whose files are not on this computer yet. It also names the version of the knowledge plugin. Nothing else finds a tool through it.
 
-**Built.** An overseer requires a plugin. A local member without a plugin reads the skills directly from the installed Legion package and has no catalog entry. A tool that omits `configEnv` shares the login's fixed profile and permits one local account. See [tools and accounts](tools.md#one-fixed-profile).
+Only a local member with [one fixed profile](tools.md#one-fixed-profile) can omit both `configEnv` and `plugin`. It reads the installed package's skills directly and has no catalog entry.
 
 ## Calling a script
 

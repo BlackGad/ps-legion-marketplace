@@ -144,8 +144,6 @@ def profile_request(home: Path, settings: PersonalisationSettings, tool: str, ac
     descriptor = get_tool(tool)
     if descriptor.config_env:
         folder = new_folder(home, account)
-    elif descriptor.plugin and descriptor.plugin.default_config_dir:
-        folder = descriptor.plugin.default_config_dir
     data = {"id": account, "tool": tool, "configDir": str(folder)}
     if worker is not None:
         data["worker"] = worker

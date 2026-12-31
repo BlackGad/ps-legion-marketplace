@@ -459,13 +459,29 @@ def test_tool_prerequisites_must_be_helpers(generator: ModuleType, plugin: Path,
         generator.render_tools_index(plugin / "skills")
 
 
+@pytest.mark.parametrize("missing", ["configEnv", "plugin"])
+def test_profile_and_plugin_go_together(missing: str) -> None:
+    data = json.loads((REPO / "tests/fixtures/tools/legion-fixture/tool.json").read_bytes())
+    data["foundry"] = None
+    data["plugin"]["defaultConfigDir"] = "~/.sample"
+    del data["overseer"], data[missing]
+    with pytest.raises(ValueError, match="configEnv and plugin"):
+        ToolDescriptor.model_validate(data)
+
+
+def test_catalog_requires_profile_variable() -> None:
+    catalog = json.loads((PLUGIN / "tools.json").read_bytes())
+    del catalog["tools"][0]["configEnv"]
+    with pytest.raises(ValueError, match="configEnv"):
+        ToolsCatalog.model_validate(catalog)
+
+
 @pytest.mark.parametrize("capability", ["container", "ssh-linux", None])
 def test_unusable_member_descriptor(capability: str | None) -> None:
     data = json.loads((PLUGIN / "skills/legion-codex/tool.json").read_bytes())
+    del data["configEnv"], data["plugin"]
     if capability:
-        del data["configEnv"]
+        del data["overseer"]
         data["member"]["capabilities"] = [capability]
-    else:
-        del data["plugin"]
     with pytest.raises(ValueError, match="capabilities.*configEnv" if capability else "overseer.*plugin"):
         ToolDescriptor.model_validate(data)

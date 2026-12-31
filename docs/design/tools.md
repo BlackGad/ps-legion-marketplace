@@ -68,11 +68,11 @@ interactive session then do not apply. See
 | Need | Role | Required | Without it |
 | --- | --- | --- | --- |
 | An executable that Legion starts as a child process: a bare name on `PATH`, or a path an account registers | Both | Yes | No. Every launch, install check, sign-in and plugin step runs a command. |
-| A separate variable that selects the account's profile folder | Both | For multiple accounts or placement elsewhere | [One fixed profile](#one-fixed-profile) on this computer. Legion does not switch accounts through `HOME`. |
+| A separate variable that selects the account's profile folder | Both | With a plugin | [One fixed profile](#one-fixed-profile) on this computer. Legion does not switch accounts through `HOME`. |
 | A unique command and, if used, a unique profile variable | Both | Yes | Install finds a tool by command. Launch clears the other tools' profile variables. |
 | An install check: a command that exits 0 without opening a window | Both | Yes | No. Install runs it to see that the tool works. A desktop app qualifies when its executable has such a command, for example `--version`. |
 | The started process lives as long as the session | Overseer | Yes | No. A start that hands off to another process and exits ends the Guardian receipt. |
-| Plugin commands for marketplace and plugin installation, listing and removal | Overseer | Yes | A member can read [skills without a plugin](#skills-without-a-plugin). |
+| Plugin commands for marketplace and plugin installation, listing and removal | Both | With a profile variable | [One fixed profile](#one-fixed-profile) uses packaged skills. |
 | Read the skills matching the installed Legion version | Both | Yes | The session cannot follow the overseer or member workflow. |
 | The session can call Legion's MCP tools with its launch ID | Overseer | Yes | No. It cannot dispatch. Either the tool starts Legion's MCP server on this machine over standard input and output, connected in the tool's own way (a plugin, a settings file or an app's local connector), or the agent runs `legion mcp <tool>` in its shell. The launch ID comes from the inherited environment, or for the server from launch arguments the account code adds (`LAUNCH_OVERRIDES`). Not supported: a connector that runs on the provider's servers, which cannot reach this machine. |
 | A shell the agent can run commands in | Overseer | Yes | No. Waits and the context fallback run in the shell. |
@@ -112,27 +112,23 @@ The "Not built" and "Not supported" lines in this spec name the known
 gaps. "Not built" means a shared contract that would work but does not
 exist. "Not supported" means the current design rules it out.
 
-### Skills without a plugin
-
-**Built for local members.** A member-only skill may omit `plugin`.
-The tool stays out of the plugin catalog and uses a separately installed
-executable. The start call supplies `member_skills`, the member and tool
-directories packed with Legion. Name their `SKILL.md` files in the prompt
-and grant read access. Status shows the installed Legion version. Install,
-update and uninstall have no account plugin or knowledge plugin to manage.
-SSH workers still require plugins. Containers use their image's skills.
-
 ### One fixed profile
 
-**Built.** Omit `configEnv` for one local account per tool in the settings.
-The tool uses the login's own settings, history and limits. Legion passes
-no profile variable, keeps the calling home even for version checks and
-creates no profile directory. Sign-in uses `signinArgs`. Removing the account
-leaves the tool and its login alone. Containers, SSH and Foundry need a profile variable.
+**Built.** Declare `configEnv` and `plugin` together. A local member-only
+tool can omit both for one account per tool in the settings. It cannot
+lead a Guardian, run in a container or on an SSH worker, or use Foundry.
 
-Without a plugin the usual `configDir` is only an account identifier for
-dispatch and quota records. A fixed tool with a plugin must declare
-`plugin.defaultConfigDir` so Legion can locate the installed copy.
+The separately installed tool uses the login's settings, history and
+limits. Legion sets no profile variable, keeps the calling home even for
+version checks and creates no profile directory. The recorded `configDir`
+identifies the account for dispatch and quota records. Removing the
+account leaves the tool and its login alone.
+
+The start call supplies `member_skills`, the member and tool directories
+packed with Legion. Name their `SKILL.md` files in the prompt and grant
+read access. Status shows the installed Legion version. The tool stays
+out of the plugin catalog. Install, update and uninstall have no account
+plugin or knowledge plugin to manage.
 
 ## Words
 
@@ -193,7 +189,7 @@ sequenceDiagram
     O->>L: legion (repository, Guardian, account)
     L->>L: Pick a local overseer account, new launch ID
     L->>L: Write the receipt for this launch
-    L->>T: command + args, cwd = repository,<br/>profile in configEnv if declared, LEGION_LAUNCH_ID, LEGION_HOME
+    L->>T: command + args, cwd = repository,<br/>profile in configEnv, LEGION_LAUNCH_ID, LEGION_HOME
     T->>S: Optional startup hook
     S-->>T: Call ID, thread ID recorded
     T->>M: Start Legion's MCP server with LEGION_LAUNCH_ID,<br/>or run legion mcp in the shell
@@ -308,11 +304,9 @@ owner's Azure Foundry deployments, paid per use; it has its own sign-in
 check.
 
 **Signing in.** The owner signs in, in their own terminal, where the
-account runs. Legion prints the sign-in command: on this machine it
-opens the tool bare for a dedicated profile or uses `signinArgs` for a fixed profile; in a container or on a
-worker it runs `signinArgs`. Legion leaves the login to the tool. It does
-not copy, store or print a login, and never answers the tool's questions
-about where to keep one. A quota check may use the account's own login to
+account runs. Legion prints the sign-in command and leaves the login to
+the tool. It does not copy, store or print a login, and never answers the
+tool's questions about where to keep one. A quota check may use the account's own login to
 ask its provider for usage. A local status row shows `sign-in needed`
 when the ready file is absent on a system in `localLoginFileOnlyOn`.
 See [first Guardian guidance](commands.md#status-shows-problems) for
@@ -488,7 +482,7 @@ Shared checklist:
 - [ ] **Version** *(optional)*. Set `versionBanner` with `{version}` to
   check `command --version`; `versionCheckArgs` go before `--version`.
   Without a banner, install skips the version check.
-- [ ] **Plugin** *(optional for members without an overseer role)*. Fill `plugin` from the recorded replies. Legion must
+- [ ] **Plugin** *(skip for [one fixed profile](#one-fixed-profile))*. Fill `plugin` from the recorded replies. Legion must
   find the installed copy: set `plugin.installedRoot`, or export
   `installed_manifests`. Each marketplace row must show its source: a
   `path` to the checkout, or `owner/repo` with a `ref`, which
@@ -711,15 +705,15 @@ authority. Roles: **O** overseer, **M** member, **O, M** both.
 | Field | Need | Roles | Meaning |
 | --- | --- | --- | --- |
 | `schemaVersion`, `id`, `command` | Required | O, M | `1`, the ID and a bare executable name. |
-| `configEnv` | Optional | O, M | Profile variable. Omit for [one fixed profile](#one-fixed-profile). |
+| `configEnv` | With a plugin | O, M | Profile variable. See [one fixed profile](#one-fixed-profile). |
 | `overseer`, `member` | At least one | O, M | Each role section names its script, options schema and capabilities. |
-| `signinArgs` | Required | O, M | Sign-in arguments in a container or on a worker; `[]` starts the tool bare. Fixed profiles also use these arguments locally. |
+| `signinArgs` | Required | O, M | Sign-in arguments for fixed profiles, containers and workers. Use `[]` to start the tool bare. Local dedicated profiles always start bare for sign-in. |
 | `loginFiles`, `loginFiles.ready`, `loginFiles.link` | Required (`{}` if none) | O, M | `ready`: a file in the profile that proves sign-in, checked for container accounts. `link`: a file refused if it is a filesystem link, checked before each run in a container or on a worker. |
 | `foundry` | Required | O, M | `null` without Foundry support. |
 | `install`, `install.check`, `install.hint`, `install.windows`, `install.macos`, `install.linux` | Required | O, M | Check command (first word is the executable), owner hint, and a recipe per system; `windows` may be `null`. |
 | `install.macos.needs`, `install.macos.commands`, `install.macos.docs`, `install.linux.needs`, `install.linux.commands`, `install.linux.docs` | Required | O, M | Helper IDs, commands as argument arrays (empty for manual), documentation link. The same recipe runs on supported SSH workers. |
 | `install.windows.wingetId`, `install.windows.portableCommand`, `install.windows.download`, `install.windows.npmWhenAvailable` | Windows recipe | O, M | The first three are required for a recipe; the download forms are in the schema. |
-| `plugin`, `plugin.marketplaceAdd`, `plugin.marketplaceAddRef`, `plugin.marketplaceRemove`, `plugin.marketplaceUpdate`, `plugin.marketplaceList` | Required for overseers | O, M | Arguments without the executable. `{source}` is the checkout path or the published source; `{ref}` is `main`, `stable` or a tag. `marketplaceAdd` serves a local checkout, `marketplaceAddRef` the rest. `marketplaceUpdate` may be `[]`. |
+| `plugin`, `plugin.marketplaceAdd`, `plugin.marketplaceAddRef`, `plugin.marketplaceRemove`, `plugin.marketplaceUpdate`, `plugin.marketplaceList` | With `configEnv` | O, M | Arguments without the executable. `{source}` is the checkout path or the published source; `{ref}` is `main`, `stable` or a tag. `marketplaceAdd` serves a local checkout, `marketplaceAddRef` the rest. `marketplaceUpdate` may be `[]`. |
 | `plugin.install`, `plugin.uninstall`, `plugin.update`, `plugin.list` | With a plugin | O, M | Name the marketplace `ps-legion-marketplace` and the plugin `legion@ps-legion-marketplace`, or `legion` with `marketplaceField`. Legion reuses install, uninstall and marketplace removal for the optional wiki plugin by swapping these whole words. `update` may be `[]`; `{marketplace}` works only in `list`. |
 | `plugin.marketplaceListing`, `plugin.listing`, `plugin.marketplaceListing.format`, `plugin.marketplaceListing.nameField`, `plugin.listing.format`, `plugin.listing.idField`, `plugin.listing.enabledField` | With a plugin | O, M | `json` and the row keys. The enabled value is a boolean. A plugin row's `version`, when present, must match the installed manifest. |
 | `plugin.marketplaceListing.collectionField`, `plugin.marketplaceListing.rootField`, `plugin.listing.collectionField`, `plugin.listing.marketplaceField` | Nested listings | O, M | A dotted path to the array of rows; the row key holding the source root; the row key holding the marketplace. |

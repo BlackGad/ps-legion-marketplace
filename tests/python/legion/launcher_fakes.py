@@ -110,7 +110,6 @@ def shipped_tool(tool_id: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) 
     account = agent(f"{tool_id}-test", profile, tool_id)
     save_settings(tmp_path, settings_for(account))
     bin_dir = tmp_path / "bin"
-    assert entry.config_env is not None
     fake_cli(bin_dir, entry.command, entry.config_env)
     only_on_path(monkeypatch, bin_dir)
     monkeypatch.setenv(entry.config_env, str(profile))

@@ -43,7 +43,7 @@ def _read_account(home: Path, settings: PersonalisationSettings, agent: Agent, t
                 login = login_file_present(container_folder(home, agent, settings), filename)
         return row.model_copy(update={"config_dir": agent.config_dir, "login_file_present": login})
     if tool.plugin is None:
-        return row.model_copy(update={"legion_version": version("legion"), "config_dir": agent.config_dir if tool.config_env else None})
+        return row.model_copy(update={"legion_version": version("legion")})
     folder = account_folder(home, agent)
     login = login_file_present(folder, filename) if filename and agent.provider is None else None
     if login is False and _tool_install.current_platform() not in tool.local_login_file_only_on:

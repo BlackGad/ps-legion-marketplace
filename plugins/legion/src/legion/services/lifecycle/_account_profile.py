@@ -80,22 +80,21 @@ class AccountProfilePlanner:
 
     def _add_local_steps(self, source: str | None, location: str) -> None:
         home, agent, folder, existing, settings = self._home, self._agent, self._folder, self._existing, self._settings
-        prepare = None
-        if existing is None or (self._tool.config_env and not folder.is_dir()):
-            action = f"Record {agent.id} {location}."
-            if self._tool.config_env:
-                action = f"Create account folder {folder}" + (f" and record {agent.id} {location}" if existing is None else "") + "."
-            prepare = Step(action, agent.id, folder, partial(self._record_account, self._prepare_local))
-        if not self._tool.plugin:
+        record = partial(self._record_account, self._prepare_local)
+        if self._tool.plugin is None:
             _launchers.target(agent, self._tool, home)
-            if prepare:
-                self._changes.steps.append(prepare)
+            if existing is None:
+                self._changes.steps.append(Step(f"Record {agent.id} {location}.", agent.id, folder, record))
             return
 
+        prepare = None
+        if existing is None or not folder.is_dir():
+            action = f"Create account folder {folder}" + (f" and record {agent.id} {location}" if existing is None else "") + "."
+            prepare = Step(action, agent.id, folder, record)
         origin = _plugins.Source.resolve(source or DEFAULT_SOURCE, "release", source is not None)
         catalog = load_catalog(origin.checkout or origin.location, origin.ref)
         entry = catalog_tool(catalog, self._tool.id)
-        if (entry.config_env and _targets.is_default_folder(home, entry, folder)) or any(
+        if _targets.is_default_folder(home, entry, folder) or any(
             other.id != agent.id and resolve_worker(settings, other.worker).kind != "ssh" and same_path(resolve_directory(folder), resolve_directory(_targets.account_folder(home, other)))
             for other in settings.agents
         ):

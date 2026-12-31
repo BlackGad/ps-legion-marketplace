@@ -573,15 +573,15 @@ class ToolDescriptor(ToolModel):
     def _check_tool_requirements(self) -> Self:
         if self.overseer is None and self.member is None:
             raise ValueError("a tool needs an overseer or member section")
-        if self.overseer and self.plugin is None:
-            raise ValueError("an overseer needs a plugin")
+        if (self.config_env is None) != (self.plugin is None):
+            raise ValueError("Give configEnv and plugin together or leave both out.")
         if self.config_env is None:
+            if self.overseer:
+                raise ValueError("an overseer needs a plugin")
             if self.member and self.member.capabilities:
                 raise ValueError("member placement capabilities need configEnv")
             if self.foundry:
                 raise ValueError("Foundry needs configEnv")
-            if self.plugin and not self.plugin.default_config_dir:
-                raise ValueError("a fixed profile with a plugin needs plugin.defaultConfigDir")
         if self.local_login_file_only_on and "ready" not in self.login_files:
             raise ValueError("localLoginFileOnlyOn needs a loginFiles.ready entry")
         return self
@@ -604,7 +604,7 @@ class ToolDescriptor(ToolModel):
 class CatalogTool(ToolModel):
     id: Name
     command: Executable
-    config_env: EnvironmentName | None = None
+    config_env: EnvironmentName
     plugin: Plugin
     hooks: CatalogHooks
     install_hint: str
