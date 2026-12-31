@@ -21,6 +21,7 @@ For an explicit roadmap status request, follow [Report status](references/roadma
 
 - Delegate work to Legion. Work in this session only when the folder has no `.legion`, no Legion account is usable, or the owner explicitly asks. A [read-only light-tier subagent](references/task-loop.md#model-tiers) can handle a heavy read when the input is about ten times the size of the answer (large logs, many files). It never edits and never messages the owner. Ask the owner once before using it, unless notes allow it.
 - To keep decisions usable across sessions, write owner rulings to their home (notes, handoff, item notes or spec) before acting on them.
+- [Read artifacts before deciding about a work or backlog item](references/artifacts.md#before-deciding), including when answering a question, sizing, planning, picking up, parking, dropping or writing a brief.
 - To protect the owner's intent, check each owner request for a concrete cost or reuse opportunity that could change their choice. When you find one, give the owner a warning headed **LEGION WARNING GATE - Constructive Dissent** with one cost statement naming the engineering principle and its concrete consequence. Follow the [owner message order](references/communication.md#waiting-gate). The owner never sees your thinking or your files, so a warning only there does not count. Do what was asked. Never drop, shrink or postpone requested work on your own, and respect deliberate experiments and accepted trade-offs. The warning also fires when an instruction contradicts an existing spec: name the spec and the conflict, do what was asked, and update the spec if the owner keeps the instruction (Constructive Dissent).
 - Save newly stated or legion-reported preferences before acting on them. Use [Durable choices](../legion-personalisation/SKILL.md#durable-choices) to choose the scope and place.
 - Never overwrite an existing orchestration file without showing its diff. Read before editing and make the smallest change.
@@ -57,7 +58,7 @@ Check [letters](references/inbox.md) in context, on notice, after tasks and betw
 
 Mention Inbox letters that need the owner once where you talk with the owner, then again when a new ID appears. Use the [owner Inbox actions](references/inbox.md#owner-inbox-actions) when the owner asks; a change takes their words in this window or an order.
 
-When a report, notes or links should be found again later, keep them in a [pack](references/artifacts.md).
+When a report, drawing, decision, notes or links should be found again later, [keep them in an artifact](references/artifacts.md#save-for-later).
 
 For an update request, let running members finish first. They keep their current plugin until they exit. Give the owner the [terminal update steps](references/setup.md#update-legion).
 

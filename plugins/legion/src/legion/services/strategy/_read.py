@@ -40,6 +40,7 @@ from legion.core._home import owner_path_safe
 from legion.core._strategy_models import (
     NO_GOAL,
     NO_MILESTONE,
+    ArtifactOwner,
     BacklogItem,
     BacklogList,
     ClosedItem,
@@ -48,12 +49,17 @@ from legion.core._strategy_models import (
     GoalShow,
     Milestone,
     Task,
+    TASK_NUMBER_PATTERN,
     TIMESTAMP_ID_PATTERN,
 )
 from legion.services.strategy import _history
 from legion.services.strategy._write_models import Place
 
 Item = TypeVar("Item", bound=BaseModel)
+
+
+# What a read of one item selected: the item, then what it stands in.
+Chain = list[Goal | Milestone | Task | ClosedItem]
 
 
 class StrategyError(Exception):
@@ -462,7 +468,7 @@ def _open_history(reader: _Reader, items: list[ClosedItem], name: str) -> Histor
     old_note = "This old note cannot be opened here."
     matches = [item for item in items if item.file == file]
     legacy = any(item.closed is None for item in matches)
-    if not name.endswith(".md") or re.search(r"[:\\\x00-\x1f]", name) or any(not part or part.endswith((".", " ")) for part in name.split("/")):
+    if not _history_name(name):
         return HistoryFile(name, problem=old_note if legacy else missing, missing=True)
     path = reader.root / file
     missing_file = not matches and not reader._is_file(path)
@@ -525,27 +531,64 @@ def _queues(milestones: list[Milestone], order: list[str]) -> dict[str, str]:
     return queues
 
 
-def goals_show(repo: Path, reference: str, all_items: bool = False, state: StateFiles | None = None) -> GoalShow:
+# A History name that stays inside the history folder.
+def _history_name(name: str) -> bool:
+    return name.endswith(".md") and not re.search(r"[:\\\x00-\x1f]", name) and all(part and not part.endswith((".", " ")) for part in name.split("/"))
+
+
+# The full path of the item's notes file: the companion of an open item, the history file of a closed one.
+def _notes(reader: _Reader, item: Goal | Milestone | Task | BacklogItem | ClosedItem) -> str | None:
+    if isinstance(item, ClosedItem):
+        if not item.file or not _history_name(item.file.removeprefix("history/")):
+            return None
+        path = reader.root / item.file
+    else:
+        kind = "backlog" if isinstance(item, BacklogItem) else type(item).__name__.lower()
+        path = Place(reader.root, kind, getattr(item, "goal_id", ""), getattr(item, "milestone_id", ""), item.id).companion
+    try:
+        reader.check_history_file(path)
+    except (OSError, ValueError):
+        return None
+    return str(path)
+
+
+def goals_show(repo: Path, reference: str, all_items: bool = False, state: StateFiles | None = None) -> tuple[GoalShow, Chain]:
     reader = _Reader(repo, state)
     heads, _ = reader.goals()
+    key = re.fullmatch(f"({TIMESTAMP_ID_PATTERN})/({TASK_NUMBER_PATTERN})", reference)
+    milestone_id = key[1] if key else reference
     wanted = [goal for goal in heads if goal.id == reference]
     exact_milestone = False
     if not wanted:
-        if re.fullmatch(TIMESTAMP_ID_PATTERN, reference):
-            wanted = [goal for goal in heads if reference != NO_MILESTONE and reader.has_milestone(goal, reference)]
+        if re.fullmatch(TIMESTAMP_ID_PATTERN, milestone_id):
+            wanted = [goal for goal in heads if (key or milestone_id != NO_MILESTONE) and reader.has_milestone(goal, milestone_id)]
             exact_milestone = bool(wanted)
-        if not wanted:
+        if not wanted and not key:
             wanted = [goal for goal in heads if goal.id != NO_GOAL and reference.lower() in goal.title.lower()]
     if len(wanted) > 1:
         raise StrategyError("milestone ID matches several goals" if exact_milestone else "title matches several goals; use an id")
+
+    def filed() -> tuple[GoalShow, Chain]:
+        closed = _closed_match(reader, "goals", reference, all_items)
+        return GoalShow(tags={}, interrupted=None, goal=None, closed=closed, markdown=_notes(reader, closed), counts={}, problems=reader.problems), [closed]
+
     if not wanted:
-        return GoalShow(tags={}, interrupted=None, goal=None, closed=_closed_match(reader, "goals", reference, all_items), counts={}, problems=reader.problems)
+        return filed()
     goal = reader.with_children(wanted[0])
-    milestones = [milestone for milestone in goal.milestones or [] if milestone.id != NO_MILESTONE]
+    milestones = [milestone for milestone in goal.milestones or [] if milestone.id != NO_MILESTONE or (key and exact_milestone)]
     queues = _queues(milestones, goal.milestone_order or [])
     if exact_milestone:
-        milestones = [milestone for milestone in milestones if milestone.id == reference]
-        goal = goal.model_copy(update={"milestone_order": [mid for mid in goal.milestone_order or [] if mid == reference]})
+        milestones = [milestone for milestone in milestones if milestone.id == milestone_id]
+        if not milestones:
+            return filed()
+        goal = goal.model_copy(update={"milestone_order": [mid for mid in goal.milestone_order or [] if mid == milestone_id]})
+    chain: Chain = [*(milestones if exact_milestone else []), goal]
+    if key and exact_milestone:
+        tasks = [task for task in milestones[0].tasks or [] if task.id == key[2]]
+        if not tasks:
+            return filed()
+        milestones = [milestones[0].model_copy(update={"tasks": tasks, "task_order": [key[2]]})]
+        chain = [*tasks, *chain]
     shown = []
     for milestone in milestones:
         detail = milestone
@@ -553,7 +596,7 @@ def goals_show(repo: Path, reference: str, all_items: bool = False, state: State
             detail = count_finished_tasks(milestone) if milestone.status in ("done", "dropped") else milestone.model_copy(update={"tasks": None, "task_order": None})
         shown.append(detail.model_copy(update={"queue": queues[milestone.id]}))
     counts = {"milestone": len(shown), "task": sum(len(milestone.tasks or []) for milestone in shown)}
-    return GoalShow(tags={}, interrupted=None, goal=goal.model_copy(update={"milestones": shown}), closed=None, counts=counts, problems=reader.problems)
+    return GoalShow(tags={}, interrupted=None, goal=goal.model_copy(update={"milestones": shown}), closed=None, markdown=_notes(reader, chain[0]), counts=counts, problems=reader.problems), chain
 
 
 def count_finished_tasks(milestone: Milestone) -> Milestone:
@@ -587,7 +630,45 @@ def backlog_show(repo: Path, identifier: str, all_items: bool = False, state: St
     items, order = reader.backlog()
     found = [item for item in items if item.id == identifier]
     closed = [] if found else [_closed_match(reader, "backlog", identifier, all_items)]
-    return BacklogList(tags={}, interrupted=None, items=found, order=order, counts={"backlog": len(found)}, closed=closed, problems=reader.problems)
+    return BacklogList(tags={}, interrupted=None, items=found, order=order, counts={"backlog": len(found)}, closed=closed, markdown=_notes(reader, [*found, *closed][0]), problems=reader.problems)
+
+
+ArtifactUser = Goal | Milestone | Task | BacklogItem | ClosedItem
+
+
+def roadmap_items(roadmap: GoalList) -> Iterator[Goal | Milestone | Task]:
+    milestones = [*roadmap.milestones, *(milestone for goal in roadmap.goals for milestone in goal.milestones or [])]
+    yield from roadmap.goals
+    yield from milestones
+    yield from roadmap.tasks
+    for milestone in milestones:
+        yield from milestone.tasks or []
+
+
+def artifact_users(roadmap: GoalList, backlog: Sequence[BacklogItem], history: Sequence[ClosedItem]) -> dict[str, list[ArtifactUser]]:
+    users: dict[str, list[ArtifactUser]] = defaultdict(list)
+    for item in [*roadmap_items(roadmap), *backlog, *history]:
+        for identifier in item.artifact_ids:
+            users[identifier].append(item)
+    return dict(users)
+
+
+def project_artifact_users(repo: Path, roadmap: GoalList | None = None, backlog: BacklogList | None = None, *, excluding: str = "") -> dict[str, list[ArtifactUser]] | None:
+    try:
+        roadmap = roadmap if roadmap is not None else goals_list(repo)
+        backlog = backlog if backlog is not None else backlog_list(repo)
+        history = closed_list(repo)
+    except (OSError, StrategyError):
+        return None
+    if roadmap.problems or backlog.problems or history.problems:
+        return None
+    return artifact_users(roadmap, backlog.items, [item for item in history.items if item.file != excluding])
+
+
+def artifact_owner(item: ArtifactUser) -> ArtifactOwner:
+    kind = item.kind if isinstance(item, ClosedItem) else "backlog" if isinstance(item, BacklogItem) else type(item).__name__.lower()
+    key = item.id if isinstance(item, ClosedItem) else _work_key(item)
+    return ArtifactOwner.model_validate({"kind": kind, "id": key, "title": item.title})
 
 
 def _work_key(item: Goal | Milestone | Task | BacklogItem) -> str:

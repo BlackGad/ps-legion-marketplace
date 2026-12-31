@@ -9,7 +9,7 @@ from collections.abc import Callable, Iterable
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Optional, cast
 
 from pydantic import BaseModel, TypeAdapter, ValidationError
 
@@ -21,6 +21,7 @@ from legion.core._strategy_models import (
     Result,
     TaskNumber,
 )
+from legion.services.artifacts._packs import project_packs
 from legion.services.strategy import _history
 from legion.services.strategy._places import (
     MODELS,
@@ -136,6 +137,12 @@ class ChangePlanner:
             raise StrategyError("\n".join(problems))
         return self._pick_up(place, why, target, old, (intent or "").strip())
 
+    # Only newly added IDs are checked, so one that has since gone never blocks an edit.
+    def _check_artifacts(self, added: Iterable[str]) -> None:
+        known = project_packs(self._places.state.parents[1]).ids() if added else set()
+        if missing := next((identifier for identifier in added if identifier not in known), None):
+            raise StrategyError(f"This project has no artifact {missing}. List its artifacts first.")
+
     # A missing fixed parent goes out with its first child.
     def _need_fixed_goal(self) -> None:
         place = self._places.place("goal", NO_GOAL)
@@ -190,6 +197,7 @@ class ChangePlanner:
 
     def _add(self, group: str, kind: str, raw: dict[str, object], target: Target, intent: str, why: Optional[str]) -> Outcome:
         created = self._create(kind, raw, target)
+        self._check_artifacts(created.item.artifact_ids)
         if intent:
             quoted = _history.quote(intent)
             reason = created.item.reason if kind == "backlog" else why
@@ -207,6 +215,8 @@ class ChangePlanner:
             problems.append(str(error))
         if problems:
             raise StrategyError("\n".join(problems))
+        added = cast(list[str], after.get("artifactIds", []))
+        self._check_artifacts([identifier for identifier in added if identifier not in old.artifact_ids])
         if {**before, "revision": 0} == {**after, "revision": 0}:
             return Outcome({"skip": "already done", "item": before})
         after["revision"] = old.revision + 1
@@ -304,9 +314,8 @@ class ChangePlanner:
                     self._change.writes[entry.place.file] = _bytes(_dict(dropped))
         if place.leaves:
             path = self._file_history(place, contents, unexpected, outcome, result, now, finished)
-            if keys:
-                answer["history"] = path.relative_to(place.state).as_posix()
-            return Outcome(answer, subject, change=self._change, finished=place)
+            answer["history"] = path.relative_to(place.state).as_posix()
+            return Outcome(answer, subject, change=self._change, finished=place, filed=path)
         updated = _dict(_finished(old, outcome, result, finished))
         self._change.writes[place.file] = _bytes(updated)
         return Outcome({**answer, "item": updated}, subject, why=result if outcome == "dropped" else "", change=self._change, finished=place)
@@ -364,7 +373,7 @@ class ChangePlanner:
 
     def _pick_up(self, place: Place, why: Optional[str], target: Target, old: Any, intent: str) -> Outcome:
         assert target.kind is not None
-        fields: dict[str, object] = {"title": target.title or old.title, "description": target.description}
+        fields: dict[str, object] = {"title": target.title or old.title, "description": target.description, "artifactIds": old.artifact_ids}
         if target.kind != "task" and old.external is not None:
             fields["external"] = _dict(old)["external"]
         created = self._create(target.kind, fields, target, from_backlog=old.id)

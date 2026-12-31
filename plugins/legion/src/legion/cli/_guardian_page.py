@@ -127,7 +127,7 @@ class GuardianPage:
         packs = guardian_packs(self.stores.home, identifier).ids()
         warning = "This cannot be undone."
         if packs:
-            count = "1 pack is" if len(packs) == 1 else f"{len(packs)} packs are"
+            count = "1 artifact is" if len(packs) == 1 else f"{len(packs)} artifacts are"
             warning = f"Its {count} deleted too. {warning}"
         box = DangerBox(
             "Delete this Guardian?",

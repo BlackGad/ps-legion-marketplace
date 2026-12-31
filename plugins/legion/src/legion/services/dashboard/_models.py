@@ -14,7 +14,7 @@ from legion.services.artifacts._project_docs import ProjectDocuments
 from legion.services.dispatch._journal import RunKind
 from legion.services.dispatch._run_state import RunState
 from legion.services.post.letters import InboxRow
-from legion.services.strategy._read import ClosedList, MilestoneHistory
+from legion.services.strategy._read import ArtifactUser, ClosedList, MilestoneHistory
 
 type ProblemPlace = Literal["runs", "sessions", "guardians", "projects", "letters", "guardian", "project"]
 
@@ -117,6 +117,7 @@ class ProjectDetails(BaseModel):
     current_milestones: dict[str, Milestone] = Field(exclude=True)
     milestone_history: dict[str, MilestoneHistory]
     history_count: int | None = Field(default=None, exclude_if=lambda value: value is None)
+    artifact_uses: dict[str, list[ArtifactUser]] = Field(default_factory=dict, exclude=True)
     history: ClosedList | None = Field(default=None, exclude=True)
     backlog_problems: list[str] = Field(default_factory=list, exclude=True)
     opened_backlog: BacklogItem | None = Field(default=None, exclude=True)

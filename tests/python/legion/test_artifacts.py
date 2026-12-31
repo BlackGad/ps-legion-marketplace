@@ -18,14 +18,15 @@ from legion.services.sessions._launch_session import open_chat_launch
 from legion.services.sessions._session_store import SessionStore
 from mcp.shared.memory import create_connected_server_and_client_session
 from mcp.types import TextContent
+from strategy_fixtures import ITEM_ONE, item, write_json
 
 PACK_ID = "20260314-174455-ab12"
 INDEX = "index.json"
-INDEX_NAME = "This name belongs to the pack itself. Choose another one."
-NAME_TAKEN = "The pack already has a file with this name. Replace that file or choose another name."
-NO_FILE = "The pack has no file with this name."
+INDEX_NAME = "This name belongs to the artifact itself. Choose another one."
+NAME_TAKEN = "The artifact already has a file with this name. Replace that file or choose another name."
+NO_FILE = "The artifact has no file with this name."
 PLAIN_FILE = "This is not a plain file that Legion can read."
-TOO_LARGE = "This file is larger than 100 MiB. Keep it elsewhere and write in the pack where it is."
+TOO_LARGE = "This file is larger than 100 MiB. Keep it elsewhere and write in the artifact where it is."
 GONE = "This project or Guardian is no longer here. Nothing was changed."
 
 
@@ -98,17 +99,27 @@ def test_a_pack_starts_with_its_index_and_takes_files_and_text(project: Project,
         "packs": [{"id": identifier, **project.index(identifier), "files": [{"name": "Evidence.txt", "size": 8}, {"name": "Notes.md", "size": 5}]}],
         "tagsInUse": [],
         "problems": [],
+        "usedBy": [],
     }
 
 
+def test_list_one_artifact_names_the_work_that_uses_it(project: Project) -> None:
+    identifier = project.create()
+    file = project.repo / f".legion/state/backlog/{ITEM_ONE}.json"
+    write_json(file, item(ITEM_ONE, "Later work", "open", artifactIds=[identifier], reason="Later.", origin="owner"))
+    assert "usedBy" not in project.call("list")
+    assert project.call("list", id=identifier)["usedBy"] == [{"kind": "backlog", "id": ITEM_ONE, "title": "Later work"}]
+    file.write_text("{", encoding="utf-8")
+    assert "usedBy" not in project.call("list", id=identifier)
+
+
 def test_set_changes_only_the_given_fields_and_clears_empty_ones(project: Project) -> None:
-    created = project.call("create", title="Report", description="The evidence", work_item=f"{PACK_ID}/1", tags=["#Review", "Review", "docs"], pinned=True)
+    created = project.call("create", title="Report", description="The evidence", tags=["#Review", "Review", "docs"], pinned=True)
     identifier = created["pack"]["id"]
     assert created["tagsInUse"] == ["docs", "review"]
-    assert created["pack"]["workItem"] == f"{PACK_ID}/1"
     project.call("set", id=identifier, title=None, tags=None, pinned=False)
-    assert project.index(identifier) == {"title": "Report", "description": "The evidence", "workItem": f"{PACK_ID}/1", "tags": ["review", "docs"], "pinned": False}
-    cleared = project.call("set", id=identifier, description="", work_item="", tags=[])
+    assert project.index(identifier) == {"title": "Report", "description": "The evidence", "tags": ["review", "docs"], "pinned": False}
+    cleared = project.call("set", id=identifier, description="", tags=[])
     assert cleared["tagsInUse"] == []
     assert project.index(identifier) == {"title": "Report", "tags": [], "pinned": False}
     assert project.call("set", id=identifier) == {"pack": cleared["pack"]}
@@ -118,7 +129,7 @@ def test_set_changes_only_the_given_fields_and_clears_empty_ones(project: Projec
     assert project.call("set", id=identifier, title="Report", pinned=False) == {"pack": cleared["pack"]}
     assert project.call("set", id=identifier, tags=[]) == cleared
     assert index.read_bytes() == before
-    project.call("set", id=identifier, title="", error="Give the pack a title of 1 to 60 characters on one line.")
+    project.call("set", id=identifier, title="", error="Give the artifact a title of 1 to 60 characters on one line.")
 
 
 @pytest.mark.parametrize("description", ["   ", "one\u2028two", "one\x85two", "one\x0btwo"])
@@ -302,7 +313,7 @@ def test_delete_refuses_a_folder_or_link_and_deletes_nothing(project: Project, e
         (folder / entry).mkdir()
     else:
         make_link(folder / entry, folder / "Notes.txt")
-    project.call("delete", id=identifier, error="This pack holds a folder or a link. Legion deletes only plain files. Look inside first.")
+    project.call("delete", id=identifier, error="This artifact holds a folder or a link. Legion deletes only plain files. Look inside first.")
     assert {path.name for path in folder.iterdir()} == {INDEX, "Notes.txt", entry}
 
 
@@ -374,8 +385,8 @@ def test_a_damaged_index_is_named_and_the_others_still_show(project: Project, da
         index.write_text(source[damage], encoding="utf-8")
     listing = project.call("list")
     assert [pack["id"] for pack in listing["packs"]] == [good]
-    assert listing["problems"] == [{"id": bad, "message": f"The index of pack {bad} is damaged."}]
-    project.call("set", id=bad, pinned=True, error=f"The index of pack {bad} is damaged. Look at the file before you change this pack.")
+    assert listing["problems"] == [{"id": bad, "message": f"The index of artifact {bad} is damaged."}]
+    project.call("set", id=bad, pinned=True, error=f"The index of artifact {bad} is damaged. Look at the file before you change this artifact.")
 
 
 def test_plans_and_other_folders_are_not_packs(project: Project) -> None:
@@ -444,9 +455,8 @@ def test_a_linked_worktree_writes_to_the_main_checkout(project: Project, tmp_pat
 
 
 def test_a_guardian_keeps_packs_outside_any_project(project: Project) -> None:
-    project.call("list", scope="guardian", error="A Guardian's own packs belong to no project. Leave out repo, or use scope repo.")
+    project.call("list", scope="guardian", error="A Guardian's own artifacts belong to no project. Leave out repo, or use scope repo.")
     arguments = {"scope": "guardian", "repo": None}
-    project.call("create", title="Notes", work_item=PACK_ID, error="A Guardian's own pack belongs to no project, so it has no work item.", **arguments)
     identifier = project.call("create", title="Notes", **arguments)["pack"]["id"]
     listed = project.call("list", **arguments)
     assert listed["folder"] == str(project.home / ".legion/guardians/river/docs")
@@ -460,7 +470,7 @@ def test_a_guardian_reaches_only_its_own_packs(project: Project) -> None:
     seed_guardian(project.home, "stone", "Review reports.")
     other = call_id(project.home, project.repo, "stone")
     assert project.call("list", session=other, **arguments)["packs"] == []
-    project.call("delete", id=identifier, session=other, error="No pack has this ID. List the packs first.", **arguments)
+    project.call("delete", id=identifier, session=other, error="No artifact has this ID. List the artifacts first.", **arguments)
     assert project.call("list", **arguments)["packs"][0]["id"] == identifier
 
 

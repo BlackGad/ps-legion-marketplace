@@ -140,7 +140,9 @@ def test_a_goal_finished_before_can_still_be_filed(plain: Path, stored_result: s
     if stored_result:
         refuse(plain, "goals_write", "result cannot be changed", action="move", item={**move_item(goal, "done"), "result": "Other."})
     supplied = {} if stored_result else {"result": "Verified later."}
-    assert move(plain, goal, "done", **supplied) == {"id": goal["id"], "outcome": "done"}
+    result = move(plain, goal, "done", **supplied)
+    [file] = history_files(plain)
+    assert result == {"id": goal["id"], "outcome": "done", "history": f"history/{file.name}"}
     row = goals_show(plain, goal["id"], all_items=True).closed
     assert row
     assert row.why == (stored_result or "Verified later.")

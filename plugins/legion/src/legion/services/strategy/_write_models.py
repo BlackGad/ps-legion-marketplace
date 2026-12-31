@@ -114,6 +114,7 @@ class Outcome:
     why: str = ""
     change: Change = field(default_factory=Change)
     finished: Place | None = None
+    filed: Path | None = None
 
 
 @dataclass

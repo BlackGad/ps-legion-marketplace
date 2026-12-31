@@ -8,6 +8,8 @@ Send `item.title` and `item.description` for a goal, milestone or task. Write on
 
 From the shell, save the call in a file under `.legion/temp/` and run `legion mcp <tool> --input <file>` from the main checkout.
 
+`item.artifactIds` lists the item's project artifacts, on every kind of item. Send the whole list with `add` or `set`; `[]` clears it. Each new ID must name an artifact in the project.
+
 Use `set` to add or change a description. For a move or a change of parent, omit it or echo the value from the read.
 
 ## Pause
@@ -24,7 +26,9 @@ If the refusal points to `goals show <ID>`, read all its pages before asking the
 
 Follow the [owner decision](roadmap.md#finish-with-open-work). After the yes, send top-level `force: true` and `why` for the approved drops. Use the revision and whole tag map from the refusal or show used for that decision. Use that map unchanged. After any write inside the item, get a new list and ask again. Check the returned `dropped` keys and the marked milestone or goal history file.
 
-A task in a milestone or a milestone under a goal keeps its place, number and outcome. Check the returned item. A goal, backlog item, milestone on its own or small request goes into one history file named in the returned tags. Open it to check the words and result. A goal already marked done can be filed with the same action. Send a result if it has none. Move unexpected files out of the item folder or put their text into the named companion, commit, then retry. Follow the [stopped write rule](read-tools.md#stopped-write) if the write stops.
+A task in a milestone or a milestone under a goal keeps its place, number and outcome. Check the returned item. A goal, backlog item, milestone on its own or small request goes into the file named by `history`. Open it to check the words and result. A goal already marked done can be filed with the same action. Send a result if it has none. Move unexpected files out of the item folder or put their text into the named companion, commit, then retry. Follow the [stopped write rule](read-tools.md#stopped-write) if the write stops.
+
+Carry any `unusedArtifacts` returned by filing into [artifact cleanup](artifacts.md#cleanup).
 
 The reply's `next` has up to five choices and five waiting items with reasons. `more` and `waitingMore` count the remaining entries in each list. Mention any remaining count. Use `goals list` for more waiting work and `goals list` or `backlog list` for further choices. For `finish-parent` on a milestone, follow its [closing steps](milestone-flow.md#milestone-state-machine). If `next` is null, the finish succeeded. Read fresh lists using `nextProblem` as the reason. Follow [What comes next](roadmap.md#what-comes-next) when replying.
 

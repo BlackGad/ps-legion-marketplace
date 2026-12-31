@@ -12,7 +12,6 @@ from legion.console._box import Box, ListFilter
 from legion.console._box_row import BoxRow
 from legion.console._cell import CellRole
 from legion.core._strategy_models import ClosedItem
-from legion.reports._dashboard_artifacts import PacksByItem
 from legion.reports._dashboard_lists import (
     ListRow,
     list_empty,
@@ -41,7 +40,7 @@ class MarkdownText:
 
 @dataclass(kw_only=True)
 class HistoryRow(ListRow):
-    item: str
+    packs: list[dict[str, str]]
     day: str
     group_label: str
     group_date: str
@@ -62,7 +61,7 @@ def history_filters(rows: Sequence[ListRow]) -> list[ListFilter]:
     return list_filters(rows, {"today": "Today", "yesterday": "Yesterday", "week": "Week", "all": "All", "custom": "Custom range"}, without_count="custom")
 
 
-def history_rows(details: ProjectDetails, today: date, content: Sequence[Cell | MarkdownText] = ()) -> list[HistoryRow]:
+def history_rows(details: ProjectDetails, today: date, packs: dict[str, dict[str, str]], content: Sequence[Cell | MarkdownText] = ()) -> list[HistoryRow]:
     if details.history is None:
         return []
     opened = details.history.opened
@@ -90,7 +89,7 @@ def history_rows(details: ProjectDetails, today: date, content: Sequence[Cell | 
             rows.append(
                 HistoryRow(
                     id=f"history:{identity}:{seen[identity]}",
-                    item=item.id,
+                    packs=[packs[key] for key in item.artifact_ids if key in packs],
                     place=f"{details.id}/history/{name}" if name else "",
                     mark=item.kind,
                     title=item.title,
@@ -177,7 +176,7 @@ def _story(heading: str, header: list[str], body: list[str]) -> list[Cell | Mark
             continue
         if key in _PRESENTED_FACTS and isinstance(value, dict if key == "tracker" else str):
             facts[key] = value
-        else:
+        elif key != "artifactIds":
             extra.append(Cell(line))
     shown_headings = {f"## {_FACT_LABELS[key]}" for key in facts if key in _FACT_LABELS}
     for line in body:
@@ -249,10 +248,10 @@ def _terminal_story(lines: Sequence[Cell | MarkdownText]) -> list[Cell]:
     return body
 
 
-def history_box(details: ProjectDetails, packs: PacksByItem, today: date) -> Box:
+def history_box(details: ProjectDetails, packs: dict[str, dict[str, str]], today: date) -> Box:
     opened = details.history.opened if details.history else None
     content = history_detail(details)
-    rows = history_rows(details, today, content)
+    rows = history_rows(details, today, packs, content)
     entries = []
     for row in rows:
         gone = row.value == "removed"
@@ -263,7 +262,7 @@ def history_box(details: ProjectDetails, packs: PacksByItem, today: date) -> Box
             story.extend(content or ([Cell(opened.problem, role="muted")] if opened and opened.problem else []))
         elif row.place:
             story.append(Cell("Loading…"))
-        panel = None if loaded and opened and opened.missing else list_preview(row.title, _terminal_story(story), packs.get(row.item, []), repeat_cut_title=True)
+        panel = None if loaded and opened and opened.missing else list_preview(row.title, _terminal_story(story), row.packs, repeat_cut_title=True)
         entries.append(
             BoxRow(
                 Cell(row.title, role="quiet" if gone else None),

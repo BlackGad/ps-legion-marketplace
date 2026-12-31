@@ -29,7 +29,6 @@ from legion.core._home import (
 from legion.core._regular_file import NotRegularFileError, open_regular, plain_local_path
 from legion.core._strategy_models import (
     Description,
-    TaskKey,
     TimestampId,
     Title,
 )
@@ -41,23 +40,21 @@ _INDEX = "index.json"
 _INDEX_LIMIT = 16 * 1024
 _UNFINISHED = re.compile(r"\..+\.[a-z0-9_]{8}\.tmp")
 _ID = TypeAdapter(TimestampId)
-_NO_PACK = "No pack has this ID. List the packs first."
-_LINK = "The packs folder is a link. Use a real folder."
-_DELETE_CONTENT = "This pack holds a folder or a link. Legion deletes only plain files. Look inside first."
+_NO_PACK = "No artifact has this ID. List the artifacts first."
+_LINK = "The artifacts folder is a link. Use a real folder."
+_DELETE_CONTENT = "This artifact holds a folder or a link. Legion deletes only plain files. Look inside first."
 _GONE = "This project or Guardian is no longer here. Nothing was changed."
 _PLAIN_FILE = "This is not a plain file that Legion can read."
 _PRIVATE_SOURCE = "This file is in Legion's own folder. Only files from your own Guardian folder or from temp can be added."
-_LARGE_FILE = "This file is larger than 100 MiB. Keep it elsewhere and write in the pack where it is."
+_LARGE_FILE = "This file is larger than 100 MiB. Keep it elsewhere and write in the artifact where it is."
 _BAD_NAME = 'This name cannot be used for a file. Use up to 100 characters without / \\ : * ? " < > |, without a dot or space at the start or end.'
-_INDEX_NAME = "This name belongs to the pack itself. Choose another one."
-_TAKEN = "The pack already has a file with this name. Replace that file or choose another name."
-_GUARDIAN_WORK = "A Guardian's own pack belongs to no project, so it has no work item."
+_INDEX_NAME = "This name belongs to the artifact itself. Choose another one."
+_TAKEN = "The artifact already has a file with this name. Replace that file or choose another name."
 BUSY = "Another session is changing files here. Try again."
 _INVALID_FIELDS = {
-    "title": "Give the pack a title of 1 to 60 characters on one line.",
+    "title": "Give the artifact a title of 1 to 60 characters on one line.",
     "description": "Keep the description on one line, up to 200 characters. Put longer text in a file.",
-    "tags": "A tag is one word of up to 30 letters, digits or hyphens. A pack has at most 10 tags.",
-    "workItem": "Give the ID of a goal, milestone or backlog item, or a task as milestone ID/number.",
+    "tags": "A tag is one word of up to 30 letters, digits or hyphens. An artifact has at most 10 tags.",
 }
 
 
@@ -66,7 +63,6 @@ class _Index(BaseModel):
 
     title: Title
     description: Description | None = None
-    work_item: TimestampId | TaskKey | None = Field(None, alias="workItem")
     tags: Annotated[list[Annotated[str, Field(pattern=r"^[\p{L}\p{M}\p{Nd}-]{1,30}$")]], Field(max_length=10)] = Field(default_factory=list)
     pinned: bool = False
 
@@ -130,7 +126,7 @@ def _new_name(folder: Path, name: str, previous: Path | None = None) -> Path:
 
 
 def _entry_problem(folder: Path) -> NotRegularFileError:
-    return NotRegularFileError(f"Pack {folder.name} holds something that is not a plain file with a readable name.")
+    return NotRegularFileError(f"Artifact {folder.name} holds something that is not a plain file with a readable name.")
 
 
 def _entries(folder: Path) -> dict[str, os.stat_result | None]:
@@ -228,11 +224,9 @@ class Packs:
                 if len(data) > _INDEX_LIMIT:
                     raise ValueError
                 index = _Index.model_validate_json(data)
-            if self.guardian and index.work_item is not None:
-                raise ValueError
         except (OSError, ValueError):
-            note = " Look at the file before you change this pack." if changing else ""
-            raise ValueError(f"The index of pack {folder.name} is damaged.{note}") from None
+            note = " Look at the file before you change this artifact." if changing else ""
+            raise ValueError(f"The index of artifact {folder.name} is damaged.{note}") from None
         if changing and None in entries.values():
             raise _entry_problem(folder)
         return index
@@ -285,6 +279,15 @@ class Packs:
             raise ValueError(_NO_PACK)
         return {"folder": str(self.folder), "packs": [pack[-1] for pack in sorted(packs)], "tagsInUse": sorted(tags), "problems": problems}
 
+    # One pack without reading the others; None when it is gone or damaged.
+    def find(self, identifier: str) -> dict[str, object] | None:
+        try:
+            folder = self._path(identifier)
+            entries = _entries(folder)
+            return self._pack(folder, self._index(folder, entries, changing=False), entries)
+        except (OSError, ValueError):
+            return None
+
     def read(self, identifier: str, name: str) -> tuple[bytes | None, str | None]:
         try:
             self._check_folder()
@@ -336,11 +339,9 @@ class Packs:
             return self._save(folder, updated, entries, fields, changed=updated != index)
 
     def _updated(self, values: dict[str, object], fields: dict[str, object]) -> _Index:
-        if fields.get("workItem") not in (None, "") and self.guardian:
-            raise ValueError(_GUARDIAN_WORK)
         for key, value in fields.items():
             if value is not None:
-                values[key] = None if key in {"description", "workItem"} and value == "" else value
+                values[key] = None if key == "description" and value == "" else value
         if isinstance(tags := fields.get("tags"), list):
             if len(tags) > 10:
                 raise ValueError(_INVALID_FIELDS["tags"])
@@ -397,7 +398,7 @@ class Packs:
                 target = _new_name(folder, name)
             else:
                 if name is None or name not in entries or not _file_entry(name):
-                    raise ValueError("The pack has no file with this name.")
+                    raise ValueError("The artifact has no file with this name.")
                 target = folder / name
             try:
                 operation(target)
@@ -495,5 +496,5 @@ def guardian_packs(home: Path, identifier: str) -> Packs:
 
 def new_packs_since(current: set[str], shown: set[str]) -> str | None:
     if added := sorted(current - shown):
-        return f"New packs since the question: {', '.join(added)}. Start again to review them."
+        return f"New artifacts since the question: {', '.join(added)}. Start again to review them."
     return None

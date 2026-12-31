@@ -99,7 +99,7 @@ from legion.services.runs._named_run import (
     SUPERVISOR,
 )
 from legion.services.stores import Stores
-from legion.services.strategy import _activity
+from legion.services.strategy import StrategyError, _activity, goals_show
 from legion.services.workers._setup import DIFFERENT_MACHINE, read_hello, refusal
 from legion.services.workers._ssh import FAILURES, require_system
 
@@ -967,6 +967,34 @@ def start(stores: Stores, request: Request, caller: GuardianLaunch | None, *, co
     return receipt
 
 
+# Staged with the files of the artifacts of the task, its milestone and its goal: all of them, or none.
+def _stage(staged: ExitStack, home: Path, request: Request, checkout: Path, progress: Callable[[str], None] | None) -> _attachments.Snapshot:
+    found, warning = {}, None
+    if request.repo is not None and request.task_key is not None:
+        try:
+            found = {entry.id: entry for entry in goals_show(request.repo, request.task_key).artifacts or []}
+            warning = _not_supplied([identifier for identifier, entry in found.items() if entry.missing])
+        except (StrategyError, OSError, ValueError):
+            warning = "Agreed files not supplied: the task could not be read."
+    files = [Path(str(entry.folder), name) for entry in found.values() for name in entry.files or []]
+    stage = partial(_attachments.stage, home, request.repo or checkout, checkout, request.attachments, progress=progress)
+    try:
+        snapshot = staged.enter_context(stage(agreed=files))
+    except _attachments.AttachmentError:
+        if not files:
+            raise
+        # A fault of a named file fails here again.
+        snapshot, warning = staged.enter_context(stage()), _not_supplied(list(found))
+    if warning:
+        snapshot.metadata["agreed_warning"] = warning
+        snapshot.metadata["attachment_warning"] = "\n".join(str(line) for line in (snapshot.metadata.get("attachment_warning"), warning) if line)
+    return snapshot
+
+
+def _not_supplied(ids: list[str]) -> str | None:
+    return f"Agreed files not supplied: {', '.join(ids)}." if ids else None
+
+
 @contextmanager
 def _admission_guard(stores: Stores, request: Request, guardian: GuardianLaunch) -> Iterator[None]:
     repo = request.repo
@@ -1042,7 +1070,7 @@ def _admit(stores: Stores, request: Request, caller: GuardianLaunch | None, *, c
                     selector = previous["worker"] if previous is not None else worker.selector
                     container = _preflight_contained(home, request, agent, selector, previous)
                 checkout = generated or request._checkout
-                snapshot = staged.enter_context(_attachments.stage(home, repo or checkout, checkout, request.attachments, progress=copy_progress))
+                snapshot = _stage(staged, home, request, checkout, copy_progress)
             except (
                 DispatchError,
                 _attachments.AttachmentError,

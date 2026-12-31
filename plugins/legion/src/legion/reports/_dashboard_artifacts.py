@@ -14,16 +14,23 @@ from legion.console._box import Box, ListFilter
 from legion.console._box_grid import BoxGrid
 from legion.console._box_row import BoxRow
 from legion.console._view import Markdown
+from legion.core._strategy_models import BacklogItem, ClosedItem, Task
 from legion.reports._dashboard_work import count
 from legion.reports._inbox_view import file_size
 from legion.services.artifacts._file_kinds import file_icon, file_kind
-from legion.services.dashboard._models import Dashboard, ProjectDetails
+from legion.services.dashboard._item_detail import work_key
+from legion.services.dashboard._models import Dashboard
+from legion.services.strategy._read import ArtifactUser
 
 
 @dataclass
 class ArtifactRows:
     packs: list[dict]
     problems: list[dict[str, str]]
+
+    @property
+    def links(self) -> dict[str, dict[str, str]]:
+        return {pack["identifier"]: {"title": pack["title"], "address": pack["address"], "file_count": pack["value"]} for pack in self.packs}
 
     @property
     def count(self) -> str:
@@ -42,9 +49,11 @@ PacksByItem = dict[str, list[dict[str, str]]]
 
 def packs_by_item(rows: ArtifactRows) -> PacksByItem:
     grouped: PacksByItem = {}
+    links = rows.links
     for pack in rows.packs:
-        if item := pack.get("workItem"):
-            grouped.setdefault(item, []).append({"title": pack["title"], "address": pack["address"], "file_count": pack["value"]})
+        for user in pack["usedBy"]:
+            if key := user["key"]:
+                grouped.setdefault(key, []).append(links[pack["identifier"]])
     return grouped
 
 
@@ -65,19 +74,17 @@ def pack_links(packs: list[dict[str, str]], *, file_counts: bool = False) -> lis
     return links
 
 
-def _work_titles(project: ProjectDetails) -> dict[str, str]:
-    roadmap = project.roadmap
-    goals = [goal for goal in roadmap.goals if goal.status not in {"done", "dropped"}]
-    milestones = [*roadmap.milestones, *(item for goal in goals for item in goal.milestones or [])]
-    milestones = [item for item in milestones if item.status not in {"done", "dropped"}]
-    tasks = [*roadmap.tasks, *(task for item in milestones for task in item.tasks or [])]
-    titles = {item.id: item.title for item in [*project.backlog_items, *goals, *milestones]}
-    titles.update({f"{task.milestone_id}/{task.id}": task.title for task in tasks if task.status not in {"done", "dropped"}})
-    return titles
+def _user(project: str, item: ArtifactUser) -> dict[str, str]:
+    key = f"{item.milestone_id}/{item.id}" if isinstance(item, Task) else item.id
+    if isinstance(item, ClosedItem):
+        return {"title": item.title, "place": f"{project}/{item.file}", "key": ""}
+    page = f"backlog/{item.id}" if isinstance(item, BacklogItem) else f"goals/{work_key(item)}"
+    return {"title": item.title, "place": f"{project}/{page}", "key": key}
 
 
 def artifact_rows(data: Dashboard) -> ArtifactRows:
-    titles = _work_titles(data.project) if data.project else {}
+    project = data.project if data.project and data.project.id == data.artifact_owner else None
+    users = project.artifact_uses if project else {}
     today = datetime.now().date()
     rows = []
     for pack in cast(list[dict], data.artifacts.get("packs", [])):
@@ -98,8 +105,8 @@ def artifact_rows(data: Dashboard) -> ArtifactRows:
                 "date": date,
                 "files": files,
                 "value": count(len(files), "file"),
-                "workItem": pack.get("workItem"),
-                "usedBy": [title] if (title := titles.get(pack.get("workItem") or "")) else [],
+                "identifier": identifier,
+                "usedBy": [_user(data.artifact_owner, item) for item in users.get(identifier, [])],
             }
         )
     return ArtifactRows(rows, cast(list[dict[str, str]], data.artifacts.get("problems", [])))
@@ -190,9 +197,13 @@ def artifacts_view(data: Dashboard, reading: ArtifactRows) -> list[Piece]:
         summary = "  ".join(filter(None, (" ".join(description.split()), tag_line)))
         title = Cell(pack["title"])
         meta = f"{pack['value']} · {pack['date']}"
+        detail: list[Piece] = [Lines([Cell(meta, role="muted")])]
         if pack["usedBy"]:
-            meta += " · belongs to " + ", ".join(pack["usedBy"])
-        detail = [Lines([Cell(meta, role="muted"), Cell(description), Cell()]), *_file_choices(data, pack["files"])]
+            detail.append(Lines([Cell("Used by", role="muted")]))
+            for user in pack["usedBy"]:
+                label = Cell(user["title"])
+                detail.append(ListPiece([], [[label]], opener=BoxRow(label, id=user["place"], context=user["place"])))
+        detail.extend([Lines([Cell(description), Cell()]), *_file_choices(data, pack["files"])])
         rows.append(
             BoxRow(
                 title,

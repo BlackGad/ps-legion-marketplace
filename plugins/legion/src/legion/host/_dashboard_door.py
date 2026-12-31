@@ -382,7 +382,7 @@ class DashboardDoor:
             if details.history is not None:
                 opened = details.history.opened
                 content = history_detail(details)
-                rows = history_rows(details, today, content)
+                rows = history_rows(details, today, artifacts.links, content)
                 display["history"] = {
                     "rows": rows,
                     "filters": history_filters(rows),

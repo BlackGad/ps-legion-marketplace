@@ -30,7 +30,7 @@ from legion.reports._dashboard_roadmap import (
     project_display,
     owner_words,
 )
-from legion.services.dashboard._item_detail import work_key
+from legion.services.dashboard._item_detail import roadmap_item, work_key
 from legion.services.dashboard._models import ProjectDetails
 from legion.services.strategy._read import incomplete_items
 
@@ -157,6 +157,16 @@ def _goal_lines(entry: GoalDisplay, target: str, today: date) -> list[PreviewLin
     return lines
 
 
+def _finished_preview(details: ProjectDetails, target: str, today: date) -> WorkPreview | None:
+    item = roadmap_item(details.roadmap, target)
+    if item is None or not item.artifact_ids or item.status not in ("done", "dropped"):
+        return None
+    kind, _, key = target.partition(":")
+    pack_key = key.split("/", 1)[-1]
+    lines = [PreviewLine("note", item.result)] if item.result else []
+    return WorkPreview(target, item.title, kind.title(), _state_label(item, today), item.description or "", "", "", lines, [pack_key])
+
+
 def goal_preview(details: ProjectDetails, project: ProjectDisplay, today: date) -> WorkPreview | None:
     target = details.opened_work
     if not target:
@@ -188,9 +198,9 @@ def goal_preview(details: ProjectDetails, project: ProjectDisplay, today: date) 
             if task.result:
                 lines.append(PreviewLine("note", task.result))
         else:
-            return None
+            return _finished_preview(details, target, today)
     if target != work_key(root) and not any(line.id == target for line in lines):
-        return None
+        return _finished_preview(details, target, today)
     keys = [work_key(root), *(line.id for line in lines if line.id)]
     pack_keys = [key.partition(":")[2].split("/", 1)[-1] for key in keys]
     return WorkPreview(work_key(root), root.title, kind, _state_label(root, today), root.description or "", root.pause_note or "", root.waiting_on or "", lines, pack_keys)

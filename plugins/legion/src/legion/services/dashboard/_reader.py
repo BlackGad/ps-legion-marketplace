@@ -45,6 +45,7 @@ from legion.services.sessions._session import RECENT
 from legion.services.sessions._session_handoff import needs_you_lines
 from legion.services.stores import Stores
 from legion.services.strategy._read import (
+    artifact_users,
     backlog_list,
     closed_list,
     current_milestone,
@@ -515,15 +516,16 @@ class DashboardReader:
         page, separator, name = page.partition("/")
         opened_backlog = next((item for item in backlog.items if item.id == name.removeprefix("backlog:")), None) if page == "backlog" and separator else None
         history = closed_list(path, roadmap, name=name if separator else None) if page == "history" else None
-        if history:
-            for problem in history.problems:
+        artifact_history = closed_list(path) if page == "artifacts" else None
+        if closed := history or artifact_history:
+            for problem in closed.problems:
                 self._problem("project", problem, key)
-            if history.opened and history.opened.problem:
-                file = f"history/{history.opened.name}"
-                problem = history.opened.problem
-                if not problem.startswith(f"{file}: ") and any(item.file == file for item in history.items):
-                    problem = f"{file}: {problem}"
-                self._problem("project", problem, key)
+        if history and history.opened and history.opened.problem:
+            file = f"history/{history.opened.name}"
+            problem = history.opened.problem
+            if not problem.startswith(f"{file}: ") and any(item.file == file for item in history.items):
+                problem = f"{file}: {problem}"
+            self._problem("project", problem, key)
         return ProjectDetails(
             id=key,
             roadmap=roadmap,
@@ -537,6 +539,7 @@ class DashboardReader:
             milestone_history=history.milestones if history else history_outline(path, roadmap),
             history_count=len(history.items) if history else None,
             history=history,
+            artifact_uses=artifact_users(roadmap, backlog.items, artifact_history.items if artifact_history else []),
             backlog_problems=backlog.problems,
             opened_backlog=opened_backlog,
             opened_words=backlog_words(path, opened_backlog) if opened_backlog else {},
