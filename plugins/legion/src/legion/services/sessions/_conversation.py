@@ -49,4 +49,4 @@ class Conversation:
     def write(self, path: Path, *, verify: Callable[[], bool]) -> None:
         data = asdict(self) | {"folder": str(self.folder), "created": self.created.isoformat()}
         del data["last_activity"]
-        retry_busy(lambda: atomic_write_bytes(path, (json.dumps(data, indent=2) + "\n").encode(), keep_mode=False, verify=verify))
+        atomic_write_bytes(path, (json.dumps(data, indent=2) + "\n").encode(), keep_mode=False, verify=verify)

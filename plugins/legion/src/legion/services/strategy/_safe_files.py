@@ -133,7 +133,7 @@ class SafeFiles:
                     file.write(data)
                 self._done.append(path)
             for path, data in self._change.writes.items():
-                retry_busy(lambda path=path, data=data: atomic_write_bytes(path, data, verify=lambda: self._verify(path)))
+                atomic_write_bytes(path, data, verify=lambda path=path: self._verify(path))
                 self._done.append(path)
             for path in self._change.removes:
                 self._remove_path(path)

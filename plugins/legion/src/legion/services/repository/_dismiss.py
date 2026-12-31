@@ -18,7 +18,7 @@ from legion.core._apply import (
     apply_steps,
     approve_plan,
 )
-from legion.core._atomic_write import atomic_write_bytes
+from legion.core._atomic_write import atomic_write_bytes, retry_busy
 from legion.core._home import same_path
 from legion.core._launch_record import GuardianLaunch, is_member, session_launches
 from legion.core._output import error_line
@@ -136,7 +136,7 @@ def _prune(repo: Path) -> None:
 # A read-only file (Git objects on Windows) blocks the delete until it is made writable.
 def _force_remove(function: Callable[[str], object], path: str, _error: BaseException) -> None:
     Path(path).chmod(stat.S_IWRITE)
-    function(path)
+    retry_busy(lambda: function(path))
 
 
 def _step(line: str, target: str, path: Path, change: Callable[[], None], *, result: str = "removed", restores_file: bool = False) -> Step:

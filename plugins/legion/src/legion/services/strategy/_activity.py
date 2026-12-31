@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING, Annotated, Literal
 
 from pydantic import BaseModel, Field, ValidationError
 
-from legion.core._atomic_write import atomic_write_bytes, retry_busy
+from legion.core._atomic_write import AtomicWriteError, atomic_write_bytes, retry_busy
 from legion.core._home import (
     is_reparse,
     resolve_directory,
@@ -105,7 +105,7 @@ def bytes_digest(data: bytes) -> str:
 
 def file_digest(state: Path, path: Path) -> str | None:
     try:
-        return bytes_digest(path.read_bytes())
+        return bytes_digest(retry_busy(path.read_bytes))
     except FileNotFoundError:
         return None
     except OSError:
@@ -130,7 +130,7 @@ def _read_state(state: Path) -> _read.StateFiles:
             if name == ".git" or is_reparse(path):
                 continue
             try:
-                files[prefix + name] = path.read_bytes()
+                files[prefix + name] = retry_busy(path.read_bytes)
             except FileNotFoundError:
                 continue
             except OSError:
@@ -169,7 +169,10 @@ def _busy_error(error: OSError) -> OSError | StrategyError:
 
 
 def _save(path: Path, value: BaseModel) -> None:
-    retry_busy(lambda: atomic_write_bytes(path, value.model_dump_json().encode()), _busy_error)
+    try:
+        atomic_write_bytes(path, value.model_dump_json().encode())
+    except AtomicWriteError as error:
+        raise _busy_error(error.failure) from None
 
 
 def newest_tag(repo: Path) -> str | None:

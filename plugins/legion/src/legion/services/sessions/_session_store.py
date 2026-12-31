@@ -7,13 +7,13 @@ from collections.abc import Callable
 from contextlib import suppress
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
-from functools import partial
 from os import utime
 from os.path import lexists
 from pathlib import Path
 from uuid import uuid4
 
-from legion.core._atomic_write import FileChangedError, atomic_write_bytes, retry_busy
+from legion.core._atomic_write import AtomicWriteError, FileChangedError
+from legion.core._atomic_write import atomic_write_bytes, retry_busy
 from legion.core._clear_folder import clear_folder
 from legion.core._home import owner_path_safe, resolve_directory
 from legion.core._launch_record import LAUNCH_ID_PATTERN, SHORT_ID
@@ -103,7 +103,7 @@ class SessionStore:
 
         def unchanged() -> bool:
             with suppress(FileNotFoundError):
-                return path.read_bytes() == previous
+                return retry_busy(path.read_bytes) == previous
             return False
 
         if not path.parent.is_dir():
@@ -125,7 +125,7 @@ class SessionStore:
             if updated == snapshot.session:
                 return None
             try:
-                retry_busy(partial(self._write_session, updated, previous=snapshot.data))
+                self._write_session(updated, previous=snapshot.data)
             except FileChangedError:
                 continue
             return updated
@@ -271,7 +271,7 @@ class SessionStore:
         with suppress(FileNotFoundError):
             path = self._conversation_path(session_id, conversation.id)
             if Conversation.read(path) == conversation:
-                self._conversation_path(session_id, conversation.id).unlink(missing_ok=True)
+                retry_busy(lambda: self._conversation_path(session_id, conversation.id).unlink(missing_ok=True))
 
     def touch_conversation(self, session_id: str, conversation_id: str) -> None:
         if session_id and conversation_id:
@@ -370,11 +370,14 @@ class SessionStore:
 
             if not path.parent.is_dir():
                 raise FileNotFoundError
-            retry_busy(lambda: atomic_write_bytes(path, data, keep_mode=False, verify=current))
+            atomic_write_bytes(path, data, keep_mode=False, verify=current)
         except FileChangedError:
             raise
-        except PermissionError:
-            raise ValueError(f"Could not save the handoff at {path}. Retry the save. If it still fails, check file access and close any program holding it open.") from None
-        except (OSError, ValueError):
-            raise ValueError(f"Could not save the handoff at {path}. Check that the session folder and file are writable and free of links.") from None
+        except (OSError, ValueError) as error:
+            failure = error.failure if isinstance(error, AtomicWriteError) else error
+            if isinstance(failure, PermissionError):
+                hint = "Retry the save. If it still fails, check file access and close any program holding it open."
+            else:
+                hint = "Check that the session folder and file are writable and free of links."
+            raise ValueError(f"Could not save the handoff at {path}. {hint}") from None
         return {HANDOFF_FILE: text_tag(text)}

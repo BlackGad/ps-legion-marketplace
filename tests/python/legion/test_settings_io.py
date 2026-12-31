@@ -307,6 +307,7 @@ def test_save_reports_replace_and_cleanup_failures_together(tmp_path: Path) -> N
 
 
 @pytest.mark.parametrize("winerror", [5, 32])
+@pytest.mark.usefixtures("no_file_retry_delay")
 def test_save_handles_windows_replace_errors(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, winerror: int) -> None:
     before = write_settings(tmp_path, {"schemaVersion": 1, "agents": []})
     real_replace = os.replace

@@ -17,7 +17,7 @@ class ProjectList:
         with suppress(OSError, ValueError):
             path = repositories_folder(self.home) / repo_key(project) / _FILE
             if owner_path_safe(path, self.home) and self._read(path) != project:
-                retry_busy(lambda: atomic_write_bytes(path, str(project).encode(), keep_mode=False))
+                atomic_write_bytes(path, str(project).encode(), keep_mode=False)
 
     def paths(self, warn: Callable[[str], None]) -> Iterator[Path]:
         root = repositories_folder(self.home)

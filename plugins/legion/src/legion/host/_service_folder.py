@@ -19,12 +19,12 @@ class ServiceFolder(ServiceDirectory):
         return folder.st_uid == os.geteuid() and not folder.st_mode & (stat.S_IWGRP | stat.S_IWOTH)
 
     def read(self) -> ServiceState:
-        return ServiceState.model_validate_json(self.state.read_bytes())
+        return ServiceState.model_validate_json(retry_busy(self.state.read_bytes))
 
     def publish(self, state: ServiceState) -> None:
         data = state.model_dump(mode="json", exclude={"key"})
         data["key"] = state.key.get_secret_value()
-        retry_busy(lambda: atomic_write_bytes(self.state, json.dumps(data).encode("utf-8"), keep_mode=False))
+        atomic_write_bytes(self.state, json.dumps(data).encode("utf-8"), keep_mode=False)
 
     # Programs only find the service through this file, so a failure never stops the service.
     def publish_address(self, address: str) -> bool:

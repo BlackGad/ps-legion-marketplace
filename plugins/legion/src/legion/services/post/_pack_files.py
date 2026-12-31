@@ -123,7 +123,7 @@ class PackFiles:
         try:
             if is_reparse(folder) or not _regular(path):
                 raise OSError
-            data = path.read_bytes()
+            data = retry_busy(path.read_bytes)
             if hashlib.sha256(data).hexdigest() != digest:
                 raise ValueError
             return Manifest.model_validate_json(data)
@@ -142,7 +142,7 @@ class PackFiles:
         try:
             if is_reparse(folder) or not _regular(path) or path.stat().st_size != part.size:
                 raise OSError
-            return Attachment(part, path.open("rb"), path)
+            return Attachment(part, retry_busy(lambda: path.open("rb")), path)
         except OSError:
             raise PostError("Letter pack has a missing or damaged attachment", code="unavailable") from None
 

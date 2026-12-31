@@ -18,7 +18,8 @@ from pydantic import (
     ValidationError,
 )
 
-from legion.core._atomic_write import FileChangedError, atomic_write, retry_busy
+from legion.core._atomic_write import AtomicWriteError, FileChangedError
+from legion.core._atomic_write import atomic_write, retry_busy
 from legion.core._attachment_inbox import windows_device_name
 from legion.core._clear_folder import FolderEntryBusyError, delete_entry
 from legion.core._home import (
@@ -90,11 +91,13 @@ def _busy(name: str) -> ValueError:
 
 def _write(target: Path, write: Callable[[IO[bytes]], object], *, verify: Callable[[], bool] | None = None) -> None:
     try:
-        retry_busy(lambda: atomic_write(target, write, verify=verify))
+        atomic_write(target, write, verify=verify)
     except FileChangedError:
         raise ValueError(_TAKEN) from None
-    except PermissionError:
-        raise _busy(target.name) from None
+    except AtomicWriteError as error:
+        if isinstance(error.failure, PermissionError):
+            raise _busy(target.name) from None
+        raise
 
 
 def _new_name(folder: Path, name: str, previous: Path | None = None) -> Path:

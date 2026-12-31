@@ -349,6 +349,7 @@ def test_delete_leaves_a_file_added_after_the_listing(project: Project, monkeypa
     assert not folder.exists()
 
 
+@pytest.mark.usefixtures("no_file_retry_delay")
 def test_delete_names_a_folder_in_use(project: Project, monkeypatch: pytest.MonkeyPatch) -> None:
     identifier = project.create()
     folder = project.folder / identifier

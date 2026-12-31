@@ -61,7 +61,7 @@ def registered(
         contents += f"\n{launch_id}"
     if guardian:
         contents += f"\n{guardian}\n{repo}"
-    retry_busy(lambda: atomic_write_bytes(registration, contents.encode("utf-8"), keep_mode=False))
+    atomic_write_bytes(registration, contents.encode("utf-8"), keep_mode=False)
     try:
         with watching(home, on_stop, wait_for_stop=False) if on_stop else contextlib.nullcontext():
             yield
@@ -111,12 +111,12 @@ def raise_stop(home: Path, protected: set[int] | None = None) -> None:
 
 
 def clear_stop(home: Path) -> None:
-    stop_path(home).unlink(missing_ok=True)
+    retry_busy(lambda: stop_path(home).unlink(missing_ok=True))
 
 
 def _read_registration(registration: Path) -> tuple[psutil.Process, list[str]] | None:
     try:
-        lines = registration.read_text(encoding="utf-8").splitlines()
+        lines = retry_busy(lambda: registration.read_text(encoding="utf-8")).splitlines()
         pid = int(lines[0])
         if pid > 0 and registration.stem == str(pid):
             written = datetime.fromtimestamp(registration.stat().st_mtime, UTC)

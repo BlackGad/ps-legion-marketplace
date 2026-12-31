@@ -97,6 +97,7 @@ def hold_activity_log(local: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         return original(path, target)
 
     monkeypatch.setattr(Path, "replace", held)
+    monkeypatch.setattr("legion.core._atomic_write.sleep", lambda _seconds: None)
 
 
 @pytest.mark.parametrize("command", ["_turn-end", "mcp"])

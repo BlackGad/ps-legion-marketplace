@@ -33,6 +33,7 @@ from legion.core import (
     _stop_event,
 )
 from legion.core._attachment_inbox import DELIVERY_FAILED, INBOX
+from legion.core._atomic_write import retry_busy
 from legion.core._conversation_id import valid_conversation_id
 from legion.core._exchange_archive import (
     ARTIFACT_KEYS,
@@ -383,7 +384,7 @@ def read_result(
 def _read_manifest(folder: Path, sizes: dict[str, int]) -> dict[str, object]:
     failure = "the result archive does not match result.json"
     try:
-        metadata = json.loads((folder / RESULT_MANIFEST).read_text(encoding="utf-8"))
+        metadata = json.loads(retry_busy(lambda: (folder / RESULT_MANIFEST).read_text(encoding="utf-8")))
         artifacts = metadata.get("artifacts") if isinstance(metadata, dict) else None
         if not isinstance(metadata, dict) or metadata.keys() != RESULT_KEYS or not isinstance(artifacts, dict) or artifacts.keys() != sizes.keys():
             raise DispatchError(failure)
@@ -391,7 +392,7 @@ def _read_manifest(folder: Path, sizes: dict[str, int]) -> dict[str, object]:
             artifact = artifacts[name]
             if not isinstance(artifact, dict) or artifact.keys() != ARTIFACT_KEYS or type(artifact["size"]) is not int or artifact["size"] != size:
                 raise DispatchError(failure)
-            with (folder / name).open("rb") as stream:
+            with retry_busy(lambda name=name: (folder / name).open("rb")) as stream:
                 if hashlib.file_digest(stream, "sha256").hexdigest() != artifact.get("sha256"):
                     raise DispatchError(failure)
     except (OSError, ValueError, RecursionError):
@@ -505,7 +506,7 @@ def _read_outcome(result: Result) -> Outcome:
     except (OSError, OverflowError, TypeError, ValueError):
         raise DispatchError("the result has invalid outcome timestamps") from None
     error = result.folder / RESULT_SUPERVISOR_ERROR
-    reason = error.read_text(encoding="utf-8", errors="replace") if error.is_file() else None
+    reason = retry_busy(lambda: error.read_text(encoding="utf-8", errors="replace")) if error.is_file() else None
     return Outcome(code, stopped, session if session and valid_conversation_id(session) else None, hit is not None, reset, reason)
 
 
@@ -515,7 +516,7 @@ def _failure_reason(result: Result, *, tool: str, model: str | None, account: st
     reader = load_limits(tool) if has_stderr else None
     unavailable_model = getattr(reader, "unavailable_model", None)
     if has_stderr and unavailable_model:
-        with stderr.open("rb") as stream:
+        with retry_busy(lambda: stderr.open("rb")) as stream:
             size = stream.seek(0, os.SEEK_END)
             stream.seek(max(0, size - _MEMBER_ERROR_BYTES))
             tail = stream.read(_MEMBER_ERROR_BYTES)

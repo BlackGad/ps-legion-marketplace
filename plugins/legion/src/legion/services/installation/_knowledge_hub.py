@@ -4,7 +4,7 @@ from os.path import lexists
 from pathlib import Path
 from typing import Literal
 
-from legion.core._atomic_write import atomic_write_bytes
+from legion.core._atomic_write import atomic_write_bytes, retry_busy
 from legion.core._backup import move_to_backup
 from legion.core._home import (
     full_path,
@@ -152,7 +152,7 @@ def _track(hub: Path, lines: list[str]) -> bool:
     if not own:
         _run(hub, "init")
     ignore = hub / ".gitignore"
-    existing = ignore.read_text(encoding="utf-8") if ignore.exists() else ""
+    existing = retry_busy(lambda: ignore.read_text(encoding="utf-8")) if ignore.exists() else ""
     if ".sessions/" not in existing.splitlines():
         separator = "" if not existing or existing.endswith("\n") else "\n"
         ignore.write_text(f"{existing}{separator}.sessions/\n", encoding="utf-8")
@@ -178,7 +178,7 @@ def initialize(home: Path, lines: list[str], *, repair_registry: bool = False) -
             atomic_write_bytes(registry, HUB_FILES[registry.name].encode("utf-8"), verify=lambda: not lexists(registry))
         except OSError:
             if not lexists(registry):
-                backup.rename(registry)
+                retry_busy(lambda: backup.rename(registry))
             raise
         changed = True
     for name, content in HUB_FILES.items():
@@ -219,6 +219,6 @@ def purge(home: Path, lines: list[str]) -> None:
             if remaining:
                 _write_pointer(path, remaining, data)
             elif _pointer(path) == data:
-                path.unlink(missing_ok=True)
+                retry_busy(lambda: path.unlink(missing_ok=True))
     except (OSError, KnowledgeError) as error:
         lines.append(f"knowledge: could not clean up the llm-wiki pointer: {error}")

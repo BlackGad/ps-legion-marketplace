@@ -8,6 +8,7 @@ from pathlib import Path
 import click
 
 from legion.core import _home, _lifetime, _settings_io
+from legion.core._atomic_write import retry_busy
 from legion.core._plugin import DEFAULT_SOURCE, PLUGIN_ROOT
 from legion.core._run import bound_commands
 from legion.core._settings_models import placement
@@ -105,7 +106,7 @@ def _install_legion(home: Path, uv: str, bin_folder: Path, receipt_file: Path, b
     receipt = f"worker {ref}\n"
     if not shutil.which("legion", path=str(bin_folder)):
         # A stale receipt must not make the missing pinned launcher look current.
-        receipt_file.unlink(missing_ok=True)
+        retry_busy(lambda: receipt_file.unlink(missing_ok=True))
     result = _uv_tool.install(PLUGIN_ROOT, home, updating=before is not None, progress=lambda _line: None, receipt=receipt, worker=True)
     after = _uv_tool.installed_version(uv, updating=True)
     if result.state == "scheduled" or after != _uv_tool.plugin_version(PLUGIN_ROOT):

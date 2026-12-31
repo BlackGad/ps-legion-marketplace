@@ -9,6 +9,7 @@ from pydantic import (
 )
 from pydantic_core import ErrorDetails
 
+from legion.core._atomic_write import retry_busy
 from legion.core._skill_limits import load_limits
 from legion.core._exchange_tools import EXCHANGE_TOOLS
 from legion.core._plugin import (
@@ -74,7 +75,7 @@ def newer_settings(problems: list[Problem]) -> bool:
 
 
 def read_text(path: Path) -> str:
-    return decode_text(path.read_bytes())[0]
+    return decode_text(retry_busy(path.read_bytes))[0]
 
 
 # JSON allows a key twice and keeps the last value; legion settings reject it.

@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from legion.core import _settings_io
-from legion.core._atomic_write import atomic_write_bytes
+from legion.core._atomic_write import atomic_write_bytes, retry_busy
 from legion.core._home import owner_path_safe
 from legion.core._settings_models import (
     Agent,
@@ -49,7 +49,7 @@ def forget_identity(home: Path, agent: Agent, worker: ResolvedWorker) -> None:
     path = _identity_path(home, agent, worker)
     if not owner_path_safe(path, home):
         raise ValueError("unsafe identity pin path")
-    path.unlink(missing_ok=True)
+    retry_busy(lambda: path.unlink(missing_ok=True))
 
 
 def _fingerprint(home: Path, tool: str, identity: Sequence[str], *, create_key: bool = False) -> bytes:
@@ -57,7 +57,7 @@ def _fingerprint(home: Path, tool: str, identity: Sequence[str], *, create_key: 
     if not owner_path_safe(key_path, home):
         raise PermissionError("unsafe identity key path")
     try:
-        key = key_path.read_bytes()
+        key = retry_busy(key_path.read_bytes)
     except FileNotFoundError:
         if not create_key:
             raise
@@ -89,7 +89,7 @@ def pinned_identity_matches(home: Path, agent: Agent, worker: ResolvedWorker, id
     if not owner_path_safe(path, home):
         raise ValueError("unsafe identity pin path")
     try:
-        saved = path.read_bytes()
+        saved = retry_busy(path.read_bytes)
     except FileNotFoundError:
         return None
     if not re.fullmatch(rb"[0-9a-f]{16}", saved):
@@ -109,7 +109,7 @@ def remember(home: Path, agent: Agent, worker: ResolvedWorker, identity: list[st
         if plan:
             record += b"\n" + plan.encode("utf-8")
         with suppress(FileNotFoundError):
-            if path.read_bytes() == record:
+            if retry_busy(path.read_bytes) == record:
                 return
         atomic_write_bytes(path, record, keep_mode=False)
 

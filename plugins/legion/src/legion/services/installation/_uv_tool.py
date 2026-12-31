@@ -19,6 +19,7 @@ from legion.core import (
     _settings_io,
     _stop_event,
 )
+from legion.core._atomic_write import retry_busy
 from legion.core._home import (
     owner_path_safe,
     path_contains,
@@ -399,7 +400,7 @@ def plan_command(uv: str, root: Path, home: Path, receipt: str | None, *, updati
     path = home / SOURCE_RECEIPT
     refresh = handover_failed(home)
     if not refresh and receipt is not None:
-        refresh = not owner_path_safe(path, home) or not path.is_file() or path.read_text(encoding="utf-8") != receipt
+        refresh = not owner_path_safe(path, home) or not path.is_file() or retry_busy(lambda: path.read_text(encoding="utf-8")) != receipt
     if not refresh and not updating and installed is not None and not reachable() and (folder := bin_directory(uv)) is not None:
         refresh = shutil.which(TOOL, path=str(folder)) is None
     if not refresh and not updating and installed == version:
@@ -641,7 +642,7 @@ def uninstall(home: Path, dry_run: bool = False, *, stopped: bool = False, purge
                 result = run_command(command[0], command[1:], progress=progress)
                 if result.exit_code:
                     raise UvToolError(f"uv tool uninstall exited {result.exit_code}")
-                (home / SOURCE_RECEIPT).unlink(missing_ok=True)
+                retry_busy(lambda: (home / SOURCE_RECEIPT).unlink(missing_ok=True))
             for path in purge:
                 if progress:
                     progress(f"Removing {path}...")

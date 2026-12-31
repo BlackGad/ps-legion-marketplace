@@ -6,7 +6,7 @@ from typing import Literal, Optional
 from pydantic import BaseModel, Field
 
 from legion.core import _validate
-from legion.core._atomic_write import atomic_write_bytes
+from legion.core._atomic_write import atomic_write_bytes, retry_busy
 from legion.core._home import (
     REQUIRED_FILES,
 )
@@ -105,7 +105,7 @@ def reference(name: str) -> str:
 def write_text(path: Path, text: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     if path.exists():
-        atomic_write_bytes(path, encode_text(text, decode_text(path.read_bytes())[1], normalize_newlines=True))
+        atomic_write_bytes(path, encode_text(text, decode_text(retry_busy(path.read_bytes))[1], normalize_newlines=True))
     else:
         path.write_bytes(text.encode("utf-8"))
 

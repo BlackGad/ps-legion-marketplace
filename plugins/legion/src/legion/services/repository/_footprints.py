@@ -6,7 +6,7 @@ from typing import Literal, get_args
 
 from filelock import FileLock, Timeout
 
-from legion.core._atomic_write import atomic_write_bytes
+from legion.core._atomic_write import atomic_write_bytes, retry_busy
 from legion.core._home import (
     footprint_index,
     full_path,
@@ -68,7 +68,7 @@ def read(home: Path) -> FootprintIndex:
     index = footprint_index(home)
     if not index.exists():
         return FootprintIndex.model_validate({"schemaVersion": 1, "entries": []})
-    data = json.loads(index.read_text(encoding="utf-8-sig"))
+    data = json.loads(retry_busy(lambda: index.read_text(encoding="utf-8-sig")))
     # An index of the previous release can hold kinds that are retired now; keep the supported records.
     data["entries"] = [entry for entry in data.get("entries", []) if entry.get("kind") in get_args(FootprintKind)]
     return FootprintIndex.model_validate(data)

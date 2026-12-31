@@ -86,7 +86,7 @@ def checkout_diagnostics() -> Iterator[None]:
             detail = f" [Errno {failure.errno}]"
         elif isinstance(failure, subprocess.CalledProcessError):
             detail = f" [exit {failure.returncode}]"
-        print(f"checkout-error: {type(cause).__name__}{detail}", file=sys.stderr)
+        print(f"checkout-error: {type(failure).__name__}{detail}", file=sys.stderr)
         raise
 
 
@@ -226,7 +226,7 @@ class NamedRun:
                 if _home.owner_path_safe(private, root.parent) and private.is_dir():
                     with suppress(FileNotFoundError):
                         shutil.rmtree(private, onexc=partial(_home.unlink_readonly, private))
-        shutil.rmtree(root, onexc=partial(_home.unlink_readonly, root, allow_shared=True))
+        retry_busy(lambda: shutil.rmtree(root, onexc=partial(_home.unlink_readonly, root, allow_shared=True)))
         return True
 
     def seal_failure(self, reason: str) -> None:
@@ -243,7 +243,7 @@ class NamedRun:
 
 
 def _read_launch(root: Path) -> Launch:
-    data = _read(root, exchange.INPUT_LAUNCH, _LIMIT + 1)
+    data = retry_busy(lambda: _read(root, exchange.INPUT_LAUNCH, _LIMIT + 1))
     if len(data) > _LIMIT:
         raise ValueError("launch exceeds the exchange limit")
     launch = Launch.model_validate_json(data)
@@ -263,7 +263,7 @@ def stage_checkout(root: Path, commit: str) -> None:
     if sys.platform == "win32":
         exchange.git(root / "repo", "config", "--local", "core.longpaths", "true", stderr=subprocess.DEVNULL)
     (root / "out").mkdir(mode=0o700)
-    retry_busy(lambda: atomic_write_bytes(root / STAGED, f"{commit}\n".encode("ascii")))
+    atomic_write_bytes(root / STAGED, f"{commit}\n".encode("ascii"))
 
 
 def _regular(root: Path, path: Path) -> bool:
@@ -450,11 +450,11 @@ def _seal(
             continue
         artifact = partial / name
         if artifact.is_file():
-            with artifact.open("rb") as source:
+            with retry_busy(lambda artifact=artifact: artifact.open("rb")) as source:
                 artifacts[name] = {"size": artifact.stat().st_size, "sha256": hashlib.file_digest(source, "sha256").hexdigest()}
     metadata = {"exit": code, "stopped": stopped, "session": session, "hit": hit, "ended": datetime.now(UTC).isoformat(), "artifacts": artifacts}
     (partial / exchange.RESULT_MANIFEST).write_text(json.dumps(metadata), encoding="utf-8")
-    partial.rename(root / RESULT)
+    retry_busy(lambda: partial.rename(root / RESULT))
 
 
 def _watch(root: Path, owned: _lifetime.OwnedProcess, out: LineStream, err: LineStream, progress: IO[bytes]) -> tuple[int | None, bool]:
@@ -515,7 +515,7 @@ def _copy_limited_git(root: Path, launch: Launch, scope: ExitStack) -> Path | No
 
 def _run(root: Path, prepare: Callable[[Launch], MemberCommand], scope: ExitStack) -> None:
     identity = json.dumps([os.getpid(), psutil.Process().create_time()]).encode("ascii")
-    retry_busy(lambda: atomic_write_bytes(root / SUPERVISOR, identity))
+    atomic_write_bytes(root / SUPERVISOR, identity)
     if (root / STOP).exists():
         _seal(root, code=None, stopped=True)
         return
@@ -525,7 +525,7 @@ def _run(root: Path, prepare: Callable[[Launch], MemberCommand], scope: ExitStac
         if not _regular(root, brief_path) or not _home.owner_path_safe(repo, root) or not repo.is_dir():
             raise ValueError("inputs are missing or linked")
         launch = _read_launch(root)
-        admitted = _read(root, STAGED, 65).decode("ascii").strip()
+        admitted = retry_busy(lambda: _read(root, STAGED, 65)).decode("ascii").strip()
         member = prepare(launch)
         descriptor = load_tool_descriptor(member.tool)
         reader = load_limits(member.tool)
@@ -566,11 +566,11 @@ def _run(root: Path, prepare: Callable[[Launch], MemberCommand], scope: ExitStac
             hit = candidate
 
     with (
-        (brief_path if launch.stdin else Path(os.devnull)).open("rb") as brief,
+        retry_busy(lambda: (brief_path if launch.stdin else Path(os.devnull)).open("rb")) as brief,
         (root / exchange.RESULT_STDOUT).open("xb", buffering=0) as output,
         (root / exchange.RESULT_STDERR).open("xb", buffering=0) as errors,
-        (root / exchange.RESULT_STDOUT).open("rb", buffering=0) as stdout,
-        (root / exchange.RESULT_STDERR).open("rb", buffering=0) as stderr,
+        retry_busy(lambda: (root / exchange.RESULT_STDOUT).open("rb", buffering=0)) as stdout,
+        retry_busy(lambda: (root / exchange.RESULT_STDERR).open("rb", buffering=0)) as stderr,
         (root / PROGRESS).open("xb", buffering=0) as progress,
         _lifetime.own(member.command, cwd=repo, env=member.env, stdin=brief, stdout=output, stderr=errors) as owned,
     ):

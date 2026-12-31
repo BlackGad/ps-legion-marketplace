@@ -3,6 +3,7 @@
 from pathlib import Path
 
 from legion.core import _generated
+from legion.core._atomic_write import retry_busy
 from legion.core._home import owner_path_safe
 from legion.services.installation import _uv_tool
 from legion.services.lifecycle._errors import LifecycleError
@@ -18,7 +19,7 @@ class VersionStamp:
 
     def records(self, version: str) -> bool:
         stamp = self._safe_file()
-        return stamp.is_file() and stamp.read_text(encoding="utf-8").strip() == version
+        return stamp.is_file() and retry_busy(lambda: stamp.read_text(encoding="utf-8")).strip() == version
 
     def write(self, version: str) -> None:
         _generated.write_generated(self._safe_file(), version + "\n", executable=False)

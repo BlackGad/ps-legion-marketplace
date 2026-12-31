@@ -63,6 +63,8 @@ The service reads the owner's `service_port` at startup and publishes its addres
 
 The CLI passes one selected home to commands that use home data. It takes the explicit `--home` first, then `LEGION_HOME`, then the login home. Command hints built by the CLI include `--home` for an alternate home and preserve an explicit `--home`. The CLI and the MCP server find the home with `checked_home` in `core/_home.py`.
 
+Legion stages an atomic save once and retries the final replacement if access is denied. It waits in short steps for about one second and checks any supplied precondition again before each attempt. Reads, deletes and moves that need to wait for a held file use the same schedule. If the file stays busy, the operation reports the system error or the corresponding command message.
+
 | Package | Role |
 | --- | --- |
 | `cli/` | `__init__.py` starts the program and puts the command groups together. Each command group has its own `_<group>_command.py` or `_<group>_commands.py` file, which loads its services when a command runs. |

@@ -13,7 +13,8 @@ from typing import Literal
 from filelock import FileLock, Timeout
 
 from legion.core import _validate
-from legion.core._atomic_write import AtomicWriteError, atomic_write_bytes
+from legion.core._atomic_write import AtomicWriteError, FileChangedError
+from legion.core._atomic_write import atomic_write_bytes, retry_busy
 from legion.core._backup import backup_folder, backup_path
 from legion.core._home import owner_path_safe, settings_path
 from legion.core._member_mode import MemberMode
@@ -100,7 +101,7 @@ def _retired_document(path: Path) -> _validate.PersonalisationDocument | None:
     try:
         if not path.is_file():
             return None
-        document = _validate.personalisation_data(path.read_bytes())
+        document = _validate.personalisation_data(retry_busy(path.read_bytes))
     except _validate.DuplicateKeyError:
         raise SettingsError("personalisation.json: duplicate key in a JSON object") from None
     except (FileNotFoundError, ValueError, RecursionError):
@@ -189,7 +190,7 @@ def read_repair(home: Path) -> SettingsRepair | None:
     damaged_copy = None
     with suppress(OSError, ValueError):
         if owner_file(copy, home):
-            with copy.open("rb") as stream:
+            with retry_busy(lambda: copy.open("rb")) as stream:
                 data = stream.read()
                 copied = datetime.fromtimestamp(os.fstat(stream.fileno()).st_mtime, UTC).astimezone().date()
             try:
@@ -216,7 +217,7 @@ def restore(home: Path, repair: SettingsRepair, *, member_mode: MemberMode | Non
         def unchanged() -> bool:
             if repair.original is None:
                 return owner_path_safe(path, home) and not os.path.lexists(path)
-            return owner_file(path, home) and path.read_bytes() == repair.original
+            return owner_file(path, home) and retry_busy(path.read_bytes) == repair.original
 
         backup = _copy_for_backup(home, path, repair.original) if repair.original is not None else None
         if repair.original is not None and backup is None:
@@ -292,7 +293,7 @@ def save_locked(home: Path, settings: PersonalisationSettings) -> None:
         _replace(source.resolve(), data)
     elif not (notices := _replace_retired(home, source, document, data)):
         data = (json.dumps(json.loads(text) | document.retired, indent=2) + "\n").encode()
-        _replace(source.resolve(), data, lambda: source.read_bytes() == document.original)
+        _replace(source.resolve(), data, lambda: retry_busy(source.read_bytes) == document.original)
     _keep_last_good(home, data, preserve_existing=creating)
     for message in notices:
         print(message, file=sys.stderr)
@@ -301,7 +302,7 @@ def save_locked(home: Path, settings: PersonalisationSettings) -> None:
 def _replace_retired(home: Path, path: Path, document: _validate.PersonalisationDocument, data: bytes) -> tuple[str, ...]:
     if not owner_file(path, home) or (backup := _copy_for_backup(home, path, document.original)) is None:
         return ()
-    _replace(path, data, lambda: owner_path_safe(path, home) and path.read_bytes() == document.original, backup=backup, keep_mode=True)
+    _replace(path, data, lambda: owner_path_safe(path, home) and retry_busy(path.read_bytes) == document.original, backup=backup, keep_mode=True)
     return tuple(_validate.RETIRED_SETTINGS[name] for name in document.retired)
 
 
@@ -312,12 +313,13 @@ def _replace(path: Path, data: bytes, verify: Callable[[], bool] | None = None, 
         if backup is not None:
             with suppress(OSError):
                 backup.unlink(missing_ok=True)
-        if not isinstance(error, AtomicWriteError):
+        if not isinstance(error, (AtomicWriteError, FileChangedError)):
             raise
-        if error.replacing and getattr(error.failure, "winerror", None) in (5, 32):
+        failure = error.failure if isinstance(error, AtomicWriteError) else error
+        if isinstance(error, AtomicWriteError) and error.replacing and getattr(failure, "winerror", None) in (5, 32):
             message = "legion settings are in use by another program; close it and run the command again"
         else:
-            message = " ".join(str(error.failure).split())
+            message = " ".join(str(failure).split())
         if error.cleanup_failure is not None:
             detail = " ".join(str(error.cleanup_failure).split())
             message = f"{message}; cleanup failed: {detail}" if message else f"cleanup failed: {detail}"

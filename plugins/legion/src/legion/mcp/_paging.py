@@ -12,7 +12,7 @@ from typing import Annotated
 import anyio
 from pydantic import BaseModel, Field
 
-from legion.core._atomic_write import atomic_write_bytes
+from legion.core._atomic_write import atomic_write_bytes, retry_busy
 from legion.core._home import owner_path_safe, resolve_directory
 from legion.core._text import text_tag
 from legion.mcp._threading import finish_in_thread
@@ -138,7 +138,7 @@ def _load(path: Path) -> str:
     with suppress(FileNotFoundError):
         info = path.lstat()
         if stat.S_ISREG(info.st_mode) and info.st_mtime > time.time() - _LIFETIME:
-            return path.read_bytes().decode()
+            return retry_busy(path.read_bytes).decode()
     raise ValueError(_RESTART)
 
 

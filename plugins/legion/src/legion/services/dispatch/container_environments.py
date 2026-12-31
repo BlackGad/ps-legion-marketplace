@@ -25,7 +25,7 @@ from pydantic import (
 from pydantic.alias_generators import to_camel
 
 from legion.core import _home, _runtime_grants, _settings_io
-from legion.core._atomic_write import atomic_write_bytes
+from legion.core._atomic_write import atomic_write_bytes, retry_busy
 from legion.core._launch_record import is_member
 from legion.core._runtime_grants import (
     ENV_IDENTIFIER,
@@ -297,7 +297,7 @@ def lock_path(home: Path, repo: Path, name: str, *, worktree: Path | None = None
 
 def _read_lock(path: Path) -> LockRecord | None:
     try:
-        data = path.read_bytes()
+        data = retry_busy(path.read_bytes)
     except FileNotFoundError:
         return None
     raw = json.loads(data.decode("utf-8"), object_pairs_hook=unique_object)

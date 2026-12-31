@@ -71,7 +71,7 @@ def _editable_text(raw: str) -> str:
 
 def _save_edit(path: Path, data: bytes, current: Callable[[], bool], changed: str) -> None:
     try:
-        retry_busy(lambda: atomic_write_bytes(path, data, verify=current))
+        atomic_write_bytes(path, data, verify=current)
     except FileChangedError:
         raise FileChangedError(changed) from None
 
