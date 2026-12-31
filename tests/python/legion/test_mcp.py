@@ -81,9 +81,8 @@ def connection(bench: Bench) -> Iterator[Connection]:
 
 
 def wait_pid(path: Path) -> int:
-    # The writer signals after closing the PID file, so Windows can open it for reading.
-    ready = path.with_suffix(".ready")
-    eventually(ready.is_file, f"readiness file {ready.name}")
+    # The writer renames the closed file into place, so Windows can open it for reading.
+    eventually(path.is_file, f"PID file {path.name}")
     return int(path.read_text(encoding="utf-8"))
 
 
