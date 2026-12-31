@@ -185,10 +185,10 @@ def _block(report: AccountLimits, now: datetime, session: str, tools: dict[str, 
     return rows
 
 
-def _subscriptions(reports: list[AccountLimits]) -> list[AccountLimits]:
-    pools: dict[str, dict[str, AccountLimits]] = {}
+def limit_subscriptions(reports: list[AccountLimits]) -> list[AccountLimits]:
+    pools: dict[tuple[bool, str], dict[str, AccountLimits]] = {}
     for report in reports:
-        pool = report.pool[0] if report.pool else report.account
+        pool = (True, report.pool[0]) if report.pool else (False, report.account)
         pools.setdefault(pool, {}).setdefault(report.account, report)
     return [next((item for item in pool.values() if item.state == "current"), next(iter(pool.values()))) for pool in pools.values()]
 
@@ -197,7 +197,7 @@ def limits_view(reports: list[AccountLimits], *, session: str = "", now: datetim
     if now is None:
         now = datetime.now(UTC)
     tools = account_tools(report.tool for report in reports)
-    blocks = [_block(report, now, session, tools) for report in _subscriptions(reports)]
+    blocks = [_block(report, now, session, tools) for report in limit_subscriptions(reports)]
     legend = [Cell(f"Read at {now.astimezone():%H:%M}{SEPARATOR}left, and when it resets", role="muted")]
     if session and any(session in (report.pool or [report.account]) for report in reports):
         legend.extend([Cell(SEPARATOR), Cell(" this session", mark="current", role="muted")])
@@ -305,23 +305,25 @@ def dashboard_limits_view(reading: DashboardLimits, now: datetime) -> list[Lines
     boxes = []
     for item in subscriptions:
         title = account_cell(item.name, item.tool, tools.get(item.tool))
+        # Keep the panel open if a different account supplies the next reading.
+        key = f"pool:{min(item.name, *item.mates)}" if item.mates else item.name
+        intro = [Cell("↳ " + SEPARATOR.join(item.mates), role="muted")] if item.mates else []
         rows = []
         details: list[Cell] = [title]
         if item.blocked:
             rows.append(BoxRow(_reset(item.blocked.reset_at, now, blocked=True)))
         if item.status:
-            rows.append(BoxRow(Cell(item.status, role="muted")))
+            notes = [Cell(item.reason, role="muted")] if item.reason else []
+            rows.append(BoxRow(Cell(item.status, role="muted"), notes=notes))
         for fact in [*item.windows, *([item.paid] if item.paid else [])]:
             value = _percentage(f"{fact.percent}%", bar=True) if fact.percent is not None else Cell(fact.text)
             note = _reset(fact.reset_at, now, clock_only=fact.label == "5 hours", dashboard=True) if fact.reset_at else Cell(fact.reset_note or "", role="muted")
             notes = [note] if fact.reset_at or fact.reset_note else []
             rows.append(BoxRow(Cell(fact.label, role="muted"), value, notes))
         details.extend(Cell(f"↳ {mate}", role="muted") for mate in item.mates)
-        if item.reason:
-            details.append(Cell(item.reason, role="muted"))
         for row in rows:
             details.extend([Cell(parts=[row.label, Cell(" "), row.value]), *row.notes])
-        boxes.append(Box(f"limit:{item.tool}:{item.name}", title, rows, detail=View([Lines(details)]), separate=not reading.compact))
+        boxes.append(Box(f"limit:{item.tool}:{key}", title, rows, detail=View([Lines(details)]), separate=not reading.compact, intro=intro))
     pieces: list[Lines | BoxGrid] = [Lines([Cell(heading, role="muted")])]
     if boxes:
         pieces.append(BoxGrid([boxes], box_width=33))

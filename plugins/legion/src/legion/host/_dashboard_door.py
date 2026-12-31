@@ -49,6 +49,7 @@ from legion.reports._limits_view import (
     BrowserSubscription,
     DashboardLimits,
     browser_limits,
+    limit_subscriptions,
 )
 from legion.reports._report import ReportError
 from legion.services.artifacts._address import artifact_address, document_address
@@ -195,7 +196,7 @@ class DashboardDoor:
 
     def read_limits(self) -> list[BrowserSubscription]:
         reading = LimitsReport(self.stores.home, progress=self.check_limits_progress).read()
-        return browser_limits(reading.data, datetime.now(UTC))
+        return browser_limits(limit_subscriptions(reading.data), datetime.now(UTC))
 
     def finish_limits(self, pending: asyncio.Future[list[BrowserSubscription]]) -> None:
         try:

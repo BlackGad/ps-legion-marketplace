@@ -1226,11 +1226,11 @@ Now  3 running
 
 ### Boxes for limits
 
-**Built.** Every account has a box of its own. The boxes share a width, row order and spacing. Each row of boxes is as high as its tallest account box. With few accounts the boxes only get wider.
+**Built.** Each subscription has one box. An account whose subscription is unknown has its own box. A box shows the reason when its limits are unknown. The boxes share a width, row order and spacing. Each row of boxes is as high as its tallest box. With fewer subscriptions the boxes get wider.
 
-- The boxes share the full width, are at least 215 pixels wide with 12 between them, and wrap to the next line. An account with one row keeps the empty space below it. From six accounts, the rows and their labels are more compact.
-- Accounts stand by provider (Claude, Codex, Copilot), then by name.
-- A box has the dot and the name, then a row for each window: its name, a bar, the percentage left. The bar is 6 pixels high. Below the bar the countdown and reset share one muted line, as in `in 4 hrs · 02:50`, or the window says `not started`.
+- The boxes share the full width, are at least 215 pixels wide with 12 between them, and wrap to the next line. A box with one row keeps the empty space below it. From six boxes, the rows and their labels are more compact.
+- Boxes stand by provider (Claude, Codex, Copilot), then by the heading account's name.
+- A box starts with the dot and the same account name as in the Limits table. Shared accounts follow on a muted line that wraps, as in `↳ claude-b · claude-c`. Each available window shows its name, a bar and the percentage left. The bar is 6 pixels high. Below the bar the countdown and reset share one muted line, as in `in 4 hrs · 02:50`, or the window says `not started`.
 - A bar and its number are green, sand below 25% and red at 0%, in every box. `!` follows a sand or red number.
 - **Paid** is the last row when it is known. It has a bar but no reset. An amount without a percentage stands in place of the bar.
 - The terminal uses the same boxes with the bars `▰▱`. The [Limits page](#limits) keeps its table.

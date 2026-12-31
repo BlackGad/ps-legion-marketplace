@@ -67,6 +67,7 @@ const edge = {attributes: {}, setAttribute(name, value) { this.attributes[name] 
 const body = {clientWidth: scenario.viewport ?? 1600, style: anything(), dataset: {}, closest: () => null};
 page.body = body;
 shell.querySelector = selector => {
+  if (selector === ".limits-place") return made.findLast(node => node.className === "limits-place" && within(node, shell));
   if (selector === ".list-view") return shellChildren.find(node => node.className === "list-view");
   if (selector === ".list-preview") return made.findLast(node => node.className === "list-preview" && within(node, shell));
   return selector.startsWith(".list-") ? made.slice(shown).find(node =>
@@ -230,6 +231,7 @@ globalThis.fetch = async (path, options) => {
   requests.push([path, options.headers.Authorization]);
   if (scenario.service === "gone") throw new TypeError("gone");
   if (path === "/dashboard/key" && options.headers.Authorization === "Bearer fresh") return {ok: true, status: 200, json: async () => ({key: "new-key"})};
+  if (path === "/dashboard/limits" && scenario.quota) return {ok: true, status: 200, json: async () => scenario.quota};
   if (path.startsWith("/dashboard/pin")) {
     pinRequests.push([path, options.method, options.referrerPolicy, options.body ?? null]);
     if (scenario.pinAnswer) {
@@ -482,6 +484,8 @@ process.on("exit", () => {
   drawn.windowTitles = made.filter(node => node.className === "window-title").map(node => node.title);
   drawn.needsHeading = made.filter(node => node.parentElement?.tag === "h2" && node.parentElement.parentElement?.className === "ask").map(node => [node.dataset.id ?? null, String(node.textContent)]);
   const inDay = day => [...made.filter(node => within(node, day)).map(node => node.textContent), ...said.filter(([node]) => within(node, day)).map(([, text]) => text)];
+  drawn.quotaBoxes = made.filter(node => node.parentElement?.className === "lims" && within(node, shell))
+    .map(box => inDay(box).filter(text => typeof text === "string"));
   drawn.windowProjects = made.filter(node => node.className === "window-projects").map(group => made.filter(node => node.parentElement === group).map(node => node.textContent));
   drawn.workerRows = made.filter(node => node.className === "at-row").map(row => inDay(row).filter(text => typeof text === "string" || typeof text === "number"));
   drawn.overseers = made.filter(node => node.className === "at-own").map(row => inDay(row).filter(text => typeof text === "string"));
@@ -875,6 +879,25 @@ def test_history_takes_dates_in_either_order_and_a_link_opens_outside_the_week(t
     )
     assert filtered["findResults"][-2]["opened"] == entry["id"]
     assert filtered["findResults"][-1]["opened"] is None
+
+
+@pytest.mark.integration
+def test_the_browser_shows_subscription_mates_and_unknown_reasons_in_the_boxes(tmp_path: Path) -> None:
+    place = drawn_home(tmp_path)
+    result = opened(
+        tmp_path,
+        stored=json.dumps({"key": "k", "selection": "all", "by": "project"}),
+        answer=browser_read(place),
+        quota={
+            "subscriptions": [
+                {"name": "codex-a", "mates": ["codex-b", "codex-c"], "windows": [{"label": "Week", "percent": 60, "text": "60%"}]},
+                {"name": "codex-d", "mates": [], "windows": [], "status": "unknown", "reason": "worker unreachable"},
+            ],
+        },
+    )
+    shared, unknown = result["quotaBoxes"]
+    assert {"codex-a", "↳ codex-b · codex-c", "60%"} <= set(shared)
+    assert {"codex-d", "unknown", "worker unreachable"} <= set(unknown)
 
 
 @pytest.mark.integration

@@ -24,6 +24,7 @@ from app_fakes import make_link
 from dashboard_home import DashboardHome
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from legion.console import Renderer, View
 from legion.core._launch_record import GuardianLaunch, launch_path
 from legion.core._home import repo_key, settings_path
 from legion.core._launch_writer import publish_launch
@@ -38,6 +39,7 @@ from legion.host._post_summary import TOPICS_LATE
 from legion.host._service_folder import ServiceFolder
 from legion.host._service_state import ServiceState
 from legion.host._skill_channels import SkillChannels
+from legion.reports._limits_view import DashboardLimits, dashboard_limits_view
 from legion.services.guardians._guardian_store import GuardianStore
 from legion.services.artifacts import _packs
 from legion.services import limits
@@ -323,7 +325,8 @@ def test_slow_dashboard_leaves_status_and_post_available(client: TestClient, mon
         assert 0 <= int(response.headers["Dashboard-Read-Ms"]) <= 1000 * (monotonic() - started) + 1
 
 
-def test_browser_limits_share_a_read_and_keep_last_values_on_failure(tmp_path: Path, state: ServiceState, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("first_offline", [False, True])
+def test_live_limits_share_a_read_and_keep_last_values_on_failure(tmp_path: Path, state: ServiceState, monkeypatch: pytest.MonkeyPatch, first_offline: bool) -> None:
     names = ["codex-a", "codex-b", "codex-c", "codex-d"]
     config = settings_path(tmp_path)
     config.parent.mkdir(parents=True)
@@ -337,15 +340,22 @@ def test_browser_limits_share_a_read_and_keep_last_values_on_failure(tmp_path: P
 
     reset_at = datetime(2030, 1, 1, tzinfo=UTC)
 
+    if first_offline:
+        with monkeypatch.context() as seed:
+            seed.setattr(limits, "probe", lambda *_: Measurement([LimitRow(window="7d", used="82%")], time(), {}, identity=["fixture-shared"]))
+            limits.limits(tmp_path, names[:1])
+
     def probe(*_args: object, **_options: object) -> Measurement:
         nonlocal calls
         calls += 1
         if calls == 1:
             entered.set()
             assert release.wait(5)
+            if first_offline:
+                raise ProbeError("check timed out")
         if calls == 4:
             raise ProbeError("unreadable reply")
-        rows = [LimitRow(window="7d", used="82%", reset_at=reset_at if calls < 3 else None)]
+        rows = [LimitRow(window="7d", used="82%", reset_at=reset_at)] if calls < 3 else [LimitRow(window="7d", used="60%")]
         rows.append(LimitRow(window="paid", used="11%") if calls < 3 else LimitRow(window="paid", status="paid usage off"))
         return Measurement(rows, time(), {}, identity=["fixture-shared"] if calls < 3 else None)
 
@@ -377,10 +387,9 @@ def test_browser_limits_share_a_read_and_keep_last_values_on_failure(tmp_path: P
         assert first.headers["cache-control"] == "no-store"
         answer = first.json()
         assert browser.get("/limits", headers=owner).json() == answer
-        shared, mate, separate, unknown = answer["subscriptions"]
-        assert shared["name"] == "codex-a"
-        assert shared["mates"] == ["codex-b"]
-        assert (mate["name"], mate["mates"]) == ("codex-b", ["codex-a"])
+        shared, separate, unknown = answer["subscriptions"]
+        head, mate = names[:2][::-1] if first_offline else names[:2]
+        assert (shared["name"], shared["mates"], shared["status"], shared["reason"]) == (head, [mate], None, None)
         (week,) = shared["windows"]
         assert (week["label"], week["percent"], week["role"]) == ("Week", 18, "low")
         assert datetime.fromisoformat(week["reset_at"]) == reset_at
@@ -394,6 +403,13 @@ def test_browser_limits_share_a_read_and_keep_last_values_on_failure(tmp_path: P
         assert shared["paid"]["reset_note"] is None
         assert separate["paid"] is None
         assert (unknown["name"], unknown["status"], unknown["reason"]) == ("codex-d", "unknown", "unreadable reply")
+        panels = dashboard_limits_view(DashboardLimits.model_validate(answer), datetime.now(UTC))
+        terminal = "\n".join(line.plain for line in Renderer(width=120).screen_lines(View(list(panels))))
+        assert terminal.count("18%") == 1
+        assert terminal.count(head) == terminal.count(mate) == 1
+        assert f"↳ {mate}" in terminal
+        assert "codex-d" in terminal
+        assert "unreadable reply" in terminal
         clock.return_value = 309.0
         assert read().json() == answer
         assert calls == 4

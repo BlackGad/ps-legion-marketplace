@@ -287,7 +287,7 @@ Guardian windows tell their story on the dashboard as work changes. Open a conve
 
 Open a task to see its number and milestone name. Open a small request to see its number.
 
-In the browser, All work shows Limits below the counts when accounts are configured. Each quota bar shows a live countdown and the local reset time underneath, or `not started` when there is no reset time. Open Limits to see which accounts share a subscription and why a reading is unknown. Paid appears on one line when there is a percentage or amount left. Limits refresh every five minutes while the tab is visible.
+In the browser, All work shows Limits below the counts when accounts are configured. Each quota bar shows a live countdown and the local reset time underneath, or `not started` when there is no reset time. Open Limits for details. Paid appears on one line when there is a percentage or amount left. Limits refresh every five minutes while the tab is visible.
 
 The dashboard, Status, Limits and the lists fit the terminal width. Set `--width <columns>` after the verb. Set `NO_COLOR` or pass `--no-color` for plain text. JSON keeps original paths and values. [Console output](design/console.md)
 
@@ -504,7 +504,7 @@ When you dispatch from the same checkout again, Legion moves a settled and close
 
 #### Account limits
 
-In the live dashboard, All work shows one Limits box per account in provider order. The browser and terminal share the service reading. Open Limits for pool details and reasons when capacity is unknown.
+In the live dashboard, All work shows one Limits box per subscription in provider order. The heading matches the Limits table, with shared accounts listed underneath. An account whose subscription is unknown keeps its own box. Boxes show the reason when capacity is unknown. The browser and terminal share the service reading.
 
 `legion limits [--id <id>]... [--details] [--json] [--no-color] [--width <columns>]` checks quota. Repeat `--id` to select accounts. Bare text selects all configured accounts. JSON requires explicit IDs when accounts exist and puts the readings in `data`. A bare read with no accounts gives the add-account hint in text and an empty array in JSON. `--details` applies to text output. Limits JSON carries the count of running members per account.
 

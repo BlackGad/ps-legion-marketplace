@@ -1514,6 +1514,7 @@ function quotaBlock(parent, subscription, expanded) {
   const name = element("div", parent, null, "an");
   accountDot(name, subscription.color);
   name.append(subscription.name);
+  if (subscription.mates.length) element("small", parent, "↳ " + subscription.mates.join(" · "));
   if (subscription.blocked && (expanded || !subscription.windows.some(window => window.reset_at === subscription.blocked.reset_at))) {
     const blocked = subscription.blocked;
     const when = element("small", parent, null, "quota-when");
@@ -1521,11 +1522,8 @@ function quotaBlock(parent, subscription, expanded) {
     when.append(blocked.until + " ");
     showQuotaCountdown(when, blocked.reset_at);
   }
-  if (expanded) {
-    for (const mate of subscription.mates) element("small", parent, "↳ " + mate);
-  }
   if (subscription.status) element("small", parent, subscription.status);
-  if (expanded && subscription.reason) element("small", parent, subscription.reason);
+  if (subscription.reason) element("small", parent, subscription.reason);
   for (const fact of [...subscription.windows, subscription.paid].filter(Boolean)) {
     const style = fact.role === "low" ? " low" : fact.role === "empty" ? " out" : "";
     const line = element("div", parent, null, "lb" + style);
@@ -1556,7 +1554,7 @@ function lowestLimit(subscriptions = []) {
 }
 
 function limitsPanel() {
-  title("Limits", "What is left on each account");
+  title("Limits", "What is left on each subscription");
   const limits = element("div", details, null, "limits");
   element("small", limits, quotaStatus(), "quota-status");
   for (const subscription of quota?.subscriptions || []) quotaBlock(element("div", limits, null, "ab"), subscription, true);
