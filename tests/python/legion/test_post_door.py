@@ -5,16 +5,22 @@ import sys
 import tracemalloc
 from collections.abc import AsyncIterator, Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
-from threading import Event, Thread, current_thread
+from threading import (
+    Event,
+    Thread,
+    current_thread,
+)
 from time import monotonic, perf_counter, time
 from typing import Any
 from unittest.mock import Mock
 
 import httpx
 import pytest
+from app_fakes import make_link
 from dashboard_home import DashboardHome
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -33,6 +39,7 @@ from legion.host._service_folder import ServiceFolder
 from legion.host._service_state import ServiceState
 from legion.host._skill_channels import SkillChannels
 from legion.services.guardians._guardian_store import GuardianStore
+from legion.services.artifacts import _packs
 from legion.services import limits
 from legion.services.limits.limit_probes import LimitRow, Measurement, ProbeError
 from legion.services.post.channels import (
@@ -53,6 +60,7 @@ from legion.services.post.letters import (
     PostServices,
     Reader,
 )
+from legion.services.repository._guard import guard
 from legion.services.sessions._reads import Reads
 from legion.services.sessions._session_store import SessionStore
 from legion.services.stores import Stores
@@ -74,6 +82,8 @@ from post_fixtures import (
 )
 from pydantic import SecretStr
 from starlette.types import Message, Receive
+from strategy_fixtures import write_json
+from test_dashboard import ARTIFACT_NAME, PACK, artifact
 from waiting import eventually
 
 
@@ -180,7 +190,7 @@ def test_browser_dashboard_keeps_listed_project_without_roadmap(tmp_path: Path, 
         TestClient(app, base_url=f"http://{state.address}") as browser,
     ):
         key = browser_view_key(browser, {"Authorization": state.authorization})
-        response = browser.get("/dashboard/view", params={"project": repo_key(shop)}, headers={"Authorization": f"Bearer {key}"})
+        response = browser.get("/dashboard/view", params={"place": repo_key(shop)}, headers={"Authorization": f"Bearer {key}"})
         assert response.status_code == 200
         data = response.json()["data"]
         assert "project" not in data
@@ -246,21 +256,26 @@ def test_browser_dashboard_has_its_own_view_key(tmp_path: Path, app: FastAPI, st
         data = overview.json()["data"]
         display = overview.json()["display"]
         assert display["known"]
-        (chat,) = display["work"].values()
-        assert chat == {"label": "active just now", "color": "done"}
+        assert display["work"][f"letter:{upload.letter_id}"] == {"age": "just now"}
+        (chat,) = (work for key, work in display["work"].items() if key.startswith("chat:"))
+        assert {name: chat[name] for name in ("label", "color")} == {"label": "active just now", "color": "done"}
         assert any(chat["title"] == "<b>Work</b>" for guardian in data["guardians"] for chat in guardian["conversations"])
         assert data["letters"][0]["guardian"] == "missing"
         assert data["letters"][0]["project"] == repo_key(project)
         assert "Fixture private first line" not in overview.text
-        details = browser.get("/dashboard/view", params={"project": repo_key(project)}, headers=view)
+        details = browser.get("/dashboard/view", params={"place": repo_key(project)}, headers=view)
         assert details.status_code == 200
         assert details.json()["data"]["project"]["id"] == repo_key(project)
         assert "letters" not in details.json()["data"]["project"]
         assert "first_line" not in details.text
         assert "is deleted" in details.text
         assert "Fixture private first line" not in details.text
-        assert browser.get("/dashboard/view", params={"project": "unknown"}, headers=view).status_code == 404
-        assert browser.get("/dashboard/view", params={"project": str(project)}, headers=view).status_code == 404
+        for page in ("goals", "backlog", "artifacts"):
+            child = browser.get("/dashboard/view", params={"place": f"{repo_key(project)}/{page}"}, headers=view)
+            assert child.status_code == 200
+            assert child.json()["data"]["project"] == details.json()["data"]["project"]
+        for unknown in (f"{repo_key(project)}/unknown", f"{repo_key(project)}/goals/extra", f"{repo_key(project)}/goals/", "unknown", project.name, str(project)):
+            assert browser.get("/dashboard/view", params={"place": unknown}, headers=view).status_code == 404
 
     with (
         open_test_app(state, lambda: None, Stores(tmp_path), None, safe=MissingSafe()) as restarted,
@@ -343,6 +358,7 @@ def test_browser_limits_share_a_read_and_keep_last_values_on_failure(tmp_path: P
         owner = {"Authorization": state.authorization}
         headers = {"Authorization": f"Bearer {browser_view_key(browser, owner)}"}
         assert browser.get(route, headers=owner).status_code == 403
+        assert browser.get("/limits", headers=headers).status_code == 403
         assert browser.get(route, headers=headers | {"Origin": f"http://{state.address}"}).status_code == 403
 
         def read() -> httpx.Response:
@@ -352,6 +368,7 @@ def test_browser_limits_share_a_read_and_keep_last_values_on_failure(tmp_path: P
             assert read().status_code == 202
             assert entered.wait(5)
             assert read().status_code == 202
+            assert browser.get("/limits", headers=owner).status_code == 202
             assert browser.get("/dashboard/view", headers=headers).status_code == 200
         finally:
             release.set()
@@ -359,9 +376,11 @@ def test_browser_limits_share_a_read_and_keep_last_values_on_failure(tmp_path: P
         first = read()
         assert first.headers["cache-control"] == "no-store"
         answer = first.json()
-        shared, separate, unknown = answer["subscriptions"]
+        assert browser.get("/limits", headers=owner).json() == answer
+        shared, mate, separate, unknown = answer["subscriptions"]
         assert shared["name"] == "codex-a"
         assert shared["mates"] == ["codex-b"]
+        assert (mate["name"], mate["mates"]) == ("codex-b", ["codex-a"])
         (week,) = shared["windows"]
         assert (week["label"], week["percent"], week["role"]) == ("Week", 18, "low")
         assert datetime.fromisoformat(week["reset_at"]) == reset_at
@@ -1309,3 +1328,378 @@ def test_a_session_asks_before_the_action_that_an_order_names(tmp_path: Path, cl
     assert client.get(letter, headers=keeper).json()["envelope"]["authority"] == "information"
     answer = client.post(f"{letter}/order", content=b"null", headers=keeper).json()
     assert answer == {"allowed": False, "answer": "This letter is not an order. Ask the owner before you act."}
+
+
+type ArtifactBrowser = tuple[DashboardHome, Path, Path, TestClient, dict[str, str]]
+
+
+@pytest.fixture
+def artifact_clock() -> Mock:
+    return Mock(return_value=10.0)
+
+
+@pytest.fixture
+def artifact_browser(tmp_path: Path, state: ServiceState, artifact_clock: Mock) -> Iterator[ArtifactBrowser]:
+    place = DashboardHome(tmp_path)
+    project = place.project("shop")
+    folder = artifact(project)
+    with (
+        open_test_app(state, lambda: None, place.stores, None, safe=MissingSafe(), clock=artifact_clock) as app,
+        TestClient(app, base_url=f"http://{state.address}") as browser,
+    ):
+        view = {"Authorization": f"Bearer {browser_view_key(browser, {'Authorization': state.authorization})}"}
+        yield place, project, folder, browser, view
+
+
+def artifact_reply(fixture: ArtifactBrowser, name: str) -> httpx.Response:
+    _, shop, _, browser, view = fixture
+    return browser.get("/dashboard/file", params={"place": f"{repo_key(shop)}/artifacts/{PACK}/{name}"}, headers=view)
+
+
+def test_media_comes_with_its_fixed_type(artifact_browser: ArtifactBrowser) -> None:
+    _, _, folder, _, _ = artifact_browser
+    for names, mime in (
+        ("png", "image/png"),
+        ("jpg jpeg", "image/jpeg"),
+        ("gif", "image/gif"),
+        ("webp", "image/webp"),
+        ("ogg oga opus", "audio/ogg"),
+        ("mp3", "audio/mpeg"),
+        ("wav", "audio/wav"),
+        ("m4a", "audio/mp4"),
+        ("flac", "audio/flac"),
+        ("mp4", "video/mp4"),
+        ("webm", "video/webm"),
+        ("ogv", "video/ogg"),
+        ("mov", "video/quicktime"),
+    ):
+        for ending in names.split():
+            name = "sample." + ending.upper()
+            content = b"<p>False ending</p>"
+            (folder / name).write_bytes(content)
+            response = artifact_reply(artifact_browser, name)
+            assert response.content == content
+            assert response.headers["content-type"] == mime
+            assert response.headers["x-content-type-options"] == "nosniff"
+            assert response.headers["cache-control"] == "no-store"
+
+
+def test_a_box_address_works_once_and_expires(artifact_browser: ArtifactBrowser, artifact_clock: Mock) -> None:
+    _, _, folder, browser, view = artifact_browser
+    (folder / "sample.htm").write_text("<p>Fixture</p>", encoding="utf-8")
+    route = "/dashboard/box"
+
+    def fresh() -> str:
+        answer = artifact_reply(artifact_browser, "sample.htm").json()
+        assert set(answer) == {"box"}
+        return answer["box"]
+
+    page = fresh()
+    for params in ({}, {"page": "dt-short"}, {"page": "dt-" + "0" * 64}, [("page", page)] * 2, {"page": page, "extra": "one"}):
+        refused = browser.get(route, params=params)
+        assert (refused.status_code, refused.content, refused.headers["cache-control"]) == (403, b"", "no-store")
+    for headers in ({"Origin": "null"}, {"Host": "elsewhere.invalid"}, view):
+        assert browser.get(route, params={"page": page}, headers=headers).status_code == 403
+    with ThreadPoolExecutor(max_workers=2) as worker:
+        first, second = sorted(worker.map(lambda _: browser.get(route, params={"page": page}), range(2)), key=lambda response: response.status_code)
+    assert (first.status_code, first.text) == (200, "<p>Fixture</p>")
+    assert (second.status_code, second.content) == (403, b"")
+    expired = fresh()
+    artifact_clock.return_value = 40.0
+    assert browser.get(route, params={"page": expired}).status_code == 403
+    addresses = [fresh() for _ in range(9)]
+    assert browser.get(route, params={"page": addresses[0]}).status_code == 403
+    assert browser.get(route, params={"page": addresses[1]}).status_code == 200
+
+
+def test_the_box_and_page_policies_are_exact(artifact_browser: ArtifactBrowser, state: ServiceState) -> None:
+    _, _, folder, browser, _ = artifact_browser
+    shell = browser.get("/dashboard")
+    nonce = shell.text.split('<script nonce="', 1)[1].split('"', 1)[0]
+    assert shell.headers["content-security-policy"] == (
+        f"default-src 'none'; script-src 'nonce-{nonce}'; style-src 'nonce-{nonce}'; connect-src 'self'; "
+        f"base-uri 'none'; frame-ancestors 'none'; form-action 'none'; img-src blob: http://{state.address}/dashboard/box; media-src blob:; "
+        f"frame-src http://{state.address}/dashboard/box"
+    )
+    assert shell.headers["referrer-policy"] == "no-referrer"
+    html = "<style>p{color:red}</style><p>Café</p>"
+    (folder / "sample.html").write_bytes(html.encode("utf-16"))
+    box = browser.get("/dashboard/box", params={"page": artifact_reply(artifact_browser, "sample.html").json()["box"]})
+    assert box.content == html.encode()
+    assert box.headers["content-security-policy"] == (
+        "default-src 'none'; style-src 'unsafe-inline'; img-src data:; media-src data:; font-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'self'; sandbox"
+    )
+    assert box.headers["referrer-policy"] == "no-referrer"
+    assert box.headers["x-dns-prefetch-control"] == "off"
+    assert box.headers["x-content-type-options"] == "nosniff"
+    assert box.headers["cache-control"] == "no-store"
+    assert box.headers["content-type"] == "text/html; charset=utf-8"
+
+
+def test_svg_is_only_a_picture_in_our_page(artifact_browser: ArtifactBrowser) -> None:
+    _, _, folder, browser, _ = artifact_browser
+    (folder / "image.svg").write_bytes(b"<svg/>")
+    answer = artifact_reply(artifact_browser, "image.svg").json()
+    box = browser.get("/dashboard/box", params={"page": answer["box"]})
+    assert box.content == b"<svg/>"
+    assert box.headers["content-type"] == "image/svg+xml"
+    assert box.headers["content-security-policy"].endswith("; sandbox")
+    assert browser.get("/dashboard/box", params={"page": answer["box"]}).status_code == 403
+
+
+def test_large_files_are_refused_before_they_are_read(artifact_browser: ArtifactBrowser, monkeypatch: pytest.MonkeyPatch) -> None:
+    _, _, folder, _, _ = artifact_browser
+    opened = _packs.open_regular
+    read = Mock(side_effect=AssertionError("An oversized file was read"))
+
+    @contextmanager
+    def large(path: Path, **options: Any) -> Iterator[tuple[Any, int]]:
+        with opened(path, **options) as original:
+            limit = {"oversized.mp4": 100 * 1024**2, "oversized.html": 5 * 1024**2, "oversized.svg": 5 * 1024**2}.get(path.name)
+            yield (Mock(read=read), limit + 1) if limit is not None else original
+
+    monkeypatch.setattr(_packs, "open_regular", large)
+    for name in ("oversized.mp4", "oversized.html", "oversized.svg"):
+        (folder / name).touch()
+        assert artifact_reply(artifact_browser, name).json() == {"problem": "This file is too large to show here."}
+    read.assert_not_called()
+
+
+def test_a_media_read_leaves_the_dashboard_worker_free(artifact_browser: ArtifactBrowser, monkeypatch: pytest.MonkeyPatch) -> None:
+    _, shop, folder, browser, view = artifact_browser
+    name = "sample.mp4"
+    (folder / name).write_bytes(b"fixture")
+    entered, release = Event(), Event()
+    opened = _packs.open_regular
+
+    @contextmanager
+    def pause(path: Path, **options: Any) -> Iterator[tuple[Any, int]]:
+        with opened(path, **options) as (source, size):
+
+            def read(amount: int) -> bytes:
+                entered.set()
+                assert release.wait(10), "The dashboard read did not finish"
+                return source.read(amount)
+
+            yield (Mock(read=read), size) if path.name == name else (source, size)
+
+    monkeypatch.setattr(_packs, "open_regular", pause)
+    with ThreadPoolExecutor(max_workers=2) as worker:
+        media = worker.submit(artifact_reply, artifact_browser, name)
+        try:
+            eventually(entered.is_set, "the media read started", timeout=5)
+            page = worker.submit(browser.get, "/dashboard/view", params={"place": f"{repo_key(shop)}/artifacts"}, headers=view)
+            assert page.result(timeout=5).status_code == 200
+            assert not media.done()
+        finally:
+            release.set()
+        assert media.result(timeout=5).content == b"fixture"
+
+
+def test_the_file_route_needs_the_view_key_and_a_listed_file(artifact_browser: ArtifactBrowser) -> None:
+    place, shop, folder, browser, view = artifact_browser
+    route = "/dashboard/file"
+    (folder / "note.txt").write_bytes(b"A note.")
+    address = f"{repo_key(shop)}/artifacts"
+    listed = f"{address}/{PACK}/note.txt"
+    assert browser.get(route, params={"place": listed}).status_code == 403
+    assert browser.get(route, params={"place": listed}, headers=view | {"Origin": str(browser.base_url)}).status_code == 403
+    response = browser.get(route, params={"place": listed}, headers=view)
+    assert response.status_code == 200
+    assert response.headers["cache-control"] == "no-store"
+    (folder / ARTIFACT_NAME).write_bytes(b"# Opened fixture")
+    formatted = browser.get(route, params={"place": f"{address}/{PACK}/{ARTIFACT_NAME}"}, headers=view)
+    assert formatted.json() == {"parts": [["h4", None, "Opened fixture"]]}
+    other_id = "20260502-100200-a002"
+    other = artifact(place.project("other"), identifier=other_id)
+    (other / "note.txt").write_bytes(b"Other project")
+    unsealed = place.root / "unsealed"
+    unsealed.mkdir()
+    place.run("form", "river", unsealed, "Build form")
+    for value in (
+        f"{address}/{PACK}/../note.txt",
+        f"{address}/{other_id}/note.txt",
+        f"{address}/wrong/note.txt",
+        f"{address}/{PACK}/NOTE.txt",
+        f"{repo_key(unsealed)}/artifacts/{PACK}/note.txt",
+    ):
+        assert browser.get(route, params={"place": value}, headers=view).status_code == 404
+    make_link(folder / "link", other)
+    assert browser.get(route, params={"place": f"{address}/{PACK}/link"}, headers=view).status_code == 404
+    for params in ([], [("place", listed), ("place", listed)], [("place", listed), ("extra", "one")]):
+        assert browser.get(route, params=params, headers=view).status_code == 404
+
+
+def test_an_unknown_or_deleted_guardian_address_is_not_found(artifact_browser: ArtifactBrowser) -> None:
+    place, _, _, browser, view = artifact_browser
+    place.guardian("River")
+    place.chat("river", "Sample work")
+    guardian = place.home / ".legion/guardians/river"
+    pack = guardian / "docs" / PACK
+    write_json(pack / "index.json", {"title": "Evidence"})
+    (pack / ARTIFACT_NAME).write_bytes(b"# Opened fixture")
+    address = "guardian:river/artifacts"
+    file = f"{address}/{PACK}/{ARTIFACT_NAME}"
+    response = browser.get("/dashboard/file", params={"place": file}, headers=view)
+    assert response.status_code == 200
+    assert response.json() == {"parts": [["h4", None, "Opened fixture"]]}
+    assert browser.get("/dashboard/view", params={"place": "guardian:unknown"}, headers=view).status_code == 404
+
+    # Leave the pack in place to check that the profile is required anew.
+    (guardian / "profile.md").unlink()
+    overview = browser.get("/dashboard/view", params={"place": "guardian:river"}, headers=view)
+    assert overview.status_code == 200
+    assert "artifacts" not in overview.json()["display"]
+    assert browser.get("/dashboard/view", params={"place": address}, headers=view).status_code == 404
+    assert browser.get("/dashboard/file", params={"place": file}, headers=view).status_code == 404
+
+
+@pytest.mark.parametrize(
+    ("name", "source", "colored"),
+    [
+        ("sample.py", "return 3", True),
+        ("sample.toml", 'color = "blue"', True),
+        ("sample.ini", "[sample]\ncount=3", True),
+        ("sample.xml", '<x attr="value"/>', True),
+        ("sample.sh", '#!/bin/sh\necho "hello"', True),
+        ("sample.diff", "-removed\n+added\n", True),
+        ("sample.log", "return 3", False),
+        ("sample.csv", "return,3", False),
+        ("sample.json", '{"unfinished": 3', True),
+    ],
+)
+def test_readable_files_are_coloured_by_name_and_others_stay_plain(artifact_browser: ArtifactBrowser, name: str, source: str, colored: bool) -> None:
+    _, shop, folder, browser, view = artifact_browser
+    (folder / name).write_text(source, encoding="utf-8")
+    response = browser.get("/dashboard/file", params={"place": f"{repo_key(shop)}/artifacts/{PACK}/{name}"}, headers=view)
+    assert response.status_code == 200
+    code = response.json()["parts"][0][2]
+    assert code[:2] == ["code", None]
+    assert any(isinstance(part, list) and part[0] == "span" for part in code[2:]) is colored
+
+
+def test_large_or_binary_text_says_why_it_is_not_shown(artifact_browser: ArtifactBrowser) -> None:
+    _, shop, folder, browser, view = artifact_browser
+    for name, data, message in (
+        ("large.txt", b"x" * (256 * 1024 + 1), "This text is too large to show here."),
+        ("binary.txt", b"x\0y", "This file is not readable text."),
+        ("bad.txt", b"\xff", "This file is not readable text."),
+    ):
+        (folder / name).write_bytes(data)
+        response = browser.get("/dashboard/file", params={"place": f"{repo_key(shop)}/artifacts/{PACK}/{name}"}, headers=view)
+        assert response.json() == {"problem": message}
+    (folder / "wide.md").write_bytes("# A heading".encode("utf-16"))
+    response = browser.get("/dashboard/file", params={"place": f"{repo_key(shop)}/artifacts/{PACK}/wide.md"}, headers=view)
+    assert response.json() == {"parts": [["h4", None, "A heading"]]}
+
+
+@pytest.mark.parametrize(("name", "source"), [("sample.yaml", 'name: "fixture"\ncount: 1\n'), ("sample.diff", "+added\n-removed\n")])
+def test_file_colours_survive_windows_line_endings_and_a_missing_final_break(artifact_browser: ArtifactBrowser, name: str, source: str) -> None:
+    _, shop, folder, browser, view = artifact_browser
+    address = f"{repo_key(shop)}/artifacts/{PACK}/{name}"
+    (folder / name).write_bytes(source.encode())
+    expected = browser.get("/dashboard/file", params={"place": address}, headers=view).json()
+    assert "span" in str(expected)
+    (folder / name).write_bytes(source.rstrip("\n").replace("\n", "\r\n").encode())
+    assert browser.get("/dashboard/file", params={"place": address}, headers=view).json() == expected
+
+
+def pin_pack(
+    fixture: ArtifactBrowser,
+    *,
+    fields: dict[str, str] | list[tuple[str, str]] | None = None,
+    headers: dict[str, str] | list[tuple[str, str]] | None = None,
+    body: bytes = b"",
+) -> httpx.Response:
+    _, shop, _, browser, view = fixture
+    if fields is None:
+        fields = {"place": f"{repo_key(shop)}/artifacts/{PACK}", "pinned": "true"}
+    if headers is None:
+        headers = view | {"Origin": str(browser.base_url).rstrip("/")}
+    return browser.post("/dashboard/pin", params=fields, headers=headers, content=body)
+
+
+def test_the_star_changes_only_the_pin(artifact_browser: ArtifactBrowser, monkeypatch: pytest.MonkeyPatch) -> None:
+    _, shop, folder, _, _ = artifact_browser
+    index = folder / "index.json"
+    values = {"title": "Evidence", "description": "Sample notes", "tags": ["notes"]}
+    write_json(index, values)
+    sample = folder / "sample.txt"
+    sample.write_bytes(b"evidence")
+    for _ in range(2):
+        response = pin_pack(artifact_browser)
+        assert response.status_code == 204
+        assert response.content == b""
+        assert response.headers["Cache-Control"] == "no-store"
+        assert json.loads(index.read_bytes()) == values | {"pinned": True}
+    address = f"{repo_key(shop)}/artifacts/{PACK}"
+    assert pin_pack(artifact_browser, fields={"place": address, "pinned": "false"}).status_code == 204
+    assert json.loads(index.read_bytes()) == values | {"pinned": False}
+    assert sample.read_bytes() == b"evidence"
+    monkeypatch.setattr(_packs, "guard", lambda path: guard(path, timeout=0))
+    with guard(shop):
+        response = pin_pack(artifact_browser)
+    assert response.status_code == 409
+    assert response.content == b""
+    assert json.loads(index.read_bytes()) == values | {"pinned": False}
+    index.write_bytes(b"{")
+    response = pin_pack(artifact_browser)
+    assert response.status_code == 409
+    assert response.content == b""
+    assert index.read_bytes() == b"{"
+    index.unlink()
+    sample.unlink()
+    folder.rmdir()
+    assert pin_pack(artifact_browser).status_code == 404
+
+
+def test_the_pin_route_needs_our_origin_and_the_view_key(artifact_browser: ArtifactBrowser, state: ServiceState) -> None:
+    _, _, folder, _, view = artifact_browser
+    origin = ("Origin", f"http://{state.address}")
+    authorized = [*view.items(), origin]
+    invalid_headers: tuple[list[tuple[str, str]], ...] = (
+        list(view.items()),
+        [*view.items(), ("Origin", "null")],
+        [*view.items(), ("Origin", "http://127.0.0.1:9091")],
+        [*authorized, origin],
+        [*authorized, ("Host", state.address), ("Host", state.address)],
+        [("Authorization", state.authorization), origin],
+        [("Authorization", "Bearer ps-" + "b" * 64), origin],
+        [origin],
+    )
+    for headers in invalid_headers:
+        response = pin_pack(artifact_browser, headers=headers)
+        assert response.status_code == 403
+        assert response.headers["Cache-Control"] == "no-store"
+    assert json.loads((folder / "index.json").read_bytes()) == {"title": "Evidence"}
+    assert pin_pack(artifact_browser).status_code == 204
+
+
+def test_the_pin_route_takes_exactly_one_place_and_state(artifact_browser: ArtifactBrowser) -> None:
+    _, shop, folder, _, _ = artifact_browser
+    place = ("place", f"{repo_key(shop)}/artifacts/{PACK}")
+    state = ("pinned", "true")
+    invalid_queries: tuple[list[tuple[str, str]], ...] = (
+        [],
+        [place],
+        [state],
+        [place, place, state],
+        [place, state, state],
+        [place, state, ("title", "Other")],
+        [place, ("pinned", "True")],
+        [place, ("pinned", "")],
+        [("place", place[1] + "/sample.txt"), state],
+    )
+    for fields in invalid_queries:
+        assert pin_pack(artifact_browser, fields=fields).status_code == 400
+    assert pin_pack(artifact_browser, body=b"{}").status_code == 400
+    assert json.loads((folder / "index.json").read_bytes()) == {"title": "Evidence"}
+
+
+def test_every_other_dashboard_route_stays_read_only(artifact_browser: ArtifactBrowser, state: ServiceState) -> None:
+    _, _, _, browser, view = artifact_browser
+    for path in ("", "/code", "/key", "/view", "/limits", "/file", "/box"):
+        headers = view if path in {"/view", "/limits", "/file"} else {"Authorization": state.authorization}
+        route = "/dashboard" + path
+        assert browser.post(route, headers=headers).status_code == (403 if path == "/box" else 405)
+        assert browser.post(route, headers=headers | {"Origin": f"http://{state.address}"}).status_code == 403

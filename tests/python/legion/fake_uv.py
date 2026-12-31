@@ -9,6 +9,9 @@ from pathlib import Path
 
 from fake_cli import log_call, stall, write_shim
 
+if sys.platform == "win32":
+    from distlib.scripts import ScriptMaker
+
 
 def main(args: list[str]) -> int:
     if args[0] == "--no-python-downloads":
@@ -27,7 +30,8 @@ def main(args: list[str]) -> int:
     if verb in ("install", "uninstall") and (module := os.environ.get("FAKE_UV_REMOVE_MODULE")):
         Path(module).unlink()
     if os.environ.get("FAKE_UV_FAIL") == verb:
-        print(f"fake uv: {verb} failed", file=sys.stderr)
+        print("Preparing uv tool command...", flush=True)
+        print(os.environ.get("FAKE_UV_DIAGNOSTIC", f"fake uv: {verb} failed"), file=sys.stderr)
         return 1
 
     state = json.loads(state_file.read_text(encoding="utf-8")) if state_file.exists() else {}
@@ -45,7 +49,7 @@ def main(args: list[str]) -> int:
         assert operands == ["legion"]
         state_file.unlink()
         bin_dir = Path(os.environ["UV_TOOL_BIN_DIR"])
-        (bin_dir / ("legion.cmd" if sys.platform == "win32" else "legion")).unlink(missing_ok=True)
+        (bin_dir / ("legion.exe" if sys.platform == "win32" else "legion")).unlink(missing_ok=True)
     elif verb == "update-shell":
         if sys.platform == "win32":
             Path(os.environ["LEGION_TEST_USER_PATH_FILE"]).write_text(os.environ["UV_TOOL_BIN_DIR"], encoding="utf-8")
@@ -91,7 +95,13 @@ def install(state_file: Path, operands: list[str]) -> None:
     state_file.write_text(json.dumps({"version": version, "source": str(root)}), encoding="utf-8")
     bin_dir = Path(os.environ["UV_TOOL_BIN_DIR"])
     if os.environ.get("FAKE_UV_MISSING_ENTRY"):
-        (bin_dir / ("legion.cmd" if sys.platform == "win32" else "legion")).unlink()
+        (bin_dir / ("legion.exe" if sys.platform == "win32" else "legion")).unlink(missing_ok=True)
+    elif sys.platform == "win32":
+        bin_dir.mkdir(parents=True, exist_ok=True)
+        maker = ScriptMaker(None, str(bin_dir))
+        maker.variants.discard("X.Y")
+        maker.clobber = True
+        maker.make("legion = legion.cli:main")
     else:
         write_shim(bin_dir, "legion", Path(__file__))
 

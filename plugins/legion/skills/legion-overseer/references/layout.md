@@ -11,6 +11,7 @@
   state/backlog/
   state/history/
   docs/plans/
+  docs/<artifact id>/index.json
   temp/
 ```
 

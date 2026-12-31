@@ -103,7 +103,7 @@ class InboxPage:
             label, *values = letter_cells(row, now, self.names)
             delete = Action("delete", Cell("Delete", role="danger"), partial(self.delete_row, row), key="x")
             actions.append(Action(row.letter_id, label, partial(self.open_row, row.letter_id), values, enter="Open", shortcuts=[delete]))
-        groups = [ActionGroup(actions, heading, columns=columns(finished=finished), empty=empty, right_state=True)]
+        groups = [ActionGroup(actions, heading, columns=columns(finished=finished), empty=empty, right_state=True, separate_rows=True)]
         if not finished and (more := more_letters(data.total - len(actions))):
             groups.append(ActionGroup([Action("more", Cell(more, role="side"), None)]))
         if finished:

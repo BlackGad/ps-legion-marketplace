@@ -34,6 +34,7 @@ from uuid import uuid4
 from pydantic import (
     BaseModel,
     Field,
+    field_validator,
     model_validator,
 )
 
@@ -98,7 +99,7 @@ from legion.services.runs._named_run import (
     SUPERVISOR,
 )
 from legion.services.stores import Stores
-from legion.services.strategy import _activity
+from legion.services.strategy import StrategyError, _activity, goals_show
 from legion.services.workers._setup import DIFFERENT_MACHINE, read_hello, refusal
 from legion.services.workers._ssh import FAILURES, require_system
 
@@ -106,7 +107,6 @@ DispatchId = Annotated[str, Field(pattern=f"^{NAME_PATTERN}$", max_length=64)]
 AccountName = Annotated[str, Field(pattern=f"^{NAME_PATTERN}$")]
 ExpectedMinutes = Annotated[int, Field(gt=0)]
 ONE_LINE_PATTERN = r"^[^\r\n]+$"
-TaskTitle = Annotated[str, Field(pattern=ONE_LINE_PATTERN)]
 Intent = Annotated[
     str,
     Field(max_length=200, pattern=ONE_LINE_PATTERN, description="One or two plain sentences on why the run is needed and what it changes."),
@@ -126,9 +126,18 @@ class Request(BaseModel, extra="forbid"):
     commit: Annotated[str, Field(min_length=1, description="Commit to review. Omit for a build.")] | None = None
     resume: DispatchId | None = None
     expected_minutes: ExpectedMinutes | None = None
-    task: TaskTitle | None = None
+    kind: _journal.RunKind = Field(description="Research gives an answer. Plan gives something to decide on. Build gives a working change or repair. Check gives a verdict from fresh eyes.")
+    task: str = Field(description="The outcome the owner gets, in one nonblank line of plain words.")
     task_key: TaskKey | None = None
     attachments: list[Path] = Field(default=[], description="Absolute host paths of files to supply in the member's inbox.")
+
+    @field_validator("task")
+    @classmethod
+    def check_title(cls, value: str) -> str:
+        title = value.strip()
+        if not title or value.splitlines() != [value]:
+            raise ValueError("Give the title as one line with words in it.")
+        return title
 
     @model_validator(mode="after")
     def check_worktree_requirement(self) -> Self:
@@ -308,7 +317,7 @@ def _plan(tool: ToolDescriptor, settings: PersonalisationSettings, request: Requ
 def _plan_caches(home: Path, settings: PersonalisationSettings, request: Request, layout: RunLayout, *, enabled: bool) -> dict[str, str | None]:
     if not enabled:
         return {}
-    accounts = [_home.home_path(account.config_dir, home) for account in settings.agents]
+    accounts = [_home.home_path(account.config_dir, home) for account in settings.agents if account.config_dir is not None]
     protected = [home, *accounts, request.repo or request._checkout, request._checkout, Path(layout.directory)]
     return package_caches(Path.home(), os.environ, protected=protected)
 
@@ -656,7 +665,7 @@ def _limited_launch(plan: _Plan, request: Request, layout: RunLayout, destinatio
             "GIT_CONFIG_KEY_0": "commit.gpgsign",
             "GIT_CONFIG_VALUE_0": "false",
         }
-        fields["commit_title"] = request.task or request.id
+        fields["commit_title"] = request.task
     return fields
 
 
@@ -767,6 +776,7 @@ def _reserve_and_spawn(
             worktree_key=key,
             brief=str(request.brief),
             task=request.task,
+            kind=request.kind,
             task_key=request.task_key,
             intent=request.intent,
             report=str(report),
@@ -957,6 +967,34 @@ def start(stores: Stores, request: Request, caller: GuardianLaunch | None, *, co
     return receipt
 
 
+# Staged with the files of the artifacts of the task, its milestone and its goal: all of them, or none.
+def _stage(staged: ExitStack, home: Path, request: Request, checkout: Path, progress: Callable[[str], None] | None) -> _attachments.Snapshot:
+    found, warning = {}, None
+    if request.repo is not None and request.task_key is not None:
+        try:
+            found = {entry.id: entry for entry in goals_show(request.repo, request.task_key).artifacts or []}
+            warning = _not_supplied([identifier for identifier, entry in found.items() if entry.missing])
+        except (StrategyError, OSError, ValueError):
+            warning = "Agreed files not supplied: the task could not be read."
+    files = [Path(str(entry.folder), name) for entry in found.values() for name in entry.files or []]
+    stage = partial(_attachments.stage, home, request.repo or checkout, checkout, request.attachments, progress=progress)
+    try:
+        snapshot = staged.enter_context(stage(agreed=files))
+    except _attachments.AttachmentError:
+        if not files:
+            raise
+        # A fault of a named file fails here again.
+        snapshot, warning = staged.enter_context(stage()), _not_supplied(list(found))
+    if warning:
+        snapshot.metadata["agreed_warning"] = warning
+        snapshot.metadata["attachment_warning"] = "\n".join(str(line) for line in (snapshot.metadata.get("attachment_warning"), warning) if line)
+    return snapshot
+
+
+def _not_supplied(ids: list[str]) -> str | None:
+    return f"Agreed files not supplied: {', '.join(ids)}." if ids else None
+
+
 @contextmanager
 def _admission_guard(stores: Stores, request: Request, guardian: GuardianLaunch) -> Iterator[None]:
     repo = request.repo
@@ -1024,17 +1062,15 @@ def _admit(stores: Stores, request: Request, caller: GuardianLaunch | None, *, c
                         program = target(agent, tool, home, worker=worker)
                         require_local_member_version(tool, program)
                         layout = run_layout(_exchange.local_run_base(home), token)
-                plan_start = partial(_plan, tool, settings, request, session, layout, placement=destination)
-                plan = plan_start(caches={})
-                caches = _plan_caches(home, settings, request, layout, enabled=destination == "local" and plan.limited)
-                plan = plan_start(caches=caches) if any(caches.values()) else plan
+                caches = _plan_caches(home, settings, request, layout, enabled=destination == "local")
+                plan = _plan(tool, settings, request, session, layout, placement=destination, caches=caches)
                 plan.require_local_version(tool, program)
                 if destination == "container":
                     _require_no_update(home)
                     selector = previous["worker"] if previous is not None else worker.selector
                     container = _preflight_contained(home, request, agent, selector, previous)
                 checkout = generated or request._checkout
-                snapshot = staged.enter_context(_attachments.stage(home, repo or checkout, checkout, request.attachments, progress=copy_progress))
+                snapshot = _stage(staged, home, request, checkout, copy_progress)
             except (
                 DispatchError,
                 _attachments.AttachmentError,

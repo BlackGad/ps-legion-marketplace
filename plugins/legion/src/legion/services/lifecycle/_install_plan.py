@@ -85,6 +85,8 @@ def plan(
                     click.echo(warning, err=True)
             if _stop_event.running_members(home):
                 click.echo(MEMBERS_KEEP_PLUGIN, err=True)
+        if command_planner.saved_tool_cleanup is not None:
+            changes.steps.append(command_planner.saved_tool_cleanup)
     elif not (changes.steps or changes.failures):
         changes.summary = "Nothing to do. Legion is already installed for the available targets."
     return changes

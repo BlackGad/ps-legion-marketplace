@@ -1,5 +1,128 @@
 # Changelog
 
+## [0.57.0](https://github.com/BlackGad/ps-legion-marketplace/compare/v0.56.0...v0.57.0) (2026-12-31)
+
+
+### Features
+
+* **dashboard:** browse the backlog with filters and a preview ([#673](https://github.com/BlackGad/ps-legion-marketplace/issues/673)) ([e607f1a](https://github.com/BlackGad/ps-legion-marketplace/commit/e607f1a0fc340b036ae52db6529b3c8a580d765e))
+* **dashboard:** find packs by words and tags ([#656](https://github.com/BlackGad/ps-legion-marketplace/issues/656)) ([fcc4e18](https://github.com/BlackGad/ps-legion-marketplace/commit/fcc4e18f270856127078866ad4fe7c0c14ca6802))
+* **dashboard:** format Markdown and code in the browser ([#649](https://github.com/BlackGad/ps-legion-marketplace/issues/649)) ([66107ff](https://github.com/BlackGad/ps-legion-marketplace/commit/66107ff7e571c37af52c58f6266e1ff0f02122ac))
+* **dashboard:** give every page the quiet look ([#665](https://github.com/BlackGad/ps-legion-marketplace/issues/665)) ([7c513cc](https://github.com/BlackGad/ps-legion-marketplace/commit/7c513ccb2ebbc41f141a302e62aee844f629cc61))
+* **dashboard:** give every window of a Guardian its place ([#670](https://github.com/BlackGad/ps-legion-marketplace/issues/670)) ([dd4cb98](https://github.com/BlackGad/ps-legion-marketplace/commit/dd4cb9807cda511f79e883ff82b7c856a687e378))
+* **dashboard:** group history by day with filters and a preview ([#675](https://github.com/BlackGad/ps-legion-marketplace/issues/675)) ([3b7c816](https://github.com/BlackGad/ps-legion-marketplace/commit/3b7c8160dd538bc13c1a4071a2b62c17f22cde32))
+* **dashboard:** open artifacts beside the list ([#676](https://github.com/BlackGad/ps-legion-marketplace/issues/676)) ([5e9889f](https://github.com/BlackGad/ps-legion-marketplace/commit/5e9889fc96608657d1c7d24b99634332ddc6c3b3))
+* **dashboard:** pin packs with P or a star ([#655](https://github.com/BlackGad/ps-legion-marketplace/issues/655)) ([b133370](https://github.com/BlackGad/ps-legion-marketplace/commit/b13337014ac73241a8f8a983acce8cebad2ecc4d))
+* **dashboard:** put what matters first on the project page and All work ([#669](https://github.com/BlackGad/ps-legion-marketplace/issues/669)) ([27b51bb](https://github.com/BlackGad/ps-legion-marketplace/commit/27b51bb99ed7dc3020e803446580cd55c5ad3edd))
+* **dashboard:** show a whole goal in one preview ([#674](https://github.com/BlackGad/ps-legion-marketplace/issues/674)) ([f401b4e](https://github.com/BlackGad/ps-legion-marketplace/commit/f401b4e389b177dbbdddbff7e1549636f3480a3b))
+* **dashboard:** show packs and read their text files ([#652](https://github.com/BlackGad/ps-legion-marketplace/issues/652)) ([c076253](https://github.com/BlackGad/ps-legion-marketplace/commit/c0762535c274e645432aaf6ab14c863563c60c72))
+* **dashboard:** show packs at their work item ([#657](https://github.com/BlackGad/ps-legion-marketplace/issues/657)) ([faa3d4a](https://github.com/BlackGad/ps-legion-marketplace/commit/faa3d4a94fdb1be08b5d147d27361f414c401564))
+* **dashboard:** show pictures, media and HTML pages ([#654](https://github.com/BlackGad/ps-legion-marketplace/issues/654)) ([68c8c92](https://github.com/BlackGad/ps-legion-marketplace/commit/68c8c9276bfb936b0906e9a4bf4cbf0466c24ff8))
+* **dashboard:** show the packs of a Guardian ([#653](https://github.com/BlackGad/ps-legion-marketplace/issues/653)) ([6defb99](https://github.com/BlackGad/ps-legion-marketplace/commit/6defb99dabbaa9db8aa4f35c7efb3b2b191efc41))
+* **dashboard:** show the project's documents ([#659](https://github.com/BlackGad/ps-legion-marketplace/issues/659)) ([6b5e4db](https://github.com/BlackGad/ps-legion-marketplace/commit/6b5e4db851b9f4a3920b0c1886aa48ddbdc8acac))
+* **dashboard:** show the project's documents on their own page ([#677](https://github.com/BlackGad/ps-legion-marketplace/issues/677)) ([0c4459f](https://github.com/BlackGad/ps-legion-marketplace/commit/0c4459fca7dcd49592f681e51a753b97fe69d8e4))
+* **dispatch:** say what every run gives the owner ([#666](https://github.com/BlackGad/ps-legion-marketplace/issues/666)) ([9e94e98](https://github.com/BlackGad/ps-legion-marketplace/commit/9e94e98e3ad3fb1ec6156068e7222620e7561610))
+* keep approved work with its work item ([#679](https://github.com/BlackGad/ps-legion-marketplace/issues/679)) ([bd5e483](https://github.com/BlackGad/ps-legion-marketplace/commit/bd5e48331e85b742a289ca06f00407f2d00209cd))
+* keep packs of files for projects and Guardians ([#650](https://github.com/BlackGad/ps-legion-marketplace/issues/650)) ([3eb4f65](https://github.com/BlackGad/ps-legion-marketplace/commit/3eb4f65754247b438dc74a775fa11cbeb715d2a3))
+* **service:** restart on a new port at once ([#667](https://github.com/BlackGad/ps-legion-marketplace/issues/667)) ([cba63af](https://github.com/BlackGad/ps-legion-marketplace/commit/cba63af1c3d44caa68aac29250d2263bf3b03952))
+
+
+### Fixes
+
+* **contained:** preserve checkout failure diagnostics ([#658](https://github.com/BlackGad/ps-legion-marketplace/issues/658)) ([4f1cd05](https://github.com/BlackGad/ps-legion-marketplace/commit/4f1cd05ec26c440c2207e82880e0a6c45dbb643a))
+* **dashboard:** keep open details and search through a refresh ([#672](https://github.com/BlackGad/ps-legion-marketplace/issues/672)) ([9bf2624](https://github.com/BlackGad/ps-legion-marketplace/commit/9bf2624a18ce7f6dd2245cc90f619b9af1c7a69f))
+* **dashboard:** show the work that is really going on ([#664](https://github.com/BlackGad/ps-legion-marketplace/issues/664)) ([dba20a1](https://github.com/BlackGad/ps-legion-marketplace/commit/dba20a1398e9e1efd80c7c18c9a53958083a1e32))
+* **documents:** read documents without the project's Git settings ([#671](https://github.com/BlackGad/ps-legion-marketplace/issues/671)) ([6897237](https://github.com/BlackGad/ps-legion-marketplace/commit/68972370c215bf227f2efd7e6a7196b26c5846bd))
+* ignore programs in the current folder on Windows ([#660](https://github.com/BlackGad/ps-legion-marketplace/issues/660)) ([3996bb3](https://github.com/BlackGad/ps-legion-marketplace/commit/3996bb36c4d4e61a4815c536d9ca788a41eb174a))
+
+
+### Documentation
+
+* describe the quiet style of the dashboard ([#662](https://github.com/BlackGad/ps-legion-marketplace/issues/662)) ([9448608](https://github.com/BlackGad/ps-legion-marketplace/commit/9448608a01094f6aa6470e538072bf9d7ab26f4d))
+* **skills:** stop early when a small task spreads ([#668](https://github.com/BlackGad/ps-legion-marketplace/issues/668)) ([ed6e785](https://github.com/BlackGad/ps-legion-marketplace/commit/ed6e785db5943cca4a3ee4ab8666269418f51420))
+
+
+### Refactoring
+
+* **dashboard:** draw every list in one way ([#678](https://github.com/BlackGad/ps-legion-marketplace/issues/678)) ([07d4e23](https://github.com/BlackGad/ps-legion-marketplace/commit/07d4e23049979384db17641dfa82284ea86435e1))
+* **dashboard:** open every file in one way ([#661](https://github.com/BlackGad/ps-legion-marketplace/issues/661)) ([7e96203](https://github.com/BlackGad/ps-legion-marketplace/commit/7e9620383f442521073815cc920f0b930b68cdf2))
+
+## [0.56.0](https://github.com/BlackGad/ps-legion-marketplace/compare/v0.55.3...v0.56.0) (2026-12-29)
+
+
+### ⚠ BREAKING CHANGES
+
+* **strategy:** finish work in one step ([#635](https://github.com/BlackGad/ps-legion-marketplace/issues/635))
+
+### Features
+
+* **dashboard:** add the history page and read closed files only there ([#642](https://github.com/BlackGad/ps-legion-marketplace/issues/642)) ([d27875c](https://github.com/BlackGad/ps-legion-marketplace/commit/d27875cad19a913d5df27e1e93edc3097b8e722b))
+* **dashboard:** show every active goal, with pages for goals and backlog ([#641](https://github.com/BlackGad/ps-legion-marketplace/issues/641)) ([491fe97](https://github.com/BlackGad/ps-legion-marketplace/commit/491fe9737a0ebd0e4754bc6e9b8e2e65758d0b91))
+* **dashboard:** show the closing steps and the owner's words ([#643](https://github.com/BlackGad/ps-legion-marketplace/issues/643)) ([b7675e4](https://github.com/BlackGad/ps-legion-marketplace/commit/b7675e4a9f2bc31cd026f5a1a87b0b61570e87e4))
+* **dashboard:** show what each Guardian does and let it tell the story ([#629](https://github.com/BlackGad/ps-legion-marketplace/issues/629)) ([f666ee1](https://github.com/BlackGad/ps-legion-marketplace/commit/f666ee132b52563a7aa163546456547e21aedfd5))
+* **dashboard:** show what waits for you ([#623](https://github.com/BlackGad/ps-legion-marketplace/issues/623)) ([f9f97cc](https://github.com/BlackGad/ps-legion-marketplace/commit/f9f97cc4405b987e338d7d312f6f8e77a60d039e))
+* **strategy:** drop open work after the owner confirms ([#636](https://github.com/BlackGad/ps-legion-marketplace/issues/636)) ([8940556](https://github.com/BlackGad/ps-legion-marketplace/commit/8940556e704bb61ea9054fe8b22e7914821e5196))
+* **strategy:** finish work in one step ([#635](https://github.com/BlackGad/ps-legion-marketplace/issues/635)) ([5867fe8](https://github.com/BlackGad/ps-legion-marketplace/commit/5867fe8f5ded408777dbc51f65650ed36ec929a6))
+* **strategy:** keep results and write one history file for each closed item ([#633](https://github.com/BlackGad/ps-legion-marketplace/issues/633)) ([e06de7e](https://github.com/BlackGad/ps-legion-marketplace/commit/e06de7e91885410be2d63df6fd357ab2928f59b4))
+* **strategy:** propose what comes next across started goals ([#638](https://github.com/BlackGad/ps-legion-marketplace/issues/638)) ([2307fc3](https://github.com/BlackGad/ps-legion-marketplace/commit/2307fc374ec3e62c67a507b5b142c6512254d8a3))
+* **strategy:** track requests without a goal ([#637](https://github.com/BlackGad/ps-legion-marketplace/issues/637)) ([d5e93ef](https://github.com/BlackGad/ps-legion-marketplace/commit/d5e93ef57bf289d50bef0dba0c106589a2fecf65))
+
+
+### Fixes
+
+* **cli:** keep Exit in place when Repair appears ([#647](https://github.com/BlackGad/ps-legion-marketplace/issues/647)) ([9c5ac3f](https://github.com/BlackGad/ps-legion-marketplace/commit/9c5ac3f55b9c149b5d6dea91ca0c6a52fae4944b))
+* **console:** add a menu entry to continue on another account ([#631](https://github.com/BlackGad/ps-legion-marketplace/issues/631)) ([79ab52e](https://github.com/BlackGad/ps-legion-marketplace/commit/79ab52eb05d909a1b132b31745059e0b1b5ad554))
+* **console:** keep a quick second Escape for the next page ([#640](https://github.com/BlackGad/ps-legion-marketplace/issues/640)) ([fd6c1b6](https://github.com/BlackGad/ps-legion-marketplace/commit/fd6c1b6d839924289f251bd82c4b17158937261d))
+* **dispatch:** start local members again when an SSH account is set up ([#634](https://github.com/BlackGad/ps-legion-marketplace/issues/634)) ([f26e714](https://github.com/BlackGad/ps-legion-marketplace/commit/f26e71433b575636ec70f55b1cb8514e905b1635))
+* **inbox:** let the owner manage letters from a topic with Orders ([#628](https://github.com/BlackGad/ps-legion-marketplace/issues/628)) ([259e998](https://github.com/BlackGad/ps-legion-marketplace/commit/259e998dbcf16dfe31b311cbf46357a7a3f82ef0))
+* **post:** let an edited message always end the earlier order ([#626](https://github.com/BlackGad/ps-legion-marketplace/issues/626)) ([ec460ec](https://github.com/BlackGad/ps-legion-marketplace/commit/ec460ec0f9ece8808ed94531fa0f44587e3741e5))
+* **safety:** keep a limited member from running commands through Legion's commit ([#627](https://github.com/BlackGad/ps-legion-marketplace/issues/627)) ([1e04cc1](https://github.com/BlackGad/ps-legion-marketplace/commit/1e04cc152438c79b3aab0b07ea67a78735a0b83f))
+* **strategy:** keep finished milestones in their goal and save under long Windows paths ([#639](https://github.com/BlackGad/ps-legion-marketplace/issues/639)) ([6420ae7](https://github.com/BlackGad/ps-legion-marketplace/commit/6420ae7a633957475fdc554d597f2b80f50c5324))
+* **strategy:** wait for a file that is being read before deleting it ([#648](https://github.com/BlackGad/ps-legion-marketplace/issues/648)) ([ab21302](https://github.com/BlackGad/ps-legion-marketplace/commit/ab21302218b901fc9ff3301d911d3559ff744cb7))
+
+
+### Documentation
+
+* **design:** describe work items and artifacts ([#630](https://github.com/BlackGad/ps-legion-marketplace/issues/630)) ([3d5326b](https://github.com/BlackGad/ps-legion-marketplace/commit/3d5326b1b36b9f4ef4665bf556aef04dc74c8f27))
+
+
+### Refactoring
+
+* **dashboard:** send each fact once and simplify open panels ([#646](https://github.com/BlackGad/ps-legion-marketplace/issues/646)) ([b55f949](https://github.com/BlackGad/ps-legion-marketplace/commit/b55f94919ee6fae681253a6e4f842323e11f7605))
+
+
+### Tests
+
+* **dispatch:** count only the SSH calls of the start itself ([#644](https://github.com/BlackGad/ps-legion-marketplace/issues/644)) ([73adf87](https://github.com/BlackGad/ps-legion-marketplace/commit/73adf874c4254a9c66b1d3bbfb92f2e05b308a96))
+* **dispatch:** isolate admission SSH calls from the runner ([73adf87](https://github.com/BlackGad/ps-legion-marketplace/commit/73adf874c4254a9c66b1d3bbfb92f2e05b308a96))
+* **service:** show what a failed restart saw ([#645](https://github.com/BlackGad/ps-legion-marketplace/issues/645)) ([1b0f5e5](https://github.com/BlackGad/ps-legion-marketplace/commit/1b0f5e5ce4e275aabc2afa6fcce90028ee1f5370))
+
+## [0.55.3](https://github.com/BlackGad/ps-legion-marketplace/compare/v0.55.2...v0.55.3) (2026-12-28)
+
+
+### Fixes
+
+* **console:** say that a session can continue on another account ([#625](https://github.com/BlackGad/ps-legion-marketplace/issues/625)) ([bd865d8](https://github.com/BlackGad/ps-legion-marketplace/commit/bd865d8c147e591a89a4ed4e56c8f30e2a01684d))
+* **update:** go back when the new version does not start ([#622](https://github.com/BlackGad/ps-legion-marketplace/issues/622)) ([189aee3](https://github.com/BlackGad/ps-legion-marketplace/commit/189aee3af71fd2c49640ff9e3526416045d43201))
+
+## [0.55.2](https://github.com/BlackGad/ps-legion-marketplace/compare/v0.55.1...v0.55.2) (2026-12-28)
+
+
+### Fixes
+
+* **dashboard:** keep the page after a refresh and name chats ([#620](https://github.com/BlackGad/ps-legion-marketplace/issues/620)) ([fd66064](https://github.com/BlackGad/ps-legion-marketplace/commit/fd66064720e6cc13177c5543a1f93ea52253f4d1))
+* **dispatch:** let a finished run make way for the next ([#611](https://github.com/BlackGad/ps-legion-marketplace/issues/611)) ([86eb826](https://github.com/BlackGad/ps-legion-marketplace/commit/86eb8265bf1f854c28c475d8281fcaf3c5f8f610))
+* **install:** put damaged settings back after one yes ([#608](https://github.com/BlackGad/ps-legion-marketplace/issues/608)) ([abbca58](https://github.com/BlackGad/ps-legion-marketplace/commit/abbca5811d8aaadcc12f200fcaef7319f31ef877))
+* **post:** let a Guardian answer a letter it has finished ([#614](https://github.com/BlackGad/ps-legion-marketplace/issues/614)) ([e4436f3](https://github.com/BlackGad/ps-legion-marketplace/commit/e4436f3a23bd0bff283a36c939389c2c4790c4ce))
+* **service:** let the owner choose the port ([#619](https://github.com/BlackGad/ps-legion-marketplace/issues/619)) ([1cbbf52](https://github.com/BlackGad/ps-legion-marketplace/commit/1cbbf52798cfc4cd8ade7b87b82d15b0377701f2))
+* **status:** give every problem a way on ([#607](https://github.com/BlackGad/ps-legion-marketplace/issues/607)) ([8cab32b](https://github.com/BlackGad/ps-legion-marketplace/commit/8cab32beeb5d00854a58bb01e1eebd600f4ffda0))
+* **status:** let Legion test itself on request ([#609](https://github.com/BlackGad/ps-legion-marketplace/issues/609)) ([c9167a5](https://github.com/BlackGad/ps-legion-marketplace/commit/c9167a57a535038be9efb9b607fc3058448a6fec))
+* **status:** name each problem for what it is ([#612](https://github.com/BlackGad/ps-legion-marketplace/issues/612)) ([9083e28](https://github.com/BlackGad/ps-legion-marketplace/commit/9083e2809cd1fa749a7257ed29111ae400564064))
+* steady four tests that depended on timing ([#617](https://github.com/BlackGad/ps-legion-marketplace/issues/617)) ([c0cf851](https://github.com/BlackGad/ps-legion-marketplace/commit/c0cf851fa9d204a722bc6caf95f680c3ce3c36e7))
+* **telegram:** show warnings as a quote ([#615](https://github.com/BlackGad/ps-legion-marketplace/issues/615)) ([2f28927](https://github.com/BlackGad/ps-legion-marketplace/commit/2f28927c5a976d268337187e18cd35a4e4b7f47e))
+* **update:** keep Legion working when an update fails ([#618](https://github.com/BlackGad/ps-legion-marketplace/issues/618)) ([bfe7b9d](https://github.com/BlackGad/ps-legion-marketplace/commit/bfe7b9d18da6e041694e46d9e1ee192151d70f52))
+* **update:** say why an update could not finish ([#621](https://github.com/BlackGad/ps-legion-marketplace/issues/621)) ([b68f301](https://github.com/BlackGad/ps-legion-marketplace/commit/b68f301ef0f49ac3b2741b658967c554cecf994e))
+
 ## [0.55.1](https://github.com/BlackGad/ps-legion-marketplace/compare/v0.55.0...v0.55.1) (2026-12-28)
 
 

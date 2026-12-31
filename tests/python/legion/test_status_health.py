@@ -1,5 +1,7 @@
 import json
+import socket
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import nullcontext
 from datetime import datetime, time, timedelta
 from importlib.metadata import version
 from pathlib import Path
@@ -22,6 +24,7 @@ from legion.cli._page_builders import _open_status
 from legion.cli._status_commands import run_page_command
 from legion.cli._status_page import StatusPage
 from legion.core import _service_contract
+from legion.core._home import settings_path
 from legion.core._run import RunResult
 from legion.reports._report import Reading
 from legion.reports._status import StatusReport
@@ -820,6 +823,23 @@ def test_status_reports_post_unavailable_and_the_running_service_version(tmp_pat
     assert report.legion.post == "Unavailable"
 
 
+def test_status_reports_a_saved_port_that_cannot_be_bound(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    path = settings_path(tmp_path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text('{"schemaVersion":1,"agents":[],"service_port":49152}', encoding="utf-8")
+    monkeypatch.setattr(socket, "create_connection", Mock(return_value=nullcontext()))
+    error = "Port 49152 is taken or blocked, so Legion is not running. Choose another port in Options."
+    report = StatusReport(Stores(tmp_path)).read().data
+    [issue] = report.issues
+    assert issue.code == "service.port_unavailable"
+    assert issue.message == error
+    assert report.legion.service.state == "stopped"
+    output = CliRunner().invoke(main, ["--home", str(tmp_path), "status"])
+    assert error in output.output
+    monkeypatch.setattr(HostClient, "health", running)
+    assert StatusReport(Stores(tmp_path)).read().data.issues == []
+
+
 @pytest.mark.parametrize("columns", [100, 80, 40])
 def test_status_page_keeps_states_and_actions_at_narrow_widths(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, columns: int) -> None:
     page = status_with_three_problems(tmp_path, monkeypatch, color=False)
@@ -834,7 +854,7 @@ def test_status_page_keeps_states_and_actions_at_narrow_widths(tmp_path: Path, m
 def test_status_page_uses_the_semantic_colours(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     page = status_with_three_problems(tmp_path, monkeypatch, color=True)
     output = read_status_screen(page, monkeypatch, color=True)
-    for word, colour in [("Running", "88;201;139"), ("Ready", "88;201;139"), ("Signed out", "230;193;90"), ("Older version", "230;193;90"), ("Legion could not finish updating.", "240;100;116")]:
+    for word, colour in [("Running", "88;201;139"), ("Ready", "88;201;139"), ("Signed out", "168;152;120"), ("Older version", "168;152;120"), ("Legion could not finish updating.", "240;100;116")]:
         assert any(f"38;2;{colour}" in line and word in line for line in output.splitlines())
 
 
@@ -858,7 +878,11 @@ def test_status_shows_one_row_for_all_waiting_repairs(tmp_path: Path, monkeypatc
     path = tmp_path / ".legion/configuration/personalisation.json"
     path.parent.mkdir(parents=True)
     path.write_text("{" if damaged else '{"schemaVersion":1,"agents":[]}', encoding="utf-8")
-    monkeypatch.setattr(_uv_tool, "handover_problem", lambda _home: handover)
+    if handover:
+        log = tmp_path / _uv_tool.HANDOVER_LOG
+        log.parent.mkdir(parents=True)
+        operation = "handover" if handover == "install" else "removal"
+        log.write_text(f"legion {operation} failed: fixture failure\n", encoding="utf-8")
     commands: list[list[str]] = []
     page = StatusPage(StatusReport(Stores(tmp_path)), commands.append, color=False)
     output = read_status_screen(page, monkeypatch, columns=130)

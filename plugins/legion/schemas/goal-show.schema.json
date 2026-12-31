@@ -1,6 +1,32 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$defs": {
+    "ArtifactOwner": {
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "enum": [
+            "goal",
+            "milestone",
+            "task",
+            "backlog"
+          ],
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "id",
+        "title"
+      ],
+      "type": "object"
+    },
     "ClosedItem": {
       "additionalProperties": false,
       "properties": {
@@ -32,6 +58,24 @@
         "parent": {
           "default": "",
           "type": "string"
+        },
+        "artifactIds": {
+          "items": {
+            "pattern": "^\\d{8}-\\d{6}-[0-9a-f]{4}$",
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "file": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         }
       },
       "required": [
@@ -86,6 +130,65 @@
         "revision": {
           "minimum": 1,
           "type": "integer"
+        },
+        "artifactIds": {
+          "items": {
+            "pattern": "^\\d{8}-\\d{6}-[0-9a-f]{4}$",
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "result": {
+          "anyOf": [
+            {
+              "maxLength": 1000,
+              "minLength": 1,
+              "pattern": "\\S",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "finishedAt": {
+          "anyOf": [
+            {
+              "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "pauseNote": {
+          "anyOf": [
+            {
+              "description": "Say in one line where it stopped and what comes next.",
+              "maxLength": 200,
+              "pattern": "^[^\\n-\\r\\x1c-\\x1e\\x85\\u2028\\u2029]*[^\\s\\x1c-\\x1f][^\\n-\\r\\x1c-\\x1e\\x85\\u2028\\u2029]*$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "pausedAt": {
+          "anyOf": [
+            {
+              "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         },
         "external": {
           "anyOf": [
@@ -203,6 +306,65 @@
           "minimum": 1,
           "type": "integer"
         },
+        "artifactIds": {
+          "items": {
+            "pattern": "^\\d{8}-\\d{6}-[0-9a-f]{4}$",
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "result": {
+          "anyOf": [
+            {
+              "maxLength": 1000,
+              "minLength": 1,
+              "pattern": "\\S",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "finishedAt": {
+          "anyOf": [
+            {
+              "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "pauseNote": {
+          "anyOf": [
+            {
+              "description": "Say in one line where it stopped and what comes next.",
+              "maxLength": 200,
+              "pattern": "^[^\\n-\\r\\x1c-\\x1e\\x85\\u2028\\u2029]*[^\\s\\x1c-\\x1f][^\\n-\\r\\x1c-\\x1e\\x85\\u2028\\u2029]*$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "pausedAt": {
+          "anyOf": [
+            {
+              "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "external": {
           "anyOf": [
             {
@@ -301,6 +463,18 @@
           "pattern": "^\\d{8}-\\d{6}-[0-9a-f]{4}$",
           "type": "string"
         },
+        "lastNumber": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "tasks": {
           "anyOf": [
             {
@@ -330,6 +504,20 @@
           ],
           "default": null
         },
+        "taskCounts": {
+          "anyOf": [
+            {
+              "additionalProperties": {
+                "type": "integer"
+              },
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "queue": {
           "anyOf": [
             {
@@ -351,6 +539,84 @@
       ],
       "type": "object"
     },
+    "ShownArtifact": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "on": {
+          "$ref": "#/$defs/ArtifactOwner"
+        },
+        "title": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "description": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "day": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "folder": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "files": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "missing": {
+          "default": false,
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "on"
+      ],
+      "type": "object"
+    },
     "Task": {
       "additionalProperties": false,
       "properties": {
@@ -363,6 +629,65 @@
         "revision": {
           "minimum": 1,
           "type": "integer"
+        },
+        "artifactIds": {
+          "items": {
+            "pattern": "^\\d{8}-\\d{6}-[0-9a-f]{4}$",
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "result": {
+          "anyOf": [
+            {
+              "maxLength": 1000,
+              "minLength": 1,
+              "pattern": "\\S",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "finishedAt": {
+          "anyOf": [
+            {
+              "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "pauseNote": {
+          "anyOf": [
+            {
+              "description": "Say in one line where it stopped and what comes next.",
+              "maxLength": 200,
+              "pattern": "^[^\\n-\\r\\x1c-\\x1e\\x85\\u2028\\u2029]*[^\\s\\x1c-\\x1f][^\\n-\\r\\x1c-\\x1e\\x85\\u2028\\u2029]*$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "pausedAt": {
+          "anyOf": [
+            {
+              "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         },
         "id": {
           "pattern": "^[1-9][0-9]*(\\.[1-9][0-9]*)*$",
@@ -388,6 +713,7 @@
             "planned",
             "active",
             "waiting",
+            "paused",
             "done",
             "dropped"
           ],
@@ -463,6 +789,31 @@
           "type": "null"
         }
       ]
+    },
+    "artifacts": {
+      "anyOf": [
+        {
+          "items": {
+            "$ref": "#/$defs/ShownArtifact"
+          },
+          "type": "array"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "markdown": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
     },
     "goal": {
       "anyOf": [

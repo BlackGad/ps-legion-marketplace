@@ -30,6 +30,7 @@ from legion.core._plugin import DEFAULT_SOURCE
 from legion.core._run import (
     CommandTimeoutError,
     display_command,
+    hidden_creation_flags,
     launch_environment,
     run_command,
 )
@@ -71,8 +72,16 @@ class Result:
     lines: tuple[str, ...]
 
 
+@dataclass(frozen=True)
+class HandoverFailure:
+    kind: Literal["install", "uninstall"]
+    message: str = ""
+
+
 class UvToolError(ValueError):
-    pass
+    def __init__(self, message: str, *, recovery: str | None = None) -> None:
+        super().__init__(f"{message}. {recovery}" if recovery else message)
+        self.recovery = recovery
 
 
 def find_uv() -> Optional[str]:
@@ -105,6 +114,11 @@ def bin_directory(uv: str) -> Optional[Path]:
     return Path(result.output.strip()) if result.exit_code == 0 and result.output.strip() else None
 
 
+def _tool_directory(uv: str) -> Optional[Path]:
+    result = run_command(uv, ["tool", "dir"])
+    return resolve_directory(Path(result.output.strip())) / TOOL if result.exit_code == 0 and result.output.strip() else None
+
+
 def path_missing(uv: str) -> bool:
     folder = bin_directory(uv)
     return folder is not None and not path_contains(_saved_path(), folder)
@@ -135,9 +149,8 @@ def _write_constraints(uv: str, plugin_root: Path, extras: list[str], *, updatin
 
 
 # True when this process runs from the legion tool itself, whose files uv is about to replace.
-def running_from_tool(uv: str) -> bool:
-    result = run_command(uv, ["tool", "dir"])
-    return result.exit_code == 0 and bool(result.output.strip()) and same_path(resolve_directory(Path(sys.prefix)), resolve_directory(Path(result.output.strip()) / TOOL))
+def running_from_tool(folder: Path | None) -> bool:
+    return folder is not None and same_path(resolve_directory(Path(sys.prefix)), resolve_directory(folder))
 
 
 def dispatch_stop_warnings(home: Path) -> list[str]:
@@ -252,10 +265,11 @@ def _hand_over(
     command: list[str],
     cleanup: list[Path],
     purge: list[Path],
-    receipt: tuple[Path, str] | None = None,
+    receipt: tuple[Path, str | None] | None = None,
     *,
     update_version: str | None = None,
     register: Optional[_handover.ServiceRegistration] = None,
+    replacement: tuple[Path, Path] | None = None,
 ) -> None:
     log = home / HANDOVER_LOG
     if not owner_path_safe(log, home):
@@ -267,14 +281,25 @@ def _hand_over(
     if purge and log.parent not in purge and log.parent.parent not in purge:
         # Keeping the hub can leave a new log directory outside the original purge list.
         purge = [*purge, log.parent]
-    _handover.start(command, cleanup, purge=purge, log=log, receipt=receipt, update_version=update_version, register=register)
+    _handover.start(
+        command,
+        cleanup,
+        purge=purge,
+        log=log,
+        receipt=receipt,
+        update_version=update_version,
+        register=register,
+        replacement=replacement,
+        recovery=bootstrap_recovery(updating=bool(update_version)) if replacement else None,
+    )
 
 
 def handover_failed(home: Path) -> bool:
-    return handover_problem(home) == "install"
+    failure = handover_failure(home)
+    return failure is not None and failure.kind == "install"
 
 
-def handover_problem(home: Path) -> Literal["install", "uninstall"] | None:
+def handover_failure(home: Path) -> HandoverFailure | None:
     log = home / HANDOVER_LOG
     if not owner_path_safe(log, home):
         return None
@@ -284,32 +309,52 @@ def handover_problem(home: Path) -> Literal["install", "uninstall"] | None:
             for line in reversed(stream.read(4096).splitlines()):
                 if line in (_handover.UPDATE_COMPLETE.encode("ascii"), _handover.INSTALL_COMPLETE.encode("ascii")):
                     break
+                if line.startswith((_handover.UPDATE_FAILURE_PREFIX.encode("ascii"), _handover.INSTALL_FAILURE_PREFIX.encode("ascii"))):
+                    return HandoverFailure("install", line.decode("utf-8", errors="replace"))
                 if line.startswith(_handover.FAILURE_PREFIX.encode("ascii")):
-                    return "install"
+                    return HandoverFailure("install")
                 if line.startswith(_handover.REMOVAL_FAILURE_PREFIX.encode("ascii")):
-                    return "uninstall"
+                    return HandoverFailure("uninstall")
     except OSError:
         pass
     return None
 
 
 def record_install_complete(home: Path) -> None:
-    if handover_problem(home):
-        with (home / HANDOVER_LOG).open("a", encoding="utf-8") as stream:
-            print(f"\n{_handover.INSTALL_COMPLETE}", file=stream)
+    if handover_failure(home):
+        _record_install_line(home, _handover.INSTALL_COMPLETE)
+
+
+def _record_install_line(home: Path, line: str) -> None:
+    log = home / HANDOVER_LOG
+    if owner_path_safe(log, home):
+        log.parent.mkdir(parents=True, exist_ok=True)
+        with log.open("a", encoding="utf-8") as stream:
+            print(f"\n{line}", file=stream)
 
 
 def descriptor_recovery() -> str:
     return f"Legion could not read its tool descriptions and needs the install line `{install_line()}`."
 
 
-def install_line() -> str:
+def install_line(*, updating: bool = False) -> str:
     source = f"https://raw.githubusercontent.com/{DEFAULT_SOURCE}/main"
-    return f"& ([scriptblock]::Create((irm {source}/install.ps1)))" if sys.platform == "win32" else f"curl -fsSL {source}/install.sh | sh"
+    if sys.platform == "win32":
+        return f"& ([scriptblock]::Create((irm {source}/install.ps1)))" + (" -Update" if updating else "")
+    return f"curl -fsSL {source}/install.sh | sh" + (" -s -- --update" if updating else "")
+
+
+def bootstrap_recovery(*, updating: bool = True) -> str:
+    shell = "PowerShell" if sys.platform == "win32" else "your shell"
+    return f"Run `{install_line(updating=updating)}` in {shell}."
 
 
 def _has_bootstrap_path() -> bool:
     return sys.platform != "win32" and "LEGION_BOOTSTRAP_PATH" in os.environ
+
+
+def from_bootstrap() -> bool:
+    return os.environ.get("LEGION_BOOTSTRAP_POWERSHELL") == "1" or _has_bootstrap_path()
 
 
 def reachable() -> bool:
@@ -352,13 +397,15 @@ def plan_command(uv: str, root: Path, home: Path, receipt: str | None, *, updati
     extras = ["mcp"] if worker else ["mcp", "host"]
     service = _service_for(uv, home) if "host" in extras else None
     path = home / SOURCE_RECEIPT
-    refresh = update_shell and handover_failed(home)
+    refresh = handover_failed(home)
     if not refresh and receipt is not None:
         refresh = not owner_path_safe(path, home) or not path.is_file() or path.read_text(encoding="utf-8") != receipt
     if not refresh and not updating and installed is not None and not reachable() and (folder := bin_directory(uv)) is not None:
         refresh = shutil.which(TOOL, path=str(folder)) is None
     if not refresh and not updating and installed == version:
         refresh = (service or InstalledHost(uv, home)).descriptors_damaged()
+    if not refresh and installed == version and from_bootstrap() and (folder := bin_directory(uv)) is not None:
+        refresh = not _handover.command_works(_launcher_in(folder), hidden_creation_flags())
     if refresh:
         installed = None
     check = service.check() if service is not None and installed == version else None
@@ -409,8 +456,7 @@ def apply_command(root: Path, home: Path, plan: CommandPlan, progress: Callable[
     if plan.replace:
         if scheduled := _replace(root, home, plan, progress):
             return Result("scheduled", (scheduled,))
-        if plan.updating and handover_failed(home):
-            record_install_complete(home)
+        record_install_complete(home)
         instruction = _path_result(uv, version, update_shell=plan.update_shell)
         return Result("not on PATH", (instruction,)) if instruction else Result("installed", (f"legion command {version} installed",))
     service_result = None
@@ -437,9 +483,62 @@ def _check_replacement_store(plugin_root: Path, home: Path, progress: Callable[[
         raise UvToolError("Could not read how the new plugin stores letters. The old Legion command is still installed. Run legion update again.") from None
 
 
+def _launcher_in(folder: Path) -> Path:
+    return resolve_directory(folder) / ("legion.exe" if sys.platform == "win32" else TOOL)
+
+
+def _tool_paths(uv: str) -> tuple[Path, Path] | None:
+    tool, bin_folder = _tool_directory(uv), bin_directory(uv)
+    if tool is not None and bin_folder is not None:
+        return tool, _launcher_in(bin_folder)
+    return None
+
+
+def saved_tool_paths(uv: str) -> tuple[Path, Path] | None:
+    if (paths := _tool_paths(uv)) and _handover.has_saved_files(*paths):
+        return paths
+    return None
+
+
+def clean_saved_tool(paths: tuple[Path, Path], progress: Callable[[str], None]) -> str:
+    _handover.clean_saved_files(*paths, hidden_creation_flags(), progress)
+    return "already done"
+
+
+def _install_replacement(command: list[str], paths: tuple[Path, Path], plan: CommandPlan, self_replacement: bool, progress: Callable[[str], None]) -> _handover.InstallOutcome:
+    outcome = _handover.InstallOutcome(0, launcher_works=True)
+
+    def install_command() -> int:
+        nonlocal outcome
+        if self_replacement:
+            _self_replacement.tool_environment_retired = True
+        lines: list[str] = []
+
+        def report(line: str) -> None:
+            lines.append(line)
+            if "is not on your PATH" not in line:
+                progress(_handover.hide_private_details(line))
+
+        result = run_command(plan.uv, command[1:], progress=None if plan.updating else report)
+        if result.exit_code:
+            reason = _handover.uv_reason("\n".join(lines) or result.error or result.output, result.exit_code, timed_out=result.timed_out)
+            outcome = _handover.InstallOutcome(result.exit_code, reason)
+        return result.exit_code
+
+    try:
+        _handover.replace_tool(*paths, install_command, updating=plan.updating, progress=progress, flags=hidden_creation_flags())
+    except CommandTimeoutError:
+        return _handover.InstallOutcome(1, _handover.uv_reason("", 1, timed_out=True))
+    except (OSError, _handover.LauncherStartError) as error:
+        return _handover.install_error(error, outcome.reason)
+    return outcome
+
+
 def _replace(plugin_root: Path, home: Path, plan: CommandPlan, progress: Callable[[str], None]) -> str | None:
     uv, version, updating, service = plan.uv, plan.version, plan.updating, plan.service
-    self_replacement = running_from_tool(uv)
+    if (paths := _tool_paths(uv)) is None:
+        raise UvToolError("Could not find uv's tool and command directories. Check uv and retry.")
+    self_replacement = running_from_tool(paths[0])
     detached = sys.platform == "win32" and self_replacement
     progress(STOP_PROGRESS)
     stop_running(home, updating=updating)
@@ -448,7 +547,10 @@ def _replace(plugin_root: Path, home: Path, plan: CommandPlan, progress: Callabl
     restart_service = None
     try:
         if service is not None and not service.change_existing("stop"):
-            raise UvToolError("Legion could not confirm that the service stopped, so the command was left in place.")
+            raise UvToolError(
+                "Legion could not confirm that the service stopped, so the command was left in place",
+                recovery="Sign out or restart the computer, then run this command again",
+            )
         restart_service = None if plan.service_check == _service_contract.CHECK_UNAVAILABLE else service
         _check_replacement_store(plugin_root, home, progress)
         progress(f"Preparing dependencies for Legion {version}..." if updating else f"Preparing locked dependencies for legion {version}...")
@@ -458,25 +560,32 @@ def _replace(plugin_root: Path, home: Path, plan: CommandPlan, progress: Callabl
         if not owner_path_safe(source_file, home):
             raise UvToolError("The uv source receipt path contains a link; resolve it before installing")
         if detached:
-            source_file.unlink(missing_ok=True)
             if plan.update_shell and path_missing(uv):
                 run_command(uv, ["tool", "update-shell"])
             cleanup = [folder, _stop_event.stop_path(home)]
             registration = restart_service.registration() if restart_service is not None else None
-            _hand_over(home, command, cleanup, [], (source_file, plan.receipt) if plan.receipt else None, update_version=version if updating else None, register=registration)
+            _hand_over(home, command, cleanup, [], (source_file, plan.receipt), update_version=version if updating else None, register=registration, replacement=paths)
             handed_over = True
             if updating:
                 return f"Legion command replacement scheduled. Check {home / HANDOVER_LOG} before restarting."
             return f"legion command {version} replacement scheduled. Check the result in {home / HANDOVER_LOG}."
         progress(f"Installing Legion {version}..." if updating else f"Installing legion {version} with uv...")
-        source_file.unlink(missing_ok=True)
-        if self_replacement:
-            _self_replacement.tool_environment_retired = True
-        exit_code = run_command(uv, command[1:]).exit_code if updating else _run_install(uv, command[1:], progress)
-        if exit_code:
-            raise UvToolError(f"uv tool install exited {exit_code}")
-        if plan.receipt is not None:
-            source_file.write_text(plan.receipt, encoding="utf-8")
+
+        outcome = _install_replacement(command, paths, plan, self_replacement, progress)
+        if not outcome.code:
+            outcome = _handover.record_source(source_file, plan.receipt)
+        if outcome.code:
+            works = outcome.launcher_works
+            if works is None:
+                works = (updating or paths[0].is_dir()) and _handover.command_works(paths[1], hidden_creation_flags())
+            if not works or outcome.rollback_failed:
+                restart_service = None
+            message = _handover.failure_message(outcome, works, updating=updating)
+            step = _handover.recovery_step(outcome, works, bootstrap_recovery(updating=updating), updating=updating)
+            failure = UvToolError(message, recovery=step)
+            with suppress(OSError):
+                _record_install_line(home, str(failure))
+            raise failure
     except CommandTimeoutError:
         raise UvToolError(f"timed out while preparing or installing Legion {version}") from None
     finally:
@@ -485,18 +594,10 @@ def _replace(plugin_root: Path, home: Path, plan: CommandPlan, progress: Callabl
                 _stop_event.clear_stop(home)
             finally:
                 if folder is not None:
-                    shutil.rmtree(folder, ignore_errors=True)
+                    _handover.remove_temporary(folder, progress)
                 if restart_service is not None:
                     restart_service.register(progress)
     return None
-
-
-def _run_install(uv: str, arguments: list[str], progress: Callable[[str], None]) -> int:
-    def report(line: str) -> None:
-        if not (line.startswith("warning:") and "is not on your PATH" in line):
-            progress(line)
-
-    return run_command(uv, arguments, progress=report).exit_code
 
 
 def _uv_for_removal(home: Path) -> str | None:
@@ -535,7 +636,7 @@ def uninstall(home: Path, dry_run: bool = False, *, stopped: bool = False, purge
             if command:
                 if progress:
                     progress("Removing the legion command with uv...")
-                if running_from_tool(command[0]):
+                if running_from_tool(_tool_directory(command[0])):
                     _self_replacement.tool_environment_retired = True
                 result = run_command(command[0], command[1:], progress=progress)
                 if result.exit_code:

@@ -13,6 +13,8 @@ from secrets import token_hex
 from filelock import Timeout as LockTimeout
 from pydantic import SecretStr, ValidationError
 
+from legion.core._service_contract import PortUnavailableError
+from legion.core._settings_io import service_port
 from legion.host._health import Health
 from legion.host._result import STOPPED, Result
 from legion.host._runner import Runner
@@ -48,7 +50,11 @@ class Host:
                         def make_state(port: int) -> ServiceState:
                             return ServiceState(port=port, health=health, key=key)
 
-                        self.runner.serve(make_state, ready)
+                        self.runner.serve(make_state, ready, service_port(self.folder.home))
+                    except PortUnavailableError as error:
+                        log.info("%s", error)
+                        # A clean exit tells the login manager to leave the service stopped.
+                        return Result(code=0, message=str(error))
                     finally:
                         self.folder.remove()
                     log.info("Legion service stopped")

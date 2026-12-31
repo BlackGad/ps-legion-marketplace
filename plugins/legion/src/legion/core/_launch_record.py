@@ -38,6 +38,11 @@ class GuardianLaunch:
     open_chat: bool = False
     conversation_id: str = ""
     hook_reported: bool = False  # The start hook of this launch ran and named its conversation.
+    working: bool | None = None  # A turn runs or has ended, as the hooks saw it. None: no hook has said.
+    working_at: float = 0  # When a turn hook last wrote the state.
+    turn: str = ""  # The turn that began, where the tool names its turns.
+    story: str = ""  # What the Guardian tells the dashboard about its work.
+    story_at: float = 0
 
     @property
     def call_id(self) -> str:
@@ -106,6 +111,10 @@ def read_guardian_launch(home: Path, launch_id: str, *, strict_io: bool = False)
             return None
         check_guardian_id(guardian)
         repo = Path(repo)
+        working, story, story_at = data.get("working"), data.get("story"), data.get("storyAt")
+        if not (isinstance(story, str) and isinstance(story_at, float)):
+            story, story_at = "", 0.0
+        working_at, turn = data.get("workingAt"), data.get("turn")
         if repo.is_absolute():
             return GuardianLaunch(
                 tool,
@@ -117,6 +126,11 @@ def read_guardian_launch(home: Path, launch_id: str, *, strict_io: bool = False)
                 thread,
                 conversation_id=conversation_id,
                 hook_reported=data.get("hookReported") is True,
+                working=working if isinstance(working, bool) else None,
+                working_at=working_at if isinstance(working_at, float) else 0.0,
+                turn=turn if isinstance(turn, str) else "",
+                story=story,
+                story_at=story_at,
             )
     except (ValueError, TypeError):
         pass

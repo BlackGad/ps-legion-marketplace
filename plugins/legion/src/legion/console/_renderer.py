@@ -1,5 +1,6 @@
 import re
 from collections.abc import Mapping
+from dataclasses import replace
 from io import StringIO
 from math import ceil
 from typing import Literal, TextIO
@@ -8,12 +9,13 @@ from unicodedata import category
 from rich.cells import cell_len, set_cell_size
 from rich.color import Color, ColorSystem
 from rich.console import Console
+from rich.markdown import Markdown as RichMarkdown
 from rich.style import Style
 from rich.text import Text
 from rich.theme import Theme
 
 from legion.console import _style
-from legion.console._box_drawing import draw_grid
+from legion.console._box_drawing import draw_grid, fitted, frame_lines
 from legion.console._box_grid import BoxGrid
 from legion.console._cell import Cell
 from legion.console._danger_box import DangerBox
@@ -23,7 +25,7 @@ from legion.console._list_piece import ListPiece
 from legion.console._problem import Problem
 from legion.console._section import Section
 from legion.console._table import Table
-from legion.console._view import Gutter, View
+from legion.console._view import Gutter, Markdown, View
 
 _TEXT_BREAKS = str.maketrans(dict.fromkeys("\t\n\r\v\f\x1c\x1d\x1e\x85\u2028\u2029", " "))
 _THEME = Theme(_style.COLORS)
@@ -329,7 +331,32 @@ class Renderer:
             console.push_theme(_PALETTE_THEME)
         return console
 
+    def _draw_frame(self, view: View, console: Console, outer_width: int, *, screen: bool) -> list[Text]:
+        width = outer_width - 4
+        inner = Renderer(width=width, selected=self.selected)
+        full_title = _text(view.frame_title, "box_title")
+        title = fitted(full_title, width - 7)
+        stop = len(view.pieces) - view.frame_tail
+        body = inner._draw_view(replace(view, frame_title="", inline_detail=None, pieces=view.pieces[:stop]), console, screen=screen)
+        if view.repeat_cut_title and title.plain != full_title.plain:
+            body = [*inner._wrap(_text(view.frame_title), console), Text(), *body]
+        inline = None
+        if view.inline_detail:
+            label, opened = view.inline_detail
+            inline = _cell_text(label, console), inner._draw_view(opened, console, screen=screen)
+        tail = [Text(), *self._draw_view(View(view.pieces[stop:]), console, screen=screen)] if view.frame_tail else []
+        return [*frame_lines(title, body, outer_width, inline), *tail]
+
     def _draw_view(self, view: View, console: Console, *, screen: bool) -> list[Text]:
+        if view.frame_title and self.width and self.width >= 14:
+            return self._draw_frame(view, console, self.width, screen=screen)
+        lines = self._draw_pieces(view, console, screen=screen)
+        if view.inline_detail:
+            label, opened = view.inline_detail
+            lines.extend([_cell_text(label, console), *self._draw_view(opened, console, screen=screen)])
+        return lines
+
+    def _draw_pieces(self, view: View, console: Console, *, screen: bool) -> list[Text]:
         lines: list[Text] = []
         headings: list[Text] = []
         previous = None
@@ -347,6 +374,11 @@ class Renderer:
                 lines.extend(self._draw_list(piece, console))
             elif isinstance(piece, Lines):
                 lines.extend(self._draw_lines(piece, console))
+            elif isinstance(piece, Markdown):
+                text = "\n".join(_text(line).plain for line in piece.text.expandtabs(4).splitlines())
+                options = console.options.update(width=self.width or console.width)
+                rendered = console.render_lines(RichMarkdown(text, hyperlinks=False), options, pad=False)
+                lines.extend(Text.assemble(*((segment.text, segment.style or "") for segment in line if not segment.control)) for line in rendered)
             elif isinstance(piece, Gutter):
                 lines.extend(self._draw_gutter(piece, console, screen=screen))
             elif isinstance(piece, Facts):
@@ -447,10 +479,13 @@ class Renderer:
         gutter = max(first.cell_len, rest.cell_len)
         if self.width is not None and self.width < gutter + 2:
             return self._draw_view(piece.view, console, screen=screen)
-        inner = Renderer(width=self.width - gutter if self.width is not None else None)
+        inner = Renderer(width=self.width - gutter if self.width is not None else None, selected=self.selected)
         return [Text().append(rest if index else first).append(line) for index, line in enumerate(inner._draw_view(piece.view, console, screen=screen))]
 
     def _draw_list(self, piece: ListPiece, console: Console) -> list[Text]:
+        if piece.opener and piece.opener.id == self.selected and self.width and self.width > 2:
+            inner = Renderer(width=self.width - 1)
+            return [Text(" ").append(line) if index else Text().append("❯", _style.POINTER_ROLE).append(line) for index, line in enumerate(inner._draw_list(piece, console))]
         if not piece.rows:
             return self._wrap(_text(piece.empty, _style.NOTE), console) if piece.empty else []
         if (aligned := self._aligned_rows(piece, console)) is not None:
@@ -497,11 +532,17 @@ class Renderer:
             if self.width is None:
                 break
             for index in range(columns):
-                if any(row[index].word_limit for row in piece.rows if index < len(row)):
+                right_aligned_label = index == 0 and piece.right_state and not headers and columns == 2
+                wrap_label = right_aligned_label and any(row and row[0].wrap_below for row in piece.rows)
+                if wrap_label or any(row[index].word_limit for row in piece.rows if index < len(row)):
                     available = self.width - sum(widths) + widths[index] - 2 * (len(widths) - 1)
-                    widths[index] = min(widths[index], max(16, cell_len(headers[index].plain) if headers else 0, available))
+                    minimum = 1 if right_aligned_label else 16
+                    widths[index] = min(widths[index], max(minimum, cell_len(headers[index].plain) if headers else 0, available))
                     for row in rows:
-                        row[index] = [_word_ellipsis(line, widths[index]) for line in row[index]]
+                        if wrap_label and widths[index]:
+                            row[index] = [part for line in row[index] for part in line.wrap(console, widths[index], overflow="fold")]
+                        else:
+                            row[index] = [_word_ellipsis(line, widths[index]) for line in row[index]]
             if not headers or sum(widths) + 2 * (len(widths) - 1) <= self.width:
                 break
         else:

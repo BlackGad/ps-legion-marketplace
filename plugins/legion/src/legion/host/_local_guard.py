@@ -13,7 +13,12 @@ from starlette.types import (
 )
 
 from legion.host._post_refusal import post_refusal
-from legion.host._dashboard_door import NO_STORE, VIEW_ROUTES
+from legion.host._dashboard_door import (
+    BOX_ROUTE,
+    NO_STORE,
+    PIN_ROUTE,
+    VIEW_ROUTES,
+)
 from legion.host._program_door import ProgramDoor, log_refusal
 from legion.host._service_state import ServiceState
 from legion.services.post.letters import PostError
@@ -34,14 +39,21 @@ class LocalGuard:
         path = scope["path"]
         supplied = headers.getlist("authorization")
         program = path == "/channel" or path.startswith("/channel/")
-        dashboard = path in VIEW_ROUTES or path in {"/dashboard", "/dashboard/code", "/dashboard/key"}
+        dashboard = path in VIEW_ROUTES or path in {"/dashboard", "/dashboard/code", "/dashboard/key", BOX_ROUTE}
         response_headers = NO_STORE if dashboard else None
-        if "origin" in headers or headers.getlist("host") != [self.state.address]:
+        origins = [f"http://{self.state.address}"] if path == PIN_ROUTE and scope["method"] == "POST" else []
+        if headers.getlist("origin") != origins or headers.getlist("host") != [self.state.address]:
             if program:
                 log_refusal(403)
             await Response(status_code=403, headers=response_headers)(scope, receive, send)
             return
         if not program:
+            if path == BOX_ROUTE:
+                if scope["method"] == "GET" and not supplied:
+                    await self.app(scope, receive, send)
+                else:
+                    await Response(status_code=403, headers=NO_STORE)(scope, receive, send)
+                return
             shell = path == "/dashboard" and not supplied
             exchange = path == "/dashboard/key" and len(supplied) == 1 and supplied[0].startswith("Bearer dc-")
             if scope["method"] == "GET" and (shell or exchange):

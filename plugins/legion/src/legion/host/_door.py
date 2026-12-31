@@ -84,9 +84,11 @@ def open_app(
 
         dashboard_worker = resources.enter_context(ThreadPoolExecutor(max_workers=1, thread_name_prefix="dashboard"))
         limits_worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="dashboard-limits")
-        dashboard = DashboardDoor(stores, letters, dashboard_worker, clock, limits_worker=limits_worker)
+        file_worker = resources.enter_context(ThreadPoolExecutor(max_workers=1, thread_name_prefix="dashboard-files"))
+        dashboard = DashboardDoor(stores, letters, dashboard_worker, clock, limits_worker=limits_worker, file_worker=file_worker)
         resources.callback(dashboard.stop_limits)
         dashboard.mount(app)
+        app.add_api_route("/limits", dashboard.limits, methods=["GET"], response_class=JSONResponse)
 
         def stop_events() -> None:
             dashboard.stop_limits()

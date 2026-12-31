@@ -23,12 +23,18 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from legion.cli._finished_letters_option import FinishedLettersOption
 from legion.cli._inbox_page import InboxPage
-from legion.cli._options_page import OptionsPage
+from legion.cli._options_page import OptionsPage, Page
 from legion.cli._page_builders import start_page
-from legion.core import _plugin, _validate
+from legion.core import (
+    _member_mode,
+    _plugin,
+    _service_contract,
+    _validate,
+)
 from legion.core._home import settings_path
 from legion.core._launch_record import LAUNCH_ID
 from legion.core._validate import load_descriptors
+from legion.host._commands import HostCommands
 from legion.host._post_client import PostClient
 from legion.host._service_folder import ServiceFolder
 from legion.host._service_state import ServiceState
@@ -163,6 +169,42 @@ def walk_options(monkeypatch: pytest.MonkeyPatch, home: Path, keys: str, *, colo
     return screen.getvalue()
 
 
+def test_options_sets_and_clears_the_service_port(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setattr(HostCommands, "restart_port", Mock(return_value=_service_contract.MANUAL_RESTART))
+    monkeypatch.setattr(Page, "watch", lambda _page, done, **_kwargs: done())
+    page = options(PostClient(Mock(), tmp_path))
+    page.selected = "service-port"
+    with terminal(monkeypatch, "\r49152\r" + ESC, rows=40) as screen:
+        page.show()
+    assert "Automatic" in screen.getvalue()
+    assert _service_contract.MANUAL_RESTART in screen.getvalue()
+    assert "Guardian story" not in screen.getvalue()
+    path = settings_path(tmp_path)
+    assert json.loads(path.read_bytes())["service_port"] == 49152
+
+    with terminal(monkeypatch, "\r" + BACKSPACE * 5 + "\r" + ESC, rows=40):
+        page.show()
+    assert "service_port" not in json.loads(path.read_bytes())
+
+
+@pytest.mark.parametrize(
+    ("typed", "message"),
+    [
+        ("1023", "Enter a port from 1024 to 65535, or leave it empty for automatic."),
+        ("6000", "Choose a different port because browsers block this one."),
+        ("6666", "Choose a different port because browsers block this one."),
+        ("10080", "Choose a different port because browsers block this one."),
+    ],
+)
+def test_options_refuses_an_invalid_service_port(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, typed: str, message: str) -> None:
+    page = options(PostClient(Mock(), tmp_path))
+    page.selected = "service-port"
+    with terminal(monkeypatch, f"\r{typed}\r" + ESC + ESC, rows=40) as screen:
+        page.show()
+    assert message in screen.getvalue()
+    assert not settings_path(tmp_path).exists()
+
+
 @pytest.mark.usefixtures("quill")
 def test_empty_options_page_starts_at_access(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     skill = tmp_path / "packaged/skills/legion-fixture"
@@ -172,6 +214,16 @@ def test_empty_options_page_starts_at_access(monkeypatch: pytest.MonkeyPatch, tm
     for text in ("Overseer", "Member", "Letters", "Sample Studio", "No options"):
         assert text in output
     assert "❯ Access" in output
+
+
+@pytest.mark.usefixtures("quill")
+@pytest.mark.parametrize(("platform", "warning"), [("win32", "On Windows, Claude Code restricts file edits. Its shell commands keep full access."), ("darwin", "Limited has not been tried on macOS.")])
+def test_access_explains_platform_limits(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, platform: str, warning: str) -> None:
+    monkeypatch.setattr(_member_mode, "sys", Mock(platform=platform))
+    choose_options(tmp_path, {})
+    press_after_a_change(monkeypatch, tmp_path, "\r" + UP, warning, lambda: None, "\r", "Counts from the next start.")
+    member = options(PostClient(Mock(), tmp_path)).groups()[0]
+    assert warning in member.actions[0].help
 
 
 @pytest.mark.usefixtures("quill")
@@ -209,6 +261,14 @@ def test_the_help_line_stands_only_below_the_current_row(monkeypatch: pytest.Mon
     assert "Says less." not in output
     assert "How long Inbox keeps them." not in output
     assert not settings_path(tmp_path).exists()
+
+
+@pytest.mark.usefixtures("quill")
+def test_all_help_starts_in_one_column(tmp_path: Path) -> None:
+    page = options(PostClient(Mock(), tmp_path))
+    hints = [action.help for group in page.groups() for action in group.actions if action.help]
+    assert len(hints) >= 5
+    assert {len(hint) - len(hint.lstrip()) for hint in hints} == {4}
 
 
 @pytest.mark.usefixtures("quill")
@@ -257,8 +317,8 @@ def test_a_lost_choice_is_explained_until_the_next_change_of_its_tool_and_role(m
     choose_options(tmp_path, {"overseer": overseer, "member": {"fixture": {"quiet": "gone", "old": True}, "elsewhere": {"old": True}}})
     output = walk_options(monkeypatch, tmp_path, "", color=True)
     assert "Your earlier choice is gone." in output
-    # Yellow.
-    assert "38;2;230;193;90" in output
+    # Sand.
+    assert "38;2;168;152;120" in output
 
     walk_options(monkeypatch, tmp_path, DOWN * 2 + "\r")
     assert saved_options(tmp_path) == {"overseer": overseer, "member": {"fixture": {"quiet": True}, "elsewhere": {"old": True}}}
@@ -669,7 +729,8 @@ def test_the_hint_fits_a_narrow_window_and_escape_leaves_the_question(monkeypatc
     finished(app.state.mail, clock, "one", days_ago=2)
     with terminal(monkeypatch, "\r" + BACKSPACE + "1\r" + ESC + ESC, columns=30, rows=30) as screen:
         letters_options(owner).show()
-    assert "How long Inbox keeps them." in screen.getvalue()
+    assert "How long Inbox keeps" in screen.getvalue()
+    assert "them." in screen.getvalue()
     assert saved_days(owner.home) == 3
 
 

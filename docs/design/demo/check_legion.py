@@ -39,7 +39,7 @@ def sessions(output, pictures):
         "%x = b20d", ENTER, "%x = b20d", "y",
         "@= 7c1e", ESC,
         "@= e94a", ("Empty account", "@move"), "@claude-a", ("Continue from the handoff", ESC),
-        "%p = e94a", "@all", ESC, "n", "@back",
+        "%p = e94a", ESC, "n", "@back",
     ], output, pictures)
     memory = Memory.load()
     assert not memory.session("b20d") and not memory.session("e94a").pinned
@@ -48,6 +48,13 @@ def sessions(output, pictures):
     assert [chat.account for chat in memory.session("e94a").conversations] == ["claude-a", "claude-b"]
     result = CliRunner().invoke(legion.legion, ["--continue", "7c1e"])
     assert result.exit_code == 0 and "7c1e: river continues" in result.output
+
+    data()
+    replay.play(root, [
+        "@continue-account", ("Choose a session", "@= 7c1e"), ESC, ESC,
+        ENTER, ("Choose the session again", ENTER), "@codex-a", ESC, "@back",
+    ], output, pictures)
+    assert Memory.load().session("7c1e").latest.account == "codex-a"
 
     Memory(accounts_ready=False).save()
     replay.play(root, ["@new", "fern" + ENTER, "editor" + ENTER,

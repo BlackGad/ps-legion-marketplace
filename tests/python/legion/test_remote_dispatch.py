@@ -16,7 +16,7 @@ from typing import Any
 import psutil
 import pytest
 from click.testing import CliRunner, Result
-from dispatch_fakes import reserve
+from dispatch_fakes import external_dispatch, reserve
 from fake_cli import (
     MARKETPLACE,
     PLUGIN,
@@ -530,6 +530,8 @@ def test_remote_dispatch_wait_collect_and_close(bench: Bench, monkeypatch: pytes
     request = Request(
         id=ID,
         intent=INTENT,
+        kind="build",
+        task="Verify remote dispatch",
         account=ACCOUNT,
         brief=output / "brief.md",
         report=output / "report.md",
@@ -615,6 +617,8 @@ def test_wait_returns_the_remote_claude_response_when_no_report_was_written(benc
     request = Request(
         id=ID,
         intent=INTENT,
+        kind="build",
+        task="Verify remote dispatch",
         account=ACCOUNT,
         brief=output / "brief.md",
         report=output / "report.md",
@@ -644,7 +648,9 @@ def test_admission_refuses_an_existing_remote_stream_tail(bench: Bench, suffix: 
     output = worktree / ".legion/temp"
     tail = output / f"report.md{suffix}"
     tail.write_bytes(b"existing evidence")
-    request = Request(id=ID, account=ACCOUNT, brief=output / "brief.md", report=output / "report.md", repo=bench.home / "repo", worktree=worktree, intent=INTENT)
+    request = Request(
+        id=ID, account=ACCOUNT, brief=output / "brief.md", report=output / "report.md", repo=bench.home / "repo", worktree=worktree, intent=INTENT, kind="build", task="Verify remote dispatch"
+    )
     with pytest.raises(DispatchError, match="output exists") as refused:
         start(Stores(bench.home), request, fixture_caller(bench.home))
     assert str(tail) in str(refused.value)
@@ -690,8 +696,12 @@ def test_copilot_admission_checks_worker_placement(bench: Bench, system: str) ->
     (bench.worker_home.parent / "legion.py").write_text(f"import json, sys\nprint(json.dumps({replies!r}[sys.argv[2]]))\n", encoding="utf-8")
     worktree = bench.home / "wt"
     output = worktree / ".legion/temp"
-    request = Request(id=ID, account=ACCOUNT, brief=output / "brief.md", report=output / "report.md", repo=bench.home / "repo", worktree=worktree, intent=INTENT)
-    assert not start(Stores(bench.home), request, fixture_caller(bench.home)).skip
+    request = Request(
+        id=ID, account=ACCOUNT, brief=output / "brief.md", report=output / "report.md", repo=bench.home / "repo", worktree=worktree, intent=INTENT, kind="build", task="Verify remote dispatch"
+    )
+    # Leave the runner pending so its probe cannot enter the admission log.
+    with external_dispatch("spawner", f"started {os.getpid()}"):
+        assert not start(Stores(bench.home), request, fixture_caller(bench.home)).skip
     assert bench.verbs() == ["hello", "versions", "account"]
     launch = json.loads(bench.row()["launch"])
     assert f"--add-dir={run_root / launch['run_token']}" in launch["args"]
@@ -721,7 +731,9 @@ def test_copilot_admission_refuses_old_or_missing_worker_version(bench: Bench, v
         (bench.worker_home.parent / "copilot-version").write_text(version, encoding="ascii")
     worktree = bench.home / "wt"
     output = worktree / ".legion/temp"
-    request = Request(id=ID, account=ACCOUNT, brief=output / "brief.md", report=output / "report.md", repo=bench.home / "repo", worktree=worktree, intent=INTENT)
+    request = Request(
+        id=ID, account=ACCOUNT, brief=output / "brief.md", report=output / "report.md", repo=bench.home / "repo", worktree=worktree, intent=INTENT, kind="build", task="Verify remote dispatch"
+    )
     with pytest.raises(DispatchError) as refused:
         start(Stores(bench.home), request, fixture_caller(bench.home))
     assert str(refused.value) == reason
@@ -819,6 +831,7 @@ def test_lost_start_reply_still_imports_checked_commit_and_attachment(bench: Ben
     request = Request(
         id=ID,
         intent=INTENT,
+        kind="build",
         repo=bench.home / "repo",
         worktree=worktree,
         brief=temp / "brief.md",

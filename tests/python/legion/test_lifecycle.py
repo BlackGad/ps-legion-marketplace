@@ -48,11 +48,13 @@ from fake_cli import (
     write_shim,
 )
 from launch_fakes import seed_guardian
+from ssh_fake import windows_executable
 from launcher_fakes import agent, only_on_path
 from legion.cli import main
 from legion.core import (
     _http,
     _lifetime,
+    _member_mode,
     _process,
     _stop_event,
     _validate,
@@ -117,6 +119,9 @@ from settings_fakes import save_settings, settings_for
 from ssh_fake import seed_worker_identity
 from test_post import make_format_two_index, send, storage
 from waiting import WaitTimeoutError, eventually
+
+if sys.platform == "win32":
+    from distlib.scripts import ScriptMaker
 
 REPO = Path(__file__).resolve().parents[3]
 TEST_GIT = shutil.which("git")
@@ -295,9 +300,11 @@ def test_update_process_preserves_open_letters(lifecycle: Lifecycle) -> None:
 
 
 @pytest.fixture
-def recorded_tool_commands(monkeypatch: pytest.MonkeyPatch) -> None:
+def recorded_tool_commands(monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest, launcher_parents: list[_process.ProcessInfo]) -> None:
     # Feed the CLI and uv responses through the process adapter. Use the same fake
     # programs as the integration cases so the listing formats and fixture files agree.
+    launchers: set[Path] = set()
+
     def invoke(
         command: str,
         arguments: Sequence[str],
@@ -324,6 +331,9 @@ def recorded_tool_commands(monkeypatch: pytest.MonkeyPatch) -> None:
                 invocation.setattr(os, "environ", dict(env))
             if tool == "uv":
                 code = fake_uv.main(list(arguments))
+                if arguments[:2] == ["tool", "install"] and code == 0:
+                    launcher = Path(os.environ["UV_TOOL_BIN_DIR"]) / ("legion.exe" if sys.platform == "win32" else "legion")
+                    launchers.add(launcher)
             else:
                 assert tool in CONFIG, command
                 code = fake_cli.main(tool, list(arguments))
@@ -333,10 +343,35 @@ def recorded_tool_commands(monkeypatch: pytest.MonkeyPatch) -> None:
                 progress(line)
         return RunResult(exit_code=code, output=output, error=err.getvalue(), timed_out=False)
 
+    run = subprocess.run
+
+    def smoke_test(command: list[str], **options: Any) -> subprocess.CompletedProcess[Any]:
+        launcher = Path(command[0])
+        if command[1:] == ["--version"] and launcher in launchers:
+            return subprocess.CompletedProcess(command, 0 if launcher.is_file() else 1)
+        return run(command, **options)
+
+    # These cases run in one pytest process with a fixture home and a fixed parent chain.
+    ancestors = _process.ancestors
+
+    def process_parents(pid: int, lookup: _process.Lookup | None = None) -> list[_process.ProcessInfo]:
+        if pid == os.getpid() and lookup is None:
+            return launcher_parents.copy()
+        return ancestors(pid, lookup)
+
+    if request.node.get_closest_marker("integration") is None:
+        monkeypatch.setattr(subprocess, "run", smoke_test)
+        monkeypatch.setattr(_process, "ancestors", process_parents)
+        monkeypatch.setattr(_user_path, "persistent_folders", lambda: [folder for folder in _user_path.user_path().split(";") if folder])
     monkeypatch.setattr(_tool_version, "run_command", invoke)
     monkeypatch.setattr(_plugins, "run_command", invoke)
     monkeypatch.setattr(_uv_tool, "run_command", invoke)
     monkeypatch.setattr(_constraints, "run_command", invoke)
+
+
+@pytest.fixture(scope="module")
+def launcher_parents() -> list[_process.ProcessInfo]:
+    return _process.ancestors(os.getpid())
 
 
 @pytest.mark.usefixtures("recorded_tool_commands")
@@ -692,7 +727,6 @@ def test_worker_apply_installs_missing_git_only_on_windows(lifecycle: Lifecycle,
     monkeypatch.setattr(_lifetime, "administrator", lambda: False)
     monkeypatch.chdir(lifecycle.home)
     monkeypatch.setenv("UV_TOOL_BIN_DIR", str(lifecycle.home / ".local/bin"))
-    monkeypatch.setattr(_user_path, "persistent_folders", lambda: [folder for folder in _user_path.user_path().split(";") if folder])
 
     requests: list[str] = []
     archive = lifecycle.home / "MinGit.zip"
@@ -1577,11 +1611,12 @@ def test_update_names_channels_when_the_delivered_format_differs(lifecycle: Life
     with open_test_post(lifecycle.home, session_exists=lambda _: True) as post:
         caps = Capabilities(incoming=frozenset({"text"}), modes=frozenset({"simple"}))
         binding = Binding(kind="fixture", title="Fixture", account="account", address="address", reference="a" * 32, revision="first", hidden_fields=frozenset()) if skill_channel else None
-        channel = Channel(id="chat", name="Example", mode="simple", capabilities=caps, binding=binding)
+        channel = Channel(id="chat", name="Example", mode="simple", capabilities=caps, own_program=not skill_channel, binding=binding)
         set_test_channel(post, channel)
 
     output = lifecycle.invoke("update", "--yes").output
-    ordered(output, WAITING, "Connect these again after updating (channel Example).", "Preparing dependencies", "Legion updated.")
+    kind = "channel" if skill_channel else "own program"
+    ordered(output, WAITING, f"Connect these again after updating ({kind} Example).", "Preparing dependencies", "Legion updated.")
     assert ("Stop their old keys at the provider." in output) == skill_channel
 
 
@@ -1672,7 +1707,7 @@ def test_uv_install_failure_keeps_the_plugin_copy(lifecycle: Lifecycle, monkeypa
     lifecycle.enable("claude")
     monkeypatch.setenv("FAKE_UV_FAIL", "install")
     result = lifecycle.install(code=1)
-    ordered(result.output, f"claude plugin install {PLUGIN}", WAITING, "Results:", "failed: uv tool install exited 1")
+    ordered(result.output, f"claude plugin install {PLUGIN}", WAITING, "Results:", "uv tool install exited 1")
     lifecycle.assert_plugin("claude", lifecycle.outlander("claude"), lifecycle.version)
     assert not lifecycle.uv.exists()
     (install,) = [command for command in calls(lifecycle.uv.with_suffix(".log")) if command[:2] == ["tool", "install"]]
@@ -1984,6 +2019,33 @@ def test_unchanged_checkout_update_reports_it_is_current(lifecycle: Lifecycle) -
     result = lifecycle.invoke("update", "--source", str(lifecycle.source))
     assert result.output.splitlines()[-1] == "Legion is already up to date."
     assert "Planned changes" not in result.output
+
+
+@pytest.mark.integration
+def test_current_update_removes_saved_files_without_reinstalling(lifecycle: Lifecycle) -> None:
+    lifecycle.install()
+    tool_dir = Path(os.environ["UV_TOOL_DIR"])
+    bin_dir = Path(os.environ["UV_TOOL_BIN_DIR"])
+    saved = tool_dir / _uv_tool._handover.SAVED_TOOL_FOLDER / "saved/legion"
+    saved.mkdir(parents=True)
+    (saved / "old-tool").touch()
+    script = lifecycle.home / "version.py"
+    script.write_text(f"print('legion {lifecycle.version}')\n", encoding="utf-8")
+    if sys.platform == "win32":
+        windows_executable(bin_dir / "legion.exe", [sys.executable, str(script)])
+    else:
+        write_shim(bin_dir, "legion", script)
+    uv_log = lifecycle.uv.with_suffix(".log")
+    before = len(calls(uv_log))
+    preview = lifecycle.invoke("update", "--source", str(lifecycle.source), "--dry-run")
+    assert saved.is_dir()
+    assert "Removing saved Legion files" not in preview.output
+    result = lifecycle.invoke("update", "--source", str(lifecycle.source))
+    assert "Removing saved Legion files" in result.output
+    assert result.output.splitlines()[-1] == "Legion is already up to date."
+    assert QUESTION not in result.output
+    assert not saved.exists()
+    assert not any(args[:2] == ["tool", "install"] for args in calls(uv_log)[before:])
 
 
 @pytest.mark.usefixtures("recorded_tool_commands")
@@ -2862,6 +2924,7 @@ def test_first_install_without_a_terminal_explains_member_access(lifecycle: Life
 @pytest.mark.parametrize(("answer", "mode"), [("Limited\n", "Limited"), ("\n", "Full access")])
 @pytest.mark.usefixtures("recorded_tool_commands")
 def test_first_terminal_install_saves_member_access_once(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch, answer: str, mode: str) -> None:
+    monkeypatch.setattr(_member_mode, "sys", SimpleNamespace(platform="win32"))
     tty = SimpleNamespace(isatty=lambda: True)
     monkeypatch.setattr(_home_files, "sys", SimpleNamespace(stdin=tty, stdout=tty))
     result = lifecycle.install(answer=f"y\n{answer}")
@@ -2871,6 +2934,7 @@ def test_first_terminal_install_saves_member_access_once(lifecycle: Lifecycle, m
         QUESTION,
         "Full access: Everything works. An agent can change all that you can.",
         "Limited: Agents write only in their own places, as far as their tool can keep this. Some work may fail.",
+        "On Windows, Claude Code restricts file edits. Its shell commands keep full access.",
         question,
         INSTALL_DONE,
     )
@@ -3132,7 +3196,8 @@ def test_install_repairs_the_same_release_with_damaged_descriptions(lifecycle: L
     for name in ("plugin.json", "tools.json", "post-format.txt"):
         shutil.copyfile(plugin / name, resources / name)
     descriptor = resources / "skills/legion-codex/tool.json"
-    good = descriptor.read_bytes()
+    healthy = lifecycle.home / "healthy"
+    shutil.copytree(environment, healthy, symlinks=True)
     descriptor.write_text("{broken", encoding="utf-8")
     words = [str(python), "-I", "-B", "-m", "legion.cli", "--home", str(lifecycle.home), "status", "--json"]
 
@@ -3143,7 +3208,8 @@ def test_install_repairs_the_same_release_with_damaged_descriptions(lifecycle: L
 
     def replenish(state_file: Path, operands: list[str]) -> None:
         fake_install(state_file, operands)
-        descriptor.write_bytes(good)
+        shutil.rmtree(environment, ignore_errors=True)
+        shutil.copytree(healthy, environment, symlinks=True)
 
     monkeypatch.setattr(fake_uv, "install", replenish)
     assert QUESTION in lifecycle.install().output
@@ -3577,7 +3643,8 @@ def test_exit_after_uv_replaces_the_running_environment(lifecycle: Lifecycle, mo
     module = installed / "shutdown_dependency.py"
     module.write_text("message = 'shutdown dependency loaded'\n", encoding="utf-8")
     monkeypatch.setenv("UV_TOOL_DIR", str(tool_dir))
-    monkeypatch.setenv("FAKE_UV_REMOVE_MODULE", str(module))
+    if case != "update":
+        monkeypatch.setenv("FAKE_UV_REMOVE_MODULE", str(module))
     lifecycle.uv.write_text(json.dumps({"version": lifecycle.version}), encoding="utf-8")
     data = lifecycle.home / ".legion" / "notes.md"
     data.parent.mkdir()
@@ -3602,7 +3669,7 @@ def test_exit_after_uv_replaces_the_running_environment(lifecycle: Lifecycle, mo
         last = "Legion updated."
 
     # Exercise the synchronous uv path on Windows too. The installed and bootstrap
-    # prefixes differ, and only the fixture module in the installed prefix is deleted.
+    # prefixes differ. Update moves the installed prefix aside before calling uv.
     script = """
 import atexit
 import importlib
@@ -3998,6 +4065,87 @@ def test_install_retries_an_unfinished_command_replacement(lifecycle: Lifecycle)
     assert "Legion could not finish updating." not in lifecycle.invoke("status").output
 
 
+@pytest.mark.integration
+@pytest.mark.parametrize("detached", [False, True])
+@pytest.mark.parametrize("failure", ["dependency", "receipt", "launcher"])
+def test_replacement_recovery_command_clears_status(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch, detached: bool, failure: str) -> None:
+    lifecycle.invoke("install", answer="y\n")
+    monkeypatch.setenv("LEGION_HOME", str(lifecycle.home))
+    launcher = lifecycle.bin_dir / ("legion.exe" if sys.platform == "win32" else "legion")
+    log = lifecycle.home / _uv_tool.HANDOVER_LOG
+    receipt = lifecycle.home / _uv_tool.SOURCE_RECEIPT
+    tool = Path(os.environ["UV_TOOL_DIR"]) / "legion"
+    verb = "install" if failure == "launcher" else "update"
+    state = read_json(lifecycle.uv)
+    lifecycle.uv.write_text(json.dumps({**state, "version": "1.0.0"}), encoding="utf-8")
+    if failure == "receipt":
+        receipt.mkdir()
+    elif failure == "dependency":
+        monkeypatch.setenv("FAKE_UV_FAIL", "install")
+        monkeypatch.setenv("FAKE_UV_DIAGNOSTIC", "error: Could not resolve demo at https://fixture.invalid/private")
+    else:
+        tool.mkdir()
+        monkeypatch.setenv("FAKE_UV_MISSING_ENTRY", "1")
+
+    if detached:
+        log.parent.mkdir(parents=True, exist_ok=True)
+        constraints = lifecycle.home / "constraints.txt"
+        constraints.write_text("fake-dependency==1.0.0\n", encoding="utf-8")
+        uv = shutil.which("uv")
+        assert uv
+        command = [uv, "tool", "install", f"{Path(state['source'])}[mcp,host]", "--constraints", str(constraints), "--reinstall"]
+        version = lifecycle.version if verb == "update" else None
+        payload = [[], 10, [], [], command, str(log), [str(receipt), None], 0, version, None, [str(tool), str(launcher)], _uv_tool.bootstrap_recovery(updating=verb == "update")]
+        process = subprocess.run([sys.executable, "-I", str(Path(_uv_tool._handover.__file__)), json.dumps(payload)], capture_output=True, text=True, check=False, timeout=30)
+        assert process.returncode == 1, process.stdout + process.stderr
+    else:
+        output = lifecycle.invoke(verb, answer="y\n", code=1).output
+        assert log.read_text(encoding="utf-8").splitlines()[-1] in output
+
+    message = log.read_text(encoding="utf-8").splitlines()[-1]
+    if failure == "receipt":
+        assert message.startswith("Legion could not finish updating. The new version works. Could not record the installed source:")
+        assert message.endswith("Make sure Legion can write or remove the source record at `.legion/uv-source`, then run `legion install`.")
+    elif failure == "dependency":
+        assert message == ("Legion could not finish updating. The previous version still works. uv reported: Could not resolve demo at [path hidden]. Run `legion update` again.")
+    else:
+        assert message == "Legion could not finish installing. The previous version still works. The new Legion version does not start. Run `legion install` again."
+    issues = json.loads(lifecycle.invoke("status", "--json").output)["data"]["issues"]
+    [issue] = [issue for issue in issues if issue["code"] == "version.handover_failed"]
+    assert issue["message"] == message
+    assert issue["fix"]["command"].endswith(" install")
+    command = message.split("`")[-2].split()
+    assert command == ["legion", "update" if failure == "dependency" else "install"]
+    if failure == "receipt":
+        # A persistent obstruction must still report what is blocked and leave Repair available.
+        retry = lifecycle.invoke(*command[1:], answer="y\n", code=1)
+        assert "Could not record the installed source" in retry.output
+        assert "version.handover_failed" in lifecycle.invoke("status", "--json").output
+        receipt.rmdir()
+    elif failure == "dependency":
+        monkeypatch.delenv("FAKE_UV_FAIL")
+    else:
+        monkeypatch.delenv("FAKE_UV_MISSING_ENTRY")
+    if sys.platform == "win32":
+        # The fixture launcher must run from the fake uv tool so Windows can replace it after exit.
+        venv.EnvBuilder().create(tool)
+        site = Path(sysconfig.get_path("purelib", vars={"base": str(tool)}))
+        active_site = sysconfig.get_path("purelib")
+        (site / "fixture.pth").write_text(f"import site; site.addsitedir({active_site!r})\n", encoding="utf-8")
+        maker = ScriptMaker(None, str(lifecycle.bin_dir))
+        monkeypatch.setattr(maker, "executable", f'"{tool / "Scripts/python.exe"}"')
+        maker.variants.discard("X.Y")
+        maker.clobber = True
+        maker.make("legion = legion.cli:main")
+    retry = subprocess.run(command, input="y\n", capture_output=True, text=True, check=False, timeout=30)
+    assert retry.returncode == 0, retry.stdout + retry.stderr
+    if sys.platform == "win32":
+        complete = _uv_tool._handover.UPDATE_COMPLETE if failure == "dependency" else _uv_tool._handover.INSTALL_COMPLETE
+        eventually(lambda: log.read_text(encoding="utf-8").endswith(f"{complete}\n"), "recovery handover to finish")
+    assert not receipt.exists()
+    assert "version.handover_failed" not in lifecycle.invoke("status", "--json").output
+
+
 @pytest.mark.parametrize("verb", ["install", "update"])
 @pytest.mark.usefixtures("recorded_tool_commands")
 def test_same_version_checkout_is_applied(lifecycle: Lifecycle, verb: str) -> None:
@@ -4223,7 +4371,10 @@ def test_install_records_version_and_repairs_only_the_original_shell_path(lifecy
     assert all(command[:2] != ["tool", "install"] for command in calls(log))
 
 
-@pytest.mark.parametrize("location", ["current", "saved", "missing"])
+SAVED_ON_WINDOWS = pytest.param("saved", marks=pytest.mark.skipif(sys.platform != "win32", reason="Windows keeps the saved PATH"))
+
+
+@pytest.mark.parametrize("location", ["current", SAVED_ON_WINDOWS, "missing"])
 @pytest.mark.usefixtures("recorded_tool_commands")
 def test_install_reports_whether_legion_is_on_path(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch, location: str) -> None:
     monkeypatch.setenv("FAKE_UV_FAIL", "update-shell")
@@ -4231,7 +4382,6 @@ def test_install_reports_whether_legion_is_on_path(lifecycle: Lifecycle, monkeyp
     if location != "current":
         monkeypatch.setenv("UV_TOOL_BIN_DIR", str(folder))
     if location == "saved":
-        monkeypatch.setattr(_uv_tool, "sys", SimpleNamespace(platform="win32", prefix=sys.prefix))
         monkeypatch.setattr(_user_path, "persistent_folders", lambda: [str(folder)] if folder.exists() else [])
     result = lifecycle.install()
     assert (lifecycle.home / ".legion/version").read_text(encoding="utf-8") == f"{lifecycle.version}\n"
@@ -4310,7 +4460,7 @@ def test_install_repairs_a_damaged_knowledge_registry(lifecycle: Lifecycle) -> N
 @pytest.mark.usefixtures("recorded_tool_commands")
 def test_repeat_install_repairs_a_missing_launcher_on_path(lifecycle: Lifecycle) -> None:
     lifecycle.install()
-    launcher = lifecycle.bin_dir / ("legion.cmd" if sys.platform == "win32" else "legion")
+    launcher = lifecycle.bin_dir / ("legion.exe" if sys.platform == "win32" else "legion")
     launcher.unlink()
     args = ("install", "--source", str(lifecycle.source))
     ordered(lifecycle.invoke(*args, "--dry-run").output, "Install plan:", "tool install", "--reinstall")

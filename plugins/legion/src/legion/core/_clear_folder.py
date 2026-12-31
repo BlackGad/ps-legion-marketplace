@@ -5,19 +5,24 @@ from pathlib import Path
 
 from legion.core._atomic_write import retry_busy
 from legion.core._home import is_reparse_stat, unlink_readonly
+from legion.core._regular_file import NotRegularFileError
 
 
 class FolderEntryBusyError(OSError):
-    pass
+    def __init__(self, entry: str) -> None:
+        self.entry = entry
+        super().__init__(f"Close {entry} and try deleting again.")
 
 
-def _delete_entry(root: Path, path: Path) -> None:
+def delete_entry(root: Path, path: Path, *, plain: bool = False) -> None:
     def remove() -> None:
         info = path.lstat()
+        if plain and (is_reparse_stat(info) or not stat.S_ISREG(info.st_mode)):
+            raise NotRegularFileError
         if stat.S_ISDIR(info.st_mode):
             if not is_reparse_stat(info):
                 for child in path.iterdir():
-                    _delete_entry(root, child)
+                    delete_entry(root, child)
             remove_path = path.rmdir
             remove_readonly = os.rmdir
         else:
@@ -32,7 +37,7 @@ def _delete_entry(root: Path, path: Path) -> None:
 
     def failure(error: OSError) -> OSError:
         if isinstance(error, PermissionError):
-            return FolderEntryBusyError(f"Close {path.name} and try deleting again.")
+            return FolderEntryBusyError(path.name)
         return error
 
     with suppress(FileNotFoundError):
@@ -47,6 +52,6 @@ def clear_folder(folder: Path, *, last: str) -> bool:
     last_path = folder / last
     for path in entries:
         if path != last_path:
-            _delete_entry(folder, path)
-    _delete_entry(folder, last_path)
+            delete_entry(folder, path)
+    delete_entry(folder, last_path)
     return bool(entries)

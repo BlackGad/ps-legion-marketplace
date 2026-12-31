@@ -6,6 +6,36 @@ from pydantic import ValidationError
 from legion.services.dispatch import Request
 
 
+@pytest.mark.parametrize("kind", ["research", "plan", "build", "check"])
+@pytest.mark.parametrize("commit", [None, "HEAD"])
+def test_kind_and_short_title_required(kind: str, commit: str | None) -> None:
+    title = "Find a good player for sound " * 20
+    inputs = {
+        "id": "sound",
+        "account": "claude-a",
+        "brief": "brief.md",
+        "report": "report.md",
+        "repo": "repo",
+        "worktree": "work",
+        "intent": "Make playback easier.",
+        "commit": commit,
+        "kind": kind,
+        "task": title,
+    }
+    request = Request.model_validate(inputs)
+    assert request.kind == kind
+    assert request.task == title.strip()
+    assert request.mode == ("build" if commit is None else "review")
+    for field in ("kind", "task"):
+        incomplete = {key: value for key, value in inputs.items() if key != field}
+        for extra in ({}, {"resume": "prior"}):
+            with pytest.raises(ValidationError, match=field):
+                Request.model_validate(incomplete | extra)
+    for field, value in (("kind", "review"), ("kind", None), ("task", ""), ("task", " \t "), ("task", "first\nsecond"), ("task", "first\rsecond"), ("task", "first\u2028second"), ("task", "title\n")):
+        with pytest.raises(ValidationError, match=field):
+            Request.model_validate(inputs | {field: value})
+
+
 @pytest.mark.parametrize(
     ("key", "valid"),
     [
@@ -25,6 +55,8 @@ def test_task_key_validates_milestone_and_number(key: str, valid: bool) -> None:
         "account": "claude-a",
         "intent": "Review the roadmap task.",
         "commit": "HEAD",
+        "kind": "check",
+        "task": "Review the changes",
         "task_key": key,
     }
     if valid:
@@ -58,6 +90,8 @@ def test_dispatch_checkout_inputs(changes: dict[str, Any], mode: str | None, err
         "account": "claude-a",
         "intent": "Review the latest changes.",
         "commit": "HEAD",
+        "kind": "check",
+        "task": "Review the changes",
         **changes,
     }
     if error is None:

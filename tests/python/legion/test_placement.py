@@ -79,6 +79,8 @@ def test_changed_placement_refuses_repeat_and_resume_with_the_same_account_and_f
             "report": str(worktree / ".legion/temp/report.md"),
             "account": "claude-a",
             "intent": JOURNAL_INTENT,
+            "kind": "build",
+            "task": "Task 4 · Journal",
         }
     )
     with pytest.raises(DispatchError, match="exists with other inputs"):

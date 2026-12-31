@@ -72,15 +72,15 @@ class DashboardHome:
         self.age(session.id, newest.id, minutes)
         return session
 
-    def launch(self, guardian: str, title: str, *projects: Path, minutes: float = 0, pid: int | None = None) -> GuardianLaunch:
+    def launch(self, guardian: str, title: str, *projects: Path, minutes: float = 0, pid: int | None = None, account: str = "claude-a") -> GuardianLaunch:
         # A conversation whose launcher is this test, or a given process.
         store = self.stores.sessions
-        session = store.create_session(guardian, "claude", "claude-a", self.root)
+        session = store.create_session(guardian, "claude", account, self.root)
         store.rename_session(session.id, title)
         conversation = session.conversations[0]
-        launch = GuardianLaunch("claude", "claude-a", conversation.id, guardian, self.root.resolve(), session_id=session.id, conversation_id=conversation.id)
+        launch = GuardianLaunch("claude", account, conversation.id, guardian, self.root.resolve(), session_id=session.id, conversation_id=conversation.id)
         publish_launch(self.home, launch)
-        write_guardian_registration(self.home, launch.repo, pid=pid or os.getpid(), tool="claude", account="claude-a", launch_id=launch.launch_id, guardian=guardian)
+        write_guardian_registration(self.home, launch.repo, pid=pid or os.getpid(), tool="claude", account=account, launch_id=launch.launch_id, guardian=guardian)
         self.read_places(launch, *projects)
         self.age(session.id, conversation.id, minutes)
         return launch
@@ -94,6 +94,14 @@ class DashboardHome:
         at = time.time() - 60 * minutes
         os.utime(self.stores.sessions.sessions_folder() / session / "conversations" / f"{conversation}.json", (at, at))
 
+    def handoff(self, session: str, *bullets: str, days: float = 0, rest: str = "") -> Path:
+        # What a session saved, and how long ago.
+        path = self.stores.sessions.sessions_folder() / session / "handoff.md"
+        path.write_text("\n".join(["## Now\nWork.\n\n## Needs you", *bullets, rest]) + "\n", encoding="utf-8")
+        at = time.time() - 86400 * days
+        os.utime(path, (at, at))
+        return path
+
     def run(
         self,
         id: str,
@@ -105,12 +113,14 @@ class DashboardHome:
         account: str = "codex-a",
         tool: str = "codex",
         mode: str = "build",
+        kind: _journal.RunKind = "build",
         minutes: float = 0,
         state: str = "running",
         expected: int | None = None,
         task_key: str | None = None,
         claim_seconds: float = 60,
         watched: bool = True,
+        launch_id: str = "",
     ) -> None:
         began = time.time() - 60 * minutes
         files = dict.fromkeys(("worktree", "brief", "report", "stdout", "log", "fallback", "temp"), str(self.root / id))
@@ -119,14 +129,15 @@ class DashboardHome:
             id,
             repo=str(project or ""),
             worktree_key=id,
-            task=title,
+            task=title or "",
+            kind=kind,
             intent=intent,
             account=account,
             tool=tool,
             model=None,
             mode=mode,
             caller=guardian,
-            launch_id="",
+            launch_id=launch_id,
             expected_minutes=expected,
             requested_at=began,
             claim_seconds=claim_seconds,
@@ -175,10 +186,11 @@ def drawn_home(root: Path) -> DashboardHome:
     shop = place.project("shop", "Open the spring shop", "Payment")
     blog = place.project("blog", "Release 2", "Notes")
     place.project("garden", "Water plan", "Sensors")
-    place.launch("river", "Payment page", shop)
+    payment = place.launch("river", "Payment page", shop)
     place.chat("stone", "Write the release notes", blog, minutes=9)
+    place.handoff(payment.session_id, "- shop: Merge pull request 612 <https://example.com/shop/pull/612>", "  Tests are green.")
     place.run("card-form-1", "river", shop, "Build the card form", "Customers cannot pay by card. This adds the form.", minutes=12, expected=30)
-    place.run("login-1", "river", shop, "Check the login fix", "Confirms that the login fix can be merged.", account="claude-a", tool="claude", mode="review", minutes=4)
+    place.run("login-1", "river", shop, "Check the login fix", "Confirms that the login fix can be merged.", account="claude-a", tool="claude", mode="review", kind="check", minutes=4)
     place.run("hosts-1", "river", None, "Compare three hosts", "The owner chooses a host this week. This finds the facts.", state="done", minutes=2)
     place.letter(shop, "Which card brands do we accept?")
     return place

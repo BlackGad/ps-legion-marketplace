@@ -28,4 +28,12 @@ Owner messages from talk topics arrive as [letters](inbox.md). Check Inbox at ta
 
 ## Owner questions
 
-Record the exact decision needed under Open decisions and follow the [handoff save rule](takeover.md#save-the-handoff). Ask real design, scope, API, budget or tool choices. Explain tradeoffs briefly and follow [the question rules under Owner communication](../../legion-personalisation/SKILL.md#owner-communication) for the question, delivery and answer. Direct launcher invocation is authorization to launch. Simulations describe proposed actions without running them.
+Before you ask the owner or stop for them, write one bullet for each thing you need under `## Needs you` and follow the [handoff save rule](takeover.md#save-the-handoff). Say in one line what the owner should do. Put the full question and your recommendation in indented lines below. The owner reads these bullets on the dashboard, so keep secrets out of them. Remove a bullet in the save after the answer or the merge. Ask real design, scope, API, budget or tool choices. Explain tradeoffs briefly and follow [the question rules under Owner communication](../../legion-personalisation/SKILL.md#owner-communication) for the question, delivery and answer. Direct launcher invocation is authorization to launch. Simulations describe proposed actions without running them.
+
+Start with the project name and a colon followed by a space if the request belongs to a project. If there is a link, put it at the end of the line as a word of its own.
+
+```markdown
+- my-project: Merge pull request 12, the new form <https://example.com/my-project/pull/12>
+```
+
+The dashboard removes a link with a query part, or one joined to other marks such as `**` or backticks. The save answer says how many lines it shows: check that count.

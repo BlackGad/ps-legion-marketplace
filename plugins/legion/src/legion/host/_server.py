@@ -1,7 +1,5 @@
 import logging
-import os
 import signal
-import socket
 import sys
 from collections.abc import Callable, Iterator
 from contextlib import AbstractContextManager, ExitStack, contextmanager
@@ -12,7 +10,7 @@ from typing import Optional
 import uvicorn
 from fastapi import FastAPI
 
-from legion.core._service_contract import LOOPBACK, SHUTDOWN_SECONDS
+from legion.core._service_contract import LOOPBACK, SHUTDOWN_SECONDS, listen
 from legion.host._program_events import ProgramEvents
 from legion.host._runner import Ready
 from legion.host._service_state import ServiceState
@@ -44,11 +42,9 @@ class ServerRunner:
         if self.server is not None:
             self.server.should_exit = True
 
-    def serve(self, make_state: Callable[[int], ServiceState], ready: Ready) -> None:
-        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener, ExitStack() as resources:
-            if os.name == "nt":
-                listener.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
-            listener.bind((LOOPBACK, 0))
+    def serve(self, make_state: Callable[[int], ServiceState], ready: Ready, preferred_port: int | None) -> None:
+        with ExitStack() as resources:
+            listener = resources.enter_context(listen(preferred_port or 0))
             port = int(listener.getsockname()[1])
             state = make_state(port)
             events = ProgramEvents()

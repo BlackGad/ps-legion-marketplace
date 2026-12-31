@@ -20,6 +20,7 @@ class IssueCode(StrEnum):
     COMMAND_NOT_ON_PATH = "command.not_on_path"
     SERVICE_STOPPED = "service.stopped"
     SERVICE_OUTDATED = "service.outdated"
+    SERVICE_PORT_UNAVAILABLE = "service.port_unavailable"
     POST_UNAVAILABLE = "post.unavailable"
     KNOWLEDGE_UNAVAILABLE = "knowledge.unavailable"
     ACCOUNT_SIGNED_OUT = "account.signed_out"
@@ -75,6 +76,7 @@ class ServiceReading(BaseModel, frozen=True):
     post_error: str | None = None
     message: str = ""
     channels: list[ChannelHealth] | None = None
+    port_unavailable: bool = False
 
 
 class KnowledgeStatus(BaseModel, frozen=True):

@@ -1,5 +1,8 @@
 ## Now
-Activity: none
+none
+
+## Needs you
+none
 
 ## Branch
 <branch or detached commit, and base commit>
@@ -9,9 +12,6 @@ none
 
 ## Next action
 <exact next action>
-
-## Open decisions
-none
 
 ## Recent evidence
 none

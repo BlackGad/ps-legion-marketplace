@@ -11,6 +11,13 @@ if TYPE_CHECKING:
 
 
 @dataclass(frozen=True)
+class ListFilter:
+    id: str
+    label: str
+    count: int | None = None
+
+
+@dataclass(frozen=True)
 class Box:
     id: str
     title: Cell
@@ -22,3 +29,14 @@ class Box:
     attention: bool = False
     intro: list[Cell] = field(default_factory=list)
     timeline: bool = False
+    footer: BoxRow | None = None  # A last row of its own, below the timeline.
+    context: str = ""
+    read_failed: bool = False
+    framed: bool = True
+    filters: list[ListFilter] = field(default_factory=list)
+    searchable: bool = False
+    default_filter: str = "all"
+
+    @property
+    def is_list(self) -> bool:
+        return bool(self.filters) or self.searchable

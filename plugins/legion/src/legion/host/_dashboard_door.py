@@ -2,35 +2,96 @@ import asyncio
 import json
 from collections.abc import Callable
 from concurrent.futures import CancelledError, Executor, ThreadPoolExecutor
-from dataclasses import asdict
+from dataclasses import (
+    MISSING,
+    asdict,
+    fields,
+    is_dataclass,
+)
 from datetime import UTC, datetime
 from importlib.resources import files
 from secrets import token_hex
+from typing import cast
 
 from fastapi import FastAPI, Request
-from fastapi.encoders import jsonable_encoder
+from pydantic import JsonValue
 from starlette.responses import HTMLResponse, JSONResponse, Response
 
 from legion.console._style import DASHBOARD_COLORS
+from legion.core._text import decode_text
+from legion.host._text_parts import file_parts, markdown_parts
 from legion.reports._answer import Answer
 from legion.reports._dashboard import DashboardReport
-from legion.reports._dashboard_roadmap import ROLES, project_display
-from legion.reports._dashboard_view import GUARDIAN_REPAIR_DETAIL, GUARDIAN_REPAIR_MARK, guardian_repair_ids
-from legion.reports._dashboard_work import browser_work
+from legion.reports._dashboard_artifacts import artifact_rows, document_rows, packs_by_item
+from legion.reports._dashboard_goals import goal_preview, goals_page
+from legion.reports._dashboard_history import (
+    HISTORY_EMPTY,
+    MarkdownText,
+    history_detail,
+    history_filters,
+    history_rows,
+)
+from legion.reports._dashboard_lists import backlog_page, backlog_preview
+from legion.reports._dashboard_needs import need_summary
+from legion.reports._dashboard_roadmap import ROLES, list_badge, project_display
+from legion.reports._dashboard_view import (
+    GUARDIAN_REPAIR_DETAIL,
+    GUARDIAN_REPAIR_MARK,
+    browser_overview,
+    guardian_repair_ids,
+    quiet_ids,
+)
+from legion.reports._dashboard_work import WorkCells, browser_work
 from legion.reports._limits import LimitsReport
 from legion.reports._limits_view import (
     RESET_COUNTDOWN,
     RESET_UNITS,
     BrowserSubscription,
+    DashboardLimits,
     browser_limits,
 )
 from legion.reports._report import ReportError
+from legion.services.artifacts._address import artifact_address, document_address
+from legion.services.artifacts._file_kinds import (
+    NOT_TEXT,
+    READ_FAILED,
+    file_kind,
+    file_text,
+    media_type,
+)
+from legion.services.artifacts._packs import PackNotFoundError
+from legion.services.artifacts._project_docs import LFS_POINTER, list_documents
+from legion.services.dashboard._reader import DashboardReader, UnknownDashboardPageError
 from legion.services.post.letters import InboxListing
 from legion.services.stores import Stores
 
 ASSETS = files("legion.host")
 PALETTE = "".join(f"--{role}:{color};" for role, color in DASHBOARD_COLORS.items())
 LIMITS_TTL = 300
+_EMPTY_DISPLAY_VALUES = (None, "", [], {})
+
+
+def _display_json(value: object) -> JsonValue:
+    if isinstance(value, MarkdownText):
+        return {"parts": markdown_parts(value.text), **({"role": value.role} if value.role else {})}
+    if is_dataclass(value) and not isinstance(value, type):
+        shown = {}
+        for field in fields(value):
+            raw = getattr(value, field.name)
+            if raw == field.default:
+                continue
+            item = _display_json(raw)
+            required = field.default is MISSING and field.default_factory is MISSING
+            if required or item not in _EMPTY_DISPLAY_VALUES:
+                shown[field.name] = item
+        return shown
+    if isinstance(value, dict):
+        return {key: item for key, raw in value.items() if (item := _display_json(raw)) not in _EMPTY_DISPLAY_VALUES}
+    if isinstance(value, list):
+        return [_display_json(item) for item in value]
+    return cast(JsonValue, value)
+
+
 PAGE = (
     ASSETS.joinpath("dashboard.html")
     .read_text("utf-8")
@@ -40,20 +101,57 @@ PAGE = (
     .replace('"{resetCountdown}"', json.dumps(RESET_COUNTDOWN))
     .replace('["{resetUnits}"]', json.dumps([asdict(unit) for unit in RESET_UNITS]))
     .replace('"{limitsInterval}"', str(LIMITS_TTL * 1000))
+    .replace('"{fileReadProblem}"', json.dumps(READ_FAILED))
 )
 
 NO_STORE = {"Cache-Control": "no-store"}
-VIEW_ROUTES = frozenset({"/dashboard/view", "/dashboard/limits"})
+FILE_HEADERS = NO_STORE | {"X-Content-Type-Options": "nosniff"}
+PIN_ROUTE = "/dashboard/pin"
+VIEW_ROUTES = frozenset({"/dashboard/view", "/dashboard/limits", "/dashboard/file", PIN_ROUTE})
+BOX_ROUTE = "/dashboard/box"
+OPENING_LIMIT = 8
+OPENING_TTL = 30
+BOX_HEADERS = FILE_HEADERS | {
+    "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; img-src data:; media-src data:; font-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'self'; sandbox",
+    "Referrer-Policy": "no-referrer",
+    "X-DNS-Prefetch-Control": "off",
+}
+
+
+class OneUse[T]:
+    def __init__(self, prefix: str, clock: Callable[[], float]) -> None:
+        self.prefix = prefix
+        self.clock = clock
+        self.entries: dict[str, tuple[float, T]] = {}
+
+    def issue(self, value: T) -> str:
+        if len(self.entries) == OPENING_LIMIT:
+            del self.entries[next(iter(self.entries))]
+        code = self.prefix + token_hex(32)
+        self.entries[code] = self.clock() + OPENING_TTL, value
+        return code
+
+    def take(self, code: str) -> T | None:
+        entry = self.entries.pop(code, None)
+        if entry is None or entry[0] <= self.clock():
+            return None
+        return entry[1]
+
+    def drop_expired(self) -> None:
+        now = self.clock()
+        self.entries = {code: entry for code, entry in self.entries.items() if entry[0] > now}
 
 
 class DashboardDoor:
-    def __init__(self, stores: Stores, letters: Callable[[], InboxListing], worker: Executor, clock: Callable[[], float], *, limits_worker: ThreadPoolExecutor) -> None:
+    def __init__(self, stores: Stores, letters: Callable[[], InboxListing], worker: Executor, clock: Callable[[], float], *, limits_worker: ThreadPoolExecutor, file_worker: Executor) -> None:
         self.stores = stores
         self.letters = letters
         self.worker = worker
+        self.file_worker = file_worker
         self.clock = clock
         self.key = f"dv-{token_hex(32)}"
-        self.codes: dict[str, float] = {}
+        self.codes = OneUse[str]("dc-", clock)
+        self.boxes = OneUse[Response]("dt-", clock)
         self.pending: asyncio.Future[Response] | None = None
         self.limits_worker = limits_worker
         self.limits_stopping = False
@@ -69,6 +167,9 @@ class DashboardDoor:
         app.add_api_route("/dashboard/key", self.exchange, methods=["GET"])
         app.add_api_route("/dashboard/view", self.view, methods=["GET"], response_class=JSONResponse)
         app.add_api_route("/dashboard/limits", self.limits, methods=["GET"], response_class=JSONResponse)
+        app.add_api_route("/dashboard/file", self.file, methods=["GET"], response_class=JSONResponse)
+        app.add_api_route(BOX_ROUTE, self.box, methods=["GET"], response_class=HTMLResponse)
+        app.add_api_route(PIN_ROUTE, self.pin, methods=["POST"])
 
     async def limits(self) -> Response:
         if not self.limits_stopping and not self.limits_pending and self.clock() >= self.limits_expires:
@@ -77,12 +178,9 @@ class DashboardDoor:
             pending.add_done_callback(self.finish_limits)
         if self.limits_pending:
             return Response(status_code=202, headers=NO_STORE)
+        reading = DashboardLimits(read_at=self.limits_read_at, subscriptions=self.subscriptions, failed=self.limits_failed)
         return JSONResponse(
-            {
-                "read_at": self.limits_read_at.isoformat() if self.limits_read_at else None,
-                "subscriptions": [item.model_dump(mode="json") for item in self.subscriptions] if self.subscriptions is not None else None,
-                "failed": self.limits_failed,
-            },
+            reading.model_dump(mode="json") | {"compact": reading.compact},
             headers=NO_STORE | {"X-Content-Type-Options": "nosniff"},
         )
 
@@ -111,47 +209,198 @@ class DashboardDoor:
         self.limits_pending = False
 
     async def grant(self) -> JSONResponse:
-        if len(self.codes) == 8:
-            del self.codes[next(iter(self.codes))]
-        code = f"dc-{token_hex(32)}"
-        self.codes[code] = self.clock() + 30
+        code = self.codes.issue(self.key)
         return JSONResponse({"code": code}, headers=NO_STORE)
 
     async def exchange(self, request: Request) -> Response:
-        expires = self.codes.pop(request.headers["authorization"].removeprefix("Bearer "), None)
-        if expires is None or expires <= self.clock():
+        key = self.codes.take(request.headers["authorization"].removeprefix("Bearer "))
+        if key is None:
             return Response(status_code=403, headers=NO_STORE)
-        return JSONResponse({"key": self.key}, headers=NO_STORE)
+        return JSONResponse({"key": key}, headers=NO_STORE)
 
-    async def page(self) -> HTMLResponse:
+    async def page(self, request: Request) -> HTMLResponse:
         nonce = token_hex(16)
-        policy = f"default-src 'none'; script-src 'nonce-{nonce}'; style-src 'nonce-{nonce}'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"
+        policy = (
+            f"default-src 'none'; script-src 'nonce-{nonce}'; style-src 'nonce-{nonce}'; connect-src 'self'; "
+            f"base-uri 'none'; frame-ancestors 'none'; form-action 'none'; img-src blob: http://{request.headers['host']}{BOX_ROUTE}; media-src blob:; "
+            f"frame-src http://{request.headers['host']}{BOX_ROUTE}"
+        )
         return HTMLResponse(PAGE.replace("{nonce}", nonce), headers=NO_STORE | {"Content-Security-Policy": policy, "Referrer-Policy": "no-referrer"})
 
+    async def box(self, request: Request) -> Response:
+        fields = request.query_params.multi_items()
+        if len(fields) == 1 and fields[0][0] == "page":
+            page = self.boxes.take(fields[0][1])
+            if page is not None:
+                return page
+        return Response(status_code=403, headers=NO_STORE)
+
     async def view(self, request: Request) -> Response:
+        self.boxes.drop_expired()
         if self.pending is not None and not self.pending.done():
             # The tab tries on its next tick. No second read waits in the worker.
             return Response(status_code=202, headers=NO_STORE)
         started = self.clock()
-        self.pending = asyncio.get_running_loop().run_in_executor(self.worker, self.render, request.query_params.get("project"))
+        self.pending = asyncio.get_running_loop().run_in_executor(self.worker, self.render, request.query_params.get("place", ""))
         response = await asyncio.shield(self.pending)
         response.headers["Dashboard-Read-Ms"] = str(round((self.clock() - started) * 1000))
         return response
 
-    def render(self, project_id: str | None) -> Response:
+    async def file(self, request: Request) -> Response:
+        self.boxes.drop_expired()
+        fields = request.query_params.multi_items()
+        if len(fields) != 1 or fields[0][0] != "place":
+            return Response(status_code=404, headers=NO_STORE)
+        place = fields[0][1]
+        document = document_address(place)
+        address = (document[0], None, document[1]) if document else artifact_address(place)
+        if not address or not address[2]:
+            return Response(status_code=404, headers=NO_STORE)
+        reading = await asyncio.get_running_loop().run_in_executor(self.file_worker, self.render_file, *address)
+        if isinstance(reading, Response):
+            return reading
+        content, media = reading
+        page = self.boxes.issue(Response(content, media_type=media, headers=BOX_HEADERS))
+        return JSONResponse({"box": page}, headers=FILE_HEADERS)
+
+    async def pin(self, request: Request) -> Response:
+        fields = request.query_params
+        if len(fields.multi_items()) != 2 or fields.keys() != {"place", "pinned"} or fields["pinned"] not in {"true", "false"}:
+            return Response(status_code=400, headers=NO_STORE)
+        address = artifact_address(fields["place"])
+        if not address or not address[1] or address[2]:
+            return Response(status_code=400, headers=NO_STORE)
+        async for chunk in request.stream():
+            if chunk:
+                return Response(status_code=400, headers=NO_STORE)
+        owner, pack, _ = address
+        return await asyncio.get_running_loop().run_in_executor(self.file_worker, self.save_pin, owner, pack, fields["pinned"] == "true")
+
+    def save_pin(self, owner: str, pack: str, pinned: bool) -> Response:
+        try:
+            DashboardReader(self.stores, self.letters).packs_of(owner).change(pack, pinned=pinned)
+        except (UnknownDashboardPageError, PackNotFoundError, FileNotFoundError):
+            return Response(status_code=404, headers=NO_STORE)
+        except (OSError, ValueError):
+            return Response(status_code=409, headers=NO_STORE)
+        return Response(status_code=204, headers=NO_STORE)
+
+    def render_file(self, owner: str, pack: str | None, name: str) -> Response | tuple[bytes, str]:
+        kind, mime = file_kind(name), media_type(name)
+        try:
+            reader = DashboardReader(self.stores, self.letters)
+            if pack is None:
+                main = reader.project_of(owner)
+                data, problem = list_documents(main).file(name).read(main)
+            else:
+                data, problem = reader.packs_of(owner).read(pack, name)
+            if data is None:
+                return JSONResponse({"problem": problem}, headers=FILE_HEADERS)
+            if pack is None and data.startswith(LFS_POINTER):
+                name, kind, mime = "", "text", None
+            if mime:
+                return Response(data, media_type=mime, headers=FILE_HEADERS)
+            if kind == "svg":
+                return data, "image/svg+xml"
+            if kind == "page":
+                value, _ = decode_text(data)
+                return value.encode(), "text/html"
+            text, problem = file_text(data)
+        except (UnknownDashboardPageError, FileNotFoundError):
+            return Response(status_code=404, headers=NO_STORE)
+        except OSError:
+            text, problem = None, READ_FAILED
+        except UnicodeError:
+            text, problem = None, NOT_TEXT
+        body = {"problem": problem} if text is None else {"parts": file_parts(name, text, markdown=kind == "markdown")}
+        return JSONResponse(body, headers=FILE_HEADERS)
+
+    def render(self, place: str = "") -> Response:
+        if (address := artifact_address(place)) and address[1]:
+            place = f"{address[0]}/artifacts"
+        elif document := document_address(place):
+            place = f"{document[0]}/documents"
         report = DashboardReport(self.stores, self.letters)
         try:
-            reading = report.read(project_id=project_id)
-        except ReportError:
-            return Response(status_code=500, headers=NO_STORE)
-        if project_id is not None and not any(project.id == project_id for project in reading.data.projects):
-            return Response(status_code=404, headers=NO_STORE)
-        data = reading.data.model_dump(mode="json", by_alias=True, exclude={"project": {"letters"}})
-        data["problems"] = [problem.model_dump(mode="json") for problem in reading.data.work_problems]
+            reading = report.read(place=place)
+        except ReportError as error:
+            status = 404 if isinstance(error.__cause__, UnknownDashboardPageError) else 500
+            return Response(status_code=status, headers=NO_STORE)
+        data = reading.data.model_dump(mode="json", by_alias=True, exclude_none=True, exclude={"project": {"letters": True, "roadmap": {"problems"}, "backlog_items": True}, "problems": True})
+        data["problems"] = [problem.model_dump(mode="json", exclude_none=True) for problem in reading.data.work_problems]
         answer = Answer(ok=True, data=data, warnings=reading.warnings)
         repairs = {"ids": sorted(guardian_repair_ids(reading.data)), "mark": GUARDIAN_REPAIR_MARK, "detail": GUARDIAN_REPAIR_DETAIL}
-        display = {"known": reading.data.known, "work": browser_work(reading.data), "roles": ROLES, "guardian_repairs": repairs}
+        display = {"known": reading.data.known, "work": browser_work(reading.data), "roles": ROLES, "guardian_repairs": repairs, "quiet": sorted(quiet_ids(reading.data))}
+        display["overview"] = browser_overview(WorkCells(reading.data))
+        names = {project.id: project.name for project in reading.data.projects}
+        display["needs"] = {need.id: {"summary": need_summary(need), "all": need_summary(need, names.get(need.project or "", ""))} for need in reading.data.needs}
+        artifacts = artifact_rows(reading.data)
+        if reading.data.artifact_owner:
+            display["artifacts"] = {
+                "owner": reading.data.artifact_owner,
+                "rows": artifacts.packs,
+                "count": artifacts.count,
+                "problems": artifacts.problems,
+                "read_failed": bool(artifacts.problems),
+                "empty": "No artifacts yet.",
+                "filters": [asdict(entry) for entry in artifacts.filters],
+            }
+        if reading.data.project_documents is not None:
+            display["documents"] = document_rows(reading.data)
         if (details := reading.data.project) is not None:
-            project = next(project for project in reading.data.projects if project.id == details.id)
-            display["project"] = jsonable_encoder(project_display(project, details, terminal=False))
-        return JSONResponse({**answer.model_dump(), "display": display}, headers=NO_STORE | {"X-Content-Type-Options": "nosniff"})
+            packs = packs_by_item(artifacts)
+            project = project_display(details, packs, terminal=False)
+            words: dict[str, str | MarkdownText] = dict(details.opened_words)
+            if (text := details.opened_words.get("text")) is not None:
+                words["text"] = MarkdownText(text)
+            today = reading.data.read_at.astimezone().date()
+            backlog = backlog_page(details, today)
+            preview = {}
+            if opened := backlog_preview(details, today):
+                preview = {
+                    "id": opened.id,
+                    "day": opened.day,
+                    "sections": [{"label": label, "text": MarkdownText(text)} for label, text in opened.sections],
+                    "error": opened.error,
+                }
+            display["project"] = {
+                "goals": {entry.goal.id: {"steps": entry.steps, "notes": entry.notes, "badge": entry.badge} for entry in project.goals},
+                "goals_page": {
+                    **vars(goals_page(details, project)),
+                    "preview": goal_preview(details, project, today),
+                    "requested": details.opened_work,
+                    "problems": details.roadmap.problems if place.startswith(details.id + "/goals") else [],
+                },
+                "top": project.top,
+                "milestone": project.milestone,
+                "backlog": {**vars(backlog), "preview": preview},
+                "closing": project.closing,
+                "milestone_states": project.milestone_states,
+                "opened_words": words if not preview else {},
+                "packs_by_item": packs,
+            }
+            if details.history is not None:
+                opened = details.history.opened
+                content = history_detail(details)
+                rows = history_rows(details, today, artifacts.links, content)
+                display["history"] = {
+                    "rows": rows,
+                    "filters": history_filters(rows),
+                    "today": today.isoformat(),
+                    "empty": HISTORY_EMPTY,
+                    "badge": list_badge(len(details.history.items), details.history.problems),
+                    "read_failed": bool(details.history.problems or (opened and opened.problem and not opened.missing)),
+                    "unavailable": place if opened and opened.missing else None,
+                    "failed": place if opened and opened.problem and not opened.missing else None,
+                    "problem": opened.problem if opened and not opened.missing else None,
+                    "opened": {
+                        "address": place,
+                        "lines": content,
+                    }
+                    if opened and not opened.problem
+                    else None,
+                }
+        return JSONResponse(
+            {**answer.model_dump(exclude_defaults=True, exclude_none=True), "display": _display_json(display)},
+            headers=NO_STORE | {"X-Content-Type-Options": "nosniff"},
+        )

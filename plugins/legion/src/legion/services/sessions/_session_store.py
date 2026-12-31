@@ -194,6 +194,15 @@ class SessionStore:
         except (ValueError, OSError, OverflowError, KeyError, RecursionError):
             raise ValueError(f"session {session_id} is missing or unreadable") from None
 
+    def session_ids(self) -> list[str]:
+        root = self.sessions_folder()
+        if not owner_path_safe(root, self.home):
+            return []
+        try:
+            return sorted(path.name for path in root.iterdir() if SHORT_ID.fullmatch(path.name))
+        except OSError:
+            return []
+
     # `warn` gets the records that name no session. A session carries its own problems.
     def list_sessions(self, warn: Callable[[str], None], *, include: Callable[[Path], bool] | None = None) -> list[Session]:
         root = self.sessions_folder()
@@ -317,8 +326,10 @@ class SessionStore:
                 return stream.read(_HANDOFF_MAX_BYTES + 1)
 
         text = None
+        whole = True
         try:
             data = retry_busy(read)
+            whole = len(data) <= _HANDOFF_MAX_BYTES
             text = data.decode("utf-8")
             _check_size(data)
             if not text:
@@ -329,9 +340,9 @@ class SessionStore:
         except OSError:
             return SessionHandoff(path, "unreadable")
         except UnicodeDecodeError as error:
-            return SessionHandoff(path, "damaged", error.object.decode("utf-8", errors="replace"))
+            return SessionHandoff(path, "damaged", error.object.decode("utf-8", errors="replace"), whole=False)
         except ValueError as error:
-            return SessionHandoff(path, "damaged", text, repair=f"The session that owns it can fix the file. {error}")
+            return SessionHandoff(path, "damaged", text, repair=f"The session that owns it can fix the file. {error}", whole=whole)
 
     def save_handoff(self, session_id: str, text: str, *, tags: dict[str, str]) -> dict[str, str]:
         seen = tags.get(HANDOFF_FILE)

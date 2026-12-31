@@ -1,4 +1,4 @@
-# Snapshot explicitly named files outside the checkout for one dispatch.
+# Snapshot the named and the agreed files outside the checkout for one dispatch.
 
 import hashlib
 import json
@@ -8,20 +8,16 @@ import stat
 import sys
 import tarfile
 import time
-from collections.abc import Callable, Iterator
-from contextlib import ExitStack, contextmanager, suppress
+from collections.abc import Callable, Iterator, Sequence
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import IO
 from uuid import uuid4
 
 from legion.core import _home
-from legion.core._attachment_inbox import (
-    DELIVERY_FAILED,
-    INBOX,
-    portable_name,
-    windows_device_name,
-)
+from legion.core._attachment_inbox import DELIVERY_FAILED, INBOX, portable_name
+from legion.core._regular_file import NotRegularFileError, open_regular, plain_local_path
 
 WARNING_BYTES = 1024**3
 _CHUNK_BYTES = 1024**2
@@ -37,7 +33,7 @@ class AttachmentError(Exception):
 
 @dataclass
 class Snapshot:
-    metadata: dict[str, str] = field(default_factory=dict)
+    metadata: dict[str, object] = field(default_factory=dict)
     reserved: bool = False
 
 
@@ -50,22 +46,7 @@ def identity(sources: list[Path]) -> str | None:
 
 
 def _portable_path(source: Path) -> bool:
-    if source.anchor.startswith(("//", "\\\\")):
-        return False
-    for part in source.parts[1:]:
-        if part == ".." or any(char in part for char in (":", "\\", "\0")):
-            return False
-        if os.name == "nt" and (part.endswith((".", " ")) or windows_device_name(part)):
-            return False
-    return portable_name(source.name)
-
-
-def _regular(info: os.stat_result) -> bool:
-    return stat.S_ISREG(info.st_mode) and info.st_nlink == 1
-
-
-def _open_readonly(name: str, flags: int) -> int:
-    return os.open(name, flags | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
+    return plain_local_path(source) and portable_name(source.name)
 
 
 def _stderr_progress(message: str) -> None:
@@ -82,21 +63,11 @@ def _progress(deadline: float, report: Callable[[str], None] = _stderr_progress)
 
 @contextmanager
 def _open_regular(source: Path, error: str, *, stop_root: Path | None = None) -> Iterator[tuple[IO[bytes], int]]:
-    with ExitStack() as handles:
-        try:
-            root = Path(source.anchor) if stop_root is None else stop_root
-            if (stop_root is None and _home.is_reparse(root)) or not _home.owner_path_safe(source, root):
-                raise AttachmentError(error)
-            original = source.lstat()
-            if not _regular(original):
-                raise AttachmentError(error)
-            incoming = handles.enter_context(open(source, "rb", buffering=0, opener=_open_readonly))
-            opened = os.fstat(incoming.fileno())
-            if not _regular(opened) or not os.path.samestat(original, opened):
-                raise AttachmentError(error)
-        except (OSError, ValueError):
-            raise AttachmentError(error) from None
-        yield incoming, opened.st_size
+    try:
+        with open_regular(source, stop_root=stop_root) as opened:
+            yield opened
+    except NotRegularFileError:
+        raise AttachmentError(error) from None
 
 
 def _copy(source: Path, output: Path, position: int, progress_at: float, report: Callable[[str], None]) -> tuple[int, float]:
@@ -177,10 +148,10 @@ def try_remove(home: Path, name: object) -> bool:
 
 
 @contextmanager
-def stage(home: Path, repo: Path, worktree: Path, sources: list[Path], *, progress: Callable[[str], None] | None = None) -> Iterator[Snapshot]:
+def stage(home: Path, repo: Path, worktree: Path, sources: list[Path], *, agreed: Sequence[Path] = (), progress: Callable[[str], None] | None = None) -> Iterator[Snapshot]:
     snapshot = Snapshot()
     fingerprint = identity(sources)
-    if fingerprint is None:
+    if fingerprint is None and not agreed:
         yield snapshot
         return
     name = f"attachments-{uuid4().hex}"
@@ -193,8 +164,10 @@ def stage(home: Path, repo: Path, worktree: Path, sources: list[Path], *, progre
     except (OSError, ValueError):
         raise AttachmentError(_PREPARE_FAILED) from None
     try:
-        metadata = _populate(root / INBOX, sources, progress or _stderr_progress)
-        snapshot.metadata = {"attachment_identity": fingerprint, "attachment_directory": name, **metadata}
+        metadata = _populate(root / INBOX, sources, agreed, progress or _stderr_progress)
+        snapshot.metadata = {"attachment_directory": name, **metadata}
+        if fingerprint:
+            snapshot.metadata["attachment_identity"] = fingerprint
         yield snapshot
     finally:
         if not snapshot.reserved:
@@ -202,7 +175,7 @@ def stage(home: Path, repo: Path, worktree: Path, sources: list[Path], *, progre
                 remove(home, name)
 
 
-def _populate(inbox: Path, sources: list[Path], report: Callable[[str], None]) -> dict[str, str]:
+def _populate(inbox: Path, sources: list[Path], agreed: Sequence[Path], report: Callable[[str], None]) -> dict[str, object]:
     total = 0
     seen: set[str] = set()
     try:
@@ -220,13 +193,26 @@ def _populate(inbox: Path, sources: list[Path], report: Callable[[str], None]) -
             seen.add(name)
             size, progress_at = _copy(source, inbox / source.name, position, progress_at, report)
             total += size
+        listed: dict[str, list[str]] = {}  # inbox name: its artifact and the file name there
+        number = 0
+        for source in agreed:
+            name = ""
+            while not name or name.lower() in seen:
+                number += 1
+                name = re.sub(r"[^A-Za-z0-9._ -]", "-", f"agreed-{number}-{source.name}")
+            if not portable_name(name):
+                raise AttachmentError(_PREPARE_FAILED)
+            size, progress_at = _copy(source, inbox / name, number, progress_at, report)
+            total += size
+            listed[name] = [source.parent.name, source.name]
         if os.name != "nt":
             inbox.chmod(0o555)
     except OSError:
         raise AttachmentError(_PREPARE_FAILED) from None
+    metadata: dict[str, object] = {"agreed_files": listed} if listed else {}
     if total > WARNING_BYTES:
-        return {"attachment_warning": f"Warning: attachments exceed {WARNING_BYTES:,} bytes in total."}
-    return {}
+        metadata["attachment_warning"] = f"Warning: attachments exceed {WARNING_BYTES:,} bytes in total."
+    return metadata
 
 
 class _ArchiveReader:

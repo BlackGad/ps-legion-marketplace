@@ -38,7 +38,10 @@ def legion_status(home: Path, settings: PersonalisationSettings | None, tools: l
     elif reading and service.state == "unknown":
         checks.issues.append(Issue(code=IssueCode.CHECK_FAILED, item="Service", message=reading.message))
     elif reading and service.state == "stopped":
-        checks.repair(IssueCode.SERVICE_STOPPED, "Service", reading.message, "service register")
+        if reading.port_unavailable:
+            checks.issues.append(Issue(code=IssueCode.SERVICE_PORT_UNAVAILABLE, item="Port", message=reading.message))
+        else:
+            checks.repair(IssueCode.SERVICE_STOPPED, "Service", reading.message, "service register")
         post = "Waiting for the service"
     knowledge = checks.read("Knowledge", lambda: _knowledge(home, settings, tools, checks)) if settings_known else None
     return LegionStatus(
@@ -55,11 +58,12 @@ def outdated_service(installed: str | None, running: str | None) -> str:
 
 
 def _version(home: Path, checks: Checks) -> str:
-    problem = _uv_tool.handover_problem(home)
-    if problem == "install":
-        checks.repair(IssueCode.HANDOVER_FAILED, "Version", "Legion could not finish updating.", "install")
-    elif problem == "uninstall":
-        checks.manual(IssueCode.REMOVAL_FAILED, "Version", "Legion could not finish uninstalling")
+    failure = _uv_tool.handover_failure(home)
+    if failure:
+        if failure.kind == "uninstall":
+            checks.manual(IssueCode.REMOVAL_FAILED, "Version", "Legion could not finish uninstalling")
+        else:
+            checks.repair(IssueCode.HANDOVER_FAILED, "Version", failure.message or "Legion could not finish updating.", "install")
     return version("legion")
 
 

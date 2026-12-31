@@ -140,19 +140,28 @@ def client_environment(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(shutil, "which", lambda name, **_options: str(bin_dir / name) if name in commands else None)
 
 
-@pytest.fixture
-def packaged_fixture(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, generator: ModuleType) -> Path:
-    root = tmp_path / "source"
+@pytest.fixture(scope="module")
+def packaged_template(tmp_path_factory: pytest.TempPathFactory, generator: ModuleType) -> Path:
+    root = tmp_path_factory.mktemp("sample-plugin")
     plugin = root / "plugins/legion"
-    shutil.copytree(PLUGIN, plugin, ignore=shutil.ignore_patterns("__pycache__", ".venv", "dist"))
+    shutil.copytree(PLUGIN, plugin, ignore=shutil.ignore_patterns("__pycache__", ".venv", "dist", "src"))
     for name in ("install.sh", "install.ps1"):
         shutil.copyfile(REPO / name, root / name)
     (root / "tools").mkdir()
-    monkeypatch.setattr(generator, "PLUGIN_ROOT", plugin)
     skill = plugin / "skills/legion-fixture"
     shutil.copytree(FIXTURES / skill.name, skill)
-    result = CliRunner().invoke(generator.main)
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(generator, "PLUGIN_ROOT", plugin)
+        result = CliRunner().invoke(generator.main)
     assert result.exit_code == 0, result.output
+    return root
+
+
+@pytest.fixture
+def packaged_fixture(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, generator: ModuleType, packaged_template: Path) -> Path:
+    root = tmp_path / "source"
+    shutil.copytree(packaged_template, root)
+    monkeypatch.setattr(generator, "PLUGIN_ROOT", root / "plugins/legion")
     return root
 
 
@@ -162,6 +171,7 @@ def tree(root: Path) -> dict[str, bytes]:
 
 def test_fixture_generation_round_trip(packaged_fixture: Path, generator: ModuleType) -> None:
     plugin = packaged_fixture / "plugins/legion"
+    shutil.copytree(PLUGIN / "src", plugin / "src", ignore=shutil.ignore_patterns("__pycache__"))
     generated = tree(plugin)
     baseline = tree(PLUGIN)
     changed = {name for name in generated.keys() | baseline.keys() if generated.get(name) != baseline.get(name)}
@@ -894,6 +904,7 @@ def test_member_resume_requires_a_settled_uuid_in_the_same_checkout(sample: Agen
         fallback="",
         temp=str(worktree),
         task="First",
+        kind="build",
         intent="Record one session.",
         account=sample.id,
         tool=sample.tool,
@@ -909,7 +920,18 @@ def test_member_resume_requires_a_settled_uuid_in_the_same_checkout(sample: Agen
     session = FORMATS["event"]["room"] if reason == "opaque" else "13131313-1313-1313-1313-131313131313"
     collected = reason != "unsettled"
     assert _journal.finish(tmp_path, "first", process.pid, "done", exit_code=0, session_id=session, settlement_cleanup=collected, result_collected=collected)
-    request = Request(id="second", repo=repo, worktree=worktree, account=sample.id, brief=worktree / "brief.md", report=worktree / "report.md", intent="Reopen the session.", resume="first")
+    request = Request(
+        id="second",
+        repo=repo,
+        worktree=worktree,
+        account=sample.id,
+        brief=worktree / "brief.md",
+        report=worktree / "report.md",
+        intent="Reopen the session.",
+        resume="first",
+        kind="build",
+        task="Continue the work",
+    )
     with pytest.raises(DispatchError, match="cannot resume first"):
         start(Stores(tmp_path), request, fixture_caller(tmp_path))
     assert _journal.get(tmp_path, "second") is None
@@ -1036,11 +1058,12 @@ def page_tool(packaged_fixture: Path, generator: ModuleType, tmp_path: Path, req
     assert result.exit_code == 0, result.output
     tool = get_tool("quill")
     letters = FinishedLettersOption(tmp_path, PostClient(Mock(), tmp_path), color=False)
-    access, role, letters_group = OptionsPage(tmp_path, [tool], letters, color=False).groups()
+    access, role, letters_group, service_group = OptionsPage(tmp_path, [tool], letters, color=False).groups()
     assert access.heading == "Local members"
     assert role.heading == request.param.removesuffix(" only")
     assert [row.label.text.strip() for row in role.actions] == ["Quill", "Mode" if request.param == "Member only" else "No options"]
     assert letters_group.heading == "Letters"
+    assert service_group.heading == "Service"
     program = tmp_path / "bin/quill"
     program.parent.mkdir(exist_ok=True)
     program.touch()
@@ -1118,6 +1141,7 @@ def member_request(repo: Path, worktree: Path, agent: Agent) -> Request:
         report=worktree / ".legion/temp/report.md",
         intent="Check the example.",
         task="Example",
+        kind="check",
     )
 
 

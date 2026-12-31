@@ -21,6 +21,7 @@ from legion.mcp._threading import finish_in_thread
 from legion.mcp._tool_context import ToolContext, chat_folder, page_launch
 from legion.services.strategy import StrategyError
 from legion.services.strategy import activity as read_activity
+from legion.services.strategy._read import FinishRefusalError
 from legion.services.strategy._write import write_request
 from legion.services.strategy._write_inputs import Group, input_schema
 
@@ -55,7 +56,8 @@ async def _read_strategy(
 
 def add_roadmap_tools(server: FastMCP, home: Path | None) -> None:
     @server.tool(
-        description="List goals, or show one by id or unique title part, with file tags. Use all=true to include closed goals in lists or to show a closed goal from history.",
+        description="List goals with finished milestone task counts, or show a goal by id or unique title part, a milestone by exact id, "
+        "or a task by milestone ID/number. A show names the item's artifacts and notes file. Includes file tags. Use all=true to read history.",
         annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False),
     )
     async def goals(
@@ -113,7 +115,7 @@ def add_roadmap_tools(server: FastMCP, home: Path | None) -> None:
             stores = ctx.stores
             result = await finish_in_thread(lambda: write_request(group, arguments, stores, caller))
         except StrategyError as error:
-            if str(error).startswith("Input validation error:"):
+            if isinstance(error, FinishRefusalError) or str(error).startswith("Input validation error:"):
                 return CallToolResult(isError=True, content=[TextContent(type="text", text=str(error))], structuredContent={})
             raise ValueError(str(error)) from None
         return CallToolResult(content=[TextContent(type="text", text=json.dumps(result, indent=2, ensure_ascii=False))], structuredContent=result)

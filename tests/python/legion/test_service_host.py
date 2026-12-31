@@ -1,5 +1,6 @@
 import logging
 import os
+import socket
 import stat
 import sys
 from collections.abc import Callable, Iterator
@@ -7,12 +8,13 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
 from datetime import UTC, datetime
 from pathlib import Path
-from unittest.mock import Mock
+from unittest.mock import MagicMock, Mock
 
 import httpx
 import pytest
 from fastapi.testclient import TestClient
 from filelock import FileLock
+from legion.core._home import settings_path
 from legion.core._launch_record import launch_path
 from legion.host.__main__ import main
 from legion.host._container import build_container
@@ -20,6 +22,7 @@ from legion.host._health import Health
 from legion.host._host import Host
 from legion.host._host_client import HostClient
 from legion.host._runner import Ready
+from legion.host._server import ServerRunner
 from legion.host._service_folder import ServiceFolder
 from legion.host._service_state import ServiceState
 from legion.services.guardians._guardian_caller import GuardianCaller
@@ -31,7 +34,7 @@ from pydantic import SecretStr
 
 class FakeRunner:
     def __init__(self) -> None:
-        self.serve: Callable[[Callable[[int], ServiceState], Ready], None] = lambda _make_state, _ready: None
+        self.serve: Callable[[Callable[[int], ServiceState], Ready, int | None], None] = Mock()
 
     def handle_interrupts(self) -> nullcontext[None]:
         return nullcontext()
@@ -68,11 +71,52 @@ def host(tmp_path: Path, runner: FakeRunner) -> Host:
     return Host(ServiceFolder(tmp_path), runner)
 
 
+@pytest.mark.parametrize(("preferred", "failure"), [(None, ""), (49152, ""), (49152, "taken"), (49152, "reserved")])
+def test_service_checks_if_a_listener_answers_before_binding(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, preferred: int | None, failure: str) -> None:
+    # Model Windows allowing a loopback bind even when an ordinary wildcard listener answers.
+    listener = MagicMock(spec=socket.socket)
+    listener.__enter__.return_value = listener
+    listener.getsockname.side_effect = lambda: ("127.0.0.1", listener.bind.call_args.args[0][1] or 49153)
+    monkeypatch.setattr(socket, "socket", Mock(return_value=listener))
+    connect = Mock(return_value=nullcontext(), side_effect=None if failure == "taken" else ConnectionRefusedError)
+    if failure == "reserved":
+        listener.bind.side_effect = PermissionError
+    monkeypatch.setattr(socket, "create_connection", connect)
+    monkeypatch.setattr("legion.host._server.Server.run", Mock())
+    open_app = Mock(return_value=nullcontext(Mock()))
+    runner = ServerRunner(open_app)
+    path = settings_path(tmp_path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if preferred is not None:
+        path.write_text(f'{{"schemaVersion":1,"agents":[],"service_port":{preferred}}}', encoding="utf-8")
+    folder = ServiceFolder(tmp_path)
+    result = Host(folder, runner).run(pid=42, version="1.2.3")
+
+    if preferred is None:
+        connect.assert_not_called()
+    else:
+        connect.assert_called_once_with(("127.0.0.1", preferred), timeout=0.5)
+    if failure:
+        assert result.message == "Port 49152 is taken or blocked, so Legion is not running. Choose another port in Options."
+        assert result.message in folder.log.read_text(encoding="utf-8")
+        assert result.code == 0  # A login manager must leave it stopped.
+        open_app.assert_not_called()
+        assert not folder.state.exists()
+        assert not folder.address.exists()
+    else:
+        assert open_app.call_args.args[0].port == (preferred or 49153)
+    if failure == "taken":
+        listener.bind.assert_not_called()
+    else:
+        listener.bind.assert_called_once_with(("127.0.0.1", preferred or 0))
+
+
 def test_host_publishes_private_state_only_when_ready_and_removes_it(tmp_path: Path, host: Host, runner: FakeRunner, monkeypatch: pytest.MonkeyPatch) -> None:
     state = tmp_path / ".legion/service/state.json"
     stores = Stores(tmp_path)
 
-    def serve(make_state: Callable[[int], ServiceState], ready: Ready) -> None:
+    def serve(make_state: Callable[[int], ServiceState], ready: Ready, preferred_port: int | None) -> None:
+        assert preferred_port is None
         assert not state.exists()
         publication = make_state(9090)
         ready(publication)
@@ -162,7 +206,7 @@ def test_run_succeeds_when_log_cannot_open(host: Host, runner: FakeRunner, monke
     parser_log = logging.getLogger("python_multipart.multipart")
     monkeypatch.setattr(parser_log, "disabled", False)
 
-    def serve(make_state: Callable[[int], ServiceState], ready: Ready) -> None:
+    def serve(make_state: Callable[[int], ServiceState], ready: Ready, _preferred_port: int | None) -> None:
         assert parser_log.disabled
         ready(make_state(9090))
         assert host.folder.state.exists()
@@ -171,6 +215,17 @@ def test_run_succeeds_when_log_cannot_open(host: Host, runner: FakeRunner, monke
     assert host.run(pid=42, version="1.2.3").code == 0
     assert not parser_log.disabled
     assert not host.folder.state.exists()
+
+
+@pytest.mark.parametrize(("document", "preferred"), [('{"schemaVersion":1,"agents":[],"service_port":49152}', 49152), ('{"schemaVersion":1,"agents":[],"service_port":1}', None), ("{", None)])
+def test_host_runs_with_the_saved_port_or_automatic(host: Host, runner: FakeRunner, document: str, preferred: int | None) -> None:
+    path = settings_path(host.folder.home)
+    path.parent.mkdir(parents=True)
+    path.write_text(document, encoding="utf-8")
+    serve = Mock()
+    runner.serve = serve
+    assert host.run(pid=42, version="1.2.3").code == 0
+    assert serve.call_args.args[2] == preferred
 
 
 @pytest.mark.skipif(os.name != "posix", reason="POSIX service folder permissions")

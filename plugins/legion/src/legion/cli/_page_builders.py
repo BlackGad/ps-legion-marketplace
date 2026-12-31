@@ -35,7 +35,7 @@ def start_page(stores: Stores, command: str, *, no_color: bool, launch: Callable
         StartEntry("Inbox", partial(_open_inbox, stores, color), partial(_inbox_count, stores.home)),
         StartEntry("Options", partial(_open_options, stores.home, color)),
     ]
-    return StartPage(SessionsReport(stores, command), SessionActions(stores, color=color), entries, launch, partial(_run_install, stores.home, color), status, command=command, color=color)
+    return StartPage(SessionsReport(stores, command), SessionActions(stores, command, color=color), entries, launch, partial(_run_install, stores.home, color), status, command=command, color=color)
 
 
 def open_channels(stores: Stores, color: bool, *, channel_id: str | None = None) -> None:

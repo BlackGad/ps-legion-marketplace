@@ -9,6 +9,7 @@ Use the [remember guide](remember.md) to save durable owner choices. Read `~/.le
 | `schemaVersion` | Status checks the bundled runtime format. |
 | `reread_hours` | Turn-end hook interval for overseers. Use a nonnegative integer. The default is 2 hours. Zero disables periodic rereads and still allows rereads for owner edits. |
 | `finished_letter_days` | Days that finished letters can be read. A whole number from 1 to 365, default 3. Only the owner changes it, on the Options page of `legion`. |
+| `service_port` | Local service port from 1024 to 65535 that browsers allow. Saving under Options → Service → Port restarts the service through its login entry. An empty field lets the system choose. A taken or blocked port leaves the service stopped and Status shows the error. |
 | `tool_options` | The owner's choices for tool options, by role and tool: `tool_options.<role>.<tool>.<option>`. Member start reads them. Only the owner changes them, on the Options page of `legion`. |
 | `member_mode` | `Full access` or `Limited` supplies `mode` to local members of every tool that offers it. Custom omits the field and uses each tool's choice. Saved member modes accept the same two words. The owner changes Access under Local members on the Options page. |
 | `agents[].id` | Account operations, `legion --account <id>` and member runs select the account by id. |

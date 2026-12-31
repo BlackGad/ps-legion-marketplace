@@ -53,6 +53,8 @@ JSON does not come from the drawing. It is the data of the same view, so a value
 
 A home repair notice appears on Start the first time it is drawn. Status shows a retired setting that is still present while keeping the rest of the settings report available. **Check again** retries that repair. Start and Status show one **Repair** row when local checks find changes that need install approval. Enter leaves the page and runs the install plan so command replacement can finish. [Checks and repairs](self-repair.md#what-the-owner-sees)
 
+On Start, Repair appears under **Legion views**. Up from **New session** still selects **Exit** after the Status read completes.
+
 The keys keep working while Status shows `Loading…` in muted text. Repeated refreshes during a read use that same read. Returning from an issue action keeps the last good view and starts a fresh read right away. A failure keeps that view and shows `Read failed.` until the next success. A retry adds `Loading…` on the same line. An earlier read can finish after its page has closed. Its result only belongs to that visit.
 
 **Built.** Channels, one channel and one topic read their data again every two seconds and keep the pointer on its row. When a reading fails, the last view stays with `Read failed.` until the next success.
@@ -95,7 +97,7 @@ There is no way to force colour into a file.
 | Selected row | Highlighted | `❯` in front |
 | Creates something | Light blue | `+` in front |
 | Removes something | Red | The word "Delete", in its own group, and a question before it happens |
-| Low or empty | Yellow or red | `!` and the percentage left |
+| Low or empty | Sand or red | `!` and the percentage left |
 | Side action, such as Back or Test | Grey italic | Its own group with an empty row around it |
 | Done, failed | Green, red | `✓`, or a line that starts with `Error:` |
 
@@ -198,21 +200,22 @@ An interactive page needs terminal input and output. Without them, use `legion -
 
 | Page | Shows | Keys and actions |
 | --- | --- | --- |
-| Start | **Built.** The Legion header, New session, recent sessions from any folder, and links to Guardians, Limits, Status, Dashboard, Inbox, Channels and Options. Guardian names and any problem count appear after background reads. Returning keeps the previous values and any reads still in progress. Limits reads quota when opened. Inbox shows the number of letters that need the owner. Channels shows how many are connected and how many failures need the owner | Enter opens the most recent conversation. Session rows offer `A` Account, `R` Rename, `P` Pin or Unpin, and `X` Delete |
+| Start | **Built.** The Legion header, New session, Continue on another account one empty line below New session when sessions exist, recent sessions from any folder, and links to Guardians, Limits, Status, Dashboard, Inbox, Channels and Options. Guardian names and any problem count appear after background reads. Returning keeps the previous values and any reads still in progress. Limits reads quota when opened. Inbox shows the number of letters that need the owner. Channels shows how many are connected and how many failures need the owner | Enter on a session opens its most recent conversation. Session rows offer `A` Continue on another account, `R` Rename, `P` Pin or Unpin, and `X` Delete |
 | All sessions | **Built.** Every session, with the same columns and order as Start. **Not built.** [Pinned sessions as a group](visual-identity.md#sessions) | The same session actions as Start. Back or Esc returns to Start |
-| Continue on another account | **Built.** The session and the eligible accounts, with earlier accounts first. Quota appears as it is read. [The page](visual-identity.md#sessions) | `A` on a session opens it. Enter continues the same session on that account. Esc returns to the session row |
+| Continue on another account | **Built.** Every session, newest first, with the same columns as All sessions. [The pages](visual-identity.md#sessions) | Enter (Choose account) or `A` on a session opens the account picker. Back or Esc returns to the Continue on another account entry on Start |
+| Account picker | **Built.** The session and the eligible accounts, with earlier accounts first. Quota appears as it is read | Enter continues the same session on that account. Back or Esc returns to the selected session row |
 | New session | First the Guardian, then the account when a choice is needed | **Built.** A Guardian can be created here. Without any accounts, the page shows the command that adds one. The command stays in the terminal after the page closes |
 | Guardians | **Built.** Names, duties and newest session activity from the Guardian report | Enter opens the selected Guardian or asks for its duty if its identity record is missing. `R` renames it and `X` asks to delete it. **+ New Guardian** asks the same identity questions as New session and returns to the list |
 | Limits | **Built.** The quota table, with a fixed title while loading and scrolling | Up and Down scroll. Enter or Esc goes back, including while the page is loading |
 | Status | **Built.** [Legion system health](visual-identity.md#status) includes accounts, channel connections, the local container engine and workers | F5 or Refresh reads again. Enter on an item with a problem [opens its fix](#problems-and-their-fixes) |
-| Dashboard | **Built.** [What is being worked on](dashboard.md), by Guardian or by project, with live updates | Arrows move through the list, widgets and rows. Left and Right also move along the Goal timeline. Enter opens an entry or its details. Esc closes details, returns to All work or goes back |
+| Dashboard | **Built.** [What is being worked on](dashboard.md), by Guardian or by project, with live updates | Arrows move through the list, widgets and rows. Left and Right also move along a goal timeline. Enter opens an entry or its details. In details with work item rows, Up and Down move between rows, Enter opens the selected item in the same panel, and Page Up and Page Down scroll. Esc goes back through the details, from Goals or Backlog to its project, or to All work |
 | One Guardian | **Built.** Name and previews of character and notes, full duties, then Actions. A damaged Guardian shows the file problem and the fix below it | Enter changes the name or opens the [text page](#the-text-page). `R` also edits a duty. `X` asks to delete a duty. On the only duty it says that a Guardian needs at least one. **+ Add a duty** opens an empty editor. Actions includes **Delete this Guardian** |
 | Channels | **Built** for own programs and [installed skills](post.md#a-channel-from-a-skill). Each channel shows its topics, their purpose and what needs the owner | Open a channel or a topic. Connect a channel. [The pages](visual-identity.md#connecting-a-channel) |
 | One channel | **Built.** Its ID and name, its topics, [its menu](post.md#the-menu) when it has one, its state, messages and changes that failed, and the full list of its [capabilities](post.md#capabilities) | Change its name, add a topic, add or open a menu item, switch the mode when the channel has both, send a test message to one place, edit a skill channel's [Options](post.md#changing-a-skill-channels-options), change the key of an own program, delete it |
 | One menu item | **Built.** Its command, description, action and, for Message, the prepared text | Enter changes one of them. The text opens on [the text page](#the-text-page). [The page](visual-identity.md#connecting-a-channel) |
 | One topic | **Built.** Its name first, then what it is used for and the settings of that purpose | See [what a topic is for](post.md#what-a-topic-is-for) |
 | Inbox | **Built.** The [letters that need the owner](post.md#letters-that-need-the-owner) first, each with the reason. Show all adds the other new and taken letters, with who took them. Finished letters lists the [time they are kept](post.md#looking-back), filtered by days, Guardian and repository | Give it to a Guardian, put it back or delete it. Delete all finished letters. [The pages](visual-identity.md#inbox). See [the life of a letter](post.md#the-life-of-a-letter) |
-| Options | **Built.** The [options of each tool](tool-roles.md#options), grouped by role, and [how long finished letters are kept](post.md#looking-back), each with its present value. The current choice says what it does. [The page](visual-identity.md#options) | Enter changes the value. Esc goes back |
+| Options | **Built.** The [options of each tool](tool-roles.md#options), grouped by role, [how long finished letters are kept](post.md#looking-back), and the [service port](service.md#the-local-door). The option help lines share one starting column. The Port row shows the saved choice. [The page](visual-identity.md#options) | Enter changes the value. For Port, enter a number from 1024 to 65535 that browsers allow, or leave it empty for Automatic. Saving restarts the service through its login entry and shows the result. Esc goes back |
 
 - **Built.** Start shows up to five sessions, pinned ones first. Earlier accounts appear under the session row. Show all opens the full list. A narrow terminal shortens the title.
 - **Built** for channel topics. A repository is entered as an absolute folder. Tab completes it, and it must exist. The page shows the [repository it belongs to](guardians.md#which-repository-a-path-belongs-to) before it saves. The page offers no repositories to choose from. Legion keeps a [list of the projects](dashboard.md#the-list-of-projects) that Guardians have read, for the dashboard. It does not search the disk.
@@ -220,8 +223,10 @@ An interactive page needs terminal input and output. Without them, use `legion -
 
 ```mermaid
 flowchart LR
-    Start --> All[All sessions]
     Start --> New[New session]
+    Start --> Switch[Continue on another account]
+    Switch -->|Back| Start
+    Start --> All[All sessions]
     Start --> Reports["Limits, Status, Dashboard, Inbox"]
     Start --> Options
     Start --> Guardians
@@ -240,6 +245,8 @@ flowchart LR
     Start & All --> Rename[Rename session]
     Start & All --> Delete[Delete confirmation]
     Start & All -->|A| Account[Choose another account]
+    Switch -->|Choose account| Account
+    Account -->|Back to session list| Switch
     Start & All -->|Saved account unavailable| Account
 ```
 
@@ -287,6 +294,8 @@ The Guardian does not redraw a table by hand. A copy of the drawing cannot conta
 **Built.** The engine uses Rich to measure terminal columns, format colour and wrap lines. The rest of Legion uses the engine's view pieces and renderer.
 
 **Built.** Interactive pages use prompt_toolkit for keys, text entry and the alternate screen. The shared renderer draws the page content.
+
+When a page or text editor closes normally, it passes keys already read to the next page. This includes a quick second Escape still held by the input parser. A page interrupted by Ctrl-C or closed by an error discards its buffered keys.
 
 ## Adding a view
 

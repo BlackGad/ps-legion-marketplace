@@ -8,6 +8,7 @@ from legion.core._home import resolve_directory, same_path
 from legion.core._plugin import packaged_skills
 from legion.core._run import CommandTimeoutError, RunResult, run_command
 from legion.core import _service_contract
+from legion.core._service_directory import ServiceDirectory
 from legion.services.installation._handover import ServiceRegistration
 
 START_SERVICE = "Start the Legion service now and at every login"
@@ -18,7 +19,8 @@ HOST_PROBE = f"""\
 from importlib.util import find_spec
 
 if (
-    find_spec("legion.host") is None
+    find_spec("legion") is None
+    or find_spec("legion.host") is None
     or find_spec("ps") is None
     or find_spec("ps.service") is None
     or find_spec("fastapi") is None
@@ -63,7 +65,7 @@ class InstalledHost:
 
     def check(self) -> Optional[int]:
         if not self.python.is_file():
-            return None
+            return NO_HOST
         result = self._run(self._command(_service_contract.CHECK))
         if result is not None and result.exit_code in (
             _service_contract.COMMAND_FAILED,
@@ -93,11 +95,20 @@ class InstalledHost:
         except (OSError, CommandTimeoutError):
             return False
         if not python.is_file():
-            return not python.parent.parent.exists()
+            absent = verb == "stop" or not python.parent.parent.exists()
+            return absent and self._service_is_stopped()
         result = self._run(self._command(verb))
         if result is not None and result.exit_code in (0, _service_contract.COMMAND_FAILED):
             return result.exit_code == 0
-        return self._host_absent()
+        return (verb == "stop" or self._host_absent()) and self._service_is_stopped()
+
+    def _service_is_stopped(self) -> bool:
+        folder = ServiceDirectory(self.home)
+        try:
+            folder.check()
+            return not folder.held()
+        except OSError:
+            return False
 
     def registration(self) -> ServiceRegistration:
         return {

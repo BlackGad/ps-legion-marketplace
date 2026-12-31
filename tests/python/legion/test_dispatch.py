@@ -144,6 +144,7 @@ class DispatchBench:
             "brief": str(root / ".legion/temp/brief-é.md"),
             "report": str(root / f".legion/temp/{id}.md"),
             "task": TASK,
+            "kind": "build",
             "intent": INTENT,
             **options,
         }
@@ -323,8 +324,6 @@ def dispatch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, request: pytest.Fi
         'if (temp / "write-without-commit").exists():\n'
         '    Path("result.txt").write_text("member result", encoding="utf-8")\n'
         '    (Path.cwd().parent / "out" / "commit.md").write_text("fixture commit\\n", encoding="utf-8")\n'
-        '    if (temp / "fail-git").exists():\n'
-        '        Path(".git/refs/heads/legion-result.lock").touch()\n'
         '    if (temp / "detach-head").exists():\n'
         '        subprocess.run(["git", "switch", "--detach", "HEAD"], check=True)\n'
         '    if (temp / "write-ignored").exists():\n'
@@ -434,11 +433,12 @@ def test_failed_spawn_logs_nothing(orchestrated_repo: DispatchBench) -> None:
     assert log.read_bytes() == before
 
 
-def test_start_entry_names_task_key(orchestrated_repo: DispatchBench) -> None:
+@pytest.mark.parametrize("key", [TASK_KEY, "20000101-000001-0000/7"])
+def test_start_entry_names_task_key(orchestrated_repo: DispatchBench, key: str) -> None:
     bench = orchestrated_repo
-    assert not bench.admit("run-1", task_key=TASK_KEY).skip
+    assert not bench.admit("run-1", task_key=key).skip
     log = json.loads((bench.repo / ".legion/temp/activity.json").read_bytes())
-    assert log["entries"][-1]["what"] == "dispatch: started run-1 for 20261217-094500-c3d4/2"
+    assert log["entries"][-1]["what"] == f"dispatch: started run-1 for {key}"
 
 
 @pytest.mark.parametrize("unreadable_log", [False, True], ids=["recorded", "warning"])
@@ -476,7 +476,13 @@ def test_activity_bridge_shows_dispatch_start_collect_and_close(orchestrated_rep
     bench = orchestrated_repo
     initial = json.loads((bench.repo / ".legion/temp/activity.json").read_bytes())["entries"][-1]["tag"]
     assert not bench.admit("run-1").skip
+    with sqlite3.connect(_home.dispatch_journal(bench.home)) as db:
+        db.execute("UPDATE dispatches SET request = json_remove(request, '$.kind') WHERE id = 'run-1'")
+    with pytest.raises(DispatchError, match="exists with other inputs"):
+        bench.admit("run-1")
+    assert progress(bench.home, "run-1").startswith("skipped ")
     assert bench.wait("run-1").returncode == 0
+    assert collect_run(Stores(bench.home), "run-1", fixture_caller(bench.home)).state == "settled"
     monkeypatch.chdir(bench.repo)
     cli = CliRunner()
     assert cli.invoke(main, ["--home", str(bench.home), "mcp", "dispatch", "-p", "action", "close", "-p", "id", "run-1"]).exit_code == 0
@@ -862,6 +868,7 @@ def test_dispatch_runs_each_tool_and_persists_evidence(dispatch: DispatchBench, 
             "worktree": str(dispatch.worktree),
             "brief": str(dispatch.temp / "brief-é.md"),
             "task": TASK,
+            "kind": "build",
             "intent": INTENT,
             "report": receipt["report"],
             "stdout": receipt["stdout"],
@@ -882,7 +889,7 @@ def test_dispatch_runs_each_tool_and_persists_evidence(dispatch: DispatchBench, 
         assert started
 
 
-@pytest.mark.parametrize("end", ["done", "check-fails", "member-fails", "stopped", "git-fails", "detached", "usage-limit"])
+@pytest.mark.parametrize("end", ["done", "check-fails", "member-fails", "stopped", "missing-copy", "detached", "usage-limit"])
 def test_legion_brings_back_a_limited_members_changes(dispatch: DispatchBench, end: str, monkeypatch: pytest.MonkeyPatch) -> None:
     settings = _home.settings_path(dispatch.home)
     data = json.loads(settings.read_text(encoding="utf-8"))
@@ -897,7 +904,7 @@ def test_legion_brings_back_a_limited_members_changes(dispatch: DispatchBench, e
     elif end == "usage-limit":
         (dispatch.temp / "emit-err").write_text("ERROR: You've hit your usage limit.\n", encoding="utf-8")
     else:
-        trigger = {"check-fails": "sandbox-failure", "member-fails": "fail-member", "stopped": "stop-after-write", "git-fails": "fail-git", "detached": "detach-head"}[end]
+        trigger = {"check-fails": "sandbox-failure", "member-fails": "fail-member", "stopped": "stop-after-write", "missing-copy": "stop-after-write", "detached": "detach-head"}[end]
         (dispatch.temp / trigger).touch()
     admitted = head(dispatch)
     dispatch.start("limited", tool="codex")
@@ -906,6 +913,11 @@ def test_legion_brings_back_a_limited_members_changes(dispatch: DispatchBench, e
         if end == "stopped":
             dispatch.wait_for_file(dispatch.temp / "member-wrote")
             marker.touch()
+        if end == "missing-copy":
+            dispatch.wait_for_file(dispatch.temp / "member-wrote")
+            (private,) = dispatch.private.parent.glob("commit-*")
+            (private / ".git/index").unlink()
+            (dispatch.temp / "stop-after-write").unlink()
         result = dispatch.wait("limited")
     finally:
         marker.unlink(missing_ok=True)
@@ -922,10 +934,12 @@ def test_legion_brings_back_a_limited_members_changes(dispatch: DispatchBench, e
         assert not dispatch.private.exists()
         assert not (dispatch.temp / "starts").exists()
         return
-    if end == "done":
+    eventually(lambda: not list(dispatch.private.parent.glob("commit-*")), "the supervisor removed its temporary Git copy")
+    if end in {"done", "detached"}:
         assert result.returncode == 0, result.stdout
-        assert check["uv_cache"] == str(cache)
-        assert _home.resolve_directory(cache).as_posix() in next(arg for arg in check["args"] if arg.startswith("sandbox_workspace_write.writable_roots="))
+        if end == "done":
+            assert check["uv_cache"] == str(cache)
+            assert _home.resolve_directory(cache).as_posix() in next(arg for arg in check["args"] if arg.startswith("sandbox_workspace_write.writable_roots="))
         assert git(dispatch.worktree, "rev-list", "--count", f"{admitted}..HEAD") == "1"
         assert git(dispatch.worktree, "log", "-1", "--format=%s") == "fixture commit"
         assert (dispatch.worktree / "result.txt").read_text(encoding="utf-8") == "member result"
@@ -934,8 +948,9 @@ def test_legion_brings_back_a_limited_members_changes(dispatch: DispatchBench, e
         assert head(dispatch) == admitted
         report = dispatch.temp / "limited.md"
         bundle = _journal.unimported_bundle(report, "limited")
-        if end in ("git-fails", "detached"):
-            assert ("legion-result.lock" if end == "git-fails" else "the member left its branch") in result.stdout
+        if end == "missing-copy":
+            assert "Legion's Git folder is missing or damaged." in result.stdout
+            assert "without running Git there." in result.stdout
             assert str(dispatch.private / "repo") in result.stdout
             assert (dispatch.private / "repo" / "result.txt").read_text(encoding="utf-8") == "member result"
         else:
@@ -949,6 +964,32 @@ def test_legion_brings_back_a_limited_members_changes(dispatch: DispatchBench, e
     assert record["member_temp"] == [str(dispatch.private / "tmp"), str(dispatch.private / "tmp"), True]
     assert record["dotnet_telemetry"] == "1"
     assert check["args"][: check["args"].index("sandbox")] == record["args"][: record["args"].index("exec")]
+
+
+def test_limited_admission_plans_once_with_caches(dispatch: DispatchBench, monkeypatch: pytest.MonkeyPatch) -> None:
+    settings = _home.settings_path(dispatch.home)
+    data = json.loads(settings.read_text(encoding="utf-8"))
+    data["member_mode"] = "Limited"
+    settings.write_text(json.dumps(data), encoding="utf-8")
+    cache = dispatch.home.parent / "uv-cache"
+    cache.mkdir()
+    monkeypatch.setenv("UV_CACHE_DIR", str(cache))
+    member_triggers(dispatch, "write-without-commit")
+    plans = []
+    run = subprocess.run
+
+    def record_plans(command: list[str], **kwargs: Any) -> subprocess.CompletedProcess[Any]:
+        if str(command[-1]).endswith("member.py"):
+            plans.append(json.loads(kwargs["input"]))
+        return run(command, **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", record_plans)
+    dispatch.admit("limited", tool="codex")
+    result = dispatch.wait("limited")
+
+    assert result.returncode == 0, result.stdout
+    assert len(plans) == 1
+    assert str(_home.resolve_directory(cache)) in plans[0]["writable"]
 
 
 @pytest.mark.parametrize("configured", [False, True])
@@ -1029,7 +1070,8 @@ def test_limited_copilot_member_reads_inputs_and_legion_commits_on_top(dispatch:
     assert record["git_signing_override"] == ["1", "commit.gpgsign", "false"]
     assert record["inbox_files"]["input.txt"][0] == b"fixture attachment".hex()
     assert "This is a Limited run." in record["brief"]
-    assert git(dispatch.worktree, "log", "--format=%s", f"{admitted}..HEAD").splitlines() == ["fixture follow-up", "member result"]
+    assert git(dispatch.worktree, "log", "--format=%s", f"{admitted}..HEAD").splitlines() == ["fixture follow-up"]
+    assert git(dispatch.worktree, "show", "HEAD:result.txt") == "member result"
     assert git(dispatch.worktree, "show", "HEAD:follow-up.txt") == "later change"
     assert "Legion makes the commit" in record["brief"]
     assert (dispatch.temp / "limited.md").read_text(encoding="utf-8") == "member report"
@@ -1130,6 +1172,7 @@ def test_concurrent_repeat_and_changed_inputs(dispatch: DispatchBench) -> None:
     unlink_when_released(dispatch.temp / "brief-é.md")
     with dispatch.connect() as connection:
         assert dispatch.start("same", connection=connection)["skip"]
+        dispatch.refuse("same", "exists with other inputs", kind="plan", connection=connection)
         dispatch.refuse("same", "exists with other inputs", model="other", connection=connection)
         dispatch.refuse("same", "exists with other inputs", intent="Review the existing dashboard output.", connection=connection)
         _home.settings_path(dispatch.home).unlink()
@@ -2538,7 +2581,9 @@ def test_remote_admission_records_the_plan_and_repeats_without_ssh(dispatch: Dis
     account = {"state": "ok", "tool": "codex"}
     remote_dispatch.add("build-box", legion=f"import json, sys\nprint(json.dumps({hello!r} if sys.argv[2] == 'hello' else {account!r}))\n")
     request = Request.model_validate(dispatch.arguments("remote", account="codex-one"))
-    receipt = start(Stores(dispatch.home), request, fixture_caller(dispatch.home))
+    # Leave the runner pending so its SSH calls cannot enter the admission log.
+    with external_dispatch("spawner", f"started {os.getpid()}"):
+        receipt = start(Stores(dispatch.home), request, fixture_caller(dispatch.home))
     assert receipt.guest_check_pending
     assert not receipt.skip
     assert receipt.fallback == str(request.report) + ".last.md"

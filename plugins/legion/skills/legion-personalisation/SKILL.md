@@ -16,6 +16,7 @@ Never read, print, log or store credentials or token files. The owner enters cre
 Read the owner's settings and notes and follow the [Guardian profile and communication rules](references/communication.md) before acknowledging the owner or applying another Legion skill. Use the overseer's [context pack rule](../legion-overseer/SKILL.md#follow-pack) when a pack is supplied.
 
 For decisions, use [Questions and replies](references/communication.md#questions-and-replies). Use plain messages so the session can handle background results and owner messages while waiting.
+In texts for the owner, call the people who check the work “fresh eyes”.
 
 ### Channel letters
 

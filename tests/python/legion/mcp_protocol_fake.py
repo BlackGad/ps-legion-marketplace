@@ -27,6 +27,7 @@ TOOLS = {
     "inbox",
     "inbox_write",
     "inbox_owner",
+    "artifacts",
 }
 
 
@@ -71,7 +72,7 @@ class Connection:
         self.send("notifications/initialized")
         self.send("tools/list", request=2)
         tools = self.receive(2)["result"]["tools"]
-        assert {tool["name"] for tool in tools} == TOOLS
+        assert {tool["name"] for tool in tools} - {"story"} == TOOLS
 
     def eof(self) -> None:
         assert self.process.stdin is not None

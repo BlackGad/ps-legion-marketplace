@@ -26,7 +26,12 @@ This document says how Codex CLI does what Legion needs from a tool. The needs a
 | Rules of the repository | It reads `AGENTS.md`. It does not follow imports, so Legion gives the imported rules with the context |
 | The start hook | `SessionStart`. It gives the call ID to the model and records the chat's ID, also after a chat was shortened |
 | The turn end | The `Stop` hook. It can keep the turn open with a reminder |
+| A cancelled turn | The `Interrupt` hook |
 | News from a run | No notice. The Guardian waits in the foreground for a limited time |
+
+Codex runs the `async` prompt hook from [0.148.0](https://github.com/openai/codex/releases/tag/rust-v0.148.0) ([hooks](https://learn.chatgpt.com/docs/hooks#run-hooks-in-the-background)); [0.147.0](https://github.com/openai/codex/blob/rust-v0.147.0/codex-rs/hooks/src/engine/discovery.rs) skips that hook and still loads the rest of the file.
+
+Codex added the `Interrupt` hook in [0.150.0](https://github.com/openai/codex/releases/tag/rust-v0.150.0); 0.148 and 0.149 ignore the entry ([their hook settings](https://github.com/openai/codex/blob/rust-v0.149.0/codex-rs/config/src/hook_config.rs#L35)).
 
 The start script puts `resume <id>` first when continuing a chat, then the owner's arguments and the prompt.
 
@@ -85,6 +90,10 @@ codex <settings without Legion's server> exec resume [-m <model>]
 
 **Built.** The choice [Limited](safety.md) for local members on Windows, macOS and Linux. It applies to new and continued sessions.
 
+The write restrictions below apply to the member's checkout. See [how Legion commits a Limited build](safety.md#how-it-works).
+
+Legion leaves reads and network access available.
+
 ```text
 codex <settings without Legion's server> -c sandbox_mode="workspace-write"
       -c approval_policy="never" -c windows.sandbox="mxc"
@@ -106,7 +115,7 @@ Before starting the member, Legion runs `codex` with the same `-c` settings and 
 
 On macOS and Linux the launch uses `sandbox_workspace_write.exclude_slash_tmp=true` in place of `windows.sandbox` and checks with `sandbox -- /usr/bin/true`. Legion sets the run temp and selected cache paths in the environment on each system.
 
-Real Limited runs also work on Ubuntu 24.04. See the [Linux requirements](../reference.md#limited-on-linux). Codex marks this Windows mode as under development. It needs a recent Windows 11. **Not tried:** macOS and Windows without this mode.
+Real Limited runs also work on Ubuntu 24.04 without additional system tools. Codex marks this Windows mode as under development. It needs a recent Windows 11. **Not tried:** macOS and Windows without this mode.
 
 ## In the desktop app
 
