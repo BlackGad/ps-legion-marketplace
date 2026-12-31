@@ -10,6 +10,7 @@ from time import monotonic
 
 import psutil
 import pytest
+from powershell_test import powershell_test_command
 from ps.service import Service
 from waiting import WaitTimeoutError, eventually
 
@@ -49,7 +50,7 @@ def login_state(env: dict[str, str], home: Path) -> str:
     name = f"org.legion.host.{repo_key(resolve_directory(home)).rsplit('-', 1)[-1]}"
     if sys.platform == "win32":
         script = f"""Get-ScheduledTask -TaskName '{name}.*' | ForEach-Object {{ "State: $($_.State)"; "LastTaskResult: $(($_ | Get-ScheduledTaskInfo).LastTaskResult)" }}"""
-        command, field = ["powershell.exe", "-NoProfile", "-Command", script], r"(State|LastTaskResult): "
+        command, field = ["powershell.exe", "-NoProfile", "-Command", powershell_test_command(script)], r"(State|LastTaskResult): "
     elif sys.platform == "darwin":
         # The job's own fields sit one tab in; its environment sits deeper.
         command, field = ["/bin/launchctl", "print", f"gui/{os.getuid()}/{name}"], r"\t(state|last exit code|runs) = "

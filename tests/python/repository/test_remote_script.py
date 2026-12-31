@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 from conftest import REPO, Fence
+from powershell_test import powershell_test_command
 from remote_script_harness import HARNESS
 
 REMOTE_SCRIPT = REPO / "remote.ps1"
@@ -13,13 +14,12 @@ WINDOWS_ONLY = pytest.mark.skipif(sys.platform != "win32", reason="Requires Wind
 
 
 def run_powershell(runtime: str, fence: Fence, *args: str) -> str:
-    env = {**os.environ, "REMOTE_SCRIPT": str(REMOTE_SCRIPT), "PSModuleAnalysisCachePath": str(fence.home / "module-cache")}
-    if Path(runtime).name.lower() == "powershell.exe":
-        env["PSModulePath"] = str(Path(os.environ["SYSTEMROOT"]) / "System32/WindowsPowerShell/v1.0/Modules")
+    if args[0] == "-Command":
+        args = ("-Command", powershell_test_command(args[1]))
     done = subprocess.run(
         [runtime, "-NoProfile", "-NonInteractive", *args],
         cwd=fence.home,
-        env=env,
+        env={**os.environ, "REMOTE_SCRIPT": str(REMOTE_SCRIPT)},
         capture_output=True,
         text=True,
         timeout=120,

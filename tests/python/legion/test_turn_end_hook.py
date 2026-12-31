@@ -15,6 +15,7 @@ import pytest
 from click.testing import CliRunner
 from dispatch_fakes import reserve
 from launch_fakes import read_contexts, seed_guardian
+from powershell_test import powershell_test_command
 from legion.cli import main
 from legion.core._home import settings_path
 from legion.core._launch_record import (
@@ -86,7 +87,7 @@ def run_command(
     if key in ("commandWindows", "powershell"):
         if sys.platform != "win32":
             pytest.skip("Windows manifest command")
-        args = [str(next(iter(powershells().values()))), "-NoProfile", "-Command", COMMANDS[key]]
+        args = [str(next(iter(powershells().values()))), "-NoProfile", "-Command", powershell_test_command(COMMANDS[key])]
     else:
         args = [str(next(iter(posix_shells().values()))), "-c", COMMANDS[key]]
     stdin = json.dumps({"cwd": str(repo), **event})

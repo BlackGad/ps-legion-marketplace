@@ -354,7 +354,7 @@ class Runner:
         self.state: dict[str, Any] = {}
         self.log: list[str] = []
         self.env = os.environ.copy()
-        for name in ("LEGION_HOME", "LEGION_ROLE", "LEGION_TASK", "UV_INSTALL_DIR", "XDG_BIN_HOME"):
+        for name in ("LEGION_HOME", "LEGION_ROLE", "LEGION_TASK", "UV_INSTALL_DIR", "XDG_BIN_HOME", "PSModuleAnalysisCachePath"):
             self.env.pop(name, None)
         self.env.update(
             {
@@ -363,13 +363,14 @@ class Runner:
                 "NO_COLOR": "1",
                 "LEGION_TEST_USER_PATH_FILE": str(self.work / "user-path.txt"),
                 "LEGION_TEST_NO_LOGIN_START": "1",
-                "PSModuleAnalysisCachePath": str(self.work / "ps-module-cache"),
                 "UV_TOOL_DIR": str(self.tool_dir),
                 "UV_TOOL_BIN_DIR": str(self.uv.parent),
                 "UV_CACHE_DIR": str(self.home / "uv-cache"),
                 "UV_PYTHON_DOWNLOADS": "never",
             }
         )
+        if WINDOWS:
+            self.env["LOCALAPPDATA"] = str(self.work)
         self.client_path = client_path if client_path is not None else self.env["PATH"]
         self.base_path = self.uv_path(self.client_path)
         self.env["PATH"] = self.base_path
@@ -602,6 +603,7 @@ class Runner:
 
     def bootstrap(self, repeat: bool) -> str:
         if sys.platform == "win32":
+            # Exercise the owner's direct launch with PowerShell's default cache in the disposable workspace.
             output = self.run(["powershell.exe", "-NoProfile", "-File", str(self.checkout / "install.ps1"), "-DryRun", "-HomeRoot", str(self.home)])
         else:
             output = self.run(["sh", str(self.checkout / "install.sh"), "--dry-run"])

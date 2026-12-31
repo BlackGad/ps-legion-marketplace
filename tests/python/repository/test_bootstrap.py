@@ -22,6 +22,7 @@ from pathlib import Path
 import pytest
 from bootstrap_harness import HARNESS
 from conftest import REPO, Fence
+from powershell_test import powershell_test_command
 
 BOOTSTRAP = REPO / "install.ps1"
 SHELL_BOOTSTRAP = REPO / "install.sh"
@@ -34,11 +35,6 @@ WINDOWS_ONLY = pytest.mark.skipif(not ON_WINDOWS, reason="Windows PowerShell 5.1
 POSIX_ONLY = pytest.mark.skipif(ON_WINDOWS, reason="install.sh runs on macOS and Linux")
 
 
-@pytest.fixture(autouse=True)
-def confine_powershell_cache(fence: Fence, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("PSModuleAnalysisCachePath", str(fence.home / "module-cache"))
-
-
 @pytest.fixture(params=["pwsh", pytest.param("powershell", marks=WINDOWS_ONLY)])
 def runtime(request: pytest.FixtureRequest) -> str:
     if request.param == "pwsh":
@@ -46,13 +42,6 @@ def runtime(request: pytest.FixtureRequest) -> str:
     legacy = shutil.which("powershell.exe")
     assert legacy, "Windows PowerShell 5.1 (powershell.exe) is required for bootstrap tests"
     return legacy
-
-
-def windows_powershell_environment() -> dict[str, str]:
-    # Supplies the stock module folder, so an inherited or per-user module path does not change what 5.1 loads.
-    # It does not control every folder 5.1 searches.
-    modules = Path(os.environ["SYSTEMROOT"]) / "System32/WindowsPowerShell/v1.0/Modules"
-    return {**os.environ, "PSModulePath": str(modules)}
 
 
 class Scratch:
@@ -130,7 +119,7 @@ class Scratch:
         return [runtime, "-NoProfile", "-File", str(self.harness), "-Installer", str(BOOTSTRAP), "-Mode", mode, "-Scratch", str(self.root), "-Archive", str(self.zip)]
 
     def run(self, runtime: str, mode: str, *, uv_on_path: bool = True) -> "Result":
-        env = windows_powershell_environment() if runtime.lower().endswith("powershell.exe") else dict(os.environ)
+        env = dict(os.environ)
         if uv_on_path:
             env["PATH"] = str(self.bin) + os.pathsep + env["PATH"]
         # Closed standard input: the bootstrap must never wait on it.
@@ -257,10 +246,13 @@ def test_packaged_bootstraps_match_root() -> None:
 def test_windows_worker_truncated_script_does_not_enter_guard(runtime: str, scratch: Scratch) -> None:
     text = BOOTSTRAP.read_text(encoding="utf-8")
     script = scratch.root / "payload.ps1"
+    invoke = f"& ./{script.name} -HomeRoot $PWD.Path -Identity {WORKER_ID} -Intent verify -DryRun"
+    exit_with_result = "$succeeded = $?; if ($null -ne $LASTEXITCODE) { exit $LASTEXITCODE }; if (-not $succeeded) { exit 1 }"
+    command = powershell_test_command(f"{invoke}; {exit_with_result}")
     for end in (len(text), len(text) // 2, len(text) - 2, len(text) - 1):
         script.write_text(text[:end], encoding="utf-8")
         done = subprocess.run(
-            [runtime, "-NoProfile", "-NonInteractive", "-File", str(script), "-HomeRoot", str(scratch.root), "-Identity", WORKER_ID, "-Intent", "verify", "-DryRun"],
+            [runtime, "-NoProfile", "-NonInteractive", "-Command", command],
             cwd=scratch.root,
             env={**os.environ, "PATH": str(scratch.tmp), "UV_INSTALL_DIR": str(scratch.tmp), "XDG_BIN_HOME": str(scratch.tmp)},
             input="",
@@ -281,7 +273,9 @@ def test_windows_worker_truncated_script_does_not_enter_guard(runtime: str, scra
 def test_bootstrap_parses_and_stays_plain(runtime: str) -> None:
     # Parsed by each PowerShell: Windows PowerShell 5.1 must accept install.ps1 as written.
     command = "$e = $null; $null = [Management.Automation.Language.Parser]::ParseFile($env:BOOTSTRAP, [ref]$null, [ref]$e); $e.Count"
-    done = subprocess.run([runtime, "-NoProfile", "-Command", command], env={**os.environ, "BOOTSTRAP": str(BOOTSTRAP)}, capture_output=True, text=True, timeout=TIMEOUT, check=False)
+    done = subprocess.run(
+        [runtime, "-NoProfile", "-Command", powershell_test_command(command)], env={**os.environ, "BOOTSTRAP": str(BOOTSTRAP)}, capture_output=True, text=True, timeout=TIMEOUT, check=False
+    )
     assert done.stdout.strip() == "0", done.stdout + done.stderr
     shell = SHELL_BOOTSTRAP.read_text(encoding="utf-8")
     assert not re.search("pwsh|PowerShell", shell, re.IGNORECASE), "install.sh never mentions PowerShell"

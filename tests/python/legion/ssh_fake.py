@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
 from fake_log import append_json_line
+from powershell_test import powershell_test_encoded_command
 
 # The fixture builders are called from importing test modules.
 if TYPE_CHECKING or __name__ != "__main__":
@@ -145,7 +146,14 @@ def sshd_environment(home: Path, bin: Path, system_temp: str) -> dict[str, str]:
     if sys.platform == "win32":
         system = os.environ["SYSTEMROOT"]
         windows_paths = [rf"{system}\System32", rf"{system}\System32\WindowsPowerShell\v1.0", system]
-        return {"PATH": os.pathsep.join([*paths, *windows_paths]), "USERPROFILE": str(home), "SYSTEMROOT": system, "TEMP": system_temp, "TMP": system_temp}
+        return {
+            "PATH": os.pathsep.join([*paths, *windows_paths]),
+            "USERPROFILE": str(home),
+            "LOCALAPPDATA": str(home.parent),
+            "SYSTEMROOT": system,
+            "TEMP": system_temp,
+            "TMP": system_temp,
+        }
     return {"PATH": os.pathsep.join([*paths, "/usr/bin", "/bin"]), "HOME": str(home), "TMPDIR": system_temp}
 
 
@@ -317,7 +325,8 @@ def worker_call(state: Path, args: list[str]) -> int:
         return 0
     home = state / "workers" / alias / "home"
     if words[:4] == ["powershell.exe", "-NoProfile", "-NonInteractive", "-EncodedCommand"] and SYSTEM == "windows":
-        return run_line(words, home, sshd_environment(home, home.parent / "bin", (state / "system-temp").read_text(encoding="utf-8")), drop_reply=False)
+        command = [*words[:-1], powershell_test_encoded_command(words[-1])]
+        return run_line(command, home, sshd_environment(home, home.parent / "bin", (state / "system-temp").read_text(encoding="utf-8")), drop_reply=False)
     if len(words) < 3 or words[0] not in PROGRAMS or words[1] != "_remote" or not all(WORD.fullmatch(word) for word in [alias, *words[2:]]):
         return reject(state, "fake ssh: operand is not a plain word")
     verb = words[2]
