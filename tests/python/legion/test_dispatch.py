@@ -20,7 +20,6 @@ from uuid import UUID
 import psutil
 import pytest
 from click.testing import CliRunner
-from conftest import run_to_exit
 from app_fakes import make_link
 from dispatch_fakes import MEMBER_INBOX_RECORD, external_dispatch, reserve
 from fake_cli import write_shim
@@ -208,7 +207,7 @@ class DispatchBench:
             row = _journal.get(self.home, id)
             return row is None or not _journal.cleaning(row)
 
-        eventually(settled, f"dispatch {id} runner to finish cleanup", timeout=20)
+        eventually(settled, f"dispatch {id} runner to finish cleanup")
 
     @contextmanager
     def held_dispatch(self, id: str, connection: Connection) -> Iterator[dict[str, Any]]:
@@ -2053,9 +2052,9 @@ def test_active_build_and_second_runner_then_resume(dispatch: DispatchBench) -> 
         assert dispatch.wait("first", "0").returncode == 5
         dispatch.refuse("blocked", "first", connection=connection)
     dispatch.wait_for_start()
-    second = run_to_exit(dispatch.cli("_dispatch-run", "first"), "the second dispatch runner to exit")
+    second = invoke(dispatch.cli("_dispatch-run", "first"), timeout=120)
     assert second.returncode == 0, second.stderr
-    assert b"claim" in second.stderr
+    assert "claim" in second.stderr
     (dispatch.temp / "hold").unlink()
     assert dispatch.wait("first").returncode == 0
     (dispatch.temp / "fail").touch()

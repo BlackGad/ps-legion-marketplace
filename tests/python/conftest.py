@@ -3,36 +3,21 @@ import json
 import os
 import shutil
 import socket
-import subprocess
 import sys
 import tempfile
 from collections.abc import Buffer, Iterator
-from concurrent.futures import ThreadPoolExecutor
-from contextlib import ExitStack
 from contextvars import ContextVar
+from itertools import islice
 from pathlib import Path
 from typing import NoReturn, Optional
 
 import pytest
-from waiting import eventually
 
 if sys.platform == "win32":
     import winreg
 
 REPO = Path(__file__).resolve().parents[2]
 CLEARED_ENVIRONMENT = ("LEGION_ROLE", "LEGION_TASK", "LEGION_HOME", "LEGION_LAUNCH_ID", "PYTHONSTARTUP", "PYTHONUSERBASE", "CODEX_THREAD_ID", "LEGION_TEST_SERVICE_LOOPBACK")
-
-
-def run_to_exit(command: list[str], condition: str, *, creationflags: int = 0) -> subprocess.CompletedProcess[bytes]:
-    with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, creationflags=creationflags) as child, ThreadPoolExecutor(1) as drain:
-        output = drain.submit(child.communicate)
-        try:
-            eventually(output.done, condition)
-        finally:
-            if not output.done():
-                child.kill()
-        stdout, stderr = output.result()
-        return subprocess.CompletedProcess(command, child.returncode, stdout, stderr)
 
 
 # The real user PATH is read only here: value and value type, or None when missing.
@@ -55,7 +40,6 @@ def refuse_registry_write(*_args: object) -> None:
 class Fence:
     def __init__(self, root: Path) -> None:
         self.root = root
-        self.writers = ExitStack()
         self.home = root / "home"
         self.home.mkdir()
         self.config_environments = config_environments()
@@ -78,15 +62,12 @@ class Fence:
 
     def remove(self, base: Path) -> None:
         assert self.root.resolve().is_relative_to(base.resolve()), "Unsafe fence cleanup"
-        shutil.rmtree(self.root)
-
-    def finish(self, base: Path) -> None:
-        # Close owned writers while their configuration still points into the fence.
-        self.writers.close()
         try:
-            self.check()
-        finally:
-            self.remove(base)
+            shutil.rmtree(self.root)
+        except OSError as error:
+            remaining = ", ".join(path.relative_to(self.root).as_posix() for path in islice(self.root.rglob("*"), 20))
+            error.add_note(f"Paths left in the fence: {remaining or '(none found)'}")
+            raise
 
 
 def config_environments() -> list[str]:
@@ -183,7 +164,10 @@ def fence(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPa
     try:
         yield fence
     finally:
-        fence.finish(base)
+        try:
+            fence.check()
+        finally:
+            fence.remove(base)
 
 
 @pytest.fixture

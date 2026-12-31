@@ -21,7 +21,7 @@ import psutil
 import pytest
 from click.testing import CliRunner
 from app_fakes import make_link
-from conftest import REPO, run_to_exit
+from conftest import REPO
 from container_fakes import FAKE_DOCKER, Containers, _script
 from dispatch_fakes import hold_attachment_open, reserve
 from launch_fakes import fixture_caller
@@ -1340,7 +1340,8 @@ def test_stock_guest_reports_the_checkout_error_kind(packaged_guest: Path, tmp_p
 
     assert result.returncode != 0
     lines = result.stderr.decode().splitlines()
-    kind = "FileExistsError" if blocked == "repo" else "AtomicWriteError"
+    staged_error = "PermissionError" if sys.platform == "win32" else "IsADirectoryError"
+    kind = "FileExistsError" if blocked == "repo" else staged_error
     assert re.fullmatch(rf"checkout-error: {kind} \[Errno [0-9]+\]", lines[0])
     assert lines[-1].endswith(": could not stage the run")
     assert str(root / blocked) not in result.stderr.decode()
@@ -1964,13 +1965,6 @@ def test_contained_preserves_tool_failure_and_does_not_import(dispatch: Dispatch
     assert not list(containers.state.glob("*.container"))
 
 
-def collect_after_stop(dispatch: DispatchBench) -> str:
-    try:
-        return collect_run(Stores(dispatch.home), "boxed", fixture_caller(dispatch.home)).message
-    except DispatchError as error:
-        raise AssertionError(f"collect after Docker stop: {type(error).__name__}: {error}") from error
-
-
 def test_contained_stop_failure_prevents_host_collection(dispatch: DispatchBench, containers: Containers) -> None:
     configure_guest(dispatch)
     (containers.state / "fail-stop").touch()
@@ -1983,8 +1977,8 @@ def test_contained_stop_failure_prevents_host_collection(dispatch: DispatchBench
     assert git(dispatch.worktree, "log", "-1", "--format=%s") == "initial"
     assert len(list(containers.state.glob("*.container"))) == 1
     (containers.state / "fail-stop").unlink()
-    collected = collect_after_stop(dispatch)
-    assert collected == "collected: dispatch boxed", f"collect after Docker stop: {collected}"
+    collected = collect_run(Stores(dispatch.home), "boxed", fixture_caller(dispatch.home))
+    assert collected.message == "collected: dispatch boxed"
     assert (dispatch.temp / "boxed.md").read_text(encoding="utf-8") == "guest report\n"
 
 
@@ -2056,8 +2050,8 @@ def test_contained_collect_recovers_after_host_runner_dies(dispatch: DispatchBen
         assert not spool.exists()
         assert collect_run(Stores(dispatch.home), "boxed", fixture_caller(dispatch.home), abandon=True).message == "abandoned: dispatch boxed; Docker cleanup done"
         return
-    collected = collect_after_stop(dispatch)
-    assert collected == "collected: dispatch boxed", f"collect after Docker stop ({pause}): {collected}"
+    collected = collect_run(Stores(dispatch.home), "boxed", fixture_caller(dispatch.home))
+    assert collected.message == "collected: dispatch boxed"
     assert (dispatch.temp / "boxed.md").read_text(encoding="utf-8") == "guest report\n"
     row = _journal.get(dispatch.home, "boxed")
     assert row is not None
@@ -2565,9 +2559,11 @@ clock.monotonic = lambda: 10.0
 sys.argv = [sys.argv[1], "probe", "a" * 32, str(time() + int(sys.argv[3])), "/usr/local/bin/" + sys.argv[2]]
 runpy.run_path(sys.argv[0], run_name="__main__")
 """
-    result = run_to_exit(
+    result = subprocess.run(
         [sys.executable, "-I", "-B", "-c", driver, str(packaged_guest), tool, str(seconds)],
-        "the packaged guest reader to exit",
+        capture_output=True,
+        timeout=120,
+        check=False,
         creationflags=hidden_creation_flags(),
     )
     if seconds < 0:

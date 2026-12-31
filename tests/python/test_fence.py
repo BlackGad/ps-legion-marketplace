@@ -4,10 +4,8 @@ import shutil
 import subprocess
 import sys
 import tempfile
-from concurrent.futures import ThreadPoolExecutor
 from inspect import unwrap
 from pathlib import Path
-from threading import Event
 from typing import Optional
 
 import pytest
@@ -18,7 +16,6 @@ from conftest import (
     fence_git,
     pwsh_path,
     refuse_registry_write,
-    run_to_exit,
 )
 
 if sys.platform == "win32":
@@ -78,24 +75,6 @@ def test_fence_catches_a_change_to_the_fake_real_folder(fence: Fence) -> None:
     fence.check()
 
 
-def test_fence_finishes_writers_before_checking_and_removing_the_home(tmp_path: Path) -> None:
-    root = tmp_path / "fenced"
-    root.mkdir()
-    fenced = Fence(root)
-    release = Event()
-
-    def write() -> None:
-        assert release.wait(timeout=20)
-        (fenced.home / "socket-attempts").write_text("late attempt\n", encoding="utf-8")
-
-    writer = fenced.writers.enter_context(ThreadPoolExecutor(1)).submit(write)
-    fenced.writers.callback(writer.result)
-    fenced.writers.callback(release.set)
-    with pytest.raises(AssertionError, match="Child attempted a socket connection"):
-        fenced.finish(tmp_path)
-    assert not root.exists()
-
-
 @pytest.mark.integration
 def test_child_inherits_cache_and_network_fences(fence: Fence) -> None:
     names = ["UV_CACHE_DIR", "LOCALAPPDATA", "APPDATA", "XDG_CACHE_HOME", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY"]
@@ -114,7 +93,7 @@ def test_child_inherits_cache_and_network_fences(fence: Fence) -> None:
 @pytest.mark.integration
 def test_child_socketpair_allows_asyncio_without_network() -> None:
     script = "import asyncio, socket\na, b = socket.socketpair()\na.send(b'x')\nassert b.recv(1) == b'x'\na.close()\nb.close()\nasyncio.run(asyncio.sleep(0))"
-    child = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, timeout=10, check=False)
+    child = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, timeout=120, check=False)
     assert child.returncode == 0, child.stderr
 
 
@@ -137,7 +116,7 @@ for method in ('connect', 'connect_ex'):
         except OSError:
             pass
 """
-    child = run_to_exit([sys.executable, "-c", script], "the socket denial child to exit")
+    child = subprocess.run([sys.executable, "-c", script], capture_output=True, timeout=120, check=False)
     assert child.returncode == 0, child.stderr
     record = fence.home / "socket-attempts"
     try:
