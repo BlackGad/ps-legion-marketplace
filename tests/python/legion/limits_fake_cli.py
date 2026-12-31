@@ -152,12 +152,12 @@ def main() -> int:
     if name == "git" and not own_setting(name, "EXIT") and not own_setting(name, "SLEEP"):
         (Path(sys.argv[2]) / ".git").mkdir()
         return 0
-    if own_setting(name, "SLEEP"):
+    if sleep_seconds := own_setting(name, "SLEEP"):
         marker = Path(setting("LOG")) / "grandchild.pid"
-        subprocess.Popen([sys.executable, "-c", SLEEPER, str(marker), "60"], start_new_session=bool(own_setting(name, "DETACH")))
+        subprocess.Popen([sys.executable, "-c", SLEEPER, str(marker), sleep_seconds], start_new_session=bool(own_setting(name, "DETACH")))
         with suppress(WaitTimeoutError):
             eventually(marker.is_file, "fake CLI grandchild PID file", timeout=20)
-        time.sleep(float(own_setting(name, "SLEEP")))  # wait-ok: model an unresponsive CLI for the configured duration
+        time.sleep(float(sleep_seconds))  # wait-ok: model an unresponsive CLI for the configured duration
     if own_setting(name, "STDOUT"):
         sys.stdout.write(Path(own_setting(name, "STDOUT")).read_text(encoding="utf-8"))
     if own_setting(name, "STDERR"):
