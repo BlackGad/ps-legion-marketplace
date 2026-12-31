@@ -1231,6 +1231,7 @@ def test_explicit_metadata_timeout_ends_process_tree(bench: Bench, capsys: pytes
     [call] = bench.calls("codex")
     for pid in (call["pid"], int(pid_file.read_text(encoding="utf-8"))):
         eventually(lambda pid=pid: process_started_at(pid) is None, f"fake Codex process {pid} to exit", timeout=5)
+    assert not (bench.logs / "outlived").exists(), "a fake Codex process outlived the probe"
     assert_disposable_folder(call["folder"])
 
 

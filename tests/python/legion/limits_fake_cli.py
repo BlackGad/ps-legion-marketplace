@@ -11,6 +11,7 @@ from pathlib import Path
 from fake_log import append_json_line
 from waiting import WaitTimeoutError, eventually
 
+HANG_SECONDS = 20
 # The PID file itself is the ready signal. Publish it only after closing it.
 SLEEPER = """
 import os, sys, time
@@ -20,7 +21,8 @@ pid = Path(sys.argv[1])
 part = pid.with_suffix(".part")
 part.write_text(str(os.getpid()), encoding="utf-8")
 part.replace(pid)
-time.sleep(60)
+time.sleep(float(sys.argv[2]))
+pid.with_name("outlived").touch()
 """
 
 
@@ -69,8 +71,10 @@ def metadata(name: str, fixture: str) -> int:
         response = responses[method]
         if response == "hang":
             marker = Path(setting("LOG")) / "grandchild.pid"
-            subprocess.Popen([sys.executable, "-c", SLEEPER, str(marker)])
-            time.sleep(60)  # wait-ok: emulate a hung metadata request until the probe times out
+            subprocess.Popen([sys.executable, "-c", SLEEPER, str(marker), str(HANG_SECONDS)])
+            eventually(marker.is_file, "fake metadata grandchild to publish its PID")
+            time.sleep(HANG_SECONDS)  # wait-ok: give a surviving fake time to mark the failed cleanup
+            marker.with_name("outlived").touch()
             return 1
         if isinstance(response, str):
             output.write(response.encode("utf-8") + b"\n")
@@ -150,7 +154,7 @@ def main() -> int:
         return 0
     if own_setting(name, "SLEEP"):
         marker = Path(setting("LOG")) / "grandchild.pid"
-        subprocess.Popen([sys.executable, "-c", SLEEPER, str(marker)], start_new_session=bool(own_setting(name, "DETACH")))
+        subprocess.Popen([sys.executable, "-c", SLEEPER, str(marker), "60"], start_new_session=bool(own_setting(name, "DETACH")))
         with suppress(WaitTimeoutError):
             eventually(marker.is_file, "fake CLI grandchild PID file", timeout=20)
         time.sleep(float(own_setting(name, "SLEEP")))  # wait-ok: model an unresponsive CLI for the configured duration

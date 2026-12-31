@@ -6,7 +6,6 @@ import subprocess
 import sys
 import time
 from collections.abc import Callable
-from datetime import datetime
 from pathlib import Path
 from queue import Empty, Queue
 from types import SimpleNamespace
@@ -17,7 +16,7 @@ import pytest
 from probe_fakes import wait_for_reply
 from waiting import eventually
 
-from legion.core._process import process_started_at
+from legion.core._process import process_started_at, same_start_time
 
 
 RUNNER = Path(__file__).resolve().parents[1] / "integration" / "run.py"
@@ -954,6 +953,10 @@ for line in sys.stdin:
 
 class ProbeReplies(Queue[dict[str, Any] | Exception]):
     def get(self, block: bool = True, timeout: float | None = None) -> dict[str, Any] | Exception:
+        assert timeout is not None
+        assert 0 <= timeout <= 3
+        if timeout == 0:
+            raise Empty
         read = super().get
         return wait_for_reply(lambda: read(block=False))
 
@@ -1000,68 +1003,44 @@ def test_codex_probe_fails_on_unreadable_output(tmp_path: Path) -> None:
         probe(tmp_path, "print('not json', flush=True); import time; time.sleep(60)", 30)
 
 
-def child_identity(pid: int) -> tuple[datetime | int, int | None] | None:
-    if sys.platform == "linux":
-        try:
-            # Read state, process group and birth tick from one snapshot.
-            fields = Path(f"/proc/{pid}/stat").read_bytes().rsplit(b")", 1)[1].split()
-        except (FileNotFoundError, ProcessLookupError):
-            return None
-        return None if fields[0] == b"Z" else (int(fields[19]), int(fields[2]))
-    started = process_started_at(pid)
-    return (started, None) if started is not None else None
-
-
-def original_child_exited(birth: datetime | int, current: tuple[datetime | int, int | None] | None) -> bool:
-    return current is None or current[0] != birth
-
-
-@pytest.mark.parametrize(("current", "exited"), [(None, True), ((43, 100), True), ((42, 100), False), ((42, 200), False)], ids=["gone", "reused-pid", "live", "live-new-group"])
-def test_codex_probe_distinguishes_pid_reuse_from_a_survivor(current: tuple[int, int] | None, exited: bool) -> None:
-    assert original_child_exited(42, current) is exited
-
-
 @pytest.mark.integration
 def test_codex_probe_stops_at_one_deadline_and_ends_the_process_tree(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, advance_probe_clock: Callable[[float], None]) -> None:
     # The fake ignores closed stdin and keeps a child alive, like an npm shim around a native server.
     script = """
-import json, os, sys
+import json, sys
 import subprocess
 from threading import Event
-child = subprocess.Popen([sys.executable, "-c", "from threading import Event; Event().wait()"])
+child = subprocess.Popen([sys.executable, "-c", "from threading import Event; Event().wait(60)"])
 for _ in range(2):
-    print(json.dumps({"method": "noise", "child": child.pid, "server": os.getpid()}), flush=True)
-Event().wait()
+    print(json.dumps({"method": "noise", "child": child.pid}), flush=True)
+Event().wait(60)
 """
-    timeouts: list[float | None] = []
+    reads = 0
     child_pid = 0
-    identity = None
+    child_start = None
 
     class NoisyReplies(ProbeReplies):
         def get(self, block: bool = True, timeout: float | None = None) -> dict[str, Any] | Exception:
-            nonlocal child_pid, identity
-            timeouts.append(timeout)
-            if len(timeouts) == 3:
-                return Queue.get(self, block=False)
+            nonlocal reads, child_pid, child_start
+            assert timeout == 2 - reads
+            reads += 1
             reply = super().get(block, timeout)
             assert isinstance(reply, dict)
             assert reply["method"] == "noise"
-            if identity is None:
+            if child_start is None:
                 child_pid = reply["child"]
-                identity = child_identity(child_pid)
-                assert identity is not None
-                if sys.platform == "linux":
-                    assert identity[1] == reply["server"]
+                child_start = process_started_at(child_pid)
+                assert child_start is not None
             advance_probe_clock(1)
             return reply
 
     monkeypatch.setattr(runner.queue, "Queue", NoisyReplies)
     with pytest.raises(AssertionError, match="timed out in initialize"):
         probe(tmp_path, script, 2)
-    assert timeouts == [2, 1, 0]
-    assert identity is not None
-    birth = identity[0]
-    eventually(lambda: original_child_exited(birth, child_identity(child_pid)), f"probe child {child_pid} to exit", timeout=5)
+    assert reads == 3
+    birth = child_start
+    assert birth is not None
+    eventually(lambda: (now := process_started_at(child_pid)) is None or not same_start_time(birth, now), f"probe child {child_pid} to exit", timeout=5)
 
 
 @pytest.mark.integration

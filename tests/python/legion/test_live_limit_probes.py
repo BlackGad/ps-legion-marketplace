@@ -110,11 +110,12 @@ def test_copilot_login_interprets_auth_status(tmp_path: Path, monkeypatch: pytes
 
 
 @pytest.mark.integration
-def test_copilot_login_checks_only_auth_status(tmp_path: Path, copilot_stdio: tuple[list[str], dict[str, str]]) -> None:
+def test_copilot_login_checks_only_auth_status(tmp_path: Path, copilot_stdio: tuple[list[str], dict[str, str]], monkeypatch: pytest.MonkeyPatch) -> None:
     reply = {"result": {"isAuthenticated": True, "authType": "oauth", "login": "sample-user"}}
     (tmp_path / "reply.json").write_text(json.dumps({"auth.getStatus": reply}), encoding="utf-8")
     words, environment = copilot_stdio
-    assert load_limits("copilot").check_login_stdio(words, environment, tmp_path, time.monotonic() + 5) == ("github.com", "sample-user")
+    deadline = hold_stdio_deadline(monkeypatch, before_hang=1)
+    assert load_limits("copilot").check_login_stdio(words, environment, tmp_path, deadline) == ("github.com", "sample-user")
     [request] = (tmp_path / "copilot.requests.jsonl").read_text(encoding="utf-8").splitlines()
     assert json.loads(request)["method"] == "auth.getStatus"
 
@@ -124,7 +125,7 @@ def test_copilot_login_checks_only_auth_status(tmp_path: Path, copilot_stdio: tu
 def test_copilot_login_ends_its_process_tree(tmp_path: Path, copilot_stdio: tuple[list[str], dict[str, str]], monkeypatch: pytest.MonkeyPatch, end: str) -> None:
     (tmp_path / "reply.json").write_text('{"auth.getStatus":"hang"}', encoding="utf-8")
     pid_file = tmp_path / "grandchild.pid"
-    hold_stdio_deadline(monkeypatch, pid_file, expire=end == "timeout")
+    deadline = hold_stdio_deadline(monkeypatch, pid_file)
 
     def stopped() -> bool:
         ready = pid_file.is_file()
@@ -134,7 +135,6 @@ def test_copilot_login_ends_its_process_tree(tmp_path: Path, copilot_stdio: tupl
 
     words, environment = copilot_stdio
     check = load_limits("copilot").check_login_stdio
-    deadline = time.monotonic() + (3 if end == "timeout" else 15)
     if end == "cancel":
         with pytest.raises(KeyboardInterrupt):
             check(words, environment, tmp_path, deadline, stop_requested=stopped)
@@ -145,6 +145,7 @@ def test_copilot_login_ends_its_process_tree(tmp_path: Path, copilot_stdio: tupl
     [line] = (tmp_path / "copilot.jsonl").read_text(encoding="utf-8").splitlines()
     for pid in (json.loads(line)["pid"], int(pid_file.read_text(encoding="utf-8"))):
         eventually(lambda pid=pid: process_started_at(pid) is None, f"fake Copilot process {pid} to exit", timeout=5)
+    assert not (tmp_path / "outlived").exists(), "a fake Copilot process outlived the probe"
 
 
 class Response:
