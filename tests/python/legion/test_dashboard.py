@@ -886,13 +886,14 @@ def test_terminal_returns_to_the_remaining_panel_when_a_nested_task_disappears(p
                     pipe.send_text("\x1b[B")
                 pipe.send_text("\x1b[B\r")
                 see("┃ Refund form")
+                see("┃ Task 1 · Payment")
                 if gone == "task":
                     retry_busy((milestone / "tasks/1.json").unlink)
                 elif gone == "milestone":
                     write_json(milestone / "milestone.json", item(MILESTONE, "Payment", "dropped", goalId=GOAL))
                 else:
                     write_json(goal / "goal.json", item(GOAL, "Spring shop", "done"))
-                see('"Refund form" is no longer shown on this page.')
+                see("The item is no longer shown.")
                 if gone == "goal":
                     assert "┃" not in current()
                 elif via_milestone and gone == "task":
@@ -1403,7 +1404,7 @@ def test_only_a_matching_goals_read_closes_a_finished_goal_panel(place: Dashboar
                 assert "no longer shown" not in current()
                 continue_read.set()
                 see("No open goals")
-                see('"Spring shop" is finished.')
+                see("The item is no longer shown.")
                 assert "shop › Goals" in current()
             finally:
                 released.set()
@@ -1787,6 +1788,7 @@ def test_dashboard_shows_small_requests(place: DashboardHome, has_goal: bool) ->
     assert "Without a goal" in drawn_view(current.detail)
     small = browser_read(place, f"{repo_key(shop)}/goals/task:{SMALL_GOAL}/{SMALL_MILESTONE}/7")["display"]["project"]["goals_page"]
     assert small["preview"]["title"] == "Fix the links"
+    assert small["preview"]["kind"] == "Small request 7"
     assert all(row["title"] != "Fix the links" for row in small["rows"])
 
 

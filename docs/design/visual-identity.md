@@ -1420,7 +1420,7 @@ Today 3  Yesterday 1  [Week 4]  All 24  Custom range
 
 ### A Guardian and Inbox
 
-**Built.** Needs you spans the Guardian page and includes that Guardian's letters. Below it, Windows uses the same cards as All work, adding project links and the whole story. Now groups the runs by project. Accounts at work lists overseer accounts first, then worker accounts and their active run counts. The Needs you box leaves 26 pixels below it. On a phone the columns stack and the sections fold.
+**Built.** Needs you spans the Guardian page and includes that Guardian's letters. Below it, Windows uses the same cards as All work, adding project links and the whole story. Full stories in the cards and conversation details have a stronger first line, 1.5 line height and 10 pixels between paragraphs. Now groups the runs by project. Accounts at work lists overseer accounts first, then worker accounts and their active run counts. The Needs you box leaves 26 pixels below it. On a phone the columns stack and the sections fold.
 
 Inbox uses quiet headings and the same row spacing, separators and hover as other browser lists. It shows the reason for each letter that needs the owner and says where to read and answer it.
 

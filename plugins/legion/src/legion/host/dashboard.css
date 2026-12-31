@@ -144,6 +144,11 @@ main .file-button { display:flex; gap:8px; align-items:center; width:auto; max-w
 .row > .meta { display:block }
 .need-text { font-weight:600 }
 .story { font-size:16px; white-space:pre-wrap; overflow-wrap:anywhere }
+.story-paragraph { margin:0; line-height:1.5; white-space:pre-wrap }
+.story-paragraph + .story-paragraph { margin-top:10px }
+.story-paragraph strong { color:var(--text); font-weight:600 }
+.conversation-reason { margin-top:10px }
+.conversation-reason > :first-child { margin-bottom:6px }
 .need-details { white-space:pre-wrap; margin:8px 0; color:var(--detail) }
 a { color:var(--hint) }
 section:has(h2 button) { cursor:pointer }
@@ -368,7 +373,7 @@ main .list-preview .goal-pack { display:grid; grid-template-columns:16px minmax(
 .overview .window-account i { display:inline-block; width:7px; height:7px; border-radius:50%; margin-right:6px }
 .overview .pill.sb { background:#8C9BAE26; color:#C3CEDB }
 .overview .pill.wk { background:#00CADD26; color:#00CADD }
-.overview .window-story p { font-size:16px; margin:8px 0 0 }
+.overview .window-story p:not(.story-paragraph) { font-size:16px; margin:8px 0 0 }
 .overview .r { display:grid;grid-template-columns:18px minmax(0,1fr) minmax(0,170px) minmax(0,130px) minmax(0,130px);gap:12px;align-items:center }
 .overview .r b { font-weight:600 }
 .overview .r .run-kind-sign { width:17px; height:17px; margin:0 }
@@ -389,7 +394,9 @@ main .list-preview .goal-pack { display:grid; grid-template-columns:16px minmax(
 .overview .ask .gu, .overview :is(.gu,.ac) { overflow:hidden; text-overflow:ellipsis }
 .overview .window-projects { margin-top:4px; font-size:13px }
 .overview .window-projects button { width:auto; margin-right:10px }
-.overview .window-story .story-rest { margin-top:6px; color:#A9B6C6; font-size:14px; white-space:pre-wrap; max-width:900px }
+.window-story .story-paragraph { color:#A9B6C6; max-width:900px }
+.window-story .story-paragraph:first-of-type { margin-top:8px }
+.window-story .story-paragraph strong { font-size:16px }
 .overview .whole-story { width:auto; margin-left:6px; color:#8EC5FF; font-size:13px; white-space:nowrap }
 .overview .tx { min-width:0; grid-column:2 }
 .overview .tx > :is(b,small) { display:block }

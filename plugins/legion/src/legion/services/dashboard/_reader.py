@@ -20,7 +20,7 @@ from legion.services.artifacts._address import artifact_address, document_addres
 from legion.services.artifacts._file_kinds import READ_FAILED, file_kind, file_text
 from legion.services.artifacts._packs import Packs, guardian_packs, project_packs
 from legion.services.artifacts._project_docs import list_documents
-from legion.services.dashboard._item_detail import backlog_words, opened_words, roadmap_item
+from legion.services.dashboard._item_detail import backlog_words, opened_words
 from legion.services.dashboard._models import (
     Dashboard,
     DashboardBacklogItem,
@@ -53,7 +53,6 @@ from legion.services.strategy._read import (
     goals_list,
     headings,
     history_outline,
-    incomplete_items,
     in_work,
 )
 
@@ -105,8 +104,9 @@ class DashboardReader:
                     reason = row.attention.text(names.get(row.taken_guardian, row.taken_guardian))
                 summaries.append(DashboardLetter(id=row.letter_id, project=project, guardian=row.destination.guardian or row.taken_guardian, sender=sender, saved_at=row.saved_at, reason=reason))
         projects, details = self._projects(guardians, runs or [], letters, key, known=known, place=place if selected is None else "")
-        if details and len(parts := place.split("/", 2)) == 3 and parts[0] == details.id:
-            self._opened_detail(details, parts[1], parts[2])
+        if details and len(parts := place.split("/", 2)) == 3 and parts[:2] == [details.id, "goals"]:
+            details.opened_work = parts[2]
+            details.opened_words = opened_words(self.paths[details.id], details.roadmap, parts[2])
         self._name_projects(needs, projects, conversations)
         previews = {row.letter_id: row.first_line for row in inbox.letters if row.first_line} if inbox is not None else {}
         artifacts: dict[str, object] = {}
@@ -147,19 +147,6 @@ class DashboardReader:
             artifact_file=opened,
             project_documents=documents,
         )
-
-    def _opened_detail(self, details: ProjectDetails, page: str, key: str) -> None:
-        main = self.paths[details.id]
-        if page == "goals":
-            details.opened_work = key
-            details.opened_words = opened_words(main, details.roadmap, key)
-            item = roadmap_item(details.roadmap, key)
-            if item is None and key.startswith("goal:") and not incomplete_items(details.roadmap.problems):
-                details.closed_work = _closed_work(main, "goal", key.removeprefix("goal:"))
-            elif item is not None and item.status in ("done", "dropped"):
-                details.closed_work[key] = "is finished." if item.status == "done" else "was removed."
-        if page == "backlog" and details.opened_backlog is None and not incomplete_items(details.backlog_problems):
-            details.closed_work = _closed_work(main, "backlog", key.removeprefix("backlog:"))
 
     @staticmethod
     def _opened_file(place: str, name: str, read: Callable[[], tuple[bytes | None, str | None]]) -> tuple[str, str | None, str | None] | None:
@@ -564,16 +551,3 @@ class DashboardReader:
             opened_backlog=opened_backlog,
             opened_words=backlog_words(path, opened_backlog) if opened_backlog else {},
         )
-
-
-def _closed_work(main: Path, kind: str, identifier: str) -> dict[str, str]:
-    # History is needed only when a requested item disappears.
-    record = next((item for item in closed_list(main).items if item.kind == kind and item.id == identifier), None)
-    if record is None:
-        return {}
-    key = f"{kind}:{identifier}"
-    if record.outcome == "done":
-        return {key: "is finished. You find it in History."}
-    if record.outcome in ("dropped", "removed"):
-        return {key: "was removed. You find it in History."}
-    return {}

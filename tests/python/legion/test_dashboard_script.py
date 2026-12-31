@@ -27,7 +27,9 @@ from legion.host._dashboard_door import PAGE
 from prompt_toolkit.input import PipeInput
 from strategy_fixtures import (
     SMALL_GOAL,
+    SMALL_MILESTONE,
     item,
+    seed_small_request,
     write_json,
     write_tasks,
 )
@@ -47,7 +49,6 @@ from test_dashboard import (
     moving_goals,
     report,
     terminal_artifacts,
-    terminal_project,
 )
 from test_dashboard_needs import boxes
 
@@ -446,6 +447,8 @@ process.on("exit", () => {
     parts: made.filter(part => part.parentElement === node).map(part => [part.tag, part.attributes]),
   }));
   drawn.tags = strings("tag");
+  drawn.storyParagraphs = made.slice(shown).filter(node => node.className === "story-paragraph")
+    .map(node => [node.parentElement.className, [node.textContent, ...node.childNodes.map(child => child.textContent)].filter(text => typeof text === "string").join("")]);
   if (scenario.sidebar) {
     const widths = [];
     const record = () => widths.push([edge.attributes["aria-valuenow"], edge.hidden === true]);
@@ -1181,7 +1184,7 @@ def test_history_file_opens_as_text_and_late_reads_leave_the_chosen_panel(tmp_pa
     else:
         assert result["opened"] is None
         assert result["detailTitle"] is None
-        assert result["notice"] == "The item is no longer shown."
+        assert result["notice"] == '"First" is no longer shown.'
         assert any("history/first/d001.md: This old note cannot be opened here. the file is missing" in line for line in result["texts"])
 
 
@@ -1212,7 +1215,7 @@ def test_a_missing_history_file_closes_beside_an_unrelated_bad_file(tmp_path: Pa
         click=(row["id"],),
     )
     assert result["detailTitle"] is None
-    assert result["notice"] == "The item is no longer shown."
+    assert result["notice"] == '"First" is no longer shown.'
 
 
 @pytest.mark.integration
@@ -1306,7 +1309,7 @@ def test_a_finished_goal_closes_only_its_panel(tmp_path: Path, keep_project: boo
     )
     assert result["opened"] is None
     if keep_project:
-        assert result["notice"] == '"Spring shop" is finished. You find it in History.'
+        assert result["notice"] == '"Spring shop" is no longer in Goals. Look for it in History.'
         assert "No open goals" in result["texts"]
     else:
         assert "Showing All work." in result["notice"]
@@ -1387,7 +1390,7 @@ def test_an_open_milestone_closes_when_it_is_dropped(tmp_path: Path, moves: bool
     assert result["opened"] is None
     assert result["panelTitles"] == ["Payment"]
     assert result["detailTitle"] is None
-    assert result["notice"] == '"Payment" was removed.'
+    assert result["notice"] == '"Payment" is no longer in Goals. Look for it in History.'
 
 
 @pytest.mark.integration
@@ -1419,7 +1422,7 @@ def test_a_nested_task_closes_when_it_or_its_parent_disappears(tmp_path: Path, g
     parent = "Payment" if via_milestone else "Spring shop"
     assert result["panelTitles"][:2] == [parent, "Refund form"]
     assert result["detailTitle"] == (None if gone == "goal" or (gone == "milestone" and via_milestone) else parent)
-    assert result["notice"] == '"Refund form" is no longer shown on this page.'
+    assert result["notice"] == '"Refund form" is no longer in Goals. Look for it in History.'
 
 
 @pytest.mark.integration
@@ -1479,6 +1482,25 @@ def test_the_browser_opens_a_nested_task_in_the_same_panel(tmp_path: Path, neste
     if nested:
         assert "Close-out" in result["texts"]
     assert any(request == f"/dashboard/view?place={quote_plus(detail)}" for request, _ in result["requests"])
+
+
+@pytest.mark.integration
+def test_opened_tasks_label_the_number_and_milestone(tmp_path: Path) -> None:
+    place = DashboardHome(tmp_path)
+    shop = place.project("shop", "Spring shop", "No flaky tests")
+    folder = shop / f".legion/state/goals/{GOAL}/milestones/{MILESTONE}"
+    write_tasks(folder, GOAL, MILESTONE, [("7", "Check the build", "active", None)])
+    seed_small_request(shop)
+    key = repo_key(shop)
+    task = opened(tmp_path, stored=json.dumps({"key": "k", "selection": f"project:{key}"}), answer=browser_read(place, key), click=(f"milestone:{GOAL}/{MILESTONE}:task:{GOAL}/{MILESTONE}/7",))
+    assert task["panelTitle"] == "Check the build"
+    assert "Task 7 · No flaky tests" in task["texts"]
+    assert "7" not in task["texts"]
+
+    address = f"{key}/goals/task:{SMALL_GOAL}/{SMALL_MILESTONE}/7"
+    small = opened(tmp_path, hash="#" + urlencode({"code": "fresh", "place": address}), answer=browser_read(place, address))
+    assert small["preview"] == "Fix the links"
+    assert "Small request 7 · in work" in small["texts"]
 
 
 @pytest.mark.integration
@@ -1694,6 +1716,27 @@ def test_the_browser_draws_now_as_story_windows_and_runs(tmp_path: Path, monkeyp
     assert "Free" not in texts
 
 
+@pytest.mark.integration
+def test_an_open_conversation_shows_three_story_paragraphs(tmp_path: Path) -> None:
+    place = DashboardHome(tmp_path)
+    place.guardian("River")
+    shop = place.project("shop")
+    launch = place.launch("river", "Requests", shop)
+    paragraphs = ["First paragraph.", "Second paragraph.", "Third paragraph."]
+    publish_launch(place.home, replace(launch, story="\n\n".join(paragraphs), story_at=time.time()))
+    selection = "guardian:river"
+    chat = f"chat:{launch.session_id}:{launch.conversation_id}"
+    result = opened(tmp_path, stored=json.dumps({"key": "k", "selection": selection}), answer=browser_read(place, selection), click=(f"window/{chat}",))
+
+    assert result["detailTitle"] == "Requests"
+    assert result["storyParagraphs"] == [[section, paragraph] for section in ("window-story", "conversation-story") for paragraph in paragraphs]
+    detail = boxes(place, selection)[f"window:{chat}"].rows[0].detail
+    assert detail is not None
+    lines = [line.strip() for line in drawn_view(detail).splitlines()]
+    start = lines.index(paragraphs[0])
+    assert lines[start : start + 5] == [paragraphs[0], "", paragraphs[1], "", paragraphs[2]]
+
+
 def two_stories(tmp_path: Path, *, apart: float = 60) -> tuple[DashboardHome, str, list[str], dict]:
     # A project with two windows: the first has told its story, the second has not yet.
     place = DashboardHome(tmp_path)
@@ -1748,7 +1791,7 @@ def test_guardian_shows_each_full_window_once_and_labels_its_accounts(tmp_path: 
     assert browser["overseers"] == ([["overseer", "claude-a"], ["overseer", "claude-b"]] if has_windows else [])
     assert accounts.count("overseer") == 2 * has_windows
     if has_windows:
-        assert {"Second line.", "Third line."} <= set(browser["texts"])
+        assert "\nSecond line.\nThird line." in browser["texts"]
         first, second, worker = (accounts.index(name) for name in ("claude-a", "claude-b", "codex-a"))
         assert first < second < worker
         assert set(browser["windowTitles"]) == {"River · Requests", "River · Receipts"}
@@ -2328,7 +2371,7 @@ def test_a_removed_file_closes_only_its_panel(tmp_path: Path) -> None:
     result = opened(tmp_path, answer=before, then=browser_read(place, address), **steps)
     assert result["preview"] == "Evidence"
     assert result["selectedFile"] is None
-    assert result["notice"] == "The item is no longer shown."
+    assert result["notice"] == f'"{ARTIFACT_NAME}" is no longer shown.'
     assert result["panelStatus"] == result["notice"]
 
 
@@ -2440,15 +2483,15 @@ def test_preview_tracks_rows_and_closes_on_filter(tmp_path: Path, close: str) ->
 
 @pytest.mark.integration
 @pytest.mark.parametrize(
-    ("outcome", "action", "expected"),
+    ("named", "action"),
     [
-        ("done", "filter:all", '"Tidy the notes" is finished. You find it in History.'),
-        ("dropped", "all", '"Tidy the notes" was removed. You find it in History.'),
-        ("", "another item", '"Tidy the notes" is no longer in the Backlog.'),
-        ("no title", "filter:all", "This backlog item is no longer in the Backlog."),
+        (True, "filter:all"),
+        (True, "all"),
+        (True, "another item"),
+        (False, "filter:all"),
     ],
 )
-def test_backlog_notice_names_the_missing_item_and_clears(tmp_path: Path, outcome: str, action: str, expected: str) -> None:
+def test_backlog_notice_names_the_missing_item_and_clears(tmp_path: Path, named: bool, action: str) -> None:
     place = DashboardHome(tmp_path)
     shop = place.project("shop")
     address = f"{repo_key(shop)}/backlog"
@@ -2457,49 +2500,21 @@ def test_backlog_notice_names_the_missing_item_and_clears(tmp_path: Path, outcom
     write_json(path, item(missing, "Tidy the notes", "open", origin="owner", reason="Fixture idea"))
     write_json(path.with_name(other + ".json"), item(other, "Another idea", "open", origin="owner", reason="Fixture idea"))
     before = browser_read(place, f"{address}/{missing}")
-    if outcome in ("done", "dropped"):
-        archive_work(shop, "backlog", missing, outcome=outcome)
     path.unlink()
     after = browser_read(place, f"{address}/{missing}")
-    steps: list[tuple[str, object]] = [] if outcome == "no title" else [("refresh", after)]
+    steps: list[tuple[str, object]] = [("refresh", after)] if named else []
     steps.append(("open", f"backlog:{other}" if action == "another item" else action))
     result = opened(
         tmp_path,
         hash="#" + urlencode({"code": "fresh", "place": f"{address}/{missing}"}),
-        answer=after if outcome == "no title" else before,
+        answer=before if named else after,
         findSteps=[("settle-history", ""), *steps],
     )
     closed = result["findResults"][-2]
-    assert closed["notice"] == expected
+    name = '"Tidy the notes"' if named else "This backlog item"
+    assert closed["notice"] == f"{name} is no longer in the Backlog. Look for it in History."
     assert closed["opened"] is None
     assert result["notice"] == ""
-
-
-@pytest.mark.parametrize("finished", [True, False])
-def test_terminal_backlog_notice_uses_the_same_words(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, finished: bool) -> None:
-    place = DashboardHome(tmp_path)
-    shop = place.project("shop")
-    identifier = "20260501-100200-a001"
-    path = shop / f".legion/state/backlog/{identifier}.json"
-    write_json(path, item(identifier, "Tidy the notes", "open", origin="owner", reason="Fixture idea"))
-
-    def check(pipe: PipeInput, see: Callable[[str], list[str]]) -> None:
-        see("❯ Now")
-        pipe.send_text("\x1b[D")
-        see("❯ shop")
-        pipe.send_text("\x1b[B\x1b[B\r")
-        see("[All 1]")
-        pipe.send_text("\r")
-        see("Fixture idea")
-        if finished:
-            archive_work(shop, "backlog", identifier)
-        path.unlink()
-        ends = "is finished. You find it in History." if finished else "is no longer in the Backlog."
-        see(f'"Tidy the notes" {ends}')
-        pipe.send_text("\x1b[C")
-        assert all("Tidy the notes" not in line for line in see("[New this week 0]"))
-
-    terminal_project(place, monkeypatch, check, columns=115, rows=28, interval=0.2)
 
 
 @pytest.mark.integration

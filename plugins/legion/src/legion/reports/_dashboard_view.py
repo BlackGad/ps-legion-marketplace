@@ -41,7 +41,6 @@ from legion.reports._inbox_view import count_text
 from legion.reports._limits_view import DashboardLimits, dashboard_limits_view
 from legion.reports._name_cells import account_cell, activity_cell
 from legion.services.artifacts._file_kinds import READ_FAILED
-from legion.services.dashboard._item_detail import work_key
 from legion.services.dashboard._models import (
     Dashboard,
     DashboardConversation,
@@ -56,7 +55,6 @@ from legion.services.dashboard._models import (
 from legion.services.dashboard._reader import PROJECT_PAGES
 from legion.services.dispatch._run_state import UNDER_WORK
 from legion.services.sessions._session import activity_text
-from legion.services.strategy._read import roadmap_items
 
 type Group = DashboardProject | DashboardGuardian
 
@@ -502,5 +500,4 @@ def dashboard_book(data: Dashboard, *, limits: DashboardLimits | None = None) ->
             return View([BoxGrid([[loading]])])
         return _focus(cells, groups[selected], packs) if selected in groups else _all(cells, "project", limits=limits)
 
-    titles = {work_key(item): item.title for item in roadmap_items(details.roadmap)} if details else {}
-    return WidgetBook(entries, view, closed_work=details.closed_work if details else {}, work_titles=titles)
+    return WidgetBook(entries, view)

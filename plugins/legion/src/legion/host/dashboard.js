@@ -464,6 +464,15 @@ function accountDot(parent, color) {
   dot.setAttribute("aria-hidden", "true");
 }
 
+function storyParagraphs(parent, story) {
+  const paragraphs = story.trim().split(/\r?\n(?:[ \t]*\r?\n)+/);
+  const [first, ...lines] = paragraphs[0].split(/\r?\n/);
+  const lead = element("p", parent, null, "story-paragraph");
+  element("strong", lead, first);
+  if (lines.length) lead.append("\n" + lines.join("\n"));
+  for (const paragraph of paragraphs.slice(1)) element("p", parent, paragraph, "story-paragraph");
+}
+
 function windowStory(parent, item, prefix, full = false) {
   const {label, color, storyLine, accountColor, age} = display[item.uid];
   const box = element("div", parent, null, "window-story");
@@ -487,11 +496,10 @@ function windowStory(parent, item, prefix, full = false) {
     const projects = element("div", box, null, "window-projects");
     for (const p of related) button(projects, prefix + item.uid + ":" + p.id, p.name, () => choose(groupId(p)), "project");
   }
-  if (storyLine || item.story) {
+  if (full && item.story) storyParagraphs(box, item.story);
+  else if (storyLine || item.story) {
     const p = element("p", box, storyLine);
-    if (full) {
-      for (const line of item.story?.split("\n").slice(1) || []) element("small", box, line, "story-rest");
-    } else if (item.story) opener(p, prefix + item.uid + ":story", "Read the whole story", item.uid, "whole-story");
+    if (item.story) opener(p, prefix + item.uid + ":story", "Read the whole story", item.uid, "whole-story");
   }
 }
 
@@ -557,11 +565,12 @@ function workPanel(item) {
     element("div", details, label, color);
     if (item.story) {
       element("div", details, "Story · " + (storyAge || ""), "label");
-      for (const line of item.story.split("\n")) element("div", details, line, "reason");
+      storyParagraphs(element("div", details, null, "conversation-story"), item.story);
     }
     for (const reason of reasons) {
-      element("div", details, reason.title, reason.color);
-      for (const text of reason.items || []) element("div", details, text, "reason");
+      const group = element("div", details, null, "conversation-reason");
+      element("div", group, reason.title, reason.color);
+      for (const text of reason.items || []) element("div", group, text, "reason");
     }
   }
   if (!item.session) {
@@ -763,7 +772,7 @@ function workDetail(id) {
     item.goalId === goalId && item.id === milestoneId && item.status !== "dropped");
   if (kind === "milestone") return milestone && (() => milestonePanel(goal, milestone));
   const task = (milestone?.tasks || roadmap.tasks).find(item => taskKey(item) === id);
-  if (task) return () => taskPanel(task);
+  if (task) return () => taskPanel(task, milestone);
 }
 
 // Undefined means the reading cannot settle this address yet. Null means it is gone.
@@ -800,11 +809,11 @@ function detailFor(address) {
 
 function missingItemNotice(address) {
   const kind = address.id.split(":")[0];
-  const names = {backlog:"backlog item", goal:"goal", milestone:"milestone", task:"task", run:"run", chat:"conversation", letter:"letter", need:"request", account:"account"};
+  const names = {backlog:"backlog item", goal:"goal", milestone:"milestone", task:"task", run:"run", chat:"conversation", letter:"letter", need:"request", account:"account", file:"file"};
   const name = address.title ? '"' + address.title + '"' : "This " + (names[kind] || "item");
-  const outcome = data.project?.closed_work?.[address.id];
-  const place = selection.endsWith("/backlog") ? "in the Backlog" : selection.endsWith("/goals") ? "in Goals" : "shown on this page";
-  return name + " " + (outcome || "is no longer " + place + ".");
+  if (kind === "backlog") return name + " is no longer in the Backlog. Look for it in History.";
+  if (["goal", "milestone", "task"].includes(kind)) return name + " is no longer in Goals. Look for it in History.";
+  return name + " is no longer shown.";
 }
 
 function drawPanel(previousPreview) {
@@ -856,9 +865,9 @@ function closingRows(parent, milestone) {
   }
 }
 
-function taskPanel(task) {
-  title("Task", task.title);
-  split(details, task.id, task.status, roles[task.status]);
+function taskPanel(task, milestone) {
+  title(milestone ? `Task ${task.id} · ${milestone.title}` : `Small request ${task.id}`, task.title);
+  element("div", details, task.status, roles[task.status]);
   taskNotes(details, task);
   if (task.result) element("div", details, task.result, "reason");
   ownerWords(taskKey(task));
@@ -976,7 +985,7 @@ function fileListPreview(preview, row) {
   if (chosen && !file) {
     addresses.length = 1;
     remember();
-    setNotice("The item is no longer shown.");
+    setNotice(missingItemNotice(chosen));
   }
   fileRows(row.files, preview, file);
   if (file) showFile(file, preview);
@@ -996,7 +1005,7 @@ function fileRows(files, parent, selected) {
     const id = "file:" + file.address, source = "detail:" + id;
     const node = button(buttons, source, null, () => {
       setNotice("");
-      addresses.splice(1, 1, {id, source});
+      addresses.splice(1, 1, {id, source, title:file.name});
       remember();
       previewScroll = parent.scrollTop;
       drawPanel();
@@ -1241,15 +1250,14 @@ function goalOpening(page, address) {
 }
 
 function historyOpening(page, address) {
-  const unavailable = "The item is no longer shown.";
-  if (address.place && page.unavailable === address.place) return {unavailable};
+  if (address.place && page.unavailable === address.place) return {unavailable:true};
   const row = page.rows?.find(row => row.id === address.id) ||
     (address.place && page.rows?.find(row => row.place === address.place && (address.id === "history:" || !row.legacy)));
   if (row) {
     address.id = address.source = row.id;
     remember();
   }
-  return {row, opened:row, unavailable, waiting:address.place && page.failed === address.place || (!row && page.read_failed),
+  return {row, opened:row, unavailable:true, waiting:address.place && page.failed === address.place || (!row && page.read_failed),
     problem:page.failed === address.place ? page.problem : ""};
 }
 
@@ -1257,7 +1265,7 @@ function fileOpening(page, address) {
   const row = page.rows?.find(row => row.id === address.id);
   if (page.filters && row && !matchesList(row)) return {unavailable:false};
   const waiting = page.failed || page.problems?.some(problem => !problem.id || address.id.endsWith("/" + problem.id));
-  return {row, opened:row, waiting, unavailable:"The item is no longer shown."};
+  return {row, opened:row, waiting, unavailable:true};
 }
 
 function drawListPreview(page, render, previousPreview = view.querySelector(".list-preview"), resolve = listOpening) {
@@ -1280,7 +1288,7 @@ function drawListPreview(page, render, previousPreview = view.querySelector(".li
   }
   if ((!row && !opened) || (unavailable && !opened && !waiting)) {
     closePanel(false);
-    if (unavailable !== false) setNotice(typeof unavailable === "string" ? unavailable : missingItemNotice(address));
+    if (unavailable !== false) setNotice(missingItemNotice(address));
     return false;
   }
   if (old?.dataset.row === address.id) previewScroll = old.scrollTop;
