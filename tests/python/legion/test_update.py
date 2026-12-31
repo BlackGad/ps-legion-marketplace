@@ -16,17 +16,13 @@ from cli_runner import run
 
 from legion.core import _plugin, _stop_event
 from legion.services.installation import _update
-from legion.services.lifecycle import _lifecycle
+from legion.services.lifecycle import _install_plan
 
 SOURCE = "BlackGad/ps-legion-marketplace"
 URL = f"https://raw.githubusercontent.com/{SOURCE}/stable/plugins/legion/plugin.json"
 FAILURE = "Update check failed. Could not read the installed or GitHub plugin manifest.\n"
 CHECKING = "Checking the stable release...\n"
 AVAILABLE = "Run legion update to install the available release.\nLegion 0.3.0 is installed. Stable release 0.4.0 is available.\n"
-
-
-def test_agy_has_no_stale_plugin() -> None:
-    assert _update.stale_skills("agy", {}) is None
 
 
 @pytest.fixture
@@ -175,10 +171,10 @@ def test_check_json_failure(remote: dict[str, Any], tmp_path: Path, capsys: pyte
 
 
 def test_update_json_requires_check(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
-    def refuse(_home: Path) -> None:
+    def refuse(*_args: object, **_kwargs: object) -> None:
         pytest.fail("update started before rejecting --json")
 
-    monkeypatch.setattr(_lifecycle, "first_run", refuse)
+    monkeypatch.setattr(_install_plan, "plan", refuse)
     assert run(["--home", str(tmp_path), "update", "--json", "--dry-run"]) == 2
     captured = capsys.readouterr()
     assert captured.out == ""

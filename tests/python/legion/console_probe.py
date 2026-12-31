@@ -5,7 +5,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from legion.core._run import _native_command
+from legion.core._run import native_command
 from legion.core import _lifetime
 
 
@@ -23,7 +23,7 @@ def runner(out: Path, done: Path) -> None:
     with tempfile.TemporaryDirectory() as folder:
         shim = Path(folder) / "member.cmd"
         shim.write_text(f'@"{sys.executable}" "{__file__}" report "{out}" member\n', encoding="utf-8")
-        with _lifetime.own(_native_command(str(shim), [])) as owned:
+        with _lifetime.own(native_command(str(shim), [])) as owned:
             _lifetime.wait_bounded(owned, timeout=20)
     done.touch()
 

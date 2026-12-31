@@ -5,11 +5,11 @@ import errno
 import json
 import os
 import shutil
-import sqlite3
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, suppress
 from dataclasses import dataclass
 from pathlib import Path
+from threading import Event
 from time import monotonic, sleep
 from typing import Any, Literal
 
@@ -17,19 +17,8 @@ import psutil
 import pytest
 from click.testing import CliRunner
 from container_fakes import Containers
-from filelock import FileLock
-from test_contained import CONTAINED_WAIT, configure_guest
-from test_contained import containers as containers_fixture
-from test_dispatch import (
-    DispatchBench,
-    admit_without_running,
-    finish_for_resume,
-    git,
-)
-from test_dispatch import dispatch as dispatch_fixture
-from test_remote_dispatch import ACCOUNT, Bench
-from test_remote_dispatch import bench as ssh_bench_fixture
-
+from filelock import AcquireReturnProxy, FileLock
+from launch_fakes import fixture_caller
 from legion.cli import main
 from legion.core import _home, _stop_event
 from legion.services.dispatch import (
@@ -45,7 +34,20 @@ from legion.services.dispatch import (
 )
 from legion.services.dispatch._exchange import CollectError
 from legion.services.repository import _guard
-from legion.services.status import dispatch_status
+from legion.services.sessions._session_store import SessionStore
+from legion.services.stores import Stores
+from legion.services.takeover.dispatches import dispatch_status
+from test_contained import CONTAINED_WAIT, configure_guest
+from test_contained import containers as containers_fixture
+from test_dispatch import (
+    DispatchBench,
+    admit_without_running,
+    finish_for_resume,
+    git,
+)
+from test_dispatch import dispatch as dispatch_fixture
+from test_remote_dispatch import ACCOUNT, Bench
+from test_remote_dispatch import bench as ssh_bench_fixture
 from waiting import WaitTimeoutError, eventually
 
 pytestmark = pytest.mark.integration
@@ -129,7 +131,7 @@ class Placement:
         return Waited(result.exit_code, result.output)
 
     def collect(self, *, abandon: bool = False) -> CollectResult:
-        return collect(self.home, ID, abandon=abandon)
+        return collect(Stores(self.home), ID, fixture_caller(self.home), abandon=abandon)
 
     def collect_when_sealed(self) -> str:
         def collect() -> str:
@@ -151,9 +153,9 @@ class Placement:
         assert self.phase() is None
         assert _journal.worktree_conflict(self.home, row["worktree_key"]) is None
         assert _journal.reserved_outputs(self.home) == set()
-        assert _journal.unsettled(self.home) == []
+        assert _journal.unsettled(self.home, account=json.loads(row["request"])["account"]) == []
         assert not git(self.worktree, "status", "--porcelain", "--untracked-files=all")
-        close_result, limits = close_dispatch(self.home, ID).splitlines()
+        close_result, limits = close_dispatch(Stores(self.home), ID, fixture_caller(self.home)).splitlines()
         assert close_result == f"closed: dispatch {ID}"
         assert limits.strip()
         if os.name == "nt":
@@ -177,7 +179,7 @@ class Placement:
         assert _journal.worktree_conflict(self.home, row["worktree_key"]) is not None
         assert _journal.reserved_outputs(self.home)
         with pytest.raises(DispatchError, match=f"legion mcp dispatch -p action collect -p id {ID}"):
-            close_dispatch(self.home, ID)
+            close_dispatch(Stores(self.home), ID, fixture_caller(self.home))
 
 
 class Standard(Placement):
@@ -191,7 +193,7 @@ class Standard(Placement):
             if wanted:
                 (self.temp / flag).touch()
         options = {"commit": self.detach()} if mode == "review" else {}
-        self.launcher_pid = self.bench.admit(id, mode=mode, report=str(self.report), **options).runner_pid
+        self.launcher_pid = self.bench.admit(id, report=str(self.report), **options).runner_pid
 
     def member_running(self) -> None:
         self.bench.wait_for_start()
@@ -215,7 +217,7 @@ class Contained(Placement):
             if wanted:
                 (self.fakes.state / flag).touch()
         options = {"commit": self.detach()} if mode == "review" else {}
-        self.launcher_pid = self.bench.admit(id, mode=mode, account="claude-g", report=str(self.report), **options).runner_pid
+        self.launcher_pid = self.bench.admit(id, account="claude-g", report=str(self.report), **options).runner_pid
 
     def member_running(self) -> None:
         self.bench.wait_for_file(self.fakes.state / "member-entered")
@@ -246,8 +248,9 @@ class Ssh(Placement):
         request = Request(
             id=id,
             account=ACCOUNT,
-            mode=mode,
             intent="Verify dispatch through the run lifecycle.",
+            kind="check",
+            task="Check the run lifecycle",
             commit=commit,
             brief=self.temp / "brief.md",
             report=self.report,
@@ -255,7 +258,7 @@ class Ssh(Placement):
             worktree=self.worktree,
             attachments=[attachment],
         )
-        self.launcher_pid = start(self.home, request).runner_pid
+        self.launcher_pid = start(Stores(self.home), request, fixture_caller(self.home)).runner_pid
 
     def member_running(self) -> None:
         self.bench.wait_for(self.run_folder() / "progress.log", "member output")
@@ -358,11 +361,6 @@ def test_a_late_collect_settles_the_run_like_the_runner_would(placement: Placeme
     launch = json.loads(row["launch"])
     assert launch["worker"] == {"standard": "local", "contained": "container", "ssh": "build-box"}[placement.name]
     placement.kill_runner()
-    if placement.name != "ssh":
-        # A format-1 host launch can owe settlement even though it never recorded a worker.
-        with sqlite3.connect(_home.dispatch_journal(placement.home)) as db:
-            assert db.execute("PRAGMA user_version").fetchone() == (1,)
-            db.execute("UPDATE dispatches SET launch = json_remove(launch, '$.worker') WHERE id = ?", (ID,))
     assert placement.wait().code == 4
     assert _journal.worktree_conflict(placement.home, row["worktree_key"]) == (ID, "pending")
     warnings: list[str] = []
@@ -406,7 +404,7 @@ def test_a_build_stopped_after_its_commit_keeps_the_commit_in_a_bundle(dispatch:
     admitted = git(placement.worktree, "rev-parse", "HEAD")
     for flag in ("commit", "hold-after-commit"):
         (placement.temp / flag).touch()
-    placement.bench.admit(ID, mode="build", report=str(placement.report))
+    placement.bench.admit(ID, report=str(placement.report))
     dispatch.wait_for_file(placement.temp / "committed")
     _stop_event.raise_stop(placement.home)
     try:
@@ -430,9 +428,9 @@ def test_runner_settles_a_sealed_run_after_the_interactive_guard_wait(dispatch: 
     placement = Standard(dispatch)
     for flag in ("commit", "report", "hold"):
         (placement.temp / flag).touch()
-    admit_without_running(dispatch, ID, mode="build", report=str(placement.report))
+    admit_without_running(dispatch, ID, report=str(placement.report))
     with ThreadPoolExecutor() as executor:
-        runner = executor.submit(run_dispatch, placement.home, ID)
+        runner = executor.submit(run_dispatch, SessionStore(placement.home), ID)
         try:
             placement.member_running()
             run_folder = placement.run_folder()
@@ -450,32 +448,43 @@ def test_runner_settles_a_sealed_run_after_the_interactive_guard_wait(dispatch: 
 
 
 @pytest.mark.parametrize("release", [True, False], ids=["released", "busy"])
-def test_close_waits_for_the_repository_guard(dispatch: DispatchBench, release: bool) -> None:
+def test_close_waits_for_the_repository_guard(dispatch: DispatchBench, monkeypatch: pytest.MonkeyPatch, release: bool) -> None:
     finish_for_resume(dispatch, cleanup=False)
     command = ["--home", str(dispatch.home), "mcp", "dispatch", "-p", "action", "close", "-p", "id", "run-1"]
     if release:
+        close_waiting = Event()
+        acquire = FileLock.acquire
+
+        def signal_acquire(lock: FileLock, *args: Any, **kwargs: Any) -> AcquireReturnProxy:
+            if lock.lock_file == str(_guard.guard_path(dispatch.repo)):
+                close_waiting.set()
+            return acquire(lock, *args, **kwargs)
+
         with ThreadPoolExecutor() as executor:
             with _guard.guard(dispatch.repo):
+                monkeypatch.setattr(FileLock, "acquire", signal_acquire)
                 closed = executor.submit(CliRunner().invoke, main, command)
+                eventually(close_waiting.is_set, "close to attempt the repository guard")
                 with pytest.raises(TimeoutError):  # wait-ok: close must wait while the guard is held
-                    closed.result(timeout=0.5)
+                    closed.result(timeout=6)
                 assert not closed.done()
             result = closed.result(timeout=30)
             assert result.exit_code == 0, result.output
             assert json.loads(result.stdout)["data"].startswith("closed: dispatch run-1")
+            assert result.stderr.splitlines().count("Waiting for the repository...") == 1
     else:
         with _guard.guard(dispatch.repo):
             started = monotonic()
             result = CliRunner().invoke(main, command)
             assert result.exit_code == 1
             assert json.loads(result.stdout)["error"] == {"code": "failed", "message": "repository is busy in another session; try again"}
-            assert monotonic() - started >= 5
+            assert monotonic() - started >= 15
 
 
 def test_close_reports_repository_guard_io_failure(dispatch: DispatchBench, monkeypatch: pytest.MonkeyPatch) -> None:
     finish_for_resume(dispatch, cleanup=False)
 
-    def denied(lock: FileLock) -> None:
+    def denied(lock: FileLock, **_kwargs: Any) -> None:
         raise PermissionError(errno.EACCES, "fixture cannot open the repository guard", lock.lock_file)
 
     monkeypatch.setattr(FileLock, "acquire", denied)

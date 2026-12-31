@@ -12,17 +12,15 @@ from unittest.mock import Mock
 import click
 import pytest
 import test_activity
-from click.testing import CliRunner
 from cli_runner import run
+from click.testing import CliRunner
 from container_fakes import Containers
 from dispatch_fakes import reserve
-from launch_fakes import authorize
-from test_accounts import memory_authority
-from test_dispatch_failures import TOKEN, _seal
-
+from launch_fakes import authorize, fixture_caller
 from legion.cli import main
 from legion.core import _home, _plugin
 from legion.core._home import settings_path
+from legion.host._host_client import read_service
 from legion.services import status as status_service
 from legion.services.dispatch import (
     _contained,
@@ -33,7 +31,11 @@ from legion.services.dispatch import (
 )
 from legion.services.dispatch._exchange import CollectError, settlement_lock, stream_destinations
 from legion.services.repository._repository import RepositoryError
-from legion.services.status import StatusReport, status
+from legion.services.status import status
+from legion.services.status._models import StatusReport
+from legion.services.stores import Stores
+from test_accounts import memory_authority
+from test_dispatch_failures import TOKEN, _seal
 
 pytest_plugins = ["status_parity"]
 
@@ -46,7 +48,9 @@ MEMBER_ALLOWED = {"_turn-end", "_dispatch-run", "mcp"}
 
 def command_paths(group: click.Group, prefix: tuple[str, ...] = ()) -> list[tuple[str, ...]]:
     paths: list[tuple[str, ...]] = []
-    for name, command in group.commands.items():
+    context = click.Context(group)
+    for name in group.list_commands(context):
+        command = group.get_command(context, name)
         paths.append((*prefix, name))
         if isinstance(command, click.Group):
             paths.extend(command_paths(command, (*prefix, name)))
@@ -61,9 +65,8 @@ def test_member_runs_no_legion_command_but_internal_entries_enter(tmp_path: Path
     runner = CliRunner()
     message = "Legion members cannot run legion commands"
     paths = [path for path in command_paths(main) if path[0] not in MEMBER_ALLOWED]
-    assert ("channel", "check") in paths
     assert ("account", "signin") in paths
-    for words in [*paths, (), ("pick",)]:
+    for words in [*paths, ()]:
         plain = runner.invoke(main, ["--home", str(invalid_home), *words])
         assert (plain.exit_code, plain.stderr) == (1, f"Error: {message}\n"), words
         typed = runner.invoke(main, ["--home", str(invalid_home), *words, "--json"])
@@ -94,6 +97,22 @@ def hold_activity_log(local: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         return original(path, target)
 
     monkeypatch.setattr(Path, "replace", held)
+
+
+@pytest.mark.parametrize("command", ["_turn-end", "mcp"])
+def test_background_entry_leaves_retired_settings_for_the_owner(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, command: str) -> None:
+    path = settings_path(tmp_path)
+    path.parent.mkdir(parents=True)
+    original = b'{"schemaVersion":1,"agents":[],"channels":[]}'
+    path.write_bytes(original)
+    monkeypatch.setattr("legion.mcp.server.main", lambda _home: 0)
+
+    result = CliRunner().invoke(main, ["--home", str(tmp_path), command], input="{}")
+
+    assert result.exit_code == 0, result.output
+    assert result.stderr == ""
+    assert path.read_bytes() == original
+    assert not (tmp_path / ".legion/backup").exists()
 
 
 @pytest.mark.parametrize("pending", [False, True])
@@ -134,7 +153,7 @@ def test_cli_context_write_returns_receipt_and_warnings(local: Path, pending: bo
     assert output.err == ""
 
 
-@pytest.mark.parametrize("words", [["status"], ["account", "list"], ["channel", "list"]])
+@pytest.mark.parametrize("words", [["status"], ["account", "list"]])
 @pytest.mark.parametrize("selected_by", ["flag", "environment"])
 def test_cli_json_rejects_dot_legion_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, selected_by: str, words: list[str]) -> None:
     selected = tmp_path / ".legion"
@@ -178,7 +197,10 @@ def test_cli_json_reports_missing_guardian_launch(local: Path, monkeypatch: pyte
         "ok": False,
         "data": None,
         "warnings": [],
-        "error": {"code": "failed", "message": f"open this repository through Legion: no Guardian launch for {local}"},
+        "error": {
+            "code": "failed",
+            "message": f"no Guardian launch for {local}. Pass your call ID as `session`. If you lost it, call `overseer` with your short session ID to continue the same session and read its handoff.",
+        },
     }
 
 
@@ -207,7 +229,7 @@ def test_manual_and_late_collect_log_recorded_state(local: Path, pending_collect
         assert _journal.finish(pending_collect, "run-1", os.getpid(), "stopped", exit_code=None)
     _seal(pending_collect, b"", code, has_report=True)
 
-    result = collect(pending_collect, "run-1")
+    result = collect(Stores(pending_collect), "run-1", fixture_caller(pending_collect))
     assert result.state == "settled"
     assert result.message.startswith("collected: dispatch run-1")
     entry = test_activity.entries(local)[-1]
@@ -237,19 +259,22 @@ def test_peer_collects_retries_cleanup_and_closes_once(local: Path, pending_coll
     with monkeypatch.context() as filesystem:
         filesystem.setattr(shutil, "rmtree", deny_discard)
         with pytest.raises(CollectError, match="fixture denied discard"):
-            collect(pending_collect, "run-1")
-    assert collect(pending_collect, "run-1").model_dump() == {"state": "settled", "message": "skip: dispatch run-1 (already collected)"}
+            collect(Stores(pending_collect), "run-1", fixture_caller(pending_collect))
+    assert collect(Stores(pending_collect), "run-1", fixture_caller(pending_collect)).model_dump() == {
+        "state": "settled",
+        "message": "skip: dispatch run-1 (already collected)",
+    }
     assert not private_run.exists()
     activity_before_close = test_activity.store(local)
     row_before_close = _journal.get(pending_collect, "run-1")
     with monkeypatch.context() as caller:
         caller.delenv("LEGION_LAUNCH_ID")
         with pytest.raises(RepositoryError, match="no Guardian launch for"):
-            close_dispatch(pending_collect, "run-1")
+            close_dispatch(Stores(pending_collect), "run-1", fixture_caller(pending_collect))
     assert test_activity.store(local) == activity_before_close
     assert _journal.get(pending_collect, "run-1") == row_before_close
-    assert close_dispatch(pending_collect, "run-1").splitlines()[0] == "closed: dispatch run-1"
-    assert close_dispatch(pending_collect, "run-1").splitlines()[0] == "skip: dispatch run-1 (already closed)"
+    assert close_dispatch(Stores(pending_collect), "run-1", fixture_caller(pending_collect)).splitlines()[0] == "closed: dispatch run-1"
+    assert close_dispatch(Stores(pending_collect), "run-1", fixture_caller(pending_collect)).splitlines()[0] == "skip: dispatch run-1 (already closed)"
     assert [(entry["what"], entry["by"]) for entry in test_activity.entries(local)[len(before) :]] == [
         ("dispatch: collected run-1 done", "guardian-b"),
         ("dispatch: closed run-1", "guardian-b"),
@@ -281,7 +306,7 @@ def test_sealed_abandon_refusal_logs_nothing(local: Path, pending_collect: Path,
         "message": "dispatch run-1 has a result ready; run legion mcp dispatch -p action collect -p id run-1",
     }
     assert test_activity.entries(local) == before
-    assert collect(pending_collect, "run-1").message == "collected: dispatch run-1"
+    assert collect(Stores(pending_collect), "run-1", fixture_caller(pending_collect)).message == "collected: dispatch run-1"
     assert [entry["what"] for entry in test_activity.entries(local)[len(before) :]] == ["dispatch: collected run-1 done"]
 
 
@@ -301,8 +326,8 @@ def test_busy_log_does_not_fail_collect(local: Path, pending_collect: Path, monk
 
 @pytest.mark.integration
 def test_cli_status_json_is_model_dump(parity_home: tuple[Path, Path], capsys: pytest.CaptureFixture[str]) -> None:
-    repo, home = parity_home
-    expected = status(repo, home).model_dump(mode="json")
+    _repo, home = parity_home
+    expected = status(Stores(home), read_service).model_dump(mode="json")
     assert run(["--home", str(home), "status", "--json"]) == 0
     assert json.loads(capsys.readouterr().out) == {"ok": True, "data": expected, "warnings": [], "error": None}
 
@@ -425,7 +450,9 @@ def test_container_info_projects_current_images_without_writing(tmp_path: Path, 
         {"id": name, "tool": tool, "worker": worker, "configDir": str(home / ".legion/agents" / name)}
         for name, tool, worker in [("codex-a", "codex", "container:analysis"), ("claude-a", "claude", "container:analysis"), ("codex-default", "codex", "container")]
     ]
-    settings.write_text(json.dumps({"schemaVersion": 1, "agents": agents, "channels": []}), encoding="utf-8")
+    settings.write_text(json.dumps({"schemaVersion": 1, "agents": agents}), encoding="utf-8")
+    assert run(["--home", str(home), "status", "--json"]) == 0
+    capsys.readouterr()
 
     def info(*selector: str) -> str:
         def snapshot() -> dict[Path, bytes]:
@@ -571,11 +598,11 @@ def test_container_commands_refuse_windows_device_names(verb: str, tmp_path: Pat
 @pytest.mark.integration
 def test_relative_home_is_absolute_before_a_verb_receives_it(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.chdir(tmp_path)
-    received: list[Path | None] = []
-    report = status(tmp_path, tmp_path / "owner")
+    received: list[Path] = []
+    report = status(Stores(tmp_path / "owner"), read_service)
 
-    def status_report(_repo: Path, home: Path | None) -> StatusReport:
-        received.append(home)
+    def status_report(stores: Stores, _read_service: object, **_options: object) -> StatusReport:
+        received.append(stores.home)
         return report
 
     monkeypatch.setattr(status_service, "status", status_report)
@@ -620,25 +647,22 @@ def test_status_accepts_an_omitted_worker_and_reports_an_unknown_one(tmp_path: P
     file = settings_path(home)
     file.parent.mkdir(parents=True)
     account = {"id": "member-a", "tool": "codex", "configDir": str(home / "profile")}
-    data = {"schemaVersion": 1, "agents": [account], "channels": []}
+    data = {"schemaVersion": 1, "agents": [account]}
     args = [sys.executable, "-m", "legion.cli", "--home", str(home), "status", "--json"]
 
     file.write_text(json.dumps(data), encoding="utf-8")
     valid = subprocess.run(args, cwd=tmp_path, capture_output=True, text=True, check=False)
     assert valid.returncode == 0, valid.stdout + valid.stderr
-    assert json.loads(valid.stdout)["data"]["problems"] == []
+    assert json.loads(valid.stdout)["data"]["accounts"][0]["id"] == "member-a"
 
     account.pop("configDir")
     account["worker"] = "ssh:missing"
     file.write_text(json.dumps(data), encoding="utf-8")
     invalid = subprocess.run(args, cwd=tmp_path, capture_output=True, text=True, check=False)
     assert invalid.returncode == 0
-    assert json.loads(invalid.stdout)["data"]["problems"] == [
-        {
-            "problem": "personalisation.json: Account member-a (agents[0]) uses an unknown worker",
-            "fix": "Set worker to a registered SSH worker that supports this tool, or set worker to local and give the account a local configDir",
-        }
-    ]
+    [issue] = [issue for issue in json.loads(invalid.stdout)["data"]["issues"] if issue["code"] == "settings.invalid"]
+    assert "Account member-a (agents[0]) uses an unknown worker" in issue["message"]
+    assert issue["fix"] == {"command": None, "needs_person": True}
     assert invalid.stderr == ""
 
 
@@ -651,11 +675,24 @@ def test_help_does_not_import_command_modules() -> None:
         "    _cli.main(['--help'])\n"
         "except SystemExit:\n"
         "    pass\n"
-        "loaded = [name for name in ('legion.services.channels._listener', 'legion.services.channels._telegram', 'legion.services.channels._inbox', "
-        "'legion.core._validate', 'legion.core._settings_models', 'legion.host', 'ps.service', 'pydantic', 'asyncio') if name in sys.modules]\n"
+        "loaded = [name for name in ("
+        "'legion.core._validate', 'legion.core._settings_models', 'legion.host', 'ps.service', 'pydantic', 'asyncio', 'rich') if name in sys.modules]\n"
         "assert not loaded, loaded\n"
     )
     result = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, check=False)
+    assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.integration
+def test_guardian_list_does_not_import_prompt_toolkit(tmp_path: Path) -> None:
+    script = """
+import sys
+from legion.cli import main
+
+main(['--home', sys.argv[1], 'guardian', 'list'], standalone_mode=False)
+assert 'prompt_toolkit' not in sys.modules
+"""
+    result = subprocess.run([sys.executable, "-c", script, str(tmp_path)], capture_output=True, text=True, check=False)
     assert result.returncode == 0, result.stderr
 
 
@@ -664,7 +701,26 @@ def test_root_help_lists_only_owner_commands_at_80_columns() -> None:
     assert result.exit_code == 0, result.output
     assert "--home" in result.output
     assert "--version" in result.output
-    expected = ["legion", "pick", "run", "status", "limits", "goals", "backlog", "install", "update", "uninstall", "service", "account", "remote", "container", "channel", "mcp"]
+    expected = [
+        "legion",
+        "run",
+        "dashboard",
+        "status",
+        "limits",
+        "inbox",
+        "guardian",
+        "session",
+        "goals",
+        "backlog",
+        "install",
+        "update",
+        "uninstall",
+        "service",
+        "account",
+        "remote",
+        "container",
+        "mcp",
+    ]
     section = result.output.partition("Start work:\n")[2]
     rows = [line for line in section.splitlines() if line.startswith("  ")]
     assert [row.split()[0] for row in rows] == expected

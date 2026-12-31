@@ -3,9 +3,14 @@
 import hashlib
 import os
 import shutil
+from collections.abc import Iterator
+from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 
-from legion.core._apply import Say
+import click
+
+from legion.core._apply import Failure, Plan, Say
 from legion.core._home import (
     full_path,
     home_path,
@@ -22,9 +27,10 @@ from legion.core._settings_models import (
     PluginManifest,
     PluginPin,
     ToolDescriptor,
+    ToolsCatalog,
     placement,
 )
-from legion.core._skill_limits import load_skill
+from legion.core._skill_limits import load_skill, tool_label
 from legion.core._validate import load_tool_descriptor, read_text
 from legion.services.accounts._launchers import local_bin_command, registered_command
 from legion.services.dispatch._security import SecurityError
@@ -38,10 +44,6 @@ LEGION_PATH = Path("plugins/legion")
 
 class PluginError(ValueError):
     pass
-
-
-def has_local_profile(agent: Agent) -> bool:
-    return placement(agent) == "local" and agent.has_profile
 
 
 def account_folder(home: Path, agent: Agent) -> Path:
@@ -60,16 +62,8 @@ def folder_key(folder: Path) -> str:
 
 
 def default_folder(home: Path, tool: CatalogTool | ToolDescriptor) -> Path | None:
-    if tool.plugin is None:
-        return None
     value = tool.plugin.default_config_dir
     return full_path(home_path(value, home)) if value else None
-
-
-def outlander(home: Path, tool: CatalogTool | ToolDescriptor) -> tuple[Path, str] | None:
-    folder = default_folder(home, tool)
-    command = account_command(home, tool, None) if folder is not None else None
-    return (folder, command) if folder is not None and command is not None else None
 
 
 def stock_problem(tool: CatalogTool, progress: Say | None = None) -> str | None:
@@ -97,19 +91,93 @@ def stock_problem(tool: CatalogTool, progress: Say | None = None) -> str | None:
     return None
 
 
-def folders(home: Path, tool: CatalogTool, settings: PersonalisationSettings, *, include_stock: bool = True) -> list[tuple[Path, str | None]]:
-    accounts = [(account_folder(home, agent), account_command(home, tool, agent.command)) for agent in settings.agents if agent.tool == tool.id and placement(agent) == "local"]
-    targets: dict[str, tuple[Path, str | None]] = {}
-    stock = outlander(home, tool) if include_stock else None
-    for folder, command in ([stock] if stock else []) + accounts:
-        key = folder_key(folder)
-        if key not in targets or targets[key][1] is None:
-            targets[key] = folder, command
+@dataclass(frozen=True)
+class ToolFolder:
+    path: Path
+    command: str | None
+
+
+def outlander(home: Path, tool: CatalogTool | ToolDescriptor) -> ToolFolder | None:
+    folder = default_folder(home, tool)
+    command = account_command(home, tool, None) if folder is not None else None
+    return ToolFolder(folder, command) if folder is not None and command is not None else None
+
+
+def folders(home: Path, tool: CatalogTool, settings: PersonalisationSettings, *, include_stock: bool = True) -> list[ToolFolder]:
+    targets: dict[str, ToolFolder] = {}
+    if include_stock and (stock := outlander(home, tool)):
+        targets[folder_key(stock.path)] = stock
+    for agent in settings.agents:
+        if agent.tool == tool.id and placement(agent) == "local":
+            folder = account_folder(home, agent)
+            command = account_command(home, tool, agent.command)
+            key = folder_key(folder)
+            if key not in targets or targets[key].command is None:
+                targets[key] = ToolFolder(folder, command)
     return list(targets.values())
+
+
+@dataclass(frozen=True)
+class RemovalTarget:
+    tool: CatalogTool
+    folder: Path
+    command: str | None
+    wiki_account: str | None
+
+
+@dataclass(frozen=True)
+class UpdateTarget:
+    tool: str
+    name: str
+    say: Say
+
+    @property
+    def label(self) -> str:
+        return f"{self.tool} for {self.name}"
+
+    @classmethod
+    def for_folder(cls, home: Path, entry: CatalogTool, folder: Path, settings: PersonalisationSettings) -> "UpdateTarget":
+        account = next(
+            (agent.id for agent in settings.agents if agent.tool == entry.id and placement(agent) == "local" and same_path(account_folder(home, agent), folder)),
+            None,
+        )
+        name = f"{account} ({folder})" if account else str(folder)
+        return cls(tool_label(entry.id), name, partial(click.echo, err=True))
+
+    def record_failure(self, changes: Plan, error: Exception) -> None:
+        reason = " ".join(str(error).split())
+        self.say(f"{self.label} check failed. {reason.rstrip('.')}.")
+        changes.failures.append(Failure(self.label, reason))
+
+
+def removal_targets(home: Path, catalog: ToolsCatalog, settings: PersonalisationSettings) -> Iterator[RemovalTarget]:
+    wiki_accounts: dict[tuple[str, str], str] = {}
+    if settings.knowledge_enabled:
+        for agent in settings.agents:
+            if placement(agent) == "local":
+                wiki_accounts.setdefault((agent.tool, folder_key(account_folder(home, agent))), agent.id)
+    for entry in catalog.tools:
+        for target in folders(home, entry, settings):
+            folder = target.path
+            account = wiki_accounts.get((entry.id, folder_key(folder)))
+            wiki_account = account if account is not None and not is_default_folder(home, entry, folder) else None
+            yield RemovalTarget(entry, folder, target.command, wiki_account)
 
 
 def plugin_names(pin: PluginPin) -> dict[str, str]:
     return {LEGION_MARKETPLACE: pin.marketplace, LEGION_PLUGIN: pin.plugin_id, "legion": pin.plugin_id.split("@", 1)[0]}
+
+
+@dataclass(frozen=True)
+class PluginCopy:
+    version: str
+    root: Path
+
+
+@dataclass(frozen=True)
+class MarketplaceOrigin:
+    source: str
+    ref: object
 
 
 def plugin_copy(
@@ -118,10 +186,8 @@ def plugin_copy(
     pin: PluginPin | None = None,
     *,
     version: str | None = None,
-    origin: Path | tuple[str, object] | None = None,
-) -> tuple[str, Path] | None:
-    if tool.plugin is None:
-        return None
+    origin: Path | MarketplaceOrigin | None = None,
+) -> PluginCopy | None:
     names = plugin_names(pin) if pin else {}
     name = names.get("legion", "legion")
     manifest_path = Path(tool.plugin.manifest_path)
@@ -129,7 +195,7 @@ def plugin_copy(
     cache = folder.joinpath(*(names.get(part, part) for part in installed_root.split("/"))) if installed_root else None
     if cache is not None and (is_reparse(folder) or not owner_path_safe(cache, folder)):
         raise PluginError("installed plugin root contains a link")
-    plan = load_skill(tool.id, "plan.py") if not pin and tool.id in packaged_skills() else None
+    plan = load_skill(tool.id, "account.py") if not pin and tool.id in packaged_skills() else None
     discover = getattr(plan, "installed_manifests", None)
     candidates = discover(folder, cache, LEGION_PLUGIN, manifest_path) if discover else None
     if candidates is None:
@@ -140,7 +206,7 @@ def plugin_copy(
     expected = root / LEGION_PATH if root != cache else None
     if expected is not None and (not root.is_absolute() or is_reparse(root) or (origin is not None and (not isinstance(origin, Path) or not same_path(resolve_directory(root), origin)))):
         raise PluginError("installed plugin origin differs from its marketplace or contains a link")
-    copies: list[tuple[str, Path]] = []
+    copies: list[PluginCopy] = []
     for candidate in files:
         file = full_path(candidate)
         copy = file.parents[len(manifest_path.parts) - 1]
@@ -156,12 +222,12 @@ def plugin_copy(
             manifest = PluginManifest.model_validate_json(read_text(file))
             if manifest.name != name or (version is not None and manifest.version != version):
                 continue
-            order = compare_versions(manifest.version, copies[0][0] if copies else manifest.version)
+            order = compare_versions(manifest.version, copies[0].version if copies else manifest.version)
         except (OSError, ValueError):
             continue
         if order > 0:
             copies.clear()
-        match = (manifest.version, copy)
+        match = PluginCopy(manifest.version, copy)
         if order >= 0 and match not in copies:
             copies.append(match)
     if len(copies) > 1:
@@ -174,7 +240,7 @@ def installed_version(folder: Path, tool: CatalogTool | ToolDescriptor, pin: Plu
         copy = plugin_copy(folder, tool, pin)
     except PluginError:
         return None
-    return copy[0] if copy else None
+    return copy.version if copy else None
 
 
 def is_default_folder(home: Path, tool: CatalogTool | ToolDescriptor, folder: Path) -> bool:
@@ -185,7 +251,23 @@ def is_default_folder(home: Path, tool: CatalogTool | ToolDescriptor, folder: Pa
 # Hash shipped plugin files without build and CLI cache metadata.
 def plugin_digest(root: Path) -> str:
     digest = hashlib.sha256()
-    for name in (".claude-plugin", ".codex-plugin", ".mcp.json", "hatch_build.py", "helpers.json", "hooks", "plugin.json", "pyproject.toml", "schemas", "skills", "src", "tools.json", "uv.lock"):
+    for name in (
+        ".claude-plugin",
+        ".codex-plugin",
+        ".mcp.json",
+        "extensions",
+        "hatch_build.py",
+        "helpers.json",
+        "hooks",
+        "plugin.json",
+        "post-format.txt",
+        "pyproject.toml",
+        "schemas",
+        "skills",
+        "src",
+        "tools.json",
+        "uv.lock",
+    ):
         item = root / name
         files = sorted(item.rglob("*")) if item.is_dir() else [item]
         for file in files:

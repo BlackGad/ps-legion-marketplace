@@ -3,7 +3,6 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from legion.core._process import live_legion_waits
 from legion.core._settings_models import NAME_PATTERN
 from legion.services.dispatch._journal import (
     ACTIVE,
@@ -11,6 +10,7 @@ from legion.services.dispatch._journal import (
     DispatchError,
     read_dispatches,
 )
+from legion.services.dispatch._wait_mark import WaitMark
 
 JOURNAL_BUSY_SECONDS = 0.25
 TIMEOUT = "dispatch attention check timed out"
@@ -25,26 +25,26 @@ class Attention:
     error: str | None
 
 
-def attention(home: Path, repo: Path, *, budget_seconds: float = 3.0) -> Attention:
+# A Guardian hears about its own runs in every repository, and about every run in the given one.
+def attention(home: Path, repo: Path | None, *, guardian: str = "", budget_seconds: float = 3.0) -> Attention:
     if budget_seconds <= 0:
         return Attention((), (), TIMEOUT)
     deadline = time.monotonic() + budget_seconds
     try:
-        rows = read_dispatches(home, repo=repo, include_finished=True, busy_seconds=min(JOURNAL_BUSY_SECONDS, budget_seconds))
+        busy_seconds = min(JOURNAL_BUSY_SECONDS, budget_seconds)
+        rows = read_dispatches(home, repo=repo, include_finished=True, busy_seconds=busy_seconds) if repo is not None else []
+        if guardian:
+            listed = {row.id for row in rows}
+            rows += [row for row in read_dispatches(home, include_finished=True, busy_seconds=busy_seconds) if row.caller == guardian and row.id not in listed]
     except DispatchError as error:
         return Attention((), (), str(error))
     except Exception:
         return Attention((), (), "could not read the dispatch journal")
     active = tuple(row.id for row in rows if row.state in ACTIVE)
     collect = tuple(row.id for row in rows if row.state in TERMINAL)
-    try:
-        waiting = live_legion_waits(home, set(active), deadline=deadline) if active else set()
-        if time.monotonic() >= deadline:
-            raise TimeoutError
-    except TimeoutError:
+    waiting = {id for id in active if WaitMark(home, id).fresh()}
+    if time.monotonic() >= deadline:
         return Attention((), (), TIMEOUT)
-    except Exception:
-        return Attention((), (), "could not inspect live wait processes")
     return Attention(tuple(id for id in active if id not in waiting), collect, None)
 
 

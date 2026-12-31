@@ -12,8 +12,6 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import IO
 
-from filelock import FileLock, Timeout
-
 from legion.core import _home, _run
 from legion.core._plugin import PLUGIN_ROOT
 from legion.core._run import RunResult, run_command
@@ -22,9 +20,10 @@ from legion.core._validate import placement_refusal
 from legion.services.accounts._accounts import get_tool
 from legion.services.accounts._launchers import find_command
 from legion.services.dispatch import _container_base, container_environments
+from legion.services.dispatch._lock_wait import wait_for_lock
 from legion.services.dispatch._security import SecurityError
 from legion.services.dispatch._tool_version import (
-    _VERSION,
+    VERSION_PATTERN,
     host_tool_version,
     reported_version,
     require_member_version,
@@ -44,6 +43,10 @@ _LABEL = "io.legion.container."
 _BUILD_CONTRACT = "legion-container-v3"
 # A build must not see the owner's proxy settings, which can carry credentials.
 PROXY_ARGS = [f"{name}=" for word in ("HTTP", "HTTPS", "FTP", "NO", "ALL") for name in (f"{word}_PROXY", f"{word.lower()}_proxy")]
+
+
+class CommandTimeoutError(SecurityError):
+    pass
 
 
 @dataclass(frozen=True)
@@ -90,7 +93,7 @@ def definition_issues(folder: Path) -> list[str]:
         return [f"the Legion container definition cannot be read: {error}"]
     issues = definition_profile_issues(config)
     first = next((line for line in base.splitlines() if line and not line.startswith("#")), "")
-    if not first.startswith("FROM ") or not container_environments._IMAGE_REFERENCE.fullmatch(first.removeprefix("FROM ")):
+    if not first.startswith("FROM ") or not container_environments.IMAGE_REFERENCE.fullmatch(first.removeprefix("FROM ")):
         issues.append("the packaged base must start from a digest-pinned image")
     return issues
 
@@ -98,20 +101,21 @@ def definition_issues(folder: Path) -> list[str]:
 def run(command: list[str], timeout: int = CHECK_SECONDS, *, env: dict[str, str] | None = None, cwd: Path | None = None, stdin: IO[bytes] | None = None) -> RunResult:
     try:
         result = run_command(command[0], command[1:], timeout, env, cwd) if stdin is None else run_command(command[0], command[1:], timeout, env, cwd, stdin=stdin)
-    except OSError as error:
-        raise SecurityError(f"{Path(command[0]).stem} {command[1]} did not finish: {error}") from None
+    except OSError:
+        raise SecurityError(f"{Path(command[0]).stem} could not run the command") from None
     if result.timed_out:
-        raise SecurityError(f"{Path(command[0]).stem} {command[1]} timed out")
+        operation = command[3] if command[1] == "--host" else command[1]
+        raise CommandTimeoutError(f"{Path(command[0]).stem} {operation} timed out")
     return result
 
 
-def selected_local_endpoint(docker: Path, *, env: dict[str, str] | None = None) -> str:
+def selected_local_endpoint(docker: Path, *, env: dict[str, str] | None = None, timeout: int | None = None) -> str:
     env = _container_base.docker_client_environment() if env is None else env
     endpoint = env.get("DOCKER_HOST")
     if endpoint and env.get("DOCKER_CONTEXT"):
         raise SecurityError("DOCKER_HOST and DOCKER_CONTEXT are both set; keep one so the Docker engine is unambiguous")
     if not endpoint:
-        result = run([str(docker), "context", "inspect", "--format", "{{.Endpoints.docker.Host}}"], env=env)
+        result = run([str(docker), "context", "inspect", "--format", "{{.Endpoints.docker.Host}}"], CHECK_SECONDS if timeout is None else timeout, env=env)
         if result.exit_code or not result.output.strip():
             raise SecurityError("Docker could not resolve the selected context; select a working local context or set DOCKER_HOST to its local socket")
         endpoint = result.output.strip()
@@ -142,7 +146,7 @@ def engine_id(docker: Path, endpoint: str, *, env: dict[str, str] | None = None)
     return result.output.strip()
 
 
-def _inspect(docker: Path, endpoint: str, image_id: str, env: dict[str, str]) -> dict[str, object] | None:
+def inspect_image(docker: Path, endpoint: str, image_id: str, env: dict[str, str]) -> dict[str, object] | None:
     result = run(docker_command(docker, endpoint, "image", "inspect", image_id), env=env)
     if result.exit_code:
         return None
@@ -181,7 +185,7 @@ def _image_issues(image: dict[str, object]) -> list[str]:
     return issues
 
 
-def _required(name: str) -> Path:
+def required_program(name: str) -> Path:
     found = find_command(name)
     if found is None:
         raise SecurityError(f"Contained members need {name} on PATH; ask the owner to install it")
@@ -210,7 +214,6 @@ def _fixed_files(definition: Path) -> dict[str, bytes]:
     files = {name: (definition / name).read_bytes() for name in ("Dockerfile", "guest.py", "check.sh")}
     files["check.sh"] = files["check.sh"].replace(b"\r\n", b"\n")
     files["plugin.json"] = (PLUGIN_ROOT / "plugin.json").read_bytes()
-    files["tools.json"] = (PLUGIN_ROOT / "tools.json").read_bytes()
     for name, folder in (("skills", PLUGIN_ROOT / "skills"), ("hooks", PLUGIN_ROOT / "hooks"), ("legion", PACKAGE)):
         for path in folder.rglob("*"):
             relative = path.relative_to(folder)
@@ -241,10 +244,11 @@ def _labels(image: dict[str, object]) -> dict[str, str]:
 
 def _image_ids(engine: _container_base.BaseEngine, labels: dict[str, str]) -> list[str]:
     filters = [arg for key, value in labels.items() for arg in ("--filter", f"label={_LABEL}{key}={value}")]
-    listed = engine._run("image", "ls", "--all", "--no-trunc", "--format", "{{.ID}}", *filters)
+    listed = engine.run("image", "ls", "--all", "--no-trunc", "--format", "{{.ID}}", *filters)
     ids = listed.output.split()
     if listed.exit_code or any(not IMAGE_ID.fullmatch(id) for id in ids):
-        raise SecurityError("Docker could not list Legion images.")
+        reason = " ".join(listed.error.split())[-300:]
+        raise SecurityError(f"Docker could not list Legion images (exit code {listed.exit_code}). {reason}".rstrip())
     return list(dict.fromkeys(ids))
 
 
@@ -299,7 +303,7 @@ def _selection(owner: str, engine: _container_base.BaseEngine, tool: str, fixed:
 
 def _valid_final(labels: dict[str, str]) -> bool:
     selection, base_id, version = (labels.get(key, "") for key in ("selection", "base-id", "version"))
-    return bool(len(version) <= 512 and IMAGE_ID.fullmatch(selection) and IMAGE_ID.fullmatch(base_id) and re.fullmatch(_VERSION, version)) and labels.get("fingerprint") == _fingerprint(
+    return bool(len(version) <= 512 and IMAGE_ID.fullmatch(selection) and IMAGE_ID.fullmatch(base_id) and re.fullmatch(VERSION_PATTERN, version)) and labels.get("fingerprint") == _fingerprint(
         selection, base_id, version
     )
 
@@ -341,7 +345,7 @@ def _build(engine: _container_base.BaseEngine, files: dict[str, bytes], options:
         context.seek(0)
         proxies = [arg for proxy in PROXY_ARGS for arg in ("--build-arg", proxy)]
         try:
-            result = engine._run(
+            result = engine.run(
                 "build",
                 "--pull=false",
                 "--platform",
@@ -379,7 +383,7 @@ def _bind(engine: _container_base.BaseEngine, owner: str, image_id: str, failure
     bound = engine.inspect(tag)
     created = bound is None
     if created:
-        if engine._run("image", "tag", image_id, tag).exit_code:
+        if engine.run("image", "tag", image_id, tag).exit_code:
             raise SecurityError(failure)
         bound = engine.inspect(tag)
     if bound is None or bound["Id"] != image_id:
@@ -390,7 +394,7 @@ def _bind(engine: _container_base.BaseEngine, owner: str, image_id: str, failure
 def _remove_tool_handle(engine: _container_base.BaseEngine, tag: str, image_id: str, progress: Callable[[str], None]) -> None:
     try:
         image = engine.inspect(tag)
-        if image is not None and image["Id"] == image_id and engine._run("image", "rm", "--no-prune", tag).exit_code:
+        if image is not None and image["Id"] == image_id and engine.run("image", "rm", "--no-prune", tag).exit_code:
             raise SecurityError("Docker refused to remove the build handle")
     except SecurityError:
         progress(f"Warning: could not remove the build handle for {image_id}.")
@@ -413,7 +417,7 @@ def _collect(engine: _container_base.BaseEngine, selected: _Selection, current: 
             evidence = _labels(image)
             if not labels.items() <= evidence.items() or not _valid_final(evidence) or _image_issues(image):
                 continue
-            if engine._run("image", "rm", "--no-prune", id).exit_code:
+            if engine.run("image", "rm", "--no-prune", id).exit_code:
                 raise SecurityError("Docker refused to remove the image")
         except SecurityError:
             progress(f"Warning: could not remove the older Legion image {id}.")
@@ -448,7 +452,7 @@ def _prepare(
         options.append("--no-cache")
     tool_id = _build(engine, {"Dockerfile": installer}, options, install_failure)
     environment = _run.tool_environment({"HOME": "/root", "PATH": "/usr/local/bin:/usr/bin:/bin"}, descriptor, probe=PurePosixPath("/root"))
-    check = engine._run(
+    check = engine.run(
         "run",
         "--rm",
         "--pull=never",
@@ -509,7 +513,7 @@ def preflight(
     definition = DEFINITION if definition is None else definition
     if issues := definition_issues(definition):
         raise SecurityError("; ".join(issues))
-    devcontainer = _required("devcontainer")
+    devcontainer = required_program("devcontainer")
 
     def select_engine(record: container_environments.LockRecord | None) -> _container_base.BaseEngine:
         nonlocal engine
@@ -536,24 +540,21 @@ def preflight(
     if image is None:
         guard = _home.run_folder(home) / f"container-build-{_fingerprint(engine.id).removeprefix('sha256:')}.lock"
         guard.parent.mkdir(parents=True, exist_ok=True)
-        try:
-            with FileLock(guard, timeout=10):
+        with wait_for_lock(guard, "Waiting for container image preparation on this engine...", progress):
+            engine.require_same_engine()
+            image = _current_image(engine, selected)
+            if image is None:
+                check_devcontainer(devcontainer)
+                image = _prepare(engine, selected, descriptor, base_files, base, installer, fixed, name or "default", signin, progress)
+                container_environments.check_final_env(image, record, progress)
                 engine.require_same_engine()
-                image = _current_image(engine, selected)
-                if image is None:
-                    check_devcontainer(devcontainer)
-                    image = _prepare(engine, selected, descriptor, base_files, base, installer, fixed, name or "default", signin, progress)
-                    container_environments.check_final_env(image, record, progress)
-                    engine.require_same_engine()
-                    image_id = str(image["Id"])
-                    _bind(engine, owner, image_id, "Could not bind the verified Legion member image on this engine.")
-                    # Refuse after binding, so a repeat reuses this image, and before collecting, so a refusal never removes a usable cached image.
-                    require_member_version(descriptor, _labels(image).get("version"), "container")
-                    _collect(engine, selected, image_id, progress)
-                    progress(f"Prepared {tool} {_labels(image)['version']} ({image['Id']}).")
-                    return Container(engine.docker, devcontainer, image_id, engine.endpoint, engine.id, runtime_secrets)
-        except Timeout:
-            raise SecurityError("Container image preparation is busy; try again.") from None
+                image_id = str(image["Id"])
+                _bind(engine, owner, image_id, "Could not bind the verified Legion member image on this engine.")
+                # Refuse after binding, so a repeat reuses this image, and before collecting, so a refusal never removes a usable cached image.
+                require_member_version(descriptor, _labels(image).get("version"), "container")
+                _collect(engine, selected, image_id, progress)
+                progress(f"Prepared {tool} {_labels(image)['version']} ({image['Id']}).")
+                return Container(engine.docker, devcontainer, image_id, engine.endpoint, engine.id, runtime_secrets)
     container_environments.check_final_env(image, record, progress)
     require_member_version(descriptor, _labels(image).get("version"), "container")
     return Container(engine.docker, devcontainer, str(image["Id"]), engine.endpoint, engine.id, runtime_secrets)

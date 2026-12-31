@@ -1,0 +1,26 @@
+{
+  "properties": {
+    "format": {
+      "default": "plain",
+      "description": "How the sample client prints its answer.",
+      "enum": [
+        "plain",
+        "compact"
+      ],
+      "title": "Format",
+      "type": "string"
+    },
+    "mode": {
+      "default": "Full access",
+      "description": "What a member may write on this computer.",
+      "enum": [
+        "Full access",
+        "Limited"
+      ],
+      "title": "Mode",
+      "type": "string"
+    }
+  },
+  "title": "MemberOptions",
+  "type": "object"
+}

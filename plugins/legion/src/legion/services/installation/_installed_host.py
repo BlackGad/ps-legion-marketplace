@@ -4,9 +4,11 @@ from functools import cached_property
 from pathlib import Path
 from typing import Optional
 
-from legion.core._home import resolve_directory
+from legion.core._home import resolve_directory, same_path
+from legion.core._plugin import packaged_skills
 from legion.core._run import CommandTimeoutError, RunResult, run_command
 from legion.core import _service_contract
+from legion.core._service_directory import ServiceDirectory
 from legion.services.installation._handover import ServiceRegistration
 
 START_SERVICE = "Start the Legion service now and at every login"
@@ -17,7 +19,8 @@ HOST_PROBE = f"""\
 from importlib.util import find_spec
 
 if (
-    find_spec("legion.host") is None
+    find_spec("legion") is None
+    or find_spec("legion.host") is None
     or find_spec("ps") is None
     or find_spec("ps.service") is None
     or find_spec("fastapi") is None
@@ -25,6 +28,12 @@ if (
     or find_spec("uvicorn") is None
 ):
     raise SystemExit({NO_HOST})
+"""
+DESCRIPTOR_PROBE = """\
+from sys import argv
+from legion.core._validate import load_descriptors
+
+raise SystemExit(not set(argv[1:]).issubset(tool.id for tool in load_descriptors()))
 """
 
 
@@ -56,7 +65,7 @@ class InstalledHost:
 
     def check(self) -> Optional[int]:
         if not self.python.is_file():
-            return None
+            return NO_HOST
         result = self._run(self._command(_service_contract.CHECK))
         if result is not None and result.exit_code in (
             _service_contract.COMMAND_FAILED,
@@ -67,21 +76,42 @@ class InstalledHost:
             return result.exit_code
         return NO_HOST if self._host_absent() else None
 
+    def descriptors_damaged(self) -> bool:
+        try:
+            python = self.python
+        except (OSError, CommandTimeoutError):
+            return False
+        environment = python.parent.parent
+        if same_path(resolve_directory(Path(sys.prefix)), resolve_directory(environment)):
+            return False
+        if not python.is_file():
+            return environment.exists()
+        result = self._run([str(python), "-I", "-B", "-c", DESCRIPTOR_PROBE, *packaged_skills()])
+        return result is None or result.exit_code != 0
+
     def change_existing(self, verb: str) -> bool:
         try:
             python = self.python
         except (OSError, CommandTimeoutError):
             return False
         if not python.is_file():
-            return not python.parent.parent.exists()
+            absent = verb == "stop" or not python.parent.parent.exists()
+            return absent and self._service_is_stopped()
         result = self._run(self._command(verb))
         if result is not None and result.exit_code in (0, _service_contract.COMMAND_FAILED):
             return result.exit_code == 0
-        return self._host_absent()
+        return (verb == "stop" or self._host_absent()) and self._service_is_stopped()
+
+    def _service_is_stopped(self) -> bool:
+        folder = ServiceDirectory(self.home)
+        try:
+            folder.check()
+            return not folder.held()
+        except OSError:
+            return False
 
     def registration(self) -> ServiceRegistration:
         return {
-            "check": self._command(_service_contract.CHECK),
             "command": self._command("register"),
             "unavailable_code": _service_contract.CHECK_UNAVAILABLE,
             "skip": _service_contract.SKIP_LOGIN_START,
@@ -93,20 +123,15 @@ class InstalledHost:
     def warning(self) -> str:
         return f"Legion could not start the service at login, so try `{_service_contract.register_hint(self.home)}` later."
 
-    def register(self, progress: Callable[[str], None], *, after_replacement: bool = False) -> bool:
-        if after_replacement:
-            try:
-                result = self._run(self._command(_service_contract.CHECK))
-            except (OSError, CommandTimeoutError):
-                result = None
-            if result is not None and result.exit_code == _service_contract.CHECK_UNAVAILABLE:
-                progress(_service_contract.SKIP_LOGIN_START)
-                return False
+    def register(self, progress: Callable[[str], None]) -> bool:
         progress("Starting the Legion service...")
         try:
             result = self._run(self._command("register"))
         except (OSError, CommandTimeoutError):
             result = None
+        if result is not None and result.exit_code == _service_contract.CHECK_UNAVAILABLE:
+            progress(_service_contract.SKIP_LOGIN_START)
+            return False
         if result is None or result.exit_code:
             progress(self.warning)
             return False

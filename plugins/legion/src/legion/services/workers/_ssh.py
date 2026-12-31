@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from io import BytesIO
 from typing import Literal
 
-from legion.core._exchange_archive import EXCHANGE_TOOLS
+from legion.core._exchange_tools import EXCHANGE_TOOLS
 from legion.core._run import TransferLimitError, hidden_creation_flags, receive_bytes
 from legion.core._settings_models import NAME_PATTERN, WorkerSystem
 
@@ -162,7 +162,11 @@ class WorkerError(Exception):
 
 
 class WorkerNeedsDeployError(WorkerError):
-    pass
+    def __init__(self, worker: str) -> None:
+        self.worker = worker
+        self.problem = f"Worker {worker} was set up by an older Legion and needs an update."
+        self.fix = f"legion remote deploy {worker}"
+        super().__init__(f"{self.problem} Run {self.fix}.")
 
 
 class ProbeConnectionError(WorkerError):
@@ -195,7 +199,7 @@ class SystemProbe:
 
 def require_system(worker: str, system: WorkerSystem | None) -> WorkerSystem:
     if system is None:
-        raise WorkerNeedsDeployError(f"worker {worker} was set up before deploy; run legion remote deploy {worker} once.")
+        raise WorkerNeedsDeployError(worker)
     return system
 
 
@@ -218,7 +222,7 @@ def _program(env: dict[str, str]) -> str:
     return program
 
 
-def _checked_worker(worker: str) -> str:
+def checked_worker(worker: str) -> str:
     if not _WORKER.fullmatch(worker):
         raise WorkerError(f"worker '{worker}' is not a valid worker name.")
     return worker
@@ -272,7 +276,7 @@ def check_config(worker: str, *, deadline: float | None = None) -> None:
 
 def effective_config(worker: str, *, deadline: float | None = None) -> dict[str, list[str]]:
     # `ssh -G` reads the effective config locally and never connects. It gets Legion's own options, so overrides are reflected.
-    _checked_worker(worker)
+    checked_worker(worker)
     env = environment()
     try:
         command = [_program(env), "-G", "-T", *_options("no"), "--", worker]
@@ -296,7 +300,7 @@ def effective_config(worker: str, *, deadline: float | None = None) -> dict[str,
 
 def connect(worker: str, system: WorkerSystem | None, verb: str, *operands: str, interactive: bool = False, deadline: float | None = None) -> Call:
     # The check and the word pattern run before ssh starts; an interactive call is the same line with a terminal.
-    _checked_worker(worker)
+    checked_worker(worker)
     program = _PROGRAM[require_system(worker, system)]
     words = [verb, *operands]
     for word in words:
@@ -314,7 +318,7 @@ def _call(worker: str, *words: str, interactive: bool = False, contact: Literal[
 
 
 def first_contact(worker: str) -> str | None:
-    _checked_worker(worker)
+    checked_worker(worker)
     check_config(worker)
     call = _call(worker, "exit", contact="ask")
     try:

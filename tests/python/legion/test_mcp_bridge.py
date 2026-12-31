@@ -12,8 +12,16 @@ import strategy_fixtures
 import test_strategy_writes
 from cli_runner import run
 from dispatch_fakes import reserve
+from launch_fakes import register_launch, seed_guardian
 from launcher_fakes import only_on_path
-from launch_fakes import register_launch
+from legion.core._home import settings_path
+from legion.core._launch_record import launch_path
+from legion.mcp import _dispatch_tool, server
+from legion.mcp.server import build
+from legion.services.sessions._session_store import SessionStore
+from legion.services.status._models import ServiceReading, ServiceStatus
+from legion.services.strategy import backlog_list
+from legion.services.takeover import brief as takeover
 from mcp.server.fastmcp import FastMCP
 from mcp.shared.memory import create_connected_server_and_client_session
 from mcp_protocol_fake import TOOLS
@@ -22,6 +30,7 @@ from strategy_fixtures import (
     ITEM_ONE,
     history,
     seed,
+    track_scaffold,
 )
 from test_limits import (
     ACCOUNTS,
@@ -32,13 +41,6 @@ from test_limits import (
 )
 from test_strategy_writes import make_repo
 
-from legion.core._home import settings_path
-from legion.core._launch_record import launch_path
-from legion.mcp import server
-from legion.mcp.server import build
-from legion.services.status import _takeover
-from legion.services.strategy import backlog_list
-
 paging_repo = strategy_fixtures.paging_repo
 shared_repo = test_strategy_writes.shared_repo
 
@@ -47,6 +49,32 @@ shared_repo = test_strategy_writes.shared_repo
 def owner_shell(monkeypatch: pytest.MonkeyPatch) -> None:
     for name in ("LEGION_ROLE", "LEGION_TASK", "LEGION_LAUNCH_ID", "LEGION_HOME"):
         monkeypatch.delenv(name, raising=False)
+
+
+def test_mcp_status_read_is_usable_and_shell_repairs_the_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    monkeypatch.setattr("legion.host._host_client.read_service", lambda _home: ServiceReading(service=ServiceStatus(state="unavailable")))
+    path = settings_path(tmp_path)
+    path.parent.mkdir(parents=True)
+    original = b'{"schemaVersion":1,"agents":[],"channels":[]}'
+    path.write_bytes(original)
+
+    async def check() -> None:
+        async with create_connected_server_and_client_session(build(tmp_path)) as client:
+            answer = await client.call_tool("status", {})
+            assert not answer.isError
+            assert answer.structuredContent is not None
+            [issue] = answer.structuredContent["result"]["issues"]
+            assert issue["code"] == "settings.retired"
+
+    anyio.run(check)
+    assert path.read_bytes() == original
+    assert list(path.parent.iterdir()) == [path]
+    assert run(["--home", str(tmp_path), "mcp", "status"]) == 0
+    output = capsys.readouterr()
+    assert json.loads(output.out)["data"]["issues"] == []
+    assert "Legion removed the old channel settings and kept a copy." in output.err
+    [copy] = (tmp_path / ".legion/backup").glob("*-personalisation.json")
+    assert copy.read_bytes() == original
 
 
 @pytest.fixture
@@ -78,6 +106,20 @@ def answer(capsys: pytest.CaptureFixture[str]) -> dict[str, Any]:
 def mcp_call(capsys: pytest.CaptureFixture[str], *words: str, home: Path | None = None) -> tuple[int, dict[str, Any]]:
     code = run([*(["--home", str(home)] if home is not None else []), "mcp", *words])
     return code, answer(capsys)
+
+
+def test_shell_starts_and_attaches_an_open_chat(tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch) -> None:
+    seed_guardian(tmp_path, "river", "Review the work.")
+    monkeypatch.chdir(tmp_path)
+    assert run(["--home", str(tmp_path), "mcp", "overseer", "-p", "guardian", "river"]) == 0
+    started = capsys.readouterr().out
+    call_id = started.split("`")[1]
+    assert started.count(call_id) == 1
+    monkeypatch.setattr("sys.stdin", io.TextIOWrapper(io.BytesIO(json.dumps({"session": call_id}).encode()), encoding="utf-8"))
+    code, result = mcp_call(capsys, "context", "--input", "-", home=tmp_path)
+    assert code == 0
+    assert "Review the work." in result["data"]
+    assert call_id not in result["data"]
 
 
 def test_dispatch_collect_refuses_missing_runs_and_other_actions(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -287,7 +329,7 @@ def test_limits_equals_mcp_and_is_a_fresh_array(tmp_path: Path, monkeypatch: pyt
     [("progress", "dispatch_progress", "skipped 3 bytes\nmember output"), ("close", "close_dispatch", "closed: dispatch run-1")],
 )
 def test_string_results_are_the_unwrapped_value(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], action: str, service: str, text: str) -> None:
-    monkeypatch.setattr(server, service, lambda _home, _id, **_kwargs: text)
+    monkeypatch.setattr(_dispatch_tool, service, lambda *_args, **_kwargs: text)
     code, result = mcp_call(capsys, "dispatch", "-p", "action", action, "-p", "id", "run-1", home=tmp_path)
     assert code == 0
     assert result == {"ok": True, "data": text, "warnings": [], "error": None}
@@ -296,6 +338,7 @@ def test_string_results_are_the_unwrapped_value(tmp_path: Path, monkeypatch: pyt
 def test_strategy_read_equals_the_cli_answer(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     repo, home = tmp_path / "repo", tmp_path / "home"
     repo.mkdir()
+    track_scaffold(repo)
     history(seed(repo))
     monkeypatch.chdir(repo)
     assert run(["--home", str(home), "backlog", "show", ITEM_ONE, "--json"]) == 0
@@ -350,21 +393,22 @@ def test_status_pages_reassemble_both_views(shared_repo: Path, tmp_path: Path, m
     git = shutil.which("git")
     assert git is not None
     only_on_path(monkeypatch, Path(git).parent)
-    launch = register_launch(home, repo=repo)
+    launch = register_launch(home, repo=repo, session=True)
     monkeypatch.setenv("LEGION_LAUNCH_ID", launch)
     backlog_list(repo)
     if view == "overview":
         (repo / ".git/legion/head.json").write_text("{broken", encoding="utf-8")
-    preview = "é" * 8192
-    handoff = repo / ".legion/state/handoff/fixture-guardian.md"
-    handoff.parent.mkdir(exist_ok=True)
-    handoff.write_text(preview + "omitted", encoding="utf-8")
+    prefix = "## Now\nReview the page.\n## Evidence\n"
+    preview = prefix + "é" * ((16384 - len(prefix.encode())) // 2)
+    session_id = json.loads(launch_path(home, launch).read_bytes())["sessionId"]
+    handoff = SessionStore(home).sessions_folder() / session_id / "handoff.md"
+    handoff.write_bytes((preview + "omitted").encode("utf-8"))
     local = {**ACCOUNTS[0], "command": str(home / "missing-fixture-agent")}
     accounts = [local, *({"id": f"codex-{number:02}", "tool": "codex", "worker": "ssh:worker-a"} for number in range(50))]
     settings = settings_path(home)
     settings.parent.mkdir(parents=True, exist_ok=True)
     settings.write_text(
-        json.dumps({"schemaVersion": 1, "agents": accounts, "channels": [], "workers": [{"id": "worker-a", "identity": "a" * 32}]}),
+        json.dumps({"schemaVersion": 1, "agents": accounts, "workers": [{"id": "worker-a", "identity": "a" * 32}]}),
         encoding="utf-8",
     )
     for number in range(51):
@@ -386,20 +430,20 @@ def test_status_pages_reassemble_both_views(shared_repo: Path, tmp_path: Path, m
     monkeypatch.chdir(repo)
     assert run(["--home", str(home), "status", "--json"]) == 0
     cli = answer(capsys)["data"]
-    assert len(cli["accounts"]) == len(cli["dispatches"]) == 51
-    assert cli["problems"] == [{"problem": "project.json schemaVersion: Field required", "fix": "Add this required field as defined in the bundled project.schema.json"}]
+    assert len(cli["accounts"]) == 51
+    assert set(cli) == {"legion", "accounts", "channels", "containers", "workers", "issues", "proofs"}
+    assert any(issue["code"] == "worker.needs_deploy" for issue in cli["issues"])
     if view == "overview":
-        assert any("tag record" in warning for warning in cli["warnings"])
         assert expected == cli
 
-    handoff.write_text("Updated handoff", encoding="utf-8")
+    handoff.write_text("## Now\nUpdated handoff", encoding="utf-8")
     write_settings(home, accounts[:1])
 
     def unexpected_probe(*_args: object, **_kwargs: object) -> Any:
         pytest.fail("a status continuation ran a probe")
 
     monkeypatch.setattr(anyio, "open_process", unexpected_probe)
-    monkeypatch.setattr(_takeover, "limit_summary", unexpected_probe)
+    monkeypatch.setattr(takeover, "limit_summary", unexpected_probe)
     paged_words = [*words, "-p", "max_tokens", "1"]
     unknown_tag = "0" * 64
 
@@ -438,7 +482,7 @@ def test_status_pages_reassemble_both_views(shared_repo: Path, tmp_path: Path, m
             collection = brief[name]
             assert len(collection["items"]) == 50
             assert collection["partial"] is True
-            assert collection["full_read"] == "legion status --json"
+            assert collection["full_read"] == ("legion account list --json" if name == "accounts" else "legion mcp status -p view takeover -p full true")
         assert brief["strategy"]["tags"]
         assert brief["files"]["handoff"] == {"path": str(handoff.resolve()), "state": "ok", "text": preview, "truncated": True}
 

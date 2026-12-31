@@ -1,25 +1,9 @@
-from typing import Literal, NoReturn, TypedDict
+from typing import NoReturn
 
 import click
-from pydantic import BaseModel, JsonValue
+from pydantic import JsonValue
 
-ErrorCode = Literal["failed", "refused", "usage"]
-
-
-class AnswerError(TypedDict):
-    code: ErrorCode
-    message: str
-
-
-class Answer(BaseModel):
-    ok: bool
-    data: JsonValue = None
-    warnings: list[str] = []
-    error: AnswerError | None = None
-
-
-def failure(code: ErrorCode, message: str, warnings: list[str] | None = None) -> Answer:
-    return Answer(ok=False, warnings=warnings or [], error={"code": code, "message": message})
+from legion.reports._answer import Answer, ErrorCode, failure
 
 
 def emit_answer(context: click.Context, answer: Answer) -> NoReturn:

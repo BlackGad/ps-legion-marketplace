@@ -4,6 +4,7 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 import zipfile
 from collections.abc import Callable
 from pathlib import Path
@@ -22,9 +23,7 @@ from legion.services.repository._footprints import read as read_footprints
 from legion.core._run import RunResult
 from legion.core._settings_models import InstallRecipe, ToolDescriptor
 from legion.services.installation._tool_install import ToolInstaller, ToolInstallError
-
-if os.name == "nt":
-    import _winapi
+from app_fakes import make_link
 
 REPO = Path(__file__).resolve().parents[3]
 SOURCES: dict[str, Any] = json.loads((REPO / "tests/fixtures/install/sources.json").read_text(encoding="utf-8"))
@@ -138,33 +137,6 @@ def bench(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Bench:
     return Bench(tmp_path, monkeypatch)
 
 
-@pytest.mark.parametrize("platform", ["linux", "macos"])
-def test_agy_manual_recipe(bench: Bench, platform: str) -> None:
-    item = recipe("agy")
-    assert item.check == ["agy", "--version"]
-    assert _tool_install.install_hints("agy", platform) == [item.linux.docs]
-    assert bench.run("agy", platform, yes=True) == 0
-    assert f"install instructions: {item.linux.docs}" in bench.text()
-    assert bench.commands == []
-    assert bench.requests == []
-
-
-def test_agy_version_check_filters_identity(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    fake_cli(tmp_path, "agy")
-    monkeypatch.setenv("PATH", str(tmp_path))
-    monkeypatch.setenv("AGY_OVERRIDE", "fixture")
-
-    def check(_program: str, arguments: list[str], *, env: dict[str, str], timeout: int) -> RunResult:
-        assert arguments == ["--version"]
-        assert timeout > 0
-        assert None not in env
-        assert "AGY_OVERRIDE" not in env
-        return RunResult(exit_code=0, output="1.5.30", error="", timed_out=False)
-
-    monkeypatch.setattr(_tool_install, "run_command", check)
-    assert _tool_install.installed_version(recipe("agy")) == "1.5.30"
-
-
 # --- descriptor data ---
 
 
@@ -202,8 +174,8 @@ def test_every_descriptor_installs_with_a_noninteractive_winget_command() -> Non
 # --- consent: preview executes nothing; yes installs once; a repeat skips ---
 
 
-@pytest.mark.parametrize("tool", ["bun", "uv"])
-def test_preview_then_yes_then_repeat(bench: Bench, tool: str) -> None:
+def test_preview_then_yes_then_repeat(bench: Bench) -> None:
+    tool = "uv"
     bench.available = {"curl", "bash", "sh", "brew"}
     bench.on_execute = lambda _command: bench.installed.add(tool)
     assert bench.run(tool, "linux") == 0
@@ -408,10 +380,7 @@ def test_repair_refuses_a_linked_tools_folder(bench: Bench) -> None:
     outside.mkdir()
     (outside / "keep.txt").write_text("sentinel", encoding="utf-8")
     bench.tools.parent.mkdir(parents=True, exist_ok=True)
-    if os.name == "nt":
-        _winapi.CreateJunction(str(outside), str(bench.tools))
-    else:
-        bench.tools.symlink_to(outside, target_is_directory=True)
+    make_link(bench.tools, outside)
     bench.serve(bench.serve_zip({"bin/az.cmd": "inert fixture"}), "zip")
     with pytest.raises(ToolInstallError, match="link"):
         bench.installer(yes=True).install("az", "zip")
@@ -617,6 +586,23 @@ def test_detection_runs_the_declared_check(tmp_path: Path, monkeypatch: pytest.M
     assert version is not None
     assert version.startswith("fixture-version")
     assert "space value" in version
+
+
+@pytest.mark.integration
+def test_tool_version_check_runs_in_its_config_scratch_folder(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("PATH", str(tmp_path))
+    bin_folder = tmp_path / "bin"
+    bin_folder.mkdir()
+    if sys.platform == "win32":
+        program = bin_folder / "codex.cmd"
+        program.write_text('@echo off\nif /i "%CD%"=="%CODEX_HOME%" echo fixture-version\n', encoding="utf-8")
+    else:
+        program = bin_folder / "codex"
+        program.write_text('#!/bin/sh\nif [ "$(pwd -P)" = "$CODEX_HOME" ]; then echo fixture-version; fi\n', encoding="utf-8")
+        program.chmod(0o755)
+    assert _tool_install.installed_version(recipe("codex"), program=program.relative_to(tmp_path)) == "fixture-version"
 
 
 @pytest.mark.integration

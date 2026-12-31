@@ -98,7 +98,7 @@ def test_python_matrix_runs_the_unit_gate_once_per_os() -> None:
     python = jobs["python"]
     assert "os: [ubuntu-24.04, macos-15, windows-2025]" in python
     assert "fail-fast: false" in python
-    assert "timeout-minutes: 15" in python
+    assert "timeout-minutes: 20" in python
     assert "python-version: '>=3.12.4,<3.13'" in python
     assert "run: uv run --no-project python tools/check.py -n 2" in python
     assert "name: python-${{ runner.os }}" in python
@@ -316,7 +316,7 @@ def test_integration_process_matrix_and_gate() -> None:
     jobs = job_blocks(integration)
     process = jobs["process"]
     assert "os: [windows-2025, macos-15, ubuntu-24.04]" in process
-    assert "shard: [contained, dispatch, rest]" in process
+    assert "shard: [contained, dispatch, install, rest]" in process
     workers = re.findall(r"- \{os: ([\w.-]+), workers: (\d+)\}", process)
     assert workers == [("windows-2025", "4"), ("macos-15", "3"), ("ubuntu-24.04", "4")]
     assert "timeout-minutes: 25" in process
@@ -327,12 +327,15 @@ def test_integration_process_matrix_and_gate() -> None:
     assert "python-version: ${{ env.PYTHON_VERSION }}" in process
     assert "PROCESS_SHARD: ${{ matrix.shard }}" in process
     assert "PYTEST_WORKERS: ${{ matrix.workers }}" in process
-    assert "'rest' { ($contained + $dispatch) | ForEach-Object { \"--ignore=$_\" } }" in process
+    assert "'rest' { ($contained + $dispatch + $install) | ForEach-Object { \"--ignore=$_\" } }" in process
     selected = re.findall(r"'(tests/python/[\w/]+\.py)'", process)
     assert selected
     assert len(selected) == len(set(selected))
     assert all((REPO / path).is_file() for path in selected)
-    assert "uv run --project plugins/legion --frozen --extra mcp --extra host --group dev pytest -n $env:PYTEST_WORKERS -m integration @selection" in process
+    assert (
+        "uv run --project plugins/legion --frozen --extra mcp --extra host --group dev pytest -n $env:PYTEST_WORKERS -m integration "
+        "-o faulthandler_timeout=600 -o faulthandler_exit_on_timeout=true @selection"
+    ) in process
     assert "name: process-${{ runner.os }}-${{ matrix.shard }}" in process
     assert "path: .legion/temp/python/junit.xml" in process
     report = jobs["report-process"]
@@ -349,6 +352,15 @@ def test_integration_process_matrix_and_gate() -> None:
     result_check = 'if [ "$RUN_RESULT" != success ] || [ "$PROCESS_RESULT" != success ]; then'
     assert 0 <= gate.find(pr_success) < gate.find(result_check)
     assert "exit 1" in gate
+
+
+def test_installed_client_fixture_saves_the_tool_folder_on_path(tmp_path: Path) -> None:
+    uv = tmp_path / "fixture-uv"
+    uv.touch()
+    runner_type = runpy.run_path(str(REPO / "tests/integration/run.py"))["Runner"]
+    runner = runner_type(REPO, tmp_path / "home", tmp_path / "out", False, uv=str(uv), client_path="")
+    saved_path = Path(runner.env["LEGION_TEST_USER_PATH_FILE"])
+    assert saved_path.read_text(encoding="utf-8") == runner.env["UV_TOOL_BIN_DIR"]
 
 
 def test_installed_client_matrix_publishes_only_trusted_timings() -> None:

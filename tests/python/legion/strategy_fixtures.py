@@ -1,10 +1,16 @@
 import json
+import shutil
+import subprocess
 from pathlib import Path
 from typing import Any, Optional
 
 import pytest
-
+from legion.core._home import legion_home, selected_home
+from legion.core._launch_record import GuardianLaunch
+from legion.services.stores import Stores
 from legion.services.strategy import backlog_list
+from legion.services.strategy._write import write_request
+from legion.services.strategy._write_inputs import Group, Target
 
 GOAL = "20261101-100000-a001"
 SIDE = "20261101-100100-a002"
@@ -16,6 +22,20 @@ ITEM_ONE = "20261102-090000-c001"
 ITEM_TWO = "20261102-090100-c002"
 ITEM_THREE = "20261103-090200-c003"
 CLOSED_GOAL = "20261001-100000-d001"
+SMALL_GOAL = "20000101-000000-0000"
+SMALL_MILESTONE = "20000101-000001-0000"
+SMALL_FOLDER = f"goals/{SMALL_GOAL}/milestones/{SMALL_MILESTONE}"
+SMALL_COUNTER = f"{SMALL_FOLDER}/milestone.json"
+SMALL_ORDER = f"{SMALL_FOLDER}/tasks/order.json"
+
+
+def seed_small_request(repo: Path, *, status: str = "active") -> Path:
+    state = repo / ".legion/state"
+    write_json(state / f"goals/{SMALL_GOAL}/goal.json", item(SMALL_GOAL, "On its own", "planned"))
+    folder = state / SMALL_FOLDER
+    write_json(folder / "milestone.json", item(SMALL_MILESTONE, "Small requests", "planned", goalId=SMALL_GOAL, lastNumber=7))
+    write_tasks(folder, SMALL_GOAL, SMALL_MILESTONE, [("7", "Fix the links", status, None)])
+    return state
 
 
 def write_json(path: Path, value: Any) -> None:
@@ -35,6 +55,17 @@ def write_orchestrated_scaffold(repo: Path) -> None:
     # The files a repository needs to count as orchestrated; the caller tracks them in Git.
     write_scaffold(repo)
     write_json(repo / ".legion/configuration/project.json", {"schemaVersion": 1})
+
+
+def track_scaffold(repo: Path) -> None:
+    write_orchestrated_scaffold(repo)
+    (repo / ".legion/state").mkdir()
+    git = shutil.which("git")
+    assert git is not None
+    subprocess.run([git, "-C", str(repo), "init", "--quiet"], check=True)
+    subprocess.run([git, "-C", str(repo), "add", ".legion/configuration", ".legion/scripts"], check=True)
+    subprocess.run([git, "-C", str(repo), "-c", "user.name=Fixture Owner", "-c", "user.email=fixture@example.invalid", "commit", "--quiet", "-m", "Fixture"], check=True)
+    backlog_list(repo)
 
 
 def item(identifier: str, title: str, status: str, **more: Any) -> dict[str, Any]:
@@ -93,3 +124,23 @@ def paging_repo(shared_repo: Path) -> Path:
     entry["reason"] = "Café — parked detail.\n" * 2_000
     write_json(backlog, entry)
     return shared_repo
+
+
+def write_strategy(
+    repo: Path,
+    group: Group,
+    action: str,
+    item: Optional[dict[str, object]] = None,
+    why: Optional[str] = None,
+    target: Optional[Target] = None,
+    *,
+    intent: Optional[str] = None,
+    tags: dict[str, str],
+    home: Optional[Path] = None,
+    caller: Optional[GuardianLaunch],
+) -> dict[str, Any]:
+    # One write as the MCP tool sends it.
+    scope = target.model_dump(by_alias=True, exclude_unset=True) if target else None
+    sent = {"repo": str(repo), "action": action, "item": item, "why": why, "target": scope, "intent": intent, "tags": tags}
+    owner_home = legion_home(selected_home(home))
+    return write_request(group, {name: value for name, value in sent.items() if value is not None}, Stores(owner_home), caller)

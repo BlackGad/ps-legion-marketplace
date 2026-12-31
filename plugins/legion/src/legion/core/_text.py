@@ -2,7 +2,17 @@ import codecs
 import json
 import re
 from dataclasses import dataclass
+from hashlib import sha256
 from pathlib import Path
+from unicodedata import category
+
+
+def text_tag(text: str) -> str:
+    return sha256(text.encode("utf-8")).hexdigest()
+
+
+def safe_text(text: str) -> str:
+    return "".join(" " if char == "\t" or category(char) == "Zs" else char if char.isprintable() or char == "\u200d" else char.encode("unicode_escape").decode("ascii") for char in text)
 
 
 OVERRIDES_HEADING = "Overrides"
@@ -59,7 +69,10 @@ def outside_fences(lines: list[str]) -> dict[int, str]:
         if marker := re.match(r"^ {0,3}(`{3,}|~{3,})(.*)$", line):
             run, tail = marker.groups()
             if not fence:
-                fence = run
+                if run.startswith("`") and "`" in tail:
+                    visible[index] = line
+                else:
+                    fence = run
             elif run.startswith(fence) and not tail.strip():
                 fence = ""
         elif not fence:
@@ -67,10 +80,15 @@ def outside_fences(lines: list[str]) -> dict[int, str]:
     return visible
 
 
+def imports_rules(text: str, prefix: str, target: str) -> bool:
+    visible = "\n".join(outside_fences(text.splitlines()).values())
+    return re.search(rf"(?<!\w){re.escape(prefix + target)}(?![\w/\\-]|\.\w)", visible) is not None
+
+
 def markdown_headings(visible: dict[int, str]) -> dict[int, tuple[int, str]]:
     headings: dict[int, tuple[int, str]] = {}
     for index, line in visible.items():
         if match := re.match(r"^ {0,3}(#{1,6})[ \t]+(.*)$", line):
             marks, title = match.groups()
-            headings[index] = len(marks), re.sub(r"[ \t]+#+$", "", title.rstrip())
+            headings[index] = len(marks), re.sub(r"(?<![ \t])[ \t]+#+$", "", title.rstrip())
     return headings

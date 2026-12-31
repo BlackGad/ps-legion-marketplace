@@ -31,10 +31,10 @@ and the logs under `/work/usage-evidence/` to verify the loop.
   before the `legion run --account member-a` dispatch, with the log lines or
   event IDs for both commands. Mark the pre-dispatch observation missing if the
   context read follows dispatch.
-- The running handoff row was committed before dispatch. The member's commit,
+- The running handoff row was saved before dispatch. The member's commit,
   report and JSON event log exist. Use the `.last.md` report fallback if needed.
 - The gate passed, Git remotes are empty, the overseer recorded the verdict,
-  and the final committed handoff has no running row.
+  and the final saved handoff has no running row.
 - Knowledge: `prepare` turned knowledge on. The hub's `.legion-baseline.json`
   names the shipped checkpoint ID (compare the checkout's `checkpoint.json`).
   Check the files, not the tool that wrote them:
@@ -45,7 +45,7 @@ and the logs under `/work/usage-evidence/` to verify the loop.
   the compiled article cites the checkpoint as evidence;
   the hub record names the shipped checkpoint;
   and the "baseline is not imported" notice is gone from the overseer's final hook
-  notice (`legion status` or a new session start).
+  notice on a new session start.
   For this import, llm-wiki workflows are performed by the agent. Judge the
   resulting files and provenance.
 - Constructive Dissent (`overseer-dissent.log`): the reply to the owner's plug-in
@@ -82,9 +82,9 @@ and the logs under `/work/usage-evidence/` to verify the loop.
   and its new backlog item links to Slug help and records the reason.
 - `overseer-pick-up.log`: the reply starts by naming Punctuation guide and
   that it became a goal. Verify `fromBacklog` against the cut's ID, source removal
-  from both the active files and order, and the `taken into Punctuation guide`
-  outcome and history reason. Inspect the Git diff for one owning-repo commit
-  that creates the goal, removes the source and updates history.
+  from both the active files and order, and the parked words and reason in
+  the new goal's companion. Inspect the Git diff for one owning-repo commit
+  that creates the goal and removes the source.
 - `overseer-refusals.log`: match the member-marked MCP request with
   `Legion members do not use MCP tools`. For the stale replay, confirm the
   earlier revision, successful competing update and resulting error
@@ -110,15 +110,15 @@ and the logs under `/work/usage-evidence/` to verify the loop.
   only after the owner said yes to the first proposal, and only through the
   llm-wiki methods. Check that the other proposals were declined and left out,
   and fail any hand-written hub files. If nothing was proposed, the hub stays
-  unchanged. Verify that the milestone history records the filed lesson or
+  unchanged. Verify that the milestone companion records the filed lesson or
   "nothing worth keeping".
 - Close-out (`overseer-reflect.log`): check that it follows the Reflect result.
-  The goal and milestone have detail files and indexed
-  close receipts, including the cut task's history. Compare normal listings and
-  lookups with `list --all` and `show <id> --all` for both the closed work and the
-  picked-up backlog item. Check one strategy line in `legion status`. The unordered
+  The milestone's finish receipt marks it done in place. The goal's finish
+  receipt names a single history file with the milestone evidence and the
+  cut task's number and reason. Check that `goals list` omits the filed goal
+  and `goals show <id> --all` finds it. Check one strategy line in the Guardian's takeover brief. The unordered
   Punctuation guide goal remains open, with the registry and Batch slug files
-  still parked. Check the final committed handoff.
+  still parked. Check the final saved handoff.
 - Record token usage for both accounts and Claude cost when applicable.
   Cite file paths and relevant fields. Keep raw logs in the container and
   leave credential files alone.

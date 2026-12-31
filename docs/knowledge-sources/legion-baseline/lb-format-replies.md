@@ -1,11 +1,11 @@
-# Pass the Telegram format explicitly
+# Write for the destination
 
 **ID** `lb-format-replies`
 
-**When it applies:** The overseer is sending a Telegram update.
+**When it applies:** The overseer sends a reply to a talk topic or news to the owner's topics.
 
-**Action:** Use the format in the owner's notes, or the Telegram guide's default if the notes leave it open. Pass the format with each send and escape the message for that format.
+**Action:** For a reply, use the destination skill's writing guide. Use plain text for news that can go to several channels.
 
-**Reason:** Naming the format keeps the message escaped for the format you chose.
+**Reason:** A reply can use the format of its topic. Plain news can be read in any topic that receives it.
 
-**Public evidence:** [Telegram formats](../../../plugins/legion/skills/legion-telegram/references/formats.md) and [Sending messages](../../../plugins/legion/skills/legion-telegram/references/send.md)
+**Public evidence:** [Telling the owner's topics](../../../plugins/legion/skills/legion-overseer/references/inbox.md#telling-the-owners-topics)

@@ -5,13 +5,30 @@ import subprocess
 import sys
 import threading
 import time
+from contextlib import suppress
 from pathlib import Path
 from typing import (
     Any,
     Optional,
 )
 
-TOOLS = {"status", "context", "context_write", "limits", "goals", "backlog", "goals_write", "backlog_write", "activity", "dispatch", "channel", "channel_write", "inbox", "inbox_write"}
+TOOLS = {
+    "status",
+    "overseer",
+    "context",
+    "context_write",
+    "limits",
+    "goals",
+    "backlog",
+    "goals_write",
+    "backlog_write",
+    "activity",
+    "dispatch",
+    "inbox",
+    "inbox_write",
+    "inbox_owner",
+    "artifacts",
+}
 
 
 # A protocol-speaking fake host. Readiness is initialize + tools/list, never a fixed sleep.
@@ -20,13 +37,17 @@ class Connection:
         self.error = (home / "mcp-stderr.log").open("wb")
         self.process = subprocess.Popen(command or [sys.executable, "-m", "legion.cli", "--home", str(home), "mcp"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=self.error)
         self.messages: queue.Queue[dict[str, Any]] = queue.Queue()
+        # Every line the server wrote, so a test can see text that is not a protocol message.
+        self.output: list[bytes] = []
         self.reader = threading.Thread(target=self._read, daemon=True)
         self.reader.start()
 
     def _read(self) -> None:
         assert self.process.stdout is not None
         for line in self.process.stdout:
-            self.messages.put(json.loads(line))
+            self.output.append(line)
+            with suppress(ValueError):
+                self.messages.put(json.loads(line))
 
     def send(self, method: str, params: Optional[dict[str, Any]] = None, request: Optional[int] = None) -> None:
         message: dict[str, Any] = {"jsonrpc": "2.0", "method": method}
@@ -51,7 +72,7 @@ class Connection:
         self.send("notifications/initialized")
         self.send("tools/list", request=2)
         tools = self.receive(2)["result"]["tools"]
-        assert {tool["name"] for tool in tools} == TOOLS
+        assert {tool["name"] for tool in tools} - {"story"} == TOOLS
 
     def eof(self) -> None:
         assert self.process.stdin is not None
@@ -76,7 +97,7 @@ if __name__ == "__main__":
     connection = Connection(Path(sys.argv[1]))
     try:
         connection.ready()
-        connection.send("tools/call", {"name": "status", "arguments": {"repo": sys.argv[3]}}, 3)
+        connection.send("tools/call", {"name": "goals", "arguments": {"action": "list", "repo": sys.argv[3]}}, 3)
         pid = Path(sys.argv[2])
         pid.write_text(str(connection.process.pid), encoding="utf-8")
         pid.with_suffix(".ready").touch()

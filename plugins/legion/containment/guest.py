@@ -24,7 +24,7 @@ from legion.core._settings_models import ToolDescriptor
 from legion.core._skill_limits import PROBE_SECONDS, load_limits
 from legion.core._validate import load_descriptors, load_tool_descriptor, placement_refusal
 from legion.services.runs._entry import RunContext, RunRefusalError, run_entry, run_layout, supervise
-from legion.services.runs._named_run import Launch, MemberCommand, NamedRun, require_member_reopen
+from legion.services.runs._named_run import Launch, MemberCommand, NamedRun, checkout_diagnostics, require_member_reopen
 
 _ACCOUNT = "/member/account"
 
@@ -69,7 +69,7 @@ def probe(deadline: str, program: str) -> None:
     seconds = min(PROBE_SECONDS, float(deadline) - time.time())
     if seconds < 0.001:
         raise SystemExit(124)
-    for tool in load_descriptors(ToolDescriptor, "tool.json"):
+    for tool in load_descriptors():
         if program == f"{GUEST_BIN}/{tool.command}" and not placement_refusal(tool, "container"):
             load_limits(tool.id, "probe_guest").probe_guest(program, seconds)
             return
@@ -77,6 +77,11 @@ def probe(deadline: str, program: str) -> None:
 
 
 def main(base: Path = Path("/work/runs")) -> None:
+    with checkout_diagnostics() if sys.argv[1:2] == ["checkout"] else nullcontext():
+        run(base)
+
+
+def run(base: Path) -> None:
     action, *operands = sys.argv[1:]
     if os.getuid() != (0 if action == "stage-inputs" else GUEST_UID):
         raise RunRefusalError("wrong UID for Contained run command")

@@ -1,30 +1,25 @@
 import json
 import re
-from contextlib import suppress
+from dataclasses import dataclass
 from pathlib import Path
 from typing import TypedDict
 
 from pydantic import (
-    BaseModel,
     ValidationError,
 )
 from pydantic_core import ErrorDetails
 
 from legion.core._skill_limits import load_limits
-from legion.core._exchange_archive import EXCHANGE_TOOLS
+from legion.core._exchange_tools import EXCHANGE_TOOLS
 from legion.core._plugin import (
     NAME_PATTERN,
     PLUGIN_ROOT,
     UPDATE_PLUGIN,
     PackagedToolsError,
     packaged_skills,
-    read_channel_tool,
     skill_file,
 )
 from legion.core._settings_models import (
-    REMOVED_SECURITY_LEVEL,
-    ChannelDescriptor,
-    ChannelTool,
     Foundry,
     PersonalisationSettings,
     Placement,
@@ -38,9 +33,6 @@ from legion.core._settings_models import (
 )
 from legion.core._text import decode_text
 
-OLD_CHANNEL_FIX = "Replace accounts in each channel row with its guardian in personalisation.json"
-OLD_CHANNEL_ROWS = f"{OLD_CHANNEL_FIX}, then run legion status."
-
 
 class Problem(TypedDict):
     problem: str
@@ -52,17 +44,33 @@ def finding(message: str, fix: str) -> Problem:
 
 
 DESCRIPTOR_PROBLEM = finding(
-    "Legion could not load its tool or channel descriptors",
+    "Legion could not load its tool descriptors",
     "Replace this Legion installation with a clean copy from a trusted release and restart the session",
 )
+RETIRED_SETTINGS = {
+    "guardian_story": "The Guardian story is now always on. Legion removed the old option and kept a copy.",
+    "channels": "Legion removed the old channel settings and kept a copy. To connect Telegram again, open Channels.",
+}
+UPDATE_SETTINGS = "Update Legion to a release that supports this settings format"
 
 
-class _DuplicateKeyError(ValueError):
+class DuplicateKeyError(ValueError):
     pass
+
+
+@dataclass(frozen=True)
+class PersonalisationDocument:
+    original: bytes
+    data: object
+    retired: dict[str, object]
 
 
 def problem_line(problem: Problem) -> str:
     return f"{problem['problem'].rstrip('.')}. Fix: {problem['fix'].rstrip('.')}."
+
+
+def newer_settings(problems: list[Problem]) -> bool:
+    return any(problem["fix"] == UPDATE_SETTINGS for problem in problems)
 
 
 def read_text(path: Path) -> str:
@@ -70,13 +78,29 @@ def read_text(path: Path) -> str:
 
 
 # JSON allows a key twice and keeps the last value; legion settings reject it.
-def _unique_keys(pairs: list[tuple[str, object]]) -> dict[str, object]:
+def _unique_json_keys(pairs: list[tuple[str, object]]) -> dict[str, object]:
     data: dict[str, object] = {}
     for key, value in pairs:
         if key in data:
-            raise _DuplicateKeyError
+            raise DuplicateKeyError
         data[key] = value
     return data
+
+
+def personalisation_data(source: str | bytes) -> PersonalisationDocument:
+    original = source.encode("utf-8") if isinstance(source, str) else source
+    text = source if isinstance(source, str) else decode_text(source)[0]
+    data = json.loads(text, object_pairs_hook=_unique_json_keys)
+    # All retired paths currently name root settings.
+    retired = {path: data.pop(path) for path in RETIRED_SETTINGS if path in data} if isinstance(data, dict) else {}
+    return PersonalisationDocument(original, data, retired)
+
+
+def has_retired_settings(text: str) -> bool:
+    try:
+        return bool(personalisation_data(text).retired)
+    except (ValueError, RecursionError):
+        return False
 
 
 def _row_label(data: object, location: tuple[str | int, ...]) -> str:
@@ -85,7 +109,7 @@ def _row_label(data: object, location: tuple[str | int, ...]) -> str:
     group, index = location[0], location[1]
     if not isinstance(group, str) or not isinstance(index, int):
         return ""
-    kind = {"agents": "account", "workers": "worker", "channels": "channel"}.get(group)
+    kind = {"agents": "account", "workers": "worker"}.get(group)
     rows = data.get(group)
     if not kind or not isinstance(rows, list) or not 0 <= index < len(rows) or not isinstance(rows[index], dict):
         return ""
@@ -97,27 +121,25 @@ def _invalid_json(file: str, location: str = "") -> Problem:
     return finding(f"{file}: invalid JSON{location}", f"Correct the JSON syntax in {file} and follow the bundled schema")
 
 
-def _schema_problem(file: str, error: ErrorDetails, data: object) -> Problem:
+def unknown_name(key: str | int) -> str | None:
+    return key if isinstance(key, str) and re.fullmatch(r"[a-zA-Z_]{1,32}", key) else None
+
+
+def _schema_problem(file: str, error: ErrorDetails, data: object, *, name_unknown: bool = False) -> Problem:
     location = error["loc"]
     kind = error["type"]
     message = error["msg"]
     schema = f"the bundled {file.removesuffix('.json')}.schema.json"
     fix = f"Set this field to a value allowed by {schema}"
     if kind == "extra_forbidden":
-        # The extra key can be a misplaced secret too.
-        location = location[:-1]
-        message = "unexpected setting"
-        fix = f"Remove the key at this location that is absent from {schema}"
-    elif kind == "removed_setting":
-        if file == "project.json":
-            message = "securityLevel is no longer supported"
-            fix = REMOVED_SECURITY_LEVEL.rstrip(".")
+        # Only show setting-shaped names, and only in the plan that removes them.
+        key = location[-1]
+        if not (name_unknown and unknown_name(key)):
+            location = location[:-1]
+            message = "a setting that Legion does not know" if name_unknown else "unexpected setting"
         else:
-            message = "guest is no longer supported"
-            if error.get("ctx", {}).get("use_container"):
-                fix = "Remove guest. For a supported default container, set worker to container, use a dedicated configDir and remove command and provider if present"
-            else:
-                fix = "Remove guest from this local account row"
+            message = "unexpected setting"
+        fix = f"Remove the key at this location that is absent from {schema}"
     elif kind == "reserved_worker":
         index = error.get("ctx", {}).get("index")
         if isinstance(index, int):
@@ -126,7 +148,7 @@ def _schema_problem(file: str, error: ErrorDetails, data: object) -> Problem:
         fix = "Prefix this account's worker alias with ssh:"
     elif location == ("schemaVersion",) and kind == "less_than_equal":
         message = "this file uses a newer settings format"
-        fix = "Update Legion to a release that supports this settings format"
+        fix = UPDATE_SETTINGS
     elif kind == "missing":
         fix = f"Add this required field as defined in {schema}"
     elif kind == "json_invalid":
@@ -138,25 +160,14 @@ def _schema_problem(file: str, error: ErrorDetails, data: object) -> Problem:
     return finding(f"{file} {where}: {message}" if where else f"{file}: {message}", fix)
 
 
-def read_channel(path: Path) -> ChannelDescriptor:
-    channel = ChannelDescriptor.model_validate_json(path.read_text(encoding="utf-8"))
-    for file in sorted((path.parent / "references/tools").glob("*.md")):
-        ref = ChannelTool.model_validate_json(read_channel_tool(file))
-        if ref.pairing and (channel.pairing_tool or not (ref.state or channel.state)):
-            raise ValueError("pairing requires one tool with channel state")
-        if ref.listener and channel.id != "telegram":
-            raise ValueError("listener is only supported for Telegram")
-        if ref.listener and not ref.receiver_pid_file:
-            raise ValueError("a listener requires a receiver PID file")
-        channel.tools[file.stem] = ref
-    return channel
-
-
-def load_descriptors[Descriptor: BaseModel](model: type[Descriptor], file_name: str) -> list[Descriptor]:
-    if file_name == "tool.json":
-        return [model.model_validate(load_tool_descriptor(tool_id)) for tool_id in packaged_skills(PLUGIN_ROOT)]
-    paths = sorted((PLUGIN_ROOT / "skills").glob(f"legion-*/{file_name}"))
-    return [model.model_validate(read_channel(path)) for path in paths]
+def load_descriptors() -> list[ToolDescriptor]:
+    tools = []
+    for tool_id in packaged_skills(PLUGIN_ROOT):
+        tool = load_tool_descriptor(tool_id)
+        if tool is None:
+            raise PackagedToolsError(UPDATE_PLUGIN)
+        tools.append(tool)
+    return tools
 
 
 def load_tool_descriptor(tool_id: str) -> ToolDescriptor | None:
@@ -177,9 +188,8 @@ def tool_title(tool_id: str) -> str:
 def identity_controls(*, grants: bool = False, account_probe: bool = False) -> tuple[set[str], tuple[str, ...]]:
     names: set[str] = set()
     prefixes: list[str] = []
-    for tool in load_descriptors(ToolDescriptor, "tool.json"):
-        if tool.config_env is not None:
-            names.add(tool.config_env)
+    for tool in load_descriptors():
+        names.add(tool.config_env)
         if account_probe:
             prefixes.extend(getattr(load_limits(tool.id), "PROBE_IDENTITY_PREFIXES", ()))
         if policy := tool.identity_environment:
@@ -193,12 +203,13 @@ def identity_controls(*, grants: bool = False, account_probe: bool = False) -> t
 
 
 def placement_refusal(tool: ToolDescriptor, placement: Placement, system: WorkerSystem | None = None, *, show_system: bool = True) -> str | None:
-    if placement == "container" and not tool.install.container:
+    capabilities = tool.member.capabilities if tool.member else []
+    if placement == "container" and "container" not in capabilities:
         return f"{tool.title} does not run in a container"
     if placement == "ssh":
         if tool.id not in EXCHANGE_TOOLS:
             return f"{tool.title} does not run on SSH workers."
-        systems = tool.install.ssh_systems
+        systems = [capability.removeprefix("ssh-") for capability in capabilities if capability.startswith("ssh-")]
         if system not in systems and (system is not None or not systems):
             suffix = f" running {system}" if system is not None and show_system else ""
             return f"{tool.title} does not support SSH workers{suffix}; its skill lists: {', '.join(systems) or 'none'}."
@@ -245,33 +256,6 @@ def _account_problems(settings: PersonalisationSettings, tools: dict[str, ToolDe
                 finding(
                     f"{label} cannot use {target}. {reason}",
                     "Set worker to local and give the account a local configDir, or select a worker supported by this tool",
-                )
-            )
-    return problems
-
-
-def _channel_problems(settings: PersonalisationSettings, channel_kinds: list[ChannelDescriptor] | None) -> list[Problem]:
-    problems: list[Problem] = []
-    ids: dict[str, int] = {}
-    owners: dict[tuple[str, str], int] = {}
-    kinds = {kind.id for kind in channel_kinds or []}
-    for index, channel in enumerate(settings.channels):
-        label = f"Channel {channel.id} (channels[{index}])"
-        if (first := _first_use(ids, channel.id, index)) is not None:
-            problems.append(finding(f"{label} duplicates channel {channel.id} (channels[{first}])", "Remove the duplicate channel row or give it a unique ID"))
-        if channel_kinds is not None and channel.kind not in kinds:
-            problems.append(
-                finding(
-                    f"{label} uses an unknown channel kind",
-                    "Set kind to a supported channel kind and use a verified target for that kind, or remove this channel row",
-                )
-            )
-        first = _first_use(owners, (channel.guardian, channel.kind), index)
-        if first is not None and (other := settings.channels[first]).id != channel.id:
-            problems.append(
-                finding(
-                    f"{label} conflicts with channel {other.id} (channels[{first}]). Guardian {channel.guardian} already owns a channel of this kind",
-                    "Choose a Guardian with a usable profile who has no channel of this kind, or remove this channel row",
                 )
             )
     return problems
@@ -331,55 +315,50 @@ def _provider_problems(settings: PersonalisationSettings, tools: dict[str, ToolD
     return problems
 
 
-def validation_descriptors() -> tuple[list[ToolDescriptor] | None, list[ChannelDescriptor] | None]:
-    tools = None
-    channels = None
-    with suppress(OSError, ValueError):
-        tools = load_descriptors(ToolDescriptor, "tool.json")
-    with suppress(OSError, ValueError):
-        channels = load_descriptors(ChannelDescriptor, "channel.json")
-    return tools, channels
+def validation_descriptors() -> list[ToolDescriptor] | None:
+    try:
+        return load_descriptors()
+    except (OSError, ValueError):
+        return None
 
 
-def settings_reference_problems(settings: PersonalisationSettings, tools: list[ToolDescriptor] | None, channels: list[ChannelDescriptor] | None) -> list[Problem]:
+def settings_reference_problems(settings: PersonalisationSettings, tools: list[ToolDescriptor] | None) -> list[Problem]:
     descriptors = {tool.id: tool for tool in tools} if tools is not None else None
-    return _account_problems(settings, descriptors) + _channel_problems(settings, channels) + _provider_problems(settings, descriptors)
+    return _account_problems(settings, descriptors) + _provider_problems(settings, descriptors)
 
 
 def _semantic_problems(settings: PersonalisationSettings) -> list[Problem]:
-    tools, channels = validation_descriptors()
-    if tools is None or channels is None:
+    tools = validation_descriptors()
+    if tools is None:
         return [DESCRIPTOR_PROBLEM]
-    return settings_reference_problems(settings, tools, channels)
+    return settings_reference_problems(settings, tools)
 
 
-# Shape problems stop the reference and provider checks, which need a well-formed file.
-def check_text[Settings: SettingsModel](model: type[Settings], text: str, *, references: bool = True) -> tuple[Settings | None, list[Problem]]:
+def check_text[Settings: SettingsModel](
+    model: type[Settings], text: str, *, references: bool = True, name_unknown: bool = False, unknown: list[list[str | int]] | None = None
+) -> tuple[Settings | None, list[Problem]]:
     file = "personalisation.json" if model is PersonalisationSettings else "project.json"
     try:
-        data = json.loads(text, object_pairs_hook=_unique_keys)
+        if file == "personalisation.json":
+            document = personalisation_data(text)
+            data = document.data
+            if document.retired:
+                text = json.dumps(data)
+        else:
+            data = json.loads(text, object_pairs_hook=_unique_json_keys)
     except json.JSONDecodeError as error:
         return None, [_invalid_json(file, f" at line {error.lineno}, column {error.colno}")]
-    except _DuplicateKeyError:
+    except DuplicateKeyError:
         return None, [finding(f"{file}: duplicate key in a JSON object", "Keep just one entry for each key within its object")]
     except (RecursionError, ValueError):
         return None, [_invalid_json(file)]
     try:
         settings = model.model_validate_json(text)
     except ValidationError as error:
-        rows = data.get("channels") if model is PersonalisationSettings and isinstance(data, dict) else None
-        old_rows = {index for index, row in enumerate(rows) if isinstance(row, dict) and "accounts" in row} if isinstance(rows, list) else set()
-        problems: list[Problem] = []
-        if old_rows:
-            locations = ", ".join(f"channels[{index}]" + _row_label(data, ("channels", index)) for index in sorted(old_rows))
-            problems.append(finding(f"personalisation.json: channel rows still use accounts at {locations}", OLD_CHANNEL_FIX))
-        for issue in error.errors(include_input=False):
-            location = issue["loc"]
-            old_row_error = len(location) == 3 and location[0] == "channels" and location[1] in old_rows
-            if old_row_error and (location[2] == "accounts" or (location[2] == "guardian" and issue["type"] == "missing")):
-                continue
-            problems.append(_schema_problem(file, issue, data))
-        return None, problems
+        issues = error.errors(include_input=False)
+        if unknown is not None and all(issue["type"] == "extra_forbidden" for issue in issues):
+            unknown.extend(list(issue["loc"]) for issue in issues)
+        return None, [_schema_problem(file, issue, data, name_unknown=name_unknown) for issue in issues]
     problems = []
     if references and isinstance(settings, PersonalisationSettings):
         for problem in _semantic_problems(settings):

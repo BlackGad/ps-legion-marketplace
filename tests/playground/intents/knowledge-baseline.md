@@ -1,16 +1,16 @@
 ---
-covers: plugins/legion/src/legion/hook/*, plugins/legion/skills/legion-knowledge/baseline/*, plugins/legion/skills/legion-knowledge/references/baseline.md, plugins/legion/skills/legion-knowledge/references/consult.md, docs/knowledge-sources/*
+covers: plugins/legion/src/legion/core/_knowledge_index.py, plugins/legion/skills/legion-knowledge/baseline/*, plugins/legion/skills/legion-knowledge/references/baseline.md, plugins/legion/skills/legion-knowledge/references/consult.md, docs/knowledge-sources/*
 os: linux
 budget: 20
 ---
 Goal: install legion from this checkout, turn knowledge on with an empty hub folder, check the llm-wiki plugin in every account and that the shipped knowledge baseline is announced as not imported.
 
-You play: a new owner on a fresh machine. Nobody is logged in and you have no tokens. Work only through the container and check the installed hook using fixture topic directories. The overseer runs the [guided baseline switch](../../../plugins/legion/skills/legion-knowledge/SKILL.md#guided-baseline-switch) separately in a wiki-capable hub.
+You play a new owner on a fresh machine. Nobody is logged in and you have no tokens. Work only through the container and check the base context using fixture topic directories. The overseer runs the [guided baseline switch](../../../plugins/legion/skills/legion-knowledge/SKILL.md#guided-baseline-switch) separately in a wiki-capable hub.
 
 Do, in this order:
 1. Install legion from the checkout (`sh /work/legion/install.sh --source /work/legion`). Create an empty hub folder and turn knowledge on with it. Find the documented way in `docs/reference.md` or the legion-knowledge skill; do not guess flags.
 2. Bundle: the five files under `skills/legion-knowledge/baseline/docs/knowledge/legion-baseline/` exist in the installed plugin, and `checkpoint.json` there has the same `checkpoint_id` as the checkout's.
-3. Hook: run the overseer session-start hook the way `docs/reference.md` or the hook tests describe, using the installed command, not the checkout, from a repository with `.legion/state/`. Its output contains `Legion baseline <12 hex> (shipped lessons and methods) is not imported; follow legion-knowledge "Baseline".`, and the hex matches the start of the shipped id.
+3. Base context includes `Legion baseline <12 hex> (shipped lessons and methods) is not imported; follow legion-knowledge "Baseline".` when the shipped checkpoint still needs import. The hex matches the start of the shipped ID. Use the fixture launch from the overseer tool tests.
 4. Create `topics/legion-baseline-<12 hex>/` using the shipped ID and a distinct title in its `_index.md`. Confirm it is absent from the listing. Add a second topic and title for an old checkpoint ID. Write `<hub>/.legion-baseline.json` as `{"checkpointId": "<full shipped id>", "topic": "legion-baseline-<12 hex>"}`. Only the shipped topic appears and the notice is gone. Change both fields to match the old topic. The notice returns, only the old baseline topic appears, and the shipped topic stays hidden.
 5. Member mode (`LEGION_ROLE=member` with `LEGION_TASK` set) never shows the line.
 6. A broken completion record (invalid JSON, `[]`, and `{}`) brings back the notice and hides both baseline topics. A valid record whose topic has moved to `topics/.archive/` has the same result.

@@ -1,5 +1,4 @@
 import json
-from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -12,7 +11,6 @@ from pydantic import (
 
 from legion.core._schemas import generated_schemas
 from legion.core._settings_models import (
-    Channel,
     PersonalisationSettings,
     ProjectSettings,
     ToolDescriptor,
@@ -22,14 +20,13 @@ from legion.core._settings_models import (
     resolve_worker,
     ssh_alias,
 )
-from legion.core._validate import check_text, problem_line, read_channel
+from legion.core._validate import check_text, problem_line
 
 REPO = Path(__file__).resolve().parents[3]
 FIXTURES = REPO / "tests" / "fixtures"
 SKILLS = REPO / "plugins" / "legion" / "skills"
 TOOL_CASES = json.loads((FIXTURES / "tools" / "schema-cases.json").read_text(encoding="utf-8"))
 COPILOT = SKILLS / "legion-copilot" / "tool.json"
-AGY = SKILLS / "legion-agy" / "tool.json"
 
 
 def issue_lines(model: type[PersonalisationSettings] | type[ProjectSettings], text: str) -> list[str]:
@@ -83,55 +80,6 @@ def test_every_tool_descriptor_is_accepted(path: Path) -> None:
     assert ToolDescriptor.model_validate_json(path.read_text(encoding="utf-8")).schema_version == 1
 
 
-def test_agy_reviewer_descriptor() -> None:
-    tool = ToolDescriptor.model_validate_json(AGY.read_bytes())
-    assert tool.roles == ["member"]
-    assert tool.plugin is None
-    assert tool.signin_args == ["login"]
-    assert tool.minimum_member_version == "1.5.30"
-    assert tool.identity_environment is not None
-    assert tool.identity_environment.prefixes == ["GEMINI_", "GOOGLE_", "AGY_"]
-    assert tool.member_resume is None
-    assert tool.version_check_args == []
-
-
-def test_descriptors_with_and_without_plugins() -> None:
-    schema = Draft7Validator(json.loads(generated_schemas()["tool.schema.json"]))
-    plugin = json.loads(COPILOT.read_bytes())
-    worker: dict[str, JsonValue] = json.loads(AGY.read_bytes()) | {"id": "reviewer"}
-    for valid in (plugin, worker):
-        ToolDescriptor.model_validate(valid)
-        schema.validate(valid)
-
-    def reject(data: Mapping[str, JsonValue]) -> None:
-        with pytest.raises(ValidationError):
-            ToolDescriptor.model_validate(data)
-        assert not schema.is_valid(data)
-
-    member = {key: value for key, value in plugin.items() if key != "overseerArgs"} | {"roles": ["member"]}
-    ToolDescriptor.model_validate(member)
-    schema.validate(member)
-    reject({**worker, "roles": ["overseer"]})
-    reject(worker | {"inboxQueueArgs": []})
-    reject({**worker, "loginStatusArgs": ["login", "--status"]})
-    for key in ("hooks", "install"):
-        reject({name: value for name, value in worker.items() if name != key})
-    for key in ("plugin", "configEnv", "overseerArgs"):
-        reject({name: value for name, value in plugin.items() if name != key})
-        reject(worker | {key: plugin[key]})
-        reject(worker | {key: None})
-    for key in ("overseerNameArgs", "memberResume", "loginFiles", "foundry", "identityEnvironment"):
-        reject(worker | {key: plugin[key]})
-    for key in ("configVariable", "directory"):
-        partial: dict[str, JsonValue] = {"prefixes": [], key: plugin["identityEnvironment"][key]}
-        reject(worker | {"identityEnvironment": partial})
-
-
-@pytest.mark.parametrize("path", [*sorted(SKILLS.glob("legion-*/channel.json")), *sorted((FIXTURES / "channels").glob("*/channel.json"))], ids=lambda path: path.parent.name)
-def test_every_channel_descriptor_is_accepted(path: Path) -> None:
-    assert read_channel(path).tools
-
-
 @pytest.mark.parametrize("name", ["valid-owner", "valid-foundry", "invalid-tool", "invalid-duplicate", "invalid-foundry-default", "invalid-foundry-alias"])
 def test_settings_with_the_right_shape_are_accepted(name: str) -> None:
     # Unknown tools and duplicate IDs are reference problems. Status reports them after the shape passes.
@@ -173,16 +121,6 @@ def test_project_rejects_json_types_the_schema_rejects(text: str, expected: str)
     with pytest.raises(ValidationError) as error:
         ProjectSettings.model_validate_json(text)
     assert problems(error) == [expected]
-
-
-def test_channel_row_requires_one_guardian_and_rejects_accounts() -> None:
-    row = {"id": "tg", "kind": "telegram", "target": "1"}
-    text = json.dumps({"schemaVersion": 1, "agents": [], "channels": [row | {"accounts": ["a"]}]})
-    with pytest.raises(ValidationError) as error:
-        PersonalisationSettings.model_validate_json(text)
-    assert problems(error) == ["channels.0.guardian: Field required", "channels.0.accounts: Extra inputs are not permitted"]
-    valid = PersonalisationSettings.model_validate({"schemaVersion": 1, "agents": [], "channels": [row | {"guardian": "keeper"}]})
-    assert valid.channels[0].model_dump(exclude_none=True) == row | {"guardian": "keeper"}
 
 
 @pytest.mark.parametrize(
@@ -229,14 +167,6 @@ def test_committed_schemas_match_generated_output() -> None:
     assert {f"{name}.schema.json" for name in strategy} <= set(committed)
 
 
-def test_channel_rejects_unknown_settings() -> None:
-    row = {"id": "chat", "kind": "telegram", "target": "1", "guardian": "keeper"}
-    assert Channel.model_validate(row).id == "chat"
-    with pytest.raises(ValidationError) as error:
-        Channel.model_validate(row | {"unknown": True})
-    assert problems(error) == ["unknown: Extra inputs are not permitted"]
-
-
 def test_agent_command_is_a_non_empty_text_and_stays_in_field_order() -> None:
     data = json.loads((FIXTURES / "personalisation" / "valid-owner.json").read_text(encoding="utf-8"))
     settings = PersonalisationSettings.model_validate(data)
@@ -256,7 +186,7 @@ REMOTE_ACCOUNT: dict[str, JsonValue] = {"id": "claude-remote", "tool": "claude",
 
 
 def personalisation(agents: list[dict[str, JsonValue]], workers: list[dict[str, JsonValue]] | None = None) -> dict[str, JsonValue]:
-    data: dict[str, JsonValue] = {"schemaVersion": 1, "agents": list(agents), "channels": []}
+    data: dict[str, JsonValue] = {"schemaVersion": 1, "agents": list(agents)}
     if workers is not None:
         data["workers"] = list(workers)
     return data
@@ -265,13 +195,6 @@ def personalisation(agents: list[dict[str, JsonValue]], workers: list[dict[str, 
 def schema_problems(data: dict[str, JsonValue]) -> int:
     schema = json.loads(generated_schemas()["personalisation.schema.json"])
     return len(list(Draft7Validator(schema).iter_errors(data)))
-
-
-@pytest.mark.parametrize("account", [LOCAL_ACCOUNT | {"command": "custom"}, LOCAL_ACCOUNT | {"provider": FOUNDRY_PROVIDER}, LOCAL_ACCOUNT | {"worker": "container"}, REMOTE_ACCOUNT])
-def test_agy_requires_stock_local_registration(account: dict[str, JsonValue]) -> None:
-    data = personalisation([account | {"tool": "agy"}])
-    assert "requires a local account without command or provider" in issue_lines(PersonalisationSettings, json.dumps(data))[0]
-    assert schema_problems(data)
 
 
 def test_remote_account_and_its_worker_are_accepted_without_a_folder() -> None:
@@ -358,25 +281,6 @@ def test_qualified_alias_requires_ssh_enrollment() -> None:
     [issue] = issue_lines(PersonalisationSettings, json.dumps(data))
     assert "Account claude-remote (agents[0]) uses an unknown worker." in issue
     assert "ssh:container" not in issue
-
-
-@pytest.mark.parametrize("value", [True, False, None])
-def test_guest_is_rejected_by_presence_with_a_fix(value: bool | None) -> None:
-    data = personalisation([LOCAL_ACCOUNT | {"guest": value}])
-    [issue] = issue_lines(PersonalisationSettings, json.dumps(data))
-    assert "agents[0] (account claude-a): guest is no longer supported" in issue
-    assert ("set worker to container" if value is not False else "Remove guest from this local account row") in issue
-    repaired = LOCAL_ACCOUNT | ({"worker": "container"} if value is not False else {})
-    assert issue_lines(PersonalisationSettings, json.dumps(personalisation([repaired]))) == []
-    assert schema_problems(data) > 0
-
-
-@pytest.mark.parametrize("value", ["standard", "contained", None, False])
-def test_project_security_level_is_rejected_by_presence(value: str | bool | None) -> None:
-    data = {"schemaVersion": 1, "securityLevel": value}
-    [issue] = issue_lines(ProjectSettings, json.dumps(data))
-    assert "Remove securityLevel from project.json. Choose where a member runs with its account's worker." in issue
-    assert not Draft7Validator(json.loads(generated_schemas()["project.schema.json"])).is_valid(data)
 
 
 @pytest.mark.parametrize(

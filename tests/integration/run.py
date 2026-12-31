@@ -79,7 +79,8 @@ def codex_member_legion_problem(servers: list[dict[str, Any]]) -> str | None:
 def stop_process_tree(process: "subprocess.Popen[str]") -> None:
     """Close stdin, give the process a moment to leave, then end its whole process group so an npm shim cannot leave the native app-server running."""
     if process.stdin:
-        process.stdin.close()
+        with suppress(OSError):
+            process.stdin.close()
     with suppress(subprocess.TimeoutExpired):
         process.wait(timeout=5)
     if sys.platform == "win32":
@@ -125,8 +126,10 @@ def probe_codex_mcp(command: list[str], env: dict[str, str], cwd: Path, seconds:
 
     def send(message: dict[str, Any]) -> None:
         assert process.stdin is not None
-        process.stdin.write(json.dumps(message) + "\n")
-        process.stdin.flush()
+        # If the process has already left, the reader reports it.
+        with suppress(OSError):
+            process.stdin.write(json.dumps(message) + "\n")
+            process.stdin.flush()
 
     def call(number: int, method: str, params: dict[str, Any]) -> Any:
         send({"id": number, "method": method, "params": params})
@@ -351,7 +354,7 @@ class Runner:
         self.state: dict[str, Any] = {}
         self.log: list[str] = []
         self.env = os.environ.copy()
-        for name in ("LEGION_ROLE", "LEGION_TASK", "UV_INSTALL_DIR", "XDG_BIN_HOME"):
+        for name in ("LEGION_HOME", "LEGION_ROLE", "LEGION_TASK", "UV_INSTALL_DIR", "XDG_BIN_HOME"):
             self.env.pop(name, None)
         self.env.update(
             {
@@ -370,7 +373,7 @@ class Runner:
         self.client_path = client_path if client_path is not None else self.env["PATH"]
         self.base_path = self.uv_path(self.client_path)
         self.env["PATH"] = self.base_path
-        (self.work / "user-path.txt").touch(exist_ok=True)
+        (self.work / "user-path.txt").write_text(str(self.uv.parent), encoding="utf-8")
         for tool in TOOLS:
             self.env[self.catalog[tool]["configEnv"]] = str(self.folder(tool))
 
@@ -696,8 +699,15 @@ class Runner:
             self.log.append(json.dumps(servers))
             require(codex_legion_server(servers) is not None, "Codex does not list a connected legion MCP server with the status tool")
             # A member launch carries the pairs the skill plans before its subcommand, and the same probe finds no legion server.
-            request = json.dumps({"brief": "b", "report": "r", "worktree": "w", "run": "d", "model": None, "resume": None})
-            member = json.loads(self.run([sys.executable, "-I", str(self.checkout / "plugins/legion/skills/legion-codex/plan.py")], answers=request))["args"]
+            request = json.dumps({"call": "start", "run": str(self.work), "model": None, "resume": None, "options": {}})
+            plugin = self.checkout / "plugins/legion"
+            member = json.loads(
+                self.run(
+                    [str(self.uv), "run", "--project", str(plugin), "--frozen", "--quiet", "python", "-I", "-X", "utf8", str(plugin / "skills/legion-codex/member.py")],
+                    env={**self.env, "UV_PROJECT_ENVIRONMENT": str(self.work / "python-env")},
+                    answers=request,
+                )
+            )["args"]
             servers = probe_codex_mcp([self.command("codex"), *member[: member.index("exec")], "app-server"], env, self.work, CODEX_MEMBER_PROBE_SECONDS)
             self.log.append(json.dumps(servers))
             problem = codex_member_legion_problem(servers)
@@ -850,7 +860,7 @@ class Runner:
         upgrade.check_tool(version)
         require(upgrade.installed_click() == updated_pin, f"legion {version} did not install Click {updated_pin}")
         status = json.loads(upgrade.legion("status", "--json", owner=True))["data"]
-        require(Path(status["settings"]["path"]).resolve() == (upgrade.home / ".legion/configuration/personalisation.json").resolve(), "status used the wrong home")
+        require(Path(status["legion"]["folder"]).resolve() == (upgrade.home / ".legion").resolve(), "status used the wrong home")
 
         # Run the MCP client in the original checkout's project environment.
         client = """
@@ -927,8 +937,10 @@ asyncio.run(main())
 
     def check_status(self, cwd: Path | None = None) -> None:
         report = json.loads(self.legion("status", "--json", owner=True, cwd=cwd))["data"]
-        require(report["settings"]["state"] == "ok", "home settings are unavailable")
-        require(report["problems"] == [], f"Status reported setup problems: {report['problems']}")
+        require(report["accounts"], "home accounts are unavailable")
+        # The installed-client suite does not register a service or sign in to subscriptions.
+        issues = [issue for issue in report["issues"] if issue["code"] not in {"service.stopped", "account.signed_out"}]
+        require(not issues, f"Status reported setup problems: {issues}")
 
     def setup_first(self) -> str:
         output = self.setup_accounts()
@@ -946,10 +958,27 @@ asyncio.run(main())
         help_text = self.legion("--help", owner=True)
         commands = help_text.partition("Start work:\n")[2]
         verbs = [line.split()[0] for line in commands.splitlines() if line.startswith("  ")]
-        require(
-            verbs == ["legion", "pick", "run", "status", "limits", "goals", "backlog", "install", "update", "uninstall", "service", "account", "remote", "container", "channel", "mcp"],
-            f"Unexpected owner commands in help: {verbs}",
-        )
+        expected = [
+            "legion",
+            "run",
+            "dashboard",
+            "status",
+            "limits",
+            "inbox",
+            "guardian",
+            "session",
+            "goals",
+            "backlog",
+            "install",
+            "update",
+            "uninstall",
+            "service",
+            "account",
+            "remote",
+            "container",
+            "mcp",
+        ]
+        require(verbs == expected, f"Unexpected owner commands in help: {verbs}")
         self.state["snapshot"] = self.home_snapshot()
         return output + "\n" + help_text
 
@@ -1010,7 +1039,7 @@ asyncio.run(main())
         if mode == "shared":
             args += ["--rules-file", "AGENTS.md"]
         output = self.legion(*args, owner=True)
-        for item in ("configuration/project.json", "configuration/workflow.md", "scripts/index.md", "scripts/check-task.ps1", "state/handoff/.gitkeep"):
+        for item in ("configuration/project.json", "configuration/workflow.md", "scripts/index.md", "scripts/check-task.ps1", "state/history/.gitkeep"):
             require((repo / ".legion" / item).exists(), f".legion/{item} missing")
         self.check_status(repo)
         if mode == "private":
@@ -1030,39 +1059,6 @@ asyncio.run(main())
             if repeat:
                 contains(output, "skip:")
         return output
-
-    def channel_account(self) -> str | None:
-        for agent in self.settings()["agents"]:
-            if agent["id"] in (SETUP_ACCOUNTS["claude"], SETUP_ACCOUNTS["codex"]):
-                return agent["id"]
-        require("claude" in self.not_tested and "codex" in self.not_tested, "no Claude or Codex setup account")
-        return None
-
-    def create_channel_guardian(self) -> None:
-        profile = self.home / ".legion/guardians/ci-guardian/profile.md"
-        profile.parent.mkdir(parents=True, exist_ok=True)
-        if not profile.exists():
-            profile.write_text("# CI Guardian\n", encoding="utf-8")
-
-    def channel(self, repeat: bool) -> str:
-        account = self.channel_account()
-        if account is None:
-            return "not tested: no Claude or Codex setup account"
-        self.create_channel_guardian()
-        add = ("channel", "add", "--id", "ci-bot", "--kind", "telegram", "--target", "1", "--guardian", "ci-guardian")
-        lines = [self.legion(*add, owner=True), self.legion("channel", "check", "--kind", "telegram", "--account", account, owner=True)]
-        if repeat:
-            again = self.legion(*add, owner=True)
-            contains(again, "skip:")
-            lines.append(again)
-        require("ci-bot" in [channel["id"] for channel in self.settings().get("channels", [])], "ci-bot binding missing")
-        lines.append(self.legion("channel", "remove", "--id", "ci-bot", owner=True))
-        if repeat:
-            removed = self.legion("channel", "remove", "--id", "ci-bot", owner=True)
-            contains(removed, "skip:")
-            lines.append(removed)
-        require("ci-bot" not in [channel["id"] for channel in self.settings().get("channels", [])], "ci-bot binding remains")
-        return "\n".join(lines)
 
     @contextmanager
     def fake_az(self):
@@ -1151,16 +1147,6 @@ asyncio.run(main())
             lines = [self.legion("repository", "setup", "--repo", str(repo), "--gate", "git status --porcelain", owner=True)]
             if repeat:
                 contains(lines[0], "skip:")
-            account = self.channel_account()
-            if account:
-                self.create_channel_guardian()
-                add = ("channel", "add", "--id", "ci-no-pwsh", "--kind", "telegram", "--target", "1", "--guardian", "ci-guardian")
-                lines.append(self.legion(*add, owner=True))
-                if repeat:
-                    again = self.legion(*add, owner=True)
-                    contains(again, "skip:")
-                    lines.append(again)
-                lines += [self.legion("channel", "check", "--kind", "telegram", "--account", account, owner=True), self.legion("channel", "remove", "--id", "ci-no-pwsh", owner=True)]
             tool = self.active()[0]
             add_account = ("account", "add", tool, "ci-no-pwsh", "--source", self.targets[tool][0], "--yes")
             lines.append(self.legion(*add_account, owner=True))
@@ -1332,7 +1318,7 @@ asyncio.run(main())
         self.check_wiki(WIKI_TAG)
         require(json.loads(pointer.read_text(encoding="utf-8"))["hub_path"] == "~/.legion/knowledge", "wrong wiki hub pointer")
         require((hub / "topics").is_dir() and all((hub / name).is_file() for name in ("wikis.json", "_index.md", "log.md")), "wiki hub files missing")
-        status = json.loads(self.legion("status", "--json"))["data"]["knowledge"]
+        status = json.loads(self.legion("status", "--json"))["data"]["legion"]["knowledge"]
         require(status == {"state": "on", "hub": "ready", "hub_repository": True, "missing_accounts": []}, f"unexpected wiki status: {status}")
         return output
 
@@ -1363,7 +1349,7 @@ asyncio.run(main())
         require(hub.is_dir(), "disabling knowledge removed the wiki hub")
         require(pointer.read_bytes() == pointer_before, "disabling knowledge changed the wiki pointer")
         self.check_wiki_removed()
-        status = json.loads(self.legion("status", "--json"))["data"]["knowledge"]
+        status = json.loads(self.legion("status", "--json"))["data"]["legion"]["knowledge"]
         require(status["state"] == "off", f"expected knowledge off: {status}")
         return output
 
@@ -1383,7 +1369,7 @@ asyncio.run(main())
         if not repeat:
             self.restore_wiki_accounts("--no-knowledge")
             self.manual_wiki()
-        status = json.loads(self.legion("status", "--json"))["data"]["knowledge"]
+        status = json.loads(self.legion("status", "--json"))["data"]["legion"]["knowledge"]
         require(status["state"] == "off", f"expected knowledge off: {status}")
         output = self.legion("uninstall", "--yes")
         for tool, folder in self.wiki_accounts():
@@ -1397,7 +1383,7 @@ asyncio.run(main())
         before = snapshot(hub)
         output = self.legion("uninstall", "--purge", answers="y\nn\n")
         contains(output, "Apply? [y/N]")
-        contains(output, "Also delete the knowledge hub in ~/.legion/knowledge? [y/N]")
+        contains(output, f"Also delete the knowledge hub in {hub}? [y/N]")
         wait_gone(self.home / ".legion/configuration")
         self.check_tool_removed()
         require(hub.is_dir(), "purge removed the wiki hub after a decline")
@@ -1422,7 +1408,6 @@ asyncio.run(main())
             ("remove", self.remove),
             ("repo-private", lambda repeat: self.repository("private", repeat)),
             ("repo-shared", lambda repeat: self.repository("shared", repeat)),
-            ("channel", self.channel),
             ("foundry-launch", self.foundry),
             ("copilot-image", self.copilot_image),
             ("no-pwsh", self.no_pwsh),

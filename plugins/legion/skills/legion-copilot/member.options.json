@@ -1,0 +1,16 @@
+{
+  "properties": {
+    "mode": {
+      "default": "Full access",
+      "description": "What a member may write on this computer.",
+      "enum": [
+        "Full access",
+        "Limited"
+      ],
+      "title": "Mode",
+      "type": "string"
+    }
+  },
+  "title": "MemberOptions",
+  "type": "object"
+}

@@ -11,6 +11,6 @@ codex plugin marketplace add BlackGad/ps-legion-marketplace --ref stable
 codex plugin add legion@ps-legion-marketplace
 ```
 
-Plugin hooks run only after trust. Start `legion run --account <id> --` and run `/hooks`. Repeated plugin installation preserves that trust. Codex records trust against the hook and the script it runs, so a legion update that changes either asks for trust again: run `/hooks` once more after such an update.
+Plugin hooks run only after trust. Start `legion run --account <id> --` and run `/hooks`. After an update, use `/hooks` if Codex asks you to review the Legion hooks again.
 
-Codex discovers the generated `hooks/hooks.json` through its plugin manifest. The generator uses the native Claude hook template shared by both tools.
+Codex loads `hooks/codex-hooks.json` from its plugin manifest.

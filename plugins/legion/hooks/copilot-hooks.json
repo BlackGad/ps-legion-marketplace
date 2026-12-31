@@ -9,6 +9,14 @@
         "timeoutSec": 10
       }
     ],
+    "userPromptSubmitted": [
+      {
+        "type": "command",
+        "powershell": "uv run --no-project --no-python-downloads --offline --quiet --python \">=3.12\" \"$env:COPILOT_PLUGIN_ROOT\\hooks\\session_start.py\" --format turn-start; exit 0",
+        "bash": "uv run --no-project --no-python-downloads --offline --quiet --python \">=3.12\" \"$COPILOT_PLUGIN_ROOT/hooks/session_start.py\" --format turn-start || exit 0",
+        "timeoutSec": 5
+      }
+    ],
     "agentStop": [
       {
         "type": "command",

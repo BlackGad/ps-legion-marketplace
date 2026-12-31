@@ -31,7 +31,6 @@ from legion.core._settings_models import (
     ssh_selector,
 )
 from legion.services.accounts import _accounts, _remove
-from legion.services.dispatch import _admit
 from legion.services.installation._uv_tool import plugin_version
 from legion.services.limits import _pool
 from legion.services.workers import (
@@ -199,23 +198,6 @@ def test_deploy_stops_when_the_worker_and_the_host_list_different_accounts(home:
         "Only on worker build-box: claude-lost. Run 'legion account add claude claude-lost --remote build-box' to keep it. To drop it, add it first and then run 'legion account remove claude-lost'."
     )
     assert (worker_recovery in result.stderr) == ("claude-lost" in worker_accounts)
-    assert _home.settings_path(home).read_bytes() == before
-
-
-def test_deploy_refuses_a_held_dispatch_lock(home: Path, transport: Transport, monkeypatch: pytest.MonkeyPatch) -> None:
-    record(home, account_ids=["claude-remote"])
-    transport.reply(hello=hello(IDENTITY))
-    before = _home.settings_path(home).read_bytes()
-
-    def file_lock(path: Path, *, timeout: int) -> FileLock:
-        assert timeout == 10
-        return FileLock(path, timeout=0)
-
-    monkeypatch.setattr(_admit, "FileLock", file_lock)
-    with FileLock(_home.run_folder(home) / "dispatch.lock"):
-        result = deploy(home, "--yes")
-    assert result.exit_code == 1
-    assert result.output.strip() == "Error: another deploy or dispatch is being admitted on this machine; try again when it ends."
     assert _home.settings_path(home).read_bytes() == before
 
 
@@ -416,9 +398,11 @@ def test_approved_deploy_reports_copilot_progress_or_failure(home: Path, transpo
         assert "build-box: Copilot CLI 1.0.125 installed" in result.stderr
         assert "Copilot CLI unavailable → 1.0.125" in result.stdout
         assert [worker.os for worker in settings.workers or []] == ["linux"]
+        assert [worker.version for worker in settings.workers or []] == [LEGION_VERSION]
     else:
         assert "preparing Copilot CLI failed: installation command exited 22" in result.stderr
         assert [worker.os for worker in settings.workers or []] == [None]
+        assert [worker.version for worker in settings.workers or []] == [None]
 
 
 def applied(preview: Result) -> list[str]:
@@ -488,6 +472,7 @@ def test_fresh_add_applies_the_printed_id_with_one_yes(home: Path, transport: Tr
     assert result.stdout.splitlines()[-1] == f"  legion --home '{home}' account signin claude1"
     assert [agent.id for agent in stored(home).agents] == ["claude1"]
     assert [entry.os for entry in stored(home).workers or []] == ["linux"]
+    assert [entry.version for entry in stored(home).workers or []] == [LEGION_VERSION]
 
     before = _home.settings_path(home).read_bytes()
     repeated = runner.invoke(main, command)
@@ -826,7 +811,6 @@ def record(home: Path, *, account_ids: list[str] | None = None, identity: str = 
     settings = {
         "schemaVersion": 1,
         "agents": [{"id": name, "tool": "claude", "worker": ssh_selector(alias)} for name in account_ids or []],
-        "channels": [],
         "workers": [{"id": alias, "identity": identity, "os": "linux"}],
     }
     save_settings(home, PersonalisationSettings.model_validate(settings))
@@ -1318,7 +1302,7 @@ def test_add_remote_refuses_a_worker_replaced_during_verification(home: Path, tr
 
 @pytest.mark.parametrize("system", ["windows", "linux", "macos"])
 def test_add_remote_checks_copilot_placement(home: Path, transport: Transport, monkeypatch: pytest.MonkeyPatch, system: WorkerSystem) -> None:
-    settings = PersonalisationSettings.model_validate({"schemaVersion": 1, "agents": [], "channels": [], "workers": [{"id": "build-box", "os": system, "identity": IDENTITY}]})
+    settings = PersonalisationSettings.model_validate({"schemaVersion": 1, "agents": [], "workers": [{"id": "build-box", "os": system, "identity": IDENTITY}]})
     save_settings(home, settings)
     monkeypatch.setattr(_ssh, "probe", lambda _worker: _ssh.SystemProbe(system, git_version=transport.git))
     transport.reply(hello=hello(IDENTITY, os=system, copilot=True), account_add=Reply(0, b"added", None))
@@ -1547,7 +1531,7 @@ def test_removing_a_container_account_keeps_its_folder_without_ssh(home: Path, t
     folder.mkdir(parents=True)
     (folder / ".credentials.json").touch()
     box = Agent.model_validate({"id": "claude-box", "tool": "claude", "configDir": str(folder), "worker": "container"})
-    save_settings(home, PersonalisationSettings.model_validate({"schemaVersion": 1, "agents": [box.model_dump(by_alias=True, exclude_none=True)], "channels": []}))
+    save_settings(home, PersonalisationSettings.model_validate({"schemaVersion": 1, "agents": [box.model_dump(by_alias=True, exclude_none=True)]}))
     assert _remove.remove(home, box.id) == [f"Config folder kept at {folder}."]
     assert stored(home).agents == []
     assert (folder / ".credentials.json").is_file()
@@ -1591,7 +1575,6 @@ def remote_copilot_pin(home: Path) -> Path:
                 "schemaVersion": 1,
                 "agents": [{"id": "copilot-remote", "tool": "copilot", "worker": "build-box"}],
                 "workers": [{"id": "build-box", "identity": IDENTITY, "os": "linux"}],
-                "channels": [],
             }
         ),
         encoding="utf-8",

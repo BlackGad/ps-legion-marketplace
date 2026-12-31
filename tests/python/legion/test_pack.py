@@ -3,17 +3,17 @@ import sys
 from pathlib import Path
 
 import pytest
-
 from legion.core._home import repository_notes_path
-from legion.core._pack import (
+from legion.core._place import Place
+from legion.services.context._pack import (
     ContextPack,
+    build_base_pack,
     build_member_pack,
-    build_pack,
-    read_pack_sources,
+    build_place_pack,
 )
-
-if sys.platform == "win32":
-    import _winapi
+from legion.services.guardians._guardian import Guardian
+from legion.services.guardians._guardian_store import GuardianStore
+from app_fakes import make_link
 
 
 @pytest.fixture
@@ -33,40 +33,74 @@ def test_private_pack_precedence(sources: tuple[Path, Path, Path, Path, Path]) -
     workflow.write_text("## Overrides\nRepo override\n## Repository choices\nRepo choice\n- Rules file: `AGENTS.md`\n", encoding="utf-8")
     notes.write_text("## Overrides\nGlobal override\n## Preferences\nGlobal preference\n", encoding="utf-8")
     profile.write_text("Profile tone\n", encoding="utf-8")
+    profile.with_name("notes.md").write_text("Guardian preference\n", encoding="utf-8")
     (repo / "AGENTS.md").write_text("Read me separately\n", encoding="utf-8")
-    handoff = repo / ".legion/state/handoff/example.md"
-    handoff.parent.mkdir(parents=True)
-    handoff.write_text("Current activity\n", encoding="utf-8")
+    (repo / ".legion/.git").mkdir()
+    place = Place(repo, repo)
+    base = build_base_pack(GuardianStore(home), "example", tool="codex")
+    local = build_place_pack(home, place, launch_place=place, auto_rules="AGENTS.md")
+    assert "repository Overrides, global Overrides, safety defaults" in base.text
+    assert "personal repository notes, Guardian notes, global notes, repository rules" in base.text
+    assert all(part in base.text for part in ("Global override", "Global preference", "Profile tone", "Guardian preference"))
+    assert "Repo override" not in base.text
+    assert "Repo choice" not in base.text
+    assert all(part in local.text for part in ("Repo override", "Repo choice", "Rules file: `AGENTS.md`"))
+    assert "Read me separately" not in local.text
+    assert "Global preference" not in local.text
+    assert "Read me separately" in build_place_pack(home, place, launch_place=Place(home, home), auto_rules="AGENTS.md").text
+    (repo / "AGENTS.md").write_text("Changed rules", encoding="utf-8")
+    updated = build_place_pack(home, place, launch_place=place, auto_rules="AGENTS.md")
+    assert updated.text == local.text
+    assert updated.read_tag != local.read_tag
 
-    pack = build_pack(read_pack_sources(home, repo, mode="Private", guardian="example"), tool="codex", session="Guardian launch", knowledge="Hub topics")
 
-    ordered = [
-        "Fixed boundaries no override can lift:",
-        "The owner's own words",
-        "## Overrides",
-        "Repo override",
-        "Global override",
-        "## Safety defaults",
-        "## Owner notes",
-        "Repo choice",
-        "Global preference",
-        "## Guardian profile",
-        "Profile tone",
-        "## Repository rules",
-        "Read `AGENTS.md` if your tool did not load it.",
-        "## State",
-        f"Handoff: {handoff}",
-        "Guardian launch",
-        "Hub topics",
-        "knowledge-candidates.md",
-        "## Skills",
+def test_pack_shows_own_guardian_and_one_line_per_peer(tmp_path: Path) -> None:
+    home = tmp_path / "home"
+    profile = GuardianStore(home).create_guardian(Guardian("river", "River Keeper", ["developer", "release news"]), "Keep it short.")
+    profile.with_name("notes.md").write_text("My recurring preference.", encoding="utf-8")
+    peer = GuardianStore(home).create_guardian(Guardian("stone", "Stone Keeper", ["reviewer", "release news"]), "Peer character.")
+    peer.with_name("notes.md").write_text("Peer preference.", encoding="utf-8")
+    unfinished = GuardianStore(home).create_guardian(Guardian("fern", "Fern", ["developer"]), "Other character.")
+    unfinished.with_name("guardian.json").unlink()
+    pack = build_base_pack(GuardianStore(home), "river", tool="codex")
+    assert "River Keeper (river)\n\nDuties\n\n- developer\n- release news" in pack.text
+    assert "Keep it short." in pack.text
+    assert "My recurring preference." in pack.text
+    assert pack.text.split("## Other Guardians\n\n", 1)[1].split("\n\n", 1)[0].splitlines() == [
+        "- Guardian fern needs a duty. Fix: Open it in Guardians to add a duty.",
+        "- Stone Keeper (stone) — reviewer | release news",
     ]
-    positions = [pack.text.index(item) for item in ordered]
-    assert positions == sorted(positions)
-    assert "Read me separately" not in pack.text
-    assert "Current activity" not in pack.text
-    boundary = pack.text.splitlines()[1]
-    assert all(word in boundary for word in ("secrets", "credentials", "owner-only approvals", "member never starts agents or messages the owner"))
+    assert "Peer character." not in pack.text
+    assert "Peer preference." not in pack.text
+
+
+@pytest.mark.parametrize("own_record", [None, '{"name":"River","duties":["developer"],}'])
+def test_pack_names_broken_own_and_peer_guardian_files(tmp_path: Path, own_record: str | None) -> None:
+    home = tmp_path / "home"
+    own = GuardianStore(home).create_guardian(Guardian("river", "River", ["developer"]), "Keep it short.")
+    peer = GuardianStore(home).create_guardian(Guardian("stone", "Stone", ["reviewer"]), "Peer profile")
+    missing_profile = GuardianStore(home).create_guardian(Guardian("fern", "Fern", ["developer"]), "Other profile")
+    record = own.with_name("guardian.json")
+    if own_record is None:
+        record.unlink()
+    else:
+        record.write_text(own_record, encoding="utf-8")
+    peer.with_name("guardian.json").write_text('{"name":"Stone","duties":["reviewer"],}', encoding="utf-8")
+    missing_profile.unlink()
+
+    pack = build_base_pack(GuardianStore(home), "river", tool="codex")
+
+    own_issue = (
+        "Guardian river needs a duty. Fix: Open it in Guardians to add a duty."
+        if own_record is None
+        else "river/guardian.json is unreadable. Fix: Restore a regular guardian.json with a name and one or more duties."
+    )
+    own_section, peers = pack.text.split("## Other Guardians\n\n")
+    assert own_issue in own_section
+    assert "Keep it short." in own_section
+    assert "stone/guardian.json is unreadable. Fix: Restore a regular guardian.json with a name and one or more duties." in peers
+    assert "fern/profile.md is missing. Fix:" in peers
+    assert "Guardian stone needs a duty" not in peers
 
 
 @pytest.mark.parametrize("override_body", ["", "Team override\n- Rules file: `ignored.md`\n### Nested\nNested override\n"])
@@ -78,73 +112,26 @@ def test_shared_workflow_overrides_are_ignored_and_reported(sources: tuple[Path,
     notes.write_text("## Overrides\nGlobal override\n## For every agent\nGlobal rule\n## Preferences\nGlobal only\n", encoding="utf-8")
     workflow.write_text(f"## Repository choices\nTeam choice\n## Overrides ##\n{override_body}## Task\nTeam rule\n- Rules file: `AGENTS.md`\n", encoding="utf-8")
 
-    pack = build_pack(read_pack_sources(home, repo, mode="Shared", guardian="example"), tool="claude")
-
+    place = Place(repo, repo)
+    pack = build_place_pack(home, place, launch_place=place)
     warning = "The shared workflow has an Overrides section. Legion ignores this section. Move personal rules to your notes."
-    ordered = [
-        "Personal override",
-        "Global override",
-        "## Safety defaults",
-        "Personal rule",
-        "Global rule",
-        "## Repository rules",
-        warning,
-        "Team choice",
-        "Team rule",
-        "Read `AGENTS.md` if your tool did not load it.",
-    ]
-    positions = [pack.text.index(item) for item in ordered]
-    assert positions == sorted(positions)
     assert pack.text.count(warning) == 1
-    assert all(line not in pack.text for line in ("Team override", "Nested override", "ignored.md"))
-    assert "Personal only" in pack.text
-    assert "Global only" in pack.text
-
-
-def test_repository_personal_notes_win_regardless_of_dates(sources: tuple[Path, Path, Path, Path, Path]) -> None:
-    home, repo, notes, workflow, _ = sources
-    repo_override = "2025-01-01 — Take the train"
-    global_override = "2026-01-01 — Take the bus"
-    repo_preference = "2025-01-01 — Write compact reports"
-    global_preference = "2026-01-01 — Write detailed reports"
-    workflow.write_text(f"## Overrides\n- {repo_override}\n## For every agent\n- {repo_preference}\n", encoding="utf-8")
-    notes.write_text(f"## Overrides\n- {global_override}\n## For every agent\n- {global_preference}\n", encoding="utf-8")
-
-    pack = build_pack(read_pack_sources(home, repo, mode="Private"), tool="codex")
-
-    header = pack.text.split("\n\n", 1)[0]
-    instruction = "Repository personal notes and Overrides take precedence over their global counterparts regardless of date."
-    assert instruction in header
-    assert pack.text.count(instruction) == 1
-    assert "A newer dated line wins only within the same source and precedence tier." in header
-    positions = [pack.text.index(line) for line in (repo_override, global_override, repo_preference, global_preference)]
-    assert positions == sorted(positions)
-
-
-def test_pack_names_guardians_handoff(sources: tuple[Path, Path, Path, Path, Path]) -> None:
-    home, repo, *_ = sources
-    for guardian in ("example", "second"):
-        text = build_pack(read_pack_sources(home, repo, mode="Private", guardian=guardian), tool="codex").text
-        assert f"Handoff: {repo / '.legion/state/handoff' / (guardian + '.md')}" in text
-    assert "handoff.md" not in text
-
-
-def test_pack_without_guardian_omits_handoff_line(sources: tuple[Path, Path, Path, Path, Path]) -> None:
-    home, repo, *_ = sources
-    assert "Handoff:" not in build_pack(read_pack_sources(home, repo, mode="Private"), tool="codex").text
+    assert all(line not in pack.text for line in ("Team override", "Nested override", "ignored.md", "Global only"))
+    assert all(line in pack.text for line in ("Personal override", "Personal only", "Team choice", "Team rule", "AGENTS.md (missing)"))
 
 
 def test_pack_labels_absent_non_regular_and_invalid_utf8_sources(sources: tuple[Path, Path, Path, Path, Path]) -> None:
-    home, repo, notes, workflow, _ = sources
+    home, repo, notes, workflow, profile = sources
+    profile.parent.rmdir()
     notes.write_bytes(b"\xff")
     workflow.mkdir()
+    base = build_base_pack(GuardianStore(home), "example", tool="codex")
+    place = Place(repo, repo)
+    local = build_place_pack(home, place, launch_place=place)
 
-    pack = build_pack(read_pack_sources(home, repo, mode="Private", guardian="example"), tool="codex")
-
-    assert "notes.md (unreadable)" in pack.text
-    assert "workflow.md (unreadable)" in pack.text
-    assert "profile.md (missing)" in pack.text
-    assert f"Handoff: {repo / '.legion/state/handoff/example.md'}" in pack.text
+    assert "notes.md (unreadable)" in base.text
+    assert "profile.md (missing)" in base.text
+    assert "workflow.md (unreadable)" in local.text
 
 
 def test_pack_refuses_linked_source(tmp_path: Path) -> None:
@@ -154,12 +141,9 @@ def test_pack_refuses_linked_source(tmp_path: Path) -> None:
     outside.mkdir()
     (outside / "notes.md").write_text("Linked notes contents", encoding="utf-8")
     configuration = home / ".legion/configuration"
-    if sys.platform == "win32":
-        _winapi.CreateJunction(str(outside), str(configuration))
-    else:
-        configuration.symlink_to(outside, target_is_directory=True)
+    make_link(configuration, outside)
     try:
-        pack = build_pack(read_pack_sources(home, tmp_path / "repo", mode="Private"), tool="codex")
+        pack = build_base_pack(GuardianStore(home), "example", tool="codex")
         assert "notes.md (unreadable)" in pack.text
         assert "Linked notes contents" not in pack.text
     finally:
@@ -170,24 +154,20 @@ def test_pack_refuses_linked_source(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize(
-    ("tool", "channel", "required"),
+    ("tool", "required"),
     [
-        ("claude", "telegram", ["legion-overseer", "legion-personalisation", "legion-claude", "legion-telegram"]),
-        ("codex", None, ["legion-overseer", "legion-personalisation", "legion-codex"]),
-        ("copilot", None, ["legion-overseer", "legion-personalisation", "legion-copilot"]),
+        ("claude", ["legion-overseer", "legion-personalisation", "legion-claude"]),
+        ("codex", ["legion-overseer", "legion-personalisation", "legion-codex"]),
+        ("copilot", ["legion-overseer", "legion-personalisation", "legion-copilot"]),
     ],
 )
-def test_pack_names_skills_for_this_tool(sources: tuple[Path, Path, Path, Path, Path], tool: str, channel: str | None, required: list[str]) -> None:
-    home, repo, _, _, _ = sources
-    pack = build_pack(read_pack_sources(home, repo, mode="Private"), tool=tool, channel=channel)
+def test_pack_names_skills_for_this_tool(sources: tuple[Path, Path, Path, Path, Path], tool: str, required: list[str]) -> None:
+    home, *_ = sources
+    pack = build_base_pack(GuardianStore(home), "example", tool=tool)
     skills = pack.text.split("## Skills\n", 1)[1]
     load_now = skills.splitlines()[1]
     assert re.findall(r"`(legion-[a-z]+)`", load_now) == required
     assert "even if already loaded" in load_now
-    assert "`legion-knowledge`" in skills
-    assert "two failed attempts" in skills
-    assert "`legion-voice`" in skills
-    assert "voice message" in skills
 
 
 @pytest.mark.parametrize("tool", ["claude", "codex", "copilot"])
@@ -202,27 +182,18 @@ def test_member_pack_is_fixed_text_for_the_tool(tool: str) -> None:
     assert text == build_member_pack(tool)
 
 
-def test_agy_member_pack_is_fixed() -> None:
-    text = build_member_pack("agy")
-    assert text == build_member_pack("agy")
-    assert "member never starts agents or messages the owner" in text
-    for rule in ("read-only", "repository rules", "checkout", "inbox", "commands", "edit", "Markdown", "blocked"):
-        assert rule in text
-    assert all(word not in text for word in ("Load now", "legion-", "Write the report", "## Skills"))
-
-
 def test_member_pack_refuses_an_unknown_tool() -> None:
     with pytest.raises(ValueError, match="valid tool"):
         build_member_pack("other")
 
 
 def test_pack_size_counts_utf8_bytes_and_warns_without_trimming(sources: tuple[Path, Path, Path, Path, Path]) -> None:
-    home, repo, notes, workflow, profile = sources
-    for path in (notes, workflow, profile):
+    home, _, notes, _, profile = sources
+    for path in (notes, profile):
         path.write_text("abc", encoding="utf-8")
 
     def render() -> ContextPack:
-        return build_pack(read_pack_sources(home, repo, mode="Private", guardian="example"), tool="codex")
+        return build_base_pack(GuardianStore(home), "example", tool="codex")
 
     baseline = render()
     extra = 48 * 1024 - len(baseline.text.encode("utf-8"))
@@ -239,7 +210,7 @@ def test_pack_size_counts_utf8_bytes_and_warns_without_trimming(sources: tuple[P
     assert over.text.endswith(over.size_warning + "\n")
     assert "48 KiB (~12k tokens per read)" in over.size_warning
     assert over.size_warning.count("notes.md") == 1
-    assert set(re.findall(r"\b[\w-]+\.md\b", over.size_warning)) == {"notes.md", "profile.md", "workflow.md"}
+    assert set(re.findall(r"\b[\w-]+\.md\b", over.size_warning)) == {"notes.md", "profile.md"}
 
 
 @pytest.mark.parametrize("tool", ["claude", "codex", "copilot"])
@@ -255,12 +226,13 @@ def test_line_endings_leave_the_pack_unchanged(sources: tuple[Path, Path, Path, 
         notes.write_bytes(b"## Overrides\npriority\n## Preferences\npreference\n".replace(b"\n", ending))
         workflow.write_bytes(b"Team rules\n".replace(b"\n", ending))
         profile.write_bytes(b"Profile tone\n".replace(b"\n", ending))
-        texts.append(build_pack(read_pack_sources(home, repo, mode="Shared", guardian="example"), tool="codex").text)
+        place = Place(repo, repo)
+        texts.append(build_base_pack(GuardianStore(home), "example", tool="codex").text + build_place_pack(home, place, launch_place=place).text)
     assert "priority" in texts[0]
     assert texts[0] == texts[1]
 
 
 def test_pack_checks_guardian_id_before_path_use(sources: tuple[Path, Path, Path, Path, Path]) -> None:
-    home, repo, _, _, _ = sources
+    home, *_ = sources
     with pytest.raises(ValueError, match="Guardian id"):
-        read_pack_sources(home, repo, mode="Private", guardian="../example")
+        build_base_pack(GuardianStore(home), "../example", tool="codex")

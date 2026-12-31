@@ -1,0 +1,47 @@
+name: stable
+
+# People install and update from the stable branch. It moves to a release only after main's tests passed on that commit.
+on:
+  workflow_run:
+    # The release run too: the tests can finish before the release is published.
+    workflows: [tests, integration, release]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  move:
+    if: github.event_name == 'workflow_dispatch' || (github.event.workflow_run.event == 'push' && github.event.workflow_run.conclusion == 'success')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          $tag = gh api "repos/$env:REPOSITORY/releases/latest" --jq .tag_name
+          if ($LASTEXITCODE -ne 0) { throw 'could not read the latest release' }
+          $sha = gh api "repos/$env:REPOSITORY/commits/$tag" --jq .sha
+          if ($LASTEXITCODE -ne 0 -or $sha -notmatch '^[0-9a-f]{40}$') { throw 'missing or invalid released commit SHA' }
+
+          $current = gh api "repos/$env:REPOSITORY/git/ref/heads/stable" --jq .object.sha
+          if ($LASTEXITCODE -ne 0) { throw 'could not read the stable branch' }
+          if ($current -eq $sha) { "skip: stable is at $tag (already done)"; exit 0 }
+
+          $runsJson = gh api "repos/$env:REPOSITORY/actions/runs?head_sha=$sha&event=push&branch=main&per_page=100"
+          if ($LASTEXITCODE -ne 0) { throw 'could not read the test runs' }
+          $runs = ($runsJson | ConvertFrom-Json).workflow_runs
+          foreach ($name in 'tests', 'integration') {
+            $run = $runs | Where-Object name -EQ $name | Select-Object -First 1
+            if ($run.conclusion -ne 'success') { "stable stays at $current`: $name has not passed on $tag"; exit 0 }
+          }
+
+          gh api -X PATCH "repos/$env:REPOSITORY/git/refs/heads/stable" -f sha=$sha -F force=false --silent
+          if ($LASTEXITCODE -ne 0) { throw 'could not move stable to the released commit' }
+          "stable moved to $tag"

@@ -1,13 +1,13 @@
 {
   "schemaVersion": 1,
   "id": "codex", "command": "codex", "configEnv": "CODEX_HOME",
+  "accountColor": "#5B8CFF", "accountColor16": "bright_blue",
   "displayName": "Codex",
   "signinArgs": ["login", "--device-auth"], "loginFiles": {"ready": "auth.json"},
   "versionBanner": "codex-cli {version}(?:\\r?\\n)?",
   "foundry": {"deploymentPrefix": "gpt", "aliases": [], "preferredToken": "sol"},
-  "roles": ["overseer", "member"],
-  "overseerArgs": [],
-  "inboxQueueArgs": ["queue", "--thread", "{session}", "--message", "{pointer}"],
+  "overseer": {"script": "overseer.py", "options": "overseer.options.json", "capabilities": ["start", "wake"]},
+  "member": {"script": "member.py", "options": "member.options.json", "capabilities": ["container", "ssh-windows", "ssh-linux", "ssh-macos"]},
   "identityEnvironment": {
     "localPresenceOnly": true,
     "prefixes": ["CODEX_", "OPENAI_", "AZURE_OPENAI_"],
@@ -32,14 +32,15 @@
   },
   "hooks": {
     "hint": "Codex: approve the legion hooks once with /hooks in a Codex session.",
+    "approve": "with `/hooks` in Codex",
+    "approvalManifest": ".codex-plugin/plugin.json",
     "rulesFile": "AGENTS.md",
     "importPrefix": "@",
+    "expandsRuleImports": false,
     "threadEvidence": ["hook_event_name", "SessionStart", "session_id"],
     "turnEnd": ["hook_event_name", "Stop"]
   },
   "install": {
-    "container": true,
-    "sshSystems": ["windows", "linux", "macos"],
     "check": ["codex", "--version"], "hint": "irm https://chatgpt.com/codex/install.ps1 | iex",
     "windows": {
       "wingetId": "OpenAI.Codex", "portableCommand": "codex.exe",

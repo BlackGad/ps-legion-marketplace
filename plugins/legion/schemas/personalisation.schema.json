@@ -3,28 +3,6 @@
   "$defs": {
     "Agent": {
       "additionalProperties": false,
-      "allOf": [
-        {
-          "if": {
-            "properties": {
-              "tool": {
-                "enum": [
-                  "agy"
-                ]
-              }
-            }
-          },
-          "then": {
-            "properties": {
-              "worker": {
-                "const": "local"
-              },
-              "command": false,
-              "provider": false
-            }
-          }
-        }
-      ],
       "else": {
         "if": {
           "properties": {
@@ -77,7 +55,7 @@
           "type": "string"
         },
         "configDir": {
-          "description": "Account folder, normally ~/.legion/agents/<id>/. Tools without profiles reserve the path without creating a folder. SSH accounts omit it.",
+          "description": "Concrete account configuration folder. New accounts use ~/.legion/agents/<id>/. A remote account has none: its folder is on the worker.",
           "minLength": 1,
           "type": "string"
         },
@@ -111,34 +89,6 @@
       },
       "type": "object"
     },
-    "Channel": {
-      "additionalProperties": false,
-      "properties": {
-        "id": {
-          "pattern": "^[a-z][a-z0-9-]*$",
-          "type": "string"
-        },
-        "kind": {
-          "pattern": "^[a-z][a-z0-9-]*$",
-          "type": "string"
-        },
-        "target": {
-          "minLength": 1,
-          "type": "string"
-        },
-        "guardian": {
-          "pattern": "^[a-z][a-z0-9-]*$",
-          "type": "string"
-        }
-      },
-      "required": [
-        "id",
-        "kind",
-        "target",
-        "guardian"
-      ],
-      "type": "object"
-    },
     "Deployment": {
       "additionalProperties": false,
       "properties": {
@@ -161,6 +111,7 @@
       ],
       "type": "object"
     },
+    "JsonValue": {},
     "Provider": {
       "additionalProperties": false,
       "properties": {
@@ -214,6 +165,10 @@
             "macos"
           ],
           "type": "string"
+        },
+        "version": {
+          "description": "Legion version last verified by deploy.",
+          "type": "string"
         }
       },
       "required": [
@@ -238,12 +193,6 @@
       },
       "type": "array"
     },
-    "channels": {
-      "items": {
-        "$ref": "#/$defs/Channel"
-      },
-      "type": "array"
-    },
     "workers": {
       "items": {
         "$ref": "#/$defs/Worker"
@@ -253,17 +202,56 @@
     "knowledgeEnabled": {
       "type": "boolean"
     },
+    "tool_options": {
+      "additionalProperties": {
+        "patternProperties": {
+          "^[a-z][a-z0-9-]*$": {
+            "additionalProperties": {
+              "$ref": "#/$defs/JsonValue"
+            },
+            "type": "object"
+          }
+        },
+        "type": "object"
+      },
+      "propertyNames": {
+        "enum": [
+          "overseer",
+          "member"
+        ]
+      },
+      "type": "object"
+    },
+    "member_mode": {
+      "enum": [
+        "Full access",
+        "Limited"
+      ],
+      "type": "string"
+    },
     "reread_hours": {
       "default": 2,
       "description": "Hours between overseer context rereads. Zero disables periodic rereads.",
       "minimum": 0,
       "type": "integer"
+    },
+    "finished_letter_days": {
+      "default": 3,
+      "description": "Days that finished letters can be read.",
+      "maximum": 365,
+      "minimum": 1,
+      "type": "integer"
+    },
+    "service_port": {
+      "description": "Loopback port for the service. Omit for automatic.",
+      "maximum": 65535,
+      "minimum": 1024,
+      "type": "integer"
     }
   },
   "required": [
     "schemaVersion",
-    "agents",
-    "channels"
+    "agents"
   ],
   "type": "object"
 }

@@ -6,6 +6,7 @@ from subprocess import CompletedProcess
 from types import SimpleNamespace
 
 import pytest
+from app_fakes import make_link
 from container_fakes import Containers, _script
 from launcher_fakes import only_on_path
 from test_lifecycle import Lifecycle
@@ -18,9 +19,6 @@ from legion.services.dispatch import _contained
 from legion.services.dispatch._security import SecurityError
 from legion.services.limits._pool import enroll_identity, pinned_identity_matches
 from legion.services.workers import _container
-
-if sys.platform == "win32":
-    import _winapi
 
 lifecycle = lifecycle_fixture
 
@@ -37,7 +35,7 @@ def account(home: Path, tool: str = "codex", folder: Path | None = None) -> Agen
 
 def bind(home: Path, agent: Agent) -> None:
     with _settings_io.writer(home, require_existing=False):
-        settings = PersonalisationSettings.model_validate({"schemaVersion": 1, "agents": [agent], "channels": []})
+        settings = PersonalisationSettings.model_validate({"schemaVersion": 1, "agents": [agent]})
         _settings_io.save_locked(home, settings)
 
 
@@ -196,7 +194,7 @@ def test_signin_checks_the_login_metadata_and_reports_a_retry(tmp_path: Path, mo
         return CompletedProcess(args, 7 if login == "failed" else 0)
 
     monkeypatch.setattr(_container, "subprocess", SimpleNamespace(run=fake_terminal))
-    monkeypatch.setattr(_container, "_native_command", lambda executable, arguments: [executable, *arguments])
+    monkeypatch.setattr(_container, "native_command", lambda executable, arguments: [executable, *arguments])
     assert _container.container_signin(tmp_path, agent.id) == (0 if login == "present" else 1)
     output = capsys.readouterr()
     if login == "remapped":
@@ -339,12 +337,7 @@ def test_refuses_links_before_preparing_or_mounting(tmp_path: Path, monkeypatch:
     folder.mkdir(parents=True)
     source = tmp_path / "outside"
     source.mkdir()
-    try:
-        (folder / target).symlink_to(source, target_is_directory=True)
-    except OSError:
-        if sys.platform != "win32":
-            raise
-        _winapi.CreateJunction(str(source), str(folder / target))
+    make_link(folder / target, source)
     if target == "config.toml":
         with pytest.raises(SecurityError, match=r"config\.toml is linked\. Replace the link with a regular file\."):
             _container.prepare_container_profile(tmp_path, agent)

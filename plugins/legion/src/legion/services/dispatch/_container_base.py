@@ -22,6 +22,10 @@ _ENGINE_UNAVAILABLE = "the Contained Docker engine is unavailable; start Docker 
 _MISSING = frozenset({"glibc Linux", "Git", "CA certificates", "POSIX shell", "GNU timeout", "useradd", "free UID 1000"})
 
 
+class EngineNotRunningError(SecurityError):
+    pass
+
+
 def host_environment() -> dict[str, str]:
     return {key: os.environ[key] for key in _HOST_KEYS if key in os.environ}
 
@@ -35,38 +39,42 @@ def docker_client_environment() -> dict[str, str]:
 
 
 class BaseEngine:
-    def __init__(self, *, endpoint: str | None = None) -> None:
-        self.docker = _contained._required("docker")
+    def __init__(self, *, endpoint: str | None = None, timeout: int | None = None) -> None:
+        self.docker = _contained.required_program("docker")
         env = docker_client_environment()
-        self.endpoint = _contained.selected_local_endpoint(self.docker, env=env) if endpoint is None else endpoint
+        self.endpoint = _contained.selected_local_endpoint(self.docker, env=env, timeout=timeout) if endpoint is None else endpoint
         if not self.endpoint.isprintable():
-            raise SecurityError(_ENGINE_UNAVAILABLE)
+            raise SecurityError("Select a local Docker context with a valid socket address")
         env.pop("DOCKER_CONTEXT", None)
         self.env = {**env, "DOCKER_HOST": self.endpoint}
-        result = self._run("info", "--format", "{{.OSType}} {{.Architecture}} {{.ID}}")
-        info = result.output.split() if result.exit_code == 0 else []
+        result = self.run("info", "--format", "{{.OSType}} {{.Architecture}} {{.ID}}", timeout=timeout)
+        if result.exit_code:
+            if result.error.strip().lower().rstrip(".") in {"the docker daemon is not running", "docker daemon is not running"}:
+                raise EngineNotRunningError("Start Docker to make the container engine available")
+            raise SecurityError("Check that Docker is running and this login can access its socket")
+        info = result.output.split()
         if info and info[0] == "windows":
             raise SecurityError("Docker is running Windows containers; switch Docker Desktop to Linux containers.")
         if len(info) != 3 or info[0] != "linux" or not re.fullmatch(r"[A-Za-z0-9._:-]+", info[2]):
-            raise SecurityError(_ENGINE_UNAVAILABLE)
+            raise SecurityError("Check Docker's engine information for a valid Linux engine")
         arch = {"x86_64": "amd64", "aarch64": "arm64"}.get(info[1], info[1])
         if not re.fullmatch(r"[a-z0-9_]+", arch):
-            raise SecurityError(_ENGINE_UNAVAILABLE)
+            raise SecurityError("Check Docker's engine information for a valid Linux architecture")
         self.platform = f"linux/{arch}"
         self.id = info[2]
 
-    def _run(self, *args: str, timeout: int | None = None, env: dict[str, str] | None = None, stdin: IO[bytes] | None = None, cwd: Path | None = None) -> RunResult:
+    def run(self, *args: str, timeout: int | None = None, env: dict[str, str] | None = None, stdin: IO[bytes] | None = None, cwd: Path | None = None) -> RunResult:
         return _contained.run(
             _contained.docker_command(self.docker, self.endpoint, *args), _contained.CHECK_SECONDS if timeout is None else timeout, env=self.env if env is None else env, stdin=stdin, cwd=cwd
         )
 
     def require_same_engine(self) -> None:
-        result = self._run("info", "--format", "{{.ID}}")
+        result = self.run("info", "--format", "{{.ID}}")
         if result.exit_code or result.output.strip() != self.id:
             raise SecurityError(_ENGINE_UNAVAILABLE)
 
     def inspect(self, image: str) -> dict[str, object] | None:
-        result = _contained._inspect(self.docker, self.endpoint, image, self.env)
+        result = _contained.inspect_image(self.docker, self.endpoint, image, self.env)
         if result is None or result.get("Os") != "linux" or result.get("Architecture") != self.platform.split("/")[1]:
             return None
         id = result.get("Id")
@@ -96,11 +104,11 @@ class BaseEngine:
                         item.size = len(entry.data)
                         archive.addfile(item, io.BytesIO(entry.data))
             context.seek(0)
-            result = self._run(*args, "--iidfile", str(iidfile), "-", timeout=_contained.BUILD_SECONDS, env=env, stdin=context, cwd=root)
+            result = self.run(*args, "--iidfile", str(iidfile), "-", timeout=_contained.BUILD_SECONDS, env=env, stdin=context, cwd=root)
             return iidfile.read_text(encoding="ascii").strip() if result.exit_code == 0 else ""
 
     def resolve(self, reference: str) -> str:
-        result = self._run("pull", "--platform", self.platform, reference, timeout=_contained.BUILD_SECONDS)
+        result = self.run("pull", "--platform", self.platform, reference, timeout=_contained.BUILD_SECONDS)
         image = self.inspect(reference) if result.exit_code == 0 else None
         if image is not None:
             digests = image.get("RepoDigests")
@@ -117,7 +125,7 @@ class BaseEngine:
         with tempfile.TemporaryFile() as stream:
             stream.write(script)
             stream.seek(0)
-            result = self._run(*args, "--entrypoint", "/bin/sh", image, "-s", "base", stdin=stream)
+            result = self.run(*args, "--entrypoint", "/bin/sh", image, "-s", "base", stdin=stream)
         if result.exit_code == 0:
             return ()
         if result.exit_code == 127 or ("/bin/sh" in result.error and "no such file or directory" in result.error):

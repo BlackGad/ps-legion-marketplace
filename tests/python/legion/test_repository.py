@@ -1,6 +1,7 @@
 import os
 import shutil
 import stat
+import subprocess
 import sys
 from pathlib import Path
 from typing import Literal, Optional
@@ -8,15 +9,14 @@ from typing import Literal, Optional
 import pytest
 from click.testing import CliRunner
 
+from app_fakes import make_link
+from launch_fakes import seed_guardian
 from legion.cli import main
-from legion.core import _home
 from legion.services.repository import _repository
 from legion.core._run import RunResult, run_command
+from ssh_fake import windows_executable
 
-if sys.platform == "win32":
-    import _winapi
-
-FILES = ("configuration/project.json", "configuration/workflow.md", "scripts/index.md", "state/handoff/.gitkeep", "state/history/.gitkeep")
+FILES = ("configuration/project.json", "configuration/workflow.md", "scripts/index.md", "state/history/.gitkeep")
 MODES = ("private", "shared")
 
 
@@ -52,6 +52,22 @@ def repo(tmp_path: Path, code_repo_template: Path) -> Path:
     return path
 
 
+@pytest.mark.integration
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows executable search")
+def test_repository_setup_ignores_git_in_current_folder(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    git_path = shutil.which("git")
+    assert git_path
+    monkeypatch.setenv("PATH", str(Path(git_path).resolve().parent))
+    monkeypatch.delenv("NoDefaultCurrentDirectoryInExePath", raising=False)
+    mark, script = repo.parent / "git-ran", repo.parent / "plant.py"
+    script.write_text(f"from pathlib import Path\nPath({str(mark)!r}).touch()\nraise SystemExit(1)\n", encoding="utf-8")
+    windows_executable(repo / "git.exe", [sys.executable, str(script)])
+    command = [str(Path(sys.executable).with_name("legion.exe")), "repository", "setup"]
+    result = subprocess.run(command, cwd=repo, capture_output=True, text=True, check=False)
+    assert not mark.exists()
+    assert result.returncode == 0, result.stderr
+
+
 def setup(repo: Path, mode: Literal["private", "shared"] = "private", gate: Optional[str] = None, rules_file: Optional[str] = None) -> list[str]:
     return _repository.setup(repo, mode, gate, rules_file)
 
@@ -63,9 +79,9 @@ def snapshot(repo: Path) -> dict[str, tuple[bytes, int]]:
 
 def test_guardian_creation_is_exclusive(tmp_path: Path) -> None:
     profile = tmp_path / ".legion/guardians/my-guardian/profile.md"
-    _home.create_guardian(tmp_path, "my-guardian", "# My Guardian\n")
-    with pytest.raises(ValueError, match=r"^my-guardian already exists$"):
-        _home.create_guardian(tmp_path, "my-guardian", "# Replacement\n")
+    seed_guardian(tmp_path, "my-guardian", "# My Guardian\n")
+    with pytest.raises(ValueError, match=r"^my-guardian already exists; run legion again$"):
+        seed_guardian(tmp_path, "my-guardian", "# Replacement\n")
     assert profile.read_bytes() == b"# My Guardian\n"
     assert not (tmp_path / ".legion/configuration").exists()
 
@@ -77,115 +93,6 @@ def test_setup_workflow_reserves_overrides_for_private_mode(repo: Path, mode: Li
     root, path = (repo / ".legion", "configuration/workflow.md") if mode == "private" else (repo, ".legion/configuration/workflow.md")
     lines = git(root, "show", f"HEAD:{path}").splitlines()
     assert ("## Overrides" in lines) == (mode == "private")
-
-
-@pytest.mark.integration
-@pytest.mark.parametrize("mode", MODES)
-def test_guardian_assignment_stays_out_of_git(repo: Path, tmp_path: Path, mode: Literal["private", "shared"]) -> None:
-    setup(repo, mode)
-    _home.create_guardian(tmp_path, "my-guardian", "# My Guardian\n")
-    owner = repo / ".legion" if mode == "private" else repo
-    pattern = "guardian" if mode == "private" else ".legion/guardian"
-
-    assert _repository.read_guardian(repo, tmp_path) is None
-    _repository.write_guardian(repo, "my-guardian")
-    assert (repo / ".legion/guardian").read_bytes() == b"my-guardian\n"
-    assert _repository.read_guardian(repo, tmp_path) == "my-guardian"
-    assert git(repo, "status", "--porcelain") == ""
-    assert git(owner, "status", "--porcelain") == ""
-    ignored = run_command("git", ["-C", str(owner), "check-ignore", "--", pattern])
-    assert ignored.exit_code == 0, ignored.error
-    assert ignored.output.strip() == pattern
-    if mode == "private":
-        nested = run_command("git", ["-C", str(owner), "check-ignore", "-q", "--", "configuration/guardian"])
-        assert nested.exit_code == 1, nested.error
-    assert _repository.write_guardian(repo, "my-guardian") == ["skip: guardian ignore (already done)"]
-
-
-@pytest.mark.integration
-def test_guardian_assignment_follows_a_copy_but_stays_out_of_a_clone(repo: Path, tmp_path: Path) -> None:
-    setup(repo, "shared")
-    _home.create_guardian(tmp_path, "my-guardian", "# My Guardian\n")
-    _repository.write_guardian(repo, "my-guardian")
-    copied = tmp_path / "copy"
-    shutil.copytree(repo, copied)
-    git(tmp_path, "clone", "--quiet", str(repo), "clone")
-    assert _repository.read_guardian(copied, tmp_path) == "my-guardian"
-    assert _repository.read_guardian(tmp_path / "clone", tmp_path) is None
-    (copied / ".legion/guardian").write_text("missing-guardian\n", encoding="utf-8")
-    assert _repository.read_guardian(copied, tmp_path) is None
-
-
-@pytest.mark.integration
-def test_linked_worktrees_share_a_guardian_exclude_rule(repo: Path, tmp_path: Path) -> None:
-    setup(repo, "shared")
-    worktrees = [tmp_path / name for name in ("first", "second")]
-    for path in worktrees:
-        git(repo, "worktree", "add", "--quiet", "--detach", str(path))
-        _repository.write_guardian(path, path.name)
-        assert git(path, "status", "--porcelain") == ""
-    exclude = repo / ".git/info/exclude"
-    assert exclude.read_text(encoding="utf-8").splitlines().count(".legion/guardian") == 1
-
-
-@pytest.mark.integration
-@pytest.mark.parametrize(("mode", "tracked_in"), [("shared", "code"), ("private", "legion"), ("private", "code")])
-def test_guardian_assignment_refuses_a_tracked_file(repo: Path, tmp_path: Path, mode: Literal["private", "shared"], tracked_in: str) -> None:
-    setup(repo, mode)
-    assignment = repo / ".legion/guardian"
-    assignment.write_text("committed-guardian\n", encoding="utf-8")
-    tracking_repo = repo / ".legion" if tracked_in == "legion" else repo
-    relative = assignment.relative_to(tracking_repo).as_posix()
-    if mode == "private" and tracked_in == "code":
-        # Stage the file as if it arrived in a code commit after Private setup.
-        blob = git(repo, "hash-object", "-w", relative)
-        git(repo, "update-index", "--add", "--cacheinfo", f"100644,{blob},{relative}")
-    else:
-        git(tracking_repo, "add", relative)
-    git(tracking_repo, "-c", "user.name=Fixture Owner", "-c", "user.email=fixture@example.invalid", "commit", "--quiet", "-m", "Track the assignment")
-    _home.create_guardian(tmp_path, "committed-guardian", "# Committed Guardian\n")
-    assert _repository.read_guardian(repo, tmp_path) == "committed-guardian"
-    message = r"^\.legion/guardian is tracked; remove it from Git first$"
-    with pytest.raises(_repository.RepositoryError, match=message):
-        _repository.write_guardian(repo, "new-guardian")
-    assert assignment.read_text(encoding="utf-8") == "committed-guardian\n"
-
-
-@pytest.mark.integration
-def test_guardian_assignment_refuses_a_malformed_id_in_one_line(repo: Path, tmp_path: Path) -> None:
-    setup(repo, "shared")
-    assignment = repo / ".legion/guardian"
-    assignment.write_text("Bad\nextra\n", encoding="utf-8")
-    with pytest.raises(_repository.RepositoryError) as error:
-        _repository.read_guardian(repo, tmp_path)
-    assert str(error.value).splitlines() == [r".legion/guardian: Guardian id 'Bad\nextra' must match ^[a-z][a-z0-9-]*$"]
-
-
-@pytest.mark.integration
-def test_guardian_assignment_refuses_a_linked_legion_folder(repo: Path, tmp_path: Path) -> None:
-    outside = tmp_path / "outside"
-    outside.mkdir()
-    legion = repo / ".legion"
-    if sys.platform == "win32":
-        _winapi.CreateJunction(str(outside), str(legion))
-    else:
-        legion.symlink_to(outside, target_is_directory=True)
-    with pytest.raises(_repository.RepositoryError, match="link"):
-        _repository.read_guardian(repo, tmp_path)
-    with pytest.raises(_repository.RepositoryError, match="link"):
-        _repository.write_guardian(repo, "my-guardian")
-    assert list(outside.iterdir()) == []
-
-
-@pytest.mark.integration
-@pytest.mark.parametrize("mode", MODES)
-def test_setup_creates_handoff_folder_not_file(repo: Path, mode: Literal["private", "shared"]) -> None:
-    lines = setup(repo, mode)
-    legion = repo / ".legion"
-    assert "created .legion/state/handoff/.gitkeep" in lines
-    assert (legion / "state/handoff").is_dir()
-    assert not (legion / "state/handoff.md").exists()
-    assert setup(repo, mode) == [f"skip: {mode.title()} orchestration (already done)"]
 
 
 @pytest.mark.integration
@@ -203,6 +110,7 @@ def test_fresh_and_repeat(repo: Path, mode: Literal["private", "shared"]) -> Non
     for name in ("docs/plans", "temp"):
         assert (legion / name).is_dir()
     assert not (legion / "docs/specs").exists()
+    assert not (legion / "state/handoff").exists()
     workflow = (legion / "configuration/workflow.md").read_text(encoding="utf-8")
     assert "Rules file: `AGENTS.md`" in workflow
     assert "Delivery: `merge-request`" in workflow
@@ -296,7 +204,7 @@ def test_preserves_existing_and_owner_edits(repo: Path, mode: Literal["private",
     for name, value in tree.items():
         assert snapshot(legion)[name] == value
     owner = legion if mode == "private" else repo
-    assert "state/handoff/.gitkeep" in git(owner, "ls-files")
+    assert "state/history/.gitkeep" in git(owner, "ls-files")
     edited = [legion / "configuration/workflow.md"]
     if mode == "shared":
         edited += [repo / "AGENTS.md", repo / ".gitignore"]
@@ -315,7 +223,7 @@ def test_preserves_existing_and_owner_edits(repo: Path, mode: Literal["private",
 def test_pending_setup_refusal(repo: Path, mode: Literal["private", "shared"], kind: str) -> None:
     setup(repo, mode)
     owner = repo / ".legion" if mode == "private" else repo
-    relative = "state/handoff/.gitkeep" if mode == "private" else ".legion/state/handoff/.gitkeep"
+    relative = "state/history/.gitkeep" if mode == "private" else ".legion/state/history/.gitkeep"
     path = owner / relative
     if kind == "partial-stage":
         path.write_text("staged", encoding="utf-8")
@@ -357,7 +265,7 @@ def test_partial_setup_and_unrelated_files(repo: Path, mode: Literal["private", 
     (owner / "other.txt").write_text("unrelated", encoding="utf-8")
     git(owner, "add", "other.txt")
     lines = setup(repo, mode)
-    assert "skip: .legion/state/handoff/.gitkeep (already done)" in lines
+    assert "skip: .legion/scripts/index.md (already done)" in lines
     assert "created .legion/state/history/.gitkeep" in lines
     assert git(owner, "diff", "--cached", "--name-only") == "other.txt"
     assert "other.txt" not in git(owner, "show", "--name-only", "--format=", "HEAD")
@@ -487,10 +395,7 @@ def test_directory_link_refused_before_writes(repo: Path, tmp_path: Path, name: 
     if link.exists():
         shutil.rmtree(link)
     link.parent.mkdir(parents=True, exist_ok=True)
-    if sys.platform == "win32":
-        _winapi.CreateJunction(str(outside), str(link))
-    else:
-        link.symlink_to(outside, target_is_directory=True)
+    make_link(link, outside)
     try:
         tree = snapshot(repo)
         with pytest.raises(RuntimeError, match="is a link; setup does not write through links"):
@@ -539,7 +444,7 @@ def test_failed_commit_recovery_and_literal_name(repo: Path) -> None:
 def test_hidden_untracked_files(repo: Path) -> None:
     git(repo, "config", "status.showUntrackedFiles", "no")
     setup(repo, "shared")
-    assert ".legion/state/handoff/.gitkeep" in git(repo, "ls-files")
+    assert ".legion/state/history/.gitkeep" in git(repo, "ls-files")
 
 
 @pytest.mark.integration
@@ -575,9 +480,9 @@ def test_cli_default_cwd_and_case_insensitive_mode(repo: Path, monkeypatch: pyte
 def test_git_calls_use_literal_status(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     calls: list[list[str]] = []
 
-    def record(command: str, arguments: list[str]) -> RunResult:
+    def record(command: str, arguments: list[str], timeout: float | None = None) -> RunResult:
         calls.append(arguments)
-        return run_command(command, arguments)
+        return run_command(command, arguments, timeout)
 
     monkeypatch.setattr(_repository, "run_command", record)
     setup(repo)
@@ -621,15 +526,15 @@ def test_shared_refuses_ignored_scaffold_before_writing(repo: Path) -> None:
 
 @pytest.mark.integration
 def test_existing_directory_at_file_destination_is_refused(repo: Path) -> None:
-    handoff = repo / ".legion/state/handoff/.gitkeep"
-    handoff.mkdir(parents=True)
-    (handoff / "notes.txt").write_text("owner notes", encoding="utf-8")
+    placeholder = repo / ".legion/state/history/.gitkeep"
+    placeholder.mkdir(parents=True)
+    (placeholder / "notes.txt").write_text("owner notes", encoding="utf-8")
     head = git(repo, "rev-parse", "HEAD")
     with pytest.raises(RuntimeError, match="not a regular file"):
         setup(repo, "shared")
     assert git(repo, "rev-parse", "HEAD") == head
     assert git(repo, "ls-files", ".legion") == ""
-    assert (handoff / "notes.txt").read_text(encoding="utf-8") == "owner notes"
+    assert (placeholder / "notes.txt").read_text(encoding="utf-8") == "owner notes"
 
 
 @pytest.mark.integration
@@ -646,10 +551,7 @@ def test_private_refuses_linked_git_directory(repo: Path, tmp_path: Path) -> Non
     legion = repo / ".legion"
     legion.mkdir()
     link = legion / ".git"
-    if sys.platform == "win32":
-        _winapi.CreateJunction(str(other / ".git"), str(link))
-    else:
-        link.symlink_to(other / ".git", target_is_directory=True)
+    make_link(link, other / ".git")
     try:
         with pytest.raises(RuntimeError, match="is a link"):
             setup(repo)

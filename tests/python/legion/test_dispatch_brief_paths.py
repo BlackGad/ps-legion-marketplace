@@ -1,12 +1,9 @@
-import sys
 from pathlib import Path
 
 import pytest
 
 from legion.services.dispatch._brief_paths import unseen_path
-
-if sys.platform == "win32":
-    import _winapi
+from app_fakes import make_link
 
 
 @pytest.mark.parametrize(
@@ -74,10 +71,7 @@ def test_unseen_path_does_not_treat_a_link_as_a_tracked_input(tmp_path: Path) ->
     outside.mkdir()
     (outside / "notes.md").touch()
     link = lane / "linked"
-    if sys.platform == "win32":
-        _winapi.CreateJunction(str(outside), str(link))
-    else:
-        link.symlink_to(outside, target_is_directory=True)
+    make_link(link, outside)
     assert unseen_path("Read linked/notes.md.", lane, lane, lambda: {Path("linked/notes.md")}) == "linked/notes.md"
     (lane / "notes.md").touch()
     assert unseen_path("Read linked/../notes.md.", lane, lane, lambda: {Path("notes.md")}) == "linked/../notes.md"

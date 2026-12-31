@@ -7,6 +7,5 @@
       "tool": "other",
       "configDir": "~/.legion/agents/claude"
     }
-  ],
-  "channels": []
+  ]
 }

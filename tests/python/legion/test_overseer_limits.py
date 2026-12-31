@@ -1,4 +1,5 @@
 import json
+import os
 import sys
 import time
 from datetime import UTC, datetime, timedelta
@@ -9,7 +10,7 @@ import anyio
 import pytest
 from cli_runner import run
 from dispatch_fakes import reserve
-from launch_fakes import register_launch
+from launch_fakes import read_contexts, register_launch
 from mcp.shared.memory import create_connected_server_and_client_session
 from mcp.types import TextContent
 
@@ -37,15 +38,17 @@ def overseer(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, Pat
                     {"id": "claude-a", "tool": "claude", "configDir": "~/claude-a", "command": sys.executable},
                     {"id": "claude-guest", "tool": "claude", "configDir": "~/claude-guest", "worker": "container"},
                 ],
-                "channels": [],
             }
         ),
         encoding="utf-8",
     )
-    launch = register_launch(home, "codex", "codex-a", repo=repo)
+    (repo / ".legion").mkdir(parents=True)
+    monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path))
+    launch = register_launch(home, "codex", "codex-a", repo=repo, session=True)
     monkeypatch.setenv("LEGION_LAUNCH_ID", launch)
     monkeypatch.setenv("CODEX_THREAD_ID", "holder-thread")
     monkeypatch.setenv("LEGION_HOME", str(home))
+    read_contexts(home, launch)
     monkeypatch.setattr("legion.services.repository._repository.run_command", lambda *_args: RunResult(exit_code=0, output=str(repo), error="", timed_out=False))
     return repo, home
 
@@ -57,7 +60,7 @@ def test_takeover_limits_refresh_at_five_minutes(overseer: tuple[Path, Path], mo
     probes: list[str] = []
     refresh_started = Barrier(2, timeout=5)
 
-    def probe(tool: str, *_args: object) -> Measurement:
+    def probe(tool: str, *_args: object, **_options: object) -> Measurement:
         probes.append(tool)
         if now > observed:
             refresh_started.wait()  # wait-ok: both stale probes must start before either can return
@@ -96,7 +99,7 @@ def test_signin_refreshes_only_that_accounts_reading(overseer: tuple[Path, Path]
     used = "15%"
     probes: list[str] = []
 
-    def probe(tool: str, *_args: object) -> Measurement:
+    def probe(tool: str, *_args: object, **_options: object) -> Measurement:
         probes.append(tool)
         return Measurement([LimitRow(window="weekly", used=used)], now, {})
 
@@ -132,7 +135,7 @@ def test_close_limits_are_shared_with_the_takeover_brief(overseer: tuple[Path, P
     finish_dispatch(repo, home)
     probes: list[str] = []
 
-    def probe(tool: str, *_args: object) -> Measurement:
+    def probe(tool: str, *_args: object, **_options: object) -> Measurement:
         probes.append(tool)
         if tool == "codex":
             return Measurement([], now.timestamp(), {}, unlimited=True)
@@ -147,6 +150,7 @@ def test_close_limits_are_shared_with_the_takeover_brief(overseer: tuple[Path, P
         return Measurement(rows, now.timestamp(), {})
 
     monkeypatch.setattr(time, "time", now.timestamp)
+    read_contexts(home, os.environ["LEGION_LAUNCH_ID"])
     monkeypatch.setattr(limits, "probe", probe)
     assert run(["mcp", "dispatch", "-p", "action", "close", "-p", "id", "finished"]) == 0
     output = capsys.readouterr()
@@ -178,7 +182,7 @@ def test_close_survives_a_probe_exception(overseer: tuple[Path, Path], monkeypat
     repo, home = overseer
     finish_dispatch(repo, home)
 
-    def broken_probe(*_args: object) -> Measurement:
+    def broken_probe(*_args: object, **_options: object) -> Measurement:
         raise RuntimeError("private diagnostic")
 
     monkeypatch.setattr(limits, "probe", broken_probe)
@@ -216,7 +220,7 @@ def test_close_reports_unavailable_contained_quota(overseer: tuple[Path, Path], 
     repo, home = overseer
     finish_dispatch(repo, home, account="claude-guest")
 
-    def unexpected_probe(*_args: object) -> Measurement:
+    def unexpected_probe(*_args: object, **_options: object) -> Measurement:
         pytest.fail("close must not start a guest probe")
 
     monkeypatch.setattr(limits, "probe", unexpected_probe)
@@ -237,7 +241,7 @@ def test_close_survives_an_unavailable_account(overseer: tuple[Path, Path], acco
         next(agent for agent in settings["agents"] if agent["id"] == "claude-a")["configDir"] = "~/claude-rebound"
     file.write_text(json.dumps(settings), encoding="utf-8")
 
-    def unexpected_probe(*_args: object) -> Measurement:
+    def unexpected_probe(*_args: object, **_options: object) -> Measurement:
         pytest.fail("closing a run with a removed or rebound account must not probe")
 
     monkeypatch.setattr(limits, "probe", unexpected_probe)

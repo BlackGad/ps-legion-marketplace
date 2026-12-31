@@ -11,9 +11,8 @@ from typing import IO, Literal
 
 from legion.core import _exchange_archive, _home, _settings_io
 from legion.core._attachment_inbox import INBOX
-from legion.core._run import _native_command, launch_environment
+from legion.core._run import native_command, launch_environment
 from legion.core._settings_models import Agent
-from legion.core._skill_limits import load_limits
 from legion.services.accounts._account_command import account_command
 from legion.services.accounts._accounts import get_tool
 from legion.services.accounts._launchers import LauncherError
@@ -27,7 +26,12 @@ from legion.services.runs._entry import (
     run_entry,
     supervise,
 )
-from legion.services.runs._named_run import Launch, MemberCommand, require_session
+from legion.services.runs._named_run import (
+    KEEP_CHECKOUT,
+    Launch,
+    MemberCommand,
+    require_session,
+)
 
 
 @dataclass(frozen=True)
@@ -55,10 +59,6 @@ class LocalRun:
 
     def prepare(self, agent: Agent, repo: Path, worktree: Path) -> None:
         self._require_resume_session(agent)
-        if not agent.has_profile:
-            problem = load_limits(agent.tool, "local_preflight").local_preflight(agent, self.home)
-            if problem is not None:
-                raise RunRefusalError(problem)
 
     def _require_resume_session(self, agent: Agent) -> None:
         if self.resume_session is None:
@@ -83,7 +83,8 @@ class LocalRun:
         self._send("result", target=archive)
 
     def discard(self) -> None:
-        self._send("discard")
+        if not (local_run_base(self.home) / self.token / KEEP_CHECKOUT).is_file():
+            self._send("discard")
 
     def progress(self) -> str:
         return self._send("progress").decode("utf-8")
@@ -123,9 +124,15 @@ def _member_scope(home: Path, directory: Path, account: str) -> Iterator[Callabl
             except LauncherError as error:
                 raise ValueError("could not prepare the member") from error
             environment["LEGION_PRIVATE_CHECKOUT"] = "1"
+            if launch.environment:
+                (directory / "tmp").mkdir(mode=0o700)
+                overridden = {name.upper() for name in launch.environment}
+                environment = {name: value for name, value in environment.items() if name.upper() not in overridden}
+                environment.update({name: value for name, value in launch.environment.items() if value is not None})
             scope.enter_context(provider_file(command.provider_file))
             words = command.words(launch.args)
-            return MemberCommand(agent.tool, _native_command(words[0], words[1:]), environment, eligible=agent.provider is None, zone=None)
+            check = command.words(launch.check) if launch.check else None
+            return MemberCommand(agent.tool, native_command(words[0], words[1:]), environment, eligible=agent.provider is None, zone=None, check=check)
 
         yield prepare
 

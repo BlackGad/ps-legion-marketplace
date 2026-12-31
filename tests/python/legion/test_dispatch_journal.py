@@ -6,16 +6,18 @@ import subprocess
 import sys
 import threading
 import time
+from contextlib import closing
 from pathlib import Path
+from typing import Any
 
 import psutil
 import pytest
-
 from cli_runner import run
 from dispatch_fakes import JOURNAL_INTENT, reserve
 from legion.core import _home, _stop_event
 from legion.services.dispatch import _journal, wait
 from legion.services.dispatch._runner import run_dispatch
+from legion.services.sessions._session_store import SessionStore
 from waiting import eventually
 
 pytestmark = pytest.mark.integration
@@ -44,8 +46,24 @@ print(reserve(Path(sys.argv[1]), "same-id"))
 HERE = str(Path(__file__).parent)
 
 
-def test_unsettled_filters_remote_runs_and_keeps_cleanup_until_cleared(tmp_path: Path) -> None:
-    assert _journal.unsettled(tmp_path) == []
+def test_kind_round_trip_and_repeat(tmp_path: Path) -> None:
+    assert reserve(tmp_path, kind="plan")
+    (run,) = _journal.read_dispatches(tmp_path)
+    assert run.kind == "plan"
+    with sqlite3.connect(_home.dispatch_journal(tmp_path)) as db:
+        db.execute("UPDATE dispatches SET request = json_remove(request, '$.kind')")
+    (old,) = _journal.read_dispatches(tmp_path)
+    assert old.kind is None
+    for value in ("review", None):
+        with sqlite3.connect(_home.dispatch_journal(tmp_path)) as db:
+            db.execute("UPDATE dispatches SET request = json_set(request, '$.kind', ?)", (value,))
+        damaged: list[str] = []
+        assert _journal.read_dispatches(tmp_path, damaged=damaged) == []
+        assert damaged
+
+
+def test_unsettled_lists_an_accounts_remote_runs_and_keeps_cleanup_until_cleared(tmp_path: Path) -> None:
+    assert _journal.unsettled(tmp_path, account="claude-a") == []
     assert reserve(tmp_path, "first", account="claude-a", launch={"worker": "worker-a", "remote": "pending"})
     assert reserve(tmp_path, "second", account="claude-b", launch={"worker": "worker-a", "remote": "pending"})
     assert reserve(tmp_path, "third", account="claude-b", launch={"worker": "worker-b", "remote": "pending"})
@@ -56,13 +74,11 @@ def test_unsettled_filters_remote_runs_and_keeps_cleanup_until_cleared(tmp_path:
     assert not _journal.finish(tmp_path, "first", pid + 1, "done", exit_code=0, settlement_cleanup=True)
     assert _journal.unsettled(tmp_path, account="claude-a") == ["first"]
     assert _journal.unsettled(tmp_path, account="claude-b") == ["second", "third"]
-    assert _journal.unsettled(tmp_path, worker="worker-a") == ["first", "second"]
-    assert _journal.unsettled(tmp_path, account="claude-b", worker="worker-a") == ["second"]
     assert _journal.finish(tmp_path, "first", pid, "done", exit_code=0, settlement_cleanup=True)
-    assert _journal.unsettled(tmp_path, worker="worker-a") == ["first", "second"]
+    assert _journal.unsettled(tmp_path, account="claude-a") == ["first"]
     assert _journal.clear_cleanup(tmp_path, "first")
     assert not _journal.clear_cleanup(tmp_path, "first")
-    assert _journal.unsettled(tmp_path, worker="worker-a") == ["second"]
+    assert _journal.unsettled(tmp_path, account="claude-a") == []
 
 
 def temp_file(home: Path, name: str) -> Path:
@@ -92,7 +108,6 @@ def collect(home: Path, id: str, capsys: pytest.CaptureFixture[str], *extra: str
 def test_remote_worktree_and_close_wait_for_cleanup(tmp_path: Path) -> None:
     assert reserve(tmp_path, launch={"worker": "worker-a", "remote": "pending"})
     assert _journal.worktree_conflict(tmp_path, "wt") == ("task-1", "pending")
-    assert _journal.account_dispatch(tmp_path, "claude-a", tmp_path / "account") is None
     message = r"dispatch task-1 still has a result to settle on worker worker-a; run legion mcp dispatch -p action collect -p id task-1\."
     with pytest.raises(_journal.DispatchError, match="dispatch task-1 is still starting"):
         _journal.close_dispatch(tmp_path, "task-1")
@@ -136,23 +151,9 @@ def test_task_key_in_other_repository_is_not_refused(tmp_path: Path) -> None:
     assert _journal.task_dispatch(tmp_path, other, key, skip=None) is None
 
 
-@pytest.mark.parametrize(
-    ("worker", "holds_folder", "contained"),
-    [("local", True, False), ("container", True, True), ("container:analysis", True, True), ("build-box", False, False), ("ssh:local", False, False)],
-)
-def test_account_folder_hold_uses_the_recorded_worker(tmp_path: Path, worker: str, holds_folder: bool, contained: bool) -> None:
-    folder = tmp_path / "profile"
-    launch = {"worker": worker, "fingerprint": ["claude", None, str(folder)], "remote": "pending"}
-    assert reserve(tmp_path, launch=launch)
-    assert _journal.account_dispatch(tmp_path, "claude-a", folder) == ("task-1" if holds_folder else None)
-    assert _journal.account_dispatch(tmp_path, "renamed", folder / "nested") == ("task-1" if holds_folder else None)
-    assert _journal.account_dispatch(tmp_path, "claude-a", folder, contained_only=True) == ("task-1" if contained else None)
-    assert _journal.worktree_conflict(tmp_path, "wt") == ("task-1", "pending")
-
-
 def test_unstarted_dispatch_without_a_worker_releases_its_reservation(tmp_path: Path) -> None:
     assert reserve(tmp_path, launch={"run_token": "a" * 32, "remote": "pending"})
-    assert run_dispatch(tmp_path, "task-1") == 1
+    assert run_dispatch(SessionStore(tmp_path), "task-1") == 1
     assert (row := _journal.get(tmp_path, "task-1")) is not None
     assert row["state"] == "failed"
     assert _journal.worktree_conflict(tmp_path, "wt") is None
@@ -245,6 +246,7 @@ def test_the_request_record_carries_the_fields_a_dashboard_shows(tmp_path: Path)
         "worktree": str(tmp_path / "wt"),
         "brief": str(temp_file(tmp_path, "brief.md")),
         "task": "Task 4 · Journal",
+        "kind": "build",
         "intent": JOURNAL_INTENT,
         "report": str(temp_file(tmp_path, "report.md")),
         "stdout": str(temp_file(tmp_path, "report.md.stdout.md")),
@@ -360,7 +362,10 @@ def test_a_live_runner_with_the_recorded_start_time_stays_running(tmp_path: Path
     assert collect(tmp_path, "task-1", capsys, "--timeout", "0")[0] == 5
 
 
-@pytest.mark.parametrize(("status", "code"), [(psutil.STATUS_ZOMBIE, 4), ("denied", 5)])
+@pytest.mark.parametrize(
+    ("status", "code"),
+    [pytest.param(psutil.STATUS_ZOMBIE, 4, marks=pytest.mark.skipif(os.name == "nt", reason="Windows has no zombies")), ("denied", 5)],
+)
 def test_wait_treats_zombie_runners_as_gone_and_keeps_unreadable_runners_active(tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, status: str, code: int) -> None:
     reserve(tmp_path)
     me = psutil.Process()
@@ -427,6 +432,39 @@ def test_a_journal_locked_past_the_busy_wait_reads_busy(tmp_path: Path, capsys: 
     finally:
         holder.close()
     assert (code, lines) == (2, ["dispatch journal is busy; try again"])
+
+
+@pytest.mark.parametrize("lock_at", [1, 2, 3], ids=["first-read", "claim", "finish"])
+def test_runner_retries_a_journal_locked_past_the_busy_wait(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, lock_at: int) -> None:
+    monkeypatch.setattr(_journal, "BUSY_SECONDS", 0.05)
+    assert reserve(tmp_path)
+    connect = sqlite3.connect
+    connections = 0
+
+    def connect_while_locked(database: Path, **kwargs: Any) -> sqlite3.Connection:
+        nonlocal connections
+        connections += 1
+        if connections == lock_at:
+            holder.execute("BEGIN IMMEDIATE")
+            releaser.start()
+        return connect(database, **kwargs)
+
+    path = _home.dispatch_journal(tmp_path)
+    with closing(connect(path, isolation_level=None, check_same_thread=False)) as holder:
+        # Hold across SQLite's own wait, and release well before the reservation expires.
+        releaser = threading.Timer(0.25, holder.commit)
+        monkeypatch.setattr(sqlite3, "connect", connect_while_locked)
+        try:
+            assert run_dispatch(SessionStore(tmp_path), "task-1") == 1
+        finally:
+            if releaser.ident is not None:
+                releaser.join()
+
+    row = _journal.get(tmp_path, "task-1")
+    assert row is not None
+    assert row["runner_pid"] == os.getpid()
+    assert row["state"] == "failed"
+    assert row["reason"] == "the dispatch has no named member run"
 
 
 def test_a_claim_waiting_on_a_lock_past_its_deadline_fails(tmp_path: Path) -> None:

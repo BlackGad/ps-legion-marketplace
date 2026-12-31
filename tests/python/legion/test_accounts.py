@@ -1,47 +1,46 @@
 import json
+import os
 import subprocess
 import sys
 from collections.abc import Iterator
-from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
 import pytest
-import fake_agy
 import test_activity
 from cli_runner import run
 from filelock import FileLock
-from launch_fakes import register_launch
+from launch_fakes import fixture_caller, read_contexts, register_launch
 from launcher_fakes import (
     fake_cli,
     only_on_path,
 )
-
-from legion.services.accounts import _accounts
-from legion.services.accounts._launchers import LauncherError
 from legion.core import _settings_io
 from legion.core._home import settings_path
-from legion.core._settings_models import Agent, resolve_worker
+from legion.core._settings_models import resolve_worker
+from legion.services.accounts import _accounts
+from legion.services.accounts._launchers import LauncherError
 from legion.services.limits import _pool
-from legion.services.limits._binding import account_binding
 from legion.services.status._remember import remember
+from legion.services.stores import Stores
 
 local = test_activity.local
 
 
 def memory_authority(repo: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     home = repo.parent / "home"
-    launch = register_launch(home, repo=repo, guardian="notes-guardian")
+    launch = register_launch(home, repo=repo, guardian="notes-guardian", session=True)
     monkeypatch.setenv("LEGION_LAUNCH_ID", launch)
     test_activity.scan(repo)
+    read_contexts(home, launch)
     return home
 
 
 def test_remember_logs_notes_entry(local: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     home = memory_authority(local, monkeypatch)
     text = "Use short summaries"
-    receipt = remember(local, home, text, "team")
+    receipt = remember(local, Stores(home), text, "team", fixture_caller(home))
     assert receipt.status == "saved"
     assert text in Path(receipt.path).read_text(encoding="utf-8")
     entry = test_activity.entries(local)[-1]
@@ -50,10 +49,11 @@ def test_remember_logs_notes_entry(local: Path, monkeypatch: pytest.MonkeyPatch)
 
 def test_skipped_remember_logs_nothing(local: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     home = memory_authority(local, monkeypatch)
-    assert remember(local, home, "Use short summaries", "team").status == "saved"
+    assert remember(local, Stores(home), "Use short summaries", "team", fixture_caller(home)).status == "saved"
     before = test_activity.entries(local)
     assert before[-1]["what"] == "notes: saved to team"
-    assert remember(local, home, "Use short summaries", "team").status == "skipped"
+    read_contexts(home, os.environ["LEGION_LAUNCH_ID"])
+    assert remember(local, Stores(home), "Use short summaries", "team", fixture_caller(home)).status == "skipped"
     assert test_activity.entries(local) == before
 
 
@@ -67,9 +67,6 @@ class World:
 
     def agents(self) -> list[dict[str, Any]]:
         return json.loads(settings_path(self.home).read_text(encoding="utf-8"))["agents"]
-
-    def channels(self) -> list[dict[str, Any]]:
-        return json.loads(settings_path(self.home).read_text(encoding="utf-8"))["channels"]
 
     def folder(self, account: str) -> Path:
         return self.home / ".legion" / "agents" / account
@@ -116,54 +113,6 @@ def says(capsys: pytest.CaptureFixture[str]) -> tuple[str, str]:
     return captured.out, captured.err
 
 
-def test_agy_add_race_keeps_one_row(world: World) -> None:
-    settings = _settings_io.load_or_empty(world.home)
-    requests = [_accounts.profile_request(world.home, settings, "agy", name, None) for name in ("first", "second")]
-
-    def record(agent: Agent) -> str:
-        try:
-            _accounts.record_profile(world.home, agent, None, lambda: None)
-        except _settings_io.SettingsError as error:
-            return str(error)
-        return "added"
-
-    with ThreadPoolExecutor(max_workers=2) as writers:
-        results = list(writers.map(record, requests))
-    assert results.count("added") == 1
-    assert any("only one agy" in result for result in results)
-    assert len(world.agents()) == 1
-
-
-def test_agy_remove_keeps_login(world: World, capsys: pytest.CaptureFixture[str]) -> None:
-    fake_agy.install(world.tools)
-    folder = world.folder("reviewer")
-    row = {"id": "reviewer", "tool": "agy", "configDir": str(folder)}
-    write_settings(world.home, {"schemaVersion": 1, "agents": [row], "channels": []})
-    assert account(world, "rename", "reviewer", "review") == 1
-    assert world.agents() == [row]
-    assert "cannot be renamed" in says(capsys)[1]
-    settings = _settings_io.load(world.home)
-    [agent] = settings.agents
-    worker = resolve_worker(settings, agent.worker)
-    storage = world.home / ".legion/temp/limits"
-    binding = account_binding(world.home, agent, worker)
-    reading = storage / "readings" / f"reviewer-{binding}.json"
-    reading.parent.mkdir(parents=True)
-    reading.touch()
-    _pool.remember(world.home, agent, worker, ["fixture"], plan=None)
-    pool = storage / "pool" / binding
-    assert pool.exists()
-    assert account(world, "remove", "reviewer") == 0
-    output, _ = says(capsys)
-    assert "login" in output
-    assert "folder" not in output.lower()
-    assert world.agents() == []
-    assert not reading.exists()
-    assert not pool.exists()
-    assert not folder.exists()
-    assert not (Path.home() / "fake-agy.log").exists()
-
-
 def test_subscription_creation_writes_the_settings_and_the_folder(world: World) -> None:
     assert add(world) == 0
     assert world.agents() == [{"id": "codex-a", "tool": "codex", "configDir": str(world.folder("codex-a"))}]
@@ -171,7 +120,6 @@ def test_subscription_creation_writes_the_settings_and_the_folder(world: World) 
     before = world.settings_bytes()
     settings = json.loads(before)
     assert settings["schemaVersion"] == 1
-    assert settings["channels"] == []
     with pytest.raises(_accounts.AccountError, match="already exists"):
         _accounts.add_subscription(world.home, "codex-a", "codex")
     assert world.settings_bytes() == before
@@ -312,9 +260,7 @@ def test_repeat_recovers_after_config_folder_creation_failed(world: World, monke
 def test_failed_account_change_can_be_retried(world: World, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], verb: str) -> None:
     assert add(world) == 0
     assert add(world, "codex-b") == 0
-    bind(world)
     before = world.settings_bytes()
-    channels = world.channels()
     words = [verb, "codex-a", *(["codex-new"] if verb == "rename" else [])]
     capsys.readouterr()
 
@@ -328,40 +274,26 @@ def test_failed_account_change_can_be_retried(world: World, monkeypatch: pytest.
     assert world.settings_bytes() == before
     assert account(world, *words) == 0
     assert says(capsys)[1] == ""
-    assert world.channels() == channels
 
 
 def test_remove_validates_remaining_settings(world: World, capsys: pytest.CaptureFixture[str]) -> None:
     assert add(world) == 0
-    bind(world)
     data = json.loads(world.settings_bytes())
-    data["channels"][0]["kind"] = "unknown-kind"
+    data["unexpected"] = True
     write_settings(world.home, data)
     before = world.settings_bytes()
     capsys.readouterr()
     assert account(world, "remove", "codex-a") == 1
-    assert "Channel main (channels[0]) uses an unknown channel kind." in says(capsys)[1]
+    assert "Your settings are damaged. Run legion install to put them back." in says(capsys)[1]
     assert world.settings_bytes() == before
 
 
-def bind(world: World) -> None:
-    profile = world.home / ".legion/guardians/keeper/profile.md"
-    profile.parent.mkdir(parents=True)
-    profile.write_text("# Keeper", encoding="utf-8")
-    assert run(["--home", str(world.home), "channel", "add", "--id", "main", "--kind", "telegram", "--target", "123", "--guardian", "keeper"]) == 0
-
-
-def test_rename_and_remove_leave_channel_rows_intact(world: World, capsys: pytest.CaptureFixture[str]) -> None:
-    assert add(world, "codex-a") == 0
-    bind(world)
-    channels = world.channels()
-    capsys.readouterr()
-    assert account(world, "rename", "codex-a", "codex-new") == 0
-    assert says(capsys) == (f"Config folder kept at {world.folder('codex-a')}; rename it yourself only if you want to.\n", "")
-    assert world.channels() == channels
-    assert account(world, "remove", "codex-new") == 0
-    assert world.agents() == []
-    assert world.channels() == channels
+def test_add_refuses_unknown_settings(world: World, capsys: pytest.CaptureFixture[str]) -> None:
+    write_settings(world.home, {"schemaVersion": 1, "agents": [], "unexpected": []})
+    before = world.settings_bytes()
+    assert add(world) == 1
+    assert "Your settings are damaged. Run legion install to put them back." in says(capsys)[1]
+    assert world.settings_bytes() == before
 
 
 def test_a_repeated_rename_skips(world: World, capsys: pytest.CaptureFixture[str]) -> None:

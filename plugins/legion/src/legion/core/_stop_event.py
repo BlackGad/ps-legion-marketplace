@@ -1,6 +1,6 @@
 # Every long-lived legion process (each `legion mcp` server, each `legion run` wrapper) registers a file holding its process id
 # in <home>/.legion/run/. An update or a full uninstall writes the stop file there; each registered process sees it within
-# a second and exits, so uv can replace legion's files. Only the standard library and psutil are used.
+# a second and exits, so uv can replace legion's files. Guardian registrations also protect launch notes during cleanup.
 
 import contextlib
 import os
@@ -16,14 +16,17 @@ from typing import Literal
 import psutil
 
 from legion.core import _process
-from legion.core._atomic_write import atomic_write_bytes
-from legion.core._home import owner_path_safe, run_folder
+from legion.core._atomic_write import atomic_write_bytes, retry_busy
+from legion.core._home import owner_path_safe, repo_key, run_folder
+from legion.core._launch_record import LAUNCH_ID_PATTERN, GuardianLaunch
 
 STOP_FILE = "stop"
 CHECK_SECONDS = 1.0
 WAIT_SECONDS = 30.0
 # A stop file this old is the leftover of an update that died; it no longer stops anything.
 STOP_VALID_SECONDS = 600.0
+# The Windows error for removing a file that another program holds open.
+SHARING_VIOLATION = 32
 
 
 def stop_path(home: Path) -> Path:
@@ -45,7 +48,6 @@ def registered(
     home: Path,
     on_stop: Callable[[], None] | None = None,
     *,
-    wait_for_stop: bool = False,
     account: tuple[str, str] | tuple[str, str, Literal["member"]] | None = None,
     launch_id: str = "",
     guardian: str = "",
@@ -59,12 +61,17 @@ def registered(
         contents += f"\n{launch_id}"
     if guardian:
         contents += f"\n{guardian}\n{repo}"
-    atomic_write_bytes(registration, contents.encode("utf-8"), keep_mode=False)
+    retry_busy(lambda: atomic_write_bytes(registration, contents.encode("utf-8"), keep_mode=False))
     try:
-        with watching(home, on_stop, wait_for_stop=wait_for_stop) if on_stop else contextlib.nullcontext():
+        with watching(home, on_stop, wait_for_stop=False) if on_stop else contextlib.nullcontext():
             yield
     finally:
-        registration.unlink(missing_ok=True)
+        try:
+            registration.unlink(missing_ok=True)
+        except PermissionError as error:
+            # Another program is reading the file. The sweep of stale registrations removes it later.
+            if getattr(error, "winerror", None) != SHARING_VIOLATION:
+                raise
 
 
 # Calls `on_stop` once from a helper thread when the stop file appears.
@@ -145,24 +152,37 @@ def _live_registrations(home: Path) -> Iterator[tuple[psutil.Process, list[str]]
             yield entry
 
 
-def awake_launches(home: Path) -> Iterator[tuple[str, str, str]]:
-    for _, lines in _live_registrations(home):
-        if len(lines) == 6 and lines[3] != "member":
-            yield lines[4], lines[5], lines[3]
+def registered_launcher(home: Path, launch: GuardianLaunch) -> psutil.Process | None:
+    # The receiver follows the launcher that owns its lifetime.
+    identity = [launch.launch_id, launch.guardian, repo_key(launch.repo)]
+    return next((process for process, lines in _live_registrations(home) if lines[3:6] == identity and lines[1] == launch.tool), None)
 
 
-def awake_guardians(home: Path) -> Iterator[tuple[str, str]]:
-    for guardian, repo, _ in awake_launches(home):
-        yield guardian, repo
-
-
-def guardian_registration(home: Path, launch_id: str) -> tuple[psutil.Process, str, str, str] | None:
-    if not launch_id or launch_id == "member":
-        return None
-    for process, lines in _live_registrations(home):
-        if len(lines) == 6 and lines[3] == launch_id:
-            return process, lines[1], lines[4], lines[5]
-    return None
+def discard_crashed_launches(home: Path) -> None:
+    folder = run_folder(home)
+    if not owner_path_safe(folder, home):
+        return
+    with contextlib.suppress(OSError, ValueError, IndexError, OverflowError, psutil.Error):
+        # Take the notes first. A launcher registers before it publishes its note.
+        notes = [path for path in folder.iterdir() if path.suffix == ".launch" and LAUNCH_ID_PATTERN.fullmatch(path.stem)]
+        if not notes:
+            return
+        live: set[str] = set()
+        for registration in folder.iterdir():
+            if registration.suffix != ".pid":
+                continue
+            if not owner_path_safe(registration, home):
+                return
+            lines = registration.read_text(encoding="utf-8").splitlines()
+            pid = int(lines[0])
+            if pid <= 0 or registration.stem != str(pid):
+                return
+            if len(lines) >= 4 and psutil.pid_exists(pid):
+                live.add(lines[3])
+        for path in notes:
+            if path.stem not in live:
+                with contextlib.suppress(OSError):
+                    path.unlink(missing_ok=True)
 
 
 def has_registered_ancestor(home: Path) -> bool:

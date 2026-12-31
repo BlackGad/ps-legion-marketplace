@@ -100,7 +100,7 @@ def test_copilot_signin_enrolls_only_a_saved_login(ssh_fake: Workers, tmp_path: 
     for root, placement in [(host, {"worker": "build-box"}), (worker, {"configDir": f"~/.legion/agents/{account}"})]:
         settings = _home.settings_path(root)
         settings.parent.mkdir(parents=True, exist_ok=True)
-        row = {"schemaVersion": 1, "channels": [], "agents": [{"id": account, "tool": "copilot", **placement}]}
+        row = {"schemaVersion": 1, "agents": [{"id": account, "tool": "copilot", **placement}]}
         if root == host:
             row["workers"] = [{"id": "build-box", "os": SYSTEM, "identity": identity}]
         settings.write_text(json.dumps(row), encoding="utf-8")
@@ -163,7 +163,7 @@ def test_system_openssh_reads_empty_config_with_legion_environment(tmp_path: Pat
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows ssh executable")
 @pytest.mark.parametrize(
     ("args", "code", "message"),
-    [(["-G", "--", "build-box"], 2, "fake ssh: -G without the fixed options"), (["-G"], 1, "ValueError: '--' is not in list")],
+    [(["-G", "--", "build-box"], 2, "fake ssh: -G without the fixed options"), (["-G"], 1, "not in list")],
 )
 def test_windows_fake_reports_its_own_failure(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, args: list[str], code: int, message: str) -> None:
     fake = Workers(tmp_path / "ssh fixtures é")
@@ -221,7 +221,7 @@ def test_a_bad_worker_name_is_refused_before_ssh_runs(workers: Workers, worker: 
 def test_a_worker_without_a_system_is_refused_before_ssh_runs(workers: Workers) -> None:
     with pytest.raises(WorkerError) as error:
         connect("build-box", None, "hello")
-    assert str(error.value) == "worker build-box was set up before deploy; run legion remote deploy build-box once."
+    assert str(error.value) == "Worker build-box was set up by an older Legion and needs an update. Run legion remote deploy build-box."
     assert workers.calls() == []
 
 

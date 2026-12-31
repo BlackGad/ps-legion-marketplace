@@ -1,24 +1,31 @@
 import io
 import json
 import shutil
-import subprocess
 import sys
 import time
-from contextlib import ExitStack
 from pathlib import Path
 from typing import Literal
 
+import psutil
 import pytest
-from click.testing import CliRunner, Result
-from cli_runner import run
-from filelock import FileLock
-from launch_fakes import authorize, register_launch
 import test_repository
-
+from cli_runner import run
+from click.testing import CliRunner, Result
+from dispatch_fakes import reserve
+from launch_fakes import (
+    authorize,
+    fixture_caller,
+    read_contexts,
+    register_launch,
+)
 from legion.cli import main
-from legion.core import _home, _stop_event
+from legion.core._launch_record import read_guardian_launch
 from legion.core._run import run_command
+from legion.hook._turn_end import turn_end
+from legion.services.context._context import context_call
 from legion.services.repository._guard import guard
+from legion.services.sessions._session_store import SessionStore
+from legion.services.stores import Stores
 from legion.services.strategy import StrategyError
 from legion.services.strategy._activity import session
 
@@ -110,7 +117,7 @@ def test_dismiss_clears_pending_only_when_confirmed(repo: Path, answer: str, mon
     if answer == "y\n":
         set_up("private")
         monkeypatch.setattr(time, "time_ns", lambda: 0)
-        with session(repo, repo.parent, operation="read"):
+        with session(repo, operation="read"):
             pass
         assert json.loads(path.read_bytes())["last"] > last
 
@@ -133,17 +140,32 @@ def test_failed_removal_keeps_the_interrupted_write(repo: Path, monkeypatch: pyt
     assert "failed: in use" in result.output
     assert json.loads(path.read_bytes())["pending"] == pending
     authorize(repo, monkeypatch)
-    with pytest.raises(StrategyError, match="an earlier write was interrupted"), session(repo, repo.parent, operation="write"):
+    home = repo.parent
+    with (
+        pytest.raises(StrategyError, match="an earlier write was interrupted"),
+        session(repo, Stores(home), operation="write", caller=fixture_caller(home)),
+    ):
         pass
 
 
 @pytest.mark.integration
-@pytest.mark.usefixtures("repo")
-def test_repeat_skips() -> None:
+@pytest.mark.parametrize("removed_session", [False, True])
+def test_repeat_skips(repo: Path, removed_session: bool, monkeypatch: pytest.MonkeyPatch) -> None:
     set_up("shared")
     assert legion("dismiss", "--yes").exit_code == 0
+    if removed_session:
+        home = repo.parent
+        launch_id = register_launch(home, repo=repo, session=True)
+        launch = read_guardian_launch(home, launch_id)
+        assert launch is not None
+        SessionStore(home).delete(launch.session_id)
+        monkeypatch.setenv("LEGION_LAUNCH_ID", launch_id)
     result = legion("dismiss", "--yes")
     assert (result.exit_code, result.output) == (0, SKIP)
+    if removed_session:
+        repair = legion("repair")
+        assert repair.exit_code == 1
+        assert repair.output.startswith("This folder has no usable .legion setup.")
 
 
 @pytest.mark.integration
@@ -237,38 +259,179 @@ def test_dismiss_private_setup_without_edits_record(repo: Path) -> None:
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize("caller", ["owner", "guardian"])
-def test_dismiss_refuses_awake_peer(repo: Path, caller: str, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize(("caller", "answer", "approved"), [("owner", "n\n", False), ("guardian", "y\n", True), ("same-guardian", "", True)])
+def test_dismiss_lists_peer_activity_and_asks_once(repo: Path, caller: str, answer: str, approved: bool, monkeypatch: pytest.MonkeyPatch) -> None:
     set_up("private")
     home = repo.parent
-    if caller == "guardian":
-        monkeypatch.setenv("LEGION_LAUNCH_ID", register_launch(home, repo=repo, guardian="caller"))
-    with _stop_event.registered(home, account=("codex", "codex-a"), launch_id="a" * 32, guardian="peer", repo=_home.repo_key(repo)):
-        result = legion("dismiss", text="y\n")
-    assert result.exit_code == 1, result.output
-    assert "close peer first, then run dismiss again" in result.output
-    assert "Apply?" not in result.output
-    assert (repo / ".legion").exists()
+    launch = ""
+    if caller != "owner":
+        guardian = "peer" if caller == "same-guardian" else "caller"
+        launch = register_launch(home, repo=repo, guardian=guardian, session=True)
+        read_contexts(home, launch)
+        monkeypatch.setenv("LEGION_LAUNCH_ID", launch)
+    elsewhere = home / "elsewhere"
+    elsewhere.mkdir()
+    reader = register_launch(home, "codex", "codex-a", repo=elsewhere, guardian="peer", session=True)
+    nonreader = read_guardian_launch(home, register_launch(home, repo=repo, session=True))
+    peer = read_guardian_launch(home, reader)
+    assert peer is not None
+    assert nonreader is not None
+    with monkeypatch.context() as peer_env:
+        peer_env.setenv("LEGION_LAUNCH_ID", reader)
+        assert legion("mcp", "context", "-p", "path", str(repo)).exit_code == 0
+    result = legion("dismiss", "--yes") if caller == "same-guardian" else legion("dismiss", text=answer)
+    assert result.exit_code == 0, result.output
+    line = next(line for line in result.output.splitlines() if line.startswith("Sessions that read this place:"))
+    assert f"session {peer.session_id} (active just now)" in line
+    assert nonreader.session_id not in line
+    if launch:
+        receipt = read_guardian_launch(home, launch)
+        assert receipt is not None
+        assert receipt.session_id not in line
+    assert result.output.count("Apply? [y/N]") == (0 if caller == "same-guardian" else 1)
+    assert (repo / ".legion").exists() is not approved
+    if approved:
+        monkeypatch.setattr(psutil.Process, "create_time", lambda _self: time.time())
+        stop = json.dumps({"cwd": str(repo), "hook_event_name": "Stop", "stop_hook_active": False})
+        environment = {"LEGION_LAUNCH_ID": launch}
+        assert context_call(repo) in json.loads(turn_end(stop, home, environment))["reason"]
+        followup = legion("mcp", "context")
+        assert followup.exit_code == 0, followup.output
+        place = legion("mcp", "context", "-p", "path", str(repo))
+        assert place.exit_code == 0, place.output
+        assert "There is no .legion here." in place.output
+        note = legion("mcp", "context_write", "-p", "action", "add", "-p", "scope", "repo", "-p", "text", "Keep working.")
+        assert note.exit_code == 1, note.output
+        assert "This folder has no usable .legion setup. In a Git repository, legion repository setup creates it." in note.output
+        assert json.loads(turn_end(stop, home, environment)) == {}
+        status_json = legion("status", "--json")
+        assert status_json.exit_code == 0, status_json.output
+        assert "repository" not in json.loads(status_json.stdout)["data"]
+        repeat = legion("dismiss", "--yes")
+        assert (repeat.exit_code, repeat.output) == (0, SKIP)
+        assert not (repo / ".legion").exists()
+    if approved:
+        receipt = read_guardian_launch(home, launch)
+        assert receipt is not None
+        handoff = legion("mcp", "overseer", "-p", "session", receipt.call_id, "-p", "handoff", "## Now\nKeep working.", "-p", "tags", '{"handoff.md": "none"}')
+        assert handoff.exit_code == 0, handoff.output
+        assert "Handoff saved." in handoff.output
 
 
 @pytest.mark.integration
-def test_dismiss_rechecks_after_confirmation(repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+def test_dismiss_previews_unfinished_dispatches_before_the_question(repo: Path) -> None:
+    set_up("private")
+    assert reserve(repo.parent, "waiting", repo=repo)
+    assert reserve(repo.parent, "elsewhere")
+
+    result = legion("dismiss", text="n\n")
+    line = "Unfinished dispatches, their results will be lost: waiting. Collect them, then copy any reports you want out of .legion/; dismiss deletes it."
+    assert result.exit_code == 0, result.output
+    assert result.output.index(line) < result.output.index("Apply? [y/N]")
+    assert result.output.count("Apply? [y/N]") == 1
+    assert "elsewhere" not in result.output
+    assert (repo / ".legion").is_dir()
+
+
+@pytest.mark.integration
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows denies removal of an open log")
+def test_dismiss_can_retry_after_an_open_member_log(repo: Path) -> None:
+    exclude_before = exclude_text(repo)
+    set_up("private")
+    assert reserve(repo.parent, "writing", repo=repo)
+    edits = repo / ".legion/configuration/repository-edits.json"
+    before = edits.read_bytes()
+    with (repo / ".legion/temp/member.log").open("w", encoding="utf-8"):
+        result = legion("dismiss", "--yes")
+    assert result.exit_code == 1, result.output
+    assert "Running dispatches: writing. Repeat dismiss when they have ended." in result.output
+    assert "Dismiss failed." in result.output
+    assert edits.read_bytes() == before
+    assert exclude_text(repo) != exclude_before
+    assert (repo / ".legion/.git").is_dir()
+
+    result = legion("dismiss", "--yes")
+    assert result.exit_code == 0, result.output
+    assert exclude_text(repo) == exclude_before
+    assert not (repo / ".legion").exists()
+
+
+@pytest.mark.integration
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows denies replacement of an open rules file")
+def test_dismiss_can_retry_after_an_open_rules_file(repo: Path) -> None:
+    set_up("shared")
+    rules = repo / "AGENTS.md"
+    edits = repo / ".legion/configuration/repository-edits.json"
+    before = edits.read_bytes()
+    with rules.open(encoding="utf-8"):
+        result = legion("dismiss", "--yes")
+        assert result.exit_code == 1, result.output
+        assert "Dismiss failed." in result.output
+        assert edits.read_bytes() == before
+        assert not (repo / ".legion/temp").exists()
+        assert "legion orchestration" in rules.read_text(encoding="utf-8")
+
+    result = legion("dismiss", "--yes")
+    assert result.exit_code == 0, result.output
+    assert DONE in result.output
+    assert rules.read_text(encoding="utf-8") == "owner rules\n"
+    assert not (repo / ".legion").exists()
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("late", ["session", "dispatch", "lane"])
+def test_dismiss_checks_for_new_dispatches_and_lanes_at_confirmation(repo: Path, late: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     set_up("private")
     home = repo.parent
-    before = exclude_text(repo)
-    with ExitStack() as peer:
+    lane = repo / ".legion/temp/late-lane"
 
-        class ConfirmWithPeer(io.StringIO):
-            def readline(self, size: int = -1, /) -> str:
-                with FileLock(_home.guardians_lock(home), timeout=0), guard(repo, timeout=0):
-                    peer.enter_context(_stop_event.registered(home, account=("codex", "codex-a"), launch_id="a" * 32, guardian="late-peer", repo=_home.repo_key(repo)))
-                return super().readline(size)
+    class ConfirmWithPeer(io.StringIO):
+        def readline(self, size: int = -1, /) -> str:
+            with guard(repo, timeout=0):
+                if late == "session":
+                    register_launch(home, "codex", "codex-a", repo=repo, guardian="late-peer", session=True)
+                elif late == "dispatch":
+                    assert reserve(home, "late-dispatch", repo=repo)
+                else:
+                    git(repo, "worktree", "add", "--quiet", "--detach", str(lane))
+            return super().readline(size)
 
-        monkeypatch.setattr(sys, "stdin", ConfirmWithPeer("y\n"))
-        assert run(["dismiss"]) == 1
-    assert "close late-peer first, then run dismiss again" in capsys.readouterr().err
-    assert (repo / ".legion").exists()
-    assert exclude_text(repo) == before
+    monkeypatch.setattr(sys, "stdin", ConfirmWithPeer("y\n"))
+    assert run(["dismiss"]) == (0 if late == "session" else 1)
+    output = capsys.readouterr()
+    assert output.out.count("Apply? [y/N]") == 1
+    assert (repo / ".legion").exists() is (late != "session")
+    if late == "dispatch":
+        assert output.err == "New dispatches since the preview: late-dispatch. Run dismiss again to review them.\n"
+    if late == "lane":
+        assert output.err == f"New lane worktrees since the preview: {lane}. Run dismiss again to review them.\n"
+        assert lane.is_dir()
+
+
+@pytest.mark.integration
+def test_dismiss_names_the_packs_and_stops_at_new_ones(repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    set_up("private")
+    docs = repo / ".legion/docs"
+    shown = docs / "20260314-174455-ab12"
+    shown.mkdir(parents=True)
+    (shown / "Notes.txt").touch()
+    late = docs / "20260314-174456-ab12"
+
+    class ConfirmWithPack(io.StringIO):
+        def readline(self, size: int = -1, /) -> str:
+            with guard(repo, timeout=0):
+                late.mkdir()
+                (late / "index.json").write_text('{"title":"Notes"}', encoding="utf-8")
+            return super().readline(size)
+
+    monkeypatch.setattr(sys, "stdin", ConfirmWithPack("y\n"))
+    code = run(["dismiss"])
+    output = capsys.readouterr()
+    assert "Artifact deleted with it: 1." in output.out
+    assert output.err == f"New artifacts since the question: {late.name}. Start again to review them.\n"
+    assert code == 1
+    assert shown.is_dir()
+    assert late.is_dir()
 
 
 @pytest.mark.integration
@@ -277,43 +440,23 @@ def test_dismiss_only_counts_other_launches_in_this_repo(repo: Path, registered_
     set_up("private")
     home = repo.parent
     registered_path = repo if registered_repo == "current" else home / "other repo"
-    launch_id = register_launch(home, repo=registered_path)
+    launch_id = register_launch(home, repo=registered_path, session=True)
     if registered_repo == "current":
+        read_contexts(home, launch_id)
         monkeypatch.setenv("LEGION_LAUNCH_ID", launch_id)
-    with _stop_event.registered(home, account=("claude", "owner"), launch_id=launch_id, guardian="fixture-guardian", repo=_home.repo_key(registered_path)):
-        result = legion("dismiss", "--yes")
-    assert result.exit_code == 0, result.output
-    assert not (repo / ".legion").exists()
-
-
-@pytest.mark.integration
-def test_dismiss_ignores_dead_registration(repo: Path) -> None:
-    set_up("private")
-    home = repo.parent
-    with subprocess.Popen([sys.executable, "-c", "pass"]) as child:
-        assert child.wait(timeout=10) == 0
-    folder = _home.run_folder(home)
-    folder.mkdir(parents=True)
-    (folder / f"{child.pid}.pid").write_text(f"{child.pid}\ncodex\ncodex-a\n{'a' * 32}\nasleep\n{_home.repo_key(repo)}", encoding="utf-8")
     result = legion("dismiss", "--yes")
     assert result.exit_code == 0, result.output
     assert not (repo / ".legion").exists()
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize("marker", ["generic", "member", "task", "invalid", "empty"])
-def test_dismiss_refuses_non_guardian_markers(repo: Path, marker: str, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("marker", ["LEGION_ROLE", "LEGION_TASK"])
+def test_dismiss_refuses_members(repo: Path, marker: str, monkeypatch: pytest.MonkeyPatch) -> None:
     set_up("private")
-    home = repo.parent
-    launch_id = register_launch(home, repo=repo, guardian="" if marker == "generic" else "caller")
-    monkeypatch.setenv("LEGION_LAUNCH_ID", {"invalid": "invalid", "empty": ""}.get(marker, launch_id))
-    if marker == "member":
-        monkeypatch.setenv("LEGION_ROLE", "member")
-    if marker == "task":
-        monkeypatch.setenv("LEGION_TASK", "fixture-task")
+    monkeypatch.setenv(marker, "member")
     result = legion("dismiss", "--yes")
     assert result.exit_code == 1, result.output
-    assert ("Legion members cannot run" if marker in ("member", "task") else "no Guardian launch") in result.output
+    assert "Legion members cannot run" in result.output
     assert (repo / ".legion").exists()
 
 
@@ -322,7 +465,22 @@ def test_lane_worktrees_are_removed(repo: Path) -> None:
     set_up("private")
     lane = repo / ".legion/temp/t1"
     git(repo, "worktree", "add", "--quiet", "-b", "lane-t1", str(lane))
+    (lane / "unfinished.txt").write_text("work in progress", encoding="utf-8")
     result = legion("dismiss", "--yes")
     assert result.exit_code == 0
+    assert f"Remove the lane worktree {lane} (has uncommitted work)" in result.output
     assert not (repo / ".legion").exists()
     assert "[lane-t1]" not in git(repo, "worktree", "list")
+
+
+@pytest.mark.integration
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows denies removal of an open lane file")
+def test_dismiss_warns_when_a_running_dispatch_blocks_lane_removal(repo: Path) -> None:
+    set_up("private")
+    assert reserve(repo.parent, "writing", repo=repo)
+    lane = repo / ".legion/temp/t1"
+    git(repo, "worktree", "add", "--quiet", "-b", "lane-t1", str(lane))
+    with (lane / "member.log").open("w", encoding="utf-8"):
+        result = legion("dismiss", "--yes")
+        assert result.exit_code == 1, result.output
+    assert "Running dispatches: writing. Their lanes may already be partly removed. Repeat dismiss when they have ended." in result.output

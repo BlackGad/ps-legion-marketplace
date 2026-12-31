@@ -9,6 +9,7 @@ import sysconfig
 from collections.abc import Iterator
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 from foundry_fakes import ACCESS_CALL, ENDPOINT, Bench
@@ -222,8 +223,8 @@ def test_provider_sweep_tolerates_another_launch_removing_the_file(bench: Bench,
     expired.touch()
     original_glob = Path.glob
 
-    def glob(path: Path, pattern: str) -> Iterator[Path]:
-        for match in original_glob(path, pattern):
+    def glob(path: Path, pattern: str, **options: Any) -> Iterator[Path]:
+        for match in original_glob(path, pattern, **options):
             if match == expired:
                 match.unlink()
             yield match
@@ -233,6 +234,7 @@ def test_provider_sweep_tolerates_another_launch_removing_the_file(bench: Bench,
     token = AzAccessToken.model_validate({"accessToken": "fixture", "expires_on": 4102444800})
     assert account_command(account, bench.home, token_check=lambda: token).provider_file is not None
     assert not expired.exists()
+    assert list(folder.glob("*.missing", case_sensitive=True)) == []
 
 
 @pytest.mark.integration
@@ -292,7 +294,7 @@ def test_a_tool_killed_by_a_signal_is_reported_as_a_shell_would(tmp_path: Path, 
     account = agent("codex-a", tmp_path / "config", command=sys.executable)
     settings = settings_path(tmp_path)
     settings.parent.mkdir(parents=True)
-    settings.write_text(json.dumps({"schemaVersion": 1, "agents": [account.model_dump(by_alias=True, exclude_none=True)], "channels": []}), encoding="utf-8")
+    settings.write_text(json.dumps({"schemaVersion": 1, "agents": [account.model_dump(by_alias=True, exclude_none=True)]}), encoding="utf-8")
     monkeypatch.setattr(_launch, "sys", SimpleNamespace(platform="linux", stdout=sys.stdout, stderr=sys.stderr))
     monkeypatch.setattr(_launch.subprocess, "Popen", lambda *_args, **_kwargs: SimpleNamespace(pid=2**30, wait=lambda: -signal.SIGINT, stdout=None, stderr=None))
     assert _launch.run_account("codex-a", [], tmp_path) == 130

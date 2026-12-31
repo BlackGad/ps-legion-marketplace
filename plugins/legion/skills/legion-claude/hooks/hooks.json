@@ -9,6 +9,52 @@
             "commandWindows": "uv run --no-project --no-python-downloads --offline --quiet --python \">=3.12\" \"$env:CLAUDE_PLUGIN_ROOT\\hooks\\session_start.py\" --format text; if (-not $?) { 'legion: uv or Python 3.12 is missing, so mode detection did not run; run the legion installer. If LEGION_ROLE=member is set, load the legion-member skill.' }"
           }
         ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "uv run --no-project --no-python-downloads --offline --quiet --python \">=3.12\" \"${CLAUDE_PLUGIN_ROOT}/hooks/claude-wake.py\"",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "uv run --no-project --no-python-downloads --offline --quiet --python \">=3.12\" \"${CLAUDE_PLUGIN_ROOT}/hooks/session_start.py\" --format turn-start || exit 0",
+            "commandWindows": "uv run --no-project --no-python-downloads --offline --quiet --python \">=3.12\" \"$env:CLAUDE_PLUGIN_ROOT\\hooks\\session_start.py\" --format turn-start; exit 0",
+            "timeout": 5,
+            "async": true
+          }
+        ]
+      }
+    ],
+    "StopFailure": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "uv run --no-project --no-python-downloads --offline --quiet --python \">=3.12\" \"${CLAUDE_PLUGIN_ROOT}/hooks/session_start.py\" --format turn-end || exit 0",
+            "commandWindows": "uv run --no-project --no-python-downloads --offline --quiet --python \">=3.12\" \"$env:CLAUDE_PLUGIN_ROOT\\hooks\\session_start.py\" --format turn-end; exit 0",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "Interrupt": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "uv run --no-project --no-python-downloads --offline --quiet --python \">=3.12\" \"${CLAUDE_PLUGIN_ROOT}/hooks/session_start.py\" --format turn-end || exit 0",
+            "commandWindows": "uv run --no-project --no-python-downloads --offline --quiet --python \">=3.12\" \"$env:CLAUDE_PLUGIN_ROOT\\hooks\\session_start.py\" --format turn-end; exit 0",
+            "timeout": 5
+          }
+        ]
       }
     ],
     "Stop": [
@@ -18,6 +64,29 @@
             "type": "command",
             "command": "legion _turn-end || echo '{}'",
             "commandWindows": "legion _turn-end; if (-not $?) { '{}' }",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "FileChanged": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "uv run --no-project --no-python-downloads --offline --quiet --python \">=3.12\" \"${CLAUDE_PLUGIN_ROOT}/hooks/claude-wake.py\"",
+            "timeout": 5,
+            "asyncRewake": true
+          }
+        ]
+      }
+    ],
+    "SessionEnd": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "uv run --no-project --no-python-downloads --offline --quiet --python \">=3.12\" \"${CLAUDE_PLUGIN_ROOT}/hooks/claude-wake.py\"",
             "timeout": 5
           }
         ]

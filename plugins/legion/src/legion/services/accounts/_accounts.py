@@ -8,7 +8,6 @@ from typing import TYPE_CHECKING, Optional
 
 from legion.core import _settings_io
 from legion.core._apply import Plan, Say, Step
-from legion.services.accounts import _launchers
 from legion.core._home import (
     full_path,
     owner_path_safe,
@@ -25,6 +24,7 @@ from legion.core._settings_models import (
     ssh_selector,
 )
 from legion.core._validate import load_tool_descriptor, settings_issues
+from legion.services.accounts import _launchers
 from legion.services.foundry import (
     FoundryRecipe,
     _discovery,
@@ -62,31 +62,36 @@ def _check_id(account: str) -> None:
         raise AccountError(f"id '{account}' must match ^{NAME_PATTERN}$")
 
 
-def _find(settings: PersonalisationSettings, account: str) -> Optional[Agent]:
-    matches = [agent for agent in settings.agents if agent.id == account]
-    return matches[0] if matches else None
+def find_agent(settings: PersonalisationSettings, account: str, tool: str | None = None) -> Agent | None:
+    return next((agent for agent in settings.agents if agent.id == account and (tool is None or agent.tool == tool)), None)
+
+
+def require_agent(settings: PersonalisationSettings, account: str, tool: str | None = None) -> Agent:
+    agent = find_agent(settings, account, tool) or find_agent(settings, account)
+    if agent is None:
+        raise AccountError(f"unknown account '{account}'")
+    worker = resolve_worker(settings, agent.worker)
+    if worker.kind != "local":
+        raise AccountError(_launchers.nonlocal_refusal(agent, worker.alias))
+    return agent
 
 
 def check_new_id(settings: PersonalisationSettings, account: str) -> None:
     _check_id(account)
     if account == "legion":
         raise AccountError(f"'{account}' is reserved for an owner command")
-    if _find(settings, account) is not None:
+    if find_agent(settings, account) is not None:
         raise AccountError(f"account '{account}' already exists")
     if _launchers.find_command(account) is not None:
         raise AccountError(f"'{account}' is already a command")
 
 
 def next_id(home: Path, settings: PersonalisationSettings, tool: str, *, unavailable: Callable[[str], bool] | None = None) -> str:
-    if get_tool(tool).plugin is None:
-        for agent in settings.agents:
-            if agent.tool == tool:
-                return agent.id
     number = 1
     while True:
         account = f"{tool}{number}"
         folder = home / ".legion" / "agents" / account
-        if _find(settings, account) is None and _launchers.find_command(account) is None and not os.path.lexists(folder) and (unavailable is None or not unavailable(account)):
+        if find_agent(settings, account) is None and _launchers.find_command(account) is None and not os.path.lexists(folder) and (unavailable is None or not unavailable(account)):
             return account
         number += 1
 
@@ -117,7 +122,7 @@ def add_subscription(home: Path, account: str, tool_id: str) -> None:
 def finish_worker_subscription(home: Path, agent: Agent) -> None:
     with _settings_io.writer(home):
         settings = _settings_io.load(home)
-        if _find(settings, agent.id) != agent:
+        if find_agent(settings, agent.id) != agent:
             raise AccountError(f"Account {agent.id} changed.")
         folder = new_folder(home, agent.id)
         _launchers.target(agent, get_tool(agent.tool), home)
@@ -127,7 +132,7 @@ def finish_worker_subscription(home: Path, agent: Agent) -> None:
 def profile_request(home: Path, settings: PersonalisationSettings, tool: str, account: str, worker: str | None) -> Agent:
     _check_id(account)
     wanted = resolve_worker(settings, worker)
-    existing = _find(settings, account)
+    existing = find_agent(settings, account)
     if existing is not None:
         if existing.tool != tool or resolve_worker(settings, existing.worker) != wanted or existing.provider is not None:
             raise AccountError(f"account '{account}' already exists with other values")
@@ -136,23 +141,15 @@ def profile_request(home: Path, settings: PersonalisationSettings, tool: str, ac
     folder = home / ".legion" / "agents" / account
     if wanted.kind == "container" and os.path.lexists(folder):
         raise OccupiedContainerFolderError(folder)
-    reviewer = get_tool(tool).plugin is None
-    config_dir = full_path(folder) if reviewer else new_folder(home, account)
-    data = {"id": account, "tool": tool, "configDir": str(config_dir)}
+    data = {"id": account, "tool": tool, "configDir": str(new_folder(home, account))}
     if worker is not None:
         data["worker"] = worker
-    agent = Agent.model_validate(data)
-    if reviewer:
-        candidate = settings.model_copy(update={"agents": [*settings.agents, agent]})
-        if issues := settings_issues(candidate):
-            raise _settings_io.SettingsError("; ".join(issues))
-
-    return agent
+    return Agent.model_validate(data)
 
 
 def check_profile(home: Path, agent: Agent, expected: Agent | None) -> None:
     settings = _settings_io.load_or_empty(home)
-    if _find(settings, agent.id) != expected or profile_request(home, settings, agent.tool, agent.id, agent.worker) != agent:
+    if find_agent(settings, agent.id) != expected or profile_request(home, settings, agent.tool, agent.id, agent.worker) != agent:
         raise AccountError(f"account {agent.id} changed; preview add again.")
 
 
@@ -185,14 +182,14 @@ def ssh_add_target(settings: PersonalisationSettings, account: str | None, tool:
     if account is None:
         return None
     _check_id(account)
-    existing = _find(settings, account)
+    existing = find_agent(settings, account)
     if existing is None or existing.tool != tool or resolve_worker(settings, existing.worker).alias != alias:
         check_new_id(settings, account)
     return existing
 
 
 def _check_ssh_binding(settings: PersonalisationSettings, name: str, existing: Agent | None, alias: str, enrollment: Worker | None) -> None:
-    if _find(settings, name) != existing or _setup.enrolled_worker(settings, alias) != enrollment:
+    if find_agent(settings, name) != existing or _setup.enrolled_worker(settings, alias) != enrollment:
         raise AccountError(f"account {name} or worker {alias} changed; preview add again.")
     if existing is None:
         check_new_id(settings, name)
@@ -268,9 +265,8 @@ def remote_add_plan(home: Path, settings: PersonalisationSettings, tool: ToolDes
     registration = " Register the account on this machine." if existing is None else ""
     lines.append(account_plan[before] + registration)
 
-    def record_account(after: _setup.Hello, say: Say) -> None:
+    def record_account(after: _setup.Hello, enrollment: Worker | None, say: Say) -> None:
         assert after.identity is not None
-        enrollment = Worker(id=alias, identity=after.identity, os=system)
         state = _remote_account_state(alias, system, after.identity, name, tool.id)
         if state == "mismatch" or (before != "unknown" and state != before):
             raise AccountError(mismatch)
@@ -290,21 +286,18 @@ def remote_add_plan(home: Path, settings: PersonalisationSettings, tool: ToolDes
             raise RemoteProvisionError(str(error)) from None
 
     def provision(say: Say) -> str:
-        with target.locked(home, [tool.id], account_tool=tool.id):
+        with target.locked(home, [tool.id], say, account_tool=tool.id):
             _check_ssh_binding(_settings_io.load_or_empty(home), name, existing, alias, target.record)
             if can_lookup and lookup(name) != before:
                 raise AccountError(f"account {name} on {alias} changed; preview add again.")
-            after = target.prepare(home, say).hello if prepare else target.before
-            record_account(after, say)
+            prepared = target.prepare(home, say) if prepare else None
+            hello = prepared.hello if prepared else target.before
+            enrollment = prepared.record if prepared else target.record
+            record_account(hello, enrollment, say)
         return "verified"
 
     changes.steps.append(Step("\n".join(lines), name, settings_path(home).parent, provision))
     return name
-
-
-def add_foundry(home: Path, account: str, tool_id: str, endpoint: str, names: list[str], default: Optional[str], aliases: Optional[list[str]], use_standard: bool, list_only: bool) -> list[str]:
-    change = prepare_foundry(home, account, tool_id, endpoint, names, default, aliases, use_standard, list_only)
-    return change if isinstance(change, list) else change()
 
 
 def prepare_foundry(
@@ -317,7 +310,7 @@ def prepare_foundry(
     foundry = recipe(tool.id)
     endpoint = _discovery.endpoint_url(endpoint)
     before = _settings_io.load_or_empty(home)
-    existing = _find(before, account)
+    existing = find_agent(before, account)
     if not list_only and existing and existing.tool == tool_id and existing.provider and existing.provider.kind == "foundry" and existing.provider.endpoint == endpoint:
         return [f"skip: account {account} (already done)"]
     if not list_only:
@@ -352,7 +345,7 @@ def _save_foundry_locked(home: Path, settings: PersonalisationSettings, agent: A
 
 def models(home: Path, account: str, names: list[str], default: Optional[str], aliases: Optional[list[str]], use_standard: bool, list_only: bool) -> list[str]:
     settings = _settings_io.load(home)
-    agent = _find(settings, account)
+    agent = find_agent(settings, account)
     if agent is None:
         raise AccountError(f"unknown account '{account}'")
     if agent.provider is None or agent.provider.kind != "foundry":
@@ -366,7 +359,7 @@ def models(home: Path, account: str, names: list[str], default: Optional[str], a
     discovered_tool = agent.tool
     with _settings_io.writer(home):
         settings = _settings_io.load(home)
-        agent = _find(settings, account)
+        agent = find_agent(settings, account)
         if agent is None or agent.provider is None or agent.provider.kind != "foundry":
             raise AccountError(f"unknown account '{account}'")
         if agent.provider.endpoint != discovered_endpoint or agent.tool != discovered_tool:
@@ -382,14 +375,12 @@ def models(home: Path, account: str, names: list[str], default: Optional[str], a
 def rename(home: Path, account: str, new_id: str) -> list[str]:
     with _settings_io.writer(home):
         settings = _settings_io.load(home)
-        old = _find(settings, account)
-        if old is None and _find(settings, new_id) is not None:
+        old = find_agent(settings, account)
+        if old is None and find_agent(settings, new_id) is not None:
             return [f"skip: account rename {account} to {new_id} (already done)"]
         check_new_id(settings, new_id)
         if old is None:
             raise AccountError(f"unknown account '{account}'")
-        if not old.has_profile:
-            raise AccountError(f"Account {account} cannot be renamed. Remove it and add it again with the new id.")
         if resolve_worker(settings, old.worker).kind == "ssh":
             raise AccountError("remote accounts cannot be renamed yet; remove and add it again.")
         old.id = new_id

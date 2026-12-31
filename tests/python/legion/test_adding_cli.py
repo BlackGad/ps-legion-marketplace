@@ -6,7 +6,7 @@ import shutil
 import subprocess
 import sys
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager, redirect_stdout
 from datetime import UTC, datetime
 from io import StringIO
@@ -14,17 +14,30 @@ from pathlib import Path
 from subprocess import CompletedProcess
 from types import ModuleType
 from typing import IO
+from unittest.mock import Mock
 
 import psutil
 import pytest
 import test_repository
 import test_tools_index
+from app_fakes import make_link
+from cli_runner import run, terminal
 from click.testing import CliRunner
 from conftest import REPO
 from dispatch_fakes import reserve
 from fake_cli import sample_listing
-from launch_fakes import authorize, register_launch
+from foundry_fakes import add_foundry
+from launch_fakes import (
+    authorize,
+    fixture_caller,
+    register_launch,
+    seed_guardian,
+)
 from legion.cli import main
+from legion.cli._finished_letters_option import FinishedLettersOption
+from legion.cli._options_page import OptionsPage
+from legion.reports._limits_view import limits_view
+from legion.console import Renderer
 from legion.core import (
     _lifetime,
     _plugin,
@@ -32,35 +45,40 @@ from legion.core import (
     _validate,
 )
 from legion.core._exchange_archive import EXCHANGE_PROTOCOL
-from legion.core._context import READ_CONTEXT
 from legion.core._home import (
     REQUIRED_FILES,
-    create_guardian,
     run_folder,
     settings_path,
 )
-from legion.core._pack import build_member_pack, build_pack, read_pack_sources
+from legion.core._launch_record import LAUNCH_ID, read_guardian_launch
 from legion.core._run import RunResult
 from legion.core._runtime_grants import ContainerEnvironmentError, canonical_grants, encode_runtime_grants
-from legion.core._settings_models import Agent, PersonalisationSettings, resolve_worker
+from legion.core._settings_models import (
+    Agent,
+    PersonalisationSettings,
+    resolve_worker,
+)
 from legion.core._skill_limits import load_limits
 from legion.hook._hook import mode_text
 from legion.hook._turn_end import turn_end
-from legion.services.accounts import _accounts, _launch
+from legion.host._post_client import PostClient
+from legion.services.accounts import _launch
 from legion.services.accounts._account_command import AccountCommand, account_command
 from legion.services.accounts._accounts import get_tool
 from legion.services.accounts._remove import remove
-from legion.services.channels import _overseer
+from legion.services.context._context import context_call, read_prompt
+from legion.services.context._pack import build_base_pack, build_member_pack
 from legion.services.dispatch import (
     DispatchError,
     Request,
+    _admit,
     _contained,
+    _exchange,
     _journal,
     _tool_version,
     start,
     wait,
 )
-from legion.services.dispatch import _admit, _exchange
 from legion.services.dispatch._admit import fingerprint
 from legion.services.dispatch._contained_run import guest_probe_words
 from legion.services.dispatch._local_run import LocalRun
@@ -68,9 +86,11 @@ from legion.services.dispatch._runner import collect_result
 from legion.services.dispatch._security import SecurityError, container_folder
 from legion.services.foundry import _discovery
 from legion.services.foundry._az import AzAccessToken
-from legion.services.installation import _update
-from legion.services.lifecycle import _catalog, _lifecycle, _plugins
-from legion.services.limits import AccountLimits, bars_lines, check_account
+from legion.services.guardians._guardian_store import GuardianStore
+from legion.services.installation import _tool_install, _update
+from legion.services.launch import _start
+from legion.services.lifecycle import _account_add, _catalog, _plugins
+from legion.services.limits import AccountLimits, check_account
 from legion.services.limits._pool import enroll_identity
 from legion.services.limits.limit_probes import (
     LimitRow,
@@ -81,13 +101,13 @@ from legion.services.limits.limit_probes import (
 from legion.services.repository import _repository
 from legion.services.runs._entry import run_layout
 from legion.services.runs._named_run import MemberCommand, NamedRun
-from legion.services.status import status
+from legion.services.sessions import _wake
+from legion.services.sessions._session_store import SessionStore
+from legion.services.lifecycle import _targets
+from legion.services.stores import Stores
 from legion.services.workers import _container, _remote
 from ssh_fake import seed_worker_identity
 from strategy_fixtures import write_orchestrated_scaffold
-
-if sys.platform == "win32":
-    import _winapi
 
 generator = test_tools_index.generator
 code_repo_template = test_repository.code_repo_template
@@ -105,7 +125,7 @@ FORMATS = json.loads((FIXTURES / "legion-fixture/formats.json").read_bytes())
 def write_settings(home: Path, agent: Agent) -> None:
     path = settings_path(home)
     path.parent.mkdir(parents=True, exist_ok=True)
-    settings = PersonalisationSettings.model_validate({"schemaVersion": 1, "agents": [agent], "channels": []})
+    settings = PersonalisationSettings.model_validate({"schemaVersion": 1, "agents": [agent]})
     path.write_text(settings.model_dump_json(by_alias=True, exclude_none=True), encoding="utf-8")
 
 
@@ -120,19 +140,28 @@ def client_environment(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(shutil, "which", lambda name, **_options: str(bin_dir / name) if name in commands else None)
 
 
-@pytest.fixture
-def packaged_fixture(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, generator: ModuleType) -> Path:
-    root = tmp_path / "source"
+@pytest.fixture(scope="module")
+def packaged_template(tmp_path_factory: pytest.TempPathFactory, generator: ModuleType) -> Path:
+    root = tmp_path_factory.mktemp("sample-plugin")
     plugin = root / "plugins/legion"
-    shutil.copytree(PLUGIN, plugin, ignore=shutil.ignore_patterns("__pycache__", ".venv", "dist"))
+    shutil.copytree(PLUGIN, plugin, ignore=shutil.ignore_patterns("__pycache__", ".venv", "dist", "src"))
     for name in ("install.sh", "install.ps1"):
         shutil.copyfile(REPO / name, root / name)
     (root / "tools").mkdir()
-    monkeypatch.setattr(generator, "PLUGIN_ROOT", plugin)
     skill = plugin / "skills/legion-fixture"
     shutil.copytree(FIXTURES / skill.name, skill)
-    result = CliRunner().invoke(generator.main)
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(generator, "PLUGIN_ROOT", plugin)
+        result = CliRunner().invoke(generator.main)
     assert result.exit_code == 0, result.output
+    return root
+
+
+@pytest.fixture
+def packaged_fixture(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, generator: ModuleType, packaged_template: Path) -> Path:
+    root = tmp_path / "source"
+    shutil.copytree(packaged_template, root)
+    monkeypatch.setattr(generator, "PLUGIN_ROOT", root / "plugins/legion")
     return root
 
 
@@ -142,12 +171,13 @@ def tree(root: Path) -> dict[str, bytes]:
 
 def test_fixture_generation_round_trip(packaged_fixture: Path, generator: ModuleType) -> None:
     plugin = packaged_fixture / "plugins/legion"
+    shutil.copytree(PLUGIN / "src", plugin / "src", ignore=shutil.ignore_patterns("__pycache__"))
     generated = tree(plugin)
     baseline = tree(PLUGIN)
     changed = {name for name in generated.keys() | baseline.keys() if generated.get(name) != baseline.get(name)}
     assert {"tools.json", "hooks/sample-hooks.json"} <= changed
     assert all(name.startswith("skills/legion-fixture/") or name in {"tools.json", "hooks/sample-hooks.json"} or (name.startswith("schemas/") and name.endswith(".schema.json")) for name in changed)
-    assert [entry.id for entry in _catalog.load_catalog(packaged_fixture, "release").entries] == sorted([*_plugin.packaged_skills(PLUGIN), FOURTH])
+    assert [entry.id for entry in _catalog.load_catalog(packaged_fixture, "release").tools] == sorted([*_plugin.packaged_skills(PLUGIN), FOURTH])
     runner = CliRunner()
     result = runner.invoke(generator.main)
     assert result.exit_code == 0, result.output
@@ -263,17 +293,17 @@ def sample(packaged_fixture: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPat
 @pytest.mark.usefixtures("client_environment")
 def test_fixture_prepares_local_member(sample: Agent, tmp_path: Path, packaged_fixture: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     layout = run_layout(tmp_path / "local", TOKEN)
-    request = {"brief": str(layout.brief), "report": str(layout.report), "worktree": str(layout.repo), "run": str(layout.directory), "model": "sample-model", "resume": None}
+    request = {"call": "start", "run": str(layout.directory), "model": "sample-model", "resume": None, "options": {}}
     monkeypatch.setattr(sys, "stdin", StringIO(json.dumps(request)))
     output = StringIO()
     with redirect_stdout(output):
-        runpy.run_path(str(packaged_fixture / "plugins/legion/skills/legion-fixture/plan.py"), run_name="__main__")
+        runpy.run_path(str(packaged_fixture / "plugins/legion/skills/legion-fixture/member.py"), run_name="__main__")
     plan = json.loads(output.getvalue())
     command = account_command(sample, tmp_path)
     assert command.words(plan["args"]) == [str(tmp_path / "bin" / EXECUTABLE), "work", "--brief", str(layout.brief)]
     assert command.environment({})["SAMPLE_HOME"] == sample.config_dir
     assert plan["stdin"] == "none"
-    assert plan["fallback"] == f"{layout.report}.stdout.md"
+    assert plan["fallback"] == "stdout"
 
 
 class ReachedProbeError(Exception):
@@ -282,38 +312,33 @@ class ReachedProbeError(Exception):
 
 
 def test_catalog(sample: Agent, tmp_path: Path) -> None:
-    sources = read_pack_sources(tmp_path, tmp_path, mode="Private")
-    for render in (lambda: build_member_pack(sample.tool), lambda: build_pack(sources, tool=sample.tool).text):
+    for render in (lambda: build_member_pack(sample.tool), lambda: build_base_pack(GuardianStore(tmp_path), "sample", tool=sample.tool).text):
         assert "`legion-fixture`" in render()
 
 
-def test_catalog_renders_the_packaged_tool_in_limits(sample: Agent) -> None:
+def test_catalog_renders_the_packaged_tool_in_limits(sample: Agent, monkeypatch: pytest.MonkeyPatch) -> None:
     report = AccountLimits(account="fixture-sample", tool=sample.tool, running=0, state="current", rows=[LimitRow(window="meter", used="30%")])
-    lines = bars_lines([report])
-    assert "  🟩 sample   ████░ 70" in lines
-    assert "🟩 Sample Studio" in lines[-1].strip().split(" · ")
+    output = StringIO()
+    Renderer().write(limits_view([report]), output)
+    lines = output.getvalue().splitlines()
+    assert [cell.strip() for cell in lines[3].split("│")[1:-1]] == ["Sample Studio fixture-sample", "▰▰▰▰▰▰▰▱▱▱  70%", "–", "–", "–"]
+    assert "not started" in lines[4]
+    monkeypatch.delenv("NO_COLOR", raising=False)
+    output = StringIO()
+    Renderer(color=True).write(limits_view([report]), output, screen=True)
+    assert "\x1b[38;2;100;184;120m● fixture-sample" in output.getvalue()
 
 
-@pytest.mark.parametrize("bad_id", ["fixture", "../outside", "missing-skill"])
-def test_catalog_refuses_inconsistent_plugin_copy(sample: Agent, packaged_fixture: Path, bad_id: str) -> None:
-    index = packaged_fixture / "plugins/legion/tools.json"
-    data = json.loads(index.read_bytes())
-    data["tools"].append({"id": bad_id})
-    index.write_text(json.dumps(data), encoding="utf-8")
-    with pytest.raises(ValueError, match="update Legion and restart"):
-        build_member_pack(sample.tool)
+def test_packaged_skills_discover_tools_without_the_install_catalog(sample: Agent, packaged_fixture: Path) -> None:
+    (packaged_fixture / "plugins/legion/tools.json").unlink()
+    assert get_tool(sample.tool).id == sample.tool
+    assert "`legion-fixture`" in build_member_pack(sample.tool)
 
 
 def test_catalog_refuses_a_linked_skill_folder(sample: Agent, packaged_fixture: Path, tmp_path: Path) -> None:
     skill = packaged_fixture / "plugins/legion/skills/legion-fixture"
     target = skill.rename(tmp_path / "outside-skill")
-    try:
-        if sys.platform == "win32":
-            _winapi.CreateJunction(str(target), str(skill))
-        else:
-            skill.symlink_to(target, target_is_directory=True)
-    except (OSError, NotImplementedError):
-        pytest.skip("directory links are unavailable")
+    make_link(skill, target)
     try:
         with pytest.raises(ValueError, match="update Legion and restart"):
             build_member_pack(sample.tool)
@@ -325,17 +350,14 @@ def test_catalog_refuses_a_linked_skill_folder(sample: Agent, packaged_fixture: 
 
 
 @pytest.mark.usefixtures("client_environment")
-def test_status_and_reader_refuse_an_unlisted_skill(sample: Agent, packaged_fixture: Path, tmp_path: Path) -> None:
+def test_install_targets_and_reader_require_a_tool_descriptor(sample: Agent, packaged_fixture: Path, tmp_path: Path) -> None:
     plugin = packaged_fixture / "plugins/legion"
     descriptor = plugin / "skills/legion-fixture/tool.json"
     test_tools_index.edit_json(descriptor, "plugin.defaultConfigDir", "~/.sample")
-    assert sample.tool in {entry.tool for entry in status(tmp_path, tmp_path).outlanders}
-    index = plugin / "tools.json"
-    data = json.loads(index.read_bytes())
-    data["tools"] = [entry for entry in data["tools"] if entry["id"] != sample.tool]
-    index.write_text(json.dumps(data), encoding="utf-8")
-    assert sample.tool not in {entry.tool for entry in status(tmp_path, tmp_path).outlanders}
-    descriptor.with_name("limits.py").write_text("raise AssertionError('unlisted reader executed')", encoding="utf-8")
+    assert sample.tool in {tool.id for tool in _tool_install.load_tools() if _targets.outlander(tmp_path, tool) is not None}
+    descriptor.unlink()
+    assert sample.tool not in {tool.id for tool in _tool_install.load_tools() if _targets.outlander(tmp_path, tool) is not None}
+    descriptor.with_name("limits.py").write_text("raise AssertionError('reader without a descriptor executed')", encoding="utf-8")
     with pytest.raises(ValueError, match=r"fixture.*run legion update"):
         load_limits(sample.tool)
 
@@ -371,7 +393,7 @@ def test_descriptor_refuses_invalid_executables_and_banners(sample: Agent, packa
 def test_container_admission_reads_packaged_placement(sample: Agent, packaged_fixture: Path, tmp_path: Path, proven: bool) -> None:
     if proven:
         descriptor = packaged_fixture / "plugins/legion/skills/legion-fixture/tool.json"
-        test_tools_index.edit_json(descriptor, "install.container", True)
+        test_tools_index.edit_json(descriptor, "member.capabilities", ["container"])
     # The definition is deliberately missing so no Docker command can run.
     error = "devcontainer" if proven else "does not run in a container"
     with pytest.raises(SecurityError, match=error):
@@ -381,7 +403,7 @@ def test_container_admission_reads_packaged_placement(sample: Agent, packaged_fi
 @pytest.mark.usefixtures("client_environment")
 def test_account_add_refuses_ineligible_placements(sample: Agent, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     for placement, reason in (("container", "does not run in a container"), ("build-box", "Sample Studio does not run on SSH workers")):
-        assert _lifecycle.add_account(tmp_path, sample.tool, PLACEMENT_ACCOUNT_ID, placement, yes=False, source=None) == 1
+        assert _account_add.add_account(tmp_path, sample.tool, PLACEMENT_ACCOUNT_ID, placement, yes=False, source=None) == 1
         assert reason in capsys.readouterr().err
     assert not settings_path(tmp_path).exists()
 
@@ -389,13 +411,13 @@ def test_account_add_refuses_ineligible_placements(sample: Agent, tmp_path: Path
 @pytest.mark.usefixtures("client_environment", "sample")
 def test_account_add_refuses_a_roster_tool_without_evidence_for_the_worker(packaged_fixture: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     descriptor = packaged_fixture / "plugins/legion/skills/legion-claude/tool.json"
-    test_tools_index.edit_json(descriptor, "install.sshSystems", ["windows"])
+    test_tools_index.edit_json(descriptor, "member.capabilities", ["container", "ssh-windows"])
     path = settings_path(tmp_path)
     path.parent.mkdir(parents=True)
-    settings = {"schemaVersion": 1, "agents": [], "workers": [{"id": "build-box", "os": "linux", "identity": TOKEN}], "channels": []}
+    settings = {"schemaVersion": 1, "agents": [], "workers": [{"id": "build-box", "os": "linux", "identity": TOKEN}]}
     path.write_text(json.dumps(settings), encoding="utf-8")
 
-    assert _lifecycle.add_account(tmp_path, "claude", PLACEMENT_ACCOUNT_ID, "build-box", yes=False, source=None) == 1
+    assert _account_add.add_account(tmp_path, "claude", PLACEMENT_ACCOUNT_ID, "build-box", yes=False, source=None) == 1
     assert "Claude Code does not support SSH workers running linux; its skill lists: windows." in capsys.readouterr().err
     assert json.loads(path.read_bytes()) == settings
 
@@ -405,14 +427,11 @@ def test_account_add_refuses_a_roster_tool_without_evidence_for_the_worker(packa
 )
 def test_settings_intersect_ssh_evidence_with_the_protocol_roster(sample: Agent, packaged_fixture: Path, tool: str, ssh_evidence: list[str], reason: str) -> None:
     descriptor = packaged_fixture / f"plugins/legion/skills/legion-{tool}/tool.json"
-    test_tools_index.edit_json(descriptor, "install.sshSystems", ssh_evidence)
-    if tool == FOURTH:
-        test_tools_index.edit_json(descriptor, "install.container", True)
+    test_tools_index.edit_json(descriptor, "member.capabilities", ["container", *(f"ssh-{system}" for system in ssh_evidence)])
     settings = {
         "schemaVersion": 1,
         "agents": [{"id": sample.id, "tool": tool, "worker": "build-box"}],
         "workers": [{"id": "build-box", "os": "linux", "identity": TOKEN}],
-        "channels": [],
     }
     issues = [_validate.problem_line(problem) for problem in _validate.check_text(PersonalisationSettings, json.dumps(settings))[1]]
     assert (len(issues) == 1 and reason in issues[0]) if reason else issues == []
@@ -481,7 +500,7 @@ def test_container_mount_checks_every_skills_protected_directory(packaged_fixtur
     test_tools_index.edit_json(descriptor, "plugin.defaultConfigDir", "~/profiles/fixture")
     folder = tmp_path / relative
     account = Agent.model_validate({"id": "fixture-account", "tool": "codex", "worker": "container", "configDir": str(folder)})
-    settings = PersonalisationSettings.model_validate({"schemaVersion": 1, "agents": [account], "channels": []})
+    settings = PersonalisationSettings.model_validate({"schemaVersion": 1, "agents": [account]})
     if relative == "unrelated":
         assert container_folder(tmp_path, account, settings) == folder
     else:
@@ -579,7 +598,7 @@ def test_profile(sample: Agent, tmp_path: Path, monkeypatch: pytest.MonkeyPatch)
 
 
 def test_refuses_unknown_profile_scope(sample: Agent, packaged_fixture: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    script = packaged_fixture / "plugins/legion/skills/legion-fixture/plan.py"
+    script = packaged_fixture / "plugins/legion/skills/legion-fixture/account.py"
     script.write_text(script.read_text(encoding="utf-8").replace('PROFILE = ("worker"', 'PROFILE = ("workre"'), encoding="utf-8")
     repo = tmp_path / "repo"
     (repo / ".git").mkdir(parents=True)
@@ -610,7 +629,7 @@ def test_container_signin_uses_terminal_policy(
     sample: Agent, packaged_fixture: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], requires_terminal: bool
 ) -> None:
     descriptor = packaged_fixture / "plugins/legion/skills/legion-fixture/tool.json"
-    test_tools_index.edit_json(descriptor, "install.container", True)
+    test_tools_index.edit_json(descriptor, "member.capabilities", ["container"])
     test_tools_index.edit_json(descriptor, "identityEnvironment.requiresTerminal", requires_terminal)
     sample = sample.model_copy(update={"id": PLACEMENT_ACCOUNT_ID, "worker": "container", "config_dir": str(tmp_path / ".legion/agents" / PLACEMENT_ACCOUNT_ID)})
     write_settings(tmp_path, sample)
@@ -626,7 +645,7 @@ def test_container_signin_uses_terminal_policy(
 def test_identity_pin_gates_quota(sample: Agent, tmp_path: Path, login: str) -> None:
     sample = sample.model_copy(update={"id": PLACEMENT_ACCOUNT_ID, "worker": "container", "config_dir": str(tmp_path / ".legion/agents" / PLACEMENT_ACCOUNT_ID)})
     write_settings(tmp_path, sample)
-    worker = resolve_worker(PersonalisationSettings.model_validate({"schemaVersion": 1, "agents": [sample], "channels": []}), sample.worker)
+    worker = resolve_worker(PersonalisationSettings.model_validate({"schemaVersion": 1, "agents": [sample]}), sample.worker)
     assert enroll_identity(tmp_path, sample, worker, ("issuer", "subject"))
     if login == "removed":
         assert remove(tmp_path, sample.id)[0].startswith("Config folder kept")
@@ -744,7 +763,7 @@ def test_selected_skill_reads_model_failure_at_settlement(sample: Agent, tmp_pat
     member = MemberCommand(sample.tool, [EXECUTABLE], {})
     root = run_folder(tmp_path) / "local" / TOKEN
     supervise_with_stderr(root, tmp_path, monkeypatch, member, b"studio rejected model: private-diagnostic\n", code=1)
-    collect_result(tmp_path, "task-1", LocalRun(tmp_path, TOKEN), runner_pid=process.pid)
+    collect_result(SessionStore(tmp_path), "task-1", LocalRun(tmp_path, TOKEN), runner_pid=process.pid)
     waited = wait(tmp_path, "task-1", timeout=0)
     assert waited.code == 1
     assert f"model requested-model is not available for {sample.id}; pick another model" in waited.lines[0]
@@ -760,7 +779,7 @@ def test_provider(packaged_fixture: Path, tmp_path: Path, monkeypatch: pytest.Mo
     monkeypatch.setattr(_discovery, "discover", lambda *_args: _discovery.FoundryDiscovery(source="management", error="", deployments=deployments))
     endpoint = "https://example-resource.cognitiveservices.azure.com"
     account = "fixture-provider-account"
-    _accounts.add_foundry(tmp_path, account, FOURTH, endpoint, [], None, None, True, False)
+    add_foundry(tmp_path, account, FOURTH, endpoint, [], None, None, True, False)
     [agent] = _settings_io.load(tmp_path).agents
     assert agent.provider is not None
     assert agent.provider.default == f"sample-{preferred}-1"
@@ -770,7 +789,7 @@ def test_provider(packaged_fixture: Path, tmp_path: Path, monkeypatch: pytest.Mo
 
 @pytest.mark.usefixtures("sample")
 def test_foundry_descriptor_without_recipe_is_refused(packaged_fixture: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    plan = packaged_fixture / "plugins/legion/skills/legion-fixture/plan.py"
+    plan = packaged_fixture / "plugins/legion/skills/legion-fixture/account.py"
     plan.write_text("", encoding="utf-8")
     monkeypatch.setattr(_discovery, "discover", lambda *_args: pytest.fail("Azure discovery ran"))
     result = CliRunner().invoke(
@@ -805,7 +824,8 @@ def test_conversation(sample: Agent, tmp_path: Path, monkeypatch: pytest.MonkeyP
     for name in ("configuration/project.json", "configuration/workflow.md", "scripts/index.md"):
         (repo / ".legion" / name).parent.mkdir(parents=True, exist_ok=True)
         (repo / ".legion" / name).touch()
-    launch = register_launch(tmp_path, sample.tool, sample.id, repo=repo)
+    launch = register_launch(tmp_path, sample.tool, sample.id, repo=repo, session=True)
+    monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path))
     event = {"cwd": str(repo), "stop_hook_active": False, **FORMATS["event"]}
     hooks = json.loads((packaged_fixture / "plugins/legion/hooks/sample-hooks.json").read_bytes())
     assert hooks["hooks"][event["hook_event_name"]][0]["command"] == [
@@ -821,50 +841,51 @@ def test_conversation(sample: Agent, tmp_path: Path, monkeypatch: pytest.MonkeyP
         "text",
     ]
     environment = {"LEGION_HOME": str(tmp_path), "LEGION_LAUNCH_ID": launch}
-    assert "context tool or `legion mcp context`" in mode_text(repo, environment, event)
+    assert "start overseer" in mode_text(environment, event)
 
     monkeypatch.setattr(psutil.Process, "create_time", lambda _: time.time())
     assert reserve(tmp_path, "fixture-run", repo=repo)
     for invalid in ({"hook_event_name": "unrelated"}, {"stop_hook_active": None}):
         assert json.loads(turn_end(json.dumps(event | invalid), tmp_path, environment)) == {}
-    assert json.loads(turn_end(json.dumps(event), tmp_path, environment)) == {"decision": "block", "reason": f"Wait on run fixture-run.\n{READ_CONTEXT}"}
+    assert json.loads(turn_end(json.dumps(event), tmp_path, environment)) == {"decision": "block", "reason": f"Wait on run fixture-run.\n{read_prompt([context_call(), context_call(repo)])}"}
 
 
-@pytest.mark.parametrize("recorded", [True, False])
-def test_resume(sample: Agent, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, recorded: bool) -> None:
+@pytest.mark.integration
+@pytest.mark.usefixtures("packaged_fixture")
+def test_resume_uses_the_packaged_tool_plan(sample: Agent, tmp_path: Path, rules_repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     home = tmp_path
-    repo = tmp_path / "repo"
+    repo = rules_repo
     for name in REQUIRED_FILES:
         (repo / ".legion" / name).parent.mkdir(parents=True, exist_ok=True)
         (repo / ".legion" / name).write_text('{"schemaVersion":1}' if name.endswith(".json") else "", encoding="utf-8")
-    (repo / _repository.GUARDIAN_FILE).write_text("sample\n", encoding="utf-8")
-    create_guardian(home, "sample", "# Sample\n")
+    seed_guardian(home, "sample", "# Sample\n")
     write_settings(home, sample)
     session = FORMATS["event"]["room"]
-    _overseer.save_last(repo, home, _overseer.LastLaunch(account=sample.id, guardian="sample", session=session if recorded else ""))
-    git = shutil.which("git")
-    assert git is not None
-    subprocess.run([git, "-C", str(repo), "init", "--quiet", "--template="], check=True, timeout=20)
-    captured: list[_overseer.Launch] = []
+    stored = SessionStore(home).create_session("sample", sample.tool, sample.id, repo)
+    SessionStore(home).save_conversation_thread(stored.id, stored.conversations[0].id, session)
+    SessionStore(home).create_session("sample", sample.tool, sample.id, repo)
 
-    def start(_repo: Path, launch: _overseer.Launch, **_options: object) -> int:
-        captured.append(launch)
+    commands: list[list[str]] = []
+
+    def account(agent: Agent, arguments: list[str], _home: Path, *, cwd: Path, **_options: object) -> int:
+        assert agent.id == sample.id
+        assert cwd == repo
+        commands.append(arguments)
         return 0
 
-    monkeypatch.setattr(_overseer, "start_launch", start)
-    assert _overseer.run(repo, home, no_channel=True) == 0
-    (launch,) = captured
-    assert launch.saved is not None
-    assert launch.arguments == (["reopen", session] if recorded else []) + ["studio", "continue as the overseer"]
+    monkeypatch.setattr(_start, "run_account", account)
+    assert run(["--home", str(home), "--session", stored.id]) == 0
+    assert commands == [["reopen", session, "studio", "start overseer"]]
 
 
 @pytest.mark.parametrize("reason", ["opaque", "wrong-checkout", "unsettled"])
 def test_member_resume_requires_a_settled_uuid_in_the_same_checkout(sample: Agent, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, reason: str) -> None:
     repo = tmp_path / "repo"
-    authorize(repo, monkeypatch)
+    monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path))
     project = repo / _repository.PROJECT_FILE
     project.parent.mkdir(parents=True)
     project.write_text('{"schemaVersion":1}', encoding="utf-8")
+    authorize(repo, monkeypatch)
     worktree = tmp_path / "wt"
     worktree.mkdir()
     write_settings(tmp_path, sample)
@@ -883,6 +904,7 @@ def test_member_resume_requires_a_settled_uuid_in_the_same_checkout(sample: Agen
         fallback="",
         temp=str(worktree),
         task="First",
+        kind="build",
         intent="Record one session.",
         account=sample.id,
         tool=sample.tool,
@@ -899,10 +921,19 @@ def test_member_resume_requires_a_settled_uuid_in_the_same_checkout(sample: Agen
     collected = reason != "unsettled"
     assert _journal.finish(tmp_path, "first", process.pid, "done", exit_code=0, session_id=session, settlement_cleanup=collected, result_collected=collected)
     request = Request(
-        id="second", repo=repo, worktree=worktree, account=sample.id, mode="build", brief=worktree / "brief.md", report=worktree / "report.md", intent="Reopen the session.", resume="first"
+        id="second",
+        repo=repo,
+        worktree=worktree,
+        account=sample.id,
+        brief=worktree / "brief.md",
+        report=worktree / "report.md",
+        intent="Reopen the session.",
+        resume="first",
+        kind="build",
+        task="Continue the work",
     )
     with pytest.raises(DispatchError, match="cannot resume first"):
-        start(tmp_path, request)
+        start(Stores(tmp_path), request, fixture_caller(tmp_path))
     assert _journal.get(tmp_path, "second") is None
 
 
@@ -981,10 +1012,7 @@ def test_discovery(sample: Agent, packaged_fixture: Path, monkeypatch: pytest.Mo
             physical = profile / "outside"
             shutil.copytree(shipped, physical / "versioned/legion")
             installed = profile / "extensions"
-            if sys.platform == "win32":
-                _winapi.CreateJunction(str(physical), str(installed))
-            else:
-                installed.symlink_to(physical, target_is_directory=True)
+            make_link(installed, physical)
         else:
             shutil.copytree(shipped, installed)
         if fault == "ambiguous-copy":
@@ -994,10 +1022,10 @@ def test_discovery(sample: Agent, packaged_fixture: Path, monkeypatch: pytest.Mo
         return
 
     lines: list[str] = []
-    assert _plugins.install(entry, profile, source, False, lines.append) == (("1.2.3", installed), "installed legion 1.2.3")
+    assert _plugins.install(entry, profile, source, lines.append) == _plugins.InstallResult(_targets.PluginCopy("1.2.3", installed), "installed legion 1.2.3")
     before = tree(installed)
     lines.clear()
-    assert _plugins.install(entry, profile, source, False, lines.append) == (("1.2.3", installed), "already done")
+    assert _plugins.install(entry, profile, source, lines.append) == _plugins.InstallResult(_targets.PluginCopy("1.2.3", installed), "already done")
     (line,) = lines
     assert line.startswith("skip: legion 1.2.3")
     assert tree(installed) == before
@@ -1005,7 +1033,7 @@ def test_discovery(sample: Agent, packaged_fixture: Path, monkeypatch: pytest.Mo
     for manifest in (shipped / "metadata/extension.json", shipped / "plugin.json"):
         manifest.write_text('{"name":"legion","version":"1.2.4"}', encoding="utf-8")
     updated = _plugins.Source.resolve(packaged_fixture, "release", True)
-    assert _plugins.install(entry, profile, updated, False, lines.append, updating=True) == (("1.2.4", installed), "1.2.3 -> 1.2.4")
+    assert _plugins.install(entry, profile, updated, lines.append, updating=True) == _plugins.InstallResult(_targets.PluginCopy("1.2.4", installed), "1.2.3 -> 1.2.4")
 
 
 def test_stale_skills_use_descriptor_root_and_manifest(sample: Agent, packaged_fixture: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1020,30 +1048,22 @@ def test_stale_skills_use_descriptor_root_and_manifest(sample: Agent, packaged_f
     assert _update.stale_skills(sample.tool, {"PLUGIN_ROOT": str(root)}) is None
 
 
-GUIDE = REPO / "docs/design/tools.md"
-
-
-def page_blocks(section: str) -> dict[str, list[str]]:
-    # The code blocks under one "Add a tool" heading, by language, so the tests run the page itself.
-    body = GUIDE.read_text(encoding="utf-8").split(f"\n### {section}\n", 1)[1].split("\n### ", 1)[0]
-    blocks: dict[str, list[str]] = {}
-    for language, code in re.findall(r"^```(\w+)\n(.*?)^```$", body, re.MULTILINE | re.DOTALL):
-        blocks.setdefault(language, []).append(code)
-    return blocks
-
-
 @pytest.fixture
 def page_tool(packaged_fixture: Path, generator: ModuleType, tmp_path: Path, request: pytest.FixtureRequest) -> Agent:
-    # Build Quill from the page: the shared part plus the role path named by the test's parameter.
-    shared, path = page_blocks("Shared part (both paths)"), page_blocks(request.param)
-    skill = packaged_fixture / "plugins/legion/skills/legion-quill"
-    skill.mkdir()
-    (skill / "tool.json").write_text(json.dumps(json.loads(shared["json"][0]) | json.loads(path["json"][0])), encoding="utf-8")
-    (skill / "limits.py").write_text(shared["python"][0], encoding="utf-8")
-    (skill / "plan.py").write_text(path["python"][0], encoding="utf-8")
-    (skill / "SKILL.md").write_text("---\nname: legion-quill\ndescription: Use when running Quill.\n---\n# Quill tool\n", encoding="utf-8")
-    result = CliRunner().invoke(generator.main)
+    test_tools_index.write_page_tool(packaged_fixture / "plugins/legion", request.param)
+    runner = CliRunner()
+    result = runner.invoke(generator.main)
     assert result.exit_code == 0, result.output
+    result = runner.invoke(generator.main, ["--check"])
+    assert result.exit_code == 0, result.output
+    tool = get_tool("quill")
+    letters = FinishedLettersOption(tmp_path, PostClient(Mock(), tmp_path), color=False)
+    access, role, letters_group, service_group = OptionsPage(tmp_path, [tool], letters, color=False).groups()
+    assert access.heading == "Local members"
+    assert role.heading == request.param.removesuffix(" only")
+    assert [row.label.text.strip() for row in role.actions] == ["Quill", "Mode" if request.param == "Member only" else "No options"]
+    assert letters_group.heading == "Letters"
+    assert service_group.heading == "Service"
     program = tmp_path / "bin/quill"
     program.parent.mkdir(exist_ok=True)
     program.touch()
@@ -1054,7 +1074,7 @@ def page_tool(packaged_fixture: Path, generator: ModuleType, tmp_path: Path, req
     return agent
 
 
-def install_page_plugin(agent: Agent, checkout: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[_plugins.Copy | None, str]:
+def install_page_plugin(agent: Agent, checkout: Path, monkeypatch: pytest.MonkeyPatch) -> _plugins.InstallResult:
     # A fake Quill that answers the page's plugin commands with the page's listing keys.
     entry = _catalog.catalog_tool(_catalog.load_catalog(checkout, "release"), agent.tool)
     installed = Path(agent.config_dir) / (entry.plugin.installed_root or "plugins/cache/legion")
@@ -1074,7 +1094,7 @@ def install_page_plugin(agent: Agent, checkout: Path, monkeypatch: pytest.Monkey
 
     monkeypatch.setattr(_plugins, "run_command", quill)
     source = _plugins.Source.resolve(checkout, "release", True)
-    return _plugins.install(entry, Path(agent.config_dir), source, False, lambda _line: None)
+    return _plugins.install(entry, Path(agent.config_dir), source, lambda _line: None)
 
 
 def check_page_quota(agent: Agent, home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1104,8 +1124,8 @@ def guardian_repo(home: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, Pa
     run("add", ".gitignore", ".legion")
     run("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "initial")
     run("worktree", "add", "-qb", "fixture", str(worktree))
+    seed_guardian(home, "guardian-a", "# Guardian\n")
     authorize(repo, monkeypatch, home=home)
-    create_guardian(home, "guardian-a", "# Guardian\n")
     (worktree / ".legion/temp").mkdir(parents=True)
     (worktree / ".legion/temp/brief.md").write_text("# Task\n\nRead the code.\n", encoding="utf-8")
     return repo, worktree
@@ -1117,27 +1137,41 @@ def member_request(repo: Path, worktree: Path, agent: Agent) -> Request:
         repo=repo,
         worktree=worktree,
         account=agent.id,
-        mode="build",
         brief=worktree / ".legion/temp/brief.md",
         report=worktree / ".legion/temp/report.md",
         intent="Check the example.",
         task="Example",
+        kind="check",
     )
 
 
 @pytest.mark.parametrize("page_tool", ["Overseer only"], indirect=True)
 @pytest.mark.usefixtures("sample")
 def test_page_overseer_example(page_tool: Agent, packaged_fixture: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    assert get_tool(page_tool.tool).roles == ["overseer"]
-    assert install_page_plugin(page_tool, packaged_fixture, monkeypatch)[1].startswith("installed legion ")
+    assert get_tool(page_tool.tool).can_lead("local")
+    assert get_tool(page_tool.tool).member is None
+    assert install_page_plugin(page_tool, packaged_fixture, monkeypatch).summary.startswith("installed legion ")
     check_page_quota(page_tool, tmp_path, monkeypatch)
 
     repo, worktree = guardian_repo(tmp_path, monkeypatch)
-    captured: list[_overseer.Launch] = []
-    monkeypatch.setattr(_overseer, "start_launch", lambda _repo, launch, **_options: captured.append(launch) or 0)
-    assert _overseer.run(repo, tmp_path, no_channel=True, guardian="guardian-a") == 0
-    (launch,) = captured
-    assert launch.arguments == ["continue as the overseer"]
+    command = Mock(return_value=RunResult(exit_code=0, output="", error="", timed_out=False))
+    monkeypatch.setattr(_wake, "run_command", command)
+
+    def account(_agent: Agent, words: list[str], home: Path, *, launch_id: str, before_start: Callable[[dict[str, str]], None], **_options: object) -> int:
+        before_start({LAUNCH_ID: launch_id})
+        receipt = read_guardian_launch(home, launch_id)
+        assert receipt is not None
+        assert receipt.thread
+        assert words == ["--session-id", receipt.thread, "--prompt", "start overseer"]
+        warnings: list[str] = []
+        assert _wake.wake(receipt, "Read Inbox.", home, warnings.append)
+        assert not warnings
+        assert command.call_args.args == (page_tool.command, ["queue", "--thread", receipt.thread, "--message", "Read Inbox."])
+        return 0
+
+    monkeypatch.setattr(_start, "run_account", account)
+    assert run(["--home", str(tmp_path), "--repo", str(repo), "--guardian", "guardian-a", "--account", page_tool.id]) == 0
+    command.assert_called_once()
 
     class ReachedChildError(Exception):
         pass
@@ -1147,24 +1181,27 @@ def test_page_overseer_example(page_tool: Agent, packaged_fixture: Path, tmp_pat
         raise ReachedChildError
 
     with pytest.raises(ReachedChildError):
-        _launch.run_account_result(page_tool, launch.arguments, tmp_path, cwd=repo, guardian="guardian-a", launch_id="b" * 32, before_start=before_start)
+        _launch.run_account_result(page_tool, ["--prompt", "start overseer"], tmp_path, cwd=repo, guardian="guardian-a", launch_id="b" * 32, before_start=before_start)
+    # A full start cleans the fake receipt and creates the owner's notes.
+    authorize(repo, monkeypatch, home=tmp_path)
     with pytest.raises(DispatchError, match="cannot run as a member"):
-        start(tmp_path, member_request(repo, worktree, page_tool))
+        start(Stores(tmp_path), member_request(repo, worktree, page_tool), fixture_caller(tmp_path))
 
 
 @pytest.mark.parametrize("page_tool", ["Member only"], indirect=True)
 @pytest.mark.usefixtures("sample")
-def test_page_member_example(page_tool: Agent, packaged_fixture: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    assert get_tool(page_tool.tool).roles == ["member"]
-    assert install_page_plugin(page_tool, packaged_fixture, monkeypatch)[1].startswith("installed legion ")
+def test_page_member_example(page_tool: Agent, packaged_fixture: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    assert get_tool(page_tool.tool).member is not None
+    assert get_tool(page_tool.tool).overseer is None
+    assert install_page_plugin(page_tool, packaged_fixture, monkeypatch).summary.startswith("installed legion ")
     check_page_quota(page_tool, tmp_path, monkeypatch)
 
     repo, worktree = guardian_repo(tmp_path, monkeypatch)
-    with pytest.raises(_overseer.OverseerError, match="cannot oversee"):
-        _overseer.run(repo, tmp_path, no_channel=True, account=page_tool.id, guardian="guardian-a")
+    assert run(["--home", str(tmp_path), "--repo", str(repo), "--guardian", "guardian-a", "--account", page_tool.id]) == 1
+    assert "cannot oversee" in capsys.readouterr().err
     monkeypatch.setattr(_admit, "spawn_detached", lambda *_args, **_options: None)
     request = member_request(repo, worktree, page_tool)
-    start(tmp_path, request)
+    start(Stores(tmp_path), request, fixture_caller(tmp_path))
     row = _journal.get(tmp_path, request.id)
     assert row is not None
     launch = json.loads(row["launch"])
@@ -1176,19 +1213,74 @@ def test_page_member_example(page_tool: Agent, packaged_fixture: Path, tmp_path:
     assert _journal.claim(tmp_path, request.id, process.pid, process.create_time())
     assert _journal.finish(tmp_path, request.id, process.pid, "done", exit_code=0, session_id="13131313-1313-1313-1313-131313131313", settlement_cleanup=True, result_collected=True)
     with pytest.raises(DispatchError, match="quill plan failed: resume is not supported"):
-        start(tmp_path, request.model_copy(update={"id": "again", "resume": request.id}))
+        start(Stores(tmp_path), request.model_copy(update={"id": "again", "resume": request.id}), fixture_caller(tmp_path))
 
 
-def test_fixture_plan_passes_dispatch_admission(sample: Agent, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize(
+    ("member", "overseer", "keys", "damaged_schemas", "member_args", "overseer_args", "access", "expected_mode"),
+    [
+        ({"mode": "Full access"}, {}, "", False, [], [], "Limited", "Limited"),
+        ({"mode": "Limited"}, {}, "", False, [], [], None, "Limited"),
+        ({"format": "compact"}, {"compact": True}, "", False, ["--compact"], ["--compact"], None, "Full access"),
+        ({"format": "removed"}, {"compact": "removed", "old_option": True}, "", False, [], [], None, "Full access"),
+        # A tool that offers no mode gets none.
+        ({"format": "compact"}, {"compact": True}, "", True, [], [], "Limited", None),
+        # On the Options page: go down to the member choice, pick compact, then turn the overseer switch.
+        ({}, {}, "\x1b[B\r\x1b[B\r\x1b[B\x1b[B\r\x1b", False, ["--compact"], ["--compact"], None, "Full access"),
+    ],
+)
+def test_fixture_plans_use_saved_role_options(
+    sample: Agent,
+    packaged_fixture: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    member: dict[str, object],
+    overseer: dict[str, object],
+    keys: str,
+    damaged_schemas: bool,
+    member_args: list[str],
+    overseer_args: list[str],
+    access: str | None,
+    expected_mode: str | None,
+) -> None:
+    if damaged_schemas:
+        for role in ("member", "overseer"):
+            (packaged_fixture / f"plugins/legion/skills/legion-fixture/{role}.options.json").write_text("{", encoding="utf-8")
     program = tmp_path / "bin" / EXECUTABLE
     program.parent.mkdir()
     program.touch()
     sample = sample.model_copy(update={"command": str(program)})
     write_settings(tmp_path, sample)
+    test_tools_index.edit_json(settings_path(tmp_path), "tool_options", {"member": {sample.tool: member}, "overseer": {sample.tool: overseer}})
+    if access is not None:
+        test_tools_index.edit_json(settings_path(tmp_path), "member_mode", access)
+    if keys:
+        tool = _validate.load_tool_descriptor(sample.tool)
+        assert tool is not None
+        with terminal(monkeypatch, keys, rows=40):
+            letters = FinishedLettersOption(tmp_path, PostClient(Mock(), tmp_path), color=False)
+            OptionsPage(tmp_path, [tool], letters, color=False).show()
     repo, worktree = guardian_repo(tmp_path, monkeypatch)
     monkeypatch.setattr(_admit, "spawn_detached", lambda *_args, **_options: None)
+    role_script = Mock(wraps=_admit.run_role_script)
+    monkeypatch.setattr(_admit, "run_role_script", role_script)
     request = member_request(repo, worktree, sample)
-    start(tmp_path, request)
+    start(Stores(tmp_path), request, fixture_caller(tmp_path))
+    sent = role_script.call_args.args[3]["options"]
+    assert sent.get("mode") == expected_mode
     row = _journal.get(tmp_path, request.id)
     assert row is not None
     assert json.loads(row["request"])["fallback"] == f"{request.report}.stdout.md"
+    launch = json.loads(row["launch"])
+    layout = run_layout(_exchange.local_run_base(tmp_path), launch["run_token"])
+    assert launch["args"] == ["work", *member_args, "--brief", str(layout.brief)]
+
+    captured: list[list[str]] = []
+
+    def account(_agent: Agent, words: list[str], _home: Path, **_options: object) -> int:
+        captured.append(words)
+        return 0
+
+    monkeypatch.setattr(_start, "run_account", account)
+    assert run(["--home", str(tmp_path), "--repo", str(repo), "--guardian", "guardian-a", "--account", sample.id]) == 0
+    assert captured == [["studio", *overseer_args, "start overseer"]]

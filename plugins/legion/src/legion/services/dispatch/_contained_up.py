@@ -39,7 +39,7 @@ def up(home: Path, id: str) -> None:
 def _start(root: Path, devcontainer: str, owner: Owner, image_id: str) -> dict[str, str]:
     owner.require_engine()
     env = owner.environment()
-    image = _contained._inspect(owner.docker, owner.endpoint, image_id, env) if _contained.IMAGE_ID.fullmatch(image_id) else None
+    image = _contained.inspect_image(owner.docker, owner.endpoint, image_id, env) if _contained.IMAGE_ID.fullmatch(image_id) else None
     if image is None or image.get("Id") != image_id:
         raise SecurityError("The admitted container image is unavailable. Start a fresh dispatch.")
     env["DOCKER_CONFIG"] = str(root / "docker-config")

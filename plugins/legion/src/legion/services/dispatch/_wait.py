@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from legion.services.dispatch import _journal
+from legion.services.dispatch._wait_mark import WaitMark
 
 POLL_SECONDS = 1.0
 EXIT_CODES = {"done": 0, "failed": 1, "stopped": 3, "lost": 4}
@@ -27,18 +28,20 @@ def wait(home: Path, id: str, timeout: float | None) -> WaitResult:
     # An end still ahead when the wait began stops this wait once; a later wait blocks until the run ends.
     stop_at_end = _expected_end(first) is not None and (_expected_end(first) or 0) > began
     row = first
-    while True:
-        if row["state"] in _journal.TERMINAL and not _journal.cleaning(row):
-            break
-        now = time.time()
-        end = _expected_end(row)
-        elapsed = time.monotonic() - began_clock
-        if timeout is not None and elapsed >= timeout:
-            break
-        if stop_at_end and end is not None and now >= end:
-            break
-        time.sleep(POLL_SECONDS if timeout is None else max(0.0, min(POLL_SECONDS, timeout - elapsed)))
-        row = _read(home, id) or row
+    with WaitMark(home, id) as mark:
+        while True:
+            if row["state"] in _journal.TERMINAL and not _journal.cleaning(row):
+                break
+            now = time.time()
+            end = _expected_end(row)
+            elapsed = time.monotonic() - began_clock
+            if timeout is not None and elapsed >= timeout:
+                break
+            if stop_at_end and end is not None and now >= end:
+                break
+            mark.touch()
+            time.sleep(POLL_SECONDS if timeout is None else max(0.0, min(POLL_SECONDS, timeout - elapsed)))
+            row = _read(home, id) or row
     return _result(row, time.time())
 
 
@@ -48,13 +51,14 @@ def _read(home: Path, id: str) -> _journal.Row | None:
 
 
 def _expected_end(row: _journal.Row) -> float | None:
-    minutes = json.loads(row["request"]).get("expected_minutes")
-    if not minutes:
-        return None
-    return (row["started_at"] or row["requested_at"]) + 60 * minutes
+    return expected_end(row["started_at"] or row["requested_at"], json.loads(row["request"]).get("expected_minutes"))
 
 
-def _minutes(seconds: float) -> int:
+def expected_end(began: float, minutes: int | None) -> float | None:
+    return began + 60 * minutes if minutes else None
+
+
+def elapsed_minutes(seconds: float) -> int:
     return max(0, round(seconds / 60))
 
 
@@ -65,11 +69,11 @@ def _result(row: _journal.Row, now: float) -> WaitResult:
     began = row["started_at"] or row["requested_at"]
     reason = row["reason"]
     if state == "done":
-        lines = [f"done: {id} exit {row['exit_code']} after {_minutes(row['ended_at'] - began)} min"]
+        lines = [f"done: {id} exit {row['exit_code']} after {elapsed_minutes(row['ended_at'] - began)} min"]
         if reason:
             lines.append(reason)
     elif state == "failed":
-        took = f" exit {row['exit_code']} after {_minutes(row['ended_at'] - began)} min" if row["exit_code"] is not None else ""
+        took = f" exit {row['exit_code']} after {elapsed_minutes(row['ended_at'] - began)} min" if row["exit_code"] is not None else ""
         lines = [f"failed: {id}{took}: {reason}" if reason else f"failed: {id}{took}"]
     elif state == "stopped":
         lines = [f"stopped: {id}: {reason}"]
@@ -79,7 +83,7 @@ def _result(row: _journal.Row, now: float) -> WaitResult:
         end = _expected_end(row)
         minutes = request.get("expected_minutes")
         label = "overdue" if end is not None and now > end else "pending"
-        activity = f"running {_minutes(now - began)} min" if state == "running" else "starting"
+        activity = f"running {elapsed_minutes(now - began)} min" if state == "running" else "starting"
         lines = [f"{label}: {id} {activity}" + (f" (expected {minutes})" if minutes else "")]
         if reason:
             lines.append(reason)

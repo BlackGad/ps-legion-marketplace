@@ -7,13 +7,11 @@ import sys
 from pathlib import Path
 
 import pytest
+from launch_fakes import register_launch
 
 PLUGIN = Path(__file__).resolve().parents[3] / "plugins" / "legion"
 FALLBACK = "legion: uv or Python 3.12 is missing, so mode detection did not run; run the legion installer. If LEGION_ROLE=member is set, load the legion-member skill."
 MEMBER = "legion: you are a legion member. Read the current staged brief named by LEGION_TASK to the end"
-ORCHESTRATED = "legion: this repo is orchestrated. Say continue to act as the overseer."
-ASK_PLAINLY = "Ask the owner in plain messages; never use a blocking question dialog."
-NO_GUARDIAN = "No Guardian: this session was not started by legion here."
 CASES = ["ok", "uv missing", "no python"]
 
 
@@ -127,13 +125,9 @@ def test_windows_hook_command(plugin: Path, tmp_path: Path, shell: str, key: str
 
 
 @pytest.mark.integration
-def test_orchestrated_hook_imports_only_the_standard_library(plugin: Path, tmp_path: Path) -> None:
-    repo = tmp_path / "repo"
-    (repo / ".legion" / "state").mkdir(parents=True)
-    for name in ("configuration/project.json", "configuration/workflow.md", "scripts/index.md"):
-        (repo / ".legion" / name).parent.mkdir(parents=True, exist_ok=True)
-        (repo / ".legion" / name).write_text("fixture", encoding="utf-8")
+def test_guardian_start_hook_imports_only_the_standard_library(plugin: Path, tmp_path: Path) -> None:
     home = tmp_path / "home"
+    launch_id = register_launch(home, "codex", repo=tmp_path, session=True)
     script = """
 import runpy, sys
 hook = sys.argv[1]
@@ -147,9 +141,26 @@ loaded = sorted(name for name in sys.modules if name.split(".")[0] in ("pydantic
 sys.stderr.write(",".join(loaded))
 """
     env = {key: value for key, value in os.environ.items() if key == "LEGION_TEST_USER_PATH_FILE" or not key.startswith("LEGION_")}
-    env.update(HOME=str(home), USERPROFILE=str(home))
-    stdin = json.dumps({"cwd": str(repo)})
+    env.update(HOME=str(home), USERPROFILE=str(home), LEGION_HOME=str(home), LEGION_LAUNCH_ID=launch_id)
+    stdin = json.dumps({"hook_event_name": "SessionStart", "session_id": "fixture-thread", "source": "startup"})
     result = subprocess.run([sys.executable, "-c", script, str(plugin / "hooks" / "session_start.py")], input=stdin, capture_output=True, text=True, env=env, check=False)
     assert result.returncode == 0
     assert result.stderr == ""
-    assert result.stdout.splitlines() == [ORCHESTRATED, ASK_PLAINLY, NO_GUARDIAN]
+    assert result.stdout.startswith("start overseer, session ")
+
+
+@pytest.mark.integration
+def test_the_prompt_hook_marks_the_window_working_and_prints_nothing(plugin: Path, tmp_path: Path) -> None:
+    launch_id = register_launch(tmp_path, "claude", repo=tmp_path, session=True)
+    # The hook reads how its tool names a chat.
+    shutil.copytree(PLUGIN / "skills" / "legion-claude", plugin / "skills" / "legion-claude", ignore=shutil.ignore_patterns("__pycache__"))
+    hooks = json.loads((PLUGIN / "hooks" / "hooks.json").read_text(encoding="utf-8"))["hooks"]["UserPromptSubmit"][0]["hooks"][0]
+    env = {name: value for name, value in os.environ.items() if not name.startswith("LEGION_")}
+    env.update(CLAUDE_PLUGIN_ROOT=str(plugin), LEGION_HOME=str(tmp_path), LEGION_LAUNCH_ID=launch_id)
+    env["PATH"] = str(uv_path().parent) + os.pathsep + env["PATH"]
+
+    done = subprocess.run([str(next(iter(posix_shells().values()))), "-c", hooks["command"]], check=False, input='{"session_id":"a-thread"}', capture_output=True, text=True, env=env, timeout=30)
+
+    assert (done.returncode, done.stdout) == (0, ""), done.stderr
+    receipt = json.loads((tmp_path / ".legion" / "run" / f"{launch_id}.launch").read_text(encoding="utf-8"))
+    assert receipt["working"] is True

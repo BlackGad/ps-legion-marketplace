@@ -11,7 +11,7 @@ from typing import cast
 
 import click
 
-from legion.core._apply import _approved
+from legion.core._apply import approved
 from legion.core._home import is_reparse, resolve_directory, same_path
 from legion.core._launch_record import is_member
 from legion.core._run import hidden_creation_flags
@@ -135,7 +135,7 @@ def _choose_key(folder: Path, program: str, env: dict[str, str], changes: Change
         if any(os.path.lexists(path) for path in (key, public)):
             continue
         click.echo(f"Create an SSH key at {identity} with an empty passphrase.")
-        if not _approved():
+        if not approved():
             raise WorkerError("SSH key creation declined.")
         if is_reparse(folder):
             raise WorkerError("Your .ssh directory is a link. Create the key yourself, then run setup again.")
@@ -175,7 +175,7 @@ def _check_effective(alias: str, host: Host, *, new: bool) -> None:
 def _append(path: Path, alias: str, host: Host, changes: Changes) -> None:
     block = host.block(alias)
     click.echo(f"Add this entry to ~/.ssh/config:\n{block.rstrip()}")
-    if not _approved():
+    if not approved():
         raise WorkerError("SSH config change declined.")
     if is_reparse(path) or is_reparse(path.parent):
         raise WorkerError("Your SSH config or its directory is a link. Add the entry yourself, then run setup again.")

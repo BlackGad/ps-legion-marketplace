@@ -1,7 +1,6 @@
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass
-from pathlib import Path
 from typing import (
     Annotated,
     Literal,
@@ -17,10 +16,11 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
+    JsonValue,
     ModelWrapValidatorHandler,
-    PrivateAttr,
     RootModel,
     ValidationError,
+    ValidatorFunctionWrapHandler,
     field_validator,
     model_validator,
 )
@@ -28,9 +28,13 @@ from pydantic.alias_generators import to_camel
 from pydantic.json_schema import JsonSchemaValue
 from pydantic_core import InitErrorDetails, PydanticCustomError
 
-from legion.core._plugin import NAME_PATTERN, packaged_skills, skill_file
+from legion.core._member_mode import MEMBER_MODES, MODE_OPTION, MemberMode
+from legion.core._service_contract import MAX_SERVICE_PORT, MIN_SERVICE_PORT
+from legion.core._plugin import NAME_PATTERN
 
 DEFAULT_REREAD_HOURS = 2
+DEFAULT_FINISHED_LETTER_DAYS = 3
+MAX_FINISHED_LETTER_DAYS = 365
 
 
 def _unique[Items: Sequence[str]](items: Items) -> Items:
@@ -87,7 +91,7 @@ def _schema_version_const(schema: JsonSchemaValue) -> None:
     schema.pop("maximum")
 
 
-# Account, tool and channel ids; an id names files under the legion home, so it cannot hold a path.
+# Account and tool ids; an id names files under the legion home, so it cannot hold a path.
 Name = Annotated[str, Field(pattern=f"^{NAME_PATTERN}$")]
 Text = Annotated[str, Field(min_length=1)]
 # A Literal[1] would accept true; JSON Schema's const 1 does not.
@@ -152,6 +156,7 @@ class Worker(SettingsModel):
     id: Name = Field(description="Unique worker name. It is also the Host alias in the owner's SSH config.")
     identity: str = Field(pattern=r"^[0-9a-f]{32}$", description="Random ID created when enrolling the SSH alias. A different ID is refused.")
     os: Optional[WorkerSystem] = Field(None, description="Operating system detected over SSH at setup.")
+    version: Optional[str] = Field(default=None, description="Legion version last verified by deploy.")
 
 
 _HOST_WORKERS = ["local", "container"]
@@ -198,22 +203,10 @@ def ssh_selector(alias: str) -> str:
     return f"ssh:{alias}" if alias in _HOST_WORKERS else alias
 
 
-def _has_profile(folder: Path) -> bool:
-    tool = ToolDescriptor.model_validate_json(skill_file(folder, "tool.json").read_bytes())
-    return tool.config_env is not None
-
-
 def _agent_schema(schema: JsonSchemaValue, model: type[SettingsModel]) -> None:
     _settings_schema(schema, model)
     schema["required"] = [name for name in schema["required"] if name != "configDir"]
     del schema["properties"]["configDir"]["default"]
-    if tools := [tool for tool, folder in packaged_skills().items() if not _has_profile(folder)]:
-        schema["allOf"] = [
-            {
-                "if": {"properties": {"tool": {"enum": sorted(tools)}}},
-                "then": {"properties": {"worker": {"const": "local"}, "command": False, "provider": False}},
-            }
-        ]
     schema["if"] = {"required": ["worker"], "properties": {"worker": {"not": {"anyOf": [{"const": "local"}, {"pattern": _CONTAINER_PATTERN}]}}}}
     schema["then"] = {"properties": {to_camel(name): False for name in _REMOTE_REFUSED}}
     schema["else"] = {
@@ -229,7 +222,7 @@ class Agent(SettingsModel):
     id: Name = Field(description="Unique lowercase hyphenated account id.")
     tool: Name = Field(description="CLI provider.")
     # Unset only for a remote account, which the validator below enforces; typed as text so code for accounts on this machine stays simple.
-    config_dir: Text = Field(cast(str, None), description="Account folder, normally ~/.legion/agents/<id>/. Tools without profiles reserve the path without creating a folder. SSH accounts omit it.")
+    config_dir: Text = Field(cast(str, None), description="Concrete account configuration folder. New accounts use ~/.legion/agents/<id>/. A remote account has none: its folder is on the worker.")
     command: Annotated[Optional[Text], Field(description="The account's own CLI program, only when it is not the tool's stock command. Subscription accounts only.")] = None
     provider: Optional[Provider] = None
     worker: Optional[str] = Field(
@@ -241,11 +234,6 @@ class Agent(SettingsModel):
             "Container names cannot be Windows device names. Qualify reserved SSH aliases with ssh:."
         ),
     )
-
-    @property
-    def has_profile(self) -> bool:
-        folder = packaged_skills().get(self.tool)
-        return folder is None or _has_profile(folder)
 
     @field_validator("worker")
     @classmethod
@@ -263,9 +251,6 @@ class Agent(SettingsModel):
         missing = False
         if isinstance(data, dict):
             worker = data.get("worker")
-            if "guest" in data:
-                use_container = data["guest"] is not False or parse_worker(worker)[0] != "local"
-                raise PydanticCustomError("removed_setting", "guest is no longer supported", {"use_container": use_container})
             missing = parse_worker(worker)[0] != "ssh" and "configDir" not in data
         try:
             agent = handler(data)
@@ -286,8 +271,6 @@ class Agent(SettingsModel):
     @model_validator(mode="after")
     def _placement_fields(self) -> Self:
         destination, _ = parse_worker(self.worker)
-        if (destination != "local" or self.command is not None or self.provider is not None) and not self.has_profile:
-            raise ValueError(f"tool '{self.tool}' requires a local account without command or provider")
         if destination == "local":
             return self
         refused = _REMOTE_REFUSED if destination == "ssh" else _CONTAINER_REFUSED
@@ -298,30 +281,28 @@ class Agent(SettingsModel):
         return self
 
 
-class Channel(SettingsModel):
-    id: Name
-    kind: Name
-    target: Text
-    guardian: Name
+SavedToolOptions = dict[Literal["overseer", "member"], dict[Name, dict[str, JsonValue]]]
 
 
 class PersonalisationSettings(SettingsModel):
     schema_uri: Optional[str] = Field(None, alias="$schema")
     schema_version: SchemaVersion
     agents: list[Agent]
-    channels: list[Channel]
     workers: Optional[list[Worker]] = None
     knowledge_enabled: Optional[bool] = None
+    tool_options: SavedToolOptions | None = Field(None, alias="tool_options")
+    member_mode: MemberMode | None = Field(None, alias="member_mode")
     reread_hours: int = Field(DEFAULT_REREAD_HOURS, alias="reread_hours", ge=0, description="Hours between overseer context rereads. Zero disables periodic rereads.")
+    finished_letter_days: int = Field(DEFAULT_FINISHED_LETTER_DAYS, alias="finished_letter_days", ge=1, le=MAX_FINISHED_LETTER_DAYS, description="Days that finished letters can be read.")
+    service_port: int | None = Field(None, alias="service_port", ge=MIN_SERVICE_PORT, le=MAX_SERVICE_PORT, description="Loopback port for the service. Omit for automatic.")
 
-    @model_validator(mode="after")
-    def _one_registration_without_profile(self) -> Self:
-        seen: set[str] = set()
-        for agent in self.agents:
-            if agent.tool in seen and not agent.has_profile:
-                raise ValueError(f"only one {agent.tool} account can be registered in these settings")
-            seen.add(agent.tool)
-        return self
+    @field_validator("tool_options")
+    @classmethod
+    def _member_modes(cls, value: SavedToolOptions | None) -> SavedToolOptions | None:
+        for tool, options in (value or {}).get("member", {}).items():
+            if MODE_OPTION in options and options[MODE_OPTION] not in MEMBER_MODES:
+                raise ValueError(f"member.{tool}.{MODE_OPTION} must be {' or '.join(MEMBER_MODES)}")
+        return value
 
     @model_validator(mode="before")
     @classmethod
@@ -330,7 +311,7 @@ class PersonalisationSettings(SettingsModel):
             return data
         reserved = [row.get("id") for row in data["workers"] if isinstance(row, dict) and row.get("id") in _HOST_WORKERS]
         for index, row in enumerate(data["agents"]):
-            if isinstance(row, dict) and row.get("worker") in reserved and "configDir" not in row and "guest" not in row:
+            if isinstance(row, dict) and row.get("worker") in reserved and "configDir" not in row:
                 raise PydanticCustomError("reserved_worker", "SSH worker alias needs the ssh: prefix", {"index": index})
         return data
 
@@ -360,82 +341,12 @@ def resolve_worker(settings: PersonalisationSettings, selector: str | None) -> R
     raise UnknownWorkerError(alias)
 
 
-REMOVED_SECURITY_LEVEL = "Remove securityLevel from project.json. Choose where a member runs with its account's worker."
-
-
 class ProjectSettings(SettingsModel):
     schema_uri: Optional[str] = Field(None, alias="$schema")
     schema_version: SchemaVersion
 
-    @model_validator(mode="before")
-    @classmethod
-    def _removed_level(cls, data: object) -> object:
-        if isinstance(data, dict) and "securityLevel" in data:
-            raise PydanticCustomError("removed_setting", REMOVED_SECURITY_LEVEL)
-        return data
 
-
-class ChannelState(SettingsModel):
-    variable: str
-    folder: str
-    remove: list[str]
-    token_file: str
-    setup: str
-
-
-def _receiver_filename(name: str) -> str:
-    if name == "." or ".." in name:
-        raise ValueError("receiver PID files must be plain file names")
-    return name
-
-
-ReceiverFilename = Annotated[str, Field(pattern=r"^[^/\\:\x00-\x1f]+$"), AfterValidator(_receiver_filename)]
-
-
-class ChannelPairing(SettingsModel):
-    label: Text
-    steps: list[Text] = Field(min_length=1)
-
-
-class ChannelTool(SettingsModel):
-    attach: list[str]
-    prompt_separator: Optional[Text] = None
-    plugin_folder: Optional[Text] = None
-    state: Optional[ChannelState] = None
-    receiver_pid_file: Optional[ReceiverFilename] = None
-    pairing: Optional[ChannelPairing] = None
-    listener: bool = False
-    command: Optional[Text] = None
-
-
-class ChannelDescriptor(SettingsModel):
-    schema_version: SchemaVersion
-    id: Name
-    state: Optional[ChannelState] = None
-    _tools: dict[str, ChannelTool] = PrivateAttr(default_factory=dict)
-
-    @property
-    def tools(self) -> dict[str, ChannelTool]:
-        return self._tools
-
-    @property
-    def pairing_tool(self) -> str | None:
-        return next((name for name, ref in self.tools.items() if ref.pairing), None)
-
-    @property
-    def pairing(self) -> ChannelPairing | None:
-        return self.tools[self.pairing_tool].pairing if self.pairing_tool else None
-
-    @property
-    def receiver_pid_files(self) -> dict[str, str]:
-        return {name: ref.receiver_pid_file for name, ref in self.tools.items() if ref.receiver_pid_file}
-
-    @property
-    def states(self) -> dict[str, ChannelState]:
-        return {name: state for name, ref in self.tools.items() if (state := ref.state or self.state)}
-
-
-# Tool descriptor patterns use look-ahead, which needs Python's regular expressions.
+# Tool descriptor patterns use look-ahead, which needs Python regular expressions.
 class ToolModel(SettingsModel):
     model_config = ConfigDict(regex_engine="python-re")
 
@@ -474,10 +385,13 @@ class JsonListing(ToolModel):
     required_fields: dict[Text, Text] = Field(default_factory=dict)
 
 
+PluginManifestPath = Annotated[str, Field(pattern=rf"^{NO_PARENT}[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*$")]
+
+
 class Plugin(ToolModel):
     default_config_dir: Optional[Annotated[str, Field(pattern=rf"^{NO_PARENT}~/[^:]+$")]] = None
     installed_root: Optional[Annotated[str, Field(pattern=rf"^(?![/\\]|[A-Za-z]:|~[/\\]){NO_PARENT}.+$")]] = None
-    manifest_path: Annotated[str, Field(pattern=rf"^{NO_PARENT}[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*$")] = "plugin.json"
+    manifest_path: PluginManifestPath = "plugin.json"
     root_env: EnvironmentName | None = None
     marketplace_add: list[str]
     marketplace_add_ref: list[str]
@@ -497,13 +411,16 @@ class CatalogHooks(ToolModel):
     # Lifecycle commands read catalogs from other Legion releases.
     model_config = ConfigDict(extra="ignore")
     hint: str
+    approval_manifest: PluginManifestPath | None = None
 
 
 class Hooks(CatalogHooks):
     model_config = ConfigDict(extra="forbid")
+    approve: str = Field(default="", description='How the owner approves the hooks, in the words that follow "Approve Legion\'s hooks".')
     rules_file: Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]*\.md$")] | None = None
     import_prefix: Text | None = None
-    thread_evidence: Annotated[list[Text], Field(min_length=3, max_length=3, description="Launch thread for resume and inbox nudges (event field, matching value, and ID field).")] | None = None
+    expands_rule_imports: bool = False
+    thread_evidence: Annotated[list[Text], Field(min_length=3, max_length=3, description="Conversation evidence (event field, matching values separated by |, and ID field).")] | None = None
     turn_end: Annotated[list[Text], Field(min_length=2, max_length=2, description="Event field and matching value.")] | None = None
 
 
@@ -585,13 +502,18 @@ class InstallRecipe(ToolModel):
 
 class Install(InstallRecipe):
     hint: str
-    container: bool = False
-    ssh_systems: UniqueItems[list[WorkerSystem]] = Field(default_factory=list)
 
 
-class OverseerNameArgs(ToolModel):
-    arguments: Annotated[list[str], Field(min_length=1, description="Overseer session naming arguments. Replace {name} in each argument with the display name.")]
-    on_resume: bool = False
+class OverseerRole(ToolModel):
+    script: Annotated[str, Field(pattern=r"^[a-z][a-z0-9_]*\.py$")]
+    options: Annotated[str, Field(pattern=r"^[a-z][a-z0-9.-]*\.json$")]
+    capabilities: UniqueItems[list[Literal["start", "wake"]]]
+
+
+class MemberRole(ToolModel):
+    script: Annotated[str, Field(pattern=r"^[a-z][a-z0-9_]*\.py$")]
+    options: Annotated[str, Field(pattern=r"^[a-z][a-z0-9.-]*\.json$")]
+    capabilities: UniqueItems[list[Literal["container", "ssh-windows", "ssh-linux", "ssh-macos"]]]
 
 
 class MemberResume(ToolModel):
@@ -612,40 +534,21 @@ class IdentityEnvironment(ToolModel):
     guest_defaults: dict[EnvironmentName, str] = Field(default_factory=dict)
 
 
-_PROFILE_FIELDS = ("config_env", "overseer_args", "inbox_queue_args", "overseer_name_args", "member_resume", "allow_rules", "account_settings")
-
-
-def _tool_schema(schema: JsonSchemaValue, model: type[SettingsModel]) -> None:
-    _settings_schema(schema, model)
-    schema["allOf"] = [{"if": {"properties": {"roles": {"contains": {"const": "overseer"}}}}, "then": {"required": ["overseerArgs"]}}]
-    schema["if"] = {"required": ["plugin"]}
-    schema["then"] = {"required": ["configEnv"]}
-    schema["else"] = {
-        "properties": {
-            **dict.fromkeys(map(to_camel, _PROFILE_FIELDS), False),
-            "identityEnvironment": {"properties": {"configVariable": False, "directory": False}},
-            "loginFiles": {"maxProperties": 0},
-            "foundry": {"type": "null"},
-        }
-    }
-
-
 class ToolDescriptor(ToolModel):
-    model_config = ConfigDict(json_schema_extra=_tool_schema)
-
     schema_version: SchemaVersion
     id: Name
+    mcp_client_aliases: list[Text] = Field(default_factory=list)
     display_name: Text | None = None
+    account_color: Annotated[str, Field(pattern=r"^#[0-9a-fA-F]{6}$")] | None = None
+    account_color_16: Annotated[str, Field(pattern=r"^(bright_)?(black|red|green|yellow|blue|magenta|cyan|white)$")] | None = None
     command: Executable
-    config_env: EnvironmentName | None = None
+    config_env: EnvironmentName
     signin_args: list[str]
     login_files: dict[Literal["ready", "link"], Annotated[str, Field(pattern=r"^\.?[A-Za-z0-9][A-Za-z0-9_.-]*$")]]
     local_login_file_only_on: UniqueItems[list[WorkerSystem]] = Field(default_factory=list, description="Host systems where loginFiles.ready is the only sign-in store.")
     foundry: Optional[Foundry]
-    roles: Annotated[UniqueItems[list[Literal["overseer", "member"]]], Field(min_length=1, description="Roles the tool supports. The overseer role also needs overseerArgs.")]
-    overseer_args: list[str] = Field(default_factory=list)
-    inbox_queue_args: list[str] = Field(default_factory=list)
-    overseer_name_args: Optional[OverseerNameArgs] = None
+    overseer: OverseerRole | None = None
+    member: MemberRole | None = None
     member_resume: Optional[MemberResume] = None
     minimum_member_version: Optional[Text] = None
     version_banner: Optional[Annotated[str, Field(pattern=r"\{version\}", json_schema_extra={"format": "regex"}), AfterValidator(_version_banner)]] = None
@@ -653,28 +556,22 @@ class ToolDescriptor(ToolModel):
     identity_environment: Optional[IdentityEnvironment] = None
     allow_rules: Optional[UniqueItems[list[Text]]] = None
     account_settings: Optional[dict[str, dict[str, str]]] = None
-    plugin: Plugin | None = None
+    plugin: Plugin
     hooks: Hooks
     install: Install
 
-    @model_validator(mode="after")
-    def _plugin_fields(self) -> Self:
-        if self.plugin is None:
-            for name in _PROFILE_FIELDS:
-                if name in self.model_fields_set:
-                    raise ValueError(f"{to_camel(name)} requires a plugin")
-            if self.login_files or self.foundry is not None:
-                raise ValueError("tools without a plugin require empty loginFiles and null foundry")
-            if (policy := self.identity_environment) and (policy.config_variable or policy.directory):
-                raise ValueError("tools without a plugin cannot configure an identity directory")
-        elif self.config_env is None:
-            raise ValueError("a plugin requires configEnv")
-        return self
+    @field_validator("account_color", "account_color_16", mode="wrap")
+    @classmethod
+    def _optional_color(cls, value: object, validate: ValidatorFunctionWrapHandler) -> str | None:
+        try:
+            return validate(value)
+        except ValidationError:
+            return None
 
     @model_validator(mode="after")
-    def _overseer_needs_arguments(self) -> Self:
-        if "overseer" in self.roles and "overseer_args" not in self.model_fields_set:
-            raise ValueError("a tool with the overseer role needs overseerArgs")
+    def _check_tool_requirements(self) -> Self:
+        if self.overseer is None and self.member is None:
+            raise ValueError("a tool needs an overseer or member section")
         if self.local_login_file_only_on and "ready" not in self.login_files:
             raise ValueError("localLoginFileOnlyOn needs a loginFiles.ready entry")
         return self
@@ -684,7 +581,7 @@ class ToolDescriptor(ToolModel):
         return self.display_name or self.id
 
     def can_lead(self, placement: Placement) -> bool:
-        return placement == "local" and "overseer" in self.roles
+        return placement == "local" and self.overseer is not None and "start" in self.overseer.capabilities
 
     @property
     def presence_only(self) -> bool:
@@ -708,20 +605,10 @@ class PluginPin(ToolModel):
     commit: Annotated[str, Field(pattern=r"^[0-9a-f]{40}$")]
 
 
-class CatalogWorker(ToolModel):
-    id: Name
-    command: Executable
-
-
 class ToolsCatalog(ToolModel):
     schema_version: SchemaVersion
-    entries: list[CatalogTool | CatalogWorker] = Field(alias="tools")
+    tools: list[CatalogTool]
     wiki: Optional[PluginPin] = None
-
-    @property
-    def tools(self) -> list[CatalogTool]:
-        # Only plugin tools participate in installation and maintenance.
-        return [entry for entry in self.entries if isinstance(entry, CatalogTool)]
 
 
 class HelpersCatalog(RootModel[dict[Name, InstallRecipe]]):

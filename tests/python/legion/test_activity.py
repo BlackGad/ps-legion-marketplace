@@ -3,6 +3,7 @@ import os
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -10,8 +11,32 @@ import pytest
 import test_dispatch
 from app_fakes import make_link
 from click.testing import CliRunner
-from launch_fakes import authorize
+from launch_fakes import authorize, fixture_caller
+from legion.cli import main
+from legion.core._run import RunResult
+from legion.services.dispatch import DispatchError, _admit, close_dispatch
+from legion.services.repository import _guard, _repository
+from legion.services.repository._repository import RepositoryError
+from legion.services.status._remember import remember
+from legion.services.stores import Stores
+from legion.services.strategy import (
+    StrategyError,
+    _read,
+    _publishing,
+    _safe_files,
+    backlog_list,
+    backlog_show,
+    goals_list,
+    goals_show,
+)
+from legion.services.strategy._write_inputs import Target
+from legion.services.strategy import _activity as activity
+from legion.services.strategy import (
+    activity as read_log,
+)
 from strategy_fixtures import (
+    SMALL_COUNTER,
+    SMALL_ORDER,
     DOCS,
     GOAL,
     ITEM_ONE,
@@ -19,9 +44,11 @@ from strategy_fixtures import (
     POLISH,
     REVIEW,
     SIDE,
+    item,
     seed,
     write_json,
     write_scaffold,
+    write_strategy,
 )
 from test_strategy_writes import (
     IDEA,
@@ -32,24 +59,6 @@ from test_strategy_writes import (
     mcp_write,
     review_move,
 )
-
-from legion.cli import main
-from legion.core._run import RunResult
-from legion.services.dispatch import DispatchError, _admit, close_dispatch
-from legion.services.repository import _guard, _repository
-from legion.services.repository._repository import RepositoryError
-from legion.services.status._remember import remember
-from legion.services.strategy import (
-    StrategyError,
-    Target,
-    activity as read_log,
-    backlog_list,
-    backlog_show,
-    goals_list,
-    goals_show,
-    write,
-)
-from legion.services.strategy import _activity as activity, _read, _write
 
 TAG = "hp5ydxf1da"
 LATER = "hp5ydxf1db"
@@ -66,6 +75,7 @@ def local(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     repo = tmp_path / "repo"
     repo.mkdir()
     (repo / ".git").mkdir()
+    monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path))
     (repo / STATE).mkdir(parents=True)
     write_scaffold(repo)
     authorize(repo, monkeypatch)
@@ -77,7 +87,8 @@ def local(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
         return RunResult(exit_code=0, output=output, error="", timed_out=False)
 
     monkeypatch.setattr(_repository, "run_command", git_boundary)
-    monkeypatch.setattr(_write, "run_command", git_boundary)
+    monkeypatch.setattr(_publishing, "run_command", git_boundary)
+    monkeypatch.setattr(_safe_files, "run_command", git_boundary)
     return repo
 
 
@@ -109,7 +120,7 @@ def pend(repo: Path, *, tag: str = LATER, what: str = "goals: update") -> None:
 
 def add_note(repo: Path) -> str | None:
     with _guard.guard(repo) as guard:
-        return activity.note(repo, repo.parent / "home", guard, "dispatch: started run-1", "codex-a")
+        return activity.note(repo, guard, "dispatch: started run-1", "codex-a")
 
 
 def test_note_appends_entry_with_empty_files(local: Path) -> None:
@@ -136,7 +147,7 @@ def test_note_is_skipped_while_write_is_pending(local: Path) -> None:
     before = (local / LOG).read_bytes()
     assert add_note(local) is None
     assert (local / LOG).read_bytes() == before
-    assert activity.repair(local, local.parent) == f"repaired: write {recorded['tag']} was already complete"
+    assert activity.repair(local, Stores(local.parent), fixture_caller(local.parent)) == f"repaired: write {recorded['tag']} was already complete"
 
 
 @pytest.mark.parametrize("linked", [True, False])
@@ -203,9 +214,9 @@ def test_member_public_calls_append_nothing(orchestrated_repo: test_dispatch.Dis
     with pytest.raises(DispatchError, match="a member cannot dispatch another member"):
         bench.admit("run-1")
     with pytest.raises(DispatchError, match="a member cannot close a dispatch"):
-        close_dispatch(bench.home, "run-1")
+        close_dispatch(Stores(bench.home), "run-1", fixture_caller(bench.home))
     with pytest.raises(RepositoryError, match="Legion members cannot save shared memory"):
-        remember(bench.repo, bench.home, "Use short summaries", "team")
+        remember(bench.repo, Stores(bench.home), "Use short summaries", "team", fixture_caller(bench.home))
     assert (bench.repo / LOG).read_bytes() == before
 
 
@@ -310,13 +321,13 @@ def test_hand_edit_gets_one_outside_entry(local: Path) -> None:
     assert entries(local)[-1] == {"tag": tag, "by": "", "what": "changed outside Legion", "files": ["a.md", "b.md"]}
 
 
-def test_first_handoff_creation_is_logged_as_outside_edit(local: Path) -> None:
+def test_new_history_file_is_logged_as_outside_edit(local: Path) -> None:
     scan(local)
-    (local / STATE / "handoff").mkdir()
-    (local / STATE / "handoff" / "codex-a.md").write_bytes(b"first")
+    (local / STATE / "history").mkdir(exist_ok=True)
+    (local / STATE / "history" / "codex-a.md").write_bytes(b"first")
     scan(local)
     assert entries(local)[-1]["what"] == "changed outside Legion"
-    assert entries(local)[-1]["files"] == ["handoff/codex-a.md"]
+    assert entries(local)[-1]["files"] == ["history/codex-a.md"]
     assert entries(local)[-1]["by"] == ""
 
 
@@ -341,7 +352,7 @@ def test_scan_does_not_follow_nested_links(local: Path) -> None:
 
 
 def test_write_logs_entry_with_commit_subject_and_guardian(local: Path) -> None:
-    result = write(local, "backlog", "add", IDEA["item"], intent=IDEA["intent"], tags={}, home=local.parent)
+    result = write_strategy(local, "backlog", "add", IDEA["item"], intent=IDEA["intent"], tags={}, home=local.parent, caller=fixture_caller(local.parent))
     item = result["item"]
     assert isinstance(item, dict)
     identifier = item["id"]
@@ -356,7 +367,7 @@ def test_write_logs_entry_with_commit_subject_and_guardian(local: Path) -> None:
 def test_skip_write_appends_nothing(local: Path) -> None:
     scan(local)
     before = store(local, HEAD), store(local)
-    assert write(local, "goals", "reorder", target=Target(kind="goal", order=[]), tags={}, home=local.parent)["skip"] == "already done"
+    assert write_strategy(local, "goals", "reorder", target=Target(kind="goal", order=[]), tags={}, home=local.parent, caller=fixture_caller(local.parent))["skip"] == "already done"
     assert (store(local, HEAD), store(local)) == before
 
 
@@ -369,7 +380,7 @@ def test_repair_retags_listed_files_and_keeps_other_tags(local: Path, monkeypatc
     (local / STATE / "a.md").write_bytes(b"reconciled")
     (local / STATE / "gone.md").unlink()
     authorize(local, monkeypatch, "b")  # Another Guardian than the interrupted writer repairs.
-    assert activity.repair(local, local.parent) == "repaired: 2 files retagged"
+    assert activity.repair(local, Stores(local.parent), fixture_caller(local.parent)) == "repaired: 2 files retagged"
     assert entries(local)[-1]["what"] == "repaired by hand"
     assert entries(local)[-1]["by"] == "guardian-b"
     assert files(local)["a.md"]["tag"] > before["a.md"]["tag"]
@@ -383,7 +394,7 @@ def test_repair_after_log_saved_only_clears_pending(local: Path) -> None:
     before = (local / LOG).read_bytes()
     tag = entries(local)[-1]["tag"]
     pend(local, tag=tag)
-    assert activity.repair(local, local.parent) == f"repaired: write {tag} was already complete"
+    assert activity.repair(local, Stores(local.parent), fixture_caller(local.parent)) == f"repaired: write {tag} was already complete"
     assert (local / LOG).read_bytes() == before
     assert store(local, HEAD) == {"last": tag, "pending": None}
 
@@ -391,18 +402,18 @@ def test_repair_after_log_saved_only_clears_pending(local: Path) -> None:
 def test_repair_with_temp_lost_during_pending_restarts_log(local: Path) -> None:
     (local / STATE / "b.md").write_bytes(b"b")
     pend(local)
-    activity.repair(local, local.parent)
+    activity.repair(local, Stores(local.parent), fixture_caller(local.parent))
     assert entries(local)[0]["what"] == "log started"
     assert files(local)["b.md"]["tag"] > LATER
     assert store(local, HEAD)["pending"] is None
 
 
 def test_repair_without_pending_skips(local: Path) -> None:
-    assert activity.repair(local, local.parent) == "skip: repair (already done)"
+    assert activity.repair(local, Stores(local.parent), fixture_caller(local.parent)) == "skip: repair (already done)"
     assert not (local / HEAD).exists()
     scan(local)
     before = store(local, HEAD), store(local)
-    assert activity.repair(local, local.parent) == "skip: repair (already done)"
+    assert activity.repair(local, Stores(local.parent), fixture_caller(local.parent)) == "skip: repair (already done)"
     assert (store(local, HEAD), store(local)) == before
 
 
@@ -416,7 +427,7 @@ def test_readable_head_behind_log_still_allows_a_new_tag(local: Path, monkeypatc
     tag = entries(local)[-1]["tag"]
     set_head(local, last="")
     monkeypatch.setattr(time, "time_ns", lambda: 0)
-    write(local, "backlog", "add", IDEA["item"], intent=IDEA["intent"], tags={}, home=local.parent)
+    write_strategy(local, "backlog", "add", IDEA["item"], intent=IDEA["intent"], tags={}, home=local.parent, caller=fixture_caller(local.parent))
     assert entries(local)[-1]["tag"] > tag
 
 
@@ -448,32 +459,44 @@ def test_repair_explains_which_evidence_to_restore_or_remove(local: Path) -> Non
     (local / HEAD).unlink()
     (local / LOG).write_bytes(b"{")
     with pytest.raises(StrategyError, match=r"restore head\.json.*remove.*activity\.json"):
-        activity.repair(local, local.parent)
+        activity.repair(local, Stores(local.parent), fixture_caller(local.parent))
     assert not (local / HEAD).exists()
     assert (local / LOG).read_bytes() == b"{"
 
 
-def test_unreadable_head_refuses_writes_and_repair_uses_its_date(local: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("dirty", [False, True])
+def test_unreadable_head_rebuilds_only_with_clean_state(local: Path, monkeypatch: pytest.MonkeyPatch, dirty: bool) -> None:
     head = local / HEAD
     head.parent.mkdir()
     head.write_bytes(b"bad")
     date = 1797499800000000000
     os.utime(head, ns=(date, date))
     monkeypatch.setattr(time, "time_ns", lambda: 0)
-    with pytest.raises(StrategyError, match="tag record is missing or unreadable; run legion repair"):
-        write(local, "backlog", "add", IDEA["item"], intent=IDEA["intent"], tags={}, home=local.parent)
-    activity.repair(local, local.parent)
-    assert int(store(local, HEAD)["last"], 36) > 1797499801000000
+    if dirty:
+        run_command = _repository.run_command
+
+        def git_boundary(command: str, arguments: list[str], **options: Any) -> RunResult:
+            if "status" in arguments:
+                return RunResult(exit_code=0, output="?? owner.md\0", error="", timed_out=False)
+            return run_command(command, arguments, **options)
+
+        monkeypatch.setattr(_repository, "run_command", git_boundary)
+        with pytest.raises(StrategyError, match="tag record is missing or unreadable; run legion repair"):
+            write_strategy(local, "backlog", "add", IDEA["item"], intent=IDEA["intent"], tags={}, home=local.parent, caller=fixture_caller(local.parent))
+        assert head.read_bytes() == b"bad"
+    else:
+        scan(local)
+        assert int(store(local, HEAD)["last"], 36) > 1797499801000000
 
 
 def test_repair_refuses_member_and_caller_without_a_guardian_launch(local: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("LEGION_ROLE", "member")
     with pytest.raises(StrategyError, match="Legion members cannot repair"):
-        activity.repair(local, local.parent)
+        activity.repair(local, Stores(local.parent), fixture_caller(local.parent))
     monkeypatch.delenv("LEGION_ROLE")
     monkeypatch.setenv("LEGION_LAUNCH_ID", "b" * 32)
     with pytest.raises(StrategyError, match="no Guardian launch for"):
-        activity.repair(local, local.parent)
+        activity.repair(local, Stores(local.parent), fixture_caller(local.parent))
     assert not (local / HEAD).exists()
     assert not (local / LOG).exists()
 
@@ -498,7 +521,7 @@ def test_repair_refuses_linked_worktree(tmp_path: Path, monkeypatch: pytest.Monk
     linked = tmp_path / "linked"
     git(repo, "worktree", "add", "--quiet", str(linked))
     with pytest.raises(StrategyError, match="repair runs only in the main checkout"):
-        activity.repair(linked, tmp_path)
+        activity.repair(linked, Stores(tmp_path), fixture_caller(tmp_path))
     assert not (linked / LOG).exists()
     assert not (repo / HEAD).exists()
 
@@ -541,7 +564,7 @@ def test_snapshot_mismatch_stops_before_pending(tmp_path: Path, monkeypatch: pyt
     data = json.loads(path.read_bytes())
     data["title"] = "Updated"
     with pytest.raises(StrategyError, match="changed between scan and write; try again"):
-        write(repo, "goals", "set", data, target=Target(kind="milestone"), tags=seen, home=tmp_path)
+        write_strategy(repo, "goals", "set", data, target=Target(kind="milestone"), tags=seen, home=tmp_path, caller=fixture_caller(tmp_path))
     assert store(repo, HEAD)["pending"] is None
     assert path.read_bytes().endswith(b"\n")
 
@@ -557,7 +580,7 @@ def test_missing_head_rebuilds_from_clean_checkout(tmp_path: Path, monkeypatch: 
     if log_lost:
         (repo / LOG).unlink()
     monkeypatch.setattr(time, "time_ns", lambda: 0)
-    assert write(repo, "backlog", "add", IDEA["item"], intent=IDEA["intent"], tags={}, home=tmp_path)["item"]
+    assert write_strategy(repo, "backlog", "add", IDEA["item"], intent=IDEA["intent"], tags={}, home=tmp_path, caller=fixture_caller(tmp_path))["item"]
     assert store(repo, HEAD)["last"] > tag
 
 
@@ -596,9 +619,9 @@ def test_lost_head_repair_requires_a_clean_state_checkout(tmp_path: Path, monkey
     (repo / HEAD).unlink()
     (repo / STATE / "owner.md").write_text("owner text", encoding="utf-8")
     with pytest.raises(StrategyError, match="tag record is missing or unreadable; run legion repair"):
-        write(repo, "backlog", "add", IDEA["item"], intent=IDEA["intent"], tags={}, home=tmp_path)
+        write_strategy(repo, "backlog", "add", IDEA["item"], intent=IDEA["intent"], tags={}, home=tmp_path, caller=fixture_caller(tmp_path))
     with pytest.raises(StrategyError, match=r"commit or restore .*owner\.md first"):
-        activity.repair(repo, tmp_path)
+        activity.repair(repo, Stores(tmp_path), fixture_caller(tmp_path))
     assert not (repo / HEAD).exists()
 
 
@@ -625,6 +648,49 @@ def tag_of(repo: Path) -> str:
     return store(repo, HEAD)["last"]
 
 
+def test_lists_count_the_tasks_of_finished_milestones(local: Path) -> None:
+    seeded(local)
+    folder = f"goals/{GOAL}/milestones/{DOCS}"
+    state = local / ".legion/state"
+    write_json(state / folder / "milestone.json", item(DOCS, "Publish guide", "dropped", goalId=GOAL))
+    for number, status in (("1", "done"), ("2", "done"), ("2.1", "dropped"), ("3", "done")):
+        write_json(state / folder / "tasks" / f"{number}.json", item(number, f"Task {number}", status, goalId=GOAL, milestoneId=DOCS))
+    (state / folder / "tasks/1.md").write_text("> Keep it.\n", encoding="utf-8")
+
+    report = goals_list(local)
+    milestone = next(entry for entry in report.goals[0].milestones or [] if entry.id == DOCS)
+    assert milestone.tasks is None
+    assert milestone.task_counts == {"done": 3, "dropped": 1}
+    assert not any(name.startswith(f"{folder}/tasks/") for name in report.tags)
+    exact = goals_show(local, DOCS)
+    assert exact.goal
+    assert exact.goal.milestones
+    [shown] = exact.goal.milestones
+    assert shown.queue == "dropped"
+    assert len(shown.tasks or []) == 4
+    assert set(exact.tags) == {f"goals/{GOAL}/goal.json", f"goals/{GOAL}/milestones/order.json", *[name for name in goals_show(local, GOAL).tags if name.startswith(f"{folder}/")]}
+    assert f"{folder}/tasks/1.md" in exact.tags
+
+
+def test_open_tasks_in_a_finished_milestone_remain_visible(local: Path) -> None:
+    seeded(local)
+    folder = f"goals/{GOAL}/milestones/{REVIEW}"
+    write_json(local / STATE / folder / "milestone.json", item(REVIEW, "Review", "done", goalId=GOAL))
+
+    listed = goals_list(local)
+    shown = goals_show(local, GOAL)
+    assert shown.goal
+    for goal in (listed.goals[0], shown.goal):
+        milestone = next(entry for entry in goal.milestones or [] if entry.id == REVIEW)
+        [task] = milestone.tasks or []
+        assert (task.id, task.status) == ("1", "planned")
+        assert milestone.task_counts is None
+    assert f"{folder}/tasks/1.json" in listed.tags
+    summary, _, tags, _ = activity.strategy_brief(local)
+    assert f"{folder}/tasks/1.json" in tags
+    assert summary.waiting == ["CI"]
+
+
 def test_goals_list_tags_cover_items_and_orders(local: Path) -> None:
     seeded(local)
     tag = tag_of(local)
@@ -632,6 +698,8 @@ def test_goals_list_tags_cover_items_and_orders(local: Path) -> None:
     milestones = f"goals/{GOAL}/milestones"
     expected = {
         "goals/order.json": tag,
+        SMALL_COUNTER: "none",
+        SMALL_ORDER: "none",
         f"goals/{GOAL}/goal.json": tag,
         f"goals/{SIDE}/goal.json": tag,
         f"{milestones}/order.json": tag,
@@ -665,7 +733,8 @@ def test_goal_show_tags_cover_folder_including_hidden_tasks(local: Path) -> None
     }
     assert report.tags[folder + "notes.md"] == tag_of(local) != report.tags[folder + "goal.json"]
     assert report.tags[f"{folder}milestones/{POLISH}/tasks/order.json"] == "none"
-    assert all(name.startswith(folder) for name in report.tags)
+    assert report.tags["goals/order.json"] == goals_list(local).tags["goals/order.json"]
+    assert all(name.startswith(folder) or name == "goals/order.json" for name in report.tags)
 
 
 def test_backlog_show_tags_item_and_companion(local: Path) -> None:
@@ -717,7 +786,7 @@ def test_member_read_writes_nothing(local: Path, monkeypatch: pytest.MonkeyPatch
 
 def test_write_result_returns_changed_file_tags(local: Path) -> None:
     scan(local)
-    result = write(local, "backlog", "add", IDEA["item"], intent=IDEA["intent"], tags={}, home=local.parent)
+    result = write_strategy(local, "backlog", "add", IDEA["item"], intent=IDEA["intent"], tags={}, home=local.parent, caller=fixture_caller(local.parent))
     item = result["item"]
     assert isinstance(item, dict)
     identifier = item["id"]
@@ -729,8 +798,9 @@ def test_write_result_returns_changed_file_tags(local: Path) -> None:
 @pytest.mark.integration
 def test_write_result_omits_removed_files(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     repo = make_repo(tmp_path, "shared", monkeypatch)
-    item = backlog_show(repo, ITEM_ONE).items[0].model_dump(by_alias=True, exclude_none=True)
-    written = write(repo, "backlog", "close", item, why="done", tags=backlog_show(repo, ITEM_ONE).tags | backlog_list(repo).tags, home=tmp_path)
+    entry = backlog_show(repo, ITEM_ONE).items[0].model_dump(by_alias=True, exclude_none=True)
+    tags = backlog_show(repo, ITEM_ONE).tags | backlog_list(repo).tags
+    written = write_strategy(repo, "backlog", "move", {**entry, "status": "dropped"}, why="done", tags=tags, home=tmp_path, caller=fixture_caller(tmp_path))
     tags = written["tags"]
     assert isinstance(tags, dict)
     assert f"backlog/{ITEM_ONE}.json" not in tags
@@ -868,9 +938,10 @@ def test_activity_tool_returns_the_log_through_mcp(tmp_path: Path, monkeypatch: 
 
 
 @pytest.fixture
-def busy(local: Path) -> Iterator[Path]:
-    # Another process holds the repository guard; this call gives up quickly.
+def busy(local: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
+    # Keep the real lock contention, but report it on the first acquire attempt.
     with _guard.guard(local):
+        monkeypatch.setattr(_guard, "guard", partial(_guard.guard, timeout=0))
         yield local
 
 
@@ -922,7 +993,7 @@ def test_unborn_branch_is_not_a_failure(tmp_path: Path) -> None:
     (repo / STATE).mkdir(parents=True, exist_ok=True)
     git(repo, "add", "--", ".legion/configuration", ".legion/scripts")
     report = goals_list(repo)
-    assert (report.tags, report.interrupted) == ({"goals/order.json": "none"}, None)
+    assert (report.tags, report.interrupted) == ({"goals/order.json": "none", SMALL_COUNTER: "none", SMALL_ORDER: "none"}, None)
     assert store(repo, HEAD) == {"last": entries(repo)[0]["tag"], "pending": None}
     # Unsaved state files keep a lost head from being rebuilt, but the read still answers.
     seed(repo)
@@ -945,7 +1016,7 @@ def test_only_a_confirmed_missing_branch_ref_means_no_trailers(local: Path, monk
         with pytest.raises(StrategyError, match="could not read strategy tags from Git"):
             goals_list(local)
     else:
-        assert goals_list(local).tags == {"goals/order.json": "none"}
+        assert goals_list(local).tags == {"goals/order.json": "none", SMALL_COUNTER: "none", SMALL_ORDER: "none"}
 
 
 def test_scaffold_files_that_git_does_not_track_never_enter_the_guard(busy: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -985,7 +1056,7 @@ def test_read_that_waited_through_a_dismiss_stays_untagged_and_writes_nothing(di
 
 
 def test_activity_that_waited_through_a_dismiss_is_refused_and_writes_nothing(dismissed_while_waiting: Path) -> None:
-    with pytest.raises(StrategyError, match="this repository is not orchestrated"):
+    with pytest.raises(StrategyError, match=r"This folder has no usable \.legion setup\. In a Git repository, legion repository setup creates it\."):
         read_log(dismissed_while_waiting, TAG)
     assert not (dismissed_while_waiting / HEAD).exists()
     assert not (dismissed_while_waiting / LOG).exists()

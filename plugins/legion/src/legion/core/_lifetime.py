@@ -127,12 +127,12 @@ def own(
         stdout=stdout,
         stderr=stderr,
         start_new_session=sys.platform != "win32",
-        creationflags=_run._CREATE_SUSPENDED if sys.platform == "win32" else 0,
+        creationflags=_run.CREATE_SUSPENDED if sys.platform == "win32" else 0,
     )
     owned = OwnedProcess(process)
     try:
         if sys.platform == "win32":
-            owned._job = _run._windows_job(process.pid, kill_on_close=True)
+            owned._job = _run.windows_job(process.pid, kill_on_close=True)
         elif sys.platform == "darwin":
             with suppress(psutil.NoSuchProcess):
                 owned._seen.add(psutil.Process(process.pid))
@@ -149,7 +149,7 @@ def own(
                     end_and_confirm(owned)
             finally:
                 if owned._job is not None:
-                    _run._close_job(owned._job)
+                    _run.close_job(owned._job)
         for stream in (process.stdin, process.stdout, process.stderr):
             if stream is not None:
                 stream.close()

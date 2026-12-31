@@ -35,9 +35,12 @@ def test_client_manifest_paths() -> None:
     copilot = read_json(PLUGIN / "plugin.json")
     assert [manifest["name"] for manifest in (claude, codex, copilot)] == ["legion"] * 3
     assert codex["skills"] == "./skills/"
-    assert codex["hooks"] == "./hooks/hooks.json"
+    assert codex["hooks"] == "./hooks/codex-hooks.json"
     assert copilot["skills"] == "skills/"
     assert copilot["hooks"] == "hooks/copilot-hooks.json"
+    assert copilot["extensions"] == "extensions/"
+    assert (PLUGIN / copilot["extensions"] / "legion-letters/extension.mjs").is_file()
+    assert all("extensions" not in manifest for manifest in (claude, codex))
 
 
 @pytest.mark.parametrize("folder", sorted(path for path in SKILLS.iterdir() if path.is_dir()), ids=lambda path: path.name)
@@ -55,14 +58,43 @@ def test_skill_name_and_frontmatter(folder: Path) -> None:
 def test_hook_commands_use_the_required_root_and_format() -> None:
     # Pin the full command strings because Codex records trust for the configured hook.
     neutral = read_json(PLUGIN / "hooks/copilot-hooks.json")["hooks"]["sessionStart"][0]
-    shared = read_json(PLUGIN / "hooks/hooks.json")["hooks"]["SessionStart"][0]["hooks"][0]
+    codex = read_json(PLUGIN / "hooks/codex-hooks.json")["hooks"]
+    claude = read_json(PLUGIN / "hooks/hooks.json")["hooks"]
+    assert set(codex) == {"SessionStart", "UserPromptSubmit", "Interrupt", "Stop"}
+    assert set(claude) == {"SessionStart", "UserPromptSubmit", "StopFailure", "Interrupt", "Stop", "FileChanged", "SessionEnd"}
+    for event in codex:
+        assert len(codex[event]) == 1
+        [original] = claude[event][0]["hooks"]
+        shared = {key: value.replace("CLAUDE_PLUGIN_ROOT", "PLUGIN_ROOT") if isinstance(value, str) else value for key, value in original.items()}
+        # Codex gives an Interrupt hook at most 3 seconds.
+        if event in ("UserPromptSubmit", "Interrupt"):
+            shared["timeout"] = 3
+        assert codex[event][0]["hooks"] == [shared]
+    assert len(claude["SessionStart"]) == 2
+    assert len(claude["Stop"]) == 1
+    [wake] = claude["SessionStart"][1]["hooks"]
+    assert wake["command"].endswith('"${CLAUDE_PLUGIN_ROOT}/hooks/claude-wake.py"')
+    assert "asyncRewake" not in wake
+    assert "commandWindows" not in wake
+    assert claude["SessionEnd"] == [{"hooks": [wake]}]
+    assert claude["FileChanged"] == [{"hooks": [wake | {"asyncRewake": True}]}]
+    assert (PLUGIN / "hooks/claude-wake.py").read_bytes() == (SKILLS / "legion-claude/hooks/claude-wake.py").read_bytes()
+    [start] = codex["SessionStart"][0]["hooks"]
+    for event, state in (("UserPromptSubmit", "turn-start"), ("Interrupt", "turn-end")):
+        [turn] = codex[event][0]["hooks"]
+        # Only the prompt hook runs without making the owner wait.
+        assert turn.get("async", False) is (state == "turn-start")
+        script = 'uv run --no-project --no-python-downloads --offline --quiet --python ">=3.12" "${PLUGIN_ROOT}/hooks/session_start.py" --format '
+        assert turn["command"] == script + state + " || exit 0"
+        assert turn["commandWindows"].endswith(rf'"$env:PLUGIN_ROOT\hooks\session_start.py" --format {state}; exit 0')
+    assert codex["Stop"][0]["hooks"] == [{"type": "command", "command": "legion _turn-end || echo '{}'", "commandWindows": "legion _turn-end; if (-not $?) { '{}' }", "timeout": 5}]
     uv = 'uv run --no-project --no-python-downloads --offline --quiet --python ">=3.12" '
     fallback = "legion: uv or Python 3.12 is missing, so mode detection did not run; run the legion installer. If LEGION_ROLE=member is set, load the legion-member skill."
     fallback_json = json.dumps({"additionalContext": fallback}, separators=(",", ":"))
     assert neutral["powershell"] == uv + rf""""$env:COPILOT_PLUGIN_ROOT\hooks\session_start.py" --format context-json; if (-not $?) {{ '{fallback_json}' }}"""
     assert neutral["bash"] == uv + '"$COPILOT_PLUGIN_ROOT/hooks/session_start.py" --format context-json || echo ' + f"'{fallback_json}'"
-    assert shared["command"] == uv + f'''"${{CLAUDE_PLUGIN_ROOT}}/hooks/session_start.py" --format text || echo "{fallback}"'''
-    assert shared["commandWindows"] == uv + rf""""$env:CLAUDE_PLUGIN_ROOT\hooks\session_start.py" --format text; if (-not $?) {{ '{fallback}' }}"""
+    assert start["command"] == uv + f'''"${{PLUGIN_ROOT}}/hooks/session_start.py" --format text || echo "{fallback}"'''
+    assert start["commandWindows"] == uv + rf""""$env:PLUGIN_ROOT\hooks\session_start.py" --format text; if (-not $?) {{ '{fallback}' }}"""
 
 
 def test_stable_schema_references() -> None:

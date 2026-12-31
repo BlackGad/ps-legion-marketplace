@@ -30,6 +30,23 @@ def selected_home(home: Optional[Path]) -> Optional[Path]:
     return full_path(Path(launched)) if launched else None
 
 
+# The selected home, refused when it names the .legion folder instead of its parent.
+def checked_home(home: Optional[Path]) -> Optional[Path]:
+    path = selected_home(home)
+    if path is None:
+        return None
+    source = "--home" if home is not None else "LEGION_HOME"
+    checked = path
+    if not same_path(path, path.parent / ".legion"):
+        try:
+            checked = resolve_directory(path)
+        except (OSError, RuntimeError):
+            return path
+    if same_path(checked, checked.parent / ".legion") and ((checked / "configuration").is_dir() or footprint_index(checked.parent).is_file()):
+        raise ValueError(f'{source} points to the .legion folder "{checked}". Use its parent "{checked.parent}" instead.')
+    return path
+
+
 # No selected home means the owner's real home.
 def legion_home(home: Optional[Path]) -> Path:
     return home if home is not None else Path.home()
@@ -39,8 +56,12 @@ def settings_path(home: Path) -> Path:
     return home / ".legion" / "configuration" / "personalisation.json"
 
 
+def repositories_folder(home: Path) -> Path:
+    return home / ".legion" / "repos"
+
+
 def repository_notes_path(home: Path, repo: Path) -> Path:
-    return home / ".legion" / "repos" / repo_key(repo) / "notes.md"
+    return repositories_folder(home) / repo_key(repo) / "notes.md"
 
 
 def container_locks(home: Path) -> Path:
@@ -107,6 +128,19 @@ def tree_has_reparse(path: Path) -> bool:
 
 def same_path(left: Path, right: Path) -> bool:
     return os.path.normcase(str(left)) == os.path.normcase(str(right))
+
+
+def hint_needs_home(home: Path, *, explicit: bool = False) -> bool:
+    if explicit:
+        return True
+    try:
+        login = resolve_directory(Path.home())
+        if not same_path(resolve_directory(home), login):
+            return True
+        launched = selected_home(None)
+        return launched is not None and not same_path(resolve_directory(launched), login)
+    except (OSError, RuntimeError):
+        return True
 
 
 def path_contains(value: str, folder: Path, *, separator: str = os.pathsep) -> bool:
@@ -199,17 +233,6 @@ def run_folder(home: Path) -> Path:
     return home / ".legion" / "run"
 
 
-class LinkedGuardiansLockError(ValueError):
-    pass
-
-
-def guardians_lock(home: Path) -> Path:
-    lock = run_folder(home) / "guardians.lock"
-    if not owner_path_safe(lock, home):
-        raise LinkedGuardiansLockError("guardians.lock is linked; use a real file and folder")
-    return lock
-
-
 def dispatch_journal(home: Path) -> Path:
     journal = home / ".legion" / "dispatch.sqlite3"
     if not owner_path_safe(journal, home):
@@ -217,85 +240,17 @@ def dispatch_journal(home: Path) -> Path:
     return journal
 
 
+GUARDIAN_ID_PATTERN = r"[a-z][a-z0-9-]*"
+
+
 def check_guardian_id(guardian: str) -> None:
     # Match the account ID pattern without pulling settings dependencies into the session hook.
-    pattern = r"[a-z][a-z0-9-]*"
-    if not re.fullmatch(pattern, guardian):
-        raise ValueError(f"Guardian id {guardian!r} must match ^{pattern}$")
-
-
-def handoff_path(repo: Path, guardian: str) -> Path:
-    check_guardian_id(guardian)
-    return repo / ".legion" / "state" / "handoff" / f"{guardian}.md"
-
-
-def guardians_folder(home: Path) -> Path:
-    folder = home / ".legion" / "guardians"
-    if not owner_path_safe(folder, home):
-        raise ValueError("guardians is a link; use a real folder")
-    return folder
-
-
-def guardian_profile(home: Path, guardian: str) -> Path:
-    check_guardian_id(guardian)
-    profile = guardians_folder(home) / guardian / "profile.md"
-    if not owner_path_safe(profile, home):
-        raise ValueError(f"{guardian}/profile.md is linked; use a real Guardian folder and profile")
-    return profile
-
-
-# Return valid Guardian IDs and issues with individual records.
-def scan_guardians(home: Path) -> tuple[list[str], list[str]]:
-    try:
-        entries = sorted(guardians_folder(home).iterdir())
-    except FileNotFoundError:
-        return [], []
-    guardians: list[str] = []
-    issues: list[str] = []
-    for entry in entries:
-        try:
-            if not is_reparse(entry) and not entry.is_dir():
-                continue
-            profile = guardian_profile(home, entry.name)
-            if profile.is_file():
-                guardians.append(entry.name)
-            elif profile.is_dir():
-                issues.append(f"{entry.name}/profile.md is a directory")
-            else:
-                issues.append(f"{entry.name}/profile.md is missing")
-        except (OSError, ValueError) as error:
-            issues.append(str(error))
-    return guardians, issues
-
-
-def create_guardian(home: Path, guardian: str, text: str) -> Path:
-    profile = guardian_profile(home, guardian)
-    profile.parent.parent.mkdir(parents=True, exist_ok=True)
-    try:
-        profile.parent.mkdir()
-    except FileExistsError:
-        raise ValueError(f"{guardian} already exists") from None
-    with profile.open("x", encoding="utf-8", newline="\n") as stream:
-        stream.write(text)
-    return profile
+    if not re.fullmatch(GUARDIAN_ID_PATTERN, guardian):
+        raise ValueError(f"Guardian id {guardian!r} must match ^{GUARDIAN_ID_PATTERN}$")
 
 
 def update_cache_path(home: Path) -> Path:
     return home / ".legion" / "temp" / "update.json"
-
-
-def inbox_root(home: Path) -> Path:
-    return home / ".legion" / "inbox"
-
-
-def message_folder(home: Path, guardian: str, channel: str) -> Path:
-    check_guardian_id(guardian)
-    check_guardian_id(channel)
-    return home / ".legion" / "messages" / guardian / channel
-
-
-def channel_folder(folder: str, channel: str, home: Path) -> Path:
-    return full_path(home) / ".legion" / folder / channel
 
 
 # '~/' or '~\' at the start means the legion home root.

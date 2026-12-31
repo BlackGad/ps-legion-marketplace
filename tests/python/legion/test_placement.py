@@ -7,12 +7,10 @@ from pathlib import Path
 
 import pytest
 from dispatch_fakes import JOURNAL_INTENT, reserve
-from launch_fakes import authorize
-from settings_fakes import settings_for
-
+from launch_fakes import authorize, fixture_caller
 from legion.core import _home
 from legion.core._settings_models import Agent, PersonalisationSettings
-from legion.services.channels import _channel
+from legion.services.accounts._accounts import AccountError, require_agent
 from legion.services.dispatch import (
     DispatchError,
     Request,
@@ -20,6 +18,8 @@ from legion.services.dispatch import (
     _security,
     start,
 )
+from legion.services.stores import Stores
+from settings_fakes import settings_for
 
 
 @pytest.mark.parametrize("tool", ["claude", "copilot"])
@@ -44,22 +44,23 @@ def test_container_mount_refuses_overlap_with_any_other_host_profile(tmp_path: P
         _security.container_folder(tmp_path, agent, settings_for(agent, other))
 
 
-def test_channel_account_must_run_locally_even_when_its_folder_is_on_the_host(tmp_path: Path) -> None:
+def test_launch_account_must_run_locally_even_when_its_folder_is_on_the_host(tmp_path: Path) -> None:
     account = {"id": "claude-box", "tool": "claude", "worker": "container", "configDir": str(tmp_path / "profile")}
-    settings = PersonalisationSettings.model_validate({"schemaVersion": 1, "agents": [account], "channels": []})
-    with pytest.raises(_channel.ChannelError, match="runs in a local container"):
-        _channel.require_agent(settings, "claude-box")
+    settings = PersonalisationSettings.model_validate({"schemaVersion": 1, "agents": [account]})
+    with pytest.raises(AccountError, match="runs in a local container"):
+        require_agent(settings, "claude-box")
 
 
 def test_changed_placement_refuses_repeat_and_resume_with_the_same_account_and_folder(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     home = tmp_path / "home"
     repo, worktree, folder = tmp_path / "repo", home / "wt", home / "profile"
     worktree.mkdir(parents=True)
+    (repo / ".legion").mkdir(parents=True)
     authorize(repo, monkeypatch, home=home)
     settings = _home.settings_path(home)
     settings.parent.mkdir(parents=True)
     account = {"id": "claude-a", "tool": "claude", "configDir": str(folder), "worker": "container"}
-    settings.write_text(json.dumps({"schemaVersion": 1, "agents": [account], "channels": []}), encoding="utf-8")
+    settings.write_text(json.dumps({"schemaVersion": 1, "agents": [account]}), encoding="utf-8")
 
     # The existing receipt has the same tool and profile, but ran locally before the account changed.
     fingerprint = ["claude", None, os.path.normcase(str(folder.resolve()))]
@@ -77,11 +78,12 @@ def test_changed_placement_refuses_repeat_and_resume_with_the_same_account_and_f
             "brief": str(worktree / ".legion/temp/brief.md"),
             "report": str(worktree / ".legion/temp/report.md"),
             "account": "claude-a",
-            "mode": "build",
             "intent": JOURNAL_INTENT,
+            "kind": "build",
+            "task": "Task 4 · Journal",
         }
     )
     with pytest.raises(DispatchError, match="exists with other inputs"):
-        start(home, request)
+        start(Stores(home), request, fixture_caller(home))
     with pytest.raises(DispatchError, match="same account, worker and worktree"):
-        start(home, request.model_copy(update={"id": "next", "resume": "earlier"}))
+        start(Stores(home), request.model_copy(update={"id": "next", "resume": "earlier"}), fixture_caller(home))

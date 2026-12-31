@@ -1,45 +1,39 @@
 # Owner communication and session handoff
 
-For a result promised for later, use [pending results](pending-results.md) through collection, action and reporting on every connected channel.
+For a result promised for later, use [pending results](pending-results.md) through collection, action and reporting to the topics that ask for it.
 
-Use [Owner communication](../../legion-personalisation/SKILL.md#owner-communication) for every owner message. Use [legion-personalisation](../../legion-personalisation/SKILL.md) for fields and owner notes, and follow repository workflow before account choices. Report meaningful steps in two to five plain sentences that carry the business meaning: what is done or decided and what happens next, without ids or file names. The evidence (ids, counts, paths) goes in the report file the message points to. For progress, inspect handoff, commits and reports. Follow the [console and channels rule](../../legion-personalisation/SKILL.md#owner-communication) for immediate receipt and follow-up.
+Use [Owner communication](../../legion-personalisation/SKILL.md#owner-communication) for every owner message. Use [legion-personalisation](../../legion-personalisation/SKILL.md) for fields and owner notes, and follow repository workflow before account choices. Report meaningful steps in two to five plain sentences that carry the business meaning: what is done or decided and what happens next, without ids or file names. The evidence (ids, counts, paths) goes in the report file the message points to. For progress, inspect handoff, commits and reports. Follow the [owner communication rules](../../legion-personalisation/SKILL.md#owner-communication) for immediate receipt and follow-up.
 
 A report for the owner includes a small diagram (flow, before and after, or branch state) in a monospace block when it makes a problem or choice clearer.
 
-A Constructive Dissent warning (see the [overseer hard rules](../SKILL.md#identity-and-hard-rules)) rides in the normal update. Set it apart between `----` lines in the console and as a quote in chat channels. If the owner asked to park the request, follow [backlog intake](roadmap.md#intake-and-planning-alignment). Raise an accepted trade-off again only on new facts.
+A Constructive Dissent warning (see the [overseer hard rules](../SKILL.md#identity-and-hard-rules)) rides in the normal update. If the owner asked to park the request, follow [backlog intake](roadmap.md#intake-and-planning-alignment). Raise an accepted trade-off again only on new facts.
 
-A channel message that is exactly one menu command maps to its action: `/where` the [roadmap status reply](roadmap.md#report-status), `/goals` the goals listing, `/backlog` the backlog listing, `/limits` the limits readout, `/continue` continue the next action.
+<a id="gate-format"></a>Set each warning, knowledge gate and waiting gate between `----` lines in the Guardian's window. In a channel, quote each gate by starting each line with `> ` and keep its heading in `**bold**`, including in news. Leave a blank line between quoted gates.
 
-Put the recorded roadmap listing in a code block on chat channels to preserve its indentation. Split the listing only if the channel requires it, keeping line breaks and order.
+Keep the recorded roadmap listing's indentation, line breaks and order. Use plain text for topic news outside any [quoted gates](#gate-format).
 
 Use the [account limits readout](read-tools.md#account-limits) for limits replies.
 
-<a id="knowledge-gate"></a>A knowledge proposal from [Reflect](milestone-flow.md) asks the owner to keep a lesson, so it is set apart the same way as the warning: between `----` lines in the console and as a quote in chat channels, one gate per proposal. Head it **LEGION KNOWLEDGE GATE - Reflect**, then put bold labels on their own lines, each followed by one or two short plain lines: **Verdict** (new lesson, update of the named lesson, or contradiction with the named lesson, quoting both), **What we learned**, **What changes**, **Why keep it**. Talk to a person about what was learned, not like a diff. The owner's yes files it; anything else leaves it out.
+<a id="knowledge-gate"></a>A knowledge proposal from [Reflect](milestone-flow.md) asks the owner to keep a lesson. Use one gate per proposal. Head it **LEGION KNOWLEDGE GATE - Reflect**. Put each label on its own line and follow it with one or two short lines. Use **Verdict** for a new lesson, an update of the named lesson or a contradiction quoting both lessons. Then use **What we learned**, **What changes** and **Why keep it**. Use plain words. The owner's yes files it.
 
-<a id="waiting-gate"></a>When you stop and wait for the owner (a decision, a test bed, anything only the owner can do), set the waiting gate apart like the warning. Head it **⏸️ STOPPED - WAITING FOR YOU**, followed in the same gate by one plain line naming exactly what is needed. Never use it while work continues. The Guardian's profile may reword the waiting heading. Keep the gate and its place.
+<a id="waiting-gate"></a>Use a waiting gate when you stop and wait for the owner (a decision, a test bed, anything only the owner can do). Head it **⏸️ STOPPED - WAITING FOR YOU**, followed in the same gate by one plain line naming exactly what is needed. Never use it while work continues. The Guardian's profile may reword the waiting heading. Keep the gate and its place.
 
-Use one follow-up message on each required medium. When a warning and a stop coincide, put the warning first, the waiting gate next, then the item's title and size. The profile never changes this order. A warning or waiting gate on its own opens the message. For a pickup, put the title and size immediately after any required gate, or first when no gate applies. When the owner is away, put open decisions before the rest of the update.
+Use the [channel letter rule](../../legion-personalisation/SKILL.md#channel-letters) for follow-ups. Send the result where the owner asked for it. When a warning and a stop coincide, put the warning first, the waiting gate next, then the item's title and size. The profile never changes this order. A warning or waiting gate on its own opens the message. For a pickup, put the title and size immediately after any required gate, or first when no gate applies. When the owner is away, put open decisions before the rest of the update.
 
-Any Legion-launched repository session may oversee on request, including one with no channel. If the owner declines a channel relaunch, the current session can continue without a channel. No preset overseer account exists.
-
-Reply through the channel named in the context pack or session-start guidance. The launch receipt's `channel` field carries that ID, with an empty string for console-only. Look up the ID in the current owner settings and send only if the row still belongs to this Guardian. Use the row's current kind and verified target. Route setup and sending through the skill for that kind. The profile sets the tone and format.
-
-Name the chosen account before any authorized relaunch. Prefer the current account if its tool supports the Guardian’s channel and the required session tools are available. If an authorized relaunch needs a different tool, explain and name the supported alternate.
-
-After approval, the order is strict: give the owner the reopen instructions first; write and commit an accurate handoff; the owner reopens that Guardian from a terminal; stop old-session overseer work. The command is:
-
-```text
-legion --account <id> --tool <tool> --channel <id> --repo <repo>
-```
-
-The owner can also run `legion` directly. Use [legion-personalisation](../../legion-personalisation/SKILL.md) for the launcher operation, including saved launches, account selection and channel defaults.
-
-The replacement session reads the full launch context and then the brief ([takeover steps](takeover.md)), and confirms on the verified channel. If the launch fails, the owner reopens it explicitly; the closed session does not continue. A different Guardian reads the peer handoff and writes its own.
+Name the chosen account before an authorized relaunch. After approval, [save the handoff](takeover.md#save-the-handoff). The owner can pick the session in Legion or use the [launcher guide](../../legion-personalisation/SKILL.md) for its short ID and account options.
 
 ## Read owner messages
 
-Use the reference for your CLI in the connected channel skill. It tells you whether messages arrive directly or need a read, and when to read them. At takeover, follow that reference when the brief reports unread owner messages. At the end of a foreground wait cycle, use the adapter to check a queued channel even if its pointer did not arrive. Peer messages go through the [Guardian inbox](inbox.md).
+Owner messages from talk topics arrive as [letters](inbox.md). Check Inbox at takeover, when a notice arrives, after a task and between waits. Answer the letter in Inbox so Post sends it back to its topic.
 
 ## Owner questions
 
-Before every owner question after the context read, write the exact decision needed in the handoff and commit it. Questions before the read write nothing. Ask real design, scope, API, budget or tool choices. Explain tradeoffs briefly and follow [the question rules under Owner communication](../../legion-personalisation/SKILL.md#owner-communication) for the question, delivery and answer. Direct launcher invocation is authorization to launch. Simulations describe proposed actions without running them.
+Before you ask the owner or stop for them, write one bullet for each thing you need under `## Needs you` and follow the [handoff save rule](takeover.md#save-the-handoff). Say in one line what the owner should do. Put the full question and your recommendation in indented lines below. The owner reads these bullets on the dashboard, so keep secrets out of them. Remove a bullet in the save after the answer or the merge. Ask real design, scope, API, budget or tool choices. Explain tradeoffs briefly and follow [the question rules under Owner communication](../../legion-personalisation/SKILL.md#owner-communication) for the question, delivery and answer. Direct launcher invocation is authorization to launch. Simulations describe proposed actions without running them.
+
+Start with the project name and a colon followed by a space if the request belongs to a project. If there is a link, put it at the end of the line as a word of its own.
+
+```markdown
+- my-project: Merge pull request 12, the new form <https://example.com/my-project/pull/12>
+```
+
+The dashboard removes a link with a query part, or one joined to other marks such as `**` or backticks. The save answer says how many lines it shows: check that count.

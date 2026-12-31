@@ -10,6 +10,7 @@ from foundry_fakes import (
     ENDPOINT,
     TOKEN_ANSWER,
     Bench,
+    add_foundry,
 )
 
 from legion.services.accounts import _accounts
@@ -41,7 +42,7 @@ def bench(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Bench:
 
 def add(bench: Bench, account: str = "claude-dev", *, list_only: bool = False) -> list[str]:
     names, default, aliases = SELECTION
-    return _accounts.add_foundry(bench.home, account, "claude", f"{ENDPOINT}/anthropic", names, default, aliases, False, list_only)
+    return add_foundry(bench.home, account, "claude", f"{ENDPOINT}/anthropic", names, default, aliases, False, list_only)
 
 
 def models(bench: Bench, selection: Selection = SELECTION, *, list_only: bool = False) -> list[str]:

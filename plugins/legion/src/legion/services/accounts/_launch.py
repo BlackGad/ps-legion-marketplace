@@ -17,21 +17,21 @@ from uuid import uuid4
 import psutil
 
 from legion.core import _process, _settings_io, _stop_event
+from legion.core._conversation_id import valid_conversation_id
 from legion.core._launch_record import (
     LAUNCH_ID,
+    GuardianLaunch,
     is_member,
     launch_path,
-    publish_launch,
 )
+from legion.core._launch_writer import publish_launch
 from legion.core._line_stream import LineStream
 from legion.core._run import (
-    _cmd_line,
-    _native_command,
+    cmd_line,
 )
 from legion.core._settings_models import Agent
-from legion.core._session_id import valid_session_id
 from legion.core._skill_limits import OutputReader, load_output_stream, load_skill
-from legion.services.accounts._account_command import AccountCommand, account_command
+from legion.services.accounts._account_command import account_command
 from legion.services.accounts._launchers import LauncherError
 from legion.services.foundry import provider_file
 from legion.services.foundry._az import AzAccessToken, check_token
@@ -109,7 +109,7 @@ def _launch_settings(tool: str, arguments: list[str], child_env: dict[str, str],
     child_env.pop(LAUNCH_ID, None)
     if member:
         return arguments, None
-    plan = load_skill(tool, "plan.py", "INTERACTIVE_MODES", "NONINTERACTIVE_MODES")
+    plan = load_skill(tool, "account.py", "INTERACTIVE_MODES", "NONINTERACTIVE_MODES")
     mode = arguments[0].partition("=")[0] if arguments else ""
     options = takewhile(lambda word: word != "--", arguments)
     if not (overseer or not mode or mode in plan.INTERACTIVE_MODES) or plan.NONINTERACTIVE_MODES.intersection(options):
@@ -140,19 +140,11 @@ def _finish_session(child: "subprocess.Popen[bytes]", stdout_reader: OutputReade
             sys.stdout.buffer.flush()
         reported = stdout_reader.session_id
         session_id = reported
-    if private and session_id and not valid_session_id(session_id):
+    if private and session_id and not valid_conversation_id(session_id):
         session_id = None
     if session_id:
         print(f"legion: session id {session_id}", file=sys.stderr, flush=True)
     return code, session_id
-
-
-def signin_without_profile(command: AccountCommand) -> int:
-    environment = command.environment()
-    environment.pop(LAUNCH_ID, None)
-    line = _native_command(str(command.program), [*command.prefix, *command.tool.signin_args])
-    with subprocess.Popen(line, env=environment) as child:
-        return _wait(child)
 
 
 # Runs the account in this terminal and returns its exit code; Ctrl+C goes to the account's program, not to legion.
@@ -167,10 +159,10 @@ def run_account(
     environment: Optional[Mapping[str, str]] = None,
     guardian: str = "",
     launch_id: str = "",
-    channels: Mapping[str, Path] | None = None,
     before_start: Callable[[dict[str, str]], None] | None = None,
+    after_start: Callable[[], None] | None = None,
 ) -> int:
-    result = run_account_result(account, arguments, home, cwd=cwd, environment=environment, launch_id=launch_id, guardian=guardian, channels=channels, before_start=before_start)
+    result = run_account_result(account, arguments, home, cwd=cwd, environment=environment, launch_id=launch_id, guardian=guardian, before_start=before_start, after_start=after_start)
     return 0 if result.stop_reason else result.code
 
 
@@ -184,22 +176,20 @@ def run_account_result(
     launch_id: str = "",
     token_check: Callable[[], AzAccessToken] = check_token,
     guardian: str = "",
-    channels: Mapping[str, Path] | None = None,
     before_start: Callable[[dict[str, str]], None] | None = None,
+    after_start: Callable[[], None] | None = None,
 ) -> LaunchResult:
     agent = account if isinstance(account, Agent) else next((item for item in _settings_io.load(home).agents if item.id == account), None)
     if agent is None:
         raise LauncherError(f"unknown account '{account}'")
-    if not agent.has_profile:
-        raise LauncherError(f"Account {agent.id} cannot run directly. To sign in, run legion account signin {agent.id}.")
-    command = account_command(agent, home, channels=channels, token_check=token_check)
+    command = account_command(agent, home, token_check=token_check)
     child_env = command.environment(environment)
     member = is_member(child_env)
     arguments, launch = _launch_settings(agent.tool, arguments, child_env, home, overseer=bool(guardian), member=member, launch_id=launch_id)
     registration = (agent.tool, agent.id, "member") if member else (agent.tool, agent.id)
     reader = load_output_stream(agent.tool) if member else None
     stdout_reader = reader.for_arguments(arguments) if reader else None
-    reported_session_id = getattr(load_skill(agent.tool, "plan.py"), "reported_session_id", None)
+    reported_session_id = getattr(load_skill(agent.tool, "account.py"), "reported_session_id", None)
     ready = threading.Event()
     identity: psutil.Process | None = None
     stop_lock = threading.Lock()
@@ -233,11 +223,11 @@ def run_account_result(
                     print(command.notice, flush=True)
                 words = command.words(arguments)
                 batch = sys.platform == "win32" and command.program.suffix.lower() in (".cmd", ".bat")
-                line = _cmd_line(words) if batch else words
+                line = cmd_line(words) if batch else words
                 stdout = None if sys.stdout.isatty() and stdout_reader is None else subprocess.PIPE
                 stderr = None if sys.stderr.isatty() and not (member and agent.provider is None) else subprocess.PIPE
                 if launch is not None and not guardian:
-                    publish_launch(launch, agent.tool, agent.id, guardian="", repo=cwd, channel="")
+                    publish_launch(home, GuardianLaunch(agent.tool, agent.id, launch_id, "", Path(), ""))
                 if stop_before_start():
                     return LaunchResult(0, None, stop_reason)
                 if before_start is not None:
@@ -245,6 +235,8 @@ def run_account_result(
                 if stop_before_start():
                     return LaunchResult(0, None, stop_reason)
                 child = subprocess.Popen(line, cwd=cwd, env=child_env, stdout=stdout, stderr=stderr)
+                if after_start is not None:
+                    after_start()
                 with suppress(psutil.Error, OSError):
                     identity = psutil.Process(child.pid)
             finally:

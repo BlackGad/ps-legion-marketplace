@@ -1,6 +1,6 @@
 # Terms
 
-Skill text keeps the plain words: agent/account, legion member, and overseer. Recognize Overlord words when the owner uses them; never require them. Replies stay plain unless the Guardian's profile asks for that style. "Guardian" means only the persona the owner talks to, never a worker. An agent is an account: a CLI with its own config folder and login, except for the [Antigravity reviewer](../../legion-agy/SKILL.md). A model is chosen per run by the [dispatch checklist](task-loop.md#dispatch-checklist), not stored on the agent.
+Skill text keeps the plain words: agent/account, legion member, and overseer. Recognize Overlord words when the owner uses them; never require them. Replies stay plain unless the Guardian's profile asks for that style. "Guardian" means only the persona the owner talks to, never a worker. An agent is an account: a CLI with its own config folder and login. A model is chosen per run by the [dispatch checklist](task-loop.md#dispatch-checklist), not stored on the agent.
 
 See [model tiers](task-loop.md#model-tiers) for the task-to-model rule and the one-time cost question.
 
@@ -14,8 +14,6 @@ See [model tiers](task-loop.md#model-tiers) for the task-to-model rule and the o
 | All workers | agents, workers, the team | the legion, denizens of Nazarick |
 | One worker | agent, worker, account | minion |
 | The persona the owner talks to (name and profile) | Guardian, persona | Floor Guardian |
-| One chat of a Guardian | channel | palantir |
-| Connect a channel for a Guardian | add a channel, bind a verified chat to a Guardian | |
 | The coordinator | overseer, orchestrator, lead | Albedo, overseer of the guardians |
 | Parallel work areas | lanes, worktrees | floors |
 | Status | status, progress, where are we | report in, all floors report in |
@@ -27,6 +25,7 @@ See [model tiers](task-loop.md#model-tiers) for the task-to-model rule and the o
 ## Work sizes
 
 - **Goal.** A larger outcome the owner wants, with a roadmap of milestones.
-- **Milestone.** One deliverable step under a goal. It gets a plan and a spec when the design change needs one.
+- **Milestone.** One deliverable step, with or without a goal. It gets a plan and a spec when the design change needs one.
 - **Task.** One scoped step. One legion member does it in one run, with tests and a commit. The overseer reviews it.
+- **Small request.** A small change or research tracked as a task without a milestone. Legion assigns its number.
 - **Ad hoc work.** A request outside the scope of an existing milestone.

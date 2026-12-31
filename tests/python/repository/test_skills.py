@@ -29,8 +29,6 @@ OWNED = (
     "legion-codex/SKILL.md",
     "legion-copilot/SKILL.md",
     "legion-overseer/references/setup.md",
-    "legion-telegram/references/connect.md",
-    "legion-telegram/references/install.md",
     "legion-overseer/references/communication.md",
 )
 TOOL_RUN_GUIDES = {f"legion-{tool}/references/run.md" for tool in ("claude", "codex", "copilot")}
@@ -141,7 +139,7 @@ def test_personalisation_and_launcher_rules() -> None:
     assert "use `legion <verb>`" in launcher
     assert "finish setup first" in launcher
     assert "## Completion checklist" in personalisation
-    assert "`legion` or `legion pick`" in launcher
+    assert "`legion --session <short id>`" in launcher
     assert "`legion run --account <id> -- <tool arguments>`" in launcher
     pending = read("legion-overseer/references/pending-results.md")
     assert "will not respond for a while" in pending
@@ -153,7 +151,7 @@ def test_personalisation_and_launcher_rules() -> None:
 
 def test_personalisation_checks_settings_without_finishing_setup() -> None:
     fields = read("legion-personalisation/references/fields.md")
-    for phrase in ("`legion status --json`", "`ok`", "`data.problems`", "`legion account list`", "`legion channel list`"):
+    for phrase in ("`legion status --json`", "`ok`", "`data.issues`", "`legion account list`"):
         assert phrase in fields
 
 
@@ -163,10 +161,10 @@ def test_member_knowledge_requires_supplied_note_text() -> None:
     assert "a title or index entry alone" in knowledge
 
 
-def test_setup_request_routes_before_the_orchestrated_repo_guard() -> None:
+def test_setup_request_routes_before_guardian_attachment() -> None:
     overseer = read("legion-overseer/SKILL.md")
     setup_route = overseer.index("goes straight to [setup.md](references/setup.md), in any repository")
-    assert setup_route < overseer.index("activate only on the owner's request in an orchestrated repo")
+    assert setup_route < overseer.index("[start and takeover steps](references/takeover.md#launch-context)")
     assert "Member mode disables this skill" in overseer
 
 
@@ -188,19 +186,26 @@ def test_milestone_flow_matches_model_stages() -> None:
 
 def test_strategy_handoff_has_one_position_source() -> None:
     handoff = read("legion-overseer/references/handoff-template.md")
-    assert re.findall(r"^## (.+)$", handoff, re.MULTILINE) == ["Branch", "State", "Legion running", "Next action", "Open decisions", "Recent evidence"]
-    assert "## State\nActivity: none\n" in handoff
+    assert re.findall(r"^## (.+)$", handoff, re.MULTILINE) == ["Now", "Needs you", "Branch", "Legion running", "Next action", "Recent evidence"]
+    assert handoff.startswith("## Now\n")
+    assert "Activity:" not in handoff
     assert "Milestone stage:" not in handoff
     assert "base commit" in handoff
     takeover = read("legion-overseer/references/takeover.md")
     task_loop = read("legion-overseer/references/task-loop.md")
-    assert "Activity: reviewing reports" in task_loop
     assert "leave the milestone’s stored stage untouched" in task_loop
     assert "handoff-template.md" in takeover
     assert "roadmap.md#takeover-status" in takeover
     roadmap = read("legion-overseer/references/roadmap.md")
     assert "item statuses" in roadmap.lower()
     assert "waitingOn" in roadmap
+    assert "pause lines and waiting reasons" in takeover
+    assert "Wait for their choice before starting" in roadmap
+    assert "Inside a milestone the owner already started, continue in its order." in roadmap
+    assert "After a backlog sweep, ask once." in roadmap
+    assert "the highest active item you are leaving, once" in roadmap
+    assert "Resume that same item" in roadmap
+    assert "references/roadmap.md#what-comes-next" in read("legion-overseer/SKILL.md")
     for guidance in (takeover, roadmap, read("legion-overseer/references/setup.md"), (REPO / "docs/reference.md").read_text(encoding="utf-8")):
         assert all(stale not in guidance for stale in ("Goal and milestone;", "Current task;", "Postponed", ".legion/state/roadmap/"))
 
@@ -489,17 +494,20 @@ def test_overseer_default_routing_and_reviewer_independence() -> None:
     routing = re.search(r"(?s)## Default routing.*?## First legion dispatch", task)
     assert routing
     for phrase in (
-        "reviewer is never the author",
+        "fresh session for every review",
         "task tier, capacity and cost",
-        "no distinct account",
         "notes win for the roles they name",
         "follow the owner's recorded review preferences",
+        "needs no extra approval",
+        "say that the same provider's model did the review",
     ):
         assert phrase.lower() in routing[0].lower()
-    assert re.search(r"task and ad hoc reviews[^.]*prefer an eligible reviewer on a different provider from the builder", routing[0])
-    assert re.search(r"If none is eligible[^.]*distinct eligible account on the builder's provider", routing[0])
-    assert re.search(r"Judge[^.]*including one the owner's notes name[^.]*another provider[^.]*where one is eligible", routing[0])
-    assert re.search(r"If the notes require otherwise[^.]*ask the owner", routing[0])
+    assert re.search(
+        r"including the Judge[^.]*another provider[^.]*\. If none is eligible[^.]*another account"
+        r"[^.]*\. If none is eligible[^.]*account that did the work",
+        routing[0],
+    )
+    assert re.search(r"If a binding instruction cannot be met[^.]*ask the owner", routing[0])
     reviews = read("legion-overseer/references/reviews.md").split("## Frozen review route", 1)[0]
     assert "(task-loop.md#dispatch-checklist)" in reviews
     assert "(task-loop.md#default-routing)" in reviews
@@ -556,17 +564,17 @@ def test_pending_result_rule_keeps_the_session_responsive() -> None:
         "Next action",
         "owner decision",
         "technical blocker",
-        "connected channel",
+        "topics that ask for it",
         "investigat",
         "approval",
         "session itself is ending",
         "tool skill named in your overseer context pack",
-        "without pushing",
+        "save the handoff",
         "within about 60 seconds",
         "oldest pending dispatch",
         "every other pending dispatch",
-        "read your inbox",
-        "answer the owner",
+        "check [Inbox]",
+        "answer any owner letters",
     ):
         assert phrase.lower() in rule.lower()
     assert "report to the overseer" in rule
@@ -654,7 +662,7 @@ def test_overseer_saves_shaped_owner_intent_in_the_add_call() -> None:
     assert "[backlog intake](roadmap.md#intake-and-planning-alignment)" in dissent
 
 
-def test_planning_and_close_out_use_the_shared_backlog_sweep() -> None:
+def test_planning_and_milestone_finish_use_the_shared_backlog_sweep() -> None:
     roadmap = read("legion-overseer/references/roadmap.md")
     point_a = next(line for line in roadmap.splitlines() if line.startswith("- **Point A,"))
     close_out = next(line for line in roadmap.splitlines() if line.startswith("At close-out,"))
@@ -673,7 +681,7 @@ def test_planning_and_close_out_use_the_shared_backlog_sweep() -> None:
 def test_large_design_gets_a_frozen_review_before_owner_approval() -> None:
     flow = read("legion-overseer/references/milestone-flow.md")
     spec = next(line for line in flow.splitlines() if line.startswith("| Spec |"))
-    assert spec.index("another provider") < spec.index("](reviews.md#frozen-review-route)") < spec.index("owner approves")
+    assert spec.index("strong independent reviewer") < spec.index("](reviews.md#frozen-review-route)") < spec.index("owner approves")
 
 
 def test_overseer_skill_states_goals_and_exceptions() -> None:
@@ -821,13 +829,22 @@ def test_maintainers_carry_a_method_change_to_skills_by_intent() -> None:
         assert idea in section, idea
 
 
+@pytest.mark.parametrize("name", ["legion-telegram", "legion-voice"])
+def test_channel_skills_stop_members_before_owner_work(name: str) -> None:
+    _, heading, body = read(f"{name}/SKILL.md").partition("\n## Identity and hard rules\n")
+    assert heading
+    gate = body.strip().split("\n\n", 1)[0]
+    assert "`LEGION_ROLE=member` is set, or `LEGION_TASK` is set" in gate
+    assert "stop before" in gate.lower()
+    assert "overseer" in gate
+
+
 VOICE_FILES = (
     "legion-personalisation/SKILL.md",
     "legion-overseer/SKILL.md",
     "legion-overseer/references/communication.md",
     "legion-overseer/references/terms.md",
     "legion-telegram/references/formats.md",
-    "legion-telegram/references/send.md",
     "legion-voice/SKILL.md",
 )
 
@@ -837,18 +854,17 @@ def test_owner_messages_follow_the_guardians_profile() -> None:
     communication = read("legion-personalisation/references/communication.md")
     for rule in (
         "Read the Guardian's profile with the notes, before the first acknowledgement.",
-        "Every owner-facing message follows it on the console and every channel.",
+        "Follow the profile in the console, in replies to Inbox letters and in news for topics.",
         "Never show the profile path to the owner.",
-        'In a "No Guardian" session',
+        "In an ordinary chat, use the notes.",
         "exactly one question per message",
-        "one admitted channel per call",
-        "the console and each connected channel",
-        "first acknowledge it there at once",
+        "answer the talk topic that brought the letter",
+        "letter and order rules",
     ):
         assert rule in communication, rule
     takeover = read("legion-overseer/references/takeover.md")
     assert "Follow the context pack for owner notes, routing lines, the Guardian's profile" in takeover
-    assert "When the owner tells you a file changed, read your launch context again in full." in takeover
+    assert "When the owner tells you a file changed or a tool names a required read, read that answer again from page one." in takeover
     assert "legion-overseer/SKILL.md#follow-pack" in communication
     assert "legion-overseer/SKILL.md#follow-pack" in read("legion-personalisation/references/fields.md")
     for stale in ("Read it again at each dispatch", "again at each dispatch, member resume"):
@@ -879,5 +895,4 @@ def test_terms_keep_guardian_for_the_persona_only() -> None:
     assert "summon a guardian" not in terms
     assert "| minion |" in terms
     assert "Floor Guardian" in terms
-    assert "palantir" in terms
     assert "Albedo, overseer of the guardians" in terms

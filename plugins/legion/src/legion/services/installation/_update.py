@@ -14,6 +14,7 @@ from typing import Optional
 from legion.core import _home
 from legion.core._atomic_write import atomic_write_bytes
 from legion.core._plugin import PLUGIN_ROOT
+from legion.core._service_contract import installed_command
 from legion.core._skill_limits import load_skill
 from legion.core._validate import load_tool_descriptor
 
@@ -47,6 +48,17 @@ def _version_key(text: str) -> tuple[tuple[int, ...], bool, tuple[tuple[bool, in
 def compare_versions(left: str, right: str) -> int:
     a, b = _version_key(left), _version_key(right)
     return (a > b) - (a < b)
+
+
+def older_version(actual: str | None, installed: str | None) -> bool:
+    if actual and installed:
+        with contextlib.suppress(ValueError):
+            return compare_versions(actual, installed) < 0
+    return False
+
+
+def installed_service_outdated(running: str | None, installed: str | None) -> bool:
+    return installed_command() and older_version(running, installed)
 
 
 @dataclass(frozen=True)
@@ -96,14 +108,14 @@ def _manifest_version(text: str) -> str:
 
 def stale_skills(tool: str, environment: Mapping[str, str]) -> tuple[str, str] | None:
     descriptor = load_tool_descriptor(tool)
-    if descriptor is None or descriptor.plugin is None or not (variable := descriptor.plugin.root_env) or not (value := environment.get(variable)):
+    if descriptor is None or not (variable := descriptor.plugin.root_env) or not (value := environment.get(variable)):
         return None
     try:
         root = Path(value)
         manifest = root / descriptor.plugin.manifest_path
         if not root.is_absolute() or _home.is_reparse(root):
             return None
-        if not manifest.is_file() and (fallback := getattr(load_skill(tool, "plan.py"), "FALLBACK_MANIFEST", None)):
+        if not manifest.is_file() and (fallback := getattr(load_skill(tool, "account.py"), "FALLBACK_MANIFEST", None)):
             manifest = root / fallback
         if not _home.owner_path_safe(manifest, root):
             return None

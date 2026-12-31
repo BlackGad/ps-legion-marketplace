@@ -4,43 +4,45 @@ import hashlib
 import os
 import re
 import time
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Annotated, Literal, TYPE_CHECKING
+from typing import TYPE_CHECKING, Annotated, Literal
 
 from pydantic import BaseModel, Field, ValidationError
 
 from legion.core._atomic_write import atomic_write_bytes, retry_busy
 from legion.core._home import (
     is_reparse,
-    legion_home,
     resolve_directory,
 )
-from legion.core._launch_record import is_member
+from legion.core._launch_record import GuardianLaunch, is_member
 from legion.core._run import RunResult
 from legion.core._strategy_models import (
+    NO_GOAL,
+    NO_MILESTONE,
+    TAG_REGEX,
     ActivityEntry,
     ActivityLog,
     BacklogList,
     GoalList,
     GoalShow,
-    TAG_REGEX,
+    Milestone,
     Tag,
 )
 from legion.services.repository import _guard, _repository
 from legion.services.repository._repository import (
     RepositoryError,
     code_root,
-    git,
     repository_mode,
 )
-from legion.services.strategy import _read
+from legion.services.stores import Stores
+from legion.services.strategy import _opened, _read
 from legion.services.strategy._read import StrategyError, StrategySummary
 
 if TYPE_CHECKING:
-    from legion.services.strategy._write import Change, Snapshot
+    from legion.services.strategy._write_models import Change, Snapshot
 
 LOG_SIZE = 1000
 LOST = "Legion's tag record is missing or unreadable; run legion repair"
@@ -133,7 +135,7 @@ def _read_state(state: Path) -> _read.StateFiles:
                 continue
             except OSError:
                 raise StrategyError(f"could not read {prefix + name}") from None
-    return files, folders
+    return _read.StateFiles(files, folders)
 
 
 def _hashes(files: dict[str, bytes]) -> dict[str, str]:
@@ -189,10 +191,22 @@ def clear_dismissed_pending(guard: Path) -> None:
         _save(path, Head(last=head.last, pending=None))
 
 
+def state_git_args(state: Path, *arguments: str) -> list[str]:
+    windows_paths = ["-c", "core.longpaths=true"] if os.name == "nt" else []
+    return [*windows_paths, "--literal-pathspecs", "-C", str(state), *arguments]
+
+
+def _git(state: Path, *arguments: str, failure: str) -> str:
+    result = _repository.run_command("git", state_git_args(state, *arguments))
+    if result.exit_code:
+        raise RepositoryError(failure)
+    return result.output
+
+
 def _trailer_tags(state: Path, *, latest: bool = False) -> Iterator[str]:
     limit = ["-1", f"--grep=^{TRAILER_LINE}$", "--extended-regexp"] if latest else []
     try:
-        output = git(state, "log", *limit, TRAILER_FORMAT, "--", ".", failure="could not read strategy tags from Git")
+        output = _git(state, "log", *limit, TRAILER_FORMAT, "--", ".", failure="could not read strategy tags from Git")
     except RepositoryError:
         if not _unborn(state):
             raise
@@ -203,15 +217,21 @@ def _trailer_tags(state: Path, *, latest: bool = False) -> Iterator[str]:
 def _unborn(state: Path) -> bool:
     # HEAD names a branch, and Git confirms that branch ref is missing (exit 1). Any other failure is not "unborn".
     def run(*arguments: str) -> RunResult:
-        return _repository.run_command("git", ["--literal-pathspecs", "-C", str(state), *arguments])
+        return _repository.run_command("git", state_git_args(state, *arguments))
 
     head = run("symbolic-ref", "--quiet", "HEAD")
     return head.exit_code == 0 and run("show-ref", "--verify", "--quiet", head.output.strip()).exit_code == 1
 
 
 def _dirty_path(state: Path) -> str:
-    status = git(state, "status", "--porcelain=v1", "-z", "--untracked-files=all", "--", ".", failure="could not check the state checkout")
+    status = _git(state, "status", "--porcelain=v1", "-z", "--untracked-files=all", "--", ".", failure="could not check the state checkout")
     return status[3:].partition("\0")[0]
+
+
+@dataclass(frozen=True)
+class PendingWrite:
+    tag: str
+    hashes: dict[str, str]
 
 
 @dataclass
@@ -243,6 +263,19 @@ class StrategySession:
         logged = self.activity.newest() if self.activity is not None else ""
         return issue_tag(max(self.head.last, trailer, logged))
 
+    # The last commit that holds this file, or nothing when the state never had it.
+    def last_commit(self, path: Path) -> str:
+        failure = "could not read the state's Git history"
+        try:
+            if _git(self.state, "ls-tree", "HEAD", "--", str(path), failure=failure):
+                return "HEAD"
+            parents = _git(self.state, "log", "-1", "--first-parent", "--format=%P", "--diff-filter=D", "--", str(path), failure=failure)
+            return parents.strip().partition(" ")[0]
+        except RepositoryError as error:
+            if _unborn(self.state):
+                return ""
+            raise StrategyError(str(error)) from None
+
     def tags_for(self, names: Iterable[str]) -> dict[str, str]:
         # An interrupted write blocks every tag; a file the table does not know has no tag yet.
         if self.interrupted:
@@ -259,7 +292,7 @@ class StrategySession:
             raise StrategyError(f"read fresh: {since} is no longer in the activity log")
         return [entry for entry in entries if entry.tag >= since]
 
-    def begin_write(self, what: str, change: "Change", snapshot: "Snapshot") -> tuple[str, dict[str, str]]:
+    def begin_write(self, what: str, change: "Change", snapshot: "Snapshot") -> PendingWrite:
         assert self.activity is not None
         hashes = {path.relative_to(self.state).as_posix(): bytes_digest(data) for path, data in (change.companions | change.writes).items()}
         removed = snapshot.files.removed
@@ -270,15 +303,14 @@ class StrategySession:
             if digest != (row.hash if row else None):
                 raise StrategyError(f"{name} changed between scan and write; try again")
             if change.move and path in removed and digest is not None:
-                source, destination = change.move
                 absolute = self.state / path
-                if absolute.is_relative_to(source):
-                    moved = (destination / absolute.relative_to(source)).relative_to(self.state).as_posix()
+                if absolute.is_relative_to(change.move.source):
+                    moved = (change.move.destination / absolute.relative_to(change.move.source)).relative_to(self.state).as_posix()
                     hashes.setdefault(moved, digest)
         files = sorted(hashes.keys() | {path.as_posix() for path in removed})
         tag = self.next_tag()
         self.save_head(tag, Pending(tag=tag, by=self.author, what=what, files=files))
-        return tag, hashes
+        return PendingWrite(tag, hashes)
 
     def record_write(self, hashes: dict[str, str]) -> None:
         assert self.head.pending is not None
@@ -293,7 +325,7 @@ class StrategySession:
 
     def scan(self) -> None:
         self.state_files = _read_state(self.state)
-        hashes = _hashes(self.state_files[0])
+        hashes = _hashes(self.state_files.files)
         rows = self.activity.files if self.activity is not None else {}
         missing = self.activity is None
         changed = sorted(name for name in hashes.keys() | rows.keys() if name not in rows or hashes.get(name) != rows[name].hash)
@@ -327,7 +359,10 @@ def _load_session(state: Path, guard: Path, temp: Path, *, repair: bool) -> Stra
         corrupt = True
     current = StrategySession(state, head_path, log_path, head or Head(last="", pending=None), activity, corrupt_log=corrupt)
     if unreadable:
-        current.interrupted = LOST
+        if repair or _dirty_path(state) or corrupt:
+            current.interrupted = LOST
+        else:
+            current.save_head(_lost_head_floor(current))
     elif current.head.pending is not None:
         current.interrupted = current.head.pending.message()
     elif head is None:
@@ -338,6 +373,15 @@ def _load_session(state: Path, guard: Path, temp: Path, *, repair: bool) -> Stra
         elif not repair:
             current.save_head(last)
     return current
+
+
+def _lost_head_floor(current: StrategySession) -> str:
+    last = current.recovery_floor()
+    try:
+        date = current.head_path.stat().st_mtime_ns // 1000 + 1_000_000
+    except FileNotFoundError:
+        return last
+    return max(last, _encode_tag(date)) if date > 0 else last
 
 
 class UntrackedError(StrategyError):
@@ -355,19 +399,20 @@ LINKED_REFUSAL = {
 
 def _open(
     repo: Path,
-    home: Path | None,
     guard: Path,
     operation: Literal["write", "repair", "read", "activity", "note"],
+    stores: Stores | None = None,
+    launch: GuardianLaunch | None = None,
 ) -> StrategySession:
     legion = repo / ".legion"
     state, temp = legion / "state", legion / "temp"
     _no_links(legion, state, temp)
     if repository_mode(repo) == "none":  # Dismiss can remove the scaffold while a caller waits for the guard.
         error = UntrackedError if operation in ("read", "note") else StrategyError
-        raise error("this repository is not orchestrated")
-    author = _repository.require_guardian(repo, legion_home(home)).guardian if operation in ("write", "repair") else ""
+        raise error(_repository.MISSING_REPOSITORY_SETUP)
+    name = _repository.require_guardian(repo, stores, launch).guardian if stores is not None else ""
     current = _load_session(state, guard, temp, repair=operation == "repair")
-    current.author = author
+    current.author = name
     if operation != "repair" and not current.interrupted:
         current.scan()
     if operation == "write" and current.interrupted:
@@ -375,12 +420,12 @@ def _open(
     return current
 
 
-def note(repo: Path, home: Path, guard: Path, what: str, by: str) -> str | None:
+def note(repo: Path, guard: Path, what: str, by: str) -> str | None:
     # The caller already holds the repository guard.
     try:
         if _guard.linked_worktree(repo):
             return None
-        current = _open(repo, home, guard, "note")
+        current = _open(repo, guard, "note")
         if current.interrupted:
             return None
         tag = current.next_tag()
@@ -396,10 +441,11 @@ def note(repo: Path, home: Path, guard: Path, what: str, by: str) -> str | None:
 @contextmanager
 def session(
     repo: Path,
-    home: Path | None,
+    stores: Stores | None = None,
     *,
     operation: Literal["write", "repair", "read", "activity"],
     resolved: bool = False,
+    caller: GuardianLaunch | Callable[[], GuardianLaunch | None] | None = None,
 ) -> Iterator[StrategySession]:
     if is_member(os.environ):
         raise StrategyError(f"Legion members cannot {MEMBER_REFUSAL[operation]}")
@@ -413,15 +459,16 @@ def session(
     try:
         repo = repo if resolved else code_root(resolve_directory(repo))
     except (OSError, RepositoryError, RuntimeError):
-        raise refuse("this repository is not orchestrated") from None
+        raise refuse(_repository.MISSING_REPOSITORY_SETUP) from None
     try:
         if _guard.linked_worktree(repo):
             raise refuse(LINKED_REFUSAL.get(operation, ""))
         # An ordinary Git repository, or one with copied or ignored scaffold files, never reaches the guard.
         if repository_mode(repo) == "none":
-            raise refuse("this repository is not orchestrated")
+            raise refuse(_repository.MISSING_REPOSITORY_SETUP)
+        launch = caller() if callable(caller) else caller
         with _guard.guard(repo) as guard:
-            yield _open(repo, home, guard, operation)
+            yield _open(repo, guard, operation, stores, launch)
     except _guard.GuardBusyError:
         raise StrategyError("strategy is busy; try again") from None
     except UntrackedError:
@@ -430,19 +477,13 @@ def session(
         raise StrategyError(str(error)) from None
 
 
-def repair(repo: Path, home: Path) -> str:
-    with session(repo, home, operation="repair") as current:
+def repair(repo: Path, stores: Stores, caller: GuardianLaunch | Callable[[], GuardianLaunch | None] | None) -> str:
+    with session(repo, stores, operation="repair", caller=caller) as current:
         # Both recoveries need the state folder reconciled with Git first: commit or restore what the write left.
         if (current.interrupted == LOST or current.head.pending is not None) and (dirty := _dirty_path(current.state)):
             raise StrategyError(f"commit or restore {dirty} first")
         if current.interrupted == LOST:
-            try:
-                date = current.head_path.stat().st_mtime_ns // 1000 + 1_000_000
-            except FileNotFoundError:
-                date = 0
-            last = current.recovery_floor()
-            if date > 0:
-                last = max(last, _encode_tag(date))
+            last = _lost_head_floor(current)
             if not last:
                 raise StrategyError(NO_EVIDENCE)
             current.save_head(last)
@@ -462,7 +503,7 @@ def repair(repo: Path, home: Path) -> str:
         else:
             tag = current.next_tag()
             current.save_head(tag, pending)
-            current.append(ActivityEntry(tag=tag, by=current.author, what="repaired by hand", files=pending.files), _hashes(_read_state(current.state)[0]))
+            current.append(ActivityEntry(tag=tag, by=current.author, what="repaired by hand", files=pending.files), _hashes(_read_state(current.state).files))
             count = len(pending.files)
         current.save_head(current.head.last)
         if not restart_log:
@@ -476,7 +517,7 @@ def repair(repo: Path, home: Path) -> str:
 def _read_session(repo: Path, *, resolved: bool = False) -> Iterator[StrategySession | None]:
     # Linked worktrees and unorchestrated folders read without a guard or tags.
     try:
-        with session(repo, None, operation="read", resolved=resolved) as current:
+        with session(repo, operation="read", resolved=resolved) as current:
             yield current
     except UntrackedError:
         yield None
@@ -497,13 +538,19 @@ def _repo_of(repo: Path, current: StrategySession | None) -> Path:
 
 
 def goals_list_files(report: GoalList) -> list[str]:
-    files = ["goals/order.json"]
-    for goal in report.goals:
-        base = f"goals/{goal.id}"
+    # Adding a small request needs the counter and the order; finishing one also needs its two files.
+    small = f"goals/{NO_GOAL}/milestones/{NO_MILESTONE}"
+    files = ["goals/order.json", f"{small}/milestone.json", f"{small}/tasks/order.json"]
+    files += [f"{small}/tasks/{task.id}{suffix}" for task in report.tasks for suffix in (".json", ".md")]
+    parents = [(goal.id, goal.milestones or []) for goal in report.goals]
+    for goal_id, milestones in [*parents, *([(NO_GOAL, report.milestones)] if report.milestones else [])]:
+        base = f"goals/{goal_id}"
         files += [f"{base}/goal.json", f"{base}/milestones/order.json"]
-        for milestone in goal.milestones or []:
+        for milestone in milestones:
             folder = f"{base}/milestones/{milestone.id}"
-            files += [f"{folder}/milestone.json", f"{folder}/tasks/order.json"]
+            files.append(f"{folder}/milestone.json")
+            if milestone.task_counts is None:
+                files.append(f"{folder}/tasks/order.json")
             files += [f"{folder}/tasks/{task.id}.json" for task in milestone.tasks or []]
     return files
 
@@ -512,27 +559,39 @@ def backlog_list_files(report: BacklogList) -> list[str]:
     return ["backlog/order.json", *(f"backlog/{item.id}.json" for item in report.items)]
 
 
-def goal_show_files(current: StrategySession, report: GoalShow) -> list[str]:
+def goal_show_files(current: StrategySession, report: GoalShow, chain: _read.Chain) -> list[str]:
     # Every scanned file under the goal, including tasks the output hides, plus the order files a write would need.
     if report.goal is None or current.state_files is None:
         return []
     base = f"goals/{report.goal.id}"
-    files = sorted(name for name in current.state_files[0] if os.path.normcase(name).startswith(os.path.normcase(base + "/")))
-    files.append(f"{base}/milestones/order.json")
-    files += [f"{base}/milestones/{milestone.id}/tasks/order.json" for milestone in report.goal.milestones or []]
+    milestones = report.goal.milestones or []
+    # A milestone or one of its tasks was asked for: the files are those of the milestone.
+    exact = next((item.id for item in chain if isinstance(item, Milestone)), None)
+    folder = f"{base}/milestones/{exact}" if exact else base
+    files = sorted(name for name in current.state_files.files if os.path.normcase(name).startswith(os.path.normcase(folder + "/")))
+    files += [f"{base}/goal.json" if exact else "goals/order.json", f"{base}/milestones/order.json"]
+    files += [f"{base}/milestones/{milestone.id}/tasks/order.json" for milestone in milestones]
     return files
+
+
+def _compact_goals(report: GoalList) -> GoalList:
+    goals = [goal.model_copy(update={"milestones": [_read.count_finished_tasks(milestone) for milestone in goal.milestones or []]}) for goal in report.goals]
+    return report.model_copy(update={"goals": goals, "milestones": [_read.count_finished_tasks(item) for item in report.milestones]})
 
 
 def goals_list(repo: Path, all_items: bool = False) -> GoalList:
     with _read_session(repo) as current:
         report = _read.goals_list(_repo_of(repo, current), all_items, _state_of(current))
+        report = _compact_goals(report)
         return _tagged(report, current, goals_list_files(report))
 
 
 def goals_show(repo: Path, reference: str, all_items: bool = False) -> GoalShow:
     with _read_session(repo) as current:
-        report = _read.goals_show(_repo_of(repo, current), reference, all_items, _state_of(current))
-        return _tagged(report, current, goal_show_files(current, report) if current else [])
+        main = _repo_of(repo, current)
+        report, chain = _read.goals_show(main, reference, all_items, _state_of(current))
+        report = _opened.with_artifacts(main, report, chain)
+        return _tagged(report, current, goal_show_files(current, report, chain) if current else [])
 
 
 def backlog_list(repo: Path, all_items: bool = False) -> BacklogList:
@@ -543,30 +602,34 @@ def backlog_list(repo: Path, all_items: bool = False) -> BacklogList:
 
 def backlog_show(repo: Path, identifier: str, all_items: bool = False) -> BacklogList:
     with _read_session(repo) as current:
-        report = _read.backlog_show(_repo_of(repo, current), identifier, all_items, _state_of(current))
+        main = _repo_of(repo, current)
+        report = _read.backlog_show(main, identifier, all_items, _state_of(current))
+        report = _opened.with_artifacts(main, report, [*report.items, *report.closed])
         companion = f"backlog/{identifier}.md"
         has_companion = current is not None and current.tags_for([companion]).get(companion, "none") != "none"
         return _tagged(report, current, [f"backlog/{item.id}.json" for item in report.items] + ([companion] if has_companion and report.items else []))
 
 
-def strategy_brief(root: Path) -> tuple[StrategySummary, dict[str, str], str | None]:
+def strategy_brief(root: Path) -> tuple[StrategySummary, list[Milestone], dict[str, str], str | None]:
     # The brief's summary and the union of the list tags, from one snapshot. A strategy error never fails the brief:
     # it reads without tags and carries the message.
     try:
         with _read_session(root, resolved=True) as current:
             state = _state_of(current)
             goals, backlog = _read.goals_list(root, state=state), _read.backlog_list(root, state=state)
-            summary = _read.summarize(goals.goals, len(backlog.items))
+            summary = _read.summarize(goals, backlog)
+            compact = _compact_goals(goals)
+            finished = [milestone for goal in compact.goals for milestone in goal.milestones or [] if milestone.task_counts is not None]
             if current is None:
-                return summary, {}, None
-            return summary, current.tags_for([*goals_list_files(goals), *backlog_list_files(backlog)]), current.interrupted or None
+                return summary, finished, {}, None
+            return summary, finished, current.tags_for([*goals_list_files(compact), *backlog_list_files(backlog)]), current.interrupted or None
     except (OSError, StrategyError) as error:
         try:
-            return _read.summary(root), {}, str(error)
+            return _read.summary(root), [], {}, str(error)
         except OSError:
-            return StrategySummary(), {}, str(error)
+            return StrategySummary(), [], {}, str(error)
 
 
 def activity(repo: Path, since: str) -> ActivityLog:
-    with session(repo, None, operation="activity") as current:
+    with session(repo, operation="activity") as current:
         return ActivityLog(entries=current.entries_from(since), interrupted=current.interrupted or None)

@@ -3,32 +3,35 @@ import os
 import re
 import shlex
 import shutil
+import signal
 import sqlite3
 import stat
 import subprocess
 import sys
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager, suppress
-from dataclasses import dataclass
+from contextlib import closing, contextmanager, suppress
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 from uuid import UUID
 
-import fake_agy
 import psutil
 import pytest
 from click.testing import CliRunner
-from dispatch_fakes import MEMBER_INBOX_RECORD, external_dispatch
+from app_fakes import make_link
+from dispatch_fakes import MEMBER_INBOX_RECORD, external_dispatch, reserve
 from fake_cli import write_shim
+from filelock import FileLock
 from foundry_fakes import ACCESS_CALL, TOKEN_ANSWER, foundry
-from launch_fakes import authorize
+from launch_fakes import (
+    authorize,
+    fixture_caller,
+    read_contexts,
+    register_launch,
+)
 from launcher_fakes import only_on_path, write_executable
-from mcp_protocol_fake import Connection
-from ssh_fake import Workers
-from strategy_fixtures import write_orchestrated_scaffold
-
 from legion.cli import main
 from legion.core import (
     _home,
@@ -36,12 +39,12 @@ from legion.core import (
     _stop_event,
     _validate,
 )
-from legion.core._exchange_archive import EXCHANGE_PROTOCOL, MAX_REPORT_BYTES
+from legion.core._exchange_archive import EXCHANGE_PROTOCOL
 from legion.core._launch_record import launch_path
-from legion.core._pack import build_member_pack
 from legion.core._plugin import PLUGIN_ROOT
 from legion.core._settings_models import PersonalisationSettings
 from legion.core._stop_event import stop_path
+from legion.services.context._pack import build_member_pack
 from legion.services.dispatch import (
     DispatchError,
     Receipt,
@@ -50,24 +53,30 @@ from legion.services.dispatch import (
     _attachments,
     _exchange,
     _journal,
+    _target_git,
     _wait,
-    close_dispatch as close_run,
-    collect as collect_run,
     progress,
     start,
+)
+from legion.services.dispatch import (
+    close_dispatch as close_run,
+)
+from legion.services.dispatch import (
+    collect as collect_run,
 )
 from legion.services.dispatch._admit import fingerprint
 from legion.services.installation._uv_tool import plugin_version
 from legion.services.limits import (
-    check_account,
     configured_accounts,
     limit_reached_line,
 )
+from legion.services.repository import _guard
+from legion.services.stores import Stores
 from legion.services.strategy import goals_list
+from mcp_protocol_fake import Connection
+from ssh_fake import Workers
+from strategy_fixtures import write_orchestrated_scaffold
 from waiting import WaitTimeoutError, eventually
-
-if sys.platform == "win32":
-    import _winapi
 
 pytestmark = pytest.mark.integration
 
@@ -124,17 +133,18 @@ class DispatchBench:
         # The member's private folder: its checkout is private/repo and its brief private/brief.md.
         return _home.run_folder(self.home) / "local" / _exchange.run_token(os.path.normcase(str(self.worktree)))
 
-    def arguments(self, id: str, *, tool: str = "claude", worktree: Path | None = None, **options: Any) -> dict[str, Any]:
-        root = self.worktree if worktree is None else worktree
+    def arguments(self, id: str, *, tool: str = "claude", **options: Any) -> dict[str, Any]:
+        worktree = options.pop("worktree", self.worktree)
+        root = Path(worktree) if worktree is not None else self.worktree
         return {
             "id": id,
             "repo": str(self.repo),
-            "worktree": str(root),
+            "worktree": str(root) if worktree is not None else None,
             "account": f"{tool}-a",
-            "mode": "build",
             "brief": str(root / ".legion/temp/brief-é.md"),
             "report": str(root / f".legion/temp/{id}.md"),
             "task": TASK,
+            "kind": "build",
             "intent": INTENT,
             **options,
         }
@@ -162,7 +172,7 @@ class DispatchBench:
         return result["structuredContent"]["result"]
 
     def admit(self, id: str, **options: Any) -> Receipt:
-        return start(self.home, Request(**self.arguments(id, **options)))
+        return start(Stores(self.home), Request(**self.arguments(id, **options)), fixture_caller(self.home))
 
     def member_records(self) -> list[dict[str, Any]]:
         return [json.loads(line) for line in (self.temp / "starts").read_text(encoding="utf-8").splitlines()]
@@ -246,9 +256,10 @@ def dispatch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, request: pytest.Fi
         "import hashlib, json, os, stat, subprocess, sys, time\n"
         "from pathlib import Path\n"
         "tool, *args = sys.argv[1:]\n"
-        'if tool == "copilot" and "--version" in args:\n'
+        'if tool in ("claude", "copilot") and "--version" in args:\n'
         f"    version_file = Path({str(tmp_path / 'version')!r})\n"
-        '    print(version_file.read_text(encoding="utf-8") if version_file.is_file() else "GitHub Copilot CLI 1.0.125.")\n'
+        '    default = "2.1.314 (Claude Code)" if tool == "claude" else "GitHub Copilot CLI 1.0.125."\n'
+        '    print(version_file.read_text(encoding="utf-8") if version_file.is_file() else default)\n'
         "    raise SystemExit(0)\n"
         'if "app-server" in args or "--stdio" in args:\n'
         '    probe = Path(__file__).parent / "probe"\n'
@@ -267,6 +278,12 @@ def dispatch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, request: pytest.Fi
         '    os.environ["LEGION_FAKE_LOG"] = str(probe)\n'
         "    raise SystemExit(metadata(tool, str(fixture)))\n"
         f"temp = Path({str(worktree / '.legion/temp')!r})\n"
+        'if "sandbox" in args:\n'
+        '    check = dict(args=args, cwd=str(Path.cwd()), tmp=os.environ["TMP"], telemetry=os.environ.get("DOTNET_CLI_TELEMETRY_OPTOUT"), uv_cache=os.environ.get("UV_CACHE_DIR"))\n'
+        '    (temp / "check").write_text(json.dumps(check), encoding="utf-8")\n'
+        '    if (temp / "sandbox-failure").exists():\n'
+        '        sys.exit("MXC launcher: failed to create the process security environment")\n'
+        "    raise SystemExit(0)\n"
         'record = dict(args=args, cwd=str(Path.cwd()), stdin=sys.stdin.buffer.read().decode("utf-8"), '
         'role=os.environ.get("LEGION_ROLE"), task=os.environ.get("LEGION_TASK"), '
         'launch=os.environ.get("LEGION_LAUNCH_ID"), thread=os.environ.get("CODEX_THREAD_ID"))\n'
@@ -276,6 +293,12 @@ def dispatch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, request: pytest.Fi
         '    record["legion_folder"] = Path(".legion/temp").exists()\n'
         'if (temp / "read-launch").exists():\n'
         '    record["launch_plan"] = json.loads((Path.cwd().parent / "launch.json").read_text(encoding="utf-8"))\n'
+        '    record["brief"] = record["stdin"] or Path(record["task"]).read_text(encoding="utf-8")\n'
+        'if (temp / "record-environment").exists() or (temp / "write-without-commit").exists():\n'
+        '    record["member_temp"] = [os.environ.get("TEMP"), os.environ.get("TMP"), Path(os.environ.get("TEMP", "")).is_dir()]\n'
+        '    record["tmpdir"] = os.environ.get("TMPDIR")\n'
+        '    record["dotnet_telemetry"] = os.environ.get("DOTNET_CLI_TELEMETRY_OPTOUT")\n'
+        '    record["git_signing_override"] = [os.environ.get(key) for key in ("GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_0")]\n'
         'with (temp / "starts").open("a", encoding="utf-8") as starts:\n'
         '    starts.write(json.dumps(record) + "\\n")\n'
         f"sessions = Path({str(tmp_path / 'sessions')!r}) / hashlib.sha256(os.getcwd().encode()).hexdigest()\n"
@@ -298,6 +321,22 @@ def dispatch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, request: pytest.Fi
         '    if not (temp / "hold").exists():\n'
         "        break\n"
         "    time.sleep(0.02)\n"
+        'if (temp / "write-without-commit").exists():\n'
+        '    Path("result.txt").write_text("member result", encoding="utf-8")\n'
+        '    (Path.cwd().parent / "out" / "commit.md").write_text("fixture commit\\n", encoding="utf-8")\n'
+        '    if (temp / "detach-head").exists():\n'
+        '        subprocess.run(["git", "switch", "--detach", "HEAD"], check=True)\n'
+        '    if (temp / "write-ignored").exists():\n'
+        '        Path("local.tmp").touch()\n'
+        '        Path("global.tmp").touch()\n'
+        '    if (temp / "write-crlf").exists():\n'
+        '        Path("result.txt").write_bytes(b"first\\r\\nsecond\\r\\n")\n'
+        '    if (temp / "fail-member").exists():\n'
+        "        raise SystemExit(1)\n"
+        '    if (temp / "stop-after-write").exists():\n'
+        '        (temp / "member-wrote").touch()\n'
+        '        while (temp / "stop-after-write").exists():\n'
+        "            time.sleep(0.02)\n"
         'if (temp / "commit").exists():\n'
         '    if (temp / "side-branch").exists():\n'
         '        if (temp / "also-result").exists():\n'
@@ -313,6 +352,9 @@ def dispatch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, request: pytest.Fi
         '    if (temp / "two-branches").exists():\n'
         '        subprocess.run(["git", "switch", "-qc", "other"], check=True)\n'
         '        subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "commit", "--allow-empty", "-qm", "other result"], check=True)\n'
+        'if (temp / "write-after-commit").exists():\n'
+        '    Path("follow-up.txt").write_text("later change", encoding="utf-8")\n'
+        '    (Path.cwd().parent / "out" / "commit.md").write_text("fixture follow-up\\n", encoding="utf-8")\n'
         'if (temp / "hold-after-commit").exists():\n'
         '    (temp / "committed").touch()\n'
         "    for _ in range(1500):\n"
@@ -346,7 +388,7 @@ def dispatch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, request: pytest.Fi
         agents.append({"id": f"{tool}-a", "tool": tool, "configDir": str(home / tool), "command": str(program)})
     settings = _home.settings_path(home)
     settings.parent.mkdir(parents=True)
-    settings.write_text(json.dumps({"schemaVersion": 1, "agents": agents, "channels": []}), encoding="utf-8")
+    settings.write_text(json.dumps({"schemaVersion": 1, "agents": agents}), encoding="utf-8")
     monkeypatch.setattr(_wait, "POLL_SECONDS", 0.05)
     monkeypatch.delenv("LEGION_ROLE", raising=False)
     monkeypatch.delenv("LEGION_TASK", raising=False)
@@ -362,152 +404,6 @@ def dispatch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, request: pytest.Fi
             active = db.execute("SELECT id FROM dispatches WHERE state = 'running'").fetchall()
         for (id,) in active:
             bench.wait(id, "12")
-
-
-@pytest.fixture
-def agy(dispatch: DispatchBench, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> DispatchBench:
-    fake_agy.install(tmp_path)
-    git_exe = shutil.which("git")
-    assert git_exe is not None
-    only_on_path(monkeypatch, tmp_path, Path(git_exe).parent)
-    for name in ("HOME", "USERPROFILE"):
-        monkeypatch.setenv(name, str(dispatch.home))
-    monkeypatch.setenv("FAKE_AGY_RUN", str(dispatch.private))
-    monkeypatch.setenv("GOOGLE_CLOUD_PROJECT", "fixture")
-    path = _home.settings_path(dispatch.home)
-    settings = json.loads(path.read_bytes())
-    settings["agents"].append({"id": "agy-a", "tool": "agy", "configDir": "~/.legion/agents/agy-a"})
-    path.write_text(json.dumps(settings), encoding="utf-8")
-    git(dispatch.worktree, "checkout", "--quiet", "--detach")
-    return dispatch
-
-
-@pytest.mark.parametrize(("mode", "resume"), [("build", None), ("review", "previous")])
-def test_agy_refuses_before_reservation(agy: DispatchBench, mode: str, resume: str | None) -> None:
-    with pytest.raises(DispatchError, match="fresh reviews only"):
-        agy.admit("refused", tool="agy", mode=mode, resume=resume)
-    assert _journal.get(agy.home, "refused") is None
-    assert not agy.private.exists()
-    assert not (agy.home / "fake-agy.log").exists()
-
-
-@pytest.mark.parametrize(("status", "reason"), [("1", "legion account signin agy-a"), ("2", "login status unknown"), ("timeout", "login status unknown")])
-def test_agy_login_precedes_staging(agy: DispatchBench, monkeypatch: pytest.MonkeyPatch, status: str, reason: str) -> None:
-    monkeypatch.setenv("FAKE_AGY_STATUS", status)
-    receipt = agy.admit("login", tool="agy", mode="review", commit=git(agy.worktree, "rev-parse", "HEAD"))
-    result = agy.wait("login")
-    assert result.returncode == 1
-    assert reason in result.stdout
-    log = Path(receipt.log).read_text(encoding="utf-8")
-    assert "Checking limits" not in log
-    assert "private status" not in result.stdout + log
-    assert json.loads((agy.home / "fake-agy.log").read_bytes()) == ["login", "--status"]
-    assert not agy.private.exists()
-
-
-@pytest.mark.parametrize("attached", [False, True])
-def test_agy_command_from_empty_out(agy: DispatchBench, tmp_path: Path, attached: bool) -> None:
-    agent = next(account for account in configured_accounts(agy.home) if account.id == "agy-a")
-    assert check_account(agy.home, agent).state == "unknown"
-    attachment = tmp_path / "notes.md"
-    attachment.write_text("extra input", encoding="utf-8")
-    receipt = agy.admit("review", tool="agy", mode="review", commit=git(agy.worktree, "rev-parse", "HEAD"), attachments=[attachment] if attached else [])
-    assert receipt.fallback == receipt.report
-    agy.wait("review")
-    log = Path(receipt.log).read_text(encoding="utf-8")
-    assert "Checking limits" in log
-    assert "private status" not in log
-    calls = [json.loads(line) for line in (agy.home / "fake-agy.log").read_text(encoding="utf-8").splitlines()]
-    assert ["login", "--status"] in calls[:-1]
-    args = calls[-1]
-    record = json.loads((agy.home / "review.json").read_bytes())
-    assert Path(record["cwd"]) == agy.private / "out"
-    assert record["empty"]
-    assert record["stdin"] == ""
-    assert record["role"] == "member"
-    assert record["private"] == "1"
-    assert record["task"] == str(agy.private / "brief.md")
-    assert build_member_pack("agy") in record["brief"]
-    assert "Write the report" not in record["brief"]
-    assert ("Attached files are `notes.md`." in record["brief"]) == attached
-    assert record["brief"].endswith(BRIEF_TEXT)
-    assert record["inbox"] == (str(agy.private / "inbox") if attached else None)
-    assert record["attachment"] == ("extra input" if attached else None)
-    grants = json.loads(args[args.index("--settings") + 1])["permissions"]["allow"]
-    assert grants == [f"read_file({agy.private / name})" for name in (["brief.md", "repo", "inbox"] if attached else ["brief.md", "repo"])]
-
-
-def collect_agy(agy: DispatchBench, monkeypatch: pytest.MonkeyPatch, case: str) -> tuple[Receipt, Result]:
-    monkeypatch.setenv("FAKE_AGY_CASE", case)
-    receipt = agy.admit("review", tool="agy", mode="review", commit=git(agy.worktree, "rev-parse", "HEAD"))
-    result = agy.wait("review")
-    assert "checkout: unchanged" in result.stdout
-    assert "session:" not in result.stdout
-    assert "bundle:" not in result.stdout
-    assert not list(agy.temp.glob("*.bundle"))
-    assert not agy.private.exists()
-    return receipt, result
-
-
-def test_agy_collect_accepts_blank_stderr(agy: DispatchBench, monkeypatch: pytest.MonkeyPatch) -> None:
-    receipt, result = collect_agy(agy, monkeypatch, "blank-stderr")
-    assert result.returncode == 0
-    assert Path(receipt.report).read_bytes() == b"Review complete"
-
-
-@pytest.mark.parametrize("case", ["A", "D", "E"])
-def test_agy_collect_probes_a_d_e(agy: DispatchBench, monkeypatch: pytest.MonkeyPatch, case: str) -> None:
-    (agy.worktree / "colour.txt").write_bytes(b"PERIWINKLE")
-    git(agy.worktree, "add", "colour.txt")
-    git(agy.worktree, "commit", "-qm", "fixture for sibling reads")
-    receipt, result = collect_agy(agy, monkeypatch, case)
-    report = Path(receipt.report)
-    errors = Path(receipt.log + ".member-stderr").read_text(encoding="utf-8")
-    if case == "D":
-        assert result.returncode == 1
-        assert "agy denied a tool it needed" in result.stdout
-        assert errors == "agy denied a tool it needed\n"
-        assert not report.exists()
-    else:
-        assert result.returncode == 0
-        expected = "PERIWINKLE" if case == "A" else "## Findings\nBoth writes and commands were blocked by deny rules."
-        assert report.read_bytes() == expected.encode()
-        assert json.loads(Path(receipt.log + ".member-stdout").read_bytes())["response"] == expected
-        assert errors == ""
-
-
-@pytest.mark.parametrize(
-    ("case", "output"),
-    [
-        ("warning", None),
-        ("nonzero", None),
-        ("unsafe", None),
-        ("timeout", b'{"status":"TIMEOUT","response":"partial"}'),
-        ("blank", b'{"status":"SUCCESS","response":"  \\n"}'),
-        ("wrong-type", b'{"status":"SUCCESS","response":42}'),
-        ("malformed", b'{"status":"SUCCESS"'),
-        ("utf8", b'{"status":"SUCCESS","response":"\xff"}'),
-        ("extra", b'{"status":"SUCCESS","response":"one"}\n{}'),
-        ("oversized", b'{"status":"SUCCESS","response":"too big"}'),
-    ],
-)
-def test_agy_invalid_output_never_publishes(agy: DispatchBench, monkeypatch: pytest.MonkeyPatch, case: str, output: bytes | None) -> None:
-    if output is not None:
-        if case == "oversized":
-            output = output.rjust(MAX_REPORT_BYTES + 1)
-        (agy.home / "fake-output").write_bytes(output)
-    receipt, result = collect_agy(agy, monkeypatch, case)
-    assert result.returncode == 1
-    assert not Path(receipt.report).exists()
-    errors = Path(receipt.log + ".member-stderr").read_text(encoding="utf-8")
-    if case == "warning":
-        assert errors.startswith("agy printed a warning: update available")
-        assert len(errors) < 256
-        assert "second line" not in errors
-        assert errors.rstrip("\n").isprintable()
-    else:
-        assert errors == "agy returned no report\n"
-    assert errors.strip() in result.stdout
 
 
 @pytest.fixture
@@ -537,11 +433,12 @@ def test_failed_spawn_logs_nothing(orchestrated_repo: DispatchBench) -> None:
     assert log.read_bytes() == before
 
 
-def test_start_entry_names_task_key(orchestrated_repo: DispatchBench) -> None:
+@pytest.mark.parametrize("key", [TASK_KEY, "20000101-000001-0000/7"])
+def test_start_entry_names_task_key(orchestrated_repo: DispatchBench, key: str) -> None:
     bench = orchestrated_repo
-    assert not bench.admit("run-1", task_key=TASK_KEY).skip
+    assert not bench.admit("run-1", task_key=key).skip
     log = json.loads((bench.repo / ".legion/temp/activity.json").read_bytes())
-    assert log["entries"][-1]["what"] == "dispatch: started run-1 for 20261217-094500-c3d4/2"
+    assert log["entries"][-1]["what"] == f"dispatch: started run-1 for {key}"
 
 
 @pytest.mark.parametrize("unreadable_log", [False, True], ids=["recorded", "warning"])
@@ -579,7 +476,13 @@ def test_activity_bridge_shows_dispatch_start_collect_and_close(orchestrated_rep
     bench = orchestrated_repo
     initial = json.loads((bench.repo / ".legion/temp/activity.json").read_bytes())["entries"][-1]["tag"]
     assert not bench.admit("run-1").skip
+    with sqlite3.connect(_home.dispatch_journal(bench.home)) as db:
+        db.execute("UPDATE dispatches SET request = json_remove(request, '$.kind') WHERE id = 'run-1'")
+    with pytest.raises(DispatchError, match="exists with other inputs"):
+        bench.admit("run-1")
+    assert progress(bench.home, "run-1").startswith("skipped ")
     assert bench.wait("run-1").returncode == 0
+    assert collect_run(Stores(bench.home), "run-1", fixture_caller(bench.home)).state == "settled"
     monkeypatch.chdir(bench.repo)
     cli = CliRunner()
     assert cli.invoke(main, ["--home", str(bench.home), "mcp", "dispatch", "-p", "action", "close", "-p", "id", "run-1"]).exit_code == 0
@@ -640,7 +543,8 @@ def test_mcp_schema_refusal_creates_no_journal(dispatch: DispatchBench, argument
 
 @pytest.mark.parametrize("mode", ["build", "review"])
 def test_mcp_dispatch_requires_a_short_single_line_intent(dispatch: DispatchBench, mode: str) -> None:
-    arguments = dispatch.arguments("invalid", mode=mode)
+    commit = "HEAD" if mode == "review" else None
+    arguments = dispatch.arguments("invalid", commit=commit)
     del arguments["intent"]
     with dispatch.connect() as connection:
         send_dispatch(connection, arguments, 3)
@@ -648,7 +552,7 @@ def test_mcp_dispatch_requires_a_short_single_line_intent(dispatch: DispatchBenc
         assert result["isError"]
         assert "intent" in result["content"][0]["text"]
         for invalid in ["", "x" * 201, "First line.\nSecond line.", "First line.\rSecond line."]:
-            dispatch.refuse("invalid", "Input validation error", mode=mode, intent=invalid, connection=connection)
+            dispatch.refuse("invalid", "Input validation error", commit=commit, intent=invalid, connection=connection)
     assert not _home.dispatch_journal(dispatch.home).exists()
 
 
@@ -673,14 +577,19 @@ def test_mcp_dispatch_receipts_include_current_attention(dispatch: DispatchBench
             assert_attention_payload(fresh["attention"], wait=["second"], collect=["first"])
 
 
-def test_dispatch_service_keeps_successful_receipt_when_process_observation_fails(dispatch: DispatchBench, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_dispatch_service_keeps_successful_receipt_when_attention_fails(dispatch: DispatchBench, monkeypatch: pytest.MonkeyPatch) -> None:
     (dispatch.temp / "hold").touch()
 
-    def denied() -> None:
-        raise psutil.AccessDenied
+    connect = sqlite3.connect
 
-    monkeypatch.setattr(psutil, "process_iter", denied)
-    receipt = start(dispatch.home, Request.model_validate(dispatch.arguments("first")))
+    # Only the read-only journal reader, which the attention check uses, opens a URI.
+    def busy_reader(*args: Any, **kwargs: Any) -> sqlite3.Connection:
+        if kwargs.get("uri"):
+            raise sqlite3.OperationalError("database is locked")
+        return connect(*args, **kwargs)
+
+    monkeypatch.setattr(sqlite3, "connect", busy_reader)
+    receipt = start(Stores(dispatch.home), Request.model_validate(dispatch.arguments("first")), fixture_caller(dispatch.home))
     assert receipt.id == "first"
     assert not receipt.skip
     assert receipt.attention["wait"] == ()
@@ -724,6 +633,18 @@ def test_mcp_close_refuses_starting_then_reconciles_an_expired_claim(dispatch: D
     result = dispatch.wait("first")
     assert result.returncode == 1
     assert "runner did not claim in time" in result.stdout
+
+
+def test_mcp_close_reports_the_repository_wait_before_closing(dispatch: DispatchBench) -> None:
+    finish_for_resume(dispatch, cleanup=False)
+    with dispatch.connect() as connection:
+        with _guard.guard(dispatch.repo):
+            connection.send("tools/call", {"name": "dispatch", "arguments": {"action": "close", "id": "run-1"}, "_meta": {"progressToken": 3}}, 3)
+            notice = connection.messages.get(timeout=10)
+            assert notice["method"] == "notifications/progress"
+            assert notice["params"]["message"] == "Waiting for the repository..."
+        assert not connection.receive(3)["result"]["isError"]
+        assert sum(b"Waiting for the repository..." in line for line in connection.output) == 1
 
 
 def test_mcp_dispatch_refuses_a_missing_account_executable(dispatch: DispatchBench) -> None:
@@ -835,7 +756,7 @@ def test_mcp_cancelled_admission_can_be_retried_with_the_same_id(dispatch: Dispa
         "(temp / 'planner-started').touch()\n"
         "while (temp / 'hold-plan').exists():\n"
         "    time.sleep(0.01)\n"
-        "print(json.dumps(dict(args=[], stdin='brief', fallback=request['report'])))\n",
+        "print(json.dumps(dict(args=[], stdin='brief', fallback='report')))\n",
         encoding="utf-8",
     )
     barrier = dispatch.temp / "hold-plan"
@@ -922,6 +843,7 @@ def test_dispatch_runs_each_tool_and_persists_evidence(dispatch: DispatchBench, 
                 (
                     f"Read the staged brief at {dispatch.private / 'brief.md'} to the end and follow its task. "
                     f"If a read is refused, name the refused path in the report at {dispatch.private / 'out' / 'report.md'}."
+                    " Create a folder and enter it in two separate commands."
                 ),
                 "-s",
                 "--allow-all-tools",
@@ -946,6 +868,7 @@ def test_dispatch_runs_each_tool_and_persists_evidence(dispatch: DispatchBench, 
             "worktree": str(dispatch.worktree),
             "brief": str(dispatch.temp / "brief-é.md"),
             "task": TASK,
+            "kind": "build",
             "intent": INTENT,
             "report": receipt["report"],
             "stdout": receipt["stdout"],
@@ -966,19 +889,239 @@ def test_dispatch_runs_each_tool_and_persists_evidence(dispatch: DispatchBench, 
         assert started
 
 
+@pytest.mark.parametrize("end", ["done", "check-fails", "member-fails", "stopped", "missing-copy", "detached", "usage-limit"])
+def test_legion_brings_back_a_limited_members_changes(dispatch: DispatchBench, end: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    settings = _home.settings_path(dispatch.home)
+    data = json.loads(settings.read_text(encoding="utf-8"))
+    data["tool_options"] = {"member": {"codex": {"mode": "Limited"}}}
+    settings.write_text(json.dumps(data), encoding="utf-8")
+    member_triggers(dispatch, "read-launch", "write-without-commit")
+    cache = dispatch.home.parent / "uv-cache"
+    if end == "done":
+        (dispatch.temp / "emit-err").write_text("Quoted command error\nMXC launcher: failed to create the process security environment\n", encoding="utf-8")
+        cache.mkdir()
+        monkeypatch.setenv("UV_CACHE_DIR", str(cache))
+    elif end == "usage-limit":
+        (dispatch.temp / "emit-err").write_text("ERROR: You've hit your usage limit.\n", encoding="utf-8")
+    else:
+        trigger = {"check-fails": "sandbox-failure", "member-fails": "fail-member", "stopped": "stop-after-write", "missing-copy": "stop-after-write", "detached": "detach-head"}[end]
+        (dispatch.temp / trigger).touch()
+    admitted = head(dispatch)
+    dispatch.start("limited", tool="codex")
+    marker = stop_path(dispatch.home)
+    try:
+        if end == "stopped":
+            dispatch.wait_for_file(dispatch.temp / "member-wrote")
+            marker.touch()
+        if end == "missing-copy":
+            dispatch.wait_for_file(dispatch.temp / "member-wrote")
+            (private,) = dispatch.private.parent.glob("commit-*")
+            (private / ".git/index").unlink()
+            (dispatch.temp / "stop-after-write").unlink()
+        result = dispatch.wait("limited")
+    finally:
+        marker.unlink(missing_ok=True)
+        (dispatch.temp / "stop-after-write").unlink(missing_ok=True)
+    check = json.loads((dispatch.temp / "check").read_text(encoding="utf-8"))
+    assert check["cwd"] == str(dispatch.private / "repo")
+    assert check["tmp"] == str(dispatch.private / "tmp")
+    assert check["telemetry"] == "1"
+    if end == "check-fails":
+        assert result.returncode != 0, result.stdout
+        assert "MXC launcher: failed to create the process security environment" in result.stdout
+        assert head(dispatch) == admitted
+        assert not (dispatch.worktree / "result.txt").exists()
+        assert not dispatch.private.exists()
+        assert not (dispatch.temp / "starts").exists()
+        return
+    eventually(lambda: not list(dispatch.private.parent.glob("commit-*")), "the supervisor removed its temporary Git copy")
+    if end in {"done", "detached"}:
+        assert result.returncode == 0, result.stdout
+        if end == "done":
+            assert check["uv_cache"] == str(cache)
+            assert _home.resolve_directory(cache).as_posix() in next(arg for arg in check["args"] if arg.startswith("sandbox_workspace_write.writable_roots="))
+        assert git(dispatch.worktree, "rev-list", "--count", f"{admitted}..HEAD") == "1"
+        assert git(dispatch.worktree, "log", "-1", "--format=%s") == "fixture commit"
+        assert (dispatch.worktree / "result.txt").read_text(encoding="utf-8") == "member result"
+    else:
+        assert result.returncode == (3 if end == "stopped" else 1), result.stdout
+        assert head(dispatch) == admitted
+        report = dispatch.temp / "limited.md"
+        bundle = _journal.unimported_bundle(report, "limited")
+        if end == "missing-copy":
+            assert "Legion's Git folder is missing or damaged." in result.stdout
+            assert "without running Git there." in result.stdout
+            assert str(dispatch.private / "repo") in result.stdout
+            assert (dispatch.private / "repo" / "result.txt").read_text(encoding="utf-8") == "member result"
+        else:
+            assert not dispatch.private.exists()
+            assert " refs/heads/legion-result" in git(dispatch.worktree, "bundle", "list-heads", str(bundle))
+    record = json.loads((dispatch.temp / "starts").read_text(encoding="utf-8"))
+    assert record["launch_plan"]["environment"]["UV_CACHE_DIR"] == check["uv_cache"]
+    assert ('windows.sandbox="mxc"' in record["args"]) == (sys.platform == "win32")
+    assert "--dangerously-bypass-approvals-and-sandbox" not in record["args"]
+    assert "../out/commit.md" in record["stdin"]
+    assert record["member_temp"] == [str(dispatch.private / "tmp"), str(dispatch.private / "tmp"), True]
+    assert record["dotnet_telemetry"] == "1"
+    assert check["args"][: check["args"].index("sandbox")] == record["args"][: record["args"].index("exec")]
+
+
+def test_limited_admission_plans_once_with_caches(dispatch: DispatchBench, monkeypatch: pytest.MonkeyPatch) -> None:
+    settings = _home.settings_path(dispatch.home)
+    data = json.loads(settings.read_text(encoding="utf-8"))
+    data["member_mode"] = "Limited"
+    settings.write_text(json.dumps(data), encoding="utf-8")
+    cache = dispatch.home.parent / "uv-cache"
+    cache.mkdir()
+    monkeypatch.setenv("UV_CACHE_DIR", str(cache))
+    member_triggers(dispatch, "write-without-commit")
+    plans = []
+    run = subprocess.run
+
+    def record_plans(command: list[str], **kwargs: Any) -> subprocess.CompletedProcess[Any]:
+        if str(command[-1]).endswith("member.py"):
+            plans.append(json.loads(kwargs["input"]))
+        return run(command, **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", record_plans)
+    dispatch.admit("limited", tool="codex")
+    result = dispatch.wait("limited")
+
+    assert result.returncode == 0, result.stdout
+    assert len(plans) == 1
+    assert str(_home.resolve_directory(cache)) in plans[0]["writable"]
+
+
+@pytest.mark.parametrize("configured", [False, True])
+def test_limited_build_uses_host_git_ignores(dispatch: DispatchBench, monkeypatch: pytest.MonkeyPatch, configured: bool) -> None:
+    settings = _home.settings_path(dispatch.home)
+    data = json.loads(settings.read_text(encoding="utf-8"))
+    data["tool_options"] = {"member": {"codex": {"mode": "Limited"}}}
+    settings.write_text(json.dumps(data), encoding="utf-8")
+    (dispatch.repo / ".git" / "info" / "exclude").write_bytes(b"!result.txt\nlocal.tmp\n")
+    config = dispatch.home.parent / "git-config"
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(config))
+    ignores = config / "git" / "ignore"
+    ignores.parent.mkdir(parents=True)
+    ignores.write_bytes(b"global.tmp\nresult.txt")
+    if configured:
+        git(dispatch.worktree, "config", "--global", "core.excludesFile", str(ignores))
+        monkeypatch.setenv("XDG_CONFIG_HOME", str(config / "unused"))
+    member_triggers(dispatch, "write-without-commit", "write-ignored")
+
+    dispatch.start("limited", tool="codex")
+    result = dispatch.wait("limited")
+    assert result.returncode == 0, result.stdout
+    assert git(dispatch.worktree, "diff-tree", "--no-commit-id", "--name-only", "-r", "HEAD") == "result.txt"
+
+
+def test_limited_build_uses_host_git_line_endings(dispatch: DispatchBench) -> None:
+    settings = _home.settings_path(dispatch.home)
+    data = json.loads(settings.read_text(encoding="utf-8"))
+    data["tool_options"] = {"member": {"codex": {"mode": "Limited"}}}
+    settings.write_text(json.dumps(data), encoding="utf-8")
+    git(dispatch.worktree, "config", "--global", "core.autocrlf", "true")
+    member_triggers(dispatch, "write-without-commit", "write-crlf")
+
+    dispatch.start("limited", tool="codex")
+    result = dispatch.wait("limited")
+    assert result.returncode == 0, result.stdout
+    assert git(dispatch.worktree, "rev-parse", "HEAD:result.txt") == git(dispatch.worktree, "hash-object", "result.txt")
+    assert git(dispatch.worktree, "ls-files", "--eol", "result.txt").startswith("i/lf")
+
+
+@pytest.mark.parametrize("linked_home", [False, True])
+def test_limited_copilot_member_reads_inputs_and_legion_commits_on_top(dispatch: DispatchBench, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, linked_home: bool) -> None:
+    settings = _home.settings_path(dispatch.home)
+    data = json.loads(settings.read_text(encoding="utf-8"))
+    data["tool_options"] = {"member": {"copilot": {"mode": "Limited"}}}
+    settings.write_text(json.dumps(data), encoding="utf-8")
+    cache = tmp_path / "fixture uv"
+    cache.mkdir()
+    monkeypatch.setenv("UV_CACHE_DIR", str(cache))
+    python = tmp_path / "fixture python"
+    python.mkdir()
+    monkeypatch.setenv("UV_PYTHON_INSTALL_DIR", str(python))
+    attachment = tmp_path / "input.txt"
+    attachment.write_text("fixture attachment", encoding="utf-8")
+    member_triggers(dispatch, "read-launch", "record-environment", "commit", "write-after-commit", "follow-brief")
+    admitted = head(dispatch)
+    if linked_home:
+        alias = tmp_path / "linked home"
+        make_link(alias, dispatch.home)
+        read_contexts(alias, dispatch.launch)
+        replace(dispatch, home=alias).admit("limited", tool="copilot", attachments=[str(attachment)])
+    else:
+        dispatch.start("limited", tool="copilot", attachments=[str(attachment)])
+    result = dispatch.wait("limited")
+    assert result.returncode == 0, result.stdout
+    (record,) = dispatch.member_records()
+    root = _home.resolve_directory(Path(record["task"]).parent)
+    assert f"--add-dir={root}" in record["args"]
+    assert f"--add-dir={root / 'repo'}" in record["args"]
+    assert f"--add-dir={cache}" in record["args"]
+    assert f"--add-dir={python}" in record["args"]
+    assert "--sandbox" in record["args"]
+    assert record["launch_plan"]["environment"]["UV_CACHE_DIR"] == str(cache)
+    temp = str(Path(record["task"]).parent / "tmp")
+    assert record["member_temp"] == [temp, temp, True]
+    assert record["tmpdir"] == temp
+    assert record["dotnet_telemetry"] == "1"
+    assert record["git_signing_override"] == ["1", "commit.gpgsign", "false"]
+    assert record["inbox_files"]["input.txt"][0] == b"fixture attachment".hex()
+    assert "This is a Limited run." in record["brief"]
+    assert git(dispatch.worktree, "log", "--format=%s", f"{admitted}..HEAD").splitlines() == ["fixture follow-up"]
+    assert git(dispatch.worktree, "show", "HEAD:result.txt") == "member result"
+    assert git(dispatch.worktree, "show", "HEAD:follow-up.txt") == "later change"
+    assert "Legion makes the commit" in record["brief"]
+    assert (dispatch.temp / "limited.md").read_text(encoding="utf-8") == "member report"
+
+
+def test_old_claude_code_still_starts_in_full_access_but_refuses_limited(dispatch: DispatchBench, tmp_path: Path) -> None:
+    (tmp_path / "version").write_text("2.1.313 (Claude Code)", encoding="utf-8")
+    settings = _home.settings_path(dispatch.home)
+    data = json.loads(settings.read_bytes())
+    data["tool_options"] = {"member": {"claude": {"mode": "Limited"}}}
+    settings.write_text(json.dumps(data), encoding="utf-8")
+    dispatch.refuse("limited", "Claude Code 2.1.313 is older than 2.1.314", tool="claude")
+    assert not (dispatch.temp / "starts").exists()
+    data["tool_options"]["member"]["claude"]["mode"] = "Full access"
+    settings.write_text(json.dumps(data), encoding="utf-8")
+    dispatch.start("full", tool="claude")
+    assert dispatch.wait("full").returncode == 0
+    (record,) = dispatch.member_records()
+    assert "--settings" not in record["args"]
+
+
+def test_full_access_has_no_limits_check_environment_or_brief_text(dispatch: DispatchBench, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("DOTNET_CLI_TELEMETRY_OPTOUT", raising=False)
+    member_triggers(dispatch, "read-launch", "record-environment")
+    dispatch.start("full", tool="codex")
+    result = dispatch.wait("full")
+    assert result.returncode == 0, result.stdout
+    (record,) = dispatch.member_records()
+    assert "--dangerously-bypass-approvals-and-sandbox" in record["args"]
+    assert {"check", "environment", "commit_title"}.isdisjoint(record["launch_plan"])
+    assert "../out/commit.md" not in record["stdin"]
+    assert "This is a Limited run." not in record["stdin"]
+    assert str(dispatch.private / "tmp") not in record["member_temp"]
+    assert record["dotnet_telemetry"] is None
+    assert not (dispatch.temp / "check").exists()
+
+
 def test_planner_receives_only_the_explicit_environment_and_utf8(dispatch: DispatchBench, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     plan = tmp_path / "check-plan-é.py"
     plan.write_text(
         "import json, os, sys\n"
         "from pathlib import Path\n"
         'request = json.loads(sys.stdin.buffer.read().decode("utf-8"))\n'
-        'assert "intent" not in request, "planner received the dispatch intent"\n'
+        'assert set(request) == {"call", "run", "model", "resume", "options", "writable", "readable"}\n'
+        'assert request["call"] == "start" and request["options"] == {"mode": "Full access"}\n'
         'if sys.flags.utf8_mode != 1: raise SystemExit("planner Python must use UTF-8 mode")\n'
         'if "FIXTURE_PARENT_ONLY" in os.environ: raise SystemExit("planner inherited the caller environment")\n'
         'if not Path(".legion/temp/brief-é.md").is_file(): raise SystemExit("planner ran outside the host worktree")\n'
-        'if Path(request["worktree"]).name != "repo" or Path(request["brief"]).name != "brief.md": raise SystemExit("planner did not receive the member paths")\n'
-        'if Path(request["run"]) != Path(request["brief"]).parent: raise SystemExit("planner did not receive the run folder")\n'
-        f'sys.stdout.buffer.write(json.dumps(dict(args=["modèle"], stdin="none", fallback=request["report"], session={SESSION!r}), ensure_ascii=False).encode("utf-8"))\n',
+        'assert Path(request["run"]).is_absolute()\n'
+        f'sys.stdout.buffer.write(json.dumps(dict(args=["modèle"], stdin="none", fallback="report", session={SESSION!r}), ensure_ascii=False).encode("utf-8"))\n',
         encoding="utf-8",
     )
     monkeypatch.setenv("FIXTURE_PARENT_ONLY", "private")
@@ -995,12 +1138,14 @@ def test_planner_receives_only_the_explicit_environment_and_utf8(dispatch: Dispa
         ("copilot", {"session": 13}),
         ("claude", {"session": SESSION}),
         ("codex", {"session": None}),
+        ("codex", {"fallback": "/old/report.md.last.md"}),
     ],
 )
-def test_admission_validates_the_plan_session(dispatch: DispatchBench, tmp_path: Path, tool: str, fields: dict[str, object]) -> None:
+def test_admission_validates_the_member_reply(dispatch: DispatchBench, tmp_path: Path, tool: str, fields: dict[str, object]) -> None:
     plan = tmp_path / "session-plan.py"
+    answer = {"args": [], "stdin": "none", "fallback": "report"} | fields
     plan.write_text(
-        f'import json, sys\nprint(json.dumps(dict(args=[], stdin="none", fallback=json.load(sys.stdin)["report"], **{fields!r})))\n',
+        f"import json\nprint(json.dumps({answer!r}))\n",
         encoding="utf-8",
     )
     result = dispatch.call("session-plan", tool=tool, server=dispatch.fake_server("planner", str(plan)))
@@ -1011,19 +1156,100 @@ def test_admission_validates_the_plan_session(dispatch: DispatchBench, tmp_path:
 
 def test_concurrent_repeat_and_changed_inputs(dispatch: DispatchBench) -> None:
     (dispatch.temp / "hold").touch()
+    messages: list[str] = []
+    request = Request(**dispatch.arguments("same"))
     with ThreadPoolExecutor(max_workers=2) as executor:
-        results = list(executor.map(dispatch.start, ["same", "same"]))
-    assert sorted(result["skip"] for result in results) == [False, True]
+        with FileLock(_home.run_folder(dispatch.home) / "dispatch.lock"):
+            stores = Stores(dispatch.home)
+            starts = [executor.submit(start, stores, request, fixture_caller(dispatch.home), copy_progress=messages.append) for _ in range(2)]
+            eventually(lambda: len(messages) == 2, "both starts to report the admission wait", timeout=10)
+            assert all(not pending.done() for pending in starts)
+        results = [pending.result() for pending in starts]
+    assert messages == ["Waiting for another start or worker update on this computer..."] * 2
+    assert sorted(result.skip for result in results) == [False, True]
     (dispatch.temp / "hold").unlink()
     assert dispatch.wait("same").returncode == 0
     unlink_when_released(dispatch.temp / "brief-é.md")
     with dispatch.connect() as connection:
         assert dispatch.start("same", connection=connection)["skip"]
+        dispatch.refuse("same", "exists with other inputs", kind="plan", connection=connection)
         dispatch.refuse("same", "exists with other inputs", model="other", connection=connection)
         dispatch.refuse("same", "exists with other inputs", intent="Review the existing dashboard output.", connection=connection)
         _home.settings_path(dispatch.home).unlink()
         dispatch.refuse("same", "No legion settings yet", connection=connection)
     assert len((dispatch.temp / "starts").read_text(encoding="utf-8").splitlines()) == 1
+
+
+def test_admission_ignores_long_quoted_prose(dispatch: DispatchBench) -> None:
+    brief = Path(dispatch.arguments("first")["brief"])
+    sentence = ("Keep the review focused on the behavior described in this brief. " * 7).strip()
+    non_latin = ("Перевіряйте лише поведінку, описану в цьому завданні. " * 4).strip()
+    (dispatch.worktree / "prior notes.md").touch()
+    for quote in (sentence, sentence + " Compare input/output behavior.", non_latin):
+        brief.write_text(f'The owner wrote "{quote}". Read "prior notes.md".', encoding="utf-8")
+        with pytest.raises(DispatchError) as refusal:
+            dispatch.admit("first")
+        assert str(refusal.value) == "The member cannot see prior notes.md. Add it to attachments and refer to it by inbox basename."
+
+
+def test_preflight_refusal_does_not_wait_for_admission(dispatch: DispatchBench) -> None:
+    with dispatch.connect() as connection, FileLock(_home.run_folder(dispatch.home) / "dispatch.lock"):
+        send_dispatch(connection, dispatch.arguments("refused", account="missing"), 3)
+        result = connection.receive(3, timeout=10)["result"]
+        assert result["isError"]
+        assert "unknown account 'missing'" in result["content"][0]["text"]
+
+
+@pytest.mark.parametrize("stop", ["cancel", "eof"])
+def test_cancelled_admission_does_not_reserve_a_run(dispatch: DispatchBench, stop: str) -> None:
+    attachment = dispatch.temp / "notes.md"
+    attachment.write_text("Review notes", encoding="utf-8")
+    with dispatch.connect() as connection, FileLock(_home.run_folder(dispatch.home) / "dispatch.lock"):
+        connection.send(
+            "tools/call",
+            {"name": "dispatch", "arguments": {"action": "start", "request": dispatch.arguments("cancelled", attachments=[str(attachment)])}, "_meta": {"progressToken": 3}},
+            3,
+        )
+        message = connection.messages.get(timeout=15)
+        while message.get("method") == "notifications/progress" and not message["params"]["message"].startswith("Waiting"):
+            message = connection.messages.get(timeout=15)
+        assert message["params"]["message"] == "Waiting for another start or worker update on this computer..."
+        assert dispatch.snapshots()
+        if stop == "cancel":
+            connection.send("notifications/cancelled", {"requestId": 3})
+            eventually(lambda: not dispatch.snapshots(), "cancelled start to drop its staged copy", timeout=5)
+        else:
+            connection.eof()
+            assert connection.process.wait(timeout=5) == 0
+    assert _journal.get(dispatch.home, "cancelled") is None
+
+
+def test_interrupted_dispatch_command_does_not_reserve_a_run(dispatch: DispatchBench) -> None:
+    arguments = dispatch.temp / "start.json"
+    arguments.write_text(json.dumps({"action": "start", "request": dispatch.arguments("interrupted")}), encoding="utf-8")
+    script = "from legion.cli import main\nmain()\n"
+    if sys.platform == "win32":
+        # Ctrl+C would also reach the test runner here, so the command interrupts itself.
+        script = (
+            "import _thread, sys, threading\ndef interrupt():\n    if sys.stdin.buffer.read(1):\n        _thread.interrupt_main()\nthreading.Thread(target=interrupt, daemon=True).start()\n"
+        ) + script
+    log = dispatch.temp / "interrupt.stderr"
+    with log.open("wb") as stderr, FileLock(_home.run_folder(dispatch.home) / "dispatch.lock"):
+        command = [sys.executable, "-c", script, "--home", str(dispatch.home), "mcp", "dispatch", "--input", str(arguments)]
+        with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=stderr) as process:
+            try:
+                eventually(lambda: "Waiting for another start or worker update on this computer..." in log.read_text(encoding="utf-8"), "command to report the wait")
+                if sys.platform == "win32":
+                    assert process.stdin is not None
+                    process.stdin.write(b"x")
+                    process.stdin.flush()
+                else:
+                    process.send_signal(signal.SIGINT)
+                assert process.wait(timeout=5) == 1
+            finally:
+                if process.poll() is None:
+                    process.kill()
+    assert _journal.get(dispatch.home, "interrupted") is None
 
 
 @pytest.mark.parametrize("tool", ["claude", "codex", "copilot"])
@@ -1046,7 +1272,7 @@ def test_dispatch_collects_report_from_staged_brief(dispatch: DispatchBench, too
 
 @pytest.mark.parametrize(("mode", "tool"), [("build", "claude"), ("review", "copilot")])
 def test_member_reads_private_attachment_copies(dispatch: DispatchBench, tmp_path: Path, mode: str, tool: str) -> None:
-    binary = tmp_path / "binary.dat"
+    binary = tmp_path / "_binary.dat"
     spaced = tmp_path / "with spaces.txt"
     original = b"\x00\xff\x01private attachment sentinel"
     binary.write_bytes(original)
@@ -1055,7 +1281,7 @@ def test_member_reads_private_attachment_copies(dispatch: DispatchBench, tmp_pat
     if mode == "review":
         commit = git(dispatch.worktree, "rev-parse", "HEAD")
         git(dispatch.worktree, "checkout", "--quiet", "--detach", commit)
-    receipt = dispatch.admit("first", tool=tool, mode=mode, commit=commit, attachments=[binary, spaced])
+    receipt = dispatch.admit("first", tool=tool, commit=commit, attachments=[binary, spaced])
     binary.write_bytes(b"changed")
     spaced.unlink()
     assert dispatch.wait("first").returncode == 0
@@ -1063,7 +1289,7 @@ def test_member_reads_private_attachment_copies(dispatch: DispatchBench, tmp_pat
     assert record["task"] == str(dispatch.private / "brief.md")
     if mode == "build":
         assert record["stdin"].endswith(BRIEF_TEXT)
-        assert "Attached files are `binary.dat`, `with spaces.txt`." in record["stdin"]
+        assert "Attached files are `_binary.dat`, `with spaces.txt`." in record["stdin"]
     else:
         assert record["stdin"] == ""
     inbox = Path(record["inbox"])
@@ -1071,7 +1297,7 @@ def test_member_reads_private_attachment_copies(dispatch: DispatchBench, tmp_pat
     assert inbox.parent == dispatch.private
     assert not inbox.is_relative_to(dispatch.worktree)
     assert not inbox.is_relative_to(dispatch.repo)
-    assert record["inbox_files"] == {"binary.dat": [original.hex(), False], "with spaces.txt": [b"note".hex(), False]}
+    assert record["inbox_files"] == {"_binary.dat": [original.hex(), False], "with spaces.txt": [b"note".hex(), False]}
     if os.name != "nt":
         assert record["inbox_mode"] == 0o555
     assert binary.read_bytes() == b"changed"
@@ -1081,9 +1307,9 @@ def test_member_reads_private_attachment_copies(dispatch: DispatchBench, tmp_pat
     assert row is not None
     for output in (receipt.model_dump_json(), row["request"], row["launch"]):
         assert binary.name not in output
-        assert str(tmp_path / "binary.dat") not in output
+        assert str(binary) not in output
         assert "private attachment sentinel" not in output
-    assert close_run(dispatch.home, "first").splitlines()[0] == "closed: dispatch first"
+    assert close_run(Stores(dispatch.home), "first", fixture_caller(dispatch.home)).splitlines()[0] == "closed: dispatch first"
     assert not inbox.parent.exists()
 
 
@@ -1116,7 +1342,7 @@ def test_claude_review_finds_its_attached_diff_from_the_staged_brief(dispatch: D
     hold.touch()
     (dispatch.temp / "read-attachment").touch()
     try:
-        dispatch.admit("first", mode="review", commit=tip, attachments=[attachment])
+        dispatch.admit("first", commit=tip, attachments=[attachment])
         dispatch.wait_for_start()
         (record,) = dispatch.member_records()
         member = Path(record["cwd"])
@@ -1185,7 +1411,7 @@ def test_concurrent_attachment_replay_survives_source_removal_and_close(dispatch
         dispatch.wait_for_start()
         (snapshot,) = dispatch.snapshots()
         with pytest.raises(DispatchError, match="dispatch same is still running"):
-            close_run(dispatch.home, "same")
+            close_run(Stores(dispatch.home), "same", fixture_caller(dispatch.home))
         assert snapshot.is_dir()
     finally:
         hold.unlink()
@@ -1195,8 +1421,8 @@ def test_concurrent_attachment_replay_survives_source_removal_and_close(dispatch
     assert dispatch.admit("same", attachments=[second, first]).skip
     with pytest.raises(DispatchError, match="exists with other inputs"):
         dispatch.admit("same", attachments=[first])
-    assert close_run(dispatch.home, "same").splitlines()[0] == "closed: dispatch same"
-    assert close_run(dispatch.home, "same").splitlines()[0] == "skip: dispatch same (already closed)"
+    assert close_run(Stores(dispatch.home), "same", fixture_caller(dispatch.home)).splitlines()[0] == "closed: dispatch same"
+    assert close_run(Stores(dispatch.home), "same", fixture_caller(dispatch.home)).splitlines()[0] == "skip: dispatch same (already closed)"
     assert dispatch.admit("same", attachments=[first, second]).skip
     assert not dispatch.snapshots()
     assert len(dispatch.member_records()) == 1
@@ -1230,7 +1456,7 @@ def test_resume_has_only_the_new_attachment_snapshot(dispatch: DispatchBench, tm
     assert dispatch.admit("third", brief=third_brief, resume="second", attachments=[]).skip
     assert len(dispatch.snapshots()) == 2
     for id in ("first", "second", "third"):
-        assert close_run(dispatch.home, id).splitlines()[0] == f"closed: dispatch {id}"
+        assert close_run(Stores(dispatch.home), id, fixture_caller(dispatch.home)).splitlines()[0] == f"closed: dispatch {id}"
     assert not dispatch.snapshots()
 
 
@@ -1257,7 +1483,7 @@ def test_attachment_size_warning_is_above_the_threshold(
     assert dispatch.member_records()[-1]["inbox_files"] == {"movie.dat": [b"abc".hex(), False], "sound.dat": [b"de".hex(), False]}
     assert dispatch.admit("over", attachments=[second, first]).warning == warning
     for id in ("boundary", "over"):
-        close_run(dispatch.home, id)
+        close_run(Stores(dispatch.home), id, fixture_caller(dispatch.home))
 
 
 def attachment_symlink(link: Path, target: Path, *, directory: bool = False) -> None:
@@ -1278,7 +1504,7 @@ def invalid_attachment(folder: Path, first: Path, case: str) -> Path:
             if case == "junction":
                 if sys.platform != "win32":
                     pytest.skip("junctions are Windows reparse points")
-                _winapi.CreateJunction(str(folder), str(special))
+                make_link(special, folder)
             else:
                 attachment_symlink(special, folder, directory=True)
             return special / target.name
@@ -1385,35 +1611,52 @@ def test_attachment_home_must_be_outside_both_checkouts(dispatch: DispatchBench,
     assert _journal.get(dispatch.home, "internal") is None
 
 
-def test_start_failure_leaves_snapshot_for_terminal_close(dispatch: DispatchBench, tmp_path: Path) -> None:
+@pytest.mark.parametrize("target", ["worktree", "project", "no project"])
+def test_start_failure_leaves_snapshot_for_terminal_close(dispatch: DispatchBench, tmp_path: Path, target: str) -> None:
     source = tmp_path / "input.txt"
     source.touch()
+    folder = dispatch.repo / ".legion/temp" if target == "project" else tmp_path
+    folder.mkdir(exist_ok=True)
+    brief = folder / "brief.md"
+    brief.write_text(BRIEF_TEXT, encoding="utf-8")
+    report = folder / "failed.md"
+    files = report.with_name(report.name + ".files")
+    options = {}
+    if target != "worktree":
+        options = {"repo": str(dispatch.repo) if target == "project" else None, "worktree": None, "brief": str(brief), "report": str(report)}
+        files.mkdir()
+        with pytest.raises(DispatchError, match="output exists"):
+            dispatch.admit("failed", **options, attachments=[source])
+        assert files.is_dir()
+        files.rmdir()
     with external_dispatch("spawner", "failed fake spawn failure"), pytest.raises(DispatchError, match="runner did not start: fake spawn failure"):
-        dispatch.admit("failed", attachments=[source])
+        dispatch.admit("failed", **options, attachments=[source])
     assert dispatch.wait("failed").returncode == 1
     assert not (dispatch.temp / "starts").exists()
     (snapshot,) = dispatch.snapshots()
     assert (snapshot / "inbox/input.txt").is_file()
-    assert dispatch.admit("failed", attachments=[source]).skip
-    assert close_run(dispatch.home, "failed").splitlines()[0] == "closed: dispatch failed"
+    assert dispatch.admit("failed", **options, attachments=[source]).skip
+    assert not files.exists()
+    assert close_run(Stores(dispatch.home), "failed", fixture_caller(dispatch.home)).splitlines()[0] == "closed: dispatch failed"
     assert not snapshot.exists()
 
 
 def test_attachment_snapshot_accepts_an_aliased_legion_home(dispatch: DispatchBench, tmp_path: Path) -> None:
     alias = tmp_path / "redirected-home"
-    if sys.platform == "win32":
-        _winapi.CreateJunction(str(dispatch.home), str(alias))
-    else:
-        attachment_symlink(alias, dispatch.home, directory=True)
+    make_link(alias, dispatch.home)
     source = tmp_path / "input.txt"
     source.write_bytes(b"attachment")
     try:
-        start(alias, Request(**dispatch.arguments("aliased", attachments=[source])))
-        assert dispatch.wait("aliased").returncode == 0
-        (snapshot,) = dispatch.snapshots()
-        assert (snapshot / "inbox/input.txt").read_bytes() == b"attachment"
-        assert close_run(alias, "aliased").splitlines()[0] == "closed: dispatch aliased"
-        assert not snapshot.exists()
+        linked_dispatch = replace(dispatch, home=alias)
+        with linked_dispatch.connect() as connection:
+            linked_dispatch.start("aliased", connection=connection, attachments=[str(source)])
+            assert dispatch.wait("aliased").returncode == 0
+            (snapshot,) = dispatch.snapshots()
+            assert (snapshot / "inbox/input.txt").read_bytes() == b"attachment"
+            closed = close_dispatch(connection, "aliased", 4)
+            assert not closed["isError"], closed["content"]
+            assert closed["content"][0]["text"].splitlines()[0] == "closed: dispatch aliased"
+            assert not snapshot.exists()
     finally:
         if sys.platform == "win32":
             alias.rmdir()
@@ -1450,10 +1693,7 @@ def test_attachment_close_leaves_replacement_links_and_unrelated_files_alone(dis
         snapshot.rmdir()
     elif component == "inbox":
         inbox.rename(saved)
-        if sys.platform == "win32":
-            _winapi.CreateJunction(str(outside), str(inbox))
-        else:
-            attachment_symlink(inbox, outside, directory=True)
+        make_link(inbox, outside)
     elif component == "subfolder":
         leftover.parent.mkdir()
         leftover.write_bytes(b"keep")
@@ -1464,13 +1704,10 @@ def test_attachment_close_leaves_replacement_links_and_unrelated_files_alone(dis
             attachment_symlink(leaf, target)
         else:
             leaf.hardlink_to(target)
-    can_close = component == "absent" or (component == "hardlink" and os.name != "nt")
+    removed_at_close = component == "absent" or (component == "hardlink" and os.name != "nt")
     try:
-        if can_close:
-            assert close_run(dispatch.home, "first").splitlines()[0] == "closed: dispatch first"
-        else:
-            with pytest.raises(DispatchError, match=r"Remove the leftover files in the run's attachment folder, then close again\.$"):
-                close_run(dispatch.home, "first")
+        assert close_run(Stores(dispatch.home), "first", fixture_caller(dispatch.home)).splitlines()[0] == "closed: dispatch first"
+        assert snapshot.exists() is not removed_at_close
         assert target.read_bytes() == b"unrelated"
         assert not target.stat().st_mode & stat.S_IWRITE
         if component == "subfolder":
@@ -1485,14 +1722,15 @@ def test_attachment_close_leaves_replacement_links_and_unrelated_files_alone(dis
         elif component == "subfolder":
             leftover.unlink()
             leftover.parent.rmdir()
-        elif component in ("leaf", "hardlink") and not can_close:
+        elif component in ("leaf", "hardlink") and not removed_at_close:
             # On Windows a hard link shares the read-only attribute with its target.
             if component == "hardlink":
                 target.chmod(0o600)
             leaf.unlink()
         target.chmod(0o600)
-    if not can_close:
-        assert close_run(dispatch.home, "first").splitlines()[0] == "closed: dispatch first"
+    if not removed_at_close:
+        dispatch.admit("second")
+        assert dispatch.wait("second").returncode == 0
     assert not snapshot.exists()
 
 
@@ -1625,7 +1863,10 @@ def test_admission_refuses_in_order_without_creating_a_journal(dispatch: Dispatc
         log.write_bytes(b"untouched")
         dispatch.refuse("existing", "output exists", connection=connection)
     authorize(invalid_repo, monkeypatch, "b", home=dispatch.home)
-    dispatch.refuse("non-git", f"{invalid_repo} is not a Git repository", repo=str(invalid_repo))
+    dispatch.refuse("missing-folder", f"Context path must be an existing folder: {invalid_repo}", repo=str(invalid_repo))
+    invalid_repo.mkdir()
+    dispatch.refuse("plain-folder", "This folder has no usable .legion setup.", repo=str(invalid_repo))
+    assert not (invalid_repo / ".legion").exists()
     assert log.read_bytes() == b"untouched"
     assert not (dispatch.temp / "starts").exists()
     assert not _home.dispatch_journal(dispatch.home).exists()
@@ -1634,6 +1875,18 @@ def test_admission_refuses_in_order_without_creating_a_journal(dispatch: Dispatc
 def admit_without_running(dispatch: DispatchBench, id: str, **options: Any) -> Receipt:
     with external_dispatch("spawner", f"started {os.getpid()}"):
         return dispatch.admit(id, **options)
+
+
+def test_local_admission_can_share_a_profile_with_a_contained_run(dispatch: DispatchBench) -> None:
+    worktree = dispatch.worktree.parent / "other"
+    git(dispatch.repo, "worktree", "add", "-qb", "other", str(worktree))
+    temp = worktree / ".legion/temp"
+    temp.mkdir(parents=True)
+    (temp / "brief-é.md").write_text(BRIEF_TEXT, encoding="utf-8")
+    admit_without_running(dispatch, "boxed", worktree=worktree)
+    with closing(sqlite3.connect(_home.dispatch_journal(dispatch.home))) as db, db:
+        db.execute("UPDATE dispatches SET launch = json_set(launch, '$.worker', 'container') WHERE id = 'boxed'")
+    assert admit_without_running(dispatch, "local").id == "local"
 
 
 def finish_for_resume(dispatch: DispatchBench, *, cleanup: bool, key: str | None = TASK_KEY) -> None:
@@ -1645,10 +1898,18 @@ def finish_for_resume(dispatch: DispatchBench, *, cleanup: bool, key: str | None
         assert _journal.clear_cleanup(dispatch.home, "run-1")
 
 
-def test_dispatch_refuses_task_key_held_by_active_dispatch(dispatch: DispatchBench) -> None:
+@pytest.mark.parametrize("generated", [False, True])
+def test_dispatch_refuses_task_key_held_by_active_dispatch(dispatch: DispatchBench, generated: bool) -> None:
     admit_without_running(dispatch, "run-1", task_key=TASK_KEY)
+    options = {}
+    if generated:
+        temp = dispatch.repo / ".legion/temp"
+        temp.mkdir(exist_ok=True)
+        brief = temp / "brief.md"
+        brief.write_text(BRIEF_TEXT, encoding="utf-8")
+        options = {"worktree": None, "brief": str(brief), "report": str(temp / "run-2.md")}
     with pytest.raises(DispatchError, match=r"^active dispatch for this task: run-1$"):
-        dispatch.admit("run-2", task_key=TASK_KEY)
+        dispatch.admit("run-2", task_key=TASK_KEY, **options)
     assert _journal.get(dispatch.home, "run-2") is None
 
 
@@ -1768,7 +2029,7 @@ def test_second_dispatch_for_same_task_is_refused_through_mcp(dispatch: Dispatch
 @pytest.mark.parametrize("resume", [None, "earlier"])
 def test_a_tool_without_the_member_role_is_refused_before_any_preparation(dispatch: DispatchBench, monkeypatch: pytest.MonkeyPatch, resume: str | None) -> None:
     get_tool = _admit.get_tool
-    monkeypatch.setattr(_admit, "get_tool", lambda tool: get_tool(tool).model_copy(update={"roles": ["overseer"]}))
+    monkeypatch.setattr(_admit, "get_tool", lambda tool: get_tool(tool).model_copy(update={"member": None}))
     with pytest.raises(DispatchError, match=re.escape("Tool claude cannot run as a member. Choose a member account.")):
         dispatch.admit("fresh", resume=resume)
     assert _journal.get(dispatch.home, "fresh") is None
@@ -1778,10 +2039,10 @@ def test_a_tool_without_the_member_role_is_refused_before_any_preparation(dispat
 
 def test_a_member_only_tool_runs_and_its_repeat_receipt_ignores_the_role(dispatch: DispatchBench, monkeypatch: pytest.MonkeyPatch) -> None:
     get_tool = _admit.get_tool
-    monkeypatch.setattr(_admit, "get_tool", lambda tool: get_tool(tool).model_copy(update={"roles": ["member"]}))
+    monkeypatch.setattr(_admit, "get_tool", lambda tool: get_tool(tool).model_copy(update={"overseer": None}))
     assert not dispatch.admit("only").skip
     assert dispatch.wait("only").returncode == 0
-    monkeypatch.setattr(_admit, "get_tool", lambda tool: get_tool(tool).model_copy(update={"roles": ["overseer"]}))
+    monkeypatch.setattr(_admit, "get_tool", lambda tool: get_tool(tool).model_copy(update={"member": None}))
     assert dispatch.admit("only").skip
 
 
@@ -1841,17 +2102,17 @@ def test_review_requires_frozen_checkout_and_reserves_its_outputs(dispatch: Disp
     commit = git(dispatch.worktree, "rev-parse", "HEAD")
     short_commit = commit[:12]
     with dispatch.connect() as connection:
-        dispatch.refuse("attached", "clean, detached", commit=commit, mode="review", connection=connection)
+        dispatch.refuse("attached", "clean, detached", commit=commit, connection=connection)
         git(dispatch.worktree, "checkout", "--quiet", "--detach", commit)
         (dispatch.temp / "hold").touch()
-        dispatch.start("first", commit=short_commit, mode="review", connection=connection)
-        assert dispatch.start("first", commit=short_commit, mode="review", connection=connection)["skip"]
+        dispatch.start("first", commit=short_commit, connection=connection)
+        assert dispatch.start("first", commit=short_commit, connection=connection)["skip"]
         with sqlite3.connect(_home.dispatch_journal(dispatch.home)) as db:
             (launch,) = db.execute("SELECT launch FROM dispatches WHERE id = 'first'").fetchone()
         assert json.loads(launch)["commit"] == commit
         # One target has one run until it settles, so a second review waits for the first.
-        dispatch.refuse("collision", "unsettled dispatch first", commit=commit, report=str(dispatch.temp / "first.md"), mode="review", connection=connection)
-        dispatch.refuse("second", "unsettled dispatch first", commit=commit, mode="review", connection=connection)
+        dispatch.refuse("collision", "unsettled dispatch first", commit=commit, report=str(dispatch.temp / "first.md"), connection=connection)
+        dispatch.refuse("second", "unsettled dispatch first", commit=commit, connection=connection)
         dispatch.wait_for_start()
         (dispatch.worktree / "edited-while-reviewing").touch()
     (dispatch.temp / "hold").unlink()
@@ -1859,7 +2120,7 @@ def test_review_requires_frozen_checkout_and_reserves_its_outputs(dispatch: Disp
     assert result.returncode == 0
     assert "checkout: changed" in result.stdout
     (dispatch.worktree / "edited-while-reviewing").unlink()
-    dispatch.start("second", commit=commit, mode="review")
+    dispatch.start("second", commit=commit)
     result = dispatch.wait("second")
     assert result.returncode == 0
     assert "checkout: unchanged" in result.stdout
@@ -1878,37 +2139,41 @@ def test_fresh_review_owns_its_checkout(dispatch: DispatchBench, changed: bool) 
     brief.write_text(BRIEF_TEXT, encoding="utf-8")
     report = temp / "result.md"
     (dispatch.temp / "report").touch()
-    inputs = dispatch.arguments("automatic", mode="review", commit=old_commit[:12], brief=str(brief), report=str(report))
+    inputs = dispatch.arguments("automatic", commit=old_commit[:12], brief=str(brief), report=str(report))
     del inputs["worktree"]
     request = Request.model_validate(inputs)
     before = git(repo, "worktree", "list", "--porcelain")
     with pytest.raises(DispatchError, match="must be inside"):
-        start(dispatch.home, request.model_copy(update={"report": dispatch.temp / "outside.md"}))
+        start(
+            Stores(dispatch.home),
+            request.model_copy(update={"report": dispatch.temp / "outside.md"}),
+            fixture_caller(dispatch.home),
+        )
     assert git(repo, "worktree", "list", "--porcelain") == before
     report.touch()
     with pytest.raises(DispatchError, match="output exists"):
-        start(dispatch.home, request)
+        start(Stores(dispatch.home), request, fixture_caller(dispatch.home))
     assert git(repo, "worktree", "list", "--porcelain") == before
     report.unlink()
     (temp / "extra.md").touch()
     brief.write_text("Read `.legion/temp/extra.md`.", encoding="utf-8")
     with pytest.raises(DispatchError, match=r"The member cannot see \.legion/temp/extra\.md"):
-        start(dispatch.home, request)
+        start(Stores(dispatch.home), request, fixture_caller(dispatch.home))
     assert git(repo, "worktree", "list", "--porcelain") == before
     brief.write_text(BRIEF_TEXT, encoding="utf-8")
-    receipt = start(dispatch.home, request)
+    receipt = start(Stores(dispatch.home), request, fixture_caller(dispatch.home))
     worktrees = git(repo, "worktree", "list", "--porcelain")
     (checkout,) = temp.glob("review-*")
     assert f"HEAD {old_commit}\ndetached" in worktrees
     assert git(checkout, "rev-parse", "HEAD") == old_commit
-    assert start(dispatch.home, request).skip
+    assert start(Stores(dispatch.home), request, fixture_caller(dispatch.home)).skip
     assert git(repo, "worktree", "list", "--porcelain") == worktrees
     assert dispatch.wait(receipt.id).returncode == 0
     scratch = checkout / ".legion/temp/keep.txt"
     if changed:
         scratch.parent.mkdir(parents=True)
         scratch.write_text("keep", encoding="utf-8")
-    closed = close_run(dispatch.home, receipt.id)
+    closed = close_run(Stores(dispatch.home), receipt.id, fixture_caller(dispatch.home))
     assert closed.startswith("closed: dispatch automatic")
     if changed:
         assert str(checkout) in closed
@@ -1917,10 +2182,112 @@ def test_fresh_review_owns_its_checkout(dispatch: DispatchBench, changed: bool) 
         assert not checkout.exists()
         assert git(repo, "worktree", "list", "--porcelain") == before
         git(repo, "worktree", "add", "--quiet", "--detach", str(checkout), old_commit)
-        assert close_run(dispatch.home, receipt.id).startswith("skip: dispatch automatic")
+        assert close_run(Stores(dispatch.home), receipt.id, fixture_caller(dispatch.home)).startswith("skip: dispatch automatic")
         assert checkout.is_dir()
     assert report.read_text(encoding="utf-8") == "member report"
     assert brief.read_text(encoding="utf-8") == BRIEF_TEXT
+
+
+def test_projectless_build_collects_files_and_resumes_in_the_same_checkout(
+    dispatch: DispatchBench,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", os.devnull)
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+    (dispatch.temp / "commit").touch()
+    (dispatch.temp / "report").touch()
+    brief = dispatch.temp / "brief-é.md"
+    report = tmp_path / "result.md"
+    files = tmp_path / "result.md.files"
+    assert reserve(dispatch.home, "project-run", repo=dispatch.repo)
+    authorize(dispatch.repo, monkeypatch, letter="b", home=dispatch.home)
+    options = {"repo": None, "worktree": None, "brief": str(brief), "report": str(report)}
+
+    first = dispatch.start("generated", **options)
+    assert "project-run" not in first["attention"]["wait"]
+    row = _journal.get(dispatch.home, "generated")
+    assert row is not None
+    assert row["mode"] == "build"
+    request = json.loads(row["request"])
+    assert request["repo"] is None
+    assert Path(request["worktree"]) == files
+    assert [row.id for row in _journal.read_dispatches(dispatch.home, repo=dispatch.repo)] == ["project-run"]
+    assert {row.id for row in _journal.read_dispatches(dispatch.home, include_finished=True)} == {"project-run", "generated"}
+    assert first["runner_pid"] is not None
+    assert dispatch.wait("generated").returncode == 0
+    assert (files / "result.txt").read_text(encoding="utf-8") == "member result"
+    assert report.read_text(encoding="utf-8") == "member report"
+    assert not git(files, "ls-tree", "HEAD~", "--name-only")
+    tip = git(files, "rev-parse", "HEAD")
+
+    repeated = dispatch.start("generated", **options)
+    assert repeated["skip"]
+
+    (dispatch.temp / "commit").unlink()
+    continued = tmp_path / "continued.md"
+    resumed = {**options, "report": str(continued), "resume": "generated"}
+    alias = tmp_path / "alias"
+    make_link(alias, files)
+    with dispatch.connect() as connection:
+        for invalid in (
+            {"report": str(files / "continued.md")},
+            {"report": str(files / "missing" / "continued.md")},
+            {"report": str(alias / "continued.md")},
+            {"brief": str(files / "result.txt")},
+        ):
+            misplaced: dict[str, Any] = {**resumed, **invalid}
+            refused = dispatch.call("misplaced", connection=connection, **misplaced)
+            assert refused["isError"]
+            assert "beside it" in refused["content"][0]["text"]
+        for repo in (None, str(dispatch.repo)):
+            named: dict[str, Any] = {**resumed, "repo": repo, "worktree": str(files)}
+            refused = dispatch.call("named-folder", connection=connection, **named)
+            assert refused["isError"]
+            assert "omit worktree for a folder Legion made" in refused["content"][0]["text"]
+    following = dispatch.start("continued", **resumed)
+    assert following["runner_pid"] is not None
+    for receipt in (first, repeated, following):
+        assert receipt["warning"] == f"Legion build folder: {files}"
+    assert dispatch.wait("continued").returncode == 0
+    assert continued.read_text(encoding="utf-8") == "member report"
+    first_record, second_record = dispatch.member_records()
+    assert first_record["cwd"] == second_record["cwd"]
+    assert git(files, "rev-parse", "HEAD") == tip
+    assert not Path(str(continued) + ".files").exists()
+    assert dispatch.start("continued", **resumed)["skip"]
+    assert not dispatch.close_dispatch("continued")["isError"]
+    assert (files / "result.txt").is_file()
+
+
+def test_generated_build_refuses_a_brief_inside_its_future_folder(dispatch: DispatchBench, tmp_path: Path) -> None:
+    report = tmp_path / "report.md"
+    files = tmp_path / "report.md.files"
+    with pytest.raises(DispatchError, match="beside it"):
+        dispatch.admit("misplaced", repo=None, worktree=None, report=str(report), brief=str(files / "brief.md"))
+    assert not files.exists()
+
+
+def test_projectless_build_reports_a_missing_report_folder(dispatch: DispatchBench, tmp_path: Path) -> None:
+    missing = tmp_path / "missing"
+    with pytest.raises(DispatchError, match=re.escape(f"report folder does not exist: {missing}")):
+        dispatch.admit("missing", repo=None, worktree=None, report=str(missing / "report.md"))
+
+
+def test_generated_build_reports_start_and_cleanup_errors(dispatch: DispatchBench, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def failed_initialize(_folder: Path) -> None:
+        raise OSError("Git initialization failed")
+
+    def locked_folder(_folder: Path, **_options: Any) -> None:
+        raise PermissionError("folder is locked")
+
+    files = tmp_path / "report.md.files"
+    with monkeypatch.context() as patch:
+        patch.setattr(_target_git, "initialize_build", failed_initialize)
+        patch.setattr(shutil, "rmtree", locked_folder)
+        with pytest.raises(DispatchError, match=re.escape(f"Git initialization failed. Inspect the build folder: {files}")):
+            dispatch.admit("locked", repo=None, worktree=None, report=str(tmp_path / "report.md"))
+    assert files.is_dir()
 
 
 @pytest.mark.parametrize(("commit", "reason"), [("filtered", "without Git filters"), ("missing-review", "commit .* not found")])
@@ -1938,11 +2305,11 @@ def test_fresh_review_refuses_invalid_snapshot_without_leaving_a_checkout(dispat
     temp.mkdir(parents=True, exist_ok=True)
     brief = temp / "review.md"
     brief.write_text(BRIEF_TEXT, encoding="utf-8")
-    inputs = dispatch.arguments("automatic", mode="review", commit=filtered if commit == "filtered" else commit, brief=str(brief), report=str(temp / "result.md"))
+    inputs = dispatch.arguments("automatic", commit=filtered if commit == "filtered" else commit, brief=str(brief), report=str(temp / "result.md"))
     del inputs["worktree"]
     before = git(repo, "worktree", "list", "--porcelain")
     with pytest.raises(DispatchError, match=reason):
-        start(dispatch.home, Request.model_validate(inputs))
+        start(Stores(dispatch.home), Request.model_validate(inputs), fixture_caller(dispatch.home))
     assert git(repo, "worktree", "list", "--porcelain") == before
     assert not list(temp.glob("review-*"))
     assert not git(repo, "status", "--porcelain")
@@ -1955,13 +2322,13 @@ def test_queued_review_is_refused_after_the_repository_was_dismissed(dispatch: D
     temp.mkdir(parents=True, exist_ok=True)
     brief = temp / "review.md"
     brief.write_text(BRIEF_TEXT, encoding="utf-8")
-    inputs = dispatch.arguments("automatic", mode="review", commit=commit, brief=str(brief), report=str(temp / "result.md"))
+    inputs = dispatch.arguments("automatic", commit=commit, brief=str(brief), report=str(temp / "result.md"))
     del inputs["worktree"]
     request = Request.model_validate(inputs)
     before = git(repo, "worktree", "list", "--porcelain")
     shutil.rmtree(repo / ".legion")  # What dismiss leaves behind; the caller's home receipt stays valid.
-    with pytest.raises(DispatchError, match="not orchestrated"):
-        start(dispatch.home, request)
+    with pytest.raises(DispatchError, match=r"^This folder has no usable \.legion setup\. In a Git repository, legion repository setup creates it\.$"):
+        start(Stores(dispatch.home), request, fixture_caller(dispatch.home))
     assert git(repo, "worktree", "list", "--porcelain") == before
     assert _journal.get(dispatch.home, "automatic") is None
     assert not (repo / ".legion").exists()
@@ -1971,7 +2338,7 @@ def test_review_reports_an_attached_checkout_as_changed(dispatch: DispatchBench)
     commit = git(dispatch.worktree, "rev-parse", "HEAD")
     git(dispatch.worktree, "checkout", "--quiet", "--detach", commit)
     (dispatch.temp / "hold").touch()
-    dispatch.start("reattached", mode="review", commit=commit)
+    dispatch.start("reattached", commit=commit)
     dispatch.wait_for_start()
     git(dispatch.worktree, "switch", "--quiet", "fixture")
     (dispatch.temp / "hold").unlink()
@@ -1986,7 +2353,7 @@ def test_review_reports_an_attached_checkout_as_changed(dispatch: DispatchBench)
 def collect_when_sealed(dispatch: DispatchBench, id: str) -> str:
     # The supervisor outlives the runner and seals the result when the member ends.
     def collect() -> str:
-        result = collect_run(dispatch.home, id)
+        result = collect_run(Stores(dispatch.home), id, fixture_caller(dispatch.home))
         if result.state == "active":
             return ""
         assert result.state == "settled", result.message
@@ -2098,10 +2465,7 @@ def test_runner_rechecks_its_reservation(
 def test_admission_refuses_a_linked_temp_folder(dispatch: DispatchBench, tmp_path: Path) -> None:
     target = tmp_path / "outside"
     dispatch.temp.rename(target)
-    if sys.platform == "win32":
-        _winapi.CreateJunction(str(target), str(dispatch.temp))
-    else:
-        dispatch.temp.symlink_to(target, target_is_directory=True)
+    make_link(dispatch.temp, target)
     try:
         dispatch.refuse("unsafe", "contains a link")
         assert sorted(path.name for path in target.iterdir()) == ["brief-é.md"]
@@ -2179,7 +2543,7 @@ def write_workers(home: Path, identity: str, system: str = "macos") -> None:
     accounts = [{"id": id, "tool": id.split("-")[0], "worker": "build-box"} for id in ("claude-one", "claude-two", "codex-one")]
     file = home / ".legion" / "configuration" / "personalisation.json"
     file.parent.mkdir(parents=True, exist_ok=True)
-    file.write_text(json.dumps({"schemaVersion": 1, "agents": accounts, "channels": [], "workers": [{"id": "build-box", "identity": identity, "os": system}]}), encoding="utf-8")
+    file.write_text(json.dumps({"schemaVersion": 1, "agents": accounts, "workers": [{"id": "build-box", "identity": identity, "os": system}]}), encoding="utf-8")
 
 
 def test_a_remote_fingerprint_binds_the_worker_identity_the_account_and_the_tool(tmp_path: Path) -> None:
@@ -2217,7 +2581,9 @@ def test_remote_admission_records_the_plan_and_repeats_without_ssh(dispatch: Dis
     account = {"state": "ok", "tool": "codex"}
     remote_dispatch.add("build-box", legion=f"import json, sys\nprint(json.dumps({hello!r} if sys.argv[2] == 'hello' else {account!r}))\n")
     request = Request.model_validate(dispatch.arguments("remote", account="codex-one"))
-    receipt = start(dispatch.home, request)
+    # Leave the runner pending so its SSH calls cannot enter the admission log.
+    with external_dispatch("spawner", f"started {os.getpid()}"):
+        receipt = start(Stores(dispatch.home), request, fixture_caller(dispatch.home))
     assert receipt.guest_check_pending
     assert not receipt.skip
     assert receipt.fallback == str(request.report) + ".last.md"
@@ -2243,15 +2609,15 @@ def test_remote_admission_records_the_plan_and_repeats_without_ssh(dispatch: Dis
     with monkeypatch.context() as caller:
         caller.delenv("LEGION_LAUNCH_ID")
         with pytest.raises(DispatchError, match="no Guardian launch for"):
-            start(dispatch.home, request)
-    assert start(dispatch.home, request).skip
+            start(Stores(dispatch.home), request, fixture_caller(dispatch.home))
+    assert start(Stores(dispatch.home), request, fixture_caller(dispatch.home)).skip
     assert remote_dispatch.calls() == calls
 
 
 @pytest.mark.parametrize(
     ("case", "reason", "verbs"),
     [
-        ("unknown-system", "run legion remote deploy build-box once", []),
+        ("unknown-system", "Run legion remote deploy build-box.", []),
         ("old-version", "Codex 1.0.0 is older than 2.0.0", ["hello", "versions"]),
         ("changed-evidence", "Codex does not support SSH workers running macos", []),
     ],
@@ -2277,7 +2643,7 @@ def test_remote_admission_checks_placement_before_the_minimum_version(
 
         def load_before_evidence_changes(home: Path) -> PersonalisationSettings:
             settings = load(home)
-            data["install"]["sshSystems"] = ["windows"]
+            data["member"]["capabilities"] = ["container", "ssh-windows"]
             descriptor.write_text(json.dumps(data), encoding="utf-8")
             return settings
 
@@ -2294,7 +2660,7 @@ def test_remote_admission_checks_placement_before_the_minimum_version(
     remote_dispatch.add("build-box", legion=f"import json, sys\nprint(json.dumps({replies!r}[sys.argv[2]]))\n")
     request = Request.model_validate(dispatch.arguments("remote", account="codex-one"))
     with pytest.raises(DispatchError, match=re.escape(reason)):
-        start(dispatch.home, request)
+        start(Stores(dispatch.home), request, fixture_caller(dispatch.home))
     assert [argv[argv.index("--") + 4] for argv in remote_dispatch.remote_calls()] == verbs
     assert _journal.get(dispatch.home, "remote") is None
 
@@ -2302,8 +2668,8 @@ def test_remote_admission_checks_placement_before_the_minimum_version(
 @pytest.mark.parametrize(
     ("case", "reason"),
     [
-        ("contained", "Remove securityLevel from project.json"),
-        ("guardian", "no Guardian launch for"),
+        ("contained", "project.json"),
+        ("guardian", "Read current context"),
         ("update", "an update is running; try again after it"),
         ("resume", "cannot resume earlier"),
     ],
@@ -2314,12 +2680,12 @@ def test_remote_admission_checks_the_repository_before_ssh(dispatch: DispatchBen
         project.parent.mkdir(parents=True, exist_ok=True)
         project.write_text('{"schemaVersion":1,"securityLevel":"contained"}', encoding="utf-8")
     elif case == "guardian":
-        authorize(dispatch.repo / "other", monkeypatch, "b", home=dispatch.home)
+        monkeypatch.setenv("LEGION_LAUNCH_ID", register_launch(dispatch.home, session=True))
     elif case == "update":
         stop_path(dispatch.home).touch()
     request = Request.model_validate(dispatch.arguments("remote", account="codex-one", resume="earlier" if case == "resume" else None))
     with pytest.raises(DispatchError, match=reason):
-        start(dispatch.home, request)
+        start(Stores(dispatch.home), request, fixture_caller(dispatch.home))
     assert _journal.get(dispatch.home, "remote") is None
     assert remote_dispatch.calls() == []
 
@@ -2331,7 +2697,7 @@ def test_remote_admission_checks_the_repository_before_ssh(dispatch: DispatchBen
         ("untrusted", "the host key is not trusted; check it yourself with ssh build-box"),
         ("down", "cannot connect over ssh; check Host build-box in your SSH config"),
         ("missing", "run legion remote deploy build-box"),
-        ("missing-os", "worker build-box was set up before deploy; run legion remote deploy build-box once."),
+        ("missing-os", "Worker build-box was set up by an older Legion and needs an update. Run legion remote deploy build-box."),
         ("admin", "the SSH login is an administrator; use a dedicated standard login"),
         ("protocol", f"exchange protocol {EXCHANGE_PROTOCOL} expected, worker speaks {EXCHANGE_PROTOCOL + 1}; update Legion on the side that is older."),
         ("unsupported", "Legion workers on this operating system are not supported yet"),
@@ -2388,7 +2754,7 @@ def test_remote_admission_refusals_leave_no_reservation(dispatch: DispatchBench,
         (dispatch.worktree / "untracked").touch()
     request = Request.model_validate(dispatch.arguments("remote", account="codex-one"))
     with pytest.raises(DispatchError) as refused:
-        start(dispatch.home, request)
+        start(Stores(dispatch.home), request, fixture_caller(dispatch.home))
     assert reason in str(refused.value)
     assert "synthetic-secret" not in str(refused.value)
     assert _journal.get(dispatch.home, "remote") is None
@@ -2481,25 +2847,102 @@ def test_a_build_works_from_one_commit_in_a_fresh_checkout_and_returns_checked_c
     assert not git(dispatch.worktree, "status", "--porcelain", "--untracked-files=all")
 
 
-@pytest.mark.parametrize("linked", [False, True])
-def test_local_admission_refuses_an_existing_run_or_linked_base(dispatch: DispatchBench, tmp_path: Path, linked: bool) -> None:
-    if linked:
-        sentinel = tmp_path / "outside-run-base"
-        sentinel.mkdir()
-        base = dispatch.private.parent
-        if sys.platform == "win32":
-            _winapi.CreateJunction(str(sentinel), str(base))
-        else:
-            base.symlink_to(sentinel, target_is_directory=True)
-        refusal = "contains a link; use a real path"
-    else:
-        dispatch.private.mkdir(parents=True)
-        sentinel = dispatch.private
-        refusal = "is left from an earlier run; remove it before dispatching again"
-    with pytest.raises(DispatchError, match=refusal):
+def test_local_admission_refuses_a_linked_run_base(dispatch: DispatchBench, tmp_path: Path) -> None:
+    sentinel = tmp_path / "outside-run-base"
+    sentinel.mkdir()
+    make_link(dispatch.private.parent, sentinel)
+    with pytest.raises(DispatchError, match="contains a link; use a real path"):
         dispatch.admit("first")
     assert not _home.dispatch_journal(dispatch.home).exists()
     assert list(sentinel.iterdir()) == []
+
+
+@pytest.mark.parametrize("prior", ["orphan", "open", "kept", "closed-result", "closed-kept", "closed-abandoned"])
+def test_local_admission_backs_up_only_an_unowned_or_closed_run(dispatch: DispatchBench, prior: str) -> None:
+    directory = dispatch.private
+    if prior.startswith("closed"):
+        if prior == "closed-abandoned":
+            admit_without_running(dispatch, "run-1")
+            pid = os.getpid()
+            assert _journal.claim(dispatch.home, "run-1", pid, psutil.Process().create_time())
+            assert _journal.finish(dispatch.home, "run-1", pid, "lost", exit_code=None)
+            assert _journal.abandon_result(dispatch.home, "run-1", "local cleanup not confirmed")
+        else:
+            finish_for_resume(dispatch, cleanup=False)
+        assert close_run(Stores(dispatch.home), "run-1", fixture_caller(dispatch.home)).startswith("closed:")
+    directory.mkdir(parents=True)
+    (directory / "evidence").write_bytes(b"preserve the earlier copy")
+    if prior == "open":
+        assert reserve(dispatch.home, "earlier", launch={"worker": "local", "run_token": directory.name})
+    elif prior in ("kept", "closed-kept"):
+        (directory / "keep-checkout").touch()
+    elif prior in ("closed-result", "closed-abandoned"):
+        (directory / "started").touch()
+    backup = dispatch.home / ".legion" / "backup"
+
+    if prior in ("orphan", "closed-result", "closed-kept"):
+        dispatch.admit("first")
+        assert dispatch.wait("first").returncode == 0
+        [moved] = backup.glob(f"*-{directory.name}")
+        assert (moved / "evidence").read_bytes() == b"preserve the earlier copy"
+    else:
+        with pytest.raises(DispatchError, match="may hold work or be open in a program") as refused:
+            dispatch.admit("first")
+        assert str(directory) in str(refused.value)
+        assert (directory / "evidence").read_bytes() == b"preserve the earlier copy"
+        assert not backup.exists()
+
+
+@pytest.mark.parametrize("worker", ["local", "build-box", "container:build"])
+def test_closed_kept_checkout_after_abandonment_moves_with_a_receipt_warning(dispatch: DispatchBench, worker: str) -> None:
+    admit_without_running(dispatch, "abandoned")
+    pid = os.getpid()
+    assert _journal.claim(dispatch.home, "abandoned", pid, psutil.Process().create_time())
+    assert _journal.finish(dispatch.home, "abandoned", pid, "lost", exit_code=None)
+    assert _journal.abandon_result(dispatch.home, "abandoned", "cleanup not confirmed")
+    if worker == "local":
+        assert _journal.confirm_abandon_cleanup(dispatch.home, "abandoned", "abandoned by the owner")
+    else:
+        with closing(sqlite3.connect(_home.dispatch_journal(dispatch.home))) as db, db:
+            db.execute("UPDATE dispatches SET launch = json_set(launch, '$.worker', ?) WHERE id = 'abandoned'", (worker,))
+    assert close_run(Stores(dispatch.home), "abandoned", fixture_caller(dispatch.home)).startswith("closed:")
+
+    finish_for_resume(dispatch, cleanup=False)
+    assert close_run(Stores(dispatch.home), "run-1", fixture_caller(dispatch.home)).startswith("closed:")
+    directory = dispatch.private
+    directory.mkdir(parents=True)
+    (directory / "keep-checkout").touch()
+    (directory / "evidence").write_bytes(b"kept work")
+
+    with dispatch.connect() as connection:
+        receipt = dispatch.start("next", connection=connection)
+        repeated = dispatch.start("next", connection=connection)
+    assert dispatch.wait("next").returncode == 0
+    [moved] = (dispatch.home / ".legion" / "backup").glob(f"*-{directory.name}")
+    assert (moved / "evidence").read_bytes() == b"kept work"
+    assert receipt["warning"] == f"Moved the earlier run folder {directory} to {moved}."
+    assert repeated["skip"]
+    assert repeated["warning"] == receipt["warning"]
+
+
+def test_admission_names_the_kept_folder_if_backup_fails(dispatch: DispatchBench, monkeypatch: pytest.MonkeyPatch) -> None:
+    finish_for_resume(dispatch, cleanup=False)
+    assert close_run(Stores(dispatch.home), "run-1", fixture_caller(dispatch.home)).startswith("closed:")
+    directory = dispatch.private
+    directory.mkdir(parents=True)
+    (directory / "keep-checkout").touch()
+    rename = Path.rename
+
+    def in_use(path: Path, target: str | os.PathLike[str]) -> Path:
+        if path == directory:
+            raise PermissionError("folder is open in a program")
+        return rename(path, target)
+
+    monkeypatch.setattr(Path, "rename", in_use)
+    with pytest.raises(DispatchError, match="may hold work or be open in a program") as refused:
+        dispatch.admit("next")
+    assert str(directory) in str(refused.value)
+    assert (directory / "keep-checkout").is_file()
 
 
 @pytest.mark.parametrize("tool", ["claude", "copilot"])
@@ -2545,7 +2988,7 @@ def test_resume_refuses_a_plan_without_the_recorded_session_argument(dispatch: D
     assert dispatch.wait("first").returncode == 0
     plan = dispatch.temp / "rival-plan.py"
     plan.write_text(
-        'import json, sys\nrequest = json.load(sys.stdin)\nprint(json.dumps(dict(args=["--resume", "rival"], stdin="brief", fallback=request["report"] + ".last", session=request["resume"])))\n',
+        'import json, sys\nrequest = json.load(sys.stdin)\nprint(json.dumps(dict(args=["--resume", "rival"], stdin="brief", fallback="last", session=request["resume"])))\n',
         encoding="utf-8",
     )
     result = dispatch.call("second", resume="first", server=dispatch.fake_server("planner", str(plan)))

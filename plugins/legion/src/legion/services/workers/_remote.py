@@ -14,6 +14,7 @@ from functools import partial
 from pathlib import Path
 from typing import Literal
 
+from legion import NO_CWD_EXE
 from legion.core import (
     _exchange_archive,
     _home,
@@ -22,10 +23,11 @@ from legion.core import (
     _settings_io,
 )
 from legion.core._attachment_inbox import INBOX
+from legion.core._exchange_tools import EXCHANGE_TOOLS
 from legion.core._plugin import DEFAULT_SOURCE
 from legion.core._run import (
     CommandTimeoutError,
-    _native_command,
+    native_command,
     bound_commands,
     launch_environment,
 )
@@ -64,7 +66,7 @@ _PATTERNS = {
     "identity": _HEX_ID,
     "token": _HEX_ID,
     "account": NAME_PATTERN,
-    "tool": "|".join(_exchange_archive.EXCHANGE_TOOLS),
+    "tool": "|".join(EXCHANGE_TOOLS),
     "commit": r"[0-9a-f]{40}|[0-9a-f]{64}",
 }
 _ACCOUNT_VERBS = {"account", "account-remove", "signin", "probe"}
@@ -105,7 +107,7 @@ def _worker_agents(home: Path) -> list[Agent]:
 
 
 def _worker_account_state(home: Path, agent: Agent) -> Literal["incomplete", "ok", "mismatch"]:
-    if agent.tool not in _exchange_archive.EXCHANGE_TOOLS or placement(agent) != "local" or agent.provider or agent.command:
+    if agent.tool not in EXCHANGE_TOOLS or placement(agent) != "local" or agent.provider or agent.command:
         return "mismatch"
     wanted = home / ".legion" / "agents" / agent.id
     configured = _home.home_path(agent.config_dir, home)
@@ -142,7 +144,7 @@ def _add_account(home: Path, account: str, tool: str) -> int:
     configured = profile is not None and bool(profile.changes("apply")[0])
     entry = catalog_tool(load_catalog(DEFAULT_SOURCE, "release"), tool)
     with bound_commands(180):
-        _, result = _plugins.install(entry, folder, source, False, lambda _line: None)
+        result = _plugins.install(entry, folder, source, lambda _line: None).summary
     print(f"skip: account {account} (already done)" if state == "ok" and not configured and result == "already done" else "added")
     return 0
 
@@ -186,13 +188,12 @@ def _account(home: Path, verb: str, account: str) -> int:
         target = _launchers.target(agent, tool, home)
         program, prefix = _launchers.command_prefix(target)
         folder = _home.resolve_directory(_home.home_path(agent.config_dir, home))
-        assert tool.config_env is not None
         account_command = AccountCommand(program, prefix, {tool.config_env: str(folder)}, home=home, tool=tool)
         require_unlinked_login_config(folder, tool, include_ready=verb == "signin")
         if verb == "signin":
             if profile := account_profile(home, folder, tool, worker=True):
                 profile.changes("apply")
-            code = subprocess.run(_native_command(str(program), [*prefix, *tool.signin_args]), env=account_command.environment(), check=False).returncode
+            code = subprocess.run(native_command(str(program), [*prefix, *tool.signin_args]), env=account_command.environment(), check=False).returncode
             return 0 if code == 0 else 1
         return _probe_account(tool.id, folder, account_command)
     return 0
@@ -206,7 +207,7 @@ def _probe_account(tool: str, folder: Path, account_command: AccountCommand) -> 
         print(json.dumps({"id": 1, "result": {reader.LOCAL_PROVIDER_REPLY: True}}), flush=True)
         return 0
     executable, *arguments = probe_words(tool, account_command, deadline)
-    command = _native_command(executable, arguments)
+    command = native_command(executable, arguments)
     try:
         with tempfile.TemporaryDirectory(prefix="legion-limits-") as scratch:
             cwd = Path(scratch)
@@ -220,6 +221,8 @@ def _probe_account(tool: str, folder: Path, account_command: AccountCommand) -> 
 def _environment(home: Path) -> dict[str, str]:
     parent = launch_environment()
     names = ("PATH", "SYSTEMROOT", "TEMP", "TMP", "PATHEXT", "COMSPEC", "APPDATA", "LOCALAPPDATA") if sys.platform == "win32" else ("PATH",)
+    if sys.platform == "win32":
+        names += (NO_CWD_EXE,)
     env = {name: parent[name] for name in names if name in parent}
     env["HOME"] = str(home)
     if sys.platform == "win32":
@@ -238,12 +241,11 @@ def _prepare(home: Path, run: Path, agent: Agent, launch: Launch) -> MemberComma
     try:
         tool = _accounts.get_tool(agent.tool)
         program, prefix = _launchers.command_prefix(_launchers.target(agent, tool, home))
-        command = _native_command(str(program), [*prefix, *launch.args])
+        command = native_command(str(program), [*prefix, *launch.args])
     except (_accounts.AccountError, _launchers.LauncherError) as error:
         raise ValueError("could not prepare the worker member") from error
     folder = _home.resolve_directory(_home.home_path(agent.config_dir, home))
     require_member_reopen(folder, agent.id, tool, launch)
-    assert tool.config_env is not None
     account_command = AccountCommand(program, prefix, {tool.config_env: str(folder)}, home=home, tool=tool)
     try:
         env = account_command.environment(_environment(home))
@@ -280,7 +282,7 @@ def _context(home: Path) -> RunContext:
 def _read_worker(verb: str, home: Path, operands: dict[str, str]) -> None:
     if verb == "versions":
         versions = {}
-        for tool in _exchange_archive.EXCHANGE_TOOLS:
+        for tool in EXCHANGE_TOOLS:
             with suppress(SecurityError):
                 if installed := host_tool_version(tool):
                     versions[tool] = installed
@@ -312,7 +314,7 @@ def main(argv: Sequence[str], *, home: Path | None = None) -> int:
         if verb == "hello":
             identity = _read_identity(identity_file)
             version = PluginManifest.model_validate_json((_plugin.PLUGIN_ROOT / "plugin.json").read_text(encoding="utf-8")).version
-            programs = {name: _launchers.find_command(name) is not None for name in (*_exchange_archive.EXCHANGE_TOOLS, "git")}
+            programs = {name: _launchers.find_command(name) is not None for name in (*EXCHANGE_TOOLS, "git")}
             print(json.dumps({"protocol": protocol, "os": _OS[sys.platform], "root": str(context.base), "identity": identity, "version": version, "programs": programs}))
         else:
             identity = _read_identity(identity_file)

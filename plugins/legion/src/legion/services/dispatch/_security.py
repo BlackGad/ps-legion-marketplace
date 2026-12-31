@@ -24,7 +24,9 @@ class SecurityError(Exception):
 
 
 # Read from the host repository, never from a worktree.
-def project_settings(repo: Path) -> ProjectSettings:
+def project_settings(repo: Path | None) -> ProjectSettings:
+    if repo is None:
+        return ProjectSettings.model_validate({"schemaVersion": 1})
     path = repo / PROJECT_FILE
     if not _home.owner_path_safe(path, repo):
         raise SecurityError(_home.link_refusal(path))
@@ -64,7 +66,7 @@ def _owner_homes(home: Path) -> list[Path]:
 
 
 def _refuse_owner_data(folder: Path, home: Path) -> None:
-    tool_folders = [tool.plugin.default_config_dir for tool in _validate.load_descriptors(ToolDescriptor, "tool.json") if tool.plugin and tool.plugin.default_config_dir]
+    tool_folders = [tool.plugin.default_config_dir for tool in _validate.load_descriptors() if tool.plugin.default_config_dir]
     for owner in _owner_homes(home):
         if _home.same_path(folder, owner) or _home.is_under(owner, folder):
             raise SecurityError(f"{folder} holds the owner's home; use a folder made for the container")

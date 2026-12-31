@@ -26,11 +26,11 @@ if TYPE_CHECKING:
     from legion.services.limits.limit_probes._stdio import Stdio
 
 CONFIG_ENV = "CLAUDE_CONFIG_DIR"
-LABEL, ICON = "Claude", "🟠"
+LABEL = "Claude"
 _SESSION = ("5h", "five_hour", "session")
 _WEEKLY = ("7d", "seven_day", "weekly", "weekly_all")
-BAR_WINDOWS = (_SESSION, _WEEKLY, None)
-BAR_SCOPES = {"account": None, "session": _SESSION, "weekly": _WEEKLY}
+TABLE_WINDOWS = [_SESSION, _WEEKLY, []]
+WINDOW_SCOPES = {"account": None, "session": _SESSION, "weekly": _WEEKLY}
 ARGUMENTS = ("-I", __file__)
 RENEWAL_ARGUMENTS = ("-p", "/usage", "--output-format", "json", "--no-session-persistence", "--strict-mcp-config")
 AUTH_STATUS_ARGUMENTS = ("auth", "status")
@@ -219,10 +219,10 @@ def probe_arguments(deadline: float, renewal_command: str | Sequence[str], statu
 
 
 def probe_command(command: AccountCommand, deadline: float) -> list[str]:
-    from legion.core._run import _native_command  # noqa: PLC0415
+    from legion.core._run import native_command  # noqa: PLC0415
 
-    renewal = _native_command(str(command.program), [*command.prefix, *RENEWAL_ARGUMENTS])
-    status = _native_command(str(command.program), [*command.prefix, *AUTH_STATUS_ARGUMENTS])
+    renewal = native_command(str(command.program), [*command.prefix, *RENEWAL_ARGUMENTS])
+    status = native_command(str(command.program), [*command.prefix, *AUTH_STATUS_ARGUMENTS])
     return [sys.executable, *probe_arguments(deadline, renewal, status)]
 
 

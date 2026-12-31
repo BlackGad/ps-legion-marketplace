@@ -11,13 +11,16 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
-import pytest
-from fake_cli import write_shim
 from fake_log import append_json_line
 
-from legion.core import _validate
+# The fixture builders are called from importing test modules.
+if TYPE_CHECKING or __name__ != "__main__":
+    import pytest
+    from fake_cli import write_shim
+
+    from legion.core import _validate
 
 if sys.platform == "win32":
     from distlib.scripts import ScriptMaker
@@ -106,14 +109,14 @@ CONTACT_OPTIONS = [
 ]
 
 
-def proven_copilot_plugin(home: Path, monkeypatch: pytest.MonkeyPatch, *, systems: tuple[str, ...] = (SYSTEM,)) -> None:
+def proven_copilot_plugin(home: Path, monkeypatch: "pytest.MonkeyPatch", *, systems: tuple[str, ...] = (SYSTEM,)) -> None:
     source = _validate.PLUGIN_ROOT
     plugin = home / "proven-plugin"
     shutil.copytree(source / "skills", plugin / "skills")
     shutil.copyfile(source / "tools.json", plugin / "tools.json")
     descriptor = plugin / "skills/legion-copilot/tool.json"
     data = json.loads(descriptor.read_bytes())
-    data["install"]["sshSystems"] = list(systems)
+    data["member"]["capabilities"] = ["container", *(f"ssh-{system}" for system in systems)]
     descriptor.write_text(json.dumps(data), encoding="utf-8")
     monkeypatch.setattr(_validate, "PLUGIN_ROOT", plugin)
 
@@ -162,7 +165,10 @@ def windows_executable(target: Path, command: list[str]) -> None:
             f"#!/usr/bin/env python\nimport runpy, sys\nsys.argv = {command[1:]!r} + sys.argv[1:]\nrunpy.run_path({command[1]!r}, run_name='__main__')\n",
             encoding="utf-8",
         )
-        ScriptMaker(source, str(target.parent)).make(script.name)
+        maker = ScriptMaker(source, str(target.parent))
+        # Without it a script of the same name and age in the target folder stops the build.
+        maker.force = True
+        maker.make(script.name)
 
 
 def expected_options(interactive: bool) -> list[str]:
@@ -419,7 +425,7 @@ except Exception:
     def remote_calls(self) -> list[list[str]]:
         return [call["argv"] for call in self.calls() if "-G" not in call["argv"]]
 
-    def on_path(self, monkeypatch: pytest.MonkeyPatch) -> None:
+    def on_path(self, monkeypatch: "pytest.MonkeyPatch") -> None:
         monkeypatch.setenv("PATH", str(self.bin))
         if sys.platform == "win32":
             monkeypatch.setenv("PATHEXT", ".COM;.EXE;.BAT;.CMD")

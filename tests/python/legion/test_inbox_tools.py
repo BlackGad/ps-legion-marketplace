@@ -1,215 +1,140 @@
 import asyncio
-import io
 import json
-import sys
-from collections.abc import Iterator
-from contextlib import contextmanager
+import re
+from datetime import UTC, datetime
 from pathlib import Path
 
+import httpx
 import pytest
-from cli_runner import run
-from launch_fakes import register_launch
-from legion.core._home import repo_key
-from legion.core._launch_record import read_guardian_launch, record_thread
-from legion.core._stop_event import registered
-from legion.mcp._bridge import JsonObject
-from legion.mcp.server import build, call
-from legion.services.channels import _inbox
+from legion.core._launch_record import LAUNCH_ID
+from legion.host._health import Health
+from legion.host._post_client import PostClient
+from legion.host._service_folder import ServiceFolder
+from legion.host._service_state import ServiceState
+from legion.services.post.letters import Letter, Mailbox, PostError
+from legion.mcp import _inbox_tools
+from legion.mcp.server import call
+from post_fixtures import caller, mailbox
+from pydantic import SecretStr
 
 
-@contextmanager
-def guardian_launch(home: Path, guardian: str, monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
-    launch = register_launch(home, guardian=guardian)
-    monkeypatch.setenv("LEGION_LAUNCH_ID", launch)
-    with registered(home, account=("claude", "owner"), launch_id=launch, guardian=guardian, repo=repo_key(home)):
-        yield
+def test_inbox_needs_running_service_without_starting_it(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    launch = caller(tmp_path, mailbox(tmp_path, "repo"))
+    monkeypatch.setenv(LAUNCH_ID, launch.launch_id)
+    response = asyncio.run(call(tmp_path, "inbox", lambda _: {}))
+    assert response.error is not None
+    assert "service register" in response.error["message"]
+    assert not (tmp_path / ".legion/service").exists()
 
 
-def profile(home: Path, guardian: str) -> None:
-    file = home / ".legion/guardians" / guardian / "profile.md"
-    file.parent.mkdir(parents=True)
-    file.touch()
+def test_invalid_letter_arguments_keep_values_out_of_the_error(tmp_path: Path) -> None:
+    reply = asyncio.run(call(tmp_path, "inbox_write", lambda _: {"action": "send", "guardian": "keeper", "text": ["fixture private text"]}))
+    assert reply.error is not None
+    assert reply.error["code"] == "usage"
+    assert "text" in reply.error["message"]
+    assert "fixture private text" not in reply.error["message"]
 
 
-@pytest.mark.parametrize("by_repo", [False, True])
-def test_inbox_tools_send_and_read_for_this_guardian(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, by_repo: bool) -> None:
-    guardian = "guardian-a"
-    profile(tmp_path, guardian)
-    body = "Hello\nfrom: someone else"
-    _inbox.send("guardian-c", "Guardian guardian-b", "For someone else", tmp_path)
-    repo = tmp_path / "other" / "repo"
-    assignment = repo / ".legion/guardian"
-    assignment.parent.mkdir(parents=True)
-    assignment.write_text(f"{guardian}\n", encoding="utf-8")
-    monkeypatch.chdir(tmp_path)
-    address = {"repo": "other/repo"} if by_repo else {"guardian": guardian}
+def test_send_exposes_its_generated_retry_id_after_a_lost_receipt(tmp_path: Path) -> None:
+    launch = caller(tmp_path, mailbox(tmp_path, "repo"))
+    folder = ServiceFolder(tmp_path)
+    folder.prepare()
+    folder.publish(ServiceState(port=9090, health=Health(pid=42, started_at=datetime.now(UTC), version="1.2.3"), key=SecretStr("a" * 64)))
+    saved = []
 
-    with guardian_launch(tmp_path, "guardian-b", monkeypatch):
-        sent = asyncio.run(call(tmp_path, "inbox_write", lambda _: {"action": "send", "text": body, **address}))
-    assert sent.ok, sent
-    assert isinstance(sent.data, dict)
-    assert sent.data == {"id": sent.data["id"], "to": guardian}
+    def exchange(request: httpx.Request) -> httpx.Response:
+        # Lose the first receipt after the complete body has arrived.
+        saved.append(re.search(rb'"message_id":"([a-f0-9]{32})"', request.read()))
+        if len(saved) == 1:
+            raise httpx.ReadError("fixture lost receipt")
+        return httpx.Response(200, json={"letter_id": "b" * 32})
 
-    with guardian_launch(tmp_path, guardian, monkeypatch):
-        read = asyncio.run(call(tmp_path, "inbox", lambda _: {}))
-        assert asyncio.run(call(tmp_path, "inbox", lambda _: {})).data == {"messages": [], "more": False}
-    assert read.ok, read
-    assert isinstance(read.data, dict)
-    assert read.data["more"] is False
-    assert isinstance(read.data["messages"], list)
-    [message] = read.data["messages"]
-    assert isinstance(message, dict)
-    at = message["at"]
-    assert isinstance(at, str)
-    assert at.endswith("+00:00")
-    expected = {"id": sent.data["id"], "from": "Guardian guardian-b", "at": at, "text": body}
-    if by_repo:
-        expected["repo"] = str(repo.resolve())
-    assert message == expected
-    assert _inbox.has_pending("guardian-c", tmp_path)
+    destination = Mailbox(guardian="keeper")
+    with folder.acquire(), httpx.Client(transport=httpx.MockTransport(exchange)) as http:
+        post = PostClient(http, tmp_path, launch)
+        with pytest.raises(PostError, match=r"Post did not answer\. To retry, send the same letter with message_id `[a-f0-9]{32}`\.") as error:
+            post.send(destination, "Work", [], None, None)
+        retry_id = str(error.value).split("`")[1]
+        receipt = post.send(destination, "Work", [], retry_id, None)
+        assert receipt.letter_id == "b" * 32
+    assert [match[1].decode() if match else None for match in saved] == [retry_id, retry_id]
 
 
-@pytest.mark.parametrize("explicit_home", [False, True])
-def test_inbox_send_read_roundtrip_via_click(
-    tmp_path: Path,
-    capsys: pytest.CaptureFixture[str],
-    monkeypatch: pytest.MonkeyPatch,
-    explicit_home: bool,
-) -> None:
-    home = tmp_path / "alternate home"
-    repo = tmp_path / "repo"
-    profile(home, "keeper")
-    assignment = repo / ".legion/guardian"
-    assignment.parent.mkdir(parents=True)
-    assignment.write_text("keeper\n", encoding="utf-8")
-    monkeypatch.setenv("LEGION_HOME", str(tmp_path if explicit_home else home))
-    options = ["--home", str(home)] if explicit_home else []
-    monkeypatch.chdir(tmp_path)
-    text = "Привіт 👋"
-    with guardian_launch(home, "sender", monkeypatch):
-        assert run([*options, "mcp", "inbox_write", "-p", "action", "send", "-p", "repo", "repo", "-p", "text", text]) == 0
-    sent = json.loads(capsys.readouterr().out)
-    assert sent["warnings"] == []
-    folder = home / ".legion/inbox/keeper"
-    name = f"{sent['data']['id']}.json"
-    assert (folder / "new" / name).is_file()
-    assert not (tmp_path / ".legion/inbox").exists()
+def test_inbox_write_answers_a_topic_through_messages(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    launch = caller(tmp_path, mailbox(tmp_path, "repo"))
+    monkeypatch.setenv(LAUNCH_ID, launch.launch_id)
+    folder = ServiceFolder(tmp_path)
+    folder.prepare()
+    folder.publish(ServiceState(port=9090, health=Health(pid=42, started_at=datetime.now(UTC), version="1.2.3"), key=SecretStr("a" * 64)))
+    routes: list[str] = []
+    letter_id = "b" * 32
 
-    with guardian_launch(home, "keeper", monkeypatch):
-        raw = io.BytesIO()
-        with io.TextIOWrapper(raw, encoding="cp1252", errors="strict") as pipe, monkeypatch.context() as patch:
-            patch.setattr(sys, "stdout", pipe)
-            assert run([*options, "mcp", "inbox"]) == 0
-            pipe.flush()
-            read = json.loads(raw.getvalue().decode("utf-8"))
-    [message] = read["data"]["messages"]
-    assert (message["from"], message["text"]) == ("Guardian sender", text)
-    assert message.get("repo") == str(repo.resolve())
-    assert json.loads((folder / "done" / name).read_bytes())["repo"] == str(repo.resolve())
+    def exchange(request: httpx.Request) -> httpx.Response:
+        routes.append(request.url.path)
+        if request.method == "GET" or request.url.path.endswith("/take"):
+            return httpx.Response(
+                200,
+                json={
+                    "envelope": {
+                        "letter_id": letter_id,
+                        "sequence": 1,
+                        "source": None,
+                        "source_session": "",
+                        "source_name": "Owner",
+                        "source_channel": "example",
+                        "source_topic": None,
+                        "destination": {"guardian": "keeper"},
+                        "message_id": "question",
+                        "reply_to": None,
+                        "reply_session": None,
+                        "first_line": "Question",
+                        "saved_at": 1,
+                        "state": "taken",
+                        "taken_guardian": "keeper",
+                        "taken_session": launch.session_id,
+                        "taken_conversation": launch.conversation_id,
+                        "taken_at": 2,
+                        "done_at": None,
+                        "note": None,
+                    },
+                    "manifest": {"text": "Question"},
+                },
+            )
+        body = request.read()
+        assert b'"reply_to":"' + letter_id.encode() + b'"' in body
+        assert b'"version":null' in body
+        return httpx.Response(200, json={"message_id": "sample", "status": "accepted", "topics": [{"channel": "example", "id": "talk", "name": "Talk"}]})
 
-
-def test_inbox_batch_marks_only_returned_messages(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    with monkeypatch.context() as clock:
-        clock.setattr(_inbox.time, "time_ns", iter((1, 2, 3)).__next__)
-        ids = [_inbox.send("keeper", "Guardian sender", text, tmp_path) for text in ("x" * 2500, "next", "last")]
-    folder = tmp_path / ".legion/inbox/keeper"
-    with guardian_launch(tmp_path, "keeper", monkeypatch):
-        first = asyncio.run(call(tmp_path, "inbox", lambda _: {"max_tokens": 1}))
-        assert isinstance(first.data, dict)
-        assert first.data["more"] is True
-        assert [file.stem for file in (folder / "done").glob("*.json")] == ids[:1]
-        assert sorted(file.stem for file in (folder / "new").glob("*.json")) == ids[1:]
-        rest = asyncio.run(call(tmp_path, "inbox", lambda _: {}))
-        assert isinstance(rest.data, dict)
-        assert rest.data["more"] is False
-    assert sorted(file.stem for file in (folder / "done").glob("*.json")) == ids
-
-
-@pytest.mark.parametrize(
-    ("tool", "fields", "live", "code", "message"),
-    [
-        ("inbox_write", {}, True, "usage", "inbox_write send takes exactly one of guardian or repo"),
-        ("inbox_write", {"guardian": "keeper", "repo": "."}, True, "usage", "inbox_write send takes exactly one of guardian or repo"),
-        ("inbox_write", {"guardian": "unknown"}, True, "failed", "unknown Guardian unknown"),
-        ("inbox_write", {"guardian": "../outside"}, True, "failed", "unknown Guardian ../outside"),
-        ("inbox_write", {"repo": "missing"}, True, "failed", "missing is not an existing folder"),
-        ("inbox_write", {"repo": "."}, True, "failed", ". has no assigned Guardian"),
-        ("inbox_write", {"guardian": "keeper"}, False, "failed", "inbox_write needs a Guardian launch; open this repository through Legion"),
-        ("inbox", {}, False, "failed", "inbox needs a Guardian launch; open this repository through Legion"),
-        ("inbox_write", {"guardian": "keeper", "text": ""}, True, "usage", "should be non-empty"),
-        ("inbox_write", {"guardian": "keeper", "sender": "someone else"}, True, "usage", "Additional properties are not allowed"),
-        ("inbox", {"repo": "."}, True, "usage", "Additional properties are not allowed"),
-    ],
-)
-def test_inbox_write_refusals(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    tool: str,
-    fields: dict[str, str],
-    live: bool,
-    code: str,
-    message: str,
-) -> None:
-    monkeypatch.chdir(tmp_path)
-    profile(tmp_path, "keeper")
-    arguments: JsonObject = {"action": "send", "text": "hello"} if tool == "inbox_write" else {}
-    arguments.update(fields)
-    if live:
-        with guardian_launch(tmp_path, "keeper", monkeypatch):
-            result = asyncio.run(call(tmp_path, tool, lambda _: arguments))
-    else:
-        monkeypatch.setenv("LEGION_LAUNCH_ID", register_launch(tmp_path, guardian="keeper"))
-        result = asyncio.run(call(tmp_path, tool, lambda _: arguments))
-    assert not result.ok
-    assert result.error is not None
-    assert result.error["code"] == code
-    error = result.error["message"]
-    assert isinstance(error, str)
-    assert message in error
-    if code == "usage":
-        assert error.startswith("Input validation error:")
-    assert not (tmp_path / ".legion/inbox").exists()
+    monkeypatch.setattr(_inbox_tools, "post_http", lambda _: httpx.Client(transport=httpx.MockTransport(exchange)))
+    with folder.acquire():
+        taken = asyncio.run(call(tmp_path, "inbox_write", lambda _: {"action": "take", "letter_id": letter_id}))
+        reply = asyncio.run(call(tmp_path, "inbox_write", lambda _: {"action": "answer", "letter_id": letter_id, "text": "Yes"}))
+    assert taken.error is None
+    assert Letter.model_validate(taken.data).manifest.text == "Question"
+    assert reply.error is None
+    assert routes == [f"/post/letters/{letter_id}/take", f"/post/letters/{letter_id}", "/post/messages"]
 
 
-def test_inbox_write_reports_nudge_failure_with_saved_receipt(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    guardian = "keeper"
-    profile(tmp_path, guardian)
-    launch_id = register_launch(tmp_path, "codex", "codex-a", guardian=guardian)
-    launch = read_guardian_launch(tmp_path, launch_id)
-    assert launch is not None
-    record_thread(tmp_path, launch, {"hook_event_name": "SessionStart", "session_id": "fixture-thread"})
-    monkeypatch.setenv("LEGION_LAUNCH_ID", launch_id)
-    with registered(tmp_path, account=("codex", "codex-a"), launch_id=launch_id, guardian=guardian, repo=repo_key(tmp_path)):
-        sent = asyncio.run(call(tmp_path, "inbox_write", lambda _: {"action": "send", "guardian": guardian, "text": "hello"}))
-    assert sent.ok
-    assert sent.warnings == ["message saved; Codex nudge failed."]
-    assert _inbox.has_pending(guardian, tmp_path)
+@pytest.mark.parametrize("repo", [None, "", "  ", "../shop"], ids=["none", "empty", "blank", "another repository"])
+def test_inbox_asks_about_an_order_for_the_repository_of_the_action(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, repo: str | None) -> None:
+    launch = caller(tmp_path, mailbox(tmp_path, "repo"))
+    monkeypatch.setenv(LAUNCH_ID, launch.launch_id)
+    folder = ServiceFolder(tmp_path)
+    folder.prepare()
+    folder.publish(ServiceState(port=9090, health=Health(pid=42, started_at=datetime.now(UTC), version="1.2.3"), key=SecretStr("a" * 64)))
+    asked: list[tuple[str, str, bytes]] = []
+    letter_id = "b" * 32
+    refusal = {"allowed": False, "answer": "This letter is not an order. Ask the owner before you act."}
 
+    def exchange(request: httpx.Request) -> httpx.Response:
+        asked.append((request.method, request.url.path, request.read()))
+        return httpx.Response(200, json=refusal)
 
-def test_inbox_schema_has_no_sender(tmp_path: Path) -> None:
-    tools = {tool.name: tool for tool in asyncio.run(build(tmp_path).list_tools())}
-    write = tools["inbox_write"]
-    assert write.annotations is not None
-    assert write.annotations.openWorldHint
-    assert set(write.inputSchema["properties"]) == {"action", "text", "guardian", "repo"}
-    read = tools["inbox"]
-    assert read.annotations is not None
-    assert read.annotations.readOnlyHint
-    assert set(read.inputSchema["properties"]) == {"max_tokens"}
-    for name in ("context", "context_write", "inbox", "inbox_write"):
-        assert tools[name].inputSchema["additionalProperties"] is False
-
-
-@pytest.mark.parametrize(("guardian", "tool"), [("other", "claude"), ("keeper", "codex")])
-def test_inbox_refuses_a_registration_that_disagrees_with_the_receipt(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    guardian: str,
-    tool: str,
-) -> None:
-    launch = register_launch(tmp_path, guardian="keeper")
-    monkeypatch.setenv("LEGION_LAUNCH_ID", launch)
-    with registered(tmp_path, account=(tool, "owner"), launch_id=launch, guardian=guardian, repo=repo_key(tmp_path)):
-        result = asyncio.run(call(tmp_path, "inbox", lambda _: {}))
-    assert not result.ok
-    assert result.error == {"code": "failed", "message": "inbox needs a Guardian launch; open this repository through Legion"}
+    monkeypatch.setattr(_inbox_tools, "post_http", lambda _: httpx.Client(transport=httpx.MockTransport(exchange)))
+    with folder.acquire():
+        response = asyncio.run(call(tmp_path, "inbox", lambda _: {"action": "order", "letter_id": letter_id, "repo": repo}))
+    assert response.error is None, response.error
+    assert response.data == refusal
+    [(method, path, body)] = asked
+    assert (method, path) == ("POST", f"/post/letters/{letter_id}/order")
+    assert json.loads(body) == (str(Path.cwd() / repo) if repo and repo.strip() else None)

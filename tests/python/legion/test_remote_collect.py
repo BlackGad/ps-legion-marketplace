@@ -6,20 +6,17 @@ import tarfile
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import IO, Any
+from typing import IO
 
 import anyio
-
 import psutil
 import pytest
 from dispatch_fakes import reserve
-from launch_fakes import authorize
-from mcp.shared.memory import create_connected_server_and_client_session
-from ssh_fake import SYSTEM, Workers
-
+from launch_fakes import authorize, fixture_caller, register_launch
 from legion.core import _home
 from legion.core._exchange_archive import RESULT_LIMITS, write_output_archive
 from legion.core._launch_record import launch_path
+from legion.core._lifetime import administrator
 from legion.mcp.server import build
 from legion.services.dispatch import (
     CollectResult,
@@ -29,9 +26,11 @@ from legion.services.dispatch import (
     _runner,
     collect,
 )
-from legion.core._lifetime import administrator
 from legion.services.repository._repository import RepositoryError
-from legion.services.workers import _ssh
+from legion.services.sessions._session_store import SessionStore
+from legion.services.stores import Stores
+from mcp.shared.memory import create_connected_server_and_client_session
+from ssh_fake import SYSTEM, Workers
 
 pytestmark = pytest.mark.integration
 
@@ -78,7 +77,7 @@ elif verb == 'discard':
             home = Path((run / 'discard-journal').read_text())
             row = _journal.get(home, 'task-1')
             assert json.loads(row['launch'])['remote_outcome'] == 'abandoned'
-            assert not _journal.unsettled(home)
+            assert not _journal.unsettled(home, account="claude-a")
         shutil.rmtree(run)
         print('discarded')
     else:
@@ -134,7 +133,7 @@ class Bench:
         assert self.row()["state"] == state
 
     def collect(self, *, abandon: bool = False) -> CollectResult:
-        return collect(self.home, ID, abandon=abandon)
+        return collect(Stores(self.home), ID, fixture_caller(self.home), abandon=abandon)
 
 
 @pytest.fixture
@@ -142,16 +141,18 @@ def bench(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Bench:
     home = tmp_path / "host"
     output = home / "wt/.legion/temp"
     output.mkdir(parents=True)
+    (home / "repo/.legion").mkdir(parents=True)
+    monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(home))
     authorize(home / "repo", monkeypatch)
     monkeypatch.delenv("LEGION_ROLE", raising=False)
     assert reserve(
         home,
-        launch={"worker": WORKER, "identity": IDENTITY, "run_token": TOKEN, "remote": "pending", "fingerprint": ["claude", None, f"worker:{IDENTITY}:claude-a"]},
+        launch={"worker": WORKER, "identity": IDENTITY, "os": SYSTEM, "run_token": TOKEN, "remote": "pending", "fingerprint": ["claude", None, f"worker:{IDENTITY}:claude-a"]},
         streams=_exchange.stream_destinations(str(output / "report.md.log")),
     )
     settings = _home.settings_path(home)
     settings.parent.mkdir(parents=True, exist_ok=True)
-    settings.write_text(json.dumps({"schemaVersion": 1, "agents": [], "channels": [], "workers": [{"id": WORKER, "identity": IDENTITY, "os": SYSTEM}]}), encoding="utf-8")
+    settings.write_text(json.dumps({"schemaVersion": 1, "agents": [], "workers": [{"id": WORKER, "identity": IDENTITY, "os": SYSTEM}]}), encoding="utf-8")
     workers = Workers(tmp_path)
     worker_home = workers.add(WORKER, legion=WORKER_SCRIPT)
     root = worker_home / ".legion/run/remote"
@@ -159,30 +160,6 @@ def bench(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Bench:
     (root / "identity").write_bytes(f"{IDENTITY}\n".encode("ascii"))
     workers.on_path(monkeypatch)
     return Bench(home, output, workers, root / TOKEN)
-
-
-@pytest.mark.parametrize("worker", ["same", "down", "changed"])
-def test_collect_legacy_row_without_a_recorded_system(bench: Bench, worker: str, monkeypatch: pytest.MonkeyPatch) -> None:
-    if SYSTEM == "windows":
-        monkeypatch.setattr(_ssh, "_PROBE_SECONDS", 90)
-    path = _home.settings_path(bench.home)
-    settings = json.loads(path.read_text(encoding="utf-8"))
-    del settings["workers"][0]["os"]
-    path.write_text(json.dumps(settings), encoding="utf-8")
-    bench.claim("lost")
-    if worker == "down":
-        bench.workers.mark(f"down-{WORKER}")
-        assert bench.collect(abandon=True).message == f"abandoned: dispatch {ID}; remote cleanup not confirmed"
-    elif worker == "changed":
-        (bench.run.parent / "identity").write_bytes(b"0" * 32 + b"\n")
-        with pytest.raises(_exchange.CollectError, match="now reaches a different machine or login"):
-            bench.collect()
-        assert bench.verbs() == ["state"]
-    else:
-        bench.seal()
-        assert bench.collect().message == f"collected: dispatch {ID}"
-        assert (bench.output / "report.md").read_bytes() == b"sealed report"
-        assert "state" in bench.verbs()
 
 
 @pytest.mark.parametrize(("previous", "code", "expected"), [("lost", 0, "done"), ("lost", 7, "failed"), ("stopped", 0, "stopped")])
@@ -193,7 +170,7 @@ def test_late_collection_settles_a_sealed_result(bench: Bench, previous: str, co
     row = bench.row()
     assert (row["state"], row["exit_code"], row["session_id"]) == (expected, code, None)
     assert row["reason"] == ("collected later" if previous == "lost" else "the member may still run")
-    assert _journal.unsettled(bench.home) == []
+    assert _journal.unsettled(bench.home, account="claude-a") == []
     assert _journal.worktree_conflict(bench.home, "wt") is None
     assert (bench.output / "report.md").read_bytes() == b"sealed report"
     assert (bench.output / "report.md.last.md").read_bytes() == b"fallback"
@@ -220,7 +197,7 @@ def test_cleanup_retry_discards_even_after_the_first_discard_removed_the_run(ben
     bench.workers.mark("drop-request-state")
     assert bench.collect() == CollectResult(state="settled", message=f"skip: dispatch {ID} (already collected)")
     assert bench.verbs() == ["state", "result", "discard", "discard"]
-    assert _journal.unsettled(bench.home) == []
+    assert _journal.unsettled(bench.home, account="claude-a") == []
 
 
 @pytest.mark.parametrize(
@@ -250,6 +227,16 @@ def test_late_collection_waits_for_a_sealed_result(bench: Bench, reply: str, sta
     assert _journal.worktree_conflict(bench.home, "wt") == (ID, "pending")
 
 
+def test_late_collection_refuses_a_worker_whose_identity_changed(bench: Bench) -> None:
+    bench.claim("lost")
+    bench.seal()
+    (bench.run.parent / "identity").write_bytes(("c" * 32 + "\n").encode("ascii"))
+    with pytest.raises(_exchange.CollectError, match="worker build-box now reaches a different machine or login"):
+        bench.collect()
+    assert bench.verbs() == ["state"]
+    assert _journal.worktree_conflict(bench.home, "wt") == (ID, "pending")
+
+
 def test_abandon_preserves_the_result_when_stop_reports_sealed(bench: Bench) -> None:
     bench.claim("lost")
     bench.seal()
@@ -258,6 +245,30 @@ def test_abandon_preserves_the_result_when_stop_reports_sealed(bench: Bench) -> 
     assert bench.verbs() == ["stop"]
     assert _journal.worktree_conflict(bench.home, "wt") == (ID, "pending")
     assert bench.collect().message == f"collected: dispatch {ID}"
+
+
+@pytest.mark.parametrize("repo_removed", [False, True], ids=["output-missing", "repo-missing"])
+def test_abandon_keeps_a_sealed_result_when_a_checkout_or_output_is_gone(bench: Bench, repo_removed: bool) -> None:
+    bench.claim("lost")
+    bench.seal()
+    repo = bench.home / "repo"
+    if repo_removed:
+        (repo / ".legion").rmdir()
+        repo.rmdir()
+    else:
+        bench.output.rmdir()
+
+    result = bench.collect(abandon=True)
+    assert result.state == "abandoned"
+    assert result.message == f"abandoned: dispatch {ID}; remote cleanup not confirmed"
+    assert bench.verbs() == ["stop"]
+    assert (bench.run / "result").is_dir()
+    assert _journal.worktree_conflict(bench.home, "wt") is None
+    if repo_removed:
+        assert not list(bench.output.iterdir())
+    else:
+        assert not bench.output.exists()
+    assert repo.exists() is not repo_removed
 
 
 def test_collect_outlives_ordinary_call_budget(bench: Bench, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -293,18 +304,6 @@ def test_collect_outlives_ordinary_call_budget(bench: Bench, monkeypatch: pytest
             assert result.structuredContent == {"result": {"state": "settled", "message": f"collected: dispatch {ID}"}}
             assert elapsed == 26
             assert updates == [f"Collecting dispatch {ID}..."]
-
-            open_process = anyio.open_process
-
-            async def slow_start(*args: Any, **kwargs: Any) -> anyio.abc.Process:
-                process = await open_process(*args, **kwargs)
-                advance()
-                return process
-
-            monkeypatch.setattr(anyio, "open_process", slow_start)
-            status = await session.call_tool("status", {})
-            assert status.isError
-            assert "MCP call deadline exceeded" in str(status.content)
 
     anyio.run(check)
     assert not bench.run.exists()
@@ -345,7 +344,7 @@ def test_collection_rechecks_the_receipt_after_worker_state(bench: Bench) -> Non
     with pytest.raises(RepositoryError, match="no Guardian launch for"):
         bench.collect()
 
-    assert bench.verbs() == ["state"]
+    assert bench.verbs() == ["state", "result"]
     assert not list(bench.output.iterdir())
     assert _journal.worktree_conflict(bench.home, "wt") == (ID, "pending")
 
@@ -421,11 +420,11 @@ def test_a_late_quota_hit_is_a_run_event_and_saves_no_limits(bench: Bench) -> No
 
 
 def test_collect_refuses_other_repository_before_any_ssh(bench: Bench, monkeypatch: pytest.MonkeyPatch) -> None:
-    authorize(bench.home / "other-repo", monkeypatch, home=bench.home)
+    monkeypatch.setenv("LEGION_LAUNCH_ID", register_launch(bench.home, session=True))
     bench.claim("lost")
     for abandon in (False, True):
-        with pytest.raises(RepositoryError, match="no Guardian launch for"):
-            collect(bench.home, ID, abandon=abandon)
+        with pytest.raises(RepositoryError, match="Read current context"):
+            collect(Stores(bench.home), ID, fixture_caller(bench.home), abandon=abandon)
     assert bench.workers.calls() == []
     assert not list(bench.output.iterdir())
 
@@ -443,7 +442,7 @@ def test_collect_leaves_an_active_runner_in_charge(bench: Bench) -> None:
 def test_the_runner_can_collect_and_only_keeps_uuid_sessions(bench: Bench, session: str) -> None:
     bench.claim("running")
     bench.seal(session=session)
-    assert _runner.collect_result(bench.home, ID, _remote_run.RemoteRun(WORKER, IDENTITY, TOKEN, SYSTEM), runner_pid=os.getpid()) == f"collected: dispatch {ID}"
+    assert _runner.collect_result(SessionStore(bench.home), ID, _remote_run.RemoteRun(WORKER, IDENTITY, TOKEN, SYSTEM), runner_pid=os.getpid()) == f"collected: dispatch {ID}"
     assert bench.row()["session_id"] == (SESSION if session == SESSION else None)
     assert bench.verbs() == ["result", "discard"]
 

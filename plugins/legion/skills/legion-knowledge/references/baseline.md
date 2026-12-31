@@ -1,6 +1,6 @@
 # Import the Legion baseline
 
-Use the hub announced by the session-start hook or resolve it as in [consult.md](consult.md). If the hub or wiki plugin is missing, [record why the import is pending](#report-the-result) and stop the import. Confirm the [installed wiki skill](consult.md#use-the-wiki-skill) targets this same hub before changing it. Baseline import preserves the owner's topics. Ask only before clearing a stale claim.
+Use the hub from the base context or resolve it as in [consult.md](consult.md). If the hub or wiki plugin is missing, [record why the import is pending](#report-the-result) and stop the import. Confirm the [installed wiki skill](consult.md#use-the-wiki-skill) targets this same hub before changing it. Baseline import preserves the owner's topics. Ask only before clearing a stale claim.
 
 ## Completion record
 
@@ -22,7 +22,7 @@ Use the hub announced by the session-start hook or resolve it as in [consult.md]
 
 ## Report the result
 
-Record the result in the handoff. For a pending import, record the reason and what will let it resume. Continue research using [the same lookup order](consult.md). Use the console and connected channels as the owner directs.
+Record the result in the handoff. For a pending import, record the reason and what will let it resume. Continue research using [the same lookup order](consult.md). Report in the current chat, by answering the letter or through the owner's news topics as directed.
 
 - **Success** Say `Legion baseline <id> imported.` if the owner's notes ask for knowledge updates.
 - **Pending** Tell the owner which step is waiting or failed. Point to [setup](llm-wiki-setup.md) for a missing hub. A session with the wiki plugin can resume once the blocker clears.

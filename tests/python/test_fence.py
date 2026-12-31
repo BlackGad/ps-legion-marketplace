@@ -39,12 +39,12 @@ def test_missing_powershell_path_fails_in_ci(monkeypatch: pytest.MonkeyPatch) ->
         unwrap(pwsh_path)()
 
 
-def test_fence_points_the_environment_at_the_linked_home(fence: Fence) -> None:
+def test_fence_points_the_environment_at_the_temporary_home(fence: Fence) -> None:
     assert Path(os.environ["HOME"]) == fence.home
     assert Path(os.environ["USERPROFILE"]) == fence.home
     assert {name: os.environ.get(name) for name in SYSTEM_TEMP_ENV} == SYSTEM_TEMP_ENV
     assert tempfile.gettempdir() == SYSTEM_TEMP
-    assert fence.link.is_dir()
+    assert fence.home.is_dir()
     assert fence.config_environments
     for name in fence.config_environments:
         assert Path(os.environ[name]) == fence.home / name
@@ -52,8 +52,8 @@ def test_fence_points_the_environment_at_the_linked_home(fence: Fence) -> None:
     assert "LEGION_TASK" not in os.environ
     # A Codex session names its thread here; tests assume no thread.
     assert "CODEX_THREAD_ID" not in os.environ
-    # A child interpreter writes its bytecode cache and reads startup and user files only inside the fence.
-    assert Path(os.environ["PYTHONPYCACHEPREFIX"]) == fence.home / "pycache"
+    # Children share compiled imports within the worker's temporary folder.
+    assert Path(os.environ["PYTHONPYCACHEPREFIX"]) == fence.root.parent / "pycache"
     assert "PYTHONSTARTUP" not in os.environ
     assert "PYTHONUSERBASE" not in os.environ
     assert {name for name in os.environ if name.startswith("GIT_")} == {"GIT_CONFIG_NOSYSTEM", "GIT_CONFIG_GLOBAL"}

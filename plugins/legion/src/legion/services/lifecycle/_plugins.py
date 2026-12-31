@@ -38,16 +38,20 @@ from legion.services.lifecycle import _targets
 from legion.services.lifecycle._targets import (
     LEGION_MARKETPLACE,
     LEGION_PLUGIN,
+    MarketplaceOrigin,
+    PluginCopy,
     PluginError,
+    UpdateTarget,
 )
 
-Copy = tuple[str, Path]
+COMMAND_SECONDS = 180.0
 
 
 @dataclass(frozen=True)
 class Installation:
-    existing_copy: Copy | None
+    existing_copy: PluginCopy | None
     commands: list[list[str]]
+    destination: Path | MarketplaceOrigin | None = None
 
 
 @dataclass(frozen=True)
@@ -56,17 +60,6 @@ class PluginState:
     enabled: bool
     version: str | None
     shared_marketplace: bool
-
-
-@dataclass(frozen=True)
-class UpdateTarget:
-    tool: str
-    name: str
-    say: Say
-
-    @property
-    def label(self) -> str:
-        return f"{self.tool} for {self.name}"
 
 
 @dataclass(frozen=True)
@@ -87,12 +80,12 @@ class Source:
     def repairs_origin(self) -> bool:
         return self.checkout is not None or self.explicit or self.ref == "main"
 
-    def matches_origin(self, origin: Path | tuple[str, object] | None) -> bool:
+    def matches_origin(self, origin: Path | MarketplaceOrigin | None) -> bool:
         if self.checkout:
             return isinstance(origin, Path) and same_path(self.checkout, origin)
         if self.explicit or self.ref == "main":
-            return origin == (str(self.location), "main" if self.ref == "main" else "stable")
-        return isinstance(origin, Path) or (isinstance(origin, tuple) and origin[0].lower() == DEFAULT_SOURCE.lower())
+            return origin == MarketplaceOrigin(str(self.location), "main" if self.ref == "main" else "stable")
+        return isinstance(origin, Path) or (isinstance(origin, MarketplaceOrigin) and origin.source.lower() == DEFAULT_SOURCE.lower())
 
 
 def _execute(entry: CatalogTool, arguments: list[str], folder: Path, listing: bool = False, progress: Callable[[str], None] | None = None, *, quiet: bool = False) -> str:
@@ -217,7 +210,13 @@ def run_step(entry: CatalogTool, arguments: list[str], folder: Path, dry_run: bo
         raise
 
 
-def registered_copy(entry: CatalogTool, folder: Path, *, source: Source, target: UpdateTarget | None = None) -> Copy | None:
+def remove(entry: CatalogTool, folder: Path, arguments: list[list[str]], dry_run: bool, say: Say) -> str:
+    for command in arguments:
+        run_step(entry, command, folder, dry_run, say)
+    return "previewed" if dry_run else "removed"
+
+
+def registered_copy(entry: CatalogTool, folder: Path, *, source: Source, target: UpdateTarget | None = None) -> PluginCopy | None:
     state = _plugin_state(entry, folder, LEGION_PLUGIN, target)
     if not state.enabled:
         return None
@@ -254,13 +253,13 @@ def installation_steps(
     state = _plugin_state(entry, folder, plugin_id, target)
     registered = bool(item)
     origin = _marketplace_origin(entry, folder, item, marketplace) if registered else None
-    matching = origin == (pin.source, pin.tag) if pin else source.matches_origin(origin)
+    matching = origin == MarketplaceOrigin(pin.source, pin.tag) if pin else source.matches_origin(origin)
     if registered and not matching and not (pin or source.repairs_origin):
         raise PluginError(f"{entry.id} marketplace origin could not be verified")
     before = _targets.plugin_copy(folder, entry, version=state.version, origin=origin) if state.listed and not pin and (not registered or origin is not None) else None
     ready = matching and (pin is not None or before is not None)
     if checkout and not pin:
-        if ready and before and _targets.plugin_digest(before[1]) == source.digest:
+        if ready and before and _targets.plugin_digest(before.root) == source.digest:
             return Installation(before, [] if state.enabled else [plugin.install])
         matching = False
     if not matching and registered and state.shared_marketplace:
@@ -272,74 +271,97 @@ def installation_steps(
     if steps:
         ready = registered = False
     if ready and state.enabled:
-        if updating and not (isinstance(origin, Path) and before and _targets.plugin_digest(origin / _targets.LEGION_PATH) == _targets.plugin_digest(before[1])):
-            return Installation(before, [args for args in (plugin.marketplace_update, plugin.update) if args])
+        if updating and not (isinstance(origin, Path) and before and _targets.plugin_digest(origin / _targets.LEGION_PATH) == _targets.plugin_digest(before.root)):
+            destination = origin / _targets.LEGION_PATH if isinstance(origin, Path) else origin
+            return Installation(before, [args for args in (plugin.marketplace_update, plugin.update) if args], destination)
         return Installation(before, [])
     if not registered:
         steps.append(add)
     if plugin.marketplace_update and not checkout:
         steps.append(plugin.marketplace_update)
     steps.append(plugin.install)
-    return Installation(before, steps)
+    destination = origin if registered else checkout or MarketplaceOrigin(str(source.location), branch)
+    if isinstance(destination, Path):
+        destination = destination / _targets.LEGION_PATH
+    return Installation(before, steps, destination)
+
+
+@dataclass(frozen=True)
+class InstallResult:
+    copy: PluginCopy | None
+    summary: str
 
 
 def install(
     entry: CatalogTool,
     folder: Path,
     source: Source,
-    dry_run: bool,
     say: Callable[[str], None],
     *,
     pin: PluginPin | None = None,
     updating: bool = False,
     prepared: Installation | None = None,
     target: UpdateTarget | None = None,
-) -> tuple[Copy | None, str]:
+) -> InstallResult:
     prepared = prepared or installation_steps(entry, folder, source, pin=pin, updating=updating, target=target)
     before = prepared.existing_copy
-    if not prepared.commands and (label := pin.plugin_id if pin else f"legion {before[0]}" if before else None):
+    if not prepared.commands and (label := pin.plugin_id if pin else f"legion {before.version}" if before else None):
         if target is None:
             say(f"skip: {label} in {folder} (already done)")
-        return before, "already done"
+        return InstallResult(before, "already done")
 
     before_digest = None
-    if not dry_run:
-        folder.mkdir(parents=True, exist_ok=True)
-        if updating and before:
-            before_digest = _targets.plugin_digest(before[1])
+    before_hooks = {}
+    folder.mkdir(parents=True, exist_ok=True)
+    if updating and before:
+        before_digest = _targets.plugin_digest(before.root)
+        if entry.hooks.hint:
+            before_hooks = _hook_files(entry, before)
     for arguments in prepared.commands:
-        run_step(entry, arguments, folder, dry_run, say, quiet=target is not None)
-    if dry_run:
-        return before, "previewed"
+        run_step(entry, arguments, folder, False, say, quiet=target is not None)
     if pin:
         item = _marketplace_item(entry, folder, pin.marketplace, target)
-        if _marketplace_origin(entry, folder, item, pin.marketplace) != (pin.source, pin.tag):
+        if _marketplace_origin(entry, folder, item, pin.marketplace) != MarketplaceOrigin(pin.source, pin.tag):
             raise PluginError(f"llm-wiki marketplace could not be verified at {pin.tag}")
-        return None, "ready"
+        return InstallResult(None, "ready")
 
     after = registered_copy(entry, folder, source=source, target=target)
     if after is None:
         raise PluginError(f"{entry.id} legion copy is missing after {'update' if updating else 'install'}")
-    version, root = after
-    if source.digest is not None and _targets.plugin_digest(root) != source.digest:
+    if source.digest is not None and _targets.plugin_digest(after.root) != source.digest:
         raise PluginError(f"{entry.id} did not install the checkout contents in {folder}")
     if updating and before:
-        return after, _update_result(entry, before, after, before_digest, prepared.commands, say)
+        if entry.hooks.hint and before_hooks != _hook_files(entry, after):
+            say(entry.hooks.hint)
+        return InstallResult(after, _update_result(entry, before, after, before_digest, prepared.commands))
     if entry.hooks.hint:
         say(entry.hooks.hint)
-    return after, f"installed legion {version}"
+    return InstallResult(after, f"installed legion {after.version}")
 
 
-def _update_result(entry: CatalogTool, before: Copy, after: Copy, before_digest: str | None, steps: list[list[str]], say: Say) -> str:
-    version, root = after
-    if before[0] != version:
-        return f"{before[0]} -> {version}"
-    update_steps = [args for args in (entry.plugin.marketplace_update, entry.plugin.update) if args]
-    if steps == update_steps and before_digest == _targets.plugin_digest(root):
-        return "already done"
-    if entry.hooks.hint:
-        say(entry.hooks.hint)
-    return f"installed legion {version}"
+def _hook_files(entry: CatalogTool, copy: PluginCopy) -> dict[Path, bytes]:
+    files: dict[Path, bytes] = {}
+    with suppress(OSError, ValueError, RecursionError):
+        manifest = copy.root / (entry.hooks.approval_manifest or entry.plugin.manifest_path)
+        if not owner_path_safe(manifest, copy.root):
+            return files
+        data = json.loads(read_text(manifest))
+        if isinstance(data, dict) and isinstance(hooks := data.get("hooks"), str):
+            for relative in (Path(hooks), Path("hooks/session_start.py")):
+                path = copy.root / relative
+                if owner_path_safe(path, copy.root) and path.is_file():
+                    files[relative] = path.read_bytes()
+    return files
+
+
+def _update_result(entry: CatalogTool, before: PluginCopy, after: PluginCopy, before_digest: str | None, steps: list[list[str]]) -> str:
+    if before.version == after.version:
+        update_steps = [args for args in (entry.plugin.marketplace_update, entry.plugin.update) if args]
+        if steps == update_steps and before_digest == _targets.plugin_digest(after.root):
+            return "already done"
+    if before.version != after.version:
+        return f"{before.version} -> {after.version}"
+    return f"installed legion {after.version}"
 
 
 def _wiki_recipe(plugin: Plugin, pin: PluginPin) -> Plugin:
@@ -354,7 +376,7 @@ def _wiki_recipe(plugin: Plugin, pin: PluginPin) -> Plugin:
     )
 
 
-def _marketplace_origin(entry: CatalogTool, folder: Path, item: dict[str, object], marketplace: str) -> Path | tuple[str, object] | None:
+def _marketplace_origin(entry: CatalogTool, folder: Path, item: dict[str, object], marketplace: str) -> Path | MarketplaceOrigin | None:
     field = entry.plugin.marketplace_listing.root_field
     root = item.get(field or "root")
     nested = item.get("marketplaceSource") or item.get("source")
@@ -386,11 +408,11 @@ def _marketplace_origin(entry: CatalogTool, folder: Path, item: dict[str, object
         return None
     ref = details.get("ref") or item.get("ref") or source_ref
     if not ref and entry.id in packaged_skills():
-        read_ref = getattr(load_skill(entry.id, "plan.py"), "marketplace_ref", None)
+        read_ref = getattr(load_skill(entry.id, "account.py"), "marketplace_ref", None)
         if read_ref:
             with suppress(OSError, ValueError, TypeError, KeyError):
                 ref = read_ref(folder, marketplace)
-    return source, ref or None
+    return MarketplaceOrigin(source, ref or None)
 
 
 def _removal_steps(plugin: Plugin, listed: bool, registered: bool) -> list[list[str]]:

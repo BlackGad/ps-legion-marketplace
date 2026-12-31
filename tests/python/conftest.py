@@ -13,11 +13,10 @@ from typing import NoReturn, Optional
 import pytest
 
 if sys.platform == "win32":
-    import _winapi
     import winreg
 
 REPO = Path(__file__).resolve().parents[2]
-CLEARED_ENVIRONMENT = ("LEGION_ROLE", "LEGION_TASK", "LEGION_LAUNCH_ID", "PYTHONSTARTUP", "PYTHONUSERBASE", "CODEX_THREAD_ID", "LEGION_TEST_SERVICE_LOOPBACK")
+CLEARED_ENVIRONMENT = ("LEGION_ROLE", "LEGION_TASK", "LEGION_HOME", "LEGION_LAUNCH_ID", "PYTHONSTARTUP", "PYTHONUSERBASE", "CODEX_THREAD_ID", "LEGION_TEST_SERVICE_LOOPBACK")
 
 
 # The real user PATH is read only here: value and value type, or None when missing.
@@ -36,23 +35,16 @@ def refuse_registry_write(*_args: object) -> None:
     raise AssertionError(r"Test wrote the registry (HKCU\Environment\Path); use LEGION_TEST_USER_PATH_FILE")
 
 
-# Every test runs with a temp home reached through a link, and the
-# fake-real folder beside it must come out of the test unchanged.
+# Every test runs with a temp home, and the fake-real folder beside it must come out of the test unchanged.
 class Fence:
     def __init__(self, root: Path) -> None:
-        physical = root / "physical"
-        (physical / "home").mkdir(parents=True)
         self.root = root
+        self.home = root / "home"
+        self.home.mkdir()
         self.config_environments = config_environments()
-        self.link = root / "linked"
         self.outside = root / "fake-real"
         self.outside.mkdir()
         (self.outside / "keep.txt").write_text("owner sentinel", encoding="utf-8")
-        if sys.platform == "win32":
-            _winapi.CreateJunction(str(physical), str(self.link))
-        else:
-            self.link.symlink_to(physical, target_is_directory=True)
-        self.home = self.link / "home"
         self.sentinel = self.snapshot()
         self.user_path = user_path_snapshot()
         self.user_path_file = self.home / "user-path.txt"
@@ -69,17 +61,12 @@ class Fence:
 
     def remove(self, base: Path) -> None:
         assert self.root.resolve().is_relative_to(base.resolve()), "Unsafe fence cleanup"
-        # Unlink first: recursive cleanup must never walk through the home link.
-        if sys.platform == "win32":
-            self.link.rmdir()
-        else:
-            self.link.unlink()
         shutil.rmtree(self.root)
 
 
 def config_environments() -> list[str]:
     catalog = json.loads((REPO / "plugins" / "legion" / "tools.json").read_text(encoding="utf-8"))
-    return [tool["configEnv"] for tool in catalog["tools"] if "configEnv" in tool]
+    return [tool["configEnv"] for tool in catalog["tools"]]
 
 
 # Fixture Git reads no inherited Git setting and no system config, so it cannot write an index or trace elsewhere.
@@ -149,8 +136,8 @@ def fence(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPa
             monkeypatch.setenv(spelling, "http://127.0.0.1:1")
     for name in ("NO_PROXY", "no_proxy"):
         monkeypatch.setenv(name, "")
-    # A child interpreter would otherwise write its bytecode cache wherever the developer's setting points.
-    monkeypatch.setenv("PYTHONPYCACHEPREFIX", str(fence.home / "pycache"))
+    # Reuse compiled imports in this worker's scratch folder. Each test still has its own home.
+    monkeypatch.setenv("PYTHONPYCACHEPREFIX", str(base / "pycache"))
     for name in fence.config_environments:
         monkeypatch.setenv(name, str(fence.home / name))
     for name in CLEARED_ENVIRONMENT:
@@ -173,3 +160,8 @@ def fence(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPa
         fence.check()
     finally:
         fence.remove(base)
+
+
+@pytest.fixture
+def answer_commands() -> bool:
+    return False

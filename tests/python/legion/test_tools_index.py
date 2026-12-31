@@ -9,15 +9,36 @@ from typing import Any
 import pytest
 from click.testing import CliRunner
 
-from legion.core import _plugin
 from legion.core._plugin import packaged_skills
-from legion.core._settings_models import ToolsCatalog
-from legion.core._skill_limits import load_limits
+from legion.core._settings_models import ToolDescriptor, ToolsCatalog
 
 REPO = Path(__file__).resolve().parents[3]
 PLUGIN = REPO / "plugins" / "legion"
 FOURTH = REPO / "tests" / "fixtures" / "tools" / "legion-fourth"
 PLUGIN_ARGUMENTS = ("marketplaceAdd", "marketplaceRemove", "install", "marketplaceList", "list", "marketplaceUpdate", "update")
+
+
+def page_blocks(section: str) -> dict[str, list[str]]:
+    # Use the guide's code blocks so the checks run the examples as written.
+    guide = (REPO / "docs/design/tools.md").read_text(encoding="utf-8")
+    body = guide.split(f"\n### {section}\n", 1)[1].split("\n### ", 1)[0]
+    blocks: dict[str, list[str]] = {}
+    for language, code in re.findall(r"^```(\w+)\n(.*?)^```$", body, re.MULTILINE | re.DOTALL):
+        blocks.setdefault(language, []).append(code)
+    return blocks
+
+
+def write_page_tool(plugin: Path, section: str) -> Path:
+    shared, path = page_blocks("Shared part (both paths)"), page_blocks(section)
+    skill = plugin / "skills/legion-quill"
+    skill.mkdir()
+    role = json.loads(path["json"][0])
+    (skill / "tool.json").write_text(json.dumps(json.loads(shared["json"][0]) | role), encoding="utf-8")
+    (skill / "limits.py").write_text(shared["python"][0], encoding="utf-8")
+    (skill / "account.py").write_text(path["python"][0], encoding="utf-8")
+    (skill / next(iter(role.values()))["script"]).write_text(path["python"][1], encoding="utf-8")
+    (skill / "SKILL.md").write_text("---\nname: legion-quill\ndescription: Use when running Quill.\n---\n# Quill tool\n", encoding="utf-8")
+    return skill
 
 
 @pytest.fixture(scope="module")
@@ -34,16 +55,25 @@ def generator() -> ModuleType:
 def plugin(tmp_path: Path) -> Path:
     root = tmp_path / "plugins" / "legion"
     for descriptor in (PLUGIN / "skills").glob("legion-*/*.json"):
-        if descriptor.name not in ("tool.json", "channel.json"):
+        if descriptor.name != "tool.json":
             continue
         skill = root / "skills" / descriptor.parent.name
         skill.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(descriptor, skill / descriptor.name)
         shutil.copyfile(descriptor.parent / "SKILL.md", skill / "SKILL.md")
-        if descriptor.name == "channel.json":
-            shutil.copytree(descriptor.parent / "references/tools", skill / "references/tools")
-        if (descriptor.parent / "hooks").is_dir():
-            shutil.copytree(descriptor.parent / "hooks", skill / "hooks")
+        if descriptor.name == "tool.json":
+            tool = ToolDescriptor.model_validate_json(descriptor.read_bytes())
+            for role in (tool.member, tool.overseer):
+                if role is not None:
+                    shutil.copyfile(descriptor.parent / role.script, skill / role.script)
+        for folder in ("hooks", "extensions"):
+            if (descriptor.parent / folder).is_dir():
+                shutil.copytree(descriptor.parent / folder, skill / folder)
+    telegram = PLUGIN / "skills/legion-telegram"
+    installed = root / "skills/legion-telegram"
+    (installed / "channel").mkdir(parents=True)
+    for name in ("channel.json", "SKILL.md", "channel/__main__.py", "channel/options.py"):
+        shutil.copyfile(telegram / name, installed / name)
     shutil.copytree(PLUGIN / "schemas", root / "schemas")
     shutil.copyfile(PLUGIN / "helpers.json", root / "helpers.json")
     for name in ("install.sh", "install.ps1"):
@@ -93,10 +123,17 @@ def test_command_checks_writes_and_skips(generator: ModuleType, plugin: Path, mo
     scripts = plugin.parents[1] / "tools" / "README.md"
     assert scripts.read_bytes() == (REPO / "tools" / "README.md").read_bytes()
     assert "| [flaky.py](flaky.py) |" in scripts.read_text(encoding="utf-8")
-    hooks = [plugin / "hooks" / name for name in ("hooks.json", "copilot-hooks.json")]
+    hooks = [plugin / "hooks" / name for name in ("hooks.json", "codex-hooks.json", "copilot-hooks.json", "claude-wake.py")]
     for hook in hooks:
         assert hook.read_bytes() == (PLUGIN / "hooks" / hook.name).read_bytes()
-    outputs = [index, scripts, *bootstraps, *hooks]
+    extension = plugin / "extensions/legion-letters/extension.mjs"
+    assert extension.read_bytes() == (PLUGIN / extension.relative_to(plugin)).read_bytes()
+    options = [plugin / "skills/legion-telegram/channel/options.schema.json"]
+    for descriptor in sorted((plugin / "skills").glob("*/tool.json")):
+        tool = ToolDescriptor.model_validate_json(descriptor.read_bytes())
+        options.extend(descriptor.parent / role.options for role in (tool.member, tool.overseer) if role is not None)
+    assert all(path.is_file() for path in options)
+    outputs = [index, scripts, *bootstraps, *hooks, extension, *options]
     original = [path.stat().st_mtime_ns for path in outputs]
     skip = runner.invoke(generator.main)
     assert skip.exit_code == 0
@@ -104,6 +141,23 @@ def test_command_checks_writes_and_skips(generator: ModuleType, plugin: Path, mo
     assert "updated: bootstrap copy" not in skip.output
     assert runner.invoke(generator.main, ["--check"]).exit_code == 0
     assert [path.stat().st_mtime_ns for path in outputs] == original
+
+    for schema in options:
+        schema.write_bytes(b"{}")
+        check = runner.invoke(generator.main, ["--check"])
+        assert check.exit_code == 1
+        assert f"{schema.name} for {schema.parent.name} is missing or out of date" in check.output
+        assert schema.read_bytes() == b"{}"
+        assert runner.invoke(generator.main).exit_code == 0
+
+    channel_model = plugin / "skills/legion-telegram/channel/options.py"
+    saved_model = channel_model.read_bytes()
+    channel_model.write_bytes(saved_model.replace(b"bot_token: str", b"bot_token: int"))
+    for args in ([], ["--check"]):
+        rejected = runner.invoke(generator.main, args)
+        assert rejected.exit_code == 1
+        assert "options.schema.json" in rejected.output
+    channel_model.write_bytes(saved_model)
 
     stale_hook = plugin / "hooks/removed-tool.json"
     stale_hook.write_bytes(b"{}")
@@ -149,12 +203,31 @@ def test_command_checks_writes_and_skips(generator: ModuleType, plugin: Path, mo
 def test_invalid_hook_outputs_are_refused(generator: ModuleType, plugin: Path, monkeypatch: pytest.MonkeyPatch, name: str) -> None:
     monkeypatch.setattr(generator, "PLUGIN_ROOT", plugin)
     hooks = plugin / "skills/legion-codex/hooks"
-    hooks.mkdir()
+    hooks.mkdir(exist_ok=True)
     (hooks / name).write_text("{}", encoding="utf-8")
     result = CliRunner().invoke(generator.main)
     assert result.exit_code == 1
     assert name in result.output
     assert not (plugin / "hooks").exists()
+
+
+@pytest.mark.parametrize(
+    "field",
+    ['mode: Literal["plain", "compact"]', "mode: Mode = Mode.PLAIN"],
+)
+def test_generation_refuses_unsupported_options(generator: ModuleType, plugin: Path, monkeypatch: pytest.MonkeyPatch, field: str) -> None:
+    monkeypatch.setattr(generator, "PLUGIN_ROOT", plugin)
+    script = plugin / "skills/legion-codex/member.py"
+    script.write_text(
+        "from enum import Enum\nfrom typing import Literal\nfrom pydantic import BaseModel\n"
+        'class Mode(str, Enum):\n    PLAIN = "plain"\n    COMPACT = "compact"\n'
+        f"class MemberOptions(BaseModel):\n    {field}\n",
+        encoding="utf-8",
+    )
+    result = CliRunner().invoke(generator.main)
+    assert result.exit_code == 1
+    assert "option 'mode'" in result.output
+    assert not (plugin / "tools.json").exists()
 
 
 @pytest.mark.parametrize(
@@ -200,7 +273,6 @@ def test_generation_refuses_a_directory_at_a_hook_output(generator: ModuleType, 
     [
         ("helpers.json", "git.check", 42),
         ("skills/legion-codex/tool.json", "plugin.defaultConfigDir", "/outside"),
-        ("skills/legion-telegram/channel.json", "launch", {"unknown": []}),
     ],
 )
 def test_command_keeps_index_when_validation_fails(generator: ModuleType, plugin: Path, monkeypatch: pytest.MonkeyPatch, file_name: str, field: str, value: Any) -> None:
@@ -217,6 +289,18 @@ def test_command_keeps_index_when_validation_fails(generator: ModuleType, plugin
         assert index.read_bytes() == original
 
 
+def test_generation_refuses_roles_sharing_an_options_output(generator: ModuleType, plugin: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(generator, "PLUGIN_ROOT", plugin)
+    descriptor = plugin / "skills/legion-codex/tool.json"
+    edit_json(descriptor, "overseer.options", "member.options.json")
+    for args in ([], ["--check"]):
+        result = CliRunner().invoke(generator.main, args)
+        assert result.exit_code == 1
+        assert "invalid options schema path:" in result.output
+        assert "member.options.json" in result.output
+    assert not (descriptor.parent / "member.options.json").exists()
+
+
 @pytest.mark.parametrize("arguments", [[], ["--namespace", "", " ", "2026-11-19", "café <tag>"]])
 def test_fourth_tool_projects_literal_arguments(generator: ModuleType, plugin: Path, arguments: list[str]) -> None:
     skills = plugin / "skills"
@@ -226,27 +310,30 @@ def test_fourth_tool_projects_literal_arguments(generator: ModuleType, plugin: P
     edit_json(skill / "tool.json", "hooks.hint", "")
     edit_json(skill / "tool.json", "id", "aaa")
     skill.rename(skills / "legion-aaa")
-    channel = REPO / "tests" / "fixtures" / "channels" / "legion-fixture-channel"
-    shutil.copytree(channel, skills / channel.name)
     content = generator.render_tools_index(skills)
     catalog = ToolsCatalog.model_validate_json(content)
-    assert [tool.id for tool in catalog.entries] == sorted([*packaged_skills(PLUGIN), "aaa"])
+    assert [tool.id for tool in catalog.tools] == sorted([*packaged_skills(PLUGIN), "aaa"])
     tool = next(tool for tool in catalog.tools if tool.id == "aaa")
     assert tool.command == "fourth-cli"
     assert tool.hooks.hint == ""
-    assert all(set(row["hooks"]) == {"hint"} for row in json.loads(content)["tools"] if "plugin" in row)
+    for row in json.loads(content)["tools"]:
+        expected_hooks = {"hint", "approvalManifest"} if row["id"] == "codex" else {"hint"}
+        assert set(row["hooks"]) == expected_hooks
     projected = tool.plugin.model_dump(by_alias=True)
     assert all(projected[field] == arguments for field in PLUGIN_ARGUMENTS)
-    assert all(key not in content for key in ("foundry", "overseerArgs", "overseerNameArgs", "SkillRoot", "legacyHookTrust"))
+    assert all(key not in content for key in ("foundry", "SkillRoot", "legacyHookTrust"))
 
 
-def test_external_catalog_uses_only_the_hook_approval_hint() -> None:
+def test_external_catalog_uses_only_hook_approval_settings() -> None:
     catalog = json.loads((PLUGIN / "tools.json").read_bytes())
     codex = next(row for row in catalog["tools"] if row["id"] == "codex")
     hint = codex["hooks"]["hint"]
     codex["hooks"].update(threadEnv="CODEX_THREAD_ID", threadMeta="threadId", turnEnd=["hook_event_name", "Stop", "session_id"])
     parsed = ToolsCatalog.model_validate(catalog)
-    assert next(tool for tool in parsed.tools if tool.id == "codex").hooks.model_dump() == {"hint": hint}
+    assert next(tool for tool in parsed.tools if tool.id == "codex").hooks.model_dump() == {
+        "hint": hint,
+        "approval_manifest": ".codex-plugin/plugin.json",
+    }
 
 
 @pytest.mark.parametrize(("field", "value"), [("install", 42), ("marketplaceRemove", ["valid", None])])
@@ -269,9 +356,12 @@ def test_rejects_tool_argument_type(generator: ModuleType, plugin: Path, field: 
         ("plugin.listing.format", ["json"], "listing"),
         ("plugin.listing.collectionField", "", "collectionField"),
         ("install.windows.portableCommand", "../outside.exe", "portableCommand"),
-        ("overseerArgs", ["--flag", 42], "overseerArgs"),
-        ("overseerNameArgs", {"arguments": ["--name", 42]}, "overseerNameArgs.arguments"),
+        ("overseer.script", "../outside.py", "overseer.script"),
         ("hooks.hint", ["status"], "hooks.hint"),
+        ("member.capabilities", ["container", "container"], "member.capabilities"),
+        ("member.capabilities", ["wake"], "member.capabilities"),
+        ("overseer.capabilities", ["container"], "overseer.capabilities"),
+        ("member.script", "../outside.py", "member.script"),
     ],
 )
 def test_rejects_invalid_tool(generator: ModuleType, plugin: Path, field: str, value: Any, message: str) -> None:
@@ -281,27 +371,23 @@ def test_rejects_invalid_tool(generator: ModuleType, plugin: Path, field: str, v
 
 
 @pytest.mark.parametrize(
-    ("roles", "overseer_args", "message"),
+    ("sections", "capabilities", "message"),
     [
-        (["overseer"], [], None),
-        (["member"], None, None),
-        (["member"], ["--flag"], None),
-        (["overseer", "member"], ["--flag"], None),
-        (None, [], "roles"),
-        ([], [], "roles"),
-        (["owner"], [], "roles"),
-        (["member", "member"], [], "roles"),
-        (["overseer"], None, "overseerArgs"),
-        (["overseer", "member"], None, "overseerArgs"),
+        (["overseer"], ["start"], None),
+        (["overseer"], ["wake"], None),
+        (["member"], [], None),
+        (["overseer", "member"], ["start", "wake"], None),
+        ([], [], "needs an overseer or member section"),
     ],
 )
-def test_tool_roles_and_overseer_arguments(generator: ModuleType, plugin: Path, roles: list[str] | None, overseer_args: list[str] | None, message: str | None) -> None:
+def test_tool_roles_and_overseer_script(generator: ModuleType, plugin: Path, sections: list[str], capabilities: list[str], message: str | None) -> None:
     descriptor = plugin / "skills" / "legion-codex" / "tool.json"
     data = json.loads(descriptor.read_bytes())
-    for key, value in (("roles", roles), ("overseerArgs", overseer_args)):
-        data.pop(key, None)
-        if value is not None:
-            data[key] = value
+    for role in ("overseer", "member"):
+        if role not in sections:
+            del data[role]
+    if "overseer" in data:
+        data["overseer"]["capabilities"] = capabilities
     descriptor.write_text(json.dumps(data), encoding="utf-8")
     if message is None:
         generator.render_tools_index(plugin / "skills")
@@ -316,9 +402,8 @@ def test_rejects_invalid_tool_download_pattern(generator: ModuleType, plugin: Pa
         generator.render_tools_index(plugin / "skills")
 
 
-@pytest.mark.parametrize("skill", ["agy", "codex", "telegram"])
-def test_requires_skill_markdown(generator: ModuleType, plugin: Path, skill: str) -> None:
-    (plugin / "skills" / f"legion-{skill}" / "SKILL.md").unlink()
+def test_requires_skill_markdown(generator: ModuleType, plugin: Path) -> None:
+    (plugin / "skills" / "legion-codex" / "SKILL.md").unlink()
     with pytest.raises(ValueError, match=r"SKILL\.md"):
         generator.render_tools_index(plugin / "skills")
 
@@ -344,83 +429,6 @@ def test_duplicate_tool_id_takes_precedence_over_a_skill_error(generator: Module
         generator.render_tools_index(plugin / "skills")
 
 
-def test_skill_without_plugin_round_trip(generator: ModuleType, plugin: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(generator, "PLUGIN_ROOT", plugin)
-    monkeypatch.setattr(_plugin, "PLUGIN_ROOT", plugin)
-    runner = CliRunner()
-    index = plugin / "tools.json"
-    schema = plugin / "schemas/personalisation.schema.json"
-    schema.unlink()  # Regenerate the baseline independently of checkout line endings.
-    assert runner.invoke(generator.main).exit_code == 0
-    original = index.read_bytes(), schema.read_bytes()
-    skill = plugin / "skills/legion-reviewer"
-    shutil.copytree(plugin / "skills/legion-agy", skill)
-    edit_json(skill / "tool.json", "id", "reviewer")
-    assert runner.invoke(generator.main).exit_code == 0
-    assert "reviewer" in packaged_skills()
-    assert '"reviewer"' in schema.read_text(encoding="utf-8")
-    shutil.rmtree(skill)
-    assert runner.invoke(generator.main).exit_code == 0
-    assert (index.read_bytes(), schema.read_bytes()) == original
-
-
-def test_agy_discovery_rejects_duplicate_ids(plugin: Path) -> None:
-    (plugin / "tools.json").write_text(json.dumps({"schemaVersion": 1, "tools": [{"id": "agy"}, {"id": "agy"}]}), encoding="utf-8")
-    with pytest.raises(ValueError, match="packaged tools"):
-        packaged_skills(plugin)
-
-
-def test_agy_is_validated_before_catalogue_projection(generator: ModuleType, plugin: Path) -> None:
-    skills = plugin / "skills"
-    content = generator.render_tools_index(skills)
-    assert next(entry for entry in json.loads(content)["tools"] if entry["id"] == "agy") == {"id": "agy", "command": "agy"}
-    assert "agy" not in {entry.id for entry in ToolsCatalog.model_validate_json(content).tools}
-    display = load_limits("agy", "BAR_WINDOWS", "BAR_SCOPES")
-    assert (display.LABEL, display.ICON) == ("Antigravity", "🟢")
-    edit_json(skills / "legion-codex/tool.json", "id", "agy")
-    with pytest.raises(ValueError, match="duplicate tool id 'agy'"):
-        generator.render_tools_index(skills)
-
-
-@pytest.mark.parametrize(
-    ("field", "value", "message"),
-    [
-        ("schemaVersion", 2, "schemaVersion"),
-        ("state", None, "must not be null"),
-        ("extra", 1, "extra"),
-    ],
-)
-def test_rejects_invalid_channel(generator: ModuleType, plugin: Path, field: str, value: Any, message: str) -> None:
-    edit_json(plugin / "skills" / "legion-telegram" / "channel.json", field, value)
-    with pytest.raises(ValueError, match=re.escape(message)):
-        generator.render_tools_index(plugin / "skills")
-
-
-def test_channel_id_must_match_skill_directory(generator: ModuleType, plugin: Path) -> None:
-    skills = plugin / "skills"
-    (skills / "legion-telegram").rename(skills / "legion-wrong")
-    with pytest.raises(ValueError, match="channel id 'telegram' does not match"):
-        generator.render_tools_index(skills)
-
-
-@pytest.mark.parametrize(
-    ("tool", "data", "message"),
-    [
-        ("unknown", {"attach": []}, "unknown channel tool 'unknown'"),
-        ("claude", {"attach": [1]}, "attach"),
-        ("claude", {"attach": "not an array"}, "attach"),
-        ("claude", {"attach": [], "pairing": {"label": "Telegram", "steps": []}}, "pairing.steps"),
-        ("codex", {"attach": [], "pairing": {"label": "Pair", "steps": ["Start"]}}, "pairing requires one tool with channel state"),
-        ("codex", {"attach": [], "listener": True}, "receiver PID file"),
-    ],
-)
-def test_rejects_invalid_channel_tool(generator: ModuleType, plugin: Path, tool: str, data: dict, message: str) -> None:
-    path = plugin / "skills/legion-telegram/references/tools" / f"{tool}.md"
-    path.write_text("~~~json\n" + json.dumps(data) + "\n~~~", encoding="utf-8")
-    with pytest.raises(ValueError, match=re.escape(message)):
-        generator.render_tools_index(plugin / "skills")
-
-
 @pytest.mark.parametrize(
     ("field", "value", "message"),
     [
@@ -436,12 +444,11 @@ def test_rejects_invalid_helper(generator: ModuleType, plugin: Path, field: str,
         generator.render_tools_index(plugin / "skills")
 
 
-@pytest.mark.parametrize("tool", ["codex", "agy"])
-def test_rejects_helper_tool_collision(generator: ModuleType, plugin: Path, tool: str) -> None:
+def test_rejects_helper_tool_collision(generator: ModuleType, plugin: Path) -> None:
     helpers = plugin / "helpers.json"
     recipe = json.loads(helpers.read_bytes())["git"]
-    edit_json(helpers, tool, recipe)
-    with pytest.raises(ValueError, match=f"helper/tool id collision '{tool}'"):
+    edit_json(helpers, "codex", recipe)
+    with pytest.raises(ValueError, match="helper/tool id collision 'codex'"):
         generator.render_tools_index(plugin / "skills")
 
 

@@ -306,7 +306,6 @@ def test_steps_keep_first_repeat_order(tmp_path: Path) -> None:
         "remove",
         "repo-private",
         "repo-shared",
-        "channel",
         "foundry-launch",
         "copilot-image",
         "no-pwsh",
@@ -335,7 +334,7 @@ def test_knowledge_install_restores_checkout_after_uninstall(tmp_path: Path, ste
             assert args[3:] in ((choice, "--yes"), ("--no-knowledge", "--yes"))
             installed.update(accounts)
         if args[0] == "status":
-            return json.dumps({"ok": True, "data": {"knowledge": {"state": "off"}}, "warnings": [], "error": None})
+            return json.dumps({"ok": True, "data": {"legion": {"knowledge": {"state": "off"}}}, "warnings": [], "error": None})
         return ""
 
     instance.legion = legion
@@ -441,7 +440,7 @@ def test_update_uv_tool_repeats_on_the_upgraded_fixture_then_purges(tmp_path: Pa
     current, candidate = "1.2.3", "1.2.4"
     skip = "skip: copilot (timed out verifying the Copilot CLI version on PATH)"
     initial_pin, candidate_pin = "8.2.1", "8.2.0"
-    status = {"settings": {"path": str(root / "home/.legion/configuration/personalisation.json")}}
+    status = {"legion": {"folder": str(root / "home/.legion")}}
     clone = ["git", "clone", "--quiet", "--no-local", "--depth", "1", "--config", "core.longpaths=true", str(instance.checkout), str(release)]
     branch = ["git", "-C", str(release), "switch", "--quiet", "-C", "stable"]
 
@@ -813,11 +812,11 @@ def test_private_repeat_needs_exact_skip(tmp_path: Path) -> None:
     instance = make_runner(tmp_path)
     repo = instance.work / "repo-a"
     repo.mkdir()
-    for name in ("configuration/project.json", "configuration/workflow.md", "scripts/index.md", "scripts/check-task.ps1", "state/handoff/.gitkeep"):
+    for name in ("configuration/project.json", "configuration/workflow.md", "scripts/index.md", "scripts/check-task.ps1", "state/history/.gitkeep"):
         path = repo / ".legion" / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.touch()
-    instance.legion = Mock(side_effect=["skip: unrelated", json.dumps({"data": {"settings": {"state": "ok"}, "problems": []}})])
+    instance.legion = Mock(side_effect=["skip: unrelated", json.dumps({"data": {"accounts": [{"id": "fixture"}], "issues": []}})])
     instance.commit_count = lambda _path: 1
     instance.run = lambda *_args, **_kwargs: ""
     instance.state["inner_commits"] = 1

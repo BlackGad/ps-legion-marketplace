@@ -10,7 +10,7 @@ from uuid import uuid4
 
 from legion.core import _settings_io
 from legion.core._apply import Say
-from legion.core._exchange_archive import EXCHANGE_TOOLS
+from legion.core._exchange_tools import EXCHANGE_TOOLS
 from legion.core._plugin import NAME_PATTERN, PLUGIN_ROOT
 from legion.core._run import display_command
 from legion.core._settings_models import (
@@ -21,7 +21,7 @@ from legion.core._settings_models import (
 )
 from legion.core._validate import placement_refusal, tool_title
 from legion.services.accounts._accounts import get_tool
-from legion.services.dispatch import DispatchError, dispatch_lock, read_dispatches
+from legion.services.dispatch import dispatch_lock, read_dispatches
 from legion.services.dispatch._journal import unsettled
 from legion.services.installation import _tool_install, _uv_tool
 from legion.services.installation._update import compare_versions
@@ -51,7 +51,6 @@ _STEP = re.compile(
     rb"(?: ([0-9]{1,9}(?:\.[0-9]{1,9}){1,4}(?:\.windows\.[0-9]{1,9})?(?:-[a-zA-Z0-9.-]{1,40})?))?"
     rb"(?: (" + "|".join(_INSTALL_FAILURES).encode("ascii") + rb"|exit -?[0-9]{1,10}))?\r?\n"
 )
-_LOCKED = "another deploy or dispatch is being admitted on this machine; try again when it ends."
 _HOLDING = "worker {w} still holds runs; collect them from the host that started them. For an abandoned run, delete its folder under ~/.legion/run/remote on the worker once nothing runs there."
 _NO_CURL = "worker {w}: curl is missing; install it on the worker, then run this again."
 _POLICY = "worker {w}: Windows blocked Legion's installer (execution policy or application control); ask its administrator to allow it for this login."
@@ -66,6 +65,7 @@ class GuardRefusalError(WorkerError):
 @dataclass(frozen=True)
 class Prepared:
     hello: _setup.Hello
+    record: Worker
     installed_components: bool
     refreshed: tuple[str, ...] = ()
 
@@ -150,18 +150,13 @@ class Target:
         return "\n".join(lines)
 
     @contextmanager
-    def locked(self, home: Path, tools: list[str], *, account_tool: str | None = None) -> Iterator[None]:
-        try:
-            with dispatch_lock(home):
-                current = inspect(home, _settings_io.load_or_empty(home), self.alias, tools, self.ref, locked=True, account_tool=account_tool)
-                if current != self:
-                    operation = "add" if account_tool is not None else "deploy"
-                    raise WorkerError(f"The {operation} plan changed. Review the current plan before applying.")
-                yield
-        except DispatchError as error:
-            if str(error) == "another dispatch is being admitted; try again":
-                raise WorkerError(_LOCKED) from None
-            raise
+    def locked(self, home: Path, tools: list[str], say: Say, *, account_tool: str | None = None) -> Iterator[None]:
+        with dispatch_lock(home, progress=say):
+            current = inspect(home, _settings_io.load_or_empty(home), self.alias, tools, self.ref, locked=True, account_tool=account_tool)
+            if current != self:
+                operation = "add" if account_tool is not None else "deploy"
+                raise WorkerError(f"The {operation} plan changed. Review the current plan before applying.")
+            yield
 
     def prepare(self, home: Path, say: Say) -> Prepared:
         # Apply inside the dispatch lock. A lost reply leaves admission disabled.
@@ -187,10 +182,11 @@ class Target:
             raise WorkerError(_INCOMPLETE.format(w=alias)) from None
         if after.protocol != int(_setup.PROTOCOL) or after.identity != pending.identity or after.version is None or not all(after.programs.get(tool) for tool in ["git", *self.tools]):
             raise WorkerError(_INCOMPLETE.format(w=alias))
-        _record(home, self, pending, pending.model_copy(update={"os": system}))
+        enrolled = pending.model_copy(update={"os": system, "version": after.version})
+        _record(home, self, pending, enrolled)
         if record is None:
             say(f"enrolled: worker {alias}")
-        return Prepared(after, installed, refreshed)
+        return Prepared(after, enrolled, installed, refreshed)
 
 
 def _accounts(settings: PersonalisationSettings, alias: str) -> dict[str, str]:
@@ -246,7 +242,7 @@ def _inspect_hello(alias: str, probe: _ssh.SystemProbe, record: Worker | None, *
 
 
 def inspect(home: Path, settings: PersonalisationSettings, alias: str, tools: list[str], ref: str = "release", *, locked: bool = False, account_tool: str | None = None) -> Target:
-    _ssh._checked_worker(alias)
+    _ssh.checked_worker(alias)
     record = _setup.enrolled_worker(settings, alias)
     tool = get_tool(account_tool) if account_tool else None
     system = record.os if record else None

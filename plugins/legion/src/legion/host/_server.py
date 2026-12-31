@@ -1,31 +1,25 @@
 import logging
-import os
 import signal
-import socket
 import sys
 from collections.abc import Callable, Iterator
-from concurrent.futures import ThreadPoolExecutor
 from contextlib import AbstractContextManager, ExitStack, contextmanager
 from functools import partial
-from pathlib import Path
 from types import FrameType
 from typing import Optional
 
 import uvicorn
+from fastapi import FastAPI
 
-from legion.host._door import make_app
-from legion.host._service_state import LOOPBACK, ServiceState
+from legion.core._service_contract import LOOPBACK, SHUTDOWN_SECONDS, listen
+from legion.host._program_events import ProgramEvents
+from legion.host._runner import Ready
+from legion.host._service_state import ServiceState
 from legion.host._uvicorn_server import Server
-from legion.services.post import Post, PostError
-
-
-SHUTDOWN_SECONDS = 3
 
 
 class ServerRunner:
-    def __init__(self, home: Path, open_post: Callable[[], AbstractContextManager[Post]]) -> None:
-        self.home = home
-        self.open_post = open_post
+    def __init__(self, open_app: Callable[[ServiceState, Callable[[], None], ProgramEvents], AbstractContextManager[FastAPI]]) -> None:
+        self.open_app = open_app
         self.server: Optional[Server] = None
         self.interrupted = False
 
@@ -48,32 +42,27 @@ class ServerRunner:
         if self.server is not None:
             self.server.should_exit = True
 
-    def serve(self, make_state: Callable[[int], ServiceState], ready: Callable[[ServiceState], None]) -> None:
-        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener, ExitStack() as resources:
-            if os.name == "nt":
-                listener.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
-            listener.bind((LOOPBACK, 0))
+    def serve(self, make_state: Callable[[int], ServiceState], ready: Ready, preferred_port: int | None) -> None:
+        with ExitStack() as resources:
+            listener = resources.enter_context(listen(preferred_port or 0))
             port = int(listener.getsockname()[1])
             state = make_state(port)
-            try:
-                post = resources.enter_context(self.open_post())
-            except PostError:
-                post = None
-                logging.getLogger("legion.host").info("Post storage is unavailable")
-            workers = resources.enter_context(ThreadPoolExecutor(max_workers=4, thread_name_prefix="post"))
+            events = ProgramEvents()
+            app = resources.enter_context(self.open_app(state, self._stop, events))
             config = uvicorn.Config(
-                make_app(state, self._stop, home=self.home, post=post, workers=workers),
+                app,
                 host=LOOPBACK,
                 port=port,
-                lifespan="off",
+                lifespan="on",
                 ws="none",
                 proxy_headers=False,
                 access_log=False,
                 log_config=None,
                 log_level=logging.CRITICAL,
                 timeout_graceful_shutdown=SHUTDOWN_SECONDS,
+                timeout_notify=1,
             )
-            self.server = Server(config, partial(ready, state))
+            self.server = Server(config, partial(ready, state), app.state.stop_events)
             try:
                 # A signal before assignment sets interrupted. After it, the handler can also stop the server.
                 if not self.interrupted:

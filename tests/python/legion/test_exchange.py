@@ -9,22 +9,17 @@ import tarfile
 import threading
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import nullcontext
 from pathlib import Path
-from typing import Any
-from typing import IO
+from typing import IO, Any
 
 import psutil
 import pytest
 from dispatch_fakes import reserve
-from launch_fakes import authorize
-from test_target_git import commit_result, git, stage
-from test_target_git import worktree as worktree_fixture
-
+from launch_fakes import authorize, fixture_caller
 from legion.core import _exchange_archive, _stop_event
 from legion.core._home import repository_notes_path
-from legion.core._pack import build_member_pack
-from legion.services.dispatch._target_git import capture
-from legion.services.repository import _repository as repository
+from legion.services.context._pack import build_member_pack
 from legion.services.dispatch import (
     _attachments,
     _exchange,
@@ -32,6 +27,11 @@ from legion.services.dispatch import (
     collect,
 )
 from legion.services.dispatch._local_run import LocalRun
+from legion.services.dispatch._target_git import capture
+from legion.services.repository import _repository as repository
+from legion.services.stores import Stores
+from test_target_git import commit_result, git, stage
+from test_target_git import worktree as worktree_fixture
 from waiting import eventually
 
 OUTCOME = {"exit": 0, "stopped": False, "session": None, "hit": None, "ended": "2026-01-01T00:00:00Z"}
@@ -57,6 +57,8 @@ def sealed_result(**artifacts: bytes) -> bytes:
 @pytest.mark.parametrize("outside", [False, True])
 def test_collect_removes_a_local_run_with_read_only_hardlinks(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, outside: bool) -> None:
     id, token = "task-1", "a" * 32
+    (tmp_path / "repo/.legion").mkdir(parents=True)
+    monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path))
     authorize(tmp_path / "repo", monkeypatch)
     output = tmp_path / "wt/.legion/temp"
     output.mkdir(parents=True)
@@ -79,7 +81,7 @@ def test_collect_removes_a_local_run_with_read_only_hardlinks(tmp_path: Path, mo
         original.chmod(stat.S_IREAD)
         report.chmod(stat.S_IREAD)
         result.chmod(stat.S_IREAD)
-        assert collect(tmp_path, id).message == f"collected: dispatch {id}"
+        assert collect(Stores(tmp_path), id, fixture_caller(tmp_path)).message == f"collected: dispatch {id}"
         assert (output / "report.md").read_bytes() == content
         assert not run.exists()
         if outside:
@@ -206,7 +208,7 @@ def settle_locked(home: Path, id: str, **callbacks: Any) -> str:
     with _exchange.settlement_lock(home, id) as directory:
         row = _journal.get(home, id)
         assert row is not None
-        return _exchange.settle(home, id, directory, row, **callbacks)
+        return _exchange.settle(home, id, directory, row, importing=nullcontext(lambda _: None), **callbacks)
 
 
 def test_settle_retries_through_publication_and_discard(tmp_path: Path) -> None:
@@ -224,7 +226,7 @@ def test_settle_retries_through_publication_and_discard(tmp_path: Path) -> None:
         if calls == ["receive"]:
             raise ConnectionError("interrupted during receive")
 
-    def record(outcome: _exchange.Outcome, stopped: bool) -> bool:
+    def record(outcome: _exchange.Outcome, stopped: bool, _note: Callable[[str], None]) -> bool:
         assert outcome.succeeded
         assert not stopped
         calls.append("record")
@@ -247,7 +249,7 @@ def test_settle_retries_through_publication_and_discard(tmp_path: Path) -> None:
         settle()
     assert calls == ["receive", "receive"]
     assert (dest / "report.md").read_bytes() == b"report"
-    assert _journal.unsettled(tmp_path) == [id]
+    assert _journal.unsettled(tmp_path, account="claude-a") == [id]
 
     (dest / "report.md.last.md").unlink()
     with pytest.raises(ConnectionError, match="discard reply lost"):
@@ -262,7 +264,7 @@ def test_settle_retries_through_publication_and_discard(tmp_path: Path) -> None:
     assert (dest / "report.md.last.md").read_bytes() == b"fallback"
     assert (dest / "report.md.log.member-stdout").read_bytes() == b"member stdout"
     assert (dest / "report.md.log.member-stderr").read_bytes() == b"member stderr"
-    assert _journal.unsettled(tmp_path) == []
+    assert _journal.unsettled(tmp_path, account="claude-a") == []
 
 
 def test_settle_refuses_a_concurrent_attempt_before_accessing_the_result(tmp_path: Path) -> None:
@@ -314,7 +316,7 @@ def test_build_settlement_refuses_an_interrupted_checkout_and_reuses_a_recorded_
     def receive(stream: IO[bytes]) -> None:
         stream.write(archive)
 
-    def record(_outcome: _exchange.Outcome, _stopped: bool) -> bool:
+    def record(_outcome: _exchange.Outcome, _stopped: bool, _note: Callable[[str], None]) -> bool:
         assert git(worktree, "rev-parse", "HEAD") == tip
         attempts.append(True)
         if len(attempts) == 1:
@@ -351,7 +353,7 @@ def test_build_settlement_refuses_an_interrupted_checkout_and_reuses_a_recorded_
     partial.write_bytes(b"partial")
     with pytest.raises(ConnectionError, match="interrupted before recording"):
         settle()
-    assert _journal.unsettled(home) == [id]
+    assert _journal.unsettled(home, account="claude-a") == [id]
     assert not discards
     assert settle() == f"collected: dispatch {id}"
     assert len(discards) == 1

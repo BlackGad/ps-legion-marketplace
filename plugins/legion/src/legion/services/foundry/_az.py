@@ -7,7 +7,7 @@ from typing import Optional
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from legion.core._run import _cmd_line, run_command
+from legion.core._run import cmd_line, run_command
 
 RESOURCE = "https://cognitiveservices.azure.com"
 
@@ -80,7 +80,7 @@ def check_token(login: bool = True, timeout: Optional[float] = None) -> AzAccess
         command = str(az())
         line: str | list[str] = [command, "login", "-o", "none"]
         if Path(command).suffix.lower() in (".cmd", ".bat"):
-            line = _cmd_line(line)
+            line = cmd_line(line)
         # Interactive login must inherit the owner's terminal.
         subprocess.run(line, check=False)
         return token()

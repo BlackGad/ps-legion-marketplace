@@ -17,7 +17,7 @@ from legion.services.dispatch._security import SecurityError
 from legion.services.installation._update import compare_versions
 
 _NUMBER = r"(?:0|[1-9][0-9]*)"
-_VERSION = rf"{_NUMBER}\.{_NUMBER}\.{_NUMBER}(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?"
+VERSION_PATTERN = rf"{_NUMBER}\.{_NUMBER}\.{_NUMBER}(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?"
 _LIMIT = 512
 # A CLI can unpack itself into the empty profile on first start.
 _VERSION_TIMEOUT_SECONDS = 60
@@ -67,7 +67,7 @@ def _present_on_path(tool: str) -> bool:
 def reported_version(tool: ToolDescriptor, result: RunResult) -> str | None:
     if (banner := tool.version_banner) is None or result.exit_code or result.timed_out or len(result.output) > _LIMIT:
         return None
-    match = re.fullmatch(banner.replace("{version}", f"(?P<version>{_VERSION})", 1), result.output)
+    match = re.fullmatch(banner.replace("{version}", f"(?P<version>{VERSION_PATTERN})", 1), result.output)
     return match["version"] if match else None
 
 
@@ -92,9 +92,7 @@ def host_tool_version(tool: str, program: Path | None = None) -> str | None:
         with tempfile.TemporaryDirectory(prefix="legion-version-") as folder:
             scratch = Path(folder)
             environment.update(dict.fromkeys(("HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "XDG_CONFIG_HOME"), folder))
-            environment = tool_environment(environment, descriptor, probe=scratch)
-            if descriptor.config_env is not None:
-                environment[descriptor.config_env] = folder
+            environment = tool_environment(environment, descriptor, probe=scratch) | {descriptor.config_env: folder}
             result = run_command(str(executable), [*prefix, *descriptor.version_check_args, "--version"], _VERSION_TIMEOUT_SECONDS, environment, scratch, stdout_limit=_LIMIT)
         if result.timed_out:
             raise VersionProbeTimeoutError(refusal)
@@ -113,8 +111,9 @@ def host_tool_version(tool: str, program: Path | None = None) -> str | None:
         raise SecurityError(refusal) from None
 
 
-def require_member_version(tool: ToolDescriptor, version: str | None, placement: str) -> None:
-    if (minimum := tool.minimum_member_version) is None:
+def require_member_version(tool: ToolDescriptor, version: str | None, placement: str, *, minimum: str | None = None) -> None:
+    minimum = tool.minimum_member_version if minimum is None else minimum
+    if minimum is None:
         return
     name = tool.title
     unreadable = f"cannot read the {name} version on {placement}; check the installation and dispatch again"
@@ -128,11 +127,11 @@ def require_member_version(tool: ToolDescriptor, version: str | None, placement:
         raise SecurityError(f"{name} {version} is older than {minimum}; update it and dispatch again")
 
 
-def require_local_member_version(tool: ToolDescriptor, program: Path | None = None) -> None:
-    if tool.minimum_member_version is None:
+def require_local_member_version(tool: ToolDescriptor, program: Path | None = None, *, minimum: str | None = None) -> None:
+    if minimum is None and tool.minimum_member_version is None:
         return
     try:
         version = host_tool_version(tool.id, program)
     except SecurityError:
         version = None
-    require_member_version(tool, version, "local")
+    require_member_version(tool, version, "local", minimum=minimum)

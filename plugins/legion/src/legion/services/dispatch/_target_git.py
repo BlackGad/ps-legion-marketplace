@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 from collections.abc import Callable
+from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 from typing import NoReturn
@@ -76,6 +77,26 @@ def _checked(folder: Path, *args: str, failure: str, isolated: bool = False, inp
     return result.stdout
 
 
+def configure_limited_checkout(worktree: Path, checkout: Path) -> None:
+    failure = "Git could not prepare ignore rules and line endings for the Limited checkout"
+    default_exclude = f"{os.environ.get('XDG_CONFIG_HOME') or '~/.config'}/git/ignore"
+    global_exclude = _checked(worktree, "config", "--null", "--type=path", "--default", default_exclude, "--get", "core.excludesFile", failure=failure).removesuffix("\0")
+    autocrlf = _git(worktree, "config", "--null", "--type=bool-or-str", "--get", "core.autocrlf")
+    if autocrlf.returncode not in (0, 1):
+        raise DispatchError(failure)
+    info_exclude = _checked(worktree, "rev-parse", "--path-format=absolute", "--git-path", "info/exclude", failure=failure).removesuffix("\n")
+    destination = checkout / ".git" / "info" / "exclude"
+    destination.parent.mkdir(exist_ok=True)
+    with destination.open("wb") as output:
+        # The repository's patterns take precedence over the user's patterns.
+        for ignore_file in filter(None, (global_exclude, info_exclude)):
+            with suppress(FileNotFoundError, NotADirectoryError, PermissionError):
+                output.write((worktree / ignore_file).read_bytes().removeprefix(b"\xef\xbb\xbf") + b"\n")
+    _checked(checkout, "config", "--local", "core.excludesFile", os.devnull, failure=failure, isolated=True)
+    if autocrlf.returncode == 0:
+        _checked(checkout, "config", "--local", "core.autocrlf", autocrlf.stdout.removesuffix("\0"), failure=failure, isolated=True)
+
+
 def _check_files(worktree: Path, *, isolated: bool = False, index: Path | None = None) -> None:
     failure = "dispatch could not check the Git index"
     entries = _checked(worktree, "ls-files", "-v", "--stage", "-z", failure=failure, isolated=isolated, index=index).split("\0")
@@ -97,6 +118,14 @@ def _check_filters(worktree: Path, paths: str, *, isolated: bool = False, index:
 def commit_paths(target: Target) -> set[Path]:
     entries = _checked(target.worktree, "ls-tree", "-rz", "--name-only", target.commit, failure="dispatch could not list the admitted commit")
     return {Path(name) for name in entries.split("\0") if name}
+
+
+def initialize_build(worktree: Path) -> None:
+    failure = "Git could not initialize the build folder"
+    _checked(worktree, "init", "--quiet", "--template=", failure=failure, isolated=True)
+    for key, value in (("user.name", "Legion Member"), ("user.email", "member@example.invalid"), ("commit.gpgSign", "false")):
+        _checked(worktree, "config", "--local", key, value, failure=failure, isolated=True)
+    _checked(worktree, "-c", "maintenance.auto=false", "commit", "--allow-empty", "-qm", "Initial Legion build", failure=failure, isolated=True)
 
 
 def check_review_index(repo: Path, commit: str, scratch: Path) -> None:

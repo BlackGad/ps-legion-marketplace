@@ -67,17 +67,19 @@ unknown ID or bad usage, 3 for stopped, 4 for lost and 5 for pending or overdue.
 
 | Command after `legion` | How to request the answer |
 | --- | --- |
-| `status`, `limits` | Add `--json`. For `limits`, select configured accounts with `--id`. A bare read with no accounts returns an empty array. |
+| `status`, `limits` | Add `--json`. For `limits`, select configured accounts with `--id`. A bare limits read with no accounts returns an empty array. |
+| `dashboard` | Opens the live dashboard in the default browser. `--by guardian` groups the overview by Guardian. `--project <folder>` opens one project. Choose one of `--text`, `--html` or `--json` to print a single reading. `--by` leaves JSON as it is, and `--project <folder>` adds project details to it. `--width` and `--no-color` require `--text` or `--html`. |
 | `goals list`, `goals show <id>`, `backlog list`, `backlog show <id>` | Add `--json`. |
 | `update --check` | Add `--json` for a `data` object with `installed`, `available` and `newer`. |
-| `container info`, `channel check` | Add `--json` for an array in `data` with one string per line of the usual text output, in order. |
-| `account list`, `channel list` | Add `--json` for the same rows as `accounts` and `channels` in the status report. |
-| `mcp <tool>` | Calling a tool returns JSON automatically. Help is plain text. |
+| `container info` | Add `--json` for an array in `data` with one string per line of the usual text output, in order. |
+| `account list` | Add `--json` for structured account rows. |
+| `guardian list`, `session list` | Add `--json` for the rows behind the console lists. |
+| `mcp <tool>` | Successful `overseer` calls and help print plain text. Other tool answers are JSON. |
 
 For a whole response, `data` matches the MCP tool result for the same operation and inputs.
 For example, `legion goals list --json` and `legion mcp goals -p action list`
 put the same goal list in `data`. Field names keep their spelling and case.
-Warnings that belong to a status report or takeover brief stay in
+Warnings that belong to a takeover brief stay in
 `data.warnings` so readers get the complete report.
 
 `data` is the tool's own result, never a protocol wrapper around it, so
@@ -99,9 +101,9 @@ flowchart LR
 ```
 
 The bridge runs the same MCP server in memory and learns the tool names
-and input schemas from it, so each call gets the usual validation,
-request context and time limits. Dispatch and takeover limit-check
-progress go to standard error.
+and input schemas from it, so each call gets the usual validation and
+request context. Dispatch and takeover limit-check progress go to
+standard error.
 
 ```text
 legion mcp
@@ -114,7 +116,7 @@ legion mcp <tool> --input <file|->
 Bare `legion mcp` starts the server on standard input and output.
 `legion mcp --help` lists tool names. `legion mcp <tool> --help` shows the
 tool's description and input schema. Both print plain text.
-Name a tool without `--help` to call it once.
+Name a tool without `--help` to call it once. Successful `overseer` calls print text.
 
 ### Set one value at a time
 
@@ -192,48 +194,49 @@ status report and `action` selects what to do. `context`, `limits` and
 
 | Tool | Actions and inputs |
 | --- | --- |
-| `status` | `view` is `overview` (default) or `takeover`, with optional `repo`. Takeover requires a Guardian launch receipt for the repository. |
+| `status` | `view` is `overview` (default) or `takeover`. Takeover requires a Guardian launch receipt and accepts `repo` and `full`. |
 | `limits` | `accounts` lists the accounts to check. |
 | `context` | Takes paging inputs only and returns the calling Guardian's merged context. |
-| `context_write` | `add` saves one durable line of `text` in one `scope` (`repo` by default, `global`, `team` or `knowledge`), with optional `repo` and `override`. |
+| `context_write` | `add` saves one durable line of `text` in one `scope` (`repo` by default, `guardian`, `global`, `team` or `knowledge`), with optional `repo` and `override`. |
+| `artifacts` | List, create, set or delete [artifacts](work-items.md#artifacts). Add, rename, replace or remove their files. |
 | `goals`, `backlog` | `list` accepts `all`, `show` takes `id`. Both accept `repo`. |
-| `goals_write`, `backlog_write` | `add`, `set`, `move`, `reorder`, `close` and, for backlog, `pick_up` take `tags` plus `item`, `repo`, `why`, `target` and `intent` as needed. |
+| `goals_write`, `backlog_write` | `add`, `set`, `move`, `reorder` and, for backlog, `pick_up` take `tags` plus `item`, `repo`, `why`, `target` and `intent` as needed. Move to `done` or `dropped` to finish work. |
 | `activity` | `since` gives the starting tag, with optional `repo`. |
 | `dispatch` | `start` takes `request`. `progress`, `collect` and `close` take `id`. Only `collect` accepts optional `abandon`. |
-| `channel` | Returns the launch's channel, receiver state and a batch of unread owner messages. Marks the returned messages read. Read again while `more` is true. |
-| `channel_write` | `send` takes `text` or `files` (`path`, optional `as` of `photo`, `document` or `voice`), with optional `format` (`text` or `markdown`) and `reply_to`. `react` takes `message` and `emoji`. The channel comes from the launch. |
-| `inbox` | Optional `max_tokens`. Returns an unread batch for the calling Guardian and marks those messages read. |
-| `inbox_write` | `send` takes nonempty `text` and exactly one of `guardian` or `repo`. The launch sets the sender. |
+| `inbox` | List waiting, your taken or others’ taken letters, read one letter or save a file. Read what the owner’s topics want. |
+| `inbox_write` | Send to a Guardian or repository, answer, take, finish or put back. Tell the owner’s topics. |
+| `inbox_owner` | List, open, give, put back or delete a letter across Guardians, [as the owner asks](../../plugins/legion/skills/legion-overseer/references/inbox.md#owner-inbox-actions). |
+
+`goals_write add` requires `item.description` for every work kind.
+`backlog_write pick_up` requires `target.description` for the new work.
+The action guide lists both fields. Each description is one nonblank line of
+1 to 200 characters and appears in goal reads when present.
 
 Client permissions work by tool name, so a noun's reads and its writes
 are separate tools: `context` and `context_write`, `goals` and
-`goals_write`, `backlog` and `backlog_write`, `channel` and
-`channel_write`, and `inbox` and `inbox_write`. An owner can approve the
+`goals_write`, `backlog` and `backlog_write`, and `inbox` and `inbox_write`. An owner can approve the
 reads automatically and keep the writes on ask. `context` runs at every
 session start and reread, while `context_write` changes the owner's
-notes. `dispatch` is the one exception: its actions, including the
+notes. `dispatch` is one exception: its actions, including the
 progress read, belong to one decision, whether the overseer may run
 members. Approving `dispatch` automatically covers all its actions.
+`artifacts` is the second one. It holds reads and writes in one tool, so an owner cannot approve only the reads. Keep `inbox_owner` on ask for access across Guardians.
 
 The `collect` action returns `data.state` (`settled`, `abandoned`,
 `unreachable` or `active`) and `data.message`. The `unreachable` and
 `active` states leave the reservations in place. Only an explicit
-`abandon: true` gives up a result. Collection uses the placement's
+`abandon: true` gives up collection. If a result is sealed and a target
+folder is missing, abandonment leaves the sealed copy for manual recovery.
+Collection uses the placement's
 operation deadlines, including up to 900 seconds for a result transfer.
 
 ### Context
 
-The overseer reads its context with `context` at session start and on reread. Both context tools require a Guardian launch receipt for the repository. Every page is checked against the caller's launch. The answer follows the
-[context precedence rules](../../DESIGN.md#context-pack).
-Fixed boundaries come first, then personal Overrides, Safety defaults,
-Owner notes, Guardian profile, Repository rules, State and Skills.
-Repository notes and Overrides outrank their global counterparts.
-The Guardian profile decides tone and message format.
+The `overseer` tool attaches the calling Legion launch and starts the base read. Outside a launch it lists recent sessions and Guardians and tells the caller to run `legion`. The call ID and a title rename the calling session when the owner has yet to set its title.
 
-A whole answer or the final page completes a read for the calling launch.
-The server records the tag of the full text served and the completion time.
-Saving a choice leaves the read record alone. Edits during paging make the next
-stop request a reread after the reader finishes its saved answer.
+Both context tools require a Guardian session. `context({})` reads the base and `context({"path": "<folder>"})` reads what the place adds. Both answers follow the [context precedence rules](../../DESIGN.md#context-pack).
+
+A whole answer or every page of the current version in order completes a read for the session and answer. The server records the version and completion time. Edits during paging require a new read from page one. `context_write` names the calls to make before retrying if a required read is missing.
 
 The turn-end hook requests a reread when the record is missing or invalid,
 the context changes or the `reread_hours` interval elapses.
@@ -259,7 +262,7 @@ or `legion mcp status -p view takeover` from a Guardian shell.
 
 Read the activity log through MCP or `legion mcp activity -p since <tag>`.
 
-Start a member with the `dispatch` tool. Use `collect` for manual
+Start a member with the `dispatch` tool and include `kind` and `task` in the request. Use `collect` for manual
 settlement. Printed recovery hints include the action and dispatch ID.
 
 ```sh
@@ -289,20 +292,19 @@ way, so learning one teaches the rest.
 | Group | Commands | For |
 | --- | --- | --- |
 | Start work | `legion`, `pick`, `run` | Open the overseer, choose which account leads it, or run an account's own CLI. |
-| See how things are | `status`, `limits`, `goals`, `backlog` | Everything about this machine and repository, account quota, the roadmap and parked requests. |
+| See how things are | `dashboard`, `status`, `limits`, `guardian`, `session`, `goals`, `backlog` | See who works on what, Legion health, account quota, Guardians, sessions, the roadmap and parked requests. Rename a session. |
 | Keep Legion installed | `install`, `update`, `uninstall` | Set up, refresh or remove Legion. |
 | Accounts and machines | `account`, `remote`, `container` | Add, list, sign in to, rename or remove accounts; prepare SSH workers; approve container environments. |
-| Talking to the overseer | `channel` | List, add, remove or check the owner's chat bindings. |
 | Tools from a shell | `mcp` | Call any Legion tool, as described above. |
 
 `--help`, `--version` and `--home` work before any command. `legion
 <command> --help` explains one command, hidden or not.
+Commands use the explicit `--home` when given, then `LEGION_HOME`, then
+the login home.
 
-`account list` and `channel list` show what `status` already knows: the
-registered accounts with tool, placement and plugin version, and the
-channel bindings with kind, Guardian and supported tools. They start no
-CLI, open no SSH connection and read no quota or sign-in state; `limits`,
-`account signin` and `channel check` do that.
+`account list` shows the registered accounts with tool, placement and plugin
+version. It starts no CLI, opens no SSH connection and reads no quota or
+sign-in state. Use `limits` and `account signin` for those checks.
 
 ### What is hidden and why it still exists
 
@@ -315,58 +317,43 @@ it is the answer, such as a printed recovery hint.
 | `repository setup`, `dismiss` | The overseer's setup skill, at the owner's request | The owner asks in words; the skill runs the plan. |
 | `repair` | The overseer, after an interrupted strategy write | Error messages print it as the fix. |
 | `forget-container` | The owner at the terminal, led by the printed recovery hint | Only a person at the machine can confirm the Docker engine is gone. The name stays. |
-| `tool install` | Skills, after the owner's yes | Installs helper tools such as Git, Bun and the Azure CLI. |
-| `channel listen`, `_dispatch-run`, `_turn-end`, `_remote`, `_worker-apply` | The launcher, the dispatch runner, client hooks, the SSH host and the installer script | Another program spells these. They never change, so an older Legion, a cached hook or a worker on another version keeps working. |
+| `tool install` | Skills, after the owner's yes | Installs helper tools such as Git, uv and the Azure CLI. |
+| `_dispatch-run`, `_turn-end`, `_remote`, `_worker-apply` | The dispatch runner, client hooks, the SSH host and the installer script | Another program spells these. They never change, so an older Legion, a cached hook or a worker on another version keeps working. |
 
 The installer scripts keep calling `install`, `update` and `uninstall` with
 `--source`, `--ref`, `--dry-run` and `--yes`, and `update` keeps `--check`
 and `--json`. Those spellings do not change either.
 
-Public hints point to a command the owner types. A missing plugin CLI
+Public hints point to a command the owner types. A missing coding CLI
 points to `legion install` when an account on this machine uses it,
-otherwise to `legion account add <tool>`, which offers to install it. For a reviewer
-without a plugin, open `legion` and ask how to install the CLI. A
+otherwise to `legion account add <tool>`, which offers to install it. A
 missing helper tool is named in plain words with "open `legion` and ask to
 install it"; the skill then previews the hidden `tool install` and runs it
 after the owner's yes.
 
 ### One look
 
+Status, limits, account lists, and the goals and backlog reads use
+the shared drawing engine. The text fits the terminal or a chosen `--width`.
+[Console output](console.md)
+
 | Rule | Example |
 | --- | --- |
 | Results, plans and questions go to standard output. Progress, warnings and text errors go to standard error. | `Checking limits for codex-a...` |
-| A list is a section name on its own line, then rows indented two spaces with columns aligned. | See below. |
+| Shared console lists have aligned columns when space permits and labelled fields at narrow widths. | See below. |
 | An empty list says so and names the next step. | `No accounts yet. Run legion account add to see the tools.` |
-| A step already done is skipped in the same words everywhere. | `skip: channel my-telegram (already done)` |
-| A problem names what is wrong, then one fix. | `project.json is reached through a link. Fix: Replace the linked file or folder with a real copy at the same path.` |
+| A step already done is skipped in the same words everywhere. | `skip: account codex-a (already done)` |
+| Status shows each problem and its fix beside the affected item. | See below. |
 | Anything that takes more than a few seconds shows each step and ends with one plain result line. | `Install completed.` |
 | An error is one line, then the exit code says it failed. | `Error: unknown account 'codex-z'` |
 
 ```text
-$ legion status
-accounts
-  claude-a  claude  local      legion missing, sign-in needed  ~/.claude-a
-  claude-b  claude  container  login file present
-  codex-a   codex   local      legion 0.48.1                   ~/.codex-a
-channels
-  my-telegram  telegram  guardian-a  supports: claude, codex
-guardians
-  guardian-a  asleep
-knowledge: on
-repo Private   newest tag: none   handoff: yes
-assigned Guardian: guardian-a
-strategy: no current work | backlog: 0
-problems
-  project.json is reached through a link. Fix: Replace the linked file or folder with a real copy at the same path.
-1 problem found.
-```
-
-```text
 $ legion account list
-accounts
-  claude-b  claude  container  login file present
-  codex-a   codex   local      legion 0.48.1
-  codex-w   codex   ssh        worker build-box
+Accounts ────────
+Account   Tool    Placement  Details
+claude-b  claude  container  login file present
+codex-a   codex   local      legion 0.48.1
+codex-w   codex   ssh        worker build-box
 ```
 
 The update check prints `Checking the stable release...` to standard error.
@@ -386,45 +373,52 @@ anything else changes nothing and prints `Nothing changed. Run again with
 without asking and `--dry-run` shows the plan only. Running a command
 again is safe: finished steps print `skip:` and change nothing.
 
+**Not built.** A repair of Legion's own files that loses
+nothing the owner needs runs [without a question](self-repair.md#who-repairs-what)
+before the command and says so in one line.
+
 Other questions exist only where a person must choose: the account picker
 of `legion` and `pick`, and whether `uninstall --purge` also deletes the
 knowledge hub. A member gets no question; Legion refuses it first.
 
 ### Install finishes setup
 
-`install` is the one way to set Legion up and to repair it. Its plan covers
+`install` is the one command that sets Legion up and repairs it.
+[Checks and repairs](self-repair.md) says which repairs need it, which run by
+themselves and which need a person. Its plan covers
 the plugin for each eligible CLI and each registered local account, local
 account profile repairs, the first settings and notes when missing, the knowledge choice
 (`--knowledge` or `--no-knowledge`), the `legion` command and its PATH
 entry, and the home's version record. One plan, one yes, safe to run again.
 
-The bare launcher and text `status` finish safe steps, such as restoring missing
+The bare launcher finishes safe steps, such as restoring missing
 notes. The finish plan, its results and any approval notice go to standard
 error. A failed finish step gives a `First-run check:` diagnostic and stops
 there: blocked or approval work shows after the first pass where the safe
-steps succeed, together with the version record. The launcher or status report can still succeed. Install shows
+steps succeed, together with the version record. The launcher can still succeed. Install shows
 known failures in the plan, and its dry run exits 1 when it finds one.
 
 ### Status shows problems
 
-`status` checks the settings file and what it refers to, each Guardian's
-folder and profile, the Guardians that channels name, and this repository's
-project file. Each problem is one plain line
-with its fix, and the problems section ends with the count. A problem names
-accounts, workers, channels and Guardians by ID and quotes no other value
-from the settings file.
+Status reports the health of Legion, its accounts, channel connections, the
+local container engine and SSH workers. It checks
+the home settings and Guardian records. It compares recorded worker releases with
+the installed release without an SSH connection. Status reads local sign-in file
+presence when the tool supports it. Unknown sign-in state is informational.
+The [Status page](visual-identity.md#status) shows channel states from the service
+and checks the engine only when a configured account uses a local container.
+A failed channel read while the service and Post are up adds a Channels
+problem. The text command announces the engine check on stderr.
 
-A script runs `legion status --json` and reads `data.problems`: a list of
-`{"problem": ..., "fix": ...}` objects, empty when everything is valid.
-`data.warnings` keeps things worth knowing that do not make setup invalid,
-such as a stray bot token file. `status` exits 0 whenever it could build
-the report. The MCP overview returns the same report. Text status in a
-fresh home ends with the first-account list and an example when a tool
-is found or its install recipe can start. Before a Guardian exists,
-status shows how to add an eligible local account or open a project
-with one. It includes a conditional sign-in command if none of the
-eligible local accounts is known to be signed in. Printed first-account
-commands keep an explicit `--home`.
+`legion status --json` and the MCP overview give the same report. Read
+`data.issues` for each problem and fix. Status exits 0 when it builds the
+report. The Status page places fixes beside the affected row. Press F5 or choose Refresh to read it again. Text prints
+the fix command or repair instructions below the row. A fresh home gets first-account guidance.
+Fix commands and guidance include `--home` when needed to target the selected home.
+
+The takeover brief reads repository and project facts, dispatches and
+the current handoff. The lists for sessions, Guardians,
+goals and backlog have their own commands.
 
 ### Push and author check in skills
 
@@ -481,6 +475,5 @@ An update shows each failed step's reason on standard error, then gives one fina
 
 ## Channels and command forms
 
-`channel` and `channel_write` find the channel from the live Guardian launch.
-`inbox` and `inbox_write` use the same launch check for Guardian messages.
-[Channels and Guardian messages](channels.md) holds the design.
+Post checks the caller’s Guardian session for `inbox`, `inbox_write` and `inbox_owner`.
+[Post](post.md) holds the details.

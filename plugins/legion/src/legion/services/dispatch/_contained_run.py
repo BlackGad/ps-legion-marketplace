@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import subprocess
 import sys
 import tarfile
@@ -60,10 +61,15 @@ GUEST_PYTHON = "/opt/legion/uv/bin/python"
 UP_WAIT_SECONDS = _contained.CHECK_SECONDS + UP_SECONDS + 15
 
 
+def _log_checkout_failure(code: int, stderr: bytes) -> None:
+    print(f"Contained checkout exited with code {code}.", file=sys.stderr, flush=True)
+    for line in re.findall(rb"(?m)^(checkout-error: [A-Za-z_]\w{0,63}(?: \[(?:Errno|exit) -?[0-9]{1,10}\])?)\r?$", stderr)[-1:]:
+        print(line.decode("ascii"), file=sys.stderr, flush=True)
+
+
 def guest_probe_words(agent: Agent, token: str, deadline: float) -> list[str]:
     tool = get_tool(agent.tool)
     environment = tool_environment({"PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": "/home/member"}, tool, probe=PurePosixPath("/"), guest=True)
-    assert tool.config_env is not None
     environment[tool.config_env] = GUEST_ACCOUNT
     cutoff = time.time() + (deadline - time.monotonic()) - CLEANUP_SECONDS
     return [
@@ -179,7 +185,15 @@ class ContainedRun:
         deadline = _exchange.send_archive(home, command, archive, environment=owner.environment(), label=f"{inputs} to the Contained member")
         command = self._helper(owner, container, "checkout", launch["run_token"], commit)
         with tempfile.TemporaryFile(dir=self._scratch) as empty:
-            _exchange.send_archive(home, command, empty, environment=owner.environment(), label="the Contained checkout plan", finish_seconds=deadline - time.monotonic())
+            _exchange.send_archive(
+                home,
+                command,
+                empty,
+                environment=owner.environment(),
+                label="the Contained checkout plan",
+                finish_seconds=deadline - time.monotonic(),
+                explain=_log_checkout_failure,
+            )
 
     def _call(self, action: str, *args: str, timeout: float = 30, stdin: bytes | None = None) -> bytes:
         launch, owner, container = self._destination()

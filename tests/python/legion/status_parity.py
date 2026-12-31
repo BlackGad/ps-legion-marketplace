@@ -20,12 +20,11 @@ def status_home(tmp_path: Path) -> tuple[Path, Path]:
                     {"id": "codex-a", "tool": "codex", "configDir": "~/.codex"},
                     {"id": "copilot-box", "tool": "copilot", "worker": "container", "configDir": "~/.legion/agents/copilot-box"},
                 ],
-                "channels": [{"id": "main", "kind": "telegram", "target": "123", "guardian": "keeper"}],
             }
         ),
         encoding="utf-8",
     )
-    paths = [".legion/configuration/project.json", ".legion/configuration/workflow.md", ".legion/scripts/index.md", ".legion/state/handoff/keeper.md"]
+    paths = [".legion/configuration/project.json", ".legion/configuration/workflow.md", ".legion/scripts/index.md", ".legion/state/history/.gitkeep"]
     for name in paths:
         path = repo / name
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -42,6 +41,8 @@ def status_home(tmp_path: Path) -> tuple[Path, Path]:
 def parity_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, Path]:
     repo, home = status_home(tmp_path)
     monkeypatch.chdir(repo)
+    # The engine probe refuses remote endpoints before launching a command.
+    monkeypatch.setenv("DOCKER_HOST", "tcp://127.0.0.1:1")
     for name in ("CLAUDE_CONFIG_DIR", "CODEX_HOME", "COPILOT_HOME"):
         monkeypatch.delenv(name, raising=False)
     return repo, home

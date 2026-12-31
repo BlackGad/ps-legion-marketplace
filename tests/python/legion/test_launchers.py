@@ -63,6 +63,9 @@ def test_a_missing_stock_cli_names_the_command_that_repairs_the_caller_case(home
     monkeypatch.setattr(_launchers.Path, "home", lambda: home)
     with pytest.raises(_launchers.StockProgramMissingError, match=r"^codex is not installed; run legion install$"):
         _launchers.target(agent("codex-a", home / "a"), codex(), home)
+    monkeypatch.setenv("LEGION_HOME", str(tmp_path / "other"))
+    with pytest.raises(_launchers.StockProgramMissingError, match=r"^codex is not installed; run legion --home .+ install$"):
+        _launchers.target(agent("codex-a", home / "a"), codex(), home)
 
 
 def test_target_is_the_stock_command_without_a_command(home: Path, stock: Path) -> None:
@@ -91,7 +94,7 @@ def test_target_keeps_the_file_name_as_it_is_on_disk(home: Path, stock: Path, mo
 
 def test_a_remote_account_is_refused_by_the_program_lookup(home: Path) -> None:
     remote = Agent.model_validate({"id": "codex-remote", "tool": "codex", "worker": "build-box"})
-    save_settings(home, PersonalisationSettings.model_validate({"schemaVersion": 1, "agents": [], "channels": [], "workers": [{"id": "build-box", "identity": "5b1e" * 8}]}))
+    save_settings(home, PersonalisationSettings.model_validate({"schemaVersion": 1, "agents": [], "workers": [{"id": "build-box", "identity": "5b1e" * 8}]}))
     with pytest.raises(_launchers.LauncherError) as refusal:
         _launchers.target(remote, codex(), home)
     assert str(refusal.value) == "account codex-remote runs on worker build-box; only accounts on this machine lead or run directly."

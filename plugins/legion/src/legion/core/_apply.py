@@ -22,6 +22,7 @@ class StepResult:
     summary: str | None = None
     ready: bool = True
     loads_skills: bool = True
+    scheduled: bool = False
 
 
 @dataclass
@@ -59,6 +60,7 @@ class Plan:
     failures: list[Failure] = field(default_factory=list)
     current_targets: set[str] = field(default_factory=set)
     rejected_tools: set[str] = field(default_factory=set)
+    update_retry: str = "Run legion update again."
 
 
 @dataclass
@@ -66,13 +68,16 @@ class Results:
     failures: list[Failure]
     ready_targets: set[str] = field(default_factory=set)
     summary: str | None = None
+    declined: bool = False
+    # The command replaces itself after this process ends.
+    replacement_scheduled: bool = False
 
     @property
     def exit_code(self) -> int:
         return int(bool(self.failures))
 
 
-def _approved() -> bool:
+def approved() -> bool:
     click.echo("Apply? [y/N]")
     try:
         answer = sys.stdin.readline() if sys.stdin is not None else ""
@@ -81,11 +86,17 @@ def _approved() -> bool:
     return answer.strip().lower() in ("y", "yes")
 
 
-def apply(changes: Plan, *, yes: bool = False, errors: tuple[type[Exception], ...] = (OSError,)) -> Results:
+# The action of a step whose plan already failed.
+def raise_error(error: Exception, _say: Say) -> str:
+    raise error
+
+
+# `check_update` runs after a successful update, before its result line.
+def apply(changes: Plan, *, yes: bool = False, errors: tuple[type[Exception], ...] = (OSError,), check_update: Callable[[Results], None] = lambda _: None) -> Results:
     for notice in changes.notices:
         click.echo(notice)
     if changes.name == "update":
-        return _apply_update(changes, yes, errors)
+        return _apply_update(changes, yes, errors, check_update)
     if not (changes.steps or changes.failures):
         if changes.dry_run:
             click.echo(_DRY_RUN_RESULT)
@@ -98,7 +109,7 @@ def apply(changes: Plan, *, yes: bool = False, errors: tuple[type[Exception], ..
             click.echo(summary)
         return results
     if not approve_plan(changes, yes=yes):
-        return Results([])
+        return Results([], declined=True)
     if changes.dry_run and changes.name == "install":
         click.echo(_DRY_RUN_RESULT)
         return Results(list(changes.failures))
@@ -117,7 +128,7 @@ def approve_plan(changes: Plan, *, yes: bool, say: Say = click.echo) -> bool:
     for step in changes.steps:
         say(f"  {step.line}")
     needs_yes = (changes.name == "install" and bool(changes.steps)) or any(step.needs_yes for step in changes.steps)
-    if not (yes or changes.dry_run) and needs_yes and not _approved():
+    if not (yes or changes.dry_run) and needs_yes and not approved():
         flag = "-Yes" if os.environ.get("LEGION_BOOTSTRAP_POWERSHELL") == "1" else "--yes"
         say(f"Nothing changed. Run again with {flag} to apply.")
         return False
@@ -146,6 +157,7 @@ def apply_steps(changes: Plan, *, errors: tuple[type[Exception], ...] = (OSError
                 outcome = StepResult(outcome)
             result = outcome.result
             summary = outcome.summary or summary
+            results.replacement_scheduled |= outcome.scheduled
             if outcome.ready and not changes.dry_run:
                 results.ready_targets.add(step.target)
             if step.show_result:
@@ -164,21 +176,20 @@ def apply_steps(changes: Plan, *, errors: tuple[type[Exception], ...] = (OSError
     return results
 
 
-def _apply_update(changes: Plan, yes: bool, errors: tuple[type[Exception], ...]) -> Results:
+def _apply_update(changes: Plan, yes: bool, errors: tuple[type[Exception], ...], check: Callable[[Results], None]) -> Results:
     results = Results(list(changes.failures))
-    if changes.steps:
+    needs_yes = any(step.needs_yes for step in changes.steps)
+    if needs_yes:
         click.echo("Planned changes")
         for step in changes.steps:
             if step.needs_yes:
                 click.echo(f"  {step.line}")
     if changes.dry_run or not changes.steps:
-        if results.failures:
-            _progress(error_line("Update failed." if changes.dry_run else "Update failed. Nothing changed."))
-        if changes.dry_run or not results.failures:
-            click.echo(_DRY_RUN_RESULT if changes.dry_run else "Legion is already up to date.")
+        _report_unchanged_update(results, changes.dry_run, check)
         return results
-    if not yes and not _approved():
+    if needs_yes and not yes and not approved():
         click.echo("Update declined. Nothing changed.")
+        results.declined = True
         return results
     updated = False
     relaunch = False
@@ -197,16 +208,29 @@ def _apply_update(changes: Plan, yes: bool, errors: tuple[type[Exception], ...])
         else:
             if isinstance(outcome, str):
                 outcome = StepResult(outcome)
-            if outcome.result == "scheduled":
+            if outcome.scheduled:
+                results.replacement_scheduled = True
                 scheduled = outcome.summary
             changed = outcome.result not in ("already done", "off", "skipped", "skipped (no successful plugin copy)")
             updated = updated or changed
             relaunch = relaunch or (changed and step.loads_skills and outcome.loads_skills)
-    _finish_update(results, updated, relaunch, scheduled)
+    _finish_update(results, updated, relaunch, scheduled, changes.update_retry, check)
     return results
 
 
-def _finish_update(results: Results, updated: bool, relaunch: bool, scheduled: str | None) -> None:
+def _report_unchanged_update(results: Results, dry_run: bool, check: Callable[[Results], None]) -> None:
+    if results.failures:
+        _progress(error_line("Update failed." if dry_run else "Update failed. Nothing changed."))
+    if dry_run:
+        click.echo(_DRY_RUN_RESULT)
+    elif not results.failures:
+        check(results)
+        click.echo("Legion is already up to date.")
+
+
+def _finish_update(results: Results, updated: bool, relaunch: bool, scheduled: str | None, retry: str, check: Callable[[Results], None]) -> None:
+    if not results.failures:
+        check(results)
     if relaunch:
         when = "After the command replacement succeeds, relaunch" if scheduled else "Relaunch"
         targets = "for the updated targets " if results.failures else ""
@@ -216,6 +240,6 @@ def _finish_update(results: Results, updated: bool, relaunch: bool, scheduled: s
             _progress("Error: Update incomplete. Run legion update again after the command replacement.")
         click.echo(scheduled)
     elif results.failures:
-        _progress(error_line("Update incomplete. Earlier steps may have succeeded. Run legion update again."))
+        _progress(error_line(f"Update incomplete. Earlier steps may have succeeded. {retry}".rstrip()))
     else:
         click.echo("Legion updated." if updated else "Legion is already up to date.")

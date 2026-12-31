@@ -12,12 +12,16 @@ import tarfile
 import tempfile
 import time
 from collections.abc import Callable, Iterator, Mapping
-from contextlib import contextmanager, suppress
+from contextlib import AbstractContextManager, contextmanager, suppress
 from dataclasses import dataclass, replace
 from datetime import datetime
 from functools import partial
 from pathlib import Path
-from typing import IO, NotRequired, TypedDict
+from typing import (
+    IO,
+    NotRequired,
+    TypedDict,
+)
 
 import psutil
 from filelock import FileLock, Timeout
@@ -29,6 +33,7 @@ from legion.core import (
     _stop_event,
 )
 from legion.core._attachment_inbox import DELIVERY_FAILED, INBOX
+from legion.core._conversation_id import valid_conversation_id
 from legion.core._exchange_archive import (
     ARTIFACT_KEYS,
     INPUT_BRIEF,
@@ -41,13 +46,13 @@ from legion.core._exchange_archive import (
     RESULT_REPORTS,
     RESULT_STDERR,
     RESULT_STDOUT,
+    RESULT_SUPERVISOR_ERROR,
 )
-from legion.core._pack import build_member_pack
-from legion.core._run import _native_command, hidden_creation_flags
-from legion.core._session_id import valid_session_id
+from legion.core._run import native_command, hidden_creation_flags
 from legion.core._skill_limits import load_limits
 from legion.services.accounts._accounts import get_tool
-from legion.services.dispatch import _attachments, _target_git, _journal
+from legion.services.context._pack import build_member_pack
+from legion.services.dispatch import _attachments, _journal, _target_git
 from legion.services.dispatch._journal import DispatchError
 
 
@@ -105,8 +110,13 @@ class Launch(TypedDict):
     fingerprint: list[str | None]
     resume: NotRequired[str | None]
     session: NotRequired[str]
+    environment: NotRequired[dict[str, str | None]]
+    commit_title: NotRequired[str]
     attachment_directory: NotRequired[str]
+    agreed_files: NotRequired[dict[str, list[str]]]
+    agreed_warning: NotRequired[str]
     review_git_dir: NotRequired[str]
+    generated: NotRequired[str]
 
 
 def local_run_base(home: Path) -> Path:
@@ -116,6 +126,12 @@ def local_run_base(home: Path) -> Path:
 # One logical worktree has one run at a time. A stable folder lets tools reopen sessions by path.
 def run_token(worktree_key: str) -> str:
     return hashlib.sha256(worktree_key.encode()).hexdigest()[:32]
+
+
+def _file_root(repo: str | None, worktree: Path, launch: Mapping[str, object], path: Path) -> Path:
+    if repo is None:
+        return Path(path.anchor)
+    return Path(repo) if "review_git_dir" in launch or "generated" in launch else worktree
 
 
 def stream_destinations(log: str, *, stdout_fallback: str | None = None) -> dict[str, str]:
@@ -171,7 +187,7 @@ def input_archive(home: Path, request: Mapping[str, str], launch: Launch, *, con
         raise DispatchError(_home.link_refusal(root))
     target = _target_git.Target(Path(request["worktree"]), launch["commit"], launch["ref"])
     brief = Path(request["brief"])
-    file_root = Path(request["repo"]) if "review_git_dir" in launch else target.worktree
+    file_root = _file_root(request["repo"], target.worktree, launch, brief)
     if not _home.owner_path_safe(brief, file_root):
         raise DispatchError(_home.link_refusal(brief))
     with tempfile.TemporaryDirectory(dir=root, prefix="input-") as scratch:
@@ -186,22 +202,33 @@ def input_archive(home: Path, request: Mapping[str, str], launch: Launch, *, con
             f"This is the `{report_path}` file beside the staged brief named by `LEGION_TASK`. "
             "This destination takes precedence over any report path in the task below.\n\n"
         )
-        if get_tool(request["tool"]).plugin is None:
-            header = ""
         if attachments:
             names = ", ".join(f"`{path.name}`" for path in attachments)
             header += f"Read the attached files from `LEGION_INBOX` (`../{INBOX}` from the private checkout).\nAttached files are {names}.\n\n"
+        if agreed := launch.get("agreed_files"):
+            listed = ", ".join(f"`{name}` (artifact {artifact}, file `{source}`)" for name, (artifact, source) in agreed.items())
+            header += f"Agreed files are {listed}.\n\n"
+        if missing := launch.get("agreed_warning"):
+            header += f"{missing}\n\n"
+        if "environment" in launch:
+            header += "This is a Limited run. If a write is refused, name the path and the reason in your report. Leave that write alone and continue where you can.\n\n"
+        if "commit_title" in launch and request["mode"] == "build":
+            header += "Legion makes the commit after the build stops writing. Skip Git staging and committing. Write the commit message to `../out/commit.md`.\n\n"
         cue = "Read this staged brief to the end and follow its task."
         if launch.get("resume"):
             cue = "This reopened session has a new task and a new staged brief. " + cue
         member_pack = build_member_pack(request["tool"], contained=contained)
-        if header:
-            header += "---\n\n"
-        staged_brief.write_bytes(f"{cue}\n\n{member_pack}\n---\n\n{header}".encode() + brief.read_bytes())
+        staged_brief.write_bytes(f"{cue}\n\n{member_pack}\n---\n\n{header}---\n\n".encode() + brief.read_bytes())
         spec = directory / "launch.json"
         spec_data = {"args": launch["args"], "stdin": launch["stdin"], "mode": request["mode"], "author": _target_git.author(target)}
         if "session" in launch:
             spec_data["session"] = launch["session"]
+        if "check" in launch:
+            spec_data["check"] = launch["check"]
+        if "environment" in launch:
+            spec_data["environment"] = launch["environment"]
+        if "commit_title" in launch:
+            spec_data["commit_title"] = launch["commit_title"]
         spec.write_text(json.dumps(spec_data), encoding="utf-8")
         objects = directory / INPUT_PACK
         pack_objects(target, objects)
@@ -235,7 +262,7 @@ def send_archive(
     try:
         with tempfile.TemporaryFile() as diagnostics:
             process = subprocess.Popen(
-                _native_command(command[0], command[1:]),
+                native_command(command[0], command[1:]),
                 env=environment,
                 stdin=source,
                 stdout=subprocess.DEVNULL,
@@ -477,18 +504,17 @@ def _read_outcome(result: Result) -> Outcome:
         reset = _timestamp(hit) if hit is not None and hit != "unknown" else None
     except (OSError, OverflowError, TypeError, ValueError):
         raise DispatchError("the result has invalid outcome timestamps") from None
-    return Outcome(code, stopped, session if session and valid_session_id(session) else None, hit is not None, reset)
+    error = result.folder / RESULT_SUPERVISOR_ERROR
+    reason = error.read_text(encoding="utf-8", errors="replace") if error.is_file() else None
+    return Outcome(code, stopped, session if session and valid_conversation_id(session) else None, hit is not None, reset, reason)
 
 
 def _failure_reason(result: Result, *, tool: str, model: str | None, account: str, log: str, streams: Mapping[str, str]) -> str | None:
     stderr = result.folder / RESULT_STDERR
     has_stderr = stderr.is_file()
-    if has_stderr and get_tool(tool).plugin is None:
-        with stderr.open("rb") as stream:
-            reason = stream.readline(_DIAGNOSTIC_BYTES).decode("utf-8", errors="replace").strip()
-        if reason and reason.isprintable():
-            return reason
-    if has_stderr and (unavailable_model := getattr(load_limits(tool), "unavailable_model", None)):
+    reader = load_limits(tool) if has_stderr else None
+    unavailable_model = getattr(reader, "unavailable_model", None)
+    if has_stderr and unavailable_model:
         with stderr.open("rb") as stream:
             size = stream.seek(0, os.SEEK_END)
             stream.seek(max(0, size - _MEMBER_ERROR_BYTES))
@@ -544,11 +570,12 @@ def settle(
     row: _journal.Row,
     *,
     receive: Callable[[IO[bytes]], None],
-    record: Callable[[Outcome, bool], bool],
+    importing: AbstractContextManager[Callable[[str], None]],
+    record: Callable[[Outcome, bool, Callable[[str], None]], bool],
     discard: Callable[[], None],
     stop_requested: Callable[[], bool] = lambda: False,
 ) -> str:
-    # The caller holds the dispatch settlement lock and repository takeover guard.
+    # The caller holds the dispatch settlement lock through transfer, import and discard.
     launch = json.loads(row["launch"])
     phase = launch.get("remote")
     remove_scratch(directory, directory.parent)
@@ -562,24 +589,33 @@ def settle(
             archive.seek(0)
             with read_result(directory, archive, require_manifest=True) as result:
                 outcome = _read_outcome(result)
-                worktree = Path(request["worktree"])
-                file_root = Path(request["repo"]) if "review_git_dir" in launch else worktree
-                result.publish_outputs(file_root, report=request["report"], fallback=request["fallback"], stdout=request["stdout"], streams=streams, id=id)
-                stopped = row["state"] == "stopped" or stop_requested()
-                bundle = result.folder / RESULT_BUNDLE
-                if row["mode"] == "build" and bundle.is_file():
-                    if outcome.succeeded and not stopped:
-                        tip = import_checked(_target_git.Target(worktree, launch["commit"], launch["ref"]), bundle, stop_requested=stop_requested, keep_as=id)
-                        stopped = tip is None
-                    if stopped or not outcome.succeeded:
-                        publish_file(bundle, _journal.unimported_bundle(Path(request["report"]), id), root=worktree, id=id)
-                if get_tool(request["tool"]).member_resume is not None and outcome.session != launch.get("session"):
-                    outcome = replace(outcome, session=None)
-                if outcome.exit_code and not (stopped or outcome.stopped):
-                    reason = _failure_reason(result, tool=request["tool"], model=request.get("model"), account=request["account"], log=request["log"], streams=streams)
-                    outcome = replace(outcome, failure_reason=reason)
-                if not record(outcome, stopped):
-                    raise DispatchError(f"dispatch {id} changed during collection")
+                # Archive extraction and cleanup stay outside the repository guard.
+                with importing as note:
+                    worktree = Path(request["worktree"])
+                    file_root = _file_root(request["repo"], worktree, launch, Path(request["report"]))
+                    result.publish_outputs(file_root, report=request["report"], fallback=request["fallback"], stdout=request["stdout"], streams=streams, id=id)
+                    stopped = row["state"] == "stopped" or stop_requested()
+                    bundle = result.folder / RESULT_BUNDLE
+                    if row["mode"] == "build" and bundle.is_file():
+                        if outcome.succeeded and not stopped:
+                            tip = import_checked(_target_git.Target(worktree, launch["commit"], launch["ref"]), bundle, stop_requested=stop_requested, keep_as=id)
+                            stopped = tip is None
+                        if stopped or not outcome.succeeded:
+                            publish_file(bundle, _journal.unimported_bundle(Path(request["report"]), id), root=file_root, id=id)
+                    if get_tool(request["tool"]).member_resume is not None and outcome.session != launch.get("session"):
+                        outcome = replace(outcome, session=None)
+                    if outcome.exit_code and not (stopped or outcome.stopped or outcome.failure_reason):
+                        reason = _failure_reason(
+                            result,
+                            tool=request["tool"],
+                            model=request.get("model"),
+                            account=request["account"],
+                            log=request["log"],
+                            streams=streams,
+                        )
+                        outcome = replace(outcome, failure_reason=reason)
+                    if not record(outcome, stopped, note):
+                        raise DispatchError(f"dispatch {id} changed during collection")
         recorded = _journal.get(home, id)
         if recorded is None or json.loads(recorded["launch"]).get("remote") != "cleanup":
             raise DispatchError(f"dispatch {id} has no recorded outcome for cleanup")

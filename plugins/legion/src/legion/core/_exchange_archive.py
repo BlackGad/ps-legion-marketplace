@@ -18,7 +18,6 @@ INPUT_BRIEF = "brief.md"
 INPUT_LAUNCH = "launch.json"
 # Pinned verbs still under development may change without raising the number before the first release.
 EXCHANGE_PROTOCOL = 5
-EXCHANGE_TOOLS = ("claude", "codex", "copilot")
 VERBS = (
     ("hello", ("protocol",)),
     ("versions", ("protocol", "identity")),
@@ -44,12 +43,14 @@ RESULT_STDERR = "stderr.tail"
 PROGRESS_BYTES = 64 * 1024
 MAX_REPORT_BYTES = 8 * 1024 * 1024
 MAX_BUNDLE_BYTES = 256 * 1024 * 1024
+RESULT_SUPERVISOR_ERROR = "supervisor-error.txt"
 RESULT_LIMITS = {
     **dict.fromkeys(RESULT_REPORTS, MAX_REPORT_BYTES),
     RESULT_STDOUT: MAX_REPORT_BYTES,
     RESULT_STDERR: MAX_REPORT_BYTES,
     RESULT_BUNDLE: MAX_BUNDLE_BYTES,
     RESULT_MANIFEST: MAX_REPORT_BYTES,
+    RESULT_SUPERVISOR_ERROR: MAX_REPORT_BYTES,
 }
 # Exit is an integer or null. Stopped is boolean. Session and hit are strings or null.
 # Ended is an ISO-8601 UTC string. Artifacts map member names to a byte count and SHA-256 hex.

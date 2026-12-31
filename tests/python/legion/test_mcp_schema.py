@@ -11,6 +11,7 @@ from mcp.types import TextContent
 
 from legion.cli import main
 from legion.core._home import settings_path
+from legion.core._launch_record import GuardianLaunch
 from legion.mcp.server import build
 from legion.services.dispatch import Receipt, Request
 
@@ -30,12 +31,13 @@ def test_dispatch_action_arguments(tmp_path: Path, monkeypatch: pytest.MonkeyPat
     request = {
         "id": "fixture",
         "account": "claude-a",
-        "mode": "build",
         "brief": str(tmp_path / "brief.md"),
         "report": str(tmp_path / "report.md"),
         "repo": str(tmp_path),
         "worktree": str(tmp_path),
         "intent": "Verify dispatch argument validation through both entry points.",
+        "kind": "check",
+        "task": "Check dispatch argument validation",
         "attachments": [str(tmp_path / "input.txt")],
     }
     receipt = Receipt(
@@ -54,12 +56,14 @@ def test_dispatch_action_arguments(tmp_path: Path, monkeypatch: pytest.MonkeyPat
     )
     entered: list[Request] = []
 
-    def record(_home: Path, value: Request, **_kwargs: object) -> Receipt:
+    def record(_home: Path, value: Request, _caller: GuardianLaunch | None, **_kwargs: object) -> Receipt:
         entered.append(value)
         return receipt
 
-    monkeypatch.setattr("legion.mcp.server.start", record)
+    monkeypatch.setattr("legion.mcp._dispatch_tool.start", record)
+    missing_fields = [{"action": "start", "request": {key: value for key, value in request.items() if key != field}} for field in ("kind", "task")]
     invalid = [
+        *missing_fields,
         {"request": request},
         {"action": "start"},
         {"action": "start", "request": None},
@@ -79,11 +83,15 @@ def test_dispatch_action_arguments(tmp_path: Path, monkeypatch: pytest.MonkeyPat
                 result = await session.call_tool("dispatch", arguments)
                 assert result.isError, arguments
                 assert "Input validation error" in result.content[0].model_dump().get("text", "")
+            for title in ("", " \t ", "First\nSecond", "Title\n", "First\u2028Second"):
+                result = await session.call_tool("dispatch", {"action": "start", "request": {**request, "task": title}})
+                assert result.isError
+                assert "Give the title as one line with words in it." in result.content[0].model_dump().get("text", "")
 
     anyio.run(check)
     command = ["--home", str(tmp_path), "mcp", "dispatch"]
     file = tmp_path / "start.json"
-    for arguments in ({"request": request}, {"action": "start", "request": request, "id": None}):
+    for arguments in (*missing_fields, {"request": request}, {"action": "start", "request": request, "id": None}):
         file.write_text(json.dumps(arguments), encoding="utf-8")
         assert run([*command, "--input", str(file)]) == 2
         assert json.loads(capsys.readouterr().out)["error"]["code"] == "usage"
@@ -104,10 +112,15 @@ def test_dispatch_lists_optional_attachments(tmp_path: Path) -> None:
             dispatch = next(tool for tool in (await session.list_tools()).tools if tool.name == "dispatch")
             schema = dispatch.inputSchema
             print(json.dumps(schema, indent=2, sort_keys=True))
-            assert set(schema["properties"]) == {"action", "request", "id", "abandon"}
+            assert set(schema["properties"]) == {"action", "request", "id", "abandon", "session"}
             assert schema["required"] == ["action"]
             assert {"$ref": "#/$defs/Request"} in schema["properties"]["request"]["anyOf"]
             request = schema["$defs"]["Request"]
+            assert request["properties"]["task"] == {
+                "description": "The outcome the owner gets, in one nonblank line of plain words.",
+                "title": "Task",
+                "type": "string",
+            }
             attachments = request["properties"]["attachments"]
             assert attachments["type"] == "array"
             assert attachments["items"]["type"] == "string"
@@ -135,7 +148,7 @@ def test_dispatch_schema_exposes_optional_task_key(tmp_path: Path) -> None:
 def test_dispatch_accepts_request_object(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     requests: list[Request] = []
 
-    def record(_home: Path, request: Request, **_kwargs: object) -> Receipt:
+    def record(_home: Path, request: Request, _caller: GuardianLaunch | None, **_kwargs: object) -> Receipt:
         requests.append(request)
         return Receipt(
             id=request.id,
@@ -152,17 +165,18 @@ def test_dispatch_accepts_request_object(tmp_path: Path, monkeypatch: pytest.Mon
             skip=False,
         )
 
-    monkeypatch.setattr("legion.mcp.server.start", record)
+    monkeypatch.setattr("legion.mcp._dispatch_tool.start", record)
     attachment = tmp_path / "input.txt"
     arguments = {
         "id": "fixture",
         "account": "claude-a",
-        "mode": "build",
         "brief": str(tmp_path / "brief.md"),
         "report": str(tmp_path / "report.md"),
         "repo": str(tmp_path),
         "worktree": str(tmp_path),
         "intent": "Verify dispatch accepts a request object.",
+        "kind": "check",
+        "task": "Check the dispatch request",
     }
 
     async def check() -> None:
@@ -199,7 +213,7 @@ def test_status_views_and_takeover_receipt(parity_home: tuple[Path, Path], monke
     overview = json.loads(capsys.readouterr().out)
     assert run([*command, "-p", "view", "overview"]) == 0
     assert json.loads(capsys.readouterr().out) == overview
-    assert "repository" in overview["data"]
+    assert set(overview["data"]) == {"legion", "accounts", "channels", "containers", "workers", "issues", "proofs"}
 
     assert run([*command, "-p", "view", "unknown"]) == 2
     assert json.loads(capsys.readouterr().out)["error"]["code"] == "usage"
@@ -223,7 +237,7 @@ def test_activity_tool_schema_is_the_published_activity_log(tmp_path: Path) -> N
         async with create_connected_server_and_client_session(build(tmp_path)) as session:
             activity = next(tool for tool in (await session.list_tools()).tools if tool.name == "activity")
             assert activity.inputSchema["required"] == ["since"]
-            assert set(activity.inputSchema["properties"]) == {"since", "repo", "page", "tag", "max_tokens"}
+            assert set(activity.inputSchema["properties"]) == {"since", "repo", "page", "tag", "max_tokens", "session"}
             assert activity.outputSchema is not None
             schema = activity.outputSchema
             assert schema["properties"]["result"]["anyOf"] == [{"$ref": "#/$defs/ActivityLog"}, {"$ref": "#/$defs/Page"}]
@@ -263,8 +277,8 @@ def test_context_read_takes_no_write_fields(tmp_path: Path) -> None:
             tools = {tool.name: tool for tool in (await session.list_tools()).tools}
             read, write = tools["context"], tools["context_write"]
             assert "remember" not in tools
-            assert set(read.inputSchema["properties"]) == {"page", "tag", "max_tokens"}
-            assert set(write.inputSchema["properties"]) == {"action", "text", "repo", "scope", "override"}
+            assert set(read.inputSchema["properties"]) == {"path", "page", "tag", "max_tokens", "session", "handoff_session"}
+            assert set(write.inputSchema["properties"]) == {"action", "text", "repo", "scope", "override", "session"}
             assert set(write.inputSchema["required"]) == {"action", "text"}
             assert read.annotations is not None
             assert read.annotations.readOnlyHint is True

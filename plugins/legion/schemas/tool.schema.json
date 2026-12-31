@@ -103,6 +103,15 @@
         "hint": {
           "type": "string"
         },
+        "approvalManifest": {
+          "pattern": "^(?!.*(?:^|[/\\\\])\\.\\.(?:[/\\\\]|$))[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*$",
+          "type": "string"
+        },
+        "approve": {
+          "default": "",
+          "description": "How the owner approves the hooks, in the words that follow \"Approve Legion's hooks\".",
+          "type": "string"
+        },
         "rulesFile": {
           "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]*\\.md$",
           "type": "string"
@@ -111,8 +120,12 @@
           "minLength": 1,
           "type": "string"
         },
+        "expandsRuleImports": {
+          "default": false,
+          "type": "boolean"
+        },
         "threadEvidence": {
-          "description": "Launch thread for resume and inbox nudges (event field, matching value, and ID field).",
+          "description": "Conversation evidence (event field, matching values separated by |, and ID field).",
           "items": {
             "minLength": 1,
             "type": "string"
@@ -237,22 +250,6 @@
         },
         "hint": {
           "type": "string"
-        },
-        "container": {
-          "default": false,
-          "type": "boolean"
-        },
-        "sshSystems": {
-          "items": {
-            "enum": [
-              "windows",
-              "linux",
-              "macos"
-            ],
-            "type": "string"
-          },
-          "type": "array",
-          "uniqueItems": true
         }
       },
       "required": [
@@ -349,6 +346,38 @@
       ],
       "type": "object"
     },
+    "MemberRole": {
+      "additionalProperties": false,
+      "properties": {
+        "script": {
+          "pattern": "^[a-z][a-z0-9_]*\\.py$",
+          "type": "string"
+        },
+        "options": {
+          "pattern": "^[a-z][a-z0-9.-]*\\.json$",
+          "type": "string"
+        },
+        "capabilities": {
+          "items": {
+            "enum": [
+              "container",
+              "ssh-windows",
+              "ssh-linux",
+              "ssh-macos"
+            ],
+            "type": "string"
+          },
+          "type": "array",
+          "uniqueItems": true
+        }
+      },
+      "required": [
+        "script",
+        "options",
+        "capabilities"
+      ],
+      "type": "object"
+    },
     "NpmInstall": {
       "additionalProperties": false,
       "properties": {
@@ -376,24 +405,33 @@
       ],
       "type": "object"
     },
-    "OverseerNameArgs": {
+    "OverseerRole": {
       "additionalProperties": false,
       "properties": {
-        "arguments": {
-          "description": "Overseer session naming arguments. Replace {name} in each argument with the display name.",
+        "script": {
+          "pattern": "^[a-z][a-z0-9_]*\\.py$",
+          "type": "string"
+        },
+        "options": {
+          "pattern": "^[a-z][a-z0-9.-]*\\.json$",
+          "type": "string"
+        },
+        "capabilities": {
           "items": {
+            "enum": [
+              "start",
+              "wake"
+            ],
             "type": "string"
           },
-          "minItems": 1,
-          "type": "array"
-        },
-        "onResume": {
-          "default": false,
-          "type": "boolean"
+          "type": "array",
+          "uniqueItems": true
         }
       },
       "required": [
-        "arguments"
+        "script",
+        "options",
+        "capabilities"
       ],
       "type": "object"
     },
@@ -617,52 +655,6 @@
     }
   },
   "additionalProperties": false,
-  "allOf": [
-    {
-      "if": {
-        "properties": {
-          "roles": {
-            "contains": {
-              "const": "overseer"
-            }
-          }
-        }
-      },
-      "then": {
-        "required": [
-          "overseerArgs"
-        ]
-      }
-    }
-  ],
-  "else": {
-    "properties": {
-      "configEnv": false,
-      "overseerArgs": false,
-      "inboxQueueArgs": false,
-      "overseerNameArgs": false,
-      "memberResume": false,
-      "allowRules": false,
-      "accountSettings": false,
-      "identityEnvironment": {
-        "properties": {
-          "configVariable": false,
-          "directory": false
-        }
-      },
-      "loginFiles": {
-        "maxProperties": 0
-      },
-      "foundry": {
-        "type": "null"
-      }
-    }
-  },
-  "if": {
-    "required": [
-      "plugin"
-    ]
-  },
   "properties": {
     "schemaVersion": {
       "const": 1,
@@ -672,8 +664,23 @@
       "pattern": "^[a-z][a-z0-9-]*$",
       "type": "string"
     },
+    "mcpClientAliases": {
+      "items": {
+        "minLength": 1,
+        "type": "string"
+      },
+      "type": "array"
+    },
     "displayName": {
       "minLength": 1,
+      "type": "string"
+    },
+    "accountColor": {
+      "pattern": "^#[0-9a-fA-F]{6}$",
+      "type": "string"
+    },
+    "accountColor16": {
+      "pattern": "^(bright_)?(black|red|green|yellow|blue|magenta|cyan|white)$",
       "type": "string"
     },
     "command": {
@@ -726,33 +733,11 @@
         }
       ]
     },
-    "roles": {
-      "description": "Roles the tool supports. The overseer role also needs overseerArgs.",
-      "items": {
-        "enum": [
-          "overseer",
-          "member"
-        ],
-        "type": "string"
-      },
-      "minItems": 1,
-      "type": "array",
-      "uniqueItems": true
+    "overseer": {
+      "$ref": "#/$defs/OverseerRole"
     },
-    "overseerArgs": {
-      "items": {
-        "type": "string"
-      },
-      "type": "array"
-    },
-    "inboxQueueArgs": {
-      "items": {
-        "type": "string"
-      },
-      "type": "array"
-    },
-    "overseerNameArgs": {
-      "$ref": "#/$defs/OverseerNameArgs"
+    "member": {
+      "$ref": "#/$defs/MemberRole"
     },
     "memberResume": {
       "$ref": "#/$defs/MemberResume"
@@ -806,18 +791,14 @@
     "schemaVersion",
     "id",
     "command",
+    "configEnv",
     "signinArgs",
     "loginFiles",
     "foundry",
-    "roles",
+    "plugin",
     "hooks",
     "install"
   ],
-  "then": {
-    "required": [
-      "configEnv"
-    ]
-  },
   "type": "object",
   "title": "legion tool descriptor"
 }

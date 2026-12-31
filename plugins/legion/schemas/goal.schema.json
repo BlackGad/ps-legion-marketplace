@@ -44,6 +44,65 @@
           "minimum": 1,
           "type": "integer"
         },
+        "artifactIds": {
+          "items": {
+            "pattern": "^\\d{8}-\\d{6}-[0-9a-f]{4}$",
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "result": {
+          "anyOf": [
+            {
+              "maxLength": 1000,
+              "minLength": 1,
+              "pattern": "\\S",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "finishedAt": {
+          "anyOf": [
+            {
+              "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "pauseNote": {
+          "anyOf": [
+            {
+              "description": "Say in one line where it stopped and what comes next.",
+              "maxLength": 200,
+              "pattern": "^[^\\n-\\r\\x1c-\\x1e\\x85\\u2028\\u2029]*[^\\s\\x1c-\\x1f][^\\n-\\r\\x1c-\\x1e\\x85\\u2028\\u2029]*$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "pausedAt": {
+          "anyOf": [
+            {
+              "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "external": {
           "anyOf": [
             {
@@ -58,6 +117,21 @@
         "id": {
           "pattern": "^\\d{8}-\\d{6}-[0-9a-f]{4}$",
           "type": "string"
+        },
+        "description": {
+          "anyOf": [
+            {
+              "description": "One plain line on what the item brings for a person reading the dashboard.",
+              "maxLength": 200,
+              "minLength": 1,
+              "pattern": "^[^\\n-\\r\\x1c-\\x1e\\x85\\u2028\\u2029]*[^\\s\\x1c-\\x1f][^\\n-\\r\\x1c-\\x1e\\x85\\u2028\\u2029]*$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         },
         "status": {
           "enum": [
@@ -127,6 +201,18 @@
           "pattern": "^\\d{8}-\\d{6}-[0-9a-f]{4}$",
           "type": "string"
         },
+        "lastNumber": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "tasks": {
           "anyOf": [
             {
@@ -149,6 +235,20 @@
                 "type": "string"
               },
               "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "taskCounts": {
+          "anyOf": [
+            {
+              "additionalProperties": {
+                "type": "integer"
+              },
+              "type": "object"
             },
             {
               "type": "null"
@@ -190,15 +290,90 @@
           "minimum": 1,
           "type": "integer"
         },
+        "artifactIds": {
+          "items": {
+            "pattern": "^\\d{8}-\\d{6}-[0-9a-f]{4}$",
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "result": {
+          "anyOf": [
+            {
+              "maxLength": 1000,
+              "minLength": 1,
+              "pattern": "\\S",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "finishedAt": {
+          "anyOf": [
+            {
+              "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "pauseNote": {
+          "anyOf": [
+            {
+              "description": "Say in one line where it stopped and what comes next.",
+              "maxLength": 200,
+              "pattern": "^[^\\n-\\r\\x1c-\\x1e\\x85\\u2028\\u2029]*[^\\s\\x1c-\\x1f][^\\n-\\r\\x1c-\\x1e\\x85\\u2028\\u2029]*$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "pausedAt": {
+          "anyOf": [
+            {
+              "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "id": {
           "pattern": "^[1-9][0-9]*(\\.[1-9][0-9]*)*$",
           "type": "string"
+        },
+        "description": {
+          "anyOf": [
+            {
+              "description": "One plain line on what the item brings for a person reading the dashboard.",
+              "maxLength": 200,
+              "minLength": 1,
+              "pattern": "^[^\\n-\\r\\x1c-\\x1e\\x85\\u2028\\u2029]*[^\\s\\x1c-\\x1f][^\\n-\\r\\x1c-\\x1e\\x85\\u2028\\u2029]*$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         },
         "status": {
           "enum": [
             "planned",
             "active",
             "waiting",
+            "paused",
             "done",
             "dropped"
           ],
@@ -260,6 +435,65 @@
       "minimum": 1,
       "type": "integer"
     },
+    "artifactIds": {
+      "items": {
+        "pattern": "^\\d{8}-\\d{6}-[0-9a-f]{4}$",
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "result": {
+      "anyOf": [
+        {
+          "maxLength": 1000,
+          "minLength": 1,
+          "pattern": "\\S",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "finishedAt": {
+      "anyOf": [
+        {
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "pauseNote": {
+      "anyOf": [
+        {
+          "description": "Say in one line where it stopped and what comes next.",
+          "maxLength": 200,
+          "pattern": "^[^\\n-\\r\\x1c-\\x1e\\x85\\u2028\\u2029]*[^\\s\\x1c-\\x1f][^\\n-\\r\\x1c-\\x1e\\x85\\u2028\\u2029]*$",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "pausedAt": {
+      "anyOf": [
+        {
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
     "external": {
       "anyOf": [
         {
@@ -274,6 +508,21 @@
     "id": {
       "pattern": "^\\d{8}-\\d{6}-[0-9a-f]{4}$",
       "type": "string"
+    },
+    "description": {
+      "anyOf": [
+        {
+          "description": "One plain line on what the item brings for a person reading the dashboard.",
+          "maxLength": 200,
+          "minLength": 1,
+          "pattern": "^[^\\n-\\r\\x1c-\\x1e\\x85\\u2028\\u2029]*[^\\s\\x1c-\\x1f][^\\n-\\r\\x1c-\\x1e\\x85\\u2028\\u2029]*$",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
     },
     "status": {
       "enum": [

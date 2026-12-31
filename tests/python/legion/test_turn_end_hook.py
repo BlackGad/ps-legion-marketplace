@@ -7,36 +7,37 @@ import subprocess
 import sys
 import time
 from contextlib import closing
+from dataclasses import replace
 from pathlib import Path
 
 import psutil
 import pytest
 from click.testing import CliRunner
 from dispatch_fakes import reserve
-from filelock import FileLock
-from test_hook_commands import PLUGIN, posix_shells, powershells
-
+from launch_fakes import read_contexts, seed_guardian
 from legion.cli import main
-from legion.core._context import (
-    READ_CONTEXT,
-    ContextFiles,
-    ContextState,
-    overseer_pack,
-)
-from legion.core._home import guardian_profile, guardians_lock, settings_path
+from legion.core._home import settings_path
 from legion.core._launch_record import (
     LAUNCH_ID,
-    PAIRING,
-    PAIRING_KIND,
-    context_path,
+    GuardianLaunch,
     launch_path,
-    publish_launch,
     read_guardian_launch,
 )
-from legion.core._pack import text_tag
+from legion.core._launch_writer import publish_launch
+from legion.core._place import find_place
 from legion.core._stop_event import raise_stop
+from legion.hook._hook import mode_text
 from legion.hook._turn_end import turn_end
-from legion.services.channels import _telegram
+from legion.services.context._context import (
+    context_call,
+    overseer_pack,
+    read_prompt,
+    required_reads,
+)
+from legion.services.sessions._reads import Reads
+from legion.services.sessions._session_store import SessionStore
+from legion.services.stores import Stores
+from test_hook_commands import PLUGIN, posix_shells, powershells
 
 LAUNCH = "a" * 32
 SHARED = json.loads((PLUGIN / "hooks" / "hooks.json").read_text(encoding="utf-8"))["hooks"]["Stop"][0]["hooks"][0]
@@ -98,167 +99,88 @@ def decision(result: subprocess.CompletedProcess[str]) -> dict[str, str]:
     return json.loads(result.stdout)
 
 
-def make_repo(
-    tmp_path: Path, identity: tuple[str, str] | None = ("claude", "claude-a"), *, receipt_repo: Path | None = None, receipt: bool = True, pairing: tuple[str, str] | None = None
-) -> tuple[Path, Path]:
+def make_repo(tmp_path: Path, identity: tuple[str, str] | None = ("claude", "claude-a"), *, receipt_repo: Path | None = None, receipt: bool = True) -> tuple[Path, Path]:
     home, repo = tmp_path / "home", tmp_path / "repo"
-    (repo / ".git").mkdir(parents=True)
+    git = shutil.which("git")
+    assert git is not None
+    subprocess.run([git, "init", "--quiet", str(repo)], check=True)
     if receipt:
-        launch = launch_path(home, LAUNCH)
-        launch.parent.mkdir(parents=True)
         tool, account = identity or ("claude", "claude-a")
-        publish_launch(launch, tool, account, guardian="guardian-a", repo=receipt_repo or repo, channel="", pairing=pairing)
+        session = SessionStore(home).create_session("guardian-a", tool, account, receipt_repo or repo)
+        publish_launch(
+            home,
+            GuardianLaunch(tool, account, LAUNCH, guardian="guardian-a", repo=receipt_repo or repo, session_id=session.id, conversation_id=session.conversations[0].id),
+        )
     return home, repo
 
 
+@pytest.mark.parametrize("chat", [{"session_id": "thread-other"}, {"session_id": ""}, {}])
+def test_stop_of_another_chat_changes_nothing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, chat: dict[str, str]) -> None:
+    # The budget counts from the start of the process, which here is the test run.
+    monkeypatch.setattr("legion.hook._turn_end.BUDGET_SECONDS", float("inf"))
+    home, repo = make_repo(tmp_path)
+    open_runs(home, repo)
+    found = read_guardian_launch(home, LAUNCH)
+    assert found is not None
+    publish_launch(home, replace(found, thread="thread-own", working=True))
+    bound = read_guardian_launch(home, LAUNCH)
+    record = SessionStore(home).sessions_folder() / found.session_id / "conversations" / f"{found.conversation_id}.json"
+    old = time.time() - 600
+    os.utime(record, (old, old))
+    before = record.stat().st_mtime
+    event = STOP | {"cwd": str(repo)}
+    assert turn_end(json.dumps(event | chat), home, {LAUNCH_ID: LAUNCH}) == "{}"
+    assert record.stat().st_mtime == before
+    assert read_guardian_launch(home, LAUNCH) == bound
+    own = json.loads(turn_end(json.dumps(event | {"session_id": "thread-own"}), home, {LAUNCH_ID: LAUNCH}))
+    assert own["decision"] == "block"
+
+
+def test_main_turn_updates_the_session_file(tmp_path: Path) -> None:
+    home, repo = tmp_path / "home", tmp_path / "repo"
+    (repo / ".legion/state").mkdir(parents=True)
+    session = SessionStore(home).create_session("guardian-a", "claude", "claude-a", repo)
+    publish_launch(
+        home,
+        GuardianLaunch(
+            session.conversations[0].tool,
+            session.conversations[0].account,
+            LAUNCH,
+            guardian=session.guardian,
+            repo=repo,
+            session_id=session.id,
+            conversation_id=session.conversations[0].id,
+        ),
+    )
+    record = SessionStore(home).sessions_folder() / session.id / "conversations" / f"{session.conversations[0].id}.json"
+    old = time.time() - 600
+    os.utime(record, (old, old))
+    before = record.read_bytes()
+    turn_end(json.dumps(STOP | {"cwd": str(repo)}), home, {LAUNCH_ID: LAUNCH})
+    assert record.stat().st_mtime > old
+    assert record.read_bytes() == before
+
+
 def read_current(home: Path) -> None:
+    read_contexts(home, LAUNCH)
+
+
+def launch_reads(home: Path) -> Reads:
     launch = read_guardian_launch(home, LAUNCH)
     assert launch is not None
-    pack = overseer_pack(home, launch)
-    ContextFiles(home, launch).write_state(ContextState(text_tag(pack.text), time.time()))
+    return Reads(SessionStore(home), launch)
 
 
-def open_runs(home: Path, repo: Path) -> None:
+def initial_prompt(repo: Path) -> str:
+    return read_prompt([context_call(), context_call(repo)])
+
+
+def open_runs(home: Path, repo: Path, caller: str = "guardian-a") -> None:
     assert reserve(home, "build-a", repo=repo, requested_at=1)
     assert reserve(home, "build-b", repo=repo, requested_at=2)
     with closing(sqlite3.connect(home / ".legion/dispatch.sqlite3")) as db, db:
+        db.execute("UPDATE dispatches SET caller = ?", (caller,))
         db.execute("UPDATE dispatches SET state = 'done' WHERE id = 'build-b'")
-
-
-@pytest.fixture
-def pairing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, Path, Path]:
-    home, repo = make_repo(tmp_path, identity=None, pairing=("telegram", "bot"))
-    profile = guardian_profile(home, "guardian-a")
-    profile.parent.mkdir(parents=True)
-    profile.write_text("# Fixture\n", encoding="utf-8")
-    settings = settings_path(home)
-    settings.parent.mkdir(parents=True)
-    settings.write_text('{"schemaVersion":1,"agents":[],"channels":[]}', encoding="utf-8")
-    folder = home / ".legion/channels/telegram/bot"
-    folder.mkdir(parents=True)
-    monkeypatch.setenv(LAUNCH_ID, LAUNCH)
-    monkeypatch.setenv(PAIRING, "bot")
-    monkeypatch.setenv(PAIRING_KIND, "telegram")
-    monkeypatch.setenv("TELEGRAM_STATE_DIR", str(tmp_path / "other-bot"))
-    monkeypatch.setattr(_telegram, "call_bot", lambda *_args: pytest.fail("the turn-end hook contacted Telegram"))
-    return home, repo, folder
-
-
-def pairing_stop(home: Path, repo: Path, event: dict[str, object] | None = None) -> dict[str, str]:
-    result = CliRunner().invoke(main, ["--home", str(home), "_turn-end"], input=json.dumps({"cwd": str(repo), **STOP, **(event or {})}))
-    assert result.exit_code == 0, result.exception
-    assert result.stderr == ""
-    assert len(result.stdout.splitlines()) == 1
-    return json.loads(result.stdout)
-
-
-def test_telegram_turn_end_saves_the_binding_without_the_bot_token(pairing: tuple[Path, Path, Path]) -> None:
-    home, repo, folder = pairing
-    (folder / "access.json").write_text('{"allowFrom":["42",42],"groups":{"-100":{}},"pending":{"code":{"chatId":"77"}}}', encoding="utf-8")
-    assert pairing_stop(home, repo) == {"systemMessage": "Telegram channel bot is paired. Close this session and relaunch with --channel bot."}
-    assert json.loads(settings_path(home).read_text(encoding="utf-8"))["channels"] == [
-        {"id": "bot", "kind": "telegram", "target": "42", "guardian": "guardian-a"},
-    ]
-
-    saved = settings_path(home).read_bytes()
-    assert pairing_stop(home, repo) == {"systemMessage": "skip: channel bot (already done)"}
-    assert settings_path(home).read_bytes() == saved
-
-
-def test_telegram_pairing_comes_before_attention(pairing: tuple[Path, Path, Path]) -> None:
-    home, repo, folder = pairing
-    (folder / "access.json").write_text('{"allowFrom":["42"],"pending":{"code":{"chatId":"42"}}}', encoding="utf-8")
-    open_runs(home, repo)
-    assert pairing_stop(home, repo) == {"systemMessage": "Telegram channel bot is paired. Close this session and relaunch with --channel bot."}
-
-
-@pytest.mark.parametrize(
-    ("access", "answer"),
-    [
-        (None, {}),
-        ("{", "unreadable"),
-        ('{"allowFrom":[],"pending":{"code":{"chatId":"42"}}}', {}),
-        (
-            '{"allowFrom":["42","77"]}',
-            {"systemMessage": "More than one chat is approved for Telegram channel bot. Use /telegram:access to leave only the intended chat approved. This revokes access for the other chats."},
-        ),
-    ],
-)
-def test_telegram_turn_end_requires_one_approved_chat(pairing: tuple[Path, Path, Path], access: str | None, answer: dict[str, str] | str) -> None:
-    home, repo, folder = pairing
-    if access is not None:
-        (folder / "access.json").write_text(access, encoding="utf-8")
-    saved = settings_path(home).read_bytes()
-    if answer == "unreadable":
-        answer = {"systemMessage": f"cannot read allowed chat IDs from {folder / 'access.json'}"}
-    assert pairing_stop(home, repo) == answer
-    assert settings_path(home).read_bytes() == saved
-
-
-def test_telegram_turn_end_skips_when_guardian_already_has_a_binding(pairing: tuple[Path, Path, Path]) -> None:
-    home, repo, folder = pairing
-    (folder / "access.json").write_text('{"allowFrom":["42"]}', encoding="utf-8")
-    settings_path(home).write_text(
-        '{"schemaVersion":1,"agents":[],"channels":[{"id":"other","kind":"telegram","target":"77","guardian":"guardian-a"}]}',
-        encoding="utf-8",
-    )
-    saved = settings_path(home).read_bytes()
-    assert pairing_stop(home, repo) == {"systemMessage": "skip: channel other (already done)"}
-    assert settings_path(home).read_bytes() == saved
-
-
-@pytest.mark.parametrize("updated_ids", [[], ["77"], ["42", "77"]])
-def test_telegram_turn_end_checks_access_again_before_saving(pairing: tuple[Path, Path, Path], monkeypatch: pytest.MonkeyPatch, updated_ids: list[str]) -> None:
-    home, repo, folder = pairing
-    access = folder / "access.json"
-    access.write_text('{"allowFrom":["42"]}', encoding="utf-8")
-    sync_file = os.fsync
-
-    def change_access(file_descriptor: int) -> None:
-        sync_file(file_descriptor)
-        access.write_text(json.dumps({"allowFrom": updated_ids}), encoding="utf-8")
-
-    # Simulate the plugin changing access after the new settings file is staged.
-    monkeypatch.setattr(os, "fsync", change_access)
-    saved = settings_path(home).read_bytes()
-    assert pairing_stop(home, repo) == {"systemMessage": "Approved chats changed for Telegram channel bot. Try another turn to finish pairing."}
-    assert settings_path(home).read_bytes() == saved
-
-
-@pytest.mark.parametrize("locked_file", ["guardians", "settings"])
-def test_telegram_turn_end_retries_when_binding_is_busy(pairing: tuple[Path, Path, Path], locked_file: str) -> None:
-    home, repo, folder = pairing
-    (folder / "access.json").write_text('{"allowFrom":["42"]}', encoding="utf-8")
-    path = guardians_lock(home) if locked_file == "guardians" else str(settings_path(home).resolve()) + ".lock"
-    saved = settings_path(home).read_bytes()
-    with FileLock(path, timeout=0):
-        assert pairing_stop(home, repo) == {"systemMessage": "Could not save the binding for Telegram channel bot. Try another turn to finish pairing."}
-    assert settings_path(home).read_bytes() == saved
-
-
-@pytest.mark.parametrize(("tool", "event"), [("codex", STOP), ("copilot", AGENT_STOP)])
-def test_telegram_turn_end_ignores_pairing_markers_for_other_tools(pairing: tuple[Path, Path, Path], tool: str, event: dict[str, object]) -> None:
-    home, repo, folder = pairing
-    publish_launch(launch_path(home, LAUNCH), tool, f"{tool}-a", guardian="guardian-a", repo=repo, channel="", pairing=("telegram", "bot"))
-    read_current(home)
-    (folder / "access.json").write_text('{"allowFrom":["42"]}', encoding="utf-8")
-    saved = settings_path(home).read_bytes()
-    assert pairing_stop(home, repo, event) == {}
-    assert settings_path(home).read_bytes() == saved
-
-
-def test_telegram_turn_end_only_acts_for_the_pairing_session(pairing: tuple[Path, Path, Path], monkeypatch: pytest.MonkeyPatch) -> None:
-    home, repo, folder = pairing
-    (folder / "access.json").write_text('{"allowFrom":["42","77"]}', encoding="utf-8")
-    assert pairing_stop(home, repo, {"stop_hook_active": True}) == {}
-    assert pairing_stop(home, repo, {"hook_event_name": "SubagentStop"}) == {}
-    assert pairing_stop(home, repo, {"cwd": str(home)}) == {}
-    read_current(home)
-    monkeypatch.setenv(PAIRING_KIND, "fixture-chat")
-    assert pairing_stop(home, repo) == {}
-    monkeypatch.setenv(PAIRING_KIND, "telegram")
-    monkeypatch.delenv(PAIRING)
-    assert pairing_stop(home, repo) == {}
 
 
 @pytest.mark.integration
@@ -284,7 +206,7 @@ def test_stop_allows_when_nothing_needs_the_overseer(tmp_path: Path, key: str, h
 def test_stop_allows_for_members_a_second_stop_and_other_events(tmp_path: Path, hook_startup: Path) -> None:
     home, repo = make_repo(tmp_path)
     open_runs(home, repo)
-    blocked = {"decision": "block", "reason": f"Wait on run build-a and collect run build-b.\n{READ_CONTEXT}"}
+    blocked = {"decision": "block", "reason": f"Wait on run build-a and collect run build-b.\n{initial_prompt(repo)}"}
     assert decision(run_command(hook_startup, "command", home, repo, STOP)) == blocked
     assert decision(run_command(hook_startup, "command", home, repo, STOP, {"LEGION_ROLE": "member"})) == {}
     assert decision(run_command(hook_startup, "command", home, repo, STOP, {"LEGION_TASK": "task.md"})) == {}
@@ -306,12 +228,34 @@ def test_stop_allows_during_global_shutdown(tmp_path: Path, hook_startup: Path) 
 
 
 @pytest.mark.integration
-def test_stop_needs_a_launch_receipt_for_this_repository(tmp_path: Path, hook_startup: Path) -> None:
-    home, repo = make_repo(tmp_path, receipt_repo=tmp_path / "elsewhere")
-    open_runs(home, repo)
+def test_stop_in_another_repository_leaves_out_runs_of_other_guardians(tmp_path: Path, hook_startup: Path) -> None:
+    _, peer = make_repo(tmp_path / "second", receipt=False)
+    home, repo = make_repo(tmp_path / "first", receipt_repo=peer)
+    open_runs(home, repo, caller="guardian-b")
+    assert decision(run_command(hook_startup, "command", home, repo, STOP)) == {"decision": "block", "reason": initial_prompt(peer)}
+    read_current(home)
     assert decision(run_command(hook_startup, "command", home, repo, STOP)) == {}
+    notes = settings_path(home).with_name("notes.md")
+    notes.parent.mkdir(parents=True, exist_ok=True)
+    notes.write_text("Changed owner notes.\n", encoding="utf-8")
+    assert decision(run_command(hook_startup, "command", home, repo, STOP)) == {"decision": "block", "reason": read_prompt([context_call()])}
     launch_path(home, LAUNCH).unlink()
     assert decision(run_command(hook_startup, "command", home, repo, STOP)) == {}
+
+
+@pytest.mark.integration
+def test_stop_reminds_a_guardian_of_its_own_runs_in_a_place_it_has_not_read(tmp_path: Path, hook_startup: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path))
+    plain = tmp_path / "plain"
+    plain.mkdir()
+    home, repo = make_repo(tmp_path, receipt_repo=plain)
+    open_runs(home, repo)
+    read_current(home)
+
+    assert decision(run_command(hook_startup, "command", home, plain, STOP)) == {
+        "decision": "block",
+        "reason": "Wait on run build-a and collect run build-b.",
+    }
 
 
 @pytest.mark.integration
@@ -326,7 +270,7 @@ def test_stop_needs_no_thread_or_holder(tmp_path: Path, hook_startup: Path) -> N
     home, repo = make_repo(tmp_path, ("codex", "codex-a"))
     open_runs(home, repo)
     waits = "Wait on run build-a and collect run build-b."
-    assert decision(run_command(hook_startup, "command", home, repo, STOP)) == {"decision": "block", "reason": f"{waits}\n{READ_CONTEXT}"}
+    assert decision(run_command(hook_startup, "command", home, repo, STOP)) == {"decision": "block", "reason": f"{waits}\n{initial_prompt(repo)}"}
     read_current(home)
     assert decision(run_command(hook_startup, "command", home, repo, {**STOP, "session_id": "thread-1"})) == {"decision": "block", "reason": waits}
     assert decision(run_command(hook_startup, "command", home, repo, {**STOP, "session_id": "thread-2"})) == {"decision": "block", "reason": waits}
@@ -358,7 +302,7 @@ def test_manifests_stop_a_stalled_turn_end_command() -> None:
 @pytest.mark.parametrize("with_runs", [False, True])
 def test_copilot_agent_stop_needs_the_end_turn_reason(tmp_path: Path, with_runs: bool, hook_startup: Path) -> None:
     home, repo = make_repo(tmp_path, ("copilot", "copilot-a"))
-    reason = READ_CONTEXT
+    reason = initial_prompt(repo)
     if with_runs:
         open_runs(home, repo)
         reason = f"Wait on run build-a and collect run build-b.\n{reason}"
@@ -369,9 +313,6 @@ def test_copilot_agent_stop_needs_the_end_turn_reason(tmp_path: Path, with_runs:
 @pytest.fixture
 def reader(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, Path]:
     home, repo = make_repo(tmp_path)
-    git = shutil.which("git")
-    assert git is not None
-    subprocess.run([git, "init", "--quiet", str(repo)], check=True)
     monkeypatch.chdir(repo)
     monkeypatch.setattr(psutil.Process, "create_time", lambda _self: time.time())
     monkeypatch.setenv(LAUNCH_ID, LAUNCH)
@@ -386,6 +327,69 @@ def stop(home: Path, repo: Path, launch: str = LAUNCH) -> dict[str, str]:
     return json.loads(turn_end(json.dumps({"cwd": str(repo), **STOP}), home, {LAUNCH_ID: launch}))
 
 
+def test_deleted_session_can_end_its_turn_without_rereading_context(reader: tuple[Path, Path]) -> None:
+    home, repo = reader
+    launch = read_guardian_launch(home, LAUNCH)
+    assert launch is not None
+    assert stop(home, repo)["decision"] == "block"
+    SessionStore(home).delete(launch.session_id)
+    assert stop(home, repo) == {}
+    assert stop(home, repo) == {}
+
+
+def test_turn_end_uses_the_reads_of_its_own_window(reader: tuple[Path, Path]) -> None:
+    home, repo = reader
+    first = read_guardian_launch(home, LAUNCH)
+    assert first is not None
+    second = "b" * 32
+    publish_launch(home, GuardianLaunch(first.tool, first.account, second, guardian=first.guardian, repo=repo, session_id=first.session_id, conversation_id=first.conversation_id))
+    read_current(home)
+    assert stop(home, repo) == {}
+    assert stop(home, repo, second) == {"decision": "block", "reason": initial_prompt(repo)}
+    read_contexts(home, second)
+    mode_text({"LEGION_HOME": str(home), LAUNCH_ID: second}, {"source": "compact"})
+    assert stop(home, repo, second) == {"decision": "block", "reason": initial_prompt(repo)}
+    assert stop(home, repo) == {}
+
+
+def test_turn_end_names_due_base_alongside_unreadable_place(reader: tuple[Path, Path]) -> None:
+    home, repo = reader
+    workflow = repo / ".legion/configuration/workflow.md"
+    workflow.parent.mkdir(parents=True)
+    workflow.write_text("- Rules file: `AGENTS.md`\n", encoding="utf-8")
+    rules = repo / "AGENTS.md"
+    rules.write_bytes(b"\xff")
+
+    answer = stop(home, repo)
+    assert answer["decision"] == "block"
+    assert read_prompt([context_call()]) in answer["reason"]
+    assert f"`{rules}` is not UTF-8. Save it as UTF-8." in answer["reason"]
+
+
+@pytest.mark.parametrize(
+    ("tool", "source"),
+    [("claude", "compact"), ("codex", "clear"), ("copilot", "new"), ("codex", "startup")],
+)
+def test_start_event_clears_this_launchs_reads(tmp_path: Path, tool: str, source: str) -> None:
+    home, repo = make_repo(tmp_path, (tool, f"{tool}-a"))
+    launch = read_guardian_launch(home, LAUNCH)
+    assert launch is not None
+    _, peer = make_repo(tmp_path / "second", receipt=False)
+    places = [find_place(repo, home), find_place(peer, home)]
+    read_current(home)
+    reads = Reads(SessionStore(home), launch)
+    reads.record(places[1].key, overseer_pack(Stores(home), launch, places[1]).read_tag, reads.generation)
+    assert required_reads(Stores(home), launch, places) == []
+
+    event = {"source": source, "hook_event_name": "SessionStart", "session_id": "thread-a", "sessionId": "thread-a"}
+    env = {"LEGION_HOME": str(home), LAUNCH_ID: LAUNCH}
+    notice = mode_text(env, event)
+
+    assert required_reads(Stores(home), launch, places) == [context_call(), context_call(repo), context_call(peer)]
+    assert "start overseer" in notice
+    assert "If the tool is missing or still fails, tell the owner and do not act as a Guardian." in notice
+
+
 @pytest.mark.parametrize(("version", "warn"), [("0.1.0", True), ("999.0.0", False), ("invalid", False), ("", False), (None, False)])
 def test_reread_warns_only_for_a_known_older_plugin(reader: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch, version: str | None, warn: bool) -> None:
     home, repo = reader
@@ -398,12 +402,12 @@ def test_reread_warns_only_for_a_known_older_plugin(reader: tuple[Path, Path], m
     answer = json.loads(turn_end(json.dumps({"cwd": str(repo), **STOP}), home, environment))
     assert answer["decision"] == "block"
     if warn:
-        assert answer["reason"].startswith(f"{READ_CONTEXT}\nThis session loaded Legion skills {version}; ")
+        assert answer["reason"].startswith(f"{initial_prompt(repo)}\nThis session loaded Legion skills {version}; ")
         assert answer["reason"].endswith("is installed. Ask the owner to restart the session.")
         monkeypatch.setenv("CLAUDE_PLUGIN_ROOT", environment["CLAUDE_PLUGIN_ROOT"])
         assert "This session loaded Legion skills" not in bridge()["data"]
     else:
-        assert answer["reason"] == READ_CONTEXT
+        assert answer["reason"] == initial_prompt(repo)
 
 
 def bridge(tool: str = "context", *args: str) -> dict:
@@ -418,13 +422,22 @@ def continue_read(page: dict, number: int = 2) -> dict:
 def test_only_final_context_page_acknowledges_this_launch(reader: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch) -> None:
     home, repo = reader
     peer = "b" * 32
-    publish_launch(launch_path(home, peer), "claude", "claude-a", guardian="guardian-b", repo=repo, channel="")
-    state = context_path(home, LAUNCH) / "state.json"
-    assert stop(home, repo) == {"decision": "block", "reason": READ_CONTEXT}
+    other_session = SessionStore(home).create_session("guardian-a", "claude", "claude-a", repo)
+    publish_launch(
+        home,
+        GuardianLaunch("claude", "claude-a", peer, guardian="guardian-a", repo=repo, session_id=other_session.id, conversation_id=other_session.conversations[0].id),
+    )
+    assert bridge("context", "-p", "path", str(repo))["ok"]
+    launch = read_guardian_launch(home, LAUNCH)
+    assert launch is not None
+    reads = Reads(SessionStore(home), launch)
+    tag = overseer_pack(Stores(home), launch).read_tag
+    assert stop(home, repo) == {"decision": "block", "reason": read_prompt([context_call()])}
     first = bridge("context", "-p", "max_tokens", "1000")["data"]
     assert first["pages"] > 1
-    assert not state.exists()
+    assert not reads.current("", tag)
     assert not continue_read({**first, "tag": "0" * 64})["ok"]
+    assert not continue_read(first, first["pages"])["ok"]
     [snapshot] = (home / ".legion/temp/pages").iterdir()
     os.utime(snapshot, (1, 1))
     assert not continue_read(first)["ok"]
@@ -433,16 +446,16 @@ def test_only_final_context_page_acknowledges_this_launch(reader: tuple[Path, Pa
         other.setenv(LAUNCH_ID, peer)
         assert not continue_read(first)["ok"]
         assert isinstance(bridge()["data"], str)
-        assert stop(home, repo, peer) == {}
-    assert bridge("context_write", "-p", "action", "add", "-p", "scope", "global", "-p", "text", "Keep this preference")["ok"]
-    assert not state.exists()
+        assert stop(home, repo, peer)["reason"] == read_prompt([context_call(repo)])
+    assert not bridge("context_write", "-p", "action", "add", "-p", "scope", "global", "-p", "text", "Keep this preference")["ok"]
+    assert not reads.current("", tag)
     assert stop(home, repo)["decision"] == "block"
     first = bridge("context", "-p", "max_tokens", "1000")["data"]
     for number in range(2, first["pages"]):
         assert continue_read(first, number)["ok"]
-        assert not state.exists()
+        assert not reads.current("", tag)
     assert continue_read(first, first["pages"])["ok"]
-    assert json.loads(state.read_bytes())["tag"] == first["tag"]
+    assert reads.current("", tag)
     assert stop(home, repo) == {}
     assert stop(home, repo, peer)["decision"] == "block"
 
@@ -450,41 +463,51 @@ def test_only_final_context_page_acknowledges_this_launch(reader: tuple[Path, Pa
 def test_one_owner_edit_one_complete_read_clears_stop(reader: tuple[Path, Path]) -> None:
     home, repo = reader
     assert bridge()["ok"]
-    state = context_path(home, LAUNCH) / "state.json"
-    read_state = state.read_bytes()
+    assert bridge("context", "-p", "path", str(repo))["ok"]
     assert stop(home, repo) == {}
     settings_path(home).with_name("notes.md").write_text("Changed owner notes.\n", encoding="utf-8")
-    assert bridge("context_write", "-p", "action", "add", "-p", "scope", "global", "-p", "text", "Keep the new choice")["ok"]
-    assert state.read_bytes() == read_state
-    reason = f"Your context changed since your last read. {READ_CONTEXT} If the change affects work in progress, tell the owner in one line."
+    assert not bridge("context_write", "-p", "action", "add", "-p", "scope", "global", "-p", "text", "Keep the new choice")["ok"]
+    reason = read_prompt([context_call()])
     assert stop(home, repo) == {"decision": "block", "reason": reason}
     assert stop(home, repo) == {"decision": "block", "reason": reason}
     assert "Changed owner notes." in bridge()["data"]
     assert stop(home, repo) == {}
 
 
+def test_only_this_guardians_duty_changes_require_a_reread(reader: tuple[Path, Path]) -> None:
+    home, repo = reader
+    own = seed_guardian(home, "guardian-a", "# Own profile\n").with_name("guardian.json")
+    peer = seed_guardian(home, "guardian-b", "# Peer profile\n").with_name("guardian.json")
+    read_current(home)
+    peer.write_text('{"name":"Peer","duties":["peer duty"]}', encoding="utf-8")
+    assert stop(home, repo) == {}
+    assert "Peer (guardian-b) — peer duty" in bridge()["data"]
+    own.write_text('{"name":"Own","duties":["own duty"]}', encoding="utf-8")
+    assert stop(home, repo)["reason"] == read_prompt([context_call()])
+
+
 def test_edit_during_paging_leaves_new_context_due(reader: tuple[Path, Path]) -> None:
     home, repo = reader
     first = bridge("context", "-p", "max_tokens", "1000")["data"]
-    [snapshot] = (home / ".legion/temp/pages").iterdir()
+    assert bridge("context", "-p", "path", str(repo))["ok"]
     settings_path(home).with_name("notes.md").write_text("A new preference.\n", encoding="utf-8")
-    parts = [first["text"]]
-    for number in range(2, first["pages"] + 1):
-        parts.append(continue_read(first, number)["data"]["text"])
-    assert "".join(parts) == snapshot.read_bytes().decode("utf-8")
-    assert text_tag("".join(parts)) == first["tag"]
+    refused = continue_read(first)
+    assert not refused["ok"]
+    assert "read again from page 1" in refused["error"]["message"]
     assert stop(home, repo)["decision"] == "block"
     assert "A new preference." in bridge()["data"]
     assert stop(home, repo) == {}
 
 
-@pytest.mark.parametrize("broken", [{"tag": "invalid"}, {"read_at": 1e20}, {"owner": {}}])
+@pytest.mark.parametrize("broken", [{"tag": "invalid"}, {"at": 1e20}, {"owner": {}}])
 def test_invalid_read_record_requires_a_complete_read(reader: tuple[Path, Path], broken: dict) -> None:
     home, repo = reader
     assert bridge()["ok"]
-    state = context_path(home, LAUNCH) / "state.json"
-    state.write_text(json.dumps(json.loads(state.read_bytes()) | broken), encoding="utf-8")
-    assert stop(home, repo) == {"decision": "block", "reason": READ_CONTEXT}
+    assert bridge("context", "-p", "path", str(repo))["ok"]
+    reads = launch_reads(home)
+    [base] = [path for path in (reads.path / reads.generation).glob("*.json") if json.loads(path.read_bytes())["key"] == ""]
+    base.write_text(json.dumps(broken), encoding="utf-8")
+    assert stop(home, repo) == {"decision": "block", "reason": read_prompt([context_call()])}
     assert stop(home, repo)["decision"] == "block"
     assert bridge()["ok"]
     assert stop(home, repo) == {}
@@ -494,15 +517,19 @@ def test_invalid_read_record_requires_a_complete_read(reader: tuple[Path, Path],
 def test_zero_interval_still_notices_changed_text(reader: tuple[Path, Path], hours: int) -> None:
     home, repo = reader
     assert bridge()["ok"]
-    state = context_path(home, LAUNCH) / "state.json"
-    state.write_text(json.dumps(json.loads(state.read_bytes()) | {"read_at": 1}), encoding="utf-8")
-    settings_path(home).write_text(json.dumps({"schemaVersion": 1, "agents": [], "channels": [], "reread_hours": hours}), encoding="utf-8")
-    timer = {"decision": "block", "reason": "Your context reread is due. Read your launch context with the context tool or `legion mcp context`. Follow next through every page."}
+    assert bridge("context", "-p", "path", str(repo))["ok"]
+    reads = launch_reads(home)
+    [base] = [path for path in (reads.path / reads.generation).glob("*.json") if json.loads(path.read_bytes())["key"] == ""]
+    data = json.loads(base.read_bytes())
+    data["at"] = 1
+    base.write_text(json.dumps(data), encoding="utf-8")
+    settings_path(home).write_text(json.dumps({"schemaVersion": 1, "agents": [], "reread_hours": hours}), encoding="utf-8")
+    timer = {"decision": "block", "reason": read_prompt([context_call()])}
     assert stop(home, repo) == (timer if hours else {})
     settings_path(home).with_name("notes.md").write_text("An edit.\n", encoding="utf-8")
     answer = stop(home, repo)
     assert answer["decision"] == "block"
-    assert answer["reason"].startswith("Your context changed since your last read.")
+    assert answer["reason"] == read_prompt([context_call()])
 
 
 @pytest.mark.integration
@@ -515,7 +542,8 @@ def test_stop_blocks_until_bridge_finishes_context(reader: tuple[Path, Path], ho
         result = subprocess.run(command, cwd=repo, capture_output=True, timeout=30, check=True)
         return json.loads(result.stdout)["data"]
 
-    blocked = {"decision": "block", "reason": READ_CONTEXT}
+    child_read("-p", "path", str(repo))
+    blocked = {"decision": "block", "reason": read_prompt([context_call()])}
     assert decision(run_command(hook_startup, key, home, repo, STOP)) == blocked
     first = child_read()
     assert first["pages"] > 1

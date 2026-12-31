@@ -3,14 +3,15 @@ from collections.abc import Callable
 from importlib.metadata import version
 from typing import Optional
 
-import httpx
 from ps.service import Service, ServiceError, ServiceStatus
 
 from legion.core import _service_contract
 from legion.host._host import Host
+from legion.host._health import Health
 from legion.host._host_client import HostClient
 from legion.host._result import ALREADY_STOPPED, STOPPED, Result
 from legion.host._service_folder import ServiceFolder
+from legion.services.installation._update import installed_service_outdated
 
 
 LOGIN_LABELS = {
@@ -32,11 +33,11 @@ class HostCommands:
         return self.host.run(pid=os.getpid(), version=version("legion"))
 
     def status(self) -> Result:
-        with httpx.Client(timeout=1, trust_env=False) as client:
-            result = self.client.status(client)
+        result = self.client.status()
         login_status = self._login_status()
-        message = f"{result.message}\nStart at login: {LOGIN_LABELS[login_status]}"
-        if result.code == 1 and login_status is ServiceStatus.REGISTERED:
+        problem = self.client.port_problem() if result.code == 1 else None
+        message = f"{problem or result.message}\nStart at login: {LOGIN_LABELS[login_status]}"
+        if result.code == 1 and not problem and login_status is ServiceStatus.REGISTERED:
             message += f"\nThe service may have been stopped or may have given up after repeated crashes. Run `{_service_contract.register_hint(self.folder.home)}` to start it again."
         return Result(code=result.code, message=message)
 
@@ -57,24 +58,43 @@ class HostCommands:
 
     def register(self) -> Result:
         self.folder.check()
+        failure_code = _service_contract.CHECK_UNAVAILABLE
+        taken = None
         try:
             service = self.service()
             status = service.status()
-            if self.folder.held():
-                if status is ServiceStatus.REGISTERED:
+            failure_code = _service_contract.COMMAND_FAILED
+            restart = status is ServiceStatus.OUTDATED
+            if self.folder.held() and not restart:
+                if status in (ServiceStatus.REGISTERED, ServiceStatus.NOT_REGISTERED):
+                    health = self.client.health()
+                    restart = isinstance(health, Health) and installed_service_outdated(health.version, version("legion"))
+                if not restart and status is ServiceStatus.REGISTERED:
                     return Result(code=0, message="skip: Legion service login entry (already registered)")
-                if status is ServiceStatus.NOT_REGISTERED:
+                if not restart and status is ServiceStatus.NOT_REGISTERED:
                     return Result(code=_service_contract.COMMAND_FAILED, message="Stop the running Legion service before registering login start")
-            if status is ServiceStatus.OUTDATED:
-                stopped = self._stop_login(service)
+            if restart:
+                stopped = self.client.stop() if status is ServiceStatus.NOT_REGISTERED else self._stop_login(service)
                 if stopped.code != 0:
                     return stopped
+            taken = self.client.port_problem()
             service.register()
+            if not taken:
+                return Result(code=0, message="Legion service registered to start at login")
         except ValueError:
-            return Result(code=_service_contract.COMMAND_FAILED, message="The login manager cannot store the Legion service command. Check the home and Python paths.")
+            return Result(code=failure_code, message="The login manager cannot store the Legion service command. Check the home and Python paths.")
         except ServiceError:
-            return Result(code=_service_contract.COMMAND_FAILED, message="Legion service could not be registered to start at login")
-        return Result(code=0, message="Legion service registered to start at login")
+            if failure_code == _service_contract.CHECK_UNAVAILABLE and isinstance(health := self.client.health(), Health) and installed_service_outdated(health.version, version("legion")):
+                return Result(code=failure_code, message=_service_contract.MANUAL_RESTART)
+        return Result(code=failure_code, message=taken or "Legion service could not be registered to start at login")
+
+    def restart_port(self) -> str | None:
+        status = self._login_status()
+        if status is ServiceStatus.NOT_REGISTERED or (status is None and self.folder.held()):
+            return _service_contract.MANUAL_RESTART
+        if status is None or self._stop_login().code:
+            return self.client.port_problem() or _service_contract.PORT_UNCONFIRMED
+        return self.client.port_problem() if self.register().code else None
 
     def stop(self) -> Result:
         self.folder.check()
@@ -88,7 +108,7 @@ class HostCommands:
             (service if service is not None else self.service()).stop()
         except (ServiceError, ValueError):
             return Result(code=_service_contract.COMMAND_FAILED, message="Legion service login stop could not be confirmed")
-        stopped = self._finish_shutdown(was_running)
+        stopped = self._confirm_stopped(was_running)
         if stopped is ALREADY_STOPPED:
             return Result(code=0, message="skip: Legion service (already stopped, any pending restart is cancelled)")
         return stopped
@@ -108,7 +128,7 @@ class HostCommands:
                 if was_running and not self.folder.held():
                     return Result(code=_service_contract.COMMAND_FAILED, message="Legion service stopped but could not be removed from login start")
                 return Result(code=_service_contract.COMMAND_FAILED, message="Legion service could not be removed from login start")
-            stopped = self._finish_shutdown(was_running)
+            stopped = self._confirm_stopped(was_running)
             if stopped.code == 0 and removed:
                 return Result(code=0, message="Legion service removed from login start")
         if stopped.code != 0:
@@ -117,7 +137,7 @@ class HostCommands:
             return Result(code=0, message="Legion service stopped (login entry already removed)")
         return Result(code=0, message="skip: Legion service login entry (already removed)")
 
-    def _finish_shutdown(self, was_running: bool) -> Result:
+    def _confirm_stopped(self, was_running: bool) -> Result:
         if self.folder.held():
             return Result(code=_service_contract.COMMAND_FAILED, message="Legion service did not stop in time")
         return STOPPED if was_running else ALREADY_STOPPED

@@ -1,8 +1,8 @@
 {
   "name": "legion",
-  "version": "0.53.0",
+  "version": "0.57.0",
   "description": "Orchestration that keeps every floor in order, so the one in charge only has to nod.",
   "skills": "./skills/",
-  "hooks": "./hooks/hooks.json",
+  "hooks": "./hooks/codex-hooks.json",
   "mcpServers": "./.codex-plugin/mcp.json"
 }

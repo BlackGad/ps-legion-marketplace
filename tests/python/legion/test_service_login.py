@@ -1,6 +1,11 @@
+import json
+import socket
 import sys
+from contextlib import nullcontext
 from datetime import UTC, datetime
+from importlib.metadata import version
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import Mock, call
 
 import httpx
@@ -11,14 +16,19 @@ from filelock import FileLock
 from ps.service import Service, ServiceError, ServiceStatus
 from pydantic import SecretStr
 
-from legion.core._home import repo_key
+from legion.core._home import repo_key, settings_path
 from legion.core import _service_contract
 from legion.cli import main
+from legion.cli import _options_page
+from legion.cli._finished_letters_option import FinishedLettersOption
+from legion.cli._options_page import OptionsPage, Page
 from legion.host import __main__ as cli
 from legion.host import _container
 from legion.host._health import Health
+from legion.host._host_client import HostClient
 from legion.host._service_folder import ServiceFolder
 from legion.host._service_state import ServiceState
+from waiting import eventually
 
 
 @pytest.fixture
@@ -65,6 +75,88 @@ def test_register_starts_a_stopped_host(login: Mock, created: bool, monkeypatch:
     assert login.mock_calls == [call.status(), call.register()]
 
 
+def test_port_change_stops_before_reporting_a_taken_port_then_automatic_starts(
+    login: Mock, paths: ServiceFolder, published_lock: FileLock, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    page = OptionsPage(paths.home, [], Mock(spec=FinishedLettersOption), color=False)
+    monkeypatch.setattr(Page, "read", Mock(side_effect=["49152", ""]))
+    monkeypatch.setattr(Page, "watch", lambda _page, done, **_kwargs: done())
+    login.status.return_value = ServiceStatus.REGISTERED
+    login.stop.side_effect = published_lock.release
+    monkeypatch.setattr(socket, "create_connection", Mock(return_value=nullcontext()))
+    error = "Port 49152 is taken or blocked, so Legion is not running. Choose another port in Options."
+
+    with published_lock:
+        assert page.change_port() == error
+        assert not paths.held()
+        login.stop.assert_called_once()
+        login.register.assert_called_once()
+    assert command("register", monkeypatch, capsys) == (_service_contract.COMMAND_FAILED, error)
+    assert command("status", monkeypatch, capsys) == (1, f"{error}\nStart at login: enabled")
+
+    login.register.side_effect = published_lock.acquire
+    monkeypatch.setattr(HostClient, "health", lambda client: client.folder.read().health)
+    try:
+        assert page.change_port() == "Legion restarted on port 9090."
+        assert login.register.call_count == 3
+    finally:
+        published_lock.release()
+
+
+def test_register_keeps_a_login_entry_for_options_when_the_saved_port_is_taken(
+    login: Mock, paths: ServiceFolder, published_lock: FileLock, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = settings_path(paths.home)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text('{"schemaVersion":1,"agents":[],"service_port":49152}', encoding="utf-8")
+
+    def answer_while_probing(*_args: object, **_kwargs: object) -> nullcontext[None]:
+        assert paths.held()
+        return nullcontext()
+
+    connect = Mock(side_effect=answer_while_probing)
+    monkeypatch.setattr(socket, "create_connection", connect)
+
+    def install_entry() -> None:
+        login.status.return_value = ServiceStatus.REGISTERED
+
+    login.register.side_effect = install_entry
+    error = "Port 49152 is taken or blocked, so Legion is not running. Choose another port in Options."
+    assert command("register", monkeypatch, capsys) == (_service_contract.COMMAND_FAILED, error)
+    login.register.assert_called_once()
+    assert not paths.held()
+
+    connect.side_effect = ConnectionRefusedError
+    monkeypatch.setattr(socket, "socket", Mock(return_value=nullcontext(Mock())))
+    monkeypatch.setattr(Page, "read", Mock(return_value="9090"))
+    monkeypatch.setattr(Page, "watch", lambda _page, done, **_kwargs: done())
+    monkeypatch.setattr(HostClient, "health", lambda client: client.folder.read().health)
+    login.register.side_effect = published_lock.acquire
+    try:
+        assert OptionsPage(paths.home, [], Mock(spec=FinishedLettersOption), color=False).change_port() == "Legion restarted on port 9090."
+        assert paths.held()
+        assert login.register.call_count == 2
+    finally:
+        published_lock.release()
+
+
+@pytest.mark.parametrize("registered", [False, True])
+def test_port_change_reports_manual_restart_or_unconfirmed_start(login: Mock, paths: ServiceFolder, monkeypatch: pytest.MonkeyPatch, registered: bool) -> None:
+    if registered:
+        login.status.return_value = ServiceStatus.REGISTERED
+    monkeypatch.setattr(_options_page, "monotonic", Mock(side_effect=[0, 1, 6]))
+    monkeypatch.setattr(Page, "read", Mock(return_value=""))
+    monkeypatch.setattr(Page, "watch", lambda _page, done, **_kwargs: eventually(done, "Options to reach its confirmation deadline"))
+    result = OptionsPage(paths.home, [], Mock(spec=FinishedLettersOption), color=False).change_port()
+    if registered:
+        assert result == "The port was saved, but Legion couldn't confirm the change. Check service status."
+        login.register.assert_called_once()
+    else:
+        assert result == _service_contract.MANUAL_RESTART
+        login.stop.assert_not_called()
+        login.register.assert_not_called()
+
+
 @pytest.mark.usefixtures("login")
 def test_service_cli_keeps_the_host_result(paths: ServiceFolder, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     code, message = command("status", monkeypatch, capsys)
@@ -77,9 +169,15 @@ def test_login_fence_blocks_register(paths: ServiceFolder, monkeypatch: pytest.M
     factory = Mock(side_effect=AssertionError("test attempted a real login operation"))
     monkeypatch.setattr(_container, "Service", factory)
     result = CliRunner().invoke(main, ["--home", str(paths.home), "service", "register"])
-    assert result.exit_code == 2
+    assert result.exit_code == 11
     assert "could not be registered" in result.output
     factory.assert_not_called()
+
+
+def test_register_reports_unavailable_login_manager(login: Mock, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    login.status.side_effect = ServiceError("login session unavailable")
+    assert command("register", monkeypatch, capsys) == (11, "Legion service could not be registered to start at login")
+    login.register.assert_not_called()
 
 
 def test_container_defines_the_login_entry_for_the_selected_home(paths: ServiceFolder, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -109,6 +207,45 @@ def test_register_leaves_a_running_host_alone(
     with FileLock(paths.lock, preserve_lock_file=True):
         assert command("register", monkeypatch, capsys) == (code, message)
     assert login.mock_calls == [call.status()]
+
+
+@pytest.mark.parametrize("installed", [False, True])
+def test_register_restarts_an_older_service_and_clears_status(
+    login: Mock, paths: ServiceFolder, published_lock: FileLock, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], installed: bool
+) -> None:
+    if installed:
+        (paths.home / "uv-receipt.toml").touch()
+    monkeypatch.setattr(_service_contract, "sys", SimpleNamespace(prefix=str(paths.home)))
+    monkeypatch.setenv("PATH", str(paths.home))
+    login.status.return_value = ServiceStatus.REGISTERED
+    login.stop.side_effect = published_lock.release
+    health = Health(pid=42, started_at=datetime.now(UTC), version="0.1.0", post_available=True, channels=[])
+    monkeypatch.setattr(HostClient, "health", lambda _: health)
+
+    def start() -> None:
+        nonlocal health
+        health = health.model_copy(update={"version": version("legion")})
+
+    login.register.side_effect = start
+    args = ["--home", str(paths.home), "status", "--json"]
+    with published_lock:
+        before = CliRunner().invoke(main, args)
+        assert before.exit_code == 0, before.output
+        issues = json.loads(before.output)["data"]["issues"]
+        if installed:
+            [issue] = issues
+            assert issue["code"] == "service.outdated"
+            assert command("register", monkeypatch, capsys) == (0, "Legion service registered to start at login")
+            login.stop.assert_called_once()
+            login.register.assert_called_once()
+        else:
+            assert issues == []
+            assert command("register", monkeypatch, capsys) == (0, "skip: Legion service login entry (already registered)")
+            login.stop.assert_not_called()
+            login.register.assert_not_called()
+    after = CliRunner().invoke(main, args)
+    assert after.exit_code == 0, after.output
+    assert json.loads(after.output)["data"]["issues"] == []
 
 
 @pytest.mark.parametrize(

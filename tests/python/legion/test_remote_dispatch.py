@@ -16,15 +16,38 @@ from typing import Any
 import psutil
 import pytest
 from click.testing import CliRunner, Result
-from dispatch_fakes import reserve
+from dispatch_fakes import external_dispatch, reserve
 from fake_cli import (
     MARKETPLACE,
     PLUGIN,
     plugin_root,
 )
-from launch_fakes import authorize
+from launch_fakes import authorize, fixture_caller
+from legion.cli import main
+from legion.core import _home, _plugin, _stop_event
+from legion.core._lifetime import administrator
+from legion.services.context._pack import build_member_pack
+from legion.services.dispatch import (
+    CollectResult,
+    DispatchError,
+    Request,
+    _attachments,
+    _exchange,
+    _journal,
+    _remote_run,
+    _runner,
+    _target_git,
+    collect,
+    progress,
+    run_dispatch,
+    start,
+    wait,
+)
+from legion.services.limits import _pool
+from legion.services.sessions._session_store import SessionStore
+from legion.services.stores import Stores
+from legion.services.workers import _remote
 from mcp_protocol_fake import Connection
-from strategy_fixtures import write_orchestrated_scaffold
 from ssh_fake import (
     SYSTEM,
     Workers,
@@ -32,29 +55,7 @@ from ssh_fake import (
     windows_executable,
     write_copilot_shim,
 )
-
-from legion.cli import main
-from legion.core import _home, _plugin, _stop_event
-from legion.core._pack import build_member_pack
-from legion.services.dispatch import (
-    CollectResult,
-    DispatchError,
-    Request,
-    _attachments,
-    _target_git,
-    _exchange,
-    _journal,
-    _remote_run,
-    _runner,
-    collect,
-    progress,
-    run_dispatch,
-    start,
-    wait,
-)
-from legion.core._lifetime import administrator
-from legion.services.limits import _pool
-from legion.services.workers import _remote
+from strategy_fixtures import write_orchestrated_scaffold
 from waiting import WaitTimeoutError, eventually
 
 ID = "task-1"
@@ -238,6 +239,7 @@ class Bench:
                 launch={
                     "worker": WORKER,
                     "identity": IDENTITY,
+                    "os": SYSTEM,
                     "run_token": TOKEN,
                     "remote": "pending",
                     "fingerprint": [tool, None, f"worker:{IDENTITY}:{ACCOUNT}"],
@@ -252,7 +254,7 @@ class Bench:
             snapshot.reserved = True
 
     def collect(self) -> CollectResult:
-        return collect(self.home, ID)
+        return collect(Stores(self.home), ID, fixture_caller(self.home))
 
     def collect_cli(self, *options: str) -> Result:
         return self.cli("mcp", "dispatch", "-p", "action", "collect", "-p", "id", ID, *options)
@@ -311,7 +313,7 @@ def bench(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPa
     for root, placement in [(home, {"worker": WORKER}), (worker_home, {"configDir": f"~/.legion/agents/{ACCOUNT}"})]:
         settings = _home.settings_path(root)
         settings.parent.mkdir(parents=True, exist_ok=True)
-        payload = {"schemaVersion": 1, "agents": [{"id": ACCOUNT, "tool": "claude", **placement}], "channels": []}
+        payload = {"schemaVersion": 1, "agents": [{"id": ACCOUNT, "tool": "claude", **placement}]}
         if root == home:
             payload["workers"] = [{"id": WORKER, "identity": IDENTITY, "os": SYSTEM}]
         settings.write_text(json.dumps(payload), encoding="utf-8")
@@ -511,11 +513,11 @@ def test_limits_of_a_replaced_worker_is_unknown(bench: Bench, blocked: bool) -> 
 
 @pytest.mark.integration
 def test_remote_dispatch_wait_collect_and_close(bench: Bench, monkeypatch: pytest.MonkeyPatch) -> None:
-    plan_requests: list[dict[str, str]] = []
+    plan_requests: list[dict[str, object]] = []
     real_run = subprocess.run
 
     def record_plan_request(command: list[str], **kwargs: Any) -> subprocess.CompletedProcess[Any]:
-        if str(command[-1]).endswith("plan.py"):
+        if str(command[-1]).endswith("member.py"):
             plan_requests.append(json.loads(kwargs["input"]))
         return real_run(command, **kwargs)
 
@@ -528,18 +530,19 @@ def test_remote_dispatch_wait_collect_and_close(bench: Bench, monkeypatch: pytes
     request = Request(
         id=ID,
         intent=INTENT,
+        kind="build",
+        task="Verify remote dispatch",
         account=ACCOUNT,
-        mode="build",
         brief=output / "brief.md",
         report=output / "report.md",
         repo=bench.home / "repo",
         worktree=worktree,
         attachments=[attachment],
     )
-    receipt = start(bench.home, request)
+    receipt = start(Stores(bench.home), request, fixture_caller(bench.home))
     (plan_request,) = plan_requests
-    assert Path(plan_request["run"]).parent == bench.run.parent
-    assert Path(plan_request["run"]) == Path(plan_request["brief"]).parent
+    run = bench.run.with_name(json.loads(bench.row()["launch"])["run_token"])
+    assert plan_request == {"call": "start", "run": str(run), "model": None, "resume": None, "options": {"mode": "Full access"}, "writable": None, "readable": None}
     assert receipt.guest_check_pending
     waited = bench.cli("wait", ID, "--timeout", "45")
     assert waited.exit_code == 0, waited.output
@@ -578,11 +581,11 @@ def test_remote_dispatch_wait_collect_and_close(bench: Bench, monkeypatch: pytes
         connection.close()
 
     calls = bench.verbs()
-    assert start(bench.home, request).skip
+    assert start(Stores(bench.home), request, fixture_caller(bench.home)).skip
     assert bench.verbs() == calls
     assert bench.row()["session_id"] == SESSION
     resumed = request.model_copy(update={"id": "resumed", "resume": ID, "report": output / "resumed.md"})
-    assert not start(bench.home, resumed).skip
+    assert not start(Stores(bench.home), resumed, fixture_caller(bench.home)).skip
     waited = bench.cli("wait", "resumed", "--timeout", "45")
     assert waited.exit_code == 0, waited.output
     row = _journal.get(bench.home, "resumed")
@@ -600,7 +603,7 @@ def test_remote_dispatch_wait_collect_and_close(bench: Bench, monkeypatch: pytes
         DispatchError,
         match=rf"^cannot resume {ID}; the worker checkout path changed\. Start a fresh dispatch with a new id\.$",
     ):
-        start(bench.home, moved_resume)
+        start(Stores(bench.home), moved_resume, fixture_caller(bench.home))
     assert _journal.get(bench.home, "moved-resume") is None
 
 
@@ -614,15 +617,16 @@ def test_wait_returns_the_remote_claude_response_when_no_report_was_written(benc
     request = Request(
         id=ID,
         intent=INTENT,
+        kind="build",
+        task="Verify remote dispatch",
         account=ACCOUNT,
-        mode="build",
         brief=output / "brief.md",
         report=output / "report.md",
         repo=bench.home / "repo",
         worktree=worktree,
         attachments=[attachment],
     )
-    receipt = start(bench.home, request)
+    receipt = start(Stores(bench.home), request, fixture_caller(bench.home))
     assert receipt.runner_pid is not None
     try:
         outcome = wait(bench.home, ID, 45)
@@ -644,9 +648,11 @@ def test_admission_refuses_an_existing_remote_stream_tail(bench: Bench, suffix: 
     output = worktree / ".legion/temp"
     tail = output / f"report.md{suffix}"
     tail.write_bytes(b"existing evidence")
-    request = Request(id=ID, account=ACCOUNT, mode="build", brief=output / "brief.md", report=output / "report.md", repo=bench.home / "repo", worktree=worktree, intent=INTENT)
+    request = Request(
+        id=ID, account=ACCOUNT, brief=output / "brief.md", report=output / "report.md", repo=bench.home / "repo", worktree=worktree, intent=INTENT, kind="build", task="Verify remote dispatch"
+    )
     with pytest.raises(DispatchError, match="output exists") as refused:
-        start(bench.home, request)
+        start(Stores(bench.home), request, fixture_caller(bench.home))
     assert str(tail) in str(refused.value)
     assert tail.read_bytes() == b"existing evidence"
     assert _journal.get(bench.home, ID) is None
@@ -659,11 +665,11 @@ def test_limit_probe_blocks_before_staging(bench: Bench, model: str | None) -> N
     if model is None:
         (bench.worker_home / ".legion/agents" / ACCOUNT / "blocked").touch()
     bench.reserve(model=model)
-    assert run_dispatch(bench.home, ID) == 1
+    assert run_dispatch(SessionStore(bench.home), ID) == 1
     assert bench.verbs() == ["probe"]
     assert "limit reached on claude-a" in bench.row()["reason"]
     assert bench.row()["state"] == "failed"
-    assert _journal.unsettled(bench.home) == []
+    assert _journal.unsettled(bench.home, account="claude-a") == []
 
 
 @pytest.mark.integration
@@ -690,8 +696,12 @@ def test_copilot_admission_checks_worker_placement(bench: Bench, system: str) ->
     (bench.worker_home.parent / "legion.py").write_text(f"import json, sys\nprint(json.dumps({replies!r}[sys.argv[2]]))\n", encoding="utf-8")
     worktree = bench.home / "wt"
     output = worktree / ".legion/temp"
-    request = Request(id=ID, account=ACCOUNT, mode="build", brief=output / "brief.md", report=output / "report.md", repo=bench.home / "repo", worktree=worktree, intent=INTENT)
-    assert not start(bench.home, request).skip
+    request = Request(
+        id=ID, account=ACCOUNT, brief=output / "brief.md", report=output / "report.md", repo=bench.home / "repo", worktree=worktree, intent=INTENT, kind="build", task="Verify remote dispatch"
+    )
+    # Leave the runner pending so its probe cannot enter the admission log.
+    with external_dispatch("spawner", f"started {os.getpid()}"):
+        assert not start(Stores(bench.home), request, fixture_caller(bench.home)).skip
     assert bench.verbs() == ["hello", "versions", "account"]
     launch = json.loads(bench.row()["launch"])
     assert f"--add-dir={run_root / launch['run_token']}" in launch["args"]
@@ -721,9 +731,11 @@ def test_copilot_admission_refuses_old_or_missing_worker_version(bench: Bench, v
         (bench.worker_home.parent / "copilot-version").write_text(version, encoding="ascii")
     worktree = bench.home / "wt"
     output = worktree / ".legion/temp"
-    request = Request(id=ID, account=ACCOUNT, mode="build", brief=output / "brief.md", report=output / "report.md", repo=bench.home / "repo", worktree=worktree, intent=INTENT)
+    request = Request(
+        id=ID, account=ACCOUNT, brief=output / "brief.md", report=output / "report.md", repo=bench.home / "repo", worktree=worktree, intent=INTENT, kind="build", task="Verify remote dispatch"
+    )
     with pytest.raises(DispatchError) as refused:
-        start(bench.home, request)
+        start(Stores(bench.home), request, fixture_caller(bench.home))
     assert str(refused.value) == reason
     assert _journal.get(bench.home, ID) is None
     assert bench.verbs() == ["hello", "versions"]
@@ -747,7 +759,7 @@ def test_copilot_login_refusals_precede_quota_and_staging(bench: Bench, copilot_
     assert selected is not None
     assert _pool.enroll_identity(bench.home, *selected, ("github.com", "sample-user"))
     bench.reserve(tool="copilot")
-    assert run_dispatch(bench.home, ID) == 1
+    assert run_dispatch(SessionStore(bench.home), ID) == 1
     assert reason in bench.row()["reason"]
     assert f"legion account signin {ACCOUNT}" in bench.row()["reason"]
     assert bench.verbs() == ["probe"]
@@ -774,14 +786,14 @@ def test_copilot_reopen_refuses_a_missing_worker_session(bench: Bench, copilot_w
 def test_failed_stage_keeps_cleanup_without_starting(bench: Bench) -> None:
     bench.workers.mark("drop-reply-stage")
     bench.reserve()
-    assert run_dispatch(bench.home, ID) == 1
+    assert run_dispatch(SessionStore(bench.home), ID) == 1
     assert bench.verbs() == ["probe", "stage"]
     assert bench.row()["state"] == "failed"
     assert bench.row()["reason"] == f"Could not send inputs to worker {WORKER}: cannot connect."
     assert json.loads(bench.row()["launch"])["remote"] == "cleanup"
     assert bench.collect().message == f"skip: dispatch {ID} (failed)"
     assert bench.verbs() == ["probe", "stage", "discard"]
-    assert _journal.unsettled(bench.home) == []
+    assert _journal.unsettled(bench.home, account="claude-a") == []
     assert not bench.run.exists()
 
 
@@ -790,7 +802,7 @@ def test_lost_start_request_is_not_retried(bench: Bench) -> None:
     bench.workers.mark("drop-request-start")
     bench.reserve()
     clock = iter([0.0, 900.0])
-    assert run_dispatch(bench.home, ID, monotonic=lambda: next(clock)) == 0
+    assert run_dispatch(SessionStore(bench.home), ID, monotonic=lambda: next(clock)) == 0
     assert bench.verbs() == ["probe", "stage", "start"]
     assert bench.remote.state() == "staged"
     waited = wait(bench.home, ID, 0).lines[0]
@@ -819,16 +831,16 @@ def test_lost_start_reply_still_imports_checked_commit_and_attachment(bench: Ben
     request = Request(
         id=ID,
         intent=INTENT,
+        kind="build",
         repo=bench.home / "repo",
         worktree=worktree,
         brief=temp / "brief.md",
         report=temp / "report.md",
         task="Build with an attachment",
         account=ACCOUNT,
-        mode="build",
         attachments=[attachment],
     )
-    receipt = start(bench.home, request)
+    receipt = start(Stores(bench.home), request, fixture_caller(bench.home))
     assert receipt.guest_check_pending
     assert receipt.runner_pid is not None
     try:
@@ -843,7 +855,7 @@ def test_lost_start_reply_still_imports_checked_commit_and_attachment(bench: Ben
     assert bench.verbs().count("start") == 1
     assert bench.verbs()[-2:] == ["result", "discard"]
     assert bench.row()["state"] == "done"
-    assert _journal.unsettled(bench.home) == []
+    assert _journal.unsettled(bench.home, account="claude-a") == []
     assert (bench.home / "wt/result.txt").read_text(encoding="utf-8") == "attachment contents"
     assert (temp / "report.md").read_text(encoding="utf-8").endswith("brief contents + attachment contents")
     assert _target_git.capture(bench.home / "wt").commit != json.loads(bench.row()["launch"])["commit"]
@@ -855,7 +867,7 @@ def test_silent_run_can_be_collected_later(bench: Bench) -> None:
     bench.reserve("hold")
     now = time.monotonic()
     clock = iter([now, now, now + 900])
-    assert run_dispatch(bench.home, ID, monotonic=lambda: next(clock)) == 0
+    assert run_dispatch(SessionStore(bench.home), ID, monotonic=lambda: next(clock)) == 0
     assert bench.row()["state"] == "lost"
     assert json.loads(bench.row()["launch"])["remote"] == "pending"
     assert not (bench.home / "wt/result.txt").exists()
@@ -876,11 +888,14 @@ def test_silent_run_can_be_collected_later(bench: Bench) -> None:
         assert bench.remote.state() == reply
     (bench.run / "release").touch()
     bench.wait_for(bench.run / "result/result.json")
+    deploy = bench.cli("remote", "deploy", WORKER)
+    assert deploy.exit_code == 1
+    assert f"worker {WORKER} has runs to settle: {ID}; collect them, then run this again." in deploy.output
     assert bench.collect().message == f"collected: dispatch {ID}"
     assert bench.row()["state"] == "done"
     assert bench.row()["session_id"] is None
     assert "collected later" in bench.row()["reason"]
-    assert _journal.unsettled(bench.home) == []
+    assert _journal.unsettled(bench.home, account="claude-a") == []
 
 
 def test_state_deadline_applies_before_checking_config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -922,7 +937,7 @@ def test_stop_collects_only_when_the_worker_confirms_the_seal(bench: Bench, seal
     if not sealed:
         bench.workers.mark("drop-request-start")
     with ThreadPoolExecutor(max_workers=1) as executor:
-        runner = executor.submit(run_dispatch, bench.home, ID)
+        runner = executor.submit(run_dispatch, SessionStore(bench.home), ID)
         try:
             if sealed:
                 bench.wait_for(bench.run / "progress.log", "member output")
@@ -973,11 +988,11 @@ def test_stop_wins_over_a_successful_build_seal(bench: Bench, monkeypatch: pytes
         bench.workers.mark("drop-request-stop")
     bench.reserve("hold")
     with ThreadPoolExecutor(max_workers=1) as executor:
-        runner = executor.submit(run_dispatch, bench.home, ID)
+        runner = executor.submit(run_dispatch, SessionStore(bench.home), ID)
         try:
             bench.wait_for(bench.run / "progress.log", "member output")
             if timing == "before-collection":
-                assert run_dispatch(bench.home, ID) == 0
+                assert run_dispatch(SessionStore(bench.home), ID) == 0
                 assert bench.verbs().count("start") == 1
             (bench.run / "release").touch()
             if timing != "during-import":
@@ -997,4 +1012,4 @@ def test_stop_wins_over_a_successful_build_seal(bench: Bench, monkeypatch: pytes
     worktree = bench.home / "wt"
     assert (worktree / ".legion/temp/report.md").is_file()
     assert not (worktree / "result.txt").exists()
-    assert _journal.unsettled(bench.home) == []
+    assert _journal.unsettled(bench.home, account="claude-a") == []

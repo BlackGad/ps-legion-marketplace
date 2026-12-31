@@ -1,5 +1,4 @@
 import os
-import re
 import shutil
 from pathlib import Path
 from typing import Literal, Optional
@@ -10,43 +9,36 @@ from legion.core import _validate
 from legion.core._atomic_write import atomic_write_bytes
 from legion.core._home import (
     REQUIRED_FILES,
-    check_guardian_id,
-    guardian_profile,
-    owner_path_safe,
-    resolve_directory,
-    same_path,
 )
-from legion.core._launch_record import (
-    LAUNCH_ID,
-    GuardianLaunch,
-    is_member,
-    read_guardian_launch,
-    read_registered_guardian_launch,
-)
+from legion.core._launch_record import GuardianLaunch
+from legion.core._place import find_place
 from legion.core._plugin import PLUGIN_ROOT
 from legion.core._run import run_command
-from legion.core._settings_models import ToolDescriptor
-from legion.core._stop_event import guardian_registration
 from legion.core._text import (
     OVERRIDES_HEADING,
     RULES_FILE_CHOICE,
     decode_text,
     encode_text,
-    outside_fences,
+    imports_rules,
 )
+from legion.services.context._context import read_prompt, required_reads
+from legion.services.sessions._launch_session import current_guardian_launch
+from legion.services.sessions._session_removed import SessionRemovedError
+from legion.services.sessions._session_store import SessionStore
+from legion.services.stores import Stores
 
 PROJECT_FILE = Path(".legion/configuration/project.json")
+REV_PARSE_SECONDS = 5
+MISSING_REPOSITORY_SETUP = "This folder has no usable .legion setup. In a Git repository, legion repository setup creates it."
 GENERATED_FILES = (
     *REQUIRED_FILES,
     "scripts/check-task.ps1",
-    "state/handoff/.gitkeep",
     "state/history/.gitkeep",
 )
 SCAFFOLD_FOLDERS = ("docs/plans", "temp")
 RULES_HEADING = "## legion orchestration"
 SHARED_IGNORE_LINES = (".legion/temp/", ".legion/docs/")
 EXCLUDE_LINE = ".legion/"
-GUARDIAN_FILE = ".legion/guardian"
 EDITS_FILE = ".legion/configuration/repository-edits.json"
 RepositoryMode = Literal["none", "Private", "Shared"]
 
@@ -67,7 +59,7 @@ class RepositoryEdits(BaseModel):
 
 def repository_edits(repo: Path) -> RepositoryEdits:
     path = repo / EDITS_FILE
-    _no_links(repo, path)
+    refuse_links(repo, path)
     try:
         return RepositoryEdits.model_validate_json(read_optional(path)) if path.exists() else RepositoryEdits()
     except ValueError:
@@ -75,9 +67,9 @@ def repository_edits(repo: Path) -> RepositoryEdits:
 
 
 def exclude_path(repo: Path) -> Path:
-    name = git(repo, "rev-parse", "--git-path", "info/exclude", failure="Cannot find the repository exclude file").strip()
+    name = git(repo, "rev-parse", "--git-path", "info/exclude", failure="Cannot find the repository exclude file", timeout=REV_PARSE_SECONDS).strip()
     path = Path(os.path.normpath(repo / name))
-    _no_links(path.parent.parent, path)
+    refuse_links(path.parent.parent, path)
     return path
 
 
@@ -88,8 +80,8 @@ def contained_file(repo: Path, name: str) -> Path:
     return path
 
 
-def git(repo: Path, *arguments: str, failure: str) -> str:
-    result = run_command("git", ["--literal-pathspecs", "-C", str(repo), *arguments])
+def git(repo: Path, *arguments: str, failure: str, timeout: float | None = None) -> str:
+    result = run_command("git", ["--literal-pathspecs", "-C", str(repo), *arguments], timeout=timeout)
     if result.exit_code:
         raise RepositoryError(failure)
     return result.output
@@ -118,7 +110,7 @@ def write_text(path: Path, text: str) -> None:
         path.write_bytes(text.encode("utf-8"))
 
 
-def _no_links(root: Path, path: Path) -> None:
+def refuse_links(root: Path, path: Path) -> None:
     # A lexical walk is needed: resolve() would hide the link that redirects a write.
     # Path's stdlib predicates cover both symlinks and Windows junctions.
     for current in (path, *path.parents):
@@ -131,14 +123,14 @@ def _no_links(root: Path, path: Path) -> None:
 
 def _check_links(repo: Path, destinations: list[Path], exclude: Optional[Path]) -> None:
     for destination in destinations:
-        _no_links(repo, destination)
+        refuse_links(repo, destination)
     # In a linked worktree the exclude file lives outside the code tree.
     if exclude:
-        _no_links(exclude.parent.parent, exclude)
+        refuse_links(exclude.parent.parent, exclude)
 
 
 def rules_files() -> set[tuple[str, str | None]]:
-    return {(name, tool.hooks.import_prefix) for tool in _validate.load_descriptors(ToolDescriptor, "tool.json") if (name := tool.hooks.rules_file)}
+    return {(name, tool.hooks.import_prefix) for tool in _validate.load_descriptors() if (name := tool.hooks.rules_file)}
 
 
 def _rules_name(repo: Path, requested: Optional[str]) -> Optional[str]:
@@ -152,10 +144,10 @@ def _rules_name(repo: Path, requested: Optional[str]) -> Optional[str]:
     for name, prefix in formats:
         if name not in present:
             continue
-        _no_links(repo, repo / name)
-        visible = "\n".join(outside_fences(read_optional(repo / name).splitlines()).values())
+        refuse_links(repo, repo / name)
+        text = read_optional(repo / name)
         for target in present:
-            if prefix and target != name and re.search(rf"(?<!\w){re.escape(prefix + target)}(?![\w/\\-]|\.\w)", visible):
+            if prefix and target != name and imports_rules(text, prefix, target):
                 imports.add((name, target))
     if len(targets := {target for _, target in imports}) == 1 and len(imports) == len(present) - 1:
         return targets.pop()
@@ -185,72 +177,38 @@ def _add_ignore(path: Path, lines: tuple[str, ...]) -> ExternalEdit | None:
     return _append(path, read_optional(path), "\n".join(missing) + "\n")
 
 
-def _guardian_path(repo: Path) -> Path:
-    path = repo / GUARDIAN_FILE
-    if not owner_path_safe(path, repo):
-        raise RepositoryError(f"{GUARDIAN_FILE} is linked; use a real file and folder")
-    if path.exists() and not path.is_file():
-        raise RepositoryError(f"{GUARDIAN_FILE} must be a file")
-    return path
-
-
-def check_guardian_untracked(repo: Path) -> None:
-    legion = (repo / GUARDIAN_FILE).parent
-    failure = f"Cannot check if Git tracks {GUARDIAN_FILE}"
-    if git(repo, "ls-files", "--", GUARDIAN_FILE, failure=failure) or ((legion / ".git").exists() and git(legion, "ls-files", "--", "guardian", failure=failure)):
-        raise RepositoryError(f"{GUARDIAN_FILE} is tracked; remove it from Git first")
-
-
-def read_guardian(repo: Path, home: Path) -> str | None:
-    path = _guardian_path(repo)
-    if not path.is_file():
-        return None
-    try:
-        guardian = path.read_text(encoding="utf-8").removesuffix("\n")
-        return guardian if guardian and guardian_profile(home, guardian).is_file() else None
-    except ValueError as error:
-        raise RepositoryError(f"{GUARDIAN_FILE}: {error}") from None
-
-
-def requesting_launch_id() -> str:
-    return "" if is_member(os.environ) else os.environ.get(LAUNCH_ID, "")
-
-
-def require_registered_guardian(home: Path, tool: str, *, launch_id: str | None = None) -> GuardianLaunch:
-    identifier = requesting_launch_id() if launch_id is None else launch_id
-    registration = None if is_member(os.environ) else guardian_registration(home, identifier)
-    if registration is not None:
-        _, registered_tool, guardian, key = registration
-        launch = read_registered_guardian_launch(home, identifier, guardian, key)
-        if launch is not None and launch.tool == registered_tool:
-            return launch
-    raise RepositoryError(f"{tool} needs a Guardian launch; open this repository through Legion")
-
-
-def require_guardian(repo: Path, home: Path) -> GuardianLaunch:
-    # The launch receipt proves the caller is a Guardian launched for this repository.
-    launch = read_guardian_launch(home, requesting_launch_id())
-    if launch is None or not same_path(launch.repo, resolve_directory(repo)):
-        raise RepositoryError(f"open this repository through Legion: no Guardian launch for {repo}")
+def require_launch(launch: GuardianLaunch | None, place: Path | None = None) -> GuardianLaunch:
+    if launch is None:
+        message = f"no Guardian launch for {place}" if place is not None else "no Guardian launch"
+        raise RepositoryError(f"{message}. Pass your call ID as `session`. If you lost it, call `overseer` with your short session ID to continue the same session and read its handoff.")
     return launch
 
 
-def write_guardian(repo: Path, guardian: str) -> list[str]:
-    check_guardian_id(guardian)
-    path = _guardian_path(repo)
-    check_guardian_untracked(repo)
-    if not (repo / PROJECT_FILE).is_file():
-        raise RepositoryError("Set up this repository before assigning a Guardian")
-    private = (path.parent / ".git").exists()
-    owner = path.parent if private else repo
-    pattern = f"/{path.name}" if private else GUARDIAN_FILE
-    lines: list[str] = []
-    if _add_ignore(exclude_path(owner), (pattern,)) is None:
-        lines.append("skip: guardian ignore (already done)")
-    data = f"{guardian}\n".encode()
-    if not path.is_file() or path.read_bytes() != data:
-        atomic_write_bytes(path, data)
-    return lines
+def recheck_launch(sessions: SessionStore, launch: GuardianLaunch, place: Path | None) -> GuardianLaunch:
+    try:
+        if launch.open_chat:
+            if sessions.session_removed(launch.session_id):
+                raise SessionRemovedError(launch.session_id)
+            return launch
+        current = current_guardian_launch(sessions, launch)
+    except ValueError as error:
+        raise RepositoryError(str(error)) from None
+    return require_launch(current, place)
+
+
+def require_guardian(repo: Path | None, stores: Stores, caller: GuardianLaunch | None) -> GuardianLaunch:
+    launch = recheck_launch(stores.sessions, require_launch(caller, repo), repo)
+    require_context(repo, stores, launch)
+    return launch
+
+
+def require_context(repo: Path | None, stores: Stores, launch: GuardianLaunch) -> None:
+    try:
+        calls = required_reads(stores, launch, [find_place(repo, stores.home)] if repo is not None else [])
+    except ValueError as error:
+        raise RepositoryError(str(error)) from None
+    if calls:
+        raise RepositoryError(read_prompt(calls))
 
 
 def _has_rules(path: Path) -> bool:
@@ -340,7 +298,6 @@ def _scaffold(legion: Path, mode: str, rules: Optional[str], gate: Optional[str]
     create("configuration/project.json", reference("project-template.json"))
     create("configuration/workflow.md", _workflow(rules, has_gate, mode == "private"))
     create("scripts/index.md", _index(has_gate, gate if matches_gate else None))
-    create("state/handoff/.gitkeep", "")
     create("state/history/.gitkeep", "")
     for folder in SCAFFOLD_FOLDERS:
         (legion / folder).mkdir(parents=True, exist_ok=True)
@@ -399,10 +356,10 @@ def _check_shared_ignore(repo: Path, paths: list[Path]) -> None:
 
 
 def code_root(repo: Path) -> Path:
-    root = git(repo, "rev-parse", "--show-toplevel", failure="Repository setup needs a Git working tree").removesuffix("\n").removesuffix("\r")
+    root = git(repo, "rev-parse", "--show-toplevel", failure="Repository setup needs a Git working tree", timeout=REV_PARSE_SECONDS).removesuffix("\n").removesuffix("\r")
     repo = Path(root).resolve()
     if os.path.normcase(repo.name) == os.path.normcase(".legion"):
-        root = git(repo.parent, "rev-parse", "--show-toplevel", failure="Repository setup needs a Git working tree").removesuffix("\n").removesuffix("\r")
+        root = git(repo.parent, "rev-parse", "--show-toplevel", failure="Repository setup needs a Git working tree", timeout=REV_PARSE_SECONDS).removesuffix("\n").removesuffix("\r")
         repo = Path(root).resolve()
     return repo
 

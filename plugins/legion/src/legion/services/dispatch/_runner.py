@@ -4,8 +4,8 @@ import json
 import os
 import sys
 import time
-from collections.abc import Callable, Mapping
-from contextlib import suppress
+from collections.abc import Callable, Iterator, Mapping
+from contextlib import contextmanager, nullcontext, suppress
 from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
@@ -15,8 +15,9 @@ from typing import IO, Literal, Protocol
 import psutil
 from pydantic import BaseModel
 
-from legion.core import _home, _settings_io, _stop_event
+from legion.core import _stop_event
 from legion.core._detach import DetachError
+from legion.core._launch_record import GuardianLaunch
 from legion.core._settings_io import SettingsError
 from legion.core._settings_models import Agent, parse_worker
 from legion.services.accounts._accounts import get_tool
@@ -28,12 +29,13 @@ from legion.services.dispatch import (
     _journal,
     _local_run,
     _remote_run,
+    _target_git,
 )
 from legion.services.dispatch._admit import (
+    account_and_worker,
     fingerprint,
     matches_launch_account,
     review_unchanged,
-    account_and_worker,
 )
 from legion.services.dispatch._exchange import CollectError
 from legion.services.dispatch._journal import COLLECT_COMMAND, DispatchError
@@ -41,9 +43,9 @@ from legion.services.dispatch._security import SecurityError
 from legion.services.limits import check_account, limit_reached_line
 from legion.services.repository import _guard, _repository
 from legion.services.runs._named_run import RunRefusalError
+from legion.services.sessions._session_store import SessionStore
+from legion.services.stores import Stores
 from legion.services.strategy import _activity
-from legion.services.workers._setup import enrolled_worker
-from legion.services.workers._ssh import WorkerError, require_system
 
 SILENCE_SECONDS = 15 * 60
 
@@ -74,48 +76,47 @@ class Placement(Protocol):
     def progress(self) -> str: ...
 
 
-def _placement(home: Path, id: str, launch: Mapping[str, str], *, recover: bool = False) -> Placement | None:
+def _placement(home: Path, id: str, launch: Mapping[str, str]) -> Placement | None:
     token, selector = launch.get("run_token"), launch.get("worker")
-    if token is None:
+    if token is None or selector is None:
         return None
-    if alias := _journal.recorded_ssh_alias(launch):
-        identity = launch.get("identity")
-        if not identity:
+    if alias := parse_worker(selector)[1]:
+        identity, system = launch.get("identity"), launch.get("os")
+        if not identity or not (system == "windows" or system == "linux" or system == "macos"):
             return None
-        system = launch.get("os")
-        if system == "windows" or system == "linux" or system == "macos":
-            return _remote_run.RemoteRun(alias, identity, token, system)
-        try:
-            enrolled = enrolled_worker(_settings_io.load_or_empty(home, references=False), alias)
-            known = enrolled.os if enrolled else None
-            system = known if recover else require_system(alias, known)
-        except (SettingsError, WorkerError) as error:
-            raise CollectError(str(error)) from None
         return _remote_run.RemoteRun(alias, identity, token, system)
-    if selector is None:
-        # A named exchange can still owe settlement from before host selectors were recorded.
-        if not recover or launch.get("identity") or not (launch.get("remote") or launch.get("remote_outcome")):
-            return None
-        selector = "container" if "engine" in launch else "local"
     if parse_worker(selector)[0] == "container":
         return _contained_run.ContainedRun(home, id)
     resume_session = launch.get("session") if launch.get("resume") else None
     return _local_run.LocalRun(home, token, resume_session=resume_session) if selector == "local" else None
 
 
-def run_dispatch(home: Path, id: str, *, monotonic: Callable[[], float] = time.monotonic) -> int:
-    row = _journal.get(home, id)
+def _retry_startup_journal[T](operation: Callable[[], T], deadline: float) -> T:
+    while True:
+        try:
+            return operation()
+        except DispatchError as error:
+            if str(error) != _journal.BUSY or time.time() >= deadline:
+                raise
+            time.sleep(0.05)  # wait-ok: avoid spinning if SQLite returns busy immediately
+
+
+def run_dispatch(sessions: SessionStore, id: str, *, monotonic: Callable[[], float] = time.monotonic) -> int:
+    home = sessions.home
+    # Before reading the row, use the normal reservation window as the retry budget.
+    row = _retry_startup_journal(lambda: _journal.get(home, id), time.time() + _journal.CLAIM_SECONDS)
     pid = os.getpid()
-    if row is None or not _journal.claim(home, id, pid, psutil.Process(pid).create_time()):
+    claimed = False
+    if row is not None:
+        started = psutil.Process(pid).create_time()
+        claimed = _retry_startup_journal(lambda: _journal.claim(home, id, pid, started), row["claim_by"])
+    if row is None or not claimed:
         print(f"dispatch {id} could not claim the run", file=sys.stderr)
         return 0
     request, launch = json.loads(row["request"]), json.loads(row["launch"])
-    try:
-        placement = _placement(home, id, launch)
-    except CollectError as error:
-        return _finish_exchange(home, id, pid, "failed", str(error))
+    placement = _placement(home, id, launch)
     if placement is not None:
-        return _run_exchange(home, id, pid, request, launch, placement, monotonic)
+        return _run_exchange(sessions, id, pid, request, launch, placement, monotonic)
     return _finish_exchange(home, id, pid, "failed", "the dispatch has no named member run", clear_pending=launch.get("remote") == "pending")
 
 
@@ -128,7 +129,7 @@ def _review_checkout(worktree: Path, commit: str) -> str:
 
 def _probe_member(home: Path, request: Mapping[str, str], placement: Placement, agent: Agent, stop_requested: Callable[[], bool]) -> datetime | None:
     worktree = Path(request["worktree"])
-    placement.prepare(agent, Path(request["repo"]), worktree)
+    placement.prepare(agent, Path(request["repo"]) if request["repo"] is not None else worktree, worktree)
     if agent.provider is not None:
         # A detached supervisor cannot ask the owner to sign in.
         _local_run.foundry_token()
@@ -149,7 +150,16 @@ def _probe_member(home: Path, request: Mapping[str, str], placement: Placement, 
     return reading.reset_at
 
 
-def _run_exchange(home: Path, id: str, pid: int, request: Mapping[str, str], launch: _exchange.Launch, placement: Placement, monotonic: Callable[[], float]) -> int:
+def _run_exchange(
+    sessions: SessionStore,
+    id: str,
+    pid: int,
+    request: Mapping[str, str],
+    launch: _exchange.Launch,
+    placement: Placement,
+    monotonic: Callable[[], float],
+) -> int:
+    home = sessions.home
     account = request["account"]
     changed = f"account {account} changed since dispatch; dispatch again"
 
@@ -169,7 +179,7 @@ def _run_exchange(home: Path, id: str, pid: int, request: Mapping[str, str], lau
         if placement.owes_cleanup_from_probe or staged:
             code = _finish_exchange(home, id, pid, state, reason, settlement_cleanup=True)
             if placement.owes_cleanup_from_probe:
-                _collect_exchange(home, id, pid, placement, stopped)
+                _collect_exchange(sessions, id, pid, placement, stopped)
             return code
         return _finish_exchange(home, id, pid, state, reason, clear_pending=True)
 
@@ -196,7 +206,7 @@ def _run_exchange(home: Path, id: str, pid: int, request: Mapping[str, str], lau
             return non_start("stopped", UPDATE_STOP)
         if error := _stage(home, request, launch, placement, stopped, current_account):
             return refused(error, f"{placement.location}: the member did not start", staged=True)
-        return _wait_exchange(home, id, pid, agent, placement, stop, monotonic)
+        return _wait_exchange(sessions, id, pid, agent, placement, stop, monotonic)
 
 
 # A stop that arrives while staging ends the run as stopped, with the staged inputs owed cleanup.
@@ -204,6 +214,8 @@ def _stage(home: Path, request: Mapping[str, str], launch: _exchange.Launch, pla
     try:
         with _exchange.input_archive(home, request, launch, contained=isinstance(placement, _contained_run.ContainedRun)) as archive:
             placement.stage(home, launch["commit"], archive)
+        if isinstance(placement, _local_run.LocalRun) and "environment" in launch:
+            _target_git.configure_limited_checkout(Path(request["worktree"]), _exchange.local_run_base(home) / placement.token / "repo")
         if stopped():
             return _exchange.AttachmentTransferStoppedError()
         if isinstance(placement, _contained_run.ContainedRun):
@@ -215,15 +227,20 @@ def _stage(home: Path, request: Mapping[str, str], launch: _exchange.Launch, pla
 
 def _finish_exchange(home: Path, id: str, pid: int, state: str, reason: str, *, settlement_cleanup: bool = False, clear_pending: bool = False) -> int:
     print(reason, file=sys.stderr, flush=True)
-    if not _journal.finish(home, id, pid, state, exit_code=None, reason=reason, settlement_cleanup=settlement_cleanup, clear_pending=clear_pending):
+    finished = _retry_startup_journal(
+        lambda: _journal.finish(home, id, pid, state, exit_code=None, reason=reason, settlement_cleanup=settlement_cleanup, clear_pending=clear_pending),
+        time.time() + _journal.CLAIM_SECONDS,
+    )
+    if not finished:
         print(f"dispatch {id} could not record the outcome because the runner no longer holds the claim", file=sys.stderr)
         return 1
     return int(state == "failed")
 
 
-def _collect_exchange(home: Path, id: str, pid: int, placement: Placement, stop_requested: Callable[[], bool]) -> int:
+def _collect_exchange(sessions: SessionStore, id: str, pid: int, placement: Placement, stop_requested: Callable[[], bool]) -> int:
+    home = sessions.home
     try:
-        print(collect_result(home, id, placement, runner_pid=pid, stop_requested=stop_requested), file=sys.stderr, flush=True)
+        print(collect_result(sessions, id, placement, runner_pid=pid, stop_requested=stop_requested), file=sys.stderr, flush=True)
     except (DispatchError, OSError, ValueError) as error:
         reason = " ".join(str(error).split())
         row = _journal.get(home, id)
@@ -237,7 +254,9 @@ def _collect_exchange(home: Path, id: str, pid: int, placement: Placement, stop_
     return (row["exit_code"] or int(row["state"] == "failed")) if row is not None else 1
 
 
-def _wait_exchange(home: Path, id: str, pid: int, agent: Agent, placement: Placement, stop: Event, monotonic: Callable[[], float]) -> int:
+def _wait_exchange(sessions: SessionStore, id: str, pid: int, agent: Agent, placement: Placement, stop: Event, monotonic: Callable[[], float]) -> int:
+    home = sessions.home
+
     def stop_requested() -> bool:
         return stop.is_set() or _stop_event.stop_raised(home, pid=pid)
 
@@ -251,7 +270,7 @@ def _wait_exchange(home: Path, id: str, pid: int, agent: Agent, placement: Place
         except (_contained_run.RuntimeGrantStartError, RunRefusalError) as error:
             state, reason = ("stopped", UPDATE_STOP) if stop_requested() else ("failed", str(error))
             code = _finish_exchange(home, id, pid, state, reason, settlement_cleanup=True)
-            _collect_exchange(home, id, pid, placement, stop_requested)
+            _collect_exchange(sessions, id, pid, placement, stop_requested)
             return code
         except CollectError:
             pass
@@ -267,7 +286,7 @@ def _wait_exchange(home: Path, id: str, pid: int, agent: Agent, placement: Place
             break
         state, seen, deadline = silence_deadline(reply, counter, deadline, now)
         if state == "finished":
-            return _collect_exchange(home, id, pid, placement, stop_requested)
+            return _collect_exchange(sessions, id, pid, placement, stop_requested)
         if state == "lost":
             retry = f"{COLLECT_COMMAND} {id}"
             reason = f"no heartbeat from {placement.location} since {last_beat.isoformat(timespec='seconds')}; {retry} later, or {retry} -p abandon true"
@@ -278,7 +297,7 @@ def _wait_exchange(home: Path, id: str, pid: int, agent: Agent, placement: Place
         stop.wait(min(placement.poll_seconds, deadline - now))
     with suppress(CollectError):
         if placement.stop() == "sealed":
-            return _collect_exchange(home, id, pid, placement, lambda: True)
+            return _collect_exchange(sessions, id, pid, placement, lambda: True)
     return _finish_exchange(home, id, pid, "stopped", f"{UPDATE_STOP}. The member may still run on {placement.location}; {COLLECT_COMMAND} {id} settles it.")
 
 
@@ -301,7 +320,7 @@ def _row(home: Path, id: str) -> _journal.Row:
 
 def progress(home: Path, id: str) -> str:
     launch = json.loads(_row(home, id)["launch"])
-    placement = _placement(home, id, launch, recover=True)
+    placement = _placement(home, id, launch)
     if placement is None:
         raise CollectError(f"dispatch {id} does not use a named member run.")
     if launch.get("remote") is None:
@@ -310,20 +329,22 @@ def progress(home: Path, id: str) -> str:
 
 
 def _settle(
-    home: Path,
+    sessions: SessionStore,
     id: str,
     directory: Path,
     row: _journal.Row,
     placement: Placement,
     *,
-    note: Callable[[str], None],
+    warn: Callable[[str], None] | None = None,
     runner_pid: int | None = None,
+    caller: GuardianLaunch | None = None,
     stop_requested: Callable[[], bool] = lambda: False,
 ) -> str:
+    home = sessions.home
     request, launch = json.loads(row["request"]), json.loads(row["launch"])
     account = request["account"]
 
-    def record(outcome: _exchange.Outcome, stopped: bool) -> bool:
+    def record(outcome: _exchange.Outcome, stopped: bool, note: Callable[[str], None]) -> bool:
         quota = limit_reached_line(account, outcome.reset_at) if outcome.hit else None
         details = ". ".join(part for part in (quota, outcome.failure_reason) if part)
         checkout = _review_checkout(Path(request["worktree"]), launch["commit"]) if row["mode"] == "review" else None
@@ -362,42 +383,65 @@ def _settle(
         note(f"dispatch: collected {id} {state}")
         return True
 
-    return _exchange.settle(home, id, directory, row, receive=placement.result, record=record, discard=placement.discard, stop_requested=stop_requested)
+    importing = _collection_guard(sessions, _journal.project(row), caller=caller, warn=warn)
+    return _exchange.settle(home, id, directory, row, receive=placement.result, importing=importing, record=record, discard=placement.discard, stop_requested=stop_requested)
 
 
-def _repo(row: _journal.Row) -> Path:
-    return _home.resolve_directory(Path(json.loads(row["request"])["repo"]))
+@contextmanager
+def _collection_guard(sessions: SessionStore, repo: Path | None, *, caller: GuardianLaunch | None, warn: Callable[[str], None] | None) -> Iterator[Callable[[str], None]]:
+    if repo is None:
+        if caller is not None:
+            _repository.recheck_launch(sessions, caller, None)
+        yield lambda _what: None
+        return
+    with _guard.guard(repo, timeout=60) as guard:
+        if caller is not None:
+            _repository.recheck_launch(sessions, caller, repo)
+        author = caller.guardian if caller else ""
+
+        def note(what: str) -> None:
+            warning = _activity.note(repo, guard, what, author)
+            if warning and warn is not None:
+                warn(warning)
+
+        yield note
 
 
-def collect_result(home: Path, id: str, placement: Placement, *, runner_pid: int, stop_requested: Callable[[], bool] = lambda: False) -> str:
+def collect_result(sessions: SessionStore, id: str, placement: Placement, *, runner_pid: int, stop_requested: Callable[[], bool] = lambda: False) -> str:
+    home = sessions.home
     with _exchange.settlement_lock(home, id) as directory:
-        repo = _repo(_row(home, id))
-        with _guard.guard(repo, timeout=60) as guard:
-            row = _row(home, id)
-            phase = json.loads(row["launch"]).get("remote")
-            if row["runner_pid"] != runner_pid or (row["state"] != "running" and phase not in (None, "cleanup")):
-                raise DispatchError(f"dispatch {id} changed during collection")
+        row = _row(home, id)
+        phase = json.loads(row["launch"]).get("remote")
+        if row["runner_pid"] != runner_pid or (row["state"] != "running" and phase not in (None, "cleanup")):
+            raise DispatchError(f"dispatch {id} changed during collection")
 
-            def note(what: str) -> None:
-                warning = _activity.note(repo, home, guard, what, "")
-                if warning:
-                    print(f"warning: {' '.join(warning.splitlines())}", file=sys.stderr, flush=True)
+        def warn(warning: str) -> None:
+            print(f"warning: {' '.join(warning.splitlines())}", file=sys.stderr, flush=True)
 
-            return _settle(home, id, directory, row, placement, note=note, runner_pid=runner_pid, stop_requested=stop_requested)
+        return _settle(sessions, id, directory, row, placement, warn=warn, runner_pid=runner_pid, stop_requested=stop_requested)
 
 
-def _abandon(home: Path, id: str, placement: Placement, row: _journal.Row, *, note: Callable[[str], None]) -> str:
+def _abandon(sessions: SessionStore, id: str, placement: Placement, row: _journal.Row, *, caller: GuardianLaunch, warn: Callable[[str], None] | None) -> str:
+    home = sessions.home
     try:
         stopped = placement.stop()
     except CollectError:
         stopped = None
+    repo = _journal.project(row)
+    repo_exists = repo is None or repo.is_dir()
     if stopped == "sealed":
-        raise CollectError(f"dispatch {id} has a result ready; run {COLLECT_COMMAND} {id}")
+        request = json.loads(row["request"])
+        target_exists = repo_exists and Path(request["report"]).parent.is_dir() and (row["mode"] != "build" or Path(request["worktree"]).is_dir())
+        if target_exists:
+            raise CollectError(f"dispatch {id} has a result ready; run {COLLECT_COMMAND} {id}")
+        stopped = None  # Keep the sealed result available for manual recovery.
 
     reason = ". ".join(filter(None, (row["reason"], "abandoned by the owner")))
-    if not _journal.abandon_result(home, id, f"{reason}; {placement.cleanup_label} not confirmed"):
-        raise DispatchError(f"dispatch {id} changed during abandonment")
-    note(f"dispatch: abandoned {id}")
+    # Without the checkout there is no activity log to write.
+    with _collection_guard(sessions, repo, caller=caller, warn=warn) if repo_exists else nullcontext(lambda _what: None) as note:
+        if not _journal.abandon_result(home, id, f"{reason}; {placement.cleanup_label} not confirmed"):
+            raise DispatchError(f"dispatch {id} changed during abandonment")
+        note(f"dispatch: abandoned {id}")
     if stopped is not None:
         try:
             placement.discard()
@@ -410,9 +454,9 @@ def _abandon(home: Path, id: str, placement: Placement, row: _journal.Row, *, no
     return f"abandoned: dispatch {id}; {placement.cleanup_label} not confirmed"
 
 
-def collect(home: Path, id: str, *, abandon: bool = False, warn: Callable[[str], None] | None = None) -> CollectResult:
+def collect(stores: Stores, id: str, caller: GuardianLaunch | None, *, abandon: bool = False, warn: Callable[[str], None] | None = None) -> CollectResult:
     try:
-        return _collect(home, id, abandon=abandon, warn=warn)
+        return _collect(stores, id, caller, abandon=abandon, warn=warn)
     except CollectError as error:
         if error.exit_code == 4:
             return CollectResult(state="unreachable", message=str(error))
@@ -421,16 +465,18 @@ def collect(home: Path, id: str, *, abandon: bool = False, warn: Callable[[str],
         raise
 
 
-def _collect(home: Path, id: str, *, abandon: bool, warn: Callable[[str], None] | None) -> CollectResult:
+def _collect(stores: Stores, id: str, caller: GuardianLaunch | None, *, abandon: bool, warn: Callable[[str], None] | None) -> CollectResult:
+    home = stores.home
     with _exchange.settlement_lock(home, id, active_on_busy=True) as directory:
-        repo = _repo(_row(home, id))
-        with _guard.guard(repo):
-            _repository.require_guardian(repo, home)
-            _journal.reconcile(home, recover_contained=False, dispatch_id=id)
-            row = _row(home, id)
+        repo = _journal.project(_row(home, id))
+        # An abandoned run can outlive its checkout.
+        guardian = _repository.require_guardian(None if abandon and repo is not None and not repo.is_dir() else repo, stores, caller)
+        _journal.retry_attachment_cleanup(home)
+        _journal.reconcile(home, recover_contained=False, dispatch_id=id)
+        row = _row(home, id)
         launch = json.loads(row["launch"])
         phase = launch.get("remote")
-        placement = _placement(home, id, launch, recover=True)
+        placement = _placement(home, id, launch)
         if placement is None:
             raise CollectError(f"dispatch {id} does not use a named member run.")
         running = f"dispatch {id} is still running on {placement.location}; try again later."
@@ -447,14 +493,6 @@ def _collect(home: Path, id: str, *, abandon: bool, warn: Callable[[str], None] 
             if state != "finished":
                 raise CollectError(f"the outcome of dispatch {id} on {placement.location} cannot be known; {COLLECT_COMMAND} {id} -p abandon true gives it up.")
 
-        with _guard.guard(repo) as guard:
-            caller = _repository.require_guardian(repo, home)
-
-            def note(what: str) -> None:
-                warning = _activity.note(repo, home, guard, what, caller.guardian)
-                if warning and warn is not None:
-                    warn(warning)
-
-            if phase == "pending" and abandon:
-                return CollectResult(state="abandoned", message=_abandon(home, id, placement, row, note=note))
-            return CollectResult(state="settled", message=_settle(home, id, directory, row, placement, note=note))
+        if phase == "pending" and abandon:
+            return CollectResult(state="abandoned", message=_abandon(stores.sessions, id, placement, row, caller=guardian, warn=warn))
+        return CollectResult(state="settled", message=_settle(stores.sessions, id, directory, row, placement, caller=guardian, warn=warn))

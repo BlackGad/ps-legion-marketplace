@@ -7,6 +7,5 @@
       "tool": "claude",
       "configDir": "~/.legion/agents/Claude_1"
     }
-  ],
-  "channels": []
+  ]
 }

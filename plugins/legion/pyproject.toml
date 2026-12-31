@@ -10,15 +10,17 @@ dependencies = [
     "ps-dependency-injection>=0.2.38,<0.3",
     "pydantic>=2.11,<3",
     "psutil>=7,<8",
+    "rich>=14.2,<16",
     "tomlkit>=0.15.3,<0.16",
     "truststore>=0.10,<1",
+    "prompt-toolkit>=3.0.52,<4",
 ]
 
 [project.scripts]
 legion = "legion.cli:main"
 
 [project.optional-dependencies]
-host = ["fastapi>=0.168.3,<1", "ps-service>=0.2.57,<0.3", "python-multipart>=0.0.34,<1", "uvicorn>=0.54,<1"]
+host = ["fastapi>=0.168.3,<1", "keyring>=25.7,<26", "markdown-it-py>=4.4,<5", "ps-service>=0.2.57,<0.3", "pygments>=2.21,<3", "python-multipart>=0.0.34,<1", "uvicorn>=0.54,<1"]
 mcp = ["mcp>=1.30,<2"]
 
 [dependency-groups]
@@ -33,13 +35,15 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel.force-include]
 "plugin.json" = "legion/_plugin_data/plugin.json"
+"post-format.txt" = "legion/_plugin_data/post-format.txt"
 "tools.json" = "legion/_plugin_data/tools.json"
 "helpers.json" = "legion/_plugin_data/helpers.json"
 "skills" = "legion/_plugin_data/skills"
 "hooks" = "legion/_plugin_data/hooks"
+"extensions" = "legion/_plugin_data/extensions"
 "containment" = "legion/_plugin_data/containment"
 "bootstrap" = "legion/_plugin_data/bootstrap"
 
 [tool.uv]
 default-groups = ["installed"]
-cache-keys = [{ file = "pyproject.toml" }, { file = "plugin.json" }, { file = "hatch_build.py" }, { dir = "src" }]
+cache-keys = [{ file = "pyproject.toml" }, { file = "plugin.json" }, { file = "post-format.txt" }, { file = "hatch_build.py" }, { file = "extensions/legion-letters/extension.mjs" }, { dir = "src" }]

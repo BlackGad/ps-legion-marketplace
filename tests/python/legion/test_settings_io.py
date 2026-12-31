@@ -1,22 +1,20 @@
 import json
 import os
-from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+import stat
 from pathlib import Path
 from typing import Any
 
 import pytest
-from settings_fakes import save_settings
-
-from legion.services.accounts import _accounts
-from legion.core import _settings_io
-from legion.services.foundry import _discovery
-from legion.services.channels import _channel
+from app_fakes import make_link
 from filelock import FileLock
-from legion.core._home import create_guardian, settings_path
+from legion.core import _settings_io, _settings_models
+from legion.core._home import settings_path
+from legion.core._knowledge_index import knowledge_hub
 from legion.core._settings_io import SCHEMA_URL, SettingsError
-from legion.core import _settings_models
 from legion.core._settings_models import PersonalisationSettings
+from legion.services.accounts import _accounts
+from legion.services.foundry import _discovery
+from settings_fakes import save_settings
 
 ACCOUNT = {"id": "claude-a", "tool": "claude", "configDir": "~/.claude"}
 FOUNDRY = {
@@ -28,7 +26,7 @@ FOUNDRY = {
 
 
 def model(**changes: Any) -> PersonalisationSettings:
-    data: dict[str, Any] = {"schemaVersion": 1, "agents": [ACCOUNT], "channels": []}
+    data: dict[str, Any] = {"schemaVersion": 1, "agents": [ACCOUNT]}
     data.update(changes)
     return PersonalisationSettings.model_validate(data)
 
@@ -41,8 +39,43 @@ def write_settings(home: Path, data: dict[str, Any]) -> bytes:
     return text
 
 
+@pytest.mark.parametrize("port", [None, 1023, 65536, True, "49152", 49152.5])
+def test_service_port_requires_an_integer_in_range(tmp_path: Path, port: object) -> None:
+    write_settings(tmp_path, {"schemaVersion": 1, "agents": [], "service_port": port})
+    with pytest.raises(SettingsError):
+        _settings_io.load_unchecked(tmp_path)
+    assert _settings_io.service_port(tmp_path) is None
+
+
+@pytest.mark.parametrize("port", [None, 1024, 49152, 65535])
+def test_service_port_can_be_automatic_or_an_integer_in_range(tmp_path: Path, port: int | None) -> None:
+    data: dict[str, object] = {"schemaVersion": 1, "agents": []}
+    if port is not None:
+        data["service_port"] = port
+    write_settings(tmp_path, data)
+    assert _settings_io.load_unchecked(tmp_path).service_port == port
+
+
 def folder_names(home: Path) -> list[str]:
     return sorted(path.name for path in settings_path(home).parent.iterdir())
+
+
+@pytest.mark.parametrize("blocked", [False, True])
+def test_save_keeps_only_the_latest_replaced_valid_settings(tmp_path: Path, blocked: bool) -> None:
+    write_settings(tmp_path, {"schemaVersion": 1, "agents": [], "knowledgeEnabled": False})
+    backup = tmp_path / ".legion/backup"
+    copy = backup / "personalisation.last-good.json"
+    if blocked:
+        backup.touch()
+    with _settings_io.writer(tmp_path):
+        _settings_io.save_locked(tmp_path, model())
+        if not blocked:
+            assert copy.read_bytes() == settings_path(tmp_path).read_bytes()
+        _settings_io.save_locked(tmp_path, model(agents=[]))
+    assert _settings_io.load(tmp_path).agents == []
+    if not blocked:
+        assert list(backup.iterdir()) == [copy]
+        assert copy.read_bytes() == settings_path(tmp_path).read_bytes()
 
 
 def test_load_without_settings_refuses(tmp_path: Path) -> None:
@@ -71,7 +104,6 @@ def test_load_resolves_worker_selectors(tmp_path: Path, account: dict[str, Any],
         {
             "schemaVersion": 1,
             "agents": [row],
-            "channels": [],
             "workers": [
                 {"id": "office", "identity": "a" * 32},
                 {"id": "local", "identity": "b" * 32},
@@ -88,7 +120,7 @@ def test_load_resolves_worker_selectors(tmp_path: Path, account: dict[str, Any],
 
 def test_unknown_worker_refuses_resolution_and_load(tmp_path: Path) -> None:
     account = {"id": "codex-a", "tool": "codex", "worker": "ssh:missing"}
-    write_settings(tmp_path, {"schemaVersion": 1, "agents": [account], "channels": []})
+    write_settings(tmp_path, {"schemaVersion": 1, "agents": [account]})
     with pytest.raises(SettingsError, match=r"Account codex-a \(agents\[0\]\) uses an unknown worker"):
         _settings_io.load(tmp_path)
     with pytest.raises(ValueError, match="unknown worker 'missing'"):
@@ -96,7 +128,7 @@ def test_unknown_worker_refuses_resolution_and_load(tmp_path: Path) -> None:
 
 
 def test_settings_round_trip_with_a_stray_guardians_file(tmp_path: Path) -> None:
-    write_settings(tmp_path, {"schemaVersion": 1, "agents": [ACCOUNT], "channels": []})
+    write_settings(tmp_path, {"schemaVersion": 1, "agents": [ACCOUNT]})
     stray = tmp_path / ".legion/guardians/stray.txt"
     stray.parent.mkdir()
     stray.write_text("keep me", encoding="utf-8")
@@ -113,12 +145,12 @@ def test_settings_round_trip_with_a_stray_guardians_file(tmp_path: Path) -> None
 def test_load_reads_a_bom_file(tmp_path: Path) -> None:
     path = settings_path(tmp_path)
     path.parent.mkdir(parents=True)
-    path.write_bytes(b"\xef\xbb\xbf" + json.dumps({"schemaVersion": 1, "agents": [ACCOUNT], "channels": []}).encode("utf-8"))
+    path.write_bytes(b"\xef\xbb\xbf" + json.dumps({"schemaVersion": 1, "agents": [ACCOUNT]}).encode("utf-8"))
     assert _settings_io.load(tmp_path) == model()
 
 
 def test_load_validates_the_same_snapshot_it_returns(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    write_settings(tmp_path, {"schemaVersion": 1, "agents": [ACCOUNT], "channels": []})
+    write_settings(tmp_path, {"schemaVersion": 1, "agents": [ACCOUNT]})
     original = _settings_io._validate.read_text
     reads = 0
 
@@ -127,7 +159,7 @@ def test_load_validates_the_same_snapshot_it_returns(tmp_path: Path, monkeypatch
         reads += 1
         if reads == 1:
             return original(path)
-        return '{"schemaVersion":1,"agents":[],"channels":[{"id":"stale","kind":"gone","target":"1","guardian":"keeper"}]}'
+        return '{"schemaVersion":1,"agents":[],"unexpected":true}'
 
     monkeypatch.setattr(_settings_io._validate, "read_text", changing_read)
     assert _settings_io.load(tmp_path) == model()
@@ -135,7 +167,7 @@ def test_load_validates_the_same_snapshot_it_returns(tmp_path: Path, monkeypatch
 
 
 def test_load_refuses_a_broken_file_in_one_line(tmp_path: Path) -> None:
-    write_settings(tmp_path, {"schemaVersion": 2, "agents": [], "channels": []})
+    write_settings(tmp_path, {"schemaVersion": 2, "agents": []})
     with pytest.raises(SettingsError) as error:
         _settings_io.load(tmp_path)
     assert "schemaVersion" in str(error.value)
@@ -148,14 +180,14 @@ def test_load_refuses_invalid_utf8_in_one_line(tmp_path: Path) -> None:
     path.write_bytes(b"\xff")
     with pytest.raises(SettingsError) as error:
         _settings_io.load(tmp_path)
-    assert "decode" in str(error.value)
+    assert str(error.value) == "Your settings are damaged. Run legion install to put them back."
     assert "\n" not in str(error.value)
 
 
 def test_load_or_empty_starts_a_fresh_home_and_reads_an_existing_one(tmp_path: Path) -> None:
-    assert _settings_io.load_or_empty(tmp_path) == PersonalisationSettings.model_validate({"schemaVersion": 1, "agents": [], "channels": []})
+    assert _settings_io.load_or_empty(tmp_path) == PersonalisationSettings.model_validate({"schemaVersion": 1, "agents": []})
     assert not settings_path(tmp_path).exists()
-    write_settings(tmp_path, {"schemaVersion": 1, "agents": [ACCOUNT], "channels": []})
+    write_settings(tmp_path, {"schemaVersion": 1, "agents": [ACCOUNT]})
     assert _settings_io.load_or_empty(tmp_path) == model()
 
 
@@ -183,7 +215,7 @@ def test_save_rewrites_a_present_schema_and_leaves_an_absent_one_out(tmp_path: P
 
 def test_save_follows_a_settings_symlink(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     target = tmp_path / "managed.json"
-    target.write_text('{"schemaVersion":1,"agents":[],"channels":[]}', encoding="utf-8")
+    target.write_text('{"schemaVersion":1,"agents":[]}', encoding="utf-8")
     path = settings_path(tmp_path)
     path.parent.mkdir(parents=True)
     linked = True
@@ -207,13 +239,12 @@ def test_save_follows_a_settings_symlink(tmp_path: Path, monkeypatch: pytest.Mon
 @pytest.mark.parametrize(
     ("settings", "message"),
     [
-        (lambda: model(channels=[{"id": "my-telegram", "kind": "unknown", "target": "1", "guardian": "keeper"}]), "unknown channel kind"),
         (lambda: model(agents=[ACCOUNT, {**FOUNDRY, "provider": {**FOUNDRY["provider"], "default": "gone"}}]), "(agents[1]) provider.default: does not match a deployment"),
     ],
-    ids=["unknown account", "Foundry provider"],
+    ids=["Foundry provider"],
 )
 def test_save_writes_nothing_when_a_check_fails(tmp_path: Path, settings: Any, message: str) -> None:
-    before = write_settings(tmp_path, {"schemaVersion": 1, "agents": [ACCOUNT], "channels": []})
+    before = write_settings(tmp_path, {"schemaVersion": 1, "agents": [ACCOUNT]})
     with pytest.raises(SettingsError) as error:
         save_settings(tmp_path, settings())
     assert message in str(error.value)
@@ -222,7 +253,7 @@ def test_save_writes_nothing_when_a_check_fails(tmp_path: Path, settings: Any, m
 
 
 def test_save_refuses_a_model_that_breaks_the_schema(tmp_path: Path) -> None:
-    before = write_settings(tmp_path, {"schemaVersion": 1, "agents": [ACCOUNT], "channels": []})
+    before = write_settings(tmp_path, {"schemaVersion": 1, "agents": [ACCOUNT]})
     broken = model()
     broken.agents[0].config_dir = ""
     with pytest.raises(SettingsError, match=r"agents\[0\]\.configDir"):
@@ -231,7 +262,7 @@ def test_save_refuses_a_model_that_breaks_the_schema(tmp_path: Path) -> None:
 
 
 def test_save_preserves_non_windows_permission_error(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    write_settings(tmp_path, {"schemaVersion": 1, "agents": [], "channels": []})
+    write_settings(tmp_path, {"schemaVersion": 1, "agents": []})
 
     def denied(*_args: object, **_kwargs: object) -> None:
         raise PermissionError(13, "temporary directory denies creation")
@@ -242,13 +273,15 @@ def test_save_preserves_non_windows_permission_error(tmp_path: Path, monkeypatch
 
 
 def test_save_reports_replace_and_cleanup_failures_together(tmp_path: Path) -> None:
-    before = write_settings(tmp_path, {"schemaVersion": 1, "agents": [], "channels": []})
+    before = write_settings(tmp_path, {"schemaVersion": 1, "agents": []})
     real_unlink = Path.unlink
+    real_replace = Path.replace
     temp: Path | None = None
 
-    def held(source: Path, target: Path) -> None:
+    def held(source: Path, target: Path) -> Path:
         nonlocal temp
-        assert target == settings_path(tmp_path)
+        if target != settings_path(tmp_path):
+            return real_replace(source, target)
         temp = source
         error = OSError("replacement denied")
         patch.setattr(error, "winerror", 32, raising=False)
@@ -275,9 +308,13 @@ def test_save_reports_replace_and_cleanup_failures_together(tmp_path: Path) -> N
 
 @pytest.mark.parametrize("winerror", [5, 32])
 def test_save_handles_windows_replace_errors(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, winerror: int) -> None:
-    before = write_settings(tmp_path, {"schemaVersion": 1, "agents": [], "channels": []})
+    before = write_settings(tmp_path, {"schemaVersion": 1, "agents": []})
+    real_replace = os.replace
 
     def held(source: Path, target: Path) -> None:
+        if target != settings_path(tmp_path):
+            real_replace(source, target)
+            return
         assert source.parent == target.parent == settings_path(tmp_path).parent
         assert json.loads(source.read_text(encoding="utf-8"))["agents"] == [ACCOUNT]
         error = PermissionError("file is held\nby another program")
@@ -293,58 +330,8 @@ def test_save_handles_windows_replace_errors(tmp_path: Path, monkeypatch: pytest
     assert not list(settings_path(tmp_path).parent.glob(".personalisation.json.*.tmp"))
 
 
-def test_channel_load_and_replace_hold_the_writer_lock(tmp_path: Path) -> None:
-    write_settings(tmp_path, {"schemaVersion": 1, "agents": [ACCOUNT], "channels": []})
-    real_lock = _settings_io.FileLock
-    real_read = _settings_io._validate.read_text
-    real_save = _settings_io.save_locked
-    held = False
-
-    @contextmanager
-    def checked_lock(path: str, timeout: int) -> Iterator[None]:
-        nonlocal held
-        with real_lock(path, timeout=timeout):
-            held = True
-            try:
-                yield
-            finally:
-                held = False
-
-    def checked_read(path: Path) -> str:
-        assert held, "settings loaded without the writer lock"
-        return real_read(path)
-
-    def checked_save(home: Path, settings: PersonalisationSettings, *, verify: Callable[[], bool] | None = None) -> None:
-        assert held, "settings replaced without the writer lock"
-        real_save(home, settings, verify=verify)
-
-    create_guardian(tmp_path, "keeper", "# Keeper")
-    create_guardian(tmp_path, "other", "# Other")
-    with pytest.MonkeyPatch.context() as patch:
-        patch.setattr(_settings_io, "FileLock", checked_lock)
-        patch.setattr(_settings_io._validate, "read_text", checked_read)
-        patch.setattr(_settings_io, "save_locked", checked_save)
-        _channel.add(tmp_path, "channel-0", "telegram", "1", "keeper")
-        _channel.add(tmp_path, "channel-1", "telegram", "1", "other")
-    assert {channel.id for channel in _settings_io.load(tmp_path).channels} == {"channel-0", "channel-1"}
-
-
-def test_channel_add_refuses_an_existing_writer_lock_immediately(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    write_settings(tmp_path, {"schemaVersion": 1, "agents": [ACCOUNT], "channels": []})
-    real_lock = _settings_io.FileLock
-    with FileLock(str(settings_path(tmp_path)) + ".lock", timeout=0):
-
-        def immediate(path: str, timeout: int) -> FileLock:
-            assert timeout == 30
-            return real_lock(path, timeout=0)
-
-        monkeypatch.setattr(_settings_io, "FileLock", immediate)
-        with pytest.raises(SettingsError, match="settings are busy"):
-            _channel.add(tmp_path, "channel-0", "telegram", "1", "keeper")
-
-
 def test_writer_refuses_lock_setup_permission_failure_in_one_line(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    write_settings(tmp_path, {"schemaVersion": 1, "agents": [ACCOUNT], "channels": []})
+    write_settings(tmp_path, {"schemaVersion": 1, "agents": [ACCOUNT]})
     parent = settings_path(tmp_path).parent
     real_mkdir = Path.mkdir
 
@@ -360,7 +347,7 @@ def test_writer_refuses_lock_setup_permission_failure_in_one_line(tmp_path: Path
 
 
 def test_writer_refuses_lock_open_permission_failure_in_one_line(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    write_settings(tmp_path, {"schemaVersion": 1, "agents": [ACCOUNT], "channels": []})
+    write_settings(tmp_path, {"schemaVersion": 1, "agents": [ACCOUNT]})
 
     def denied(path: str, timeout: int) -> None:
         assert path.endswith("personalisation.json.lock")
@@ -380,9 +367,101 @@ def test_writer_leaves_fresh_home_untouched_when_settings_are_missing(tmp_path: 
 
 
 def test_models_list_does_not_wait_for_settings_writer(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    write_settings(tmp_path, {"schemaVersion": 1, "agents": [FOUNDRY], "channels": []})
+    write_settings(tmp_path, {"schemaVersion": 1, "agents": [FOUNDRY]})
     discovery = _discovery.FoundryDiscovery(source="management", error="", deployments=[])
     monkeypatch.setattr(_discovery, "discover", lambda *_args: discovery)
     with FileLock(str(settings_path(tmp_path)) + ".lock", timeout=0):
         lines = _accounts.models(tmp_path, "claude-f", [], None, None, False, True)
     assert '"deployments"' in lines[0]
+
+
+OLD_SETTINGS = b'{"schemaVersion":1,"agents":[],"channels":{"old":true},"knowledgeEnabled":true,"finished_letter_days":11}'
+
+
+def older_settings(home: Path, data: bytes = OLD_SETTINGS) -> Path:
+    path = settings_path(home)
+    path.parent.mkdir(parents=True)
+    path.write_bytes(data)
+    return path
+
+
+@pytest.mark.parametrize("value", [False, True])
+def test_repair_retires_either_story_setting_once(tmp_path: Path, value: bool) -> None:
+    original = json.dumps({"schemaVersion": 1, "agents": [], "guardian_story": value}).encode()
+    path = older_settings(tmp_path, original)
+    assert _settings_io.repair_home(tmp_path) == ("The Guardian story is now always on. Legion removed the old option and kept a copy.",)
+    assert "guardian_story" not in json.loads(path.read_bytes())
+    [copy] = (tmp_path / ".legion/backup").glob("*-personalisation.json")
+    assert copy.read_bytes() == original
+    assert _settings_io.repair_home(tmp_path) == ()
+
+
+@pytest.mark.parametrize("blocked", [False, True])
+def test_ordinary_save_keeps_a_copy_or_keeps_the_retired_setting(tmp_path: Path, capsys: pytest.CaptureFixture[str], blocked: bool) -> None:
+    path = older_settings(tmp_path)
+    backup = tmp_path / ".legion/backup"
+    if blocked:
+        backup.touch()
+    if os.name != "nt":
+        path.chmod(0o640)
+    with _settings_io.writer(tmp_path):
+        settings = _settings_io.load(tmp_path)
+        _settings_io.save_locked(tmp_path, settings.model_copy(update={"finished_letter_days": 12}))
+
+    saved = json.loads(path.read_bytes())
+    assert saved["finished_letter_days"] == 12
+    if blocked:
+        assert saved["channels"] == {"old": True}
+        assert capsys.readouterr().err == ""
+    else:
+        assert "channels" not in saved
+        [copy] = backup.glob("*-personalisation.json")
+        assert copy.read_bytes() == OLD_SETTINGS
+        assert "Legion removed the old channel settings and kept a copy." in capsys.readouterr().err
+        if os.name != "nt":
+            assert stat.S_IMODE(copy.stat().st_mode) == 0o600
+            assert stat.S_IMODE(backup.stat().st_mode) == 0o700
+
+
+@pytest.mark.parametrize("linked", ["settings", "backup"])
+def test_linked_paths_keep_retired_settings_but_reads_work(tmp_path: Path, linked: str) -> None:
+    home = tmp_path / "home"
+    path = older_settings(home)
+    outside = tmp_path / "outside"
+    if linked == "settings":
+        path.parent.rename(outside)
+        make_link(path.parent, outside)
+    else:
+        outside.mkdir()
+        make_link(home / ".legion/backup", outside)
+    hub = home / ".legion/knowledge"
+    hub.mkdir()
+    pointer = home / ".config/llm-wiki/config.json"
+    pointer.parent.mkdir(parents=True)
+    pointer.write_text("{}", encoding="utf-8")
+
+    assert _settings_io.repair_home(home) == ()
+    assert path.read_bytes() == OLD_SETTINGS
+    assert _settings_io.finished_letter_days(home) == 11
+    assert knowledge_hub(str(home)) == hub
+    if linked == "backup":
+        assert list(outside.iterdir()) == []
+
+
+def test_a_busy_writer_keeps_the_retired_setting_until_the_next_command(tmp_path: Path) -> None:
+    path = older_settings(tmp_path)
+    with _settings_io.writer(tmp_path):
+        assert _settings_io.repair_home(tmp_path) == ()
+        assert path.read_bytes() == OLD_SETTINGS
+    assert _settings_io.repair_home(tmp_path)
+    assert "channels" not in json.loads(path.read_bytes())
+
+
+def test_a_duplicate_retired_key_is_still_invalid(tmp_path: Path) -> None:
+    original = b'{"schemaVersion":1,"agents":[],"channels":[],"channels":null}'
+    path = older_settings(tmp_path, original)
+    assert _settings_io.repair_home(tmp_path) == ()
+    with pytest.raises(_settings_io.SettingsError, match="Your settings are damaged"):
+        _settings_io.load(tmp_path)
+    assert path.read_bytes() == original
+    assert not (tmp_path / ".legion/backup").exists()

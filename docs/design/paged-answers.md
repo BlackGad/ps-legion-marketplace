@@ -51,7 +51,9 @@ page comes from the same snapshot as sources change. Each paged call removes
 expired snapshots. Strategy answers retain their [per-file tags](coordination.md#tags)
 inside the rendered JSON.
 Context and takeover continuations check the Guardian receipt before loading the saved
-rendering for that launch.
+rendering for that launch. In an open chat, include the same call ID as
+`session` on each page. The first page from `overseer` points to `context`
+for the remaining pages.
 
 ## Reading every page
 
@@ -76,29 +78,20 @@ The reader follows `next` with the same tag, arguments and budget until the last
 If the budget changes or the saved answer is unavailable, Legion tells
 the reader to read again from page 1.
 
-A whole context answer or its last page completes the read for that launch.
-Completion records the tag of the full text the reader received. For a paged
-answer this is the tag shared by every page of the saved snapshot.
+A whole context answer or every page of the same version in order completes the read for that session and answer. A change to required context or a session restart during paging requires starting the answer again from page one. A change limited to optional base text keeps the page-one snapshot available.
+Completion records the version used to check writes. The page tag identifies the full rendering shared by the pages of the saved snapshot.
+
+On attachment, `overseer` gives page one of the base as text. Follow its `context` call for page two, then follow each `next` with the same budget. The call ID appears only in the attachment text.
 
 ## Where it applies
 
 The [tools](commands.md#tools-by-noun) that page their answers are
 `context`, `goals`, `backlog`, `activity` and both `status` views. Activity continuations use the same `since` log cursor and the snapshot `tag` from page 1.
 
-`inbox` and `channel` return a batch with `more`. Call it again while `more` is true.
-It uses the same character budget and includes the first message even if
-it exceeds that budget.
-
-The takeover brief returns up to 50 items per list with `partial` and
-`full_read` and previews each file up to 16 KiB. The `dispatch` tool's `progress` action returns the
-last 64 KiB of member output.
-
 ## Adding a paged tool
 
 A read tool whose text or list can grow accepts optional `page`, `tag` and
-`max_tokens`. A text tool supplies its text directly. A read that marks
-messages read, such as `inbox`, accepts only `max_tokens` and returns a
-batch with `more`. It marks only the returned messages read.
+`max_tokens`. A text tool supplies its text directly.
 
 Its own design and the tool table in [AI.md](../../AI.md#mcp-tools) name
 the tool's result fields; the paging fields and their meaning stay here.
