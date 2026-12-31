@@ -29,6 +29,7 @@ from legion.reports._dashboard_roadmap import (
     list_badge,
     project_display,
     owner_words,
+    task_heading,
 )
 from legion.services.dashboard._item_detail import roadmap_item, work_key
 from legion.services.dashboard._models import ProjectDetails
@@ -164,7 +165,11 @@ def _finished_preview(details: ProjectDetails, target: str, today: date) -> Work
     kind, _, key = target.partition(":")
     pack_key = key.split("/", 1)[-1]
     lines = [PreviewLine("note", item.result)] if item.result else []
-    return WorkPreview(target, item.title, kind.title(), _state_label(item, today), item.description or "", "", "", lines, [pack_key])
+    heading = kind.title()
+    if isinstance(item, Task):
+        milestone = roadmap_item(details.roadmap, "milestone:" + key.rsplit("/", 1)[0])
+        heading = task_heading(item, milestone if isinstance(milestone, Milestone) else None)
+    return WorkPreview(target, item.title, heading, _state_label(item, today), item.description or "", "", "", lines, [pack_key])
 
 
 def goal_preview(details: ProjectDetails, project: ProjectDisplay, today: date) -> WorkPreview | None:
@@ -194,7 +199,7 @@ def goal_preview(details: ProjectDetails, project: ProjectDisplay, today: date) 
             root, kind = standalone, "Milestone without a goal"
             lines = _milestone_lines(standalone, target, today, standalone=True)
         elif task := next((item for item in details.roadmap.tasks if work_key(item) == target), None):
-            root, kind = task, "Small request"
+            root, kind = task, task_heading(task)
             if task.result:
                 lines.append(PreviewLine("note", task.result))
         else:

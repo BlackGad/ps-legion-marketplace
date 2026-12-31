@@ -8,6 +8,8 @@ from functools import partial
 from pathlib import Path
 from typing import Literal, Optional
 
+from pydantic import Field
+
 
 from legion.core import _stop_event
 from legion.core._home import (
@@ -28,6 +30,7 @@ from legion.core._settings_models import (
     PersonalisationSettings,
     ResolvedWorker,
     UnknownWorkerError,
+    placement,
     resolve_worker,
 )
 from legion.core._skill_limits import load_limits, tool_label
@@ -68,12 +71,16 @@ __all__ = [
 ]
 
 
+AccountKind = Literal["local", "container", "remote"]
+
+
 class AccountLimits(LimitSnapshot):
     account: str
     tool: str
     running: int
     pool: list[str] | None = None
     plan: str | None = None
+    kinds: dict[str, AccountKind] = Field(default_factory=dict, exclude=True)
 
 
 LoginStatus = Literal["pinned", "no pin", "signed out", "other identity", "failed"]
@@ -192,7 +199,11 @@ def limits(
     subscriptions: dict[str, _pool.Subscription] = {}
     with suppress(LimitsError):
         subscriptions = _pool.subscriptions(home, _configured_settings(home))
-    return [_account_report(agent, checked[agent.id], running[agent.tool, agent.id], subscriptions.get(agent.id)) for agent in selected]
+    kinds: dict[str, AccountKind] = {}
+    for agent in agents.values():
+        place = placement(agent)
+        kinds[agent.id] = "remote" if place == "ssh" else place
+    return [_account_report(agent, checked[agent.id], running[agent.tool, agent.id], subscriptions.get(agent.id), kinds) for agent in selected]
 
 
 def _foundry_snapshot() -> LimitSnapshot:
@@ -207,7 +218,7 @@ def _unknown(reason: CheckFailure) -> LimitSnapshot:
     return LimitSnapshot(state="unknown", rows=[LimitRow()], reason=reason)
 
 
-def _account_report(agent: Agent, reading: LimitSnapshot, running: int, subscription: _pool.Subscription | None) -> AccountLimits:
+def _account_report(agent: Agent, reading: LimitSnapshot, running: int, subscription: _pool.Subscription | None, kinds: dict[str, AccountKind]) -> AccountLimits:
     if reading.state == "unlimited":
         subscription = None
     return AccountLimits(
@@ -216,6 +227,7 @@ def _account_report(agent: Agent, reading: LimitSnapshot, running: int, subscrip
         running=running,
         pool=subscription.pool if subscription else None,
         plan=subscription.plan if subscription else None,
+        kinds={name: kinds[name] for name in (subscription.pool if subscription else [agent.id]) if name in kinds},
         worker_deploy_message=reading.worker_deploy_message,
         **reading.model_dump(),
     )

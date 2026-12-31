@@ -2,6 +2,7 @@ from collections.abc import Callable
 from itertools import zip_longest
 
 from rich.console import Console
+from rich.cells import split_graphemes
 from rich.text import Text
 
 from legion.console import _style
@@ -22,6 +23,24 @@ def fitted(line: Text, width: int) -> Text:
 
 def padded(line: Text, width: int) -> Text:
     return Text().append(line).append(" " * max(0, width - line.cell_len))
+
+
+def paint_box(lines: list[Text], box: list[Text], top: int, left: int, width: int) -> None:
+    right = left + width
+    for index, overlay in enumerate(box, top):
+        if index >= len(lines):
+            lines.append(Text())
+        line = lines[index]
+        prefix, suffix, column = 0, len(line), 0
+        for start, end, size in split_graphemes(line.plain)[0]:
+            if column >= right:
+                suffix = start
+                break
+            column += size
+            if column <= left:
+                prefix = end
+        # Blank any part of a wide glyph whose other cell was covered.
+        lines[index] = padded(line[:prefix], left).append(padded(overlay, width)).append(" " * max(0, column - right)).append(line[suffix:])
 
 
 def frame_lines(title: Text, body: list[Text], width: int, inline_detail: tuple[Text, list[Text]] | None = None) -> list[Text]:
@@ -149,9 +168,7 @@ def _box(box: Box, width: int, selected: str, draw: DrawCell, console: Console) 
             lines[pointed] = Text(_style.POINTER, _style.POINTER_ROLE).append(lines[pointed])
         return lines
     if width < 8:
-        cells = [box.title, box.badge, *box.intro, *(cell for row in box.rows for cell in [row.label, row.value, *row.notes])]
-        cells.extend([box.footer.label] if box.footer else [])
-        return [fitted(text, width) for cell in cells if (text := draw(cell, width)).plain]
+        return _narrow_box(box, width, selected, draw)
     inner = width - 4
     active = bool(selected) and (selected == box.id or selected.startswith(f"{box.id}/"))
     role = _style.BORDER
@@ -197,6 +214,15 @@ def _box(box: Box, width: int, selected: str, draw: DrawCell, console: Console) 
     return lines
 
 
+def _narrow_box(box: Box, width: int, selected: str, draw: DrawCell) -> list[Text]:
+    cells = [box.title, box.badge, *box.intro, *(cell for row in box.rows for cell in [row.label, row.value, *row.notes])]
+    cells.extend([box.footer.label] if box.footer else [])
+    lines = [fitted(text, width) for cell in cells if (text := draw(cell, width)).plain]
+    if lines and box.popup_accounts and selected == box.id:
+        lines[0] = fitted(Text(_style.POINTER, _style.POINTER_ROLE).append(lines[0]), width)
+    return lines
+
+
 def grid_columns(grid: BoxGrid, width: int, layout_width: int) -> list[list[Box]]:
     if layout_width < grid.minimum_width or width < 14 * len(grid.columns):
         return [[box for column in grid.columns for box in column]]
@@ -225,12 +251,16 @@ def draw_grid(grid: BoxGrid, width: int, layout_width: int, selected: str, draw:
     return [Text("  ").join(padded(line or Text(), available) for line, available in zip(row, widths, strict=True)) for row in zip_longest(*lanes)]
 
 
+def boxes_per_row(grid: BoxGrid, width: int) -> int:
+    return max(1, (width + 2) // (grid.box_width + 2))
+
+
 def _box_rows(grid: BoxGrid, width: int, selected: str, draw: DrawCell, console: Console) -> list[Text]:
     boxes = [box for column in grid.columns for box in column]
     if not boxes:
         return []
-    count = min(len(boxes), max(1, (width + 2) // (grid.box_width + 2)))
-    available = (width - 2 * (count - 1)) // count
+    count = min(len(boxes), boxes_per_row(grid, width))
+    available = min(grid.box_width, (width - 2 * (count - 1)) // count)
     rendered = [_box(box, available, selected, draw, console) for box in boxes]
     padding = Text("│", style=_style.BORDER).append(" " * (available - 2)).append("│", style=_style.BORDER)
     lines: list[Text] = []

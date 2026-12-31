@@ -21,6 +21,14 @@ if TYPE_CHECKING:
 
 
 LABEL = "Codex"
+PLAN_LABELS = {
+    "prolite": "Pro Lite",
+    "promax": "Pro Max",
+    "self_serve_business_prolite": "Business Pro Lite",
+    "self_serve_business_usage_based": "Business (usage-based)",
+    "enterprise_cbp_automation": "Enterprise",
+    "enterprise_cbp_usage_based": "Enterprise",
+}
 TABLE_WINDOWS = [["5h"], ["7d"], []]
 WINDOW_SCOPES = {"codex": None}
 ARGUMENTS = ("app-server", "--listen", "stdio://")

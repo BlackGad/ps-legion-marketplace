@@ -29,7 +29,7 @@ The mark is an amber diamond above two cyan bars. The diamond is the owner, the 
 | The first page in a terminal | `◆ L E G I O N ═══════` |
 | A narrow terminal | `◆ LEGION` |
 
-There is one mark. A command, a Guardian or a provider gets no logo of its own. The mark is not a button and does not show a state.
+Legion has one mark. A tool may supply a simple drawing of our own for its subscriptions. Only Legion-drawn tool icons ship with the plugin.
 
 ## Colours
 
@@ -47,9 +47,9 @@ There is one mark. A command, a Guardian or a provider gets no logo of its own. 
 | Channel | `#B8D86B` | `#4F6B0E` | Channels |
 | ID | `#6FA8DC` | `#2B5F94` | Short IDs and repositories |
 | Action | `#8EC5FF` | `#1F5FA8` | What a person can choose, and the word beside a key |
-| Claude | `#E8835A` | `#A5421A` | Accounts of Claude |
-| Codex | `#5B8CFF` | `#2450C8` | Accounts of Codex |
-| Copilot | `#C9D1D9` | `#4A5560` | Accounts of Copilot |
+| Claude | `#E8825A` | `#A5421A` | Accounts of Claude |
+| Codex | `#5B8DEF` | `#2450C8` | Accounts of Codex |
+| Copilot | `#CFD6DE` | `#4A5560` | Accounts of Copilot |
 | Owner | `#F5A524` | `#875000` | The current choice, a question to the owner, a right only the owner gives |
 | Review | `#A79BFF` | `#5145A6` | Work that fresh eyes check |
 | Success | `#58C98B` | `#1B6E42` | Something works or finished well, enough left, recent activity |
@@ -171,7 +171,7 @@ Legion views ──────────────────────�
 | Title of a section | Bold cyan, then a quiet line to the edge |
 | List | Aligned columns without boxes, column names in italic. The dashboard has frames instead |
 | Session | Blue ID, rose Guardian, bright title, `●` and account in the colour of the tool. The last activity is green within the last hour, then muted |
-| Account | `●` and name in the colour of its tool. Other accounts of the same subscription stand below it with `↳`, muted. Without colour the tool's name appears before the account or in the existing Tool column |
+| Account | `●` and name in the colour of its tool. Without colour the tool's name appears before the account or in the existing Tool column |
 | Warning in a number | A red `!` after it. An emoji is not equally wide in every terminal |
 | Current choice | Amber `❯` and a dark blue row. Every value keeps its colour |
 | Build run | Cyan `■` and the word `Build` |
@@ -190,20 +190,21 @@ Legion views ──────────────────────�
 **Built.** The command and page share the quota table. The page adds its title and Back action.
 
 ```text
-┌───────────────────┬──────────────────┬──────────────────────┬──────────────────────┬────────────┐
-│ Account           │ 5 hours          │ Week                 │ Month                │ Paid       │
-├───────────────────┼──────────────────┼──────────────────────┼──────────────────────┼────────────┤
-│ ● claude-a        │ ▰▰▰▰▰▰▰▱▱▱  74%  │ ▰▰▱▱▱▱▱▱▱▱  18% !    │ –                    │ off        │
-│   ↳ claude-remote │ in 47 min  23:26 │ in  3 hrs  Thu 01:00 │                      │            │
-│   ↳ claude-mac    │                  │                      │                      │            │
-├───────────────────┼──────────────────┼──────────────────────┼──────────────────────┼────────────┤
-│ ● codex-a         │ ▰▰▰▰▰▰▰▰▰▱  88%  │ ▰▰▰▱▱▱▱▱▱▱  32%      │ –                    │ no credits │
-│   ↳ codex-box     │ in  2 hrs  00:10 │ in  4 days Sun 11:23 │                      │            │
-├───────────────────┼──────────────────┼──────────────────────┼──────────────────────┼────────────┤
-│ ● copilot-a       │ –                │ –                    │ ▱▱▱▱▱▱▱▱▱▱   0% !    │ 89%        │
-│                   │                  │                      │ in  8 days Fri 1 Jan │            │
-└───────────────────┴──────────────────┴──────────────────────┴──────────────────────┴────────────┘
-left, and when it resets · ! below 25%
+╭────────────────────────────┬─────────────────┬─────────────────┬─────────────────┬────────────╮
+│ Subscription               │ 5 hours         │ Week            │ Month           │ Paid       │
+├────────────────────────────┼─────────────────┼─────────────────┼─────────────────┼────────────┤
+│ ✱ Claude Pro               │ ▰▰▰▰▰▰▰▱▱▱  70% │ ▰▰▰▱▱▱▱▱▱▱  30% │ –               │ off        │
+│   ↳ ⌂ claude-a local       │ in 47 min       │ in 3 hrs        │                 │            │
+│   ↳ ↗ claude-mac remote    │                 │                 │                 │            │
+│   ↳ ↗ claude-remote remote │                 │                 │                 │            │
+├────────────────────────────┼─────────────────┼─────────────────┼─────────────────┼────────────┤
+│ ❯ Codex Business           │ –               │ ▰▰▰▰▰▰▰▰▰▱  90% │ –               │ no credits │
+│   ↳ ⌂ codex-a local        │                 │ in 4 days       │                 │            │
+│   ↳ ▣ codex-box container  │                 │                 │                 │            │
+├────────────────────────────┼─────────────────┼─────────────────┼─────────────────┼────────────┤
+│ ∞ Copilot                  │ –               │ –               │ ▰▰▰▰▰▰▰▰▰▰ 100% │ 89%        │
+│   ↳ ⌂ copilot-a local      │                 │                 │ in 8 days       │            │
+╰────────────────────────────┴─────────────────┴─────────────────┴─────────────────┴────────────╯
 ```
 
 - A bar and its number are green, sand below 25% and red at 0%. `!` marks sand and red numbers.
@@ -1158,7 +1159,9 @@ The page order under a project is Goals, Backlog, Documents, Artifacts, History.
 │ blog · I recommend the second of three.                                                              │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────────╯
 Limits  read 1 min ago
-╭─ ● claude-a ──────────────────╮  ╭─ ● codex-a ───────────────────╮  ╭─ ● copilot-a ─────────────────╮
+╭───────────────────────────────╮  ╭───────────────────────────────╮  ╭───────────────────────────────╮
+│ ✱ Claude Pro                  │  │ ❯ Codex Business              │  │ ∞ Copilot                     │
+│   ⌂ claude-a and 1 more       │  │   ⌂ codex-a                   │  │   ⌂ copilot-a                 │
 │ 5 hours ▰▰▰▰▰▰▰▰▱▱      84%   │  │ Week    ▰▰▰▰▰▰▰▰▰▱      89%   │  │ Month   ▱▱▱▱▱▱▱▱▱▱       0% ! │
 │         in 3 hrs · 02:50      │  │         in 7 days · Tue 01:23 │  │         in 3 days · Fri 02:00 │
 │ Week    ▰▰▱▱▱▱▱▱▱▱      21% ! │  │                               │  │ Paid    ▰▰▰▰▰▰▰▰▰▱      88%   │
@@ -1226,14 +1229,16 @@ Now  3 running
 
 ### Boxes for limits
 
-**Built.** Every account has a box of its own. The boxes share a width, row order and spacing. Each row of boxes is as high as its tallest account box. With few accounts the boxes only get wider.
+Each subscription has one box. An account whose subscription is unknown has its own box. A box shows the reason when its limits are unknown.
 
-- The boxes share the full width, are at least 215 pixels wide with 12 between them, and wrap to the next line. An account with one row keeps the empty space below it. From six accounts, the rows and their labels are more compact.
-- Accounts stand by provider (Claude, Codex, Copilot), then by name.
-- A box has the dot and the name, then a row for each window: its name, a bar, the percentage left. The bar is 6 pixels high. Below the bar the countdown and reset share one muted line, as in `in 4 hrs · 02:50`, or the window says `not started`.
+- Boxes are 245 pixels wide with 12 pixels between them. They wrap as space runs out, with one column on a phone. Each row is as high as its tallest box.
+- Boxes stand by tool and then by the first account's name. Within a subscription, local accounts come first, then container accounts and remote accounts. Names set the order within each kind.
+- The heading uses the tool's colour for its name and level when available. The icon keeps its own colours in a 24-pixel square tinted with the tool's colour. The tool's initial fills the square if its optional SVG is unavailable. Below the heading are the first account's kind picture and name, then `and 3 more` when there are three other accounts. Each available window shows its name, a 6-pixel bar and the percentage left, with the countdown and reset together underneath or `not started`.
 - A bar and its number are green, sand below 25% and red at 0%, in every box. `!` follows a sand or red number.
 - **Paid** is the last row when it is known. It has a bar but no reset. An amount without a percentage stands in place of the bar.
-- The terminal uses the same boxes with the bars `▰▱`. The [Limits page](#limits) keeps its table.
+- An opened browser box overlays its row and scrolls into view. It lists every account with its kind picture, name and kind. Long lists scroll within the box and keep their place on refresh.
+- The terminal uses a one-character tool sign and the bars `▰▱`. Enter opens a box over the board at its own place. Each account has its kind sign and name on the left and its kind on the right, above the quota windows. If the box needs more room it moves up. When some accounts still cannot fit, the list ends with `and N more`.
+- The [Limits page](#limits) uses the table, with a row for each account.
 
 ### Accounts at work
 
@@ -1283,7 +1288,7 @@ The layout inside the page follows the space left for its content:
 | Now is narrower than 700 | The rows of runs leave out Guardian and account |
 | Content up to 700 pixels wide | The preview covers the whole page. In every row of a list the state moves below the text. Needs you leaves out the Guardian. The milestones of the goal stand below each other. On a phone, All work stacks Needs you, any Inbox, Now, Accounts at work and Limits |
 
-In the terminal a list or a left column needs 43 columns, a preview, a right column or a limits box 33, with 2 between them. Beside the list of pages that fits [from 100 columns](dashboard.md#width). Below that the columns stack and the preview covers the list. Filters wrap to the next line. Tight limits boxes and rows use the steps of [Console output](console.md#width). Without colour the tool's name stands before the account, and the text beside it gets shorter.
+In the terminal a list or a left column needs 43 columns, a preview, and a right column 33, with 2 between them. Beside the list of pages that fits [from 100 columns](dashboard.md#width). Below that the columns stack and the preview covers the list. Filters wrap to the next line. Tight limits boxes and rows use the steps of [Console output](console.md#width). Limits boxes take up to 36 columns each. In plain text the heading still shows the tool and the account rows still spell out their kinds.
 
 | Page | Filters | First column | At the right | Preview |
 | --- | --- | --- | --- | --- |
@@ -1358,7 +1363,7 @@ shop › Backlog
 ↑/↓ Choose · [Enter] Show · [Esc] Close
 ```
 
-Items keep the owner's order. New this week holds today and the six preceding days in local time. Older holds items parked earlier. All includes future-dated items.
+Every filter shows the newest parked item first. New this week holds today and the six preceding days in local time. Older holds items parked earlier. All includes future-dated items.
 
 In Backlog the browser preview covers the list below 600 pixels of available content and fills the screen at window widths up to 700 pixels.
 
@@ -1420,7 +1425,7 @@ Today 3  Yesterday 1  [Week 4]  All 24  Custom range
 
 ### A Guardian and Inbox
 
-**Built.** Needs you spans the Guardian page and includes that Guardian's letters. Below it, Windows uses the same cards as All work, adding project links and the whole story. Now groups the runs by project. Accounts at work lists overseer accounts first, then worker accounts and their active run counts. The Needs you box leaves 26 pixels below it. On a phone the columns stack and the sections fold.
+**Built.** Needs you spans the Guardian page and includes that Guardian's letters. Below it, Windows uses the same cards as All work, adding project links and the whole story. Full stories in the cards and conversation details have a stronger first line, 1.5 line height and 10 pixels between paragraphs. Now groups the runs by project. Accounts at work lists overseer accounts first, then worker accounts and their active run counts. The Needs you box leaves 26 pixels below it. On a phone the columns stack and the sections fold.
 
 Inbox uses quiet headings and the same row spacing, separators and hover as other browser lists. It shows the reason for each letter that needs the owner and says where to read and answer it.
 

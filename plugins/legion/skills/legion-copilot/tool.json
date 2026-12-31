@@ -1,7 +1,8 @@
 {
   "schemaVersion": 1,
   "id": "copilot", "command": "copilot", "configEnv": "COPILOT_HOME",
-  "accountColor": "#C9D1D9", "accountColor16": "white",
+  "accountColor": "#CFD6DE", "accountColor16": "white",
+  "icon": "icon.svg", "iconText": "∞",
   "displayName": "Copilot CLI",
   "mcpClientAliases": ["github-copilot-developer"],
   "signinArgs": ["login", "--device-code"], "loginFiles": {"link": "config.json"},

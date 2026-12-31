@@ -21,8 +21,13 @@ from legion.core._strategy_models import (
 from legion.reports._dashboard_artifacts import PacksByItem, pack_links, pack_notes
 from legion.reports._dashboard_work import count, progress
 from legion.services.dashboard._item_detail import work_key
-from legion.services.dashboard._models import ProjectDetails
-from legion.services.strategy._read import MilestoneHistory, current_milestone, incomplete_items
+from legion.services.dashboard._models import DashboardBacklogItem, ProjectDetails
+from legion.services.strategy._read import (
+    MilestoneHistory,
+    current_milestone,
+    incomplete_items,
+    small_request_label,
+)
 
 ROLES: dict[str, CellRole] = {"active": "running", "now": "running", "done": "done", "waiting": "muted", "paused": "muted", "planned": "muted", "dropped": "muted"}
 STAGES: dict[str, tuple[str, CellRole | None]] = {"past": ("●", None), "current": ("◉", "strong"), "": ("○", "muted")}
@@ -114,7 +119,13 @@ def _milestone_state(milestone: Milestone, rows: list[BoxRow], state: str, tally
     return f"{state} · {tally}" if tally else state
 
 
-def _task_row(details: ProjectDetails, task: Task, packs: PacksByItem, *, terminal: bool = True, preview: bool = False) -> BoxRow:
+def task_heading(task: Task, milestone: Milestone | None = None) -> str:
+    if task.milestone_id == NO_MILESTONE:
+        return small_request_label(task.id)
+    return f"Task {task.id} · {milestone.title}" if milestone else f"Task {task.id}"
+
+
+def _task_row(details: ProjectDetails, milestone: Milestone, task: Task, packs: PacksByItem, *, terminal: bool = True, preview: bool = False) -> BoxRow:
     notes = _description(task.description, indent="  ")
     if task.status == "waiting" and task.waiting_on:
         notes.append(Cell("  " + task.waiting_on, role="muted"))
@@ -125,8 +136,8 @@ def _task_row(details: ProjectDetails, task: Task, packs: PacksByItem, *, termin
     if terminal:
         detail = View(
             [
-                Lines([Cell("Task", role="muted"), Cell(task.title, role="strong")]),
-                *_detail_rows([replace(row, label=Cell(task.id))]),
+                Lines([Cell(task_heading(task, milestone), role="muted"), Cell(task.title, role="strong"), row.value]),
+                Lines(row.notes, compact=True),
                 Lines([task.result] if task.result else []),
                 owner_words(details, key),
                 *pack_links(linked),
@@ -161,7 +172,7 @@ def _milestone_detail(details: ProjectDetails, goal: Goal | None, step: Mileston
             Lines([Cell(milestone.waiting_on, role="muted")] if milestone.status == "waiting" and milestone.waiting_on else [], compact=True),
             owner_words(details, step.id),
             *pack_links(packs.get(milestone.id, [])),
-            *_detail_rows([*(_task_row(details, task, packs) for task in milestone.tasks or []), *closing]),
+            *_detail_rows([*(_task_row(details, milestone, task, packs) for task in milestone.tasks or []), *closing]),
         ]
     )
 
@@ -170,8 +181,9 @@ def _goal_detail(details: ProjectDetails, goal: Goal, steps: list[MilestoneStep]
     heading = ListPiece([], [[Cell("Goal", role="muted"), badge], [Cell(goal.title, role="strong"), Cell()]], right_state=True)
     pieces: list[Piece] = [heading, Lines([Cell(goal.status, role=ROLES[goal.status]), *_description(goal.description), *_description(goal.pause_note), *notes]), owner_words(details, work_key(goal))]
     for index, step in enumerate(steps):
-        tasks = (step.milestone.tasks or []) if step.milestone else []
-        rows = [step, *(_task_row(details, task, packs) for task in tasks), *closing.get(step.id, [])]
+        milestone = step.milestone
+        tasks = [_task_row(details, milestone, task, packs) for task in milestone.tasks or []] if milestone else []
+        rows = [step, *tasks, *closing.get(step.id, [])]
         body = _detail_rows(rows)
         continues = index < len(steps) - 1
         if continues:
@@ -188,7 +200,7 @@ def _milestone_box(details: ProjectDetails, goal: Goal | None, current: Mileston
     planned = [task for task in tasks if task.status == "planned"]
     rows = []
     for task in [*in_work, *planned[:3]]:
-        row = _task_row(details, task, packs, terminal=step.detail is not None, preview=True)
+        row = _task_row(details, current, task, packs, terminal=step.detail is not None, preview=True)
         dot = Cell("● " if task.status == "active" else "○ ", role=row.value.role, fallback=task.status)
         rows.append(replace(row, label=Cell(task.title), mark=dot, value=Cell()))
     if len(planned) > 3:
@@ -274,9 +286,14 @@ def list_badge(amount: int, problems: list[str]) -> Cell:
     return Cell(str(amount), role="muted") if amount or not problems else Cell()
 
 
+def newest_backlog(details: ProjectDetails) -> list[DashboardBacklogItem]:
+    # The ID starts with the UTC time the item was parked.
+    return sorted(details.backlog_items, key=lambda item: item.id, reverse=True)
+
+
 def printed_backlog(details: ProjectDetails) -> Box:
     rows = []
-    for item in details.backlog_items[:3]:
+    for item in newest_backlog(details)[:3]:
         day = date.fromisoformat(item.id[:8])
         rows.append(BoxRow(Cell(item.title), Cell(f"{day.day} {day:%b}", role="muted")))
     if details.backlog > len(rows):
