@@ -11,7 +11,7 @@
   "hooks": {"hint": "", "rulesFile": "AGENTS.md"},
   "install": {
     "check": ["agy", "--version"],
-    "hint": "Install Antigravity CLI with https://antigravity.google/cli/install.sh",
+    "hint": "Install Antigravity CLI using https://antigravity.google/docs/cli/overview",
     "windows": null,
     "macos": {"needs": [], "commands": [], "docs": "https://antigravity.google/cli/install.sh"},
     "linux": {"needs": [], "commands": [], "docs": "https://antigravity.google/cli/install.sh"}

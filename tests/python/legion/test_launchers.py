@@ -98,3 +98,8 @@ def test_a_remote_account_is_refused_by_the_program_lookup(home: Path) -> None:
     with pytest.raises(_launchers.LauncherError) as refusal:
         _launchers.target(remote, codex(), home)
     assert str(refusal.value) == "account codex-remote runs on worker build-box; only accounts on this machine lead or run directly."
+
+
+def test_missing_antigravity_points_to_platform_instructions(home: Path) -> None:
+    with pytest.raises(_launchers.LauncherError, match=r"https://antigravity\.google/docs/cli/overview"):
+        _launchers.target(agent("agy-a", home / "a", "agy"), tool("agy"), home)

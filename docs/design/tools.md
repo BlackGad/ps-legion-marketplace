@@ -495,8 +495,8 @@ Shared checklist:
 - [ ] **Profile** *(optional)*. Export `PROFILE = None` from `account.py`
   unless setup must edit a file in the profile; see
   [account.py exports](#accountpy-exports).
-- [ ] **Launch modes.** Export `INTERACTIVE_MODES` and
-  `NONINTERACTIVE_MODES` from `account.py`; both may be empty.
+- [ ] **Launch modes** *(overseer tools only)*. Export `INTERACTIVE_MODES` and
+  `NONINTERACTIVE_MODES` from `account.py`. Both may be empty.
 - [ ] **Sign-in.** Set `signinArgs` and `loginFiles`. Leave `loginFiles`
   `{}` when no file proves a sign-in. Not built: a live sign-in check on this
   machine other than the quota check.
@@ -593,11 +593,9 @@ Merge into the shared `tool.json`:
 {"member": {"script": "member.py", "options": "member.options.json", "capabilities": []}}
 ```
 
-In `account.py`, set the launch modes and profile:
+For a member with no profile edits, use this `account.py`.
 
 ```python
-INTERACTIVE_MODES = ()
-NONINTERACTIVE_MODES = {"--headless"}
 PROFILE = None
 ```
 
@@ -747,8 +745,8 @@ Legion loads `account.py` for its constants and functions.
 
 | Export | Called | Contract |
 | --- | --- | --- |
-| `INTERACTIVE_MODES: tuple[str, ...]` | Every direct run | First arguments that get a receipt. Example: `("chat",)`. |
-| `NONINTERACTIVE_MODES: set[str]` | Direct and overseer launches | Tokens before `--` that deny a receipt. Example: `{"--print"}`. |
+| `INTERACTIVE_MODES: tuple[str, ...]` | Direct runs of overseer tools | First arguments that get a receipt. Example: `("chat",)`. |
+| `NONINTERACTIVE_MODES: set[str]` | Direct and Guardian launches of overseer tools | Tokens before `--` that deny a receipt. Example: `{"--print"}`. |
 | `PROFILE: tuple \| None` | Account setup | `None`, or `(scope, filename, encoding, read_error, describe)`. `scope` is `"local"` (this machine only) or `"worker"` (container and SSH only). `filename` is a bare name in the profile, not a login file. `describe(path, text, tool)` gets the decoded text or `None`, and returns `(new_bytes or None, actions, notices)`. |
 | `reported_session_id(line) -> str \| None` | Each output line | Reads a session ID from output; the first one wins. When the start reply supplies no ID, a valid `OUTPUT_STREAM` ID wins over it. Example: return the `id` of a JSON line with `"type": "session"`. |
 | `LAUNCH_OVERRIDES: tuple[str, ...]` | Receipt launches | Argument templates put first, formatted with `{LEGION_LAUNCH_ID}` and `{LEGION_HOME}` as JSON strings. Example: `("--mcp-env=LEGION_LAUNCH_ID={LEGION_LAUNCH_ID}",)`. |

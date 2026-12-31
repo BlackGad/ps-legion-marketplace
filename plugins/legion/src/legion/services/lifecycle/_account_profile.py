@@ -84,6 +84,9 @@ class AccountProfilePlanner:
         if self._tool.plugin is None:
             _launchers.target(agent, self._tool, home)
             if existing is None:
+                self._changes.notices.append(
+                    f"Tasks run in your own {self._tool.title} setup, with the MCP servers, plugins and settings you added there. With Full access they run without asking you."
+                )
                 self._changes.steps.append(Step(f"Record {agent.id} {location}.", agent.id, folder, record))
             return
 

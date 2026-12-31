@@ -2389,6 +2389,17 @@ def test_declined_install_leaves_home_untouched(lifecycle: Lifecycle, answer: st
 
 
 @pytest.mark.integration
+def test_fixed_profile_notice_before_approval(lifecycle: Lifecycle) -> None:
+    lifecycle.enable("agy")
+    notice = "Tasks run in your own Antigravity CLI setup, with the MCP servers, plugins and settings you added there. With Full access they run without asking you."
+    args = ("account", "add", "agy", "agy-a")
+    first = lifecycle.invoke(*args, answer="y\n").output
+    assert first.count(notice) == 1
+    assert first.index(notice) < first.index("Apply?")
+    assert notice not in lifecycle.invoke(*args).output
+
+
+@pytest.mark.integration
 def test_add_new_account(lifecycle: Lifecycle) -> None:
     lifecycle.enable("claude")
     folder = lifecycle.account("claude")

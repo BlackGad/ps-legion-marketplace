@@ -311,7 +311,7 @@ The two role sections, the three calls and the options stay the same for an app.
 The rule of JSON only holds for the role scripts. These parts of a skill still run inside Legion's own program and use its classes. They work and are separate steps:
 
 - `limits.py` and the reader of a member's output
-- `account.py` supplies profile settings, plugin checks, Foundry, the words that carry the launch ID, the lists of launch modes for `legion run` and the reader of a session ID from tool output.
+- `account.py` supplies profile settings, plugin checks, Foundry, the words that carry the launch ID, launch modes for overseer tools and the reader of a session ID from tool output.
 
 ## What must stay true
 
