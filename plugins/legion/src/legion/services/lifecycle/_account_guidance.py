@@ -56,7 +56,7 @@ def account_setup_guidance(tools: list[ToolDescriptor], *, rejected_tools: set[s
     for tool in tools:
         description, rank = _tool_availability(tool, platform, rejected=tool.id in rejected_tools)
         rows.append([tool.id, tool.title, description])
-        if rank < best_rank:
+        if rank < best_rank and tool.can_lead("local"):
             example, best_rank = tool.id, rank
     instructions = [f"{legion} account add <tool> <name>"]
     if example is not None:

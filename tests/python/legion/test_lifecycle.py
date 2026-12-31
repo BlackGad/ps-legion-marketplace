@@ -380,13 +380,13 @@ def test_first_account_guidance(lifecycle: Lifecycle, monkeypatch: pytest.Monkey
     monkeypatch.setattr(_tool_install, "current_platform", lambda: "macos")
     lifecycle.enable("bash")
     if found:
-        lifecycle.enable("codex")
+        lifecycle.enable("agy", "codex")
     legion = lifecycle.legion
     guidance = (
         "Next: add your first account\n"
         "  An account lets Legion use one AI subscription that you sign in to yourself.\n\n"
         "  Tools you can use\n"
-        "    agy      Antigravity CLI  Install it first using https://antigravity.google/cli/install.sh.\n"
+        f"    agy      Antigravity CLI  {'Found on this computer' if found else 'Install it first using https://antigravity.google/cli/install.sh.'}\n"
         "    claude   Claude Code      Legion can install it\n"
         f"    codex    Codex            {'Found on this computer' if found else 'Legion can install it'}\n"
         "    copilot  Copilot CLI      Legion can install it\n\n"
@@ -419,7 +419,7 @@ def test_first_account_guidance(lifecycle: Lifecycle, monkeypatch: pytest.Monkey
 @pytest.mark.parametrize("platform", ["linux", "macos"])
 def test_account_guidance_requires_the_first_recipe_command(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch, platform: str) -> None:
     monkeypatch.setattr(_tool_install, "current_platform", lambda: platform)
-    lifecycle.enable("curl")
+    lifecycle.enable("curl", "agy")
     guidance = lifecycle.invoke("account", "add", code=2).stderr
     assert lifecycle.add_form in guidance
     assert "Install bash first" in guidance
@@ -1209,7 +1209,8 @@ def test_install_with_a_member_cli(lifecycle: Lifecycle, monkeypatch: pytest.Mon
 
     lifecycle.assert_plugin("claude", lifecycle.outlander("claude"), lifecycle.version)
     if scenario == "recipe":
-        ordered(output, FIRST_ACCOUNT, "claude   Claude Code  Found on this computer", f"Example: {lifecycle.legion} account add claude claude-personal", INSTALL_DONE)
+        ordered(output, FIRST_ACCOUNT, "claude   Claude Code  Found on this computer", INSTALL_DONE)
+        assert "account add claude claude-personal" not in output
         settings = read_json(lifecycle.settings)
         settings["agents"] = [{"id": "member-a", "tool": "claude", "configDir": str(lifecycle.account("claude"))}]
         lifecycle.settings.write_text(json.dumps(settings), encoding="utf-8")
