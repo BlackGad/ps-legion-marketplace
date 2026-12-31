@@ -207,15 +207,18 @@ def test_stress_failure_is_reported_and_no_junit_is_not_called_clean(finder: Mod
     assert "Result: 1 tests failed" in output.err
 
 
-def test_a_failed_run_without_a_failed_test_is_never_called_clean(finder: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+@pytest.mark.parametrize(("conclusion", "code"), [("failure", 1), ("cancelled", 0)])
+def test_an_unsuccessful_run_without_a_failed_test_is_never_called_clean(
+    finder: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str], conclusion: str, code: int
+) -> None:
     github = GitHub(monkeypatch, finder, tmp_path)
-    github.add_run(1, "main", workflow="stress.yml", event="workflow_dispatch", conclusion="failure")
+    github.add_run(1, "main", workflow="stress.yml", event="workflow_dispatch", conclusion=conclusion)
     for system in ("stress-Linux", "stress-macOS"):
         github.add_xml(1, system, '<testsuite><testcase name="ok"/></testsuite>')
 
-    assert finder.main(["--workflow", "stress.yml"]) == 1
+    assert finder.main(["--workflow", "stress.yml"]) == code
     error = capsys.readouterr().err
-    assert "https://example.test/runs/1: failure, and no failed test explains it" in error
+    assert f"https://example.test/runs/1: {conclusion}, and no failed test explains it" in error
     assert "zero failures" not in error
     assert "1 runs unexplained" in error
 

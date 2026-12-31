@@ -361,6 +361,8 @@ import sys
 import traceback
 from pathlib import Path
 
+# Legion gives SSH no Python settings, so the fake picks the encoding of its error text itself.
+sys.stderr.reconfigure(encoding="utf-8")
 try:
     sys.argv[1:1] = [{command[2]!r}]
     sys.path.insert(0, str(Path({command[1]!r}).parent))

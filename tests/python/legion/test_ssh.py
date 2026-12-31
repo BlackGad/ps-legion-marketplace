@@ -22,6 +22,7 @@ from ssh_fake import (
 )
 
 from fake_cli import plugin_root, write_shim
+from process_ready import timeout_after_ready
 
 from legion.core import (
     _home,
@@ -168,7 +169,7 @@ def test_system_openssh_reads_empty_config_with_legion_environment(tmp_path: Pat
 def test_windows_fake_reports_its_own_failure(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, args: list[str], code: int, message: str) -> None:
     fake = Workers(tmp_path / "ssh fixtures é")
     fake.on_path(monkeypatch)
-    result = subprocess.run([str(fake.bin / "ssh.exe"), *args], env=environment(), capture_output=True, text=True, timeout=30, check=False)
+    result = subprocess.run([str(fake.bin / "ssh.exe"), *args], env=environment(), capture_output=True, encoding="utf-8", timeout=30, check=False)
     assert result.returncode == code, result.stderr
     assert message in result.stderr
     assert fake.failure_log.exists(), result.stderr
@@ -317,14 +318,16 @@ def test_a_shared_ssh_deadline_bounds_the_next_call(tmp_path: Path, monkeypatch:
     bin_dir = tmp_path / "bin"
     log = tmp_path / "calls"
     script = tmp_path / "ssh.py"
-    delays = {2: 1, slow_call: 12}
+    ready = tmp_path / "ready"
     script.write_text(
         "import sys, time\n"
         "from pathlib import Path\n"
         f"with Path({str(log)!r}).open('a', encoding='utf-8') as calls:\n"
         "    print(sys.argv[-1], file=calls)\n"
         f"call = len(Path({str(log)!r}).read_text(encoding='utf-8').splitlines())\n"
-        f"time.sleep({delays!r}.get(call, 0))\n",
+        f"if call == {slow_call}:\n"
+        f"    Path({str(ready)!r}).touch()\n"
+        "    time.sleep(12)\n",
         encoding="utf-8",
     )
     if sys.platform == "win32":
@@ -333,7 +336,10 @@ def test_a_shared_ssh_deadline_bounds_the_next_call(tmp_path: Path, monkeypatch:
     else:
         write_shim(bin_dir, "ssh", script)
     monkeypatch.setenv("PATH", str(bin_dir))
-    deadline = time.monotonic() + 8
+    # Legion's clock stands still, so a slow start uses up none of the deadline; the slow call's limit starts once it runs.
+    monkeypatch.setattr(_ssh, "time", SimpleNamespace(monotonic=lambda: 0.0))
+    timeout_after_ready(monkeypatch, ready, earlier_calls=slow_call - 1)
+    deadline = 8.0
     assert run("build-box", SYSTEM, "hello", timeout=15, deadline=deadline).code == 0
     with pytest.raises(WorkerError, match="worker build-box did not answer before the SSH deadline"):
         run("build-box", SYSTEM, "account", timeout=15, deadline=deadline)

@@ -261,7 +261,8 @@ def main(argv: list[str] | None = None) -> int:
     found = "zero failures" if not rows and parsed and not unexplained else f"{len(rows)} tests failed ({flaky} flaky)"
     unknown = f", {len(unexplained)} runs unexplained" if unexplained else ""
     print(f"Result: {found}, JUnit in {parsed}/{listed} runs, {expired} expired artifacts, {errors} errors{unknown}.", file=sys.stderr)
-    return int(errors > 0 or bool(unexplained))
+    # A newer push cancels a run, so a cancelled run alone is no failure.
+    return int(errors > 0 or any(run.conclusion != "cancelled" for run in unexplained))
 
 
 if __name__ == "__main__":
