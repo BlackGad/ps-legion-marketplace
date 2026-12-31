@@ -6,7 +6,9 @@ import subprocess
 import sys
 import threading
 import time
+from contextlib import closing
 from pathlib import Path
+from typing import Any
 
 import psutil
 import pytest
@@ -430,6 +432,39 @@ def test_a_journal_locked_past_the_busy_wait_reads_busy(tmp_path: Path, capsys: 
     finally:
         holder.close()
     assert (code, lines) == (2, ["dispatch journal is busy; try again"])
+
+
+@pytest.mark.parametrize("lock_at", [1, 2, 3], ids=["first-read", "claim", "finish"])
+def test_runner_retries_a_journal_locked_past_the_busy_wait(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, lock_at: int) -> None:
+    monkeypatch.setattr(_journal, "BUSY_SECONDS", 0.05)
+    assert reserve(tmp_path)
+    connect = sqlite3.connect
+    connections = 0
+
+    def connect_while_locked(database: Path, **kwargs: Any) -> sqlite3.Connection:
+        nonlocal connections
+        connections += 1
+        if connections == lock_at:
+            holder.execute("BEGIN IMMEDIATE")
+            releaser.start()
+        return connect(database, **kwargs)
+
+    path = _home.dispatch_journal(tmp_path)
+    with closing(connect(path, isolation_level=None, check_same_thread=False)) as holder:
+        # Hold across SQLite's own wait, and release well before the reservation expires.
+        releaser = threading.Timer(0.25, holder.commit)
+        monkeypatch.setattr(sqlite3, "connect", connect_while_locked)
+        try:
+            assert run_dispatch(SessionStore(tmp_path), "task-1") == 1
+        finally:
+            if releaser.ident is not None:
+                releaser.join()
+
+    row = _journal.get(tmp_path, "task-1")
+    assert row is not None
+    assert row["runner_pid"] == os.getpid()
+    assert row["state"] == "failed"
+    assert row["reason"] == "the dispatch has no named member run"
 
 
 def test_a_claim_waiting_on_a_lock_past_its_deadline_fails(tmp_path: Path) -> None:

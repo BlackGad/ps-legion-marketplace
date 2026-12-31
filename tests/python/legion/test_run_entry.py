@@ -1,7 +1,9 @@
 import json
+import sys
 import tarfile
+import time
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from io import BytesIO
 from pathlib import Path, PurePosixPath, PureWindowsPath
 
@@ -120,6 +122,45 @@ def test_run_verbs_stage_start_once_and_discard_idempotently(context: RunContext
     assert not orphan.exists()
     assert unrelated.is_dir()
     assert call(context, "discard") == b"skip: worker run (already done)\n"
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows readers can block replacement")
+@pytest.mark.parametrize(("marker", "hold_seconds"), [("staged", 0.06), ("staged", None), ("supervisor", 0.06)], ids=["staged-brief", "staged-lasting", "supervisor-brief"])
+def test_a_new_run_marker_held_by_a_reader(context: RunContext, monkeypatch: pytest.MonkeyPatch, marker: str, hold_seconds: float | None) -> None:
+    staged = context.base / TOKEN / "staged"
+    held = staged.with_name(marker)
+    replace = Path.replace
+    release_at = None
+
+    def git(repo: Path, verb: str, *_args: str, **_kwargs: object) -> None:
+        if verb == "init":
+            (repo / ".git").mkdir()
+
+    def replace_while_held(source: Path, target: Path) -> Path:
+        nonlocal release_at
+        if target == held:
+            if hold_seconds is not None and release_at is None:
+                release_at = time.monotonic() + hold_seconds
+            if release_at is None or time.monotonic() < release_at:
+                readers.enter_context(source.open("rb"))
+            else:
+                readers.close()
+        return replace(source, target)
+
+    monkeypatch.setattr(exchange, "git", git)
+    monkeypatch.setattr(Path, "replace", replace_while_held)
+    inputs = archive_bytes({"brief.md": b"task", "input.pack": b"fixture", "launch.json": LAUNCH.model_dump_json().encode()})
+    with ExitStack() as readers:
+        if hold_seconds is None:
+            with pytest.raises(RunRefusalError, match="could not stage the run"):
+                call(context, "stage", COMMIT, source=inputs)
+            assert not staged.exists()
+        else:
+            assert call(context, "stage", COMMIT, source=inputs) == b"staged\n"
+            assert staged.read_bytes() == f"{COMMIT}\n".encode("ascii")
+            if marker == "supervisor":
+                supervise(context, TOKEN, "missing")
+                assert call(context, "state") == b"finished\n"
 
 
 def test_progress_and_result_are_framed_as_binary(context: RunContext) -> None:

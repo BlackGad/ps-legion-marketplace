@@ -16,7 +16,7 @@ from typing import Literal
 import psutil
 
 from legion.core import _process
-from legion.core._atomic_write import atomic_write_bytes
+from legion.core._atomic_write import atomic_write_bytes, retry_busy
 from legion.core._home import owner_path_safe, repo_key, run_folder
 from legion.core._launch_record import LAUNCH_ID_PATTERN, GuardianLaunch
 
@@ -61,7 +61,7 @@ def registered(
         contents += f"\n{launch_id}"
     if guardian:
         contents += f"\n{guardian}\n{repo}"
-    atomic_write_bytes(registration, contents.encode("utf-8"), keep_mode=False)
+    retry_busy(lambda: atomic_write_bytes(registration, contents.encode("utf-8"), keep_mode=False))
     try:
         with watching(home, on_stop, wait_for_stop=False) if on_stop else contextlib.nullcontext():
             yield

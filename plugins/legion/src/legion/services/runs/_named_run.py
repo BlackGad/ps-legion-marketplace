@@ -22,7 +22,7 @@ from pydantic import BaseModel, ConfigDict
 
 from legion.core import _exchange_archive as exchange
 from legion.core import _home, _lifetime
-from legion.core._atomic_write import AtomicWriteError, atomic_write_bytes
+from legion.core._atomic_write import AtomicWriteError, atomic_write_bytes, retry_busy
 from legion.core._attachment_inbox import INBOX
 from legion.core._conversation_id import valid_conversation_id
 from legion.core._limit_hit import Hit
@@ -263,7 +263,7 @@ def stage_checkout(root: Path, commit: str) -> None:
     if sys.platform == "win32":
         exchange.git(root / "repo", "config", "--local", "core.longpaths", "true", stderr=subprocess.DEVNULL)
     (root / "out").mkdir(mode=0o700)
-    atomic_write_bytes(root / STAGED, f"{commit}\n".encode("ascii"))
+    retry_busy(lambda: atomic_write_bytes(root / STAGED, f"{commit}\n".encode("ascii")))
 
 
 def _regular(root: Path, path: Path) -> bool:
@@ -514,7 +514,8 @@ def _copy_limited_git(root: Path, launch: Launch, scope: ExitStack) -> Path | No
 
 
 def _run(root: Path, prepare: Callable[[Launch], MemberCommand], scope: ExitStack) -> None:
-    atomic_write_bytes(root / SUPERVISOR, json.dumps([os.getpid(), psutil.Process().create_time()]).encode("ascii"))
+    identity = json.dumps([os.getpid(), psutil.Process().create_time()]).encode("ascii")
+    retry_busy(lambda: atomic_write_bytes(root / SUPERVISOR, identity))
     if (root / STOP).exists():
         _seal(root, code=None, stopped=True)
         return
