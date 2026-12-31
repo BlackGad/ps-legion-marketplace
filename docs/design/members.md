@@ -30,7 +30,7 @@ that every new tool would otherwise need.
 | Input | Holds |
 | --- | --- |
 | Staged brief | A request to read to the end, an explicit new-task notice on resume, the member's context pack (fixed boundaries, safety defaults and the member and tool skills, by installed name on local and SSH workers or by absolute image path in containers), the report destination, and the task with its plan and any owner rulings |
-| Attachments | Read-only copies of files the overseer names in the dispatch, in the folder that `LEGION_INBOX` points to |
+| Attachments | Read-only copies of files the overseer names in the dispatch, and of the [artifacts](work-items.md) of the run's task, milestone and goal, in the folder that `LEGION_INBOX` points to. A missing one is named in the receipt and stops nothing |
 | Its checkout | The repository at the admitted commit, with the repository's own rules and design files |
 
 Local admission moves leftover folders from settled and closed local runs, including kept checkouts, to the Legion home backup and names the destination in the start receipt. It can also move a folder with no journal row or recovery marker protecting it. An open run that has not been abandoned, an abandoned local run with unconfirmed cleanup, or recovery markers without a matching closed local run keep the folder in place. An abandoned worker or container run does not protect a local folder. The journal records when abandonment cleanup is confirmed.

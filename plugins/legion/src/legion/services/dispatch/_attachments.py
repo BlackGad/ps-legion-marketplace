@@ -1,4 +1,4 @@
-# Snapshot explicitly named files outside the checkout for one dispatch.
+# Snapshot the named and the agreed files outside the checkout for one dispatch.
 
 import hashlib
 import json
@@ -8,7 +8,7 @@ import stat
 import sys
 import tarfile
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -33,7 +33,7 @@ class AttachmentError(Exception):
 
 @dataclass
 class Snapshot:
-    metadata: dict[str, str] = field(default_factory=dict)
+    metadata: dict[str, object] = field(default_factory=dict)
     reserved: bool = False
 
 
@@ -148,10 +148,10 @@ def try_remove(home: Path, name: object) -> bool:
 
 
 @contextmanager
-def stage(home: Path, repo: Path, worktree: Path, sources: list[Path], *, progress: Callable[[str], None] | None = None) -> Iterator[Snapshot]:
+def stage(home: Path, repo: Path, worktree: Path, sources: list[Path], *, agreed: Sequence[Path] = (), progress: Callable[[str], None] | None = None) -> Iterator[Snapshot]:
     snapshot = Snapshot()
     fingerprint = identity(sources)
-    if fingerprint is None:
+    if fingerprint is None and not agreed:
         yield snapshot
         return
     name = f"attachments-{uuid4().hex}"
@@ -164,8 +164,10 @@ def stage(home: Path, repo: Path, worktree: Path, sources: list[Path], *, progre
     except (OSError, ValueError):
         raise AttachmentError(_PREPARE_FAILED) from None
     try:
-        metadata = _populate(root / INBOX, sources, progress or _stderr_progress)
-        snapshot.metadata = {"attachment_identity": fingerprint, "attachment_directory": name, **metadata}
+        metadata = _populate(root / INBOX, sources, agreed, progress or _stderr_progress)
+        snapshot.metadata = {"attachment_directory": name, **metadata}
+        if fingerprint:
+            snapshot.metadata["attachment_identity"] = fingerprint
         yield snapshot
     finally:
         if not snapshot.reserved:
@@ -173,7 +175,7 @@ def stage(home: Path, repo: Path, worktree: Path, sources: list[Path], *, progre
                 remove(home, name)
 
 
-def _populate(inbox: Path, sources: list[Path], report: Callable[[str], None]) -> dict[str, str]:
+def _populate(inbox: Path, sources: list[Path], agreed: Sequence[Path], report: Callable[[str], None]) -> dict[str, object]:
     total = 0
     seen: set[str] = set()
     try:
@@ -191,13 +193,26 @@ def _populate(inbox: Path, sources: list[Path], report: Callable[[str], None]) -
             seen.add(name)
             size, progress_at = _copy(source, inbox / source.name, position, progress_at, report)
             total += size
+        listed: list[str] = []
+        number = 0
+        for source in agreed:
+            name = ""
+            while not name or name.lower() in seen:
+                number += 1
+                name = re.sub(r"[^A-Za-z0-9._ -]", "-", f"agreed-{number}-{source.name}")
+            if not portable_name(name):
+                raise AttachmentError(_PREPARE_FAILED)
+            size, progress_at = _copy(source, inbox / name, number, progress_at, report)
+            total += size
+            listed.append(name)
         if os.name != "nt":
             inbox.chmod(0o555)
     except OSError:
         raise AttachmentError(_PREPARE_FAILED) from None
+    metadata: dict[str, object] = {"agreed_files": listed} if listed else {}
     if total > WARNING_BYTES:
-        return {"attachment_warning": f"Warning: attachments exceed {WARNING_BYTES:,} bytes in total."}
-    return {}
+        metadata["attachment_warning"] = f"Warning: attachments exceed {WARNING_BYTES:,} bytes in total."
+    return metadata
 
 
 class _ArchiveReader:

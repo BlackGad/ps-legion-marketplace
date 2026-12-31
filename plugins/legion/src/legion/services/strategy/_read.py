@@ -563,7 +563,7 @@ def goals_show(repo: Path, reference: str, all_items: bool = False, state: State
         if re.fullmatch(TIMESTAMP_ID_PATTERN, milestone_id):
             wanted = [goal for goal in heads if (key or milestone_id != NO_MILESTONE) and reader.has_milestone(goal, milestone_id)]
             exact_milestone = bool(wanted)
-        if not wanted:
+        if not wanted and not key:
             wanted = [goal for goal in heads if goal.id != NO_GOAL and reference.lower() in goal.title.lower()]
     if len(wanted) > 1:
         raise StrategyError("milestone ID matches several goals" if exact_milestone else "title matches several goals; use an id")
