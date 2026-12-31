@@ -13,7 +13,7 @@ if TYPE_CHECKING:
 
 LABEL = "Antigravity"
 TABLE_WINDOWS = [["5h"], ["weekly"], []]
-WINDOW_SCOPES = {"Gemini Models": None, "Claude and GPT models": None}
+WINDOW_SCOPES = {"Gemini Models": None, "Third-Party Models": None}
 ARGUMENTS = ("usage", "--json")
 FRAMED = False
 

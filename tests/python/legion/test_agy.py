@@ -16,8 +16,8 @@ def test_group_windows() -> None:
     assert [(row.limit_id, row.window, row.left) for row in rows] == [
         ("Gemini Models", "weekly", "96%"),
         ("Gemini Models", "5h", "97%"),
-        ("Claude and GPT models", "weekly", "100%"),
-        ("Claude and GPT models", "5h", "100%"),
+        ("Third-Party Models", "weekly", "100%"),
+        ("Third-Party Models", "5h", "100%"),
     ]
     assert rows[0].reset_at is not None
     assert rows[-1].reset_at is None
