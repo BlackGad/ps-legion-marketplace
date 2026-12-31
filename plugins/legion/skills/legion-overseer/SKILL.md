@@ -51,12 +51,14 @@ Skill rules state their reason. A short form of a rule is valid only if it keeps
 2. Follow [takeover.md](references/takeover.md) for the full context, the brief and the [session handoff](references/takeover.md#save-the-handoff).
 3. [Size the work](#terms-and-work-size) and follow the [dispatch checklist](references/task-loop.md#dispatch-checklist) for each dispatch, resume, review round and replacement. For Foundry use [Foundry runs](references/task-loop.md#foundry-runs). Obtain [owner approval](references/contained.md) before retrying after a named-container approval refusal. Take authorization from the owner's own words in this session. Use [lanes](references/lanes.md) for independent work and [reviews](references/reviews.md) for independent review.
    Give out a task without a repository when it needs no project context or existing checkout. After collection, the member’s files are in `<report>.files/` beside the report.
-4. Consult `legion-knowledge` at research, when planning, when a backlog item is added or a milestone is named or started, after two failed attempts or a familiar failure. Reflect uses only its own row in [milestone-flow.md](references/milestone-flow.md), never this consultation. [Save artifacts for later steps](references/artifacts.md#save-for-later) as you plan. Save milestone evidence and the exact next action as each step changes. Archive finished detail using [takeover.md](references/takeover.md).
+4. Consult `legion-knowledge` at research, when planning, when a backlog item is added or a milestone is named or started, after two failed attempts or a familiar failure. Reflect uses only its own row in [milestone-flow.md](references/milestone-flow.md), never this consultation. Save milestone evidence and the exact next action as each step changes. Archive finished detail using [takeover.md](references/takeover.md).
 5. Follow the [task loop](references/task-loop.md) through settlement and review, and the [closing checklist](#stop-and-verification) before ending. Members follow [legion-member](../legion-member/SKILL.md) and its report format. Use the [prompt templates](references/prompts/) and [owner communication](references/communication.md).
 
 Check [letters](references/inbox.md) in context, on notice, after tasks and between waits. Follow the [channel letter rule](../legion-personalisation/SKILL.md#channel-letters) when you answer or a new letter arrives after an interruption. Take before working. Take a repository letter only if it fits a duty. Check before repeating unfinished work. Answer if needed, then finish or put back. At the end of a piece of work and when something breaks, [tell the owner's topics](references/inbox.md#telling-the-owners-topics) what their texts ask for. Check [account warnings](references/read-tools.md#overseer-account-warnings) at takeover and after each task.
 
 Mention Inbox letters that need the owner once where you talk with the owner, then again when a new ID appears. Use the [owner Inbox actions](references/inbox.md#owner-inbox-actions) when the owner asks; a change takes their words in this window or an order.
+
+When a report, drawing, decision, notes or links should be found again later, [keep them in an artifact](references/artifacts.md#save-for-later).
 
 For an update request, let running members finish first. They keep their current plugin until they exit. Give the owner the [terminal update steps](references/setup.md#update-legion).
 
@@ -76,7 +78,6 @@ When work ends, settle its running members and finish open work from the bottom 
 
 If owner personalisation is missing, follow [legion-personalisation](../legion-personalisation/SKILL.md). Bring a legion member's scope or public API question to the owner. If no legion account is usable, follow [task-loop.md](references/task-loop.md) for ad hoc work or [the execution choice](references/milestone-flow.md#execution-choice) for a milestone. If no fallback is chosen or available, record the pause and wait. Do not dispatch from an unresolved handoff row.
 
-- [ ] At close-out, I followed [artifact cleanup](references/artifacts.md#cleanup) if it did not run in the sweep, and noted whether an artifact helped me avoid asking the owner or repeating research.
 - [ ] After every push, I read the hosted CI result before calling the task done.
 - [ ] When a task or legion run finishes, I report it in the current chat or as an answer to the letter, and tell the topics that ask for the result.
 - [ ] I followed the [warning schedule](references/read-tools.md#overseer-account-warnings) and recorded any checks and warnings due.
