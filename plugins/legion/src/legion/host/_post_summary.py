@@ -76,7 +76,12 @@ def topic_summary(topic_post: TopicPost, reader: Reader, repository: Path | None
 
 
 def preview(letter: Envelope, reader: Reader) -> str:
-    source = letter.source.guardian if letter.source else f"channel {letter.source_channel} · {letter.source_name}"
+    if letter.from_dashboard:
+        source = "owner, on the dashboard"
+    elif letter.source:
+        source = letter.source.guardian
+    else:
+        source = f"channel {letter.source_channel} · {letter.source_name}"
     kind = f" · legion-{letter.source_kind}" if letter.source_kind else ""
     line = f"- {letter.letter_id} · {source}{kind} · {letter.first_line}"
     if letter.topic_name:
@@ -85,7 +90,9 @@ def preview(letter: Envelope, reader: Reader) -> str:
         line += " · order"
     if letter.source_session == reader.session:
         line += " · from this session"
-    if letter.reply_to and letter.reply_session:
+    if letter.from_dashboard and letter.reply_session and letter.reply_session != reader.session:
+        line += f" · answer for session {letter.reply_session}"
+    elif letter.reply_to and letter.reply_session:
         line += " · answer to your letter" if letter.reply_session == reader.session else f" · answer for session {letter.reply_session}"
     return line
 

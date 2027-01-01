@@ -10,6 +10,7 @@ from legion.services.post._envelope import Envelope, MailView, inbox_revision
 from legion.services.post._error import PostError, storage_error
 from legion.services.post._inbox_models import ExpiringLetters, InboxSelection
 from legion.services.post._mailbox import Mailbox
+from legion.services.post._manifest import first_line_preview
 from legion.services.post._pack_files import PackFiles
 from legion.services.post._reader import Reader
 from legion.services.post._receipts import RECEIPTS_SCHEMA, Receipts
@@ -119,6 +120,7 @@ def insert_letter(
     owner_word: bool = False,
     order_right: str | None = None,
     answer_missing: bool = False,
+    dashboard_answer: bool = False,
 ) -> None:
     db.execute(
         """INSERT INTO letters(letter_id, source, source_session, destination, destination_key, message_id,
@@ -145,7 +147,7 @@ def insert_letter(
             source_topic.topic.id if source_topic else None,
             source_topic.epoch if source_topic else None,
             source_topic.topic.what_comes_in if source_topic else None,
-            "order" if order_right else "owner_word" if owner_word else "information",
+            "order" if order_right or dashboard_answer else "owner_word" if owner_word else "information",
             order_right,
             answer_missing,
         ],
@@ -195,7 +197,9 @@ def envelope(row: sqlite3.Row) -> Envelope:
     # Keep the reason for an order check while showing the older letter as information.
     if data["authority"] == "edited":
         data["authority"] = "information"
-    data["source"] = Mailbox(guardian=row["source"]) if row["source_channel"] is None else None
+    data["source"] = Mailbox(guardian=row["source"]) if row["source_channel"] is None and row["source"] else None
+    if row["source_channel"] is None and not row["source"]:
+        data["first_line"] = first_line_preview(row["first_line"])
     if row["source_channel"] is not None:
         data["edits"] = row["reply_to"]
         data["reply_to"] = row["quoted_message_id"]

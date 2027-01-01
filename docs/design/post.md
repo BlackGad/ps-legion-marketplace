@@ -258,7 +258,7 @@ A channel from a skill gives the provider’s time. If it is ahead of Post, Post
 
 **Built.** How a tool is woken lives in its skill. Post asks the skill to signal the window. See [Something arrived](tool-roles.md#something-arrived).
 
-Post wakes sessions for letters from Guardians and topics. Inbox lists and context show the sender’s name.
+Post wakes sessions for letters from Guardians, topics and dashboard answers. Inbox lists and context show the sender’s name.
 
 **Built.** Post records the sending session with each Guardian letter.
 
@@ -266,12 +266,13 @@ Post wakes sessions for letters from Guardians and topics. Inbox lists and conte
 
 | Letter | Session to notify |
 | --- | --- |
+| A dashboard answer | Only the session that asked |
 | A reply from the owner or a Guardian | The one that sent the message it answers |
 | Another message in a talk topic | The one of this Guardian that wrote last in that topic |
 | Any other letter to a Guardian | Every open session of that Guardian |
 | A letter for a repository | Every open session that [works there](#who-takes-a-letter) |
 
-If there is no last writer, or the named session is closed, unknown or outside the current address, use the rule for that address. Post saves letters before trying to wake a session and skips the sender’s session. For each chosen session, Legion follows the [window wake rules](tool-roles.md#something-arrived). Letters stay available in Inbox and context when the window misses a signal.
+For topic letters and replies, if there is no last writer or the named session is closed, unknown or outside the current address, use the rule for that address. Post saves letters before trying to wake a session and skips the sender’s session. For each chosen session, Legion follows the [window wake rules](tool-roles.md#something-arrived). Letters stay available in Inbox and context when the window misses a signal.
 
 A message from outside for a named Guardian without an open session is saved, and its receipt says “River is not open. Your message waits.” The channel shows that line to the writer.
 
@@ -481,7 +482,7 @@ Post refusals carry a JSON body with exactly `code` and `detail`. Legion uses th
 | `POST /post/letters/{letter_id}/take` | Take or reread a letter held by this session. Returns the envelope and manifest |
 | `POST /post/letters/{letter_id}/put-back` | Send JSON with the `taken_at` you saw. Returns the current envelope |
 | `POST /post/letters/{letter_id}/done` | Finish it. Accepts an empty body or JSON with a `note`. Returns the finished envelope |
-| `POST /post/letters/{letter_id}/order` | Send the repository that the action changes as an absolute path string or `null`. Returns `allowed` and, when it is false, `answer` |
+| `POST /post/letters/{letter_id}/order` | Send the repository that the action changes as an absolute path string or `null`. Returns `allowed` and may include an `answer` explaining the decision or its scope |
 | `POST /post/letters/{letter_id}/emoji` | Put the `emoji` of the JSON body on a letter from a channel. Returns no content |
 | `POST /post/filters` | Read the list for this Guardian and place. The JSON body is an absolute path string or `null` |
 | `POST /post/messages` | Send for topic routing. The multipart metadata includes `id` and `manifest`. An answer includes `reply_to`. News includes `version` and can include `repository` and `text_ids`. The receipt lists accepted and skipped topics with reasons, says nobody received it or there is no way back, or supplies the current list |
@@ -720,7 +721,7 @@ Each right has its own ID, and Post records it with each order that arrives. An 
 
 A stated time more than a minute ahead of Post gives no order. So a repeat that Post no longer recognises is never a second order. A message that misses any of this is the owner's word. So messages count from a minute after the switch. The page names the first whole minute after that. When Orders is off again by then, the page says so.
 
-**Directly before the protected action, the session asks Post again.** It names the letter and the repository that the action changes, or none. It does not guess the repository from the folder it works in. If it is not clear, it asks the owner. For the owner's word without a right, the answer asks the owner to write it again only when the topic it came from is unchanged, takes orders now and allows this Guardian and repository. Post allows the action when all of these are true:
+**Directly before the protected action, the session asks Post again.** It names the letter and the repository that the action changes, or none. It does not guess the repository from the folder it works in. If it is not clear, it asks the owner. For the owner's word without a right, the answer asks the owner to write it again only when the topic it came from is unchanged, takes orders now and allows this Guardian and repository. For topic letters, Post allows the action when all of these are true:
 
 - This session has [taken the letter](#the-life-of-a-letter) and it is not done.
 - The letter is still an order. Its original right is still alive and belongs to this session's Guardian.
@@ -733,6 +734,27 @@ The answer is allowed, or not allowed with one sentence that tells the session t
 If the topic does not allow the repository, the Guardian says so and asks in a topic that does, or in its session on the computer. If Post cannot check, the action is refused.
 
 The owner is told on the computer when a right changes. **Built** on the page of the topic. Elsewhere the mark ◆ goes away.
+
+### Dashboard answers
+
+Post can save a selected answer to a handoff question as an order addressed to the
+Guardian who asked. The letter starts with the answer and carries the question,
+details, link and choices. The envelope shows Dashboard as the sender.
+
+Post checks and saves the answer in one write transaction. A repeat returns the
+first answer and its state. The same question can receive a new answer if a later
+handoff save still asks it after the earlier letter is done. The status lookup
+returns the latest saved choice, letter state and finish time by question ID.
+Post stores the question ID and asking session in existing letter fields.
+
+The notice goes only to the asking session. The letter waits in the Guardian's
+mailbox if that session cannot be woken. Other sessions see which session the
+answer is for. Giving the letter to another Guardian makes it information.
+
+The session holding the unfinished dashboard order gets the scope sentence
+“This approves only the answer to its question, never deleting, spending,
+installing or giving access.” This check uses the question's scope and needs no
+topic or repository match.
 
 ## Carrying messages out
 
