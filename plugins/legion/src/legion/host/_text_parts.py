@@ -1,5 +1,6 @@
 from functools import lru_cache
 from itertools import groupby, takewhile
+from pathlib import PurePosixPath
 from time import monotonic
 
 from markdown_it import MarkdownIt
@@ -94,6 +95,8 @@ def file_parts(name: str, text: str, *, markdown: bool) -> list[JsonValue]:
     deadline = monotonic() + _COLOR_SECONDS
     if markdown:
         return _markdown_parts(text, deadline)
+    if PurePosixPath(name).suffix.lower() in {".mmd", ".mermaid"}:
+        return [["pre", "mermaid", ["code", None, text]]]
     # A short sample is enough to choose between lexers with the same suffix.
     return code_parts(text, find_lexer_class_for_filename(name, text[:1000]), deadline)
 
@@ -122,6 +125,8 @@ def _parts(node: SyntaxTreeNode, deadline: float) -> list[JsonValue]:
         case "code_inline":
             return [["code", None, node.content]]
         case "fence" | "code_block":
+            if node.info.split(maxsplit=1)[:1] == ["mermaid"]:
+                return [["pre", "mermaid", ["code", None, node.content]]]
             lexer_class = _lexer_class(node.info) if monotonic() < deadline else None
             return code_parts(node.content, lexer_class, deadline)
         case "softbreak" | "hardbreak":
