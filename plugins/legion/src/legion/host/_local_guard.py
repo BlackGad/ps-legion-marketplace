@@ -16,9 +16,9 @@ from legion.core._bearer_keys import parse_fingerprint
 from legion.host._dashboard_door import (
     BOX_ROUTE,
     NO_STORE,
-    PIN_ROUTE,
     READ_ROUTES,
     VIEW_ROUTES,
+    WRITE_ROUTES,
     DashboardDoor,
 )
 from legion.host._post_refusal import post_refusal
@@ -48,7 +48,7 @@ class LocalGuard:
         program = path == "/channel" or path.startswith("/channel/")
         dashboard = path in VIEW_ROUTES or path in {"/dashboard", "/dashboard/code", "/dashboard/key", BOX_ROUTE}
         response_headers = NO_STORE if dashboard else None
-        origins = [f"http://{self.state.address}"] if path == PIN_ROUTE and scope["method"] == "POST" else []
+        origins = [f"http://{self.state.address}"] if path in WRITE_ROUTES and scope["method"] == "POST" else []
         hosts = headers.getlist("host")
         if hosts != [self.state.address] and len(hosts) == 1 and not headers.getlist("origin") and scope["method"] == "GET":
             if path == "/dashboard" or (path == BOX_ROUTE and not supplied):

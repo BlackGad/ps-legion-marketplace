@@ -181,7 +181,8 @@ def test_the_token_is_reachable_in_a_narrow_terminal(monkeypatch: pytest.MonkeyP
         screen.step(DOWN + ENTER, "Waiting for the first sign-in")
         mark = len(screen.output.getvalue())
         size[:] = [48, 12]
-        eventually(lambda: len(screen.output.getvalue()) > mark, "a narrow redraw", timeout=6)
+        # Only a new size erases the screen. The wide page has nothing to scroll, so an earlier key is lost.
+        eventually(lambda: "\x1b[J" in screen.output.getvalue()[mark:], "a narrow redraw", timeout=6)
         screen.press("\x1b[6~")
         eventually(lambda: any(_KEY.fullmatch(line) for line in shown(screen.output.getvalue(), *size)), "the unindented token on its own line", timeout=6)
         screen.press(ESC + ESC)

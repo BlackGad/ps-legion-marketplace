@@ -16,6 +16,7 @@ from legion.core._home import repo_key
 from legion.core._text import text_tag
 from legion.reports._dashboard import DashboardGroup
 from legion.reports._dashboard_view import dashboard_book
+from legion.services.dashboard._reader import DashboardReader
 from prompt_toolkit.application import get_app_session
 from prompt_toolkit.input import PipeInput
 from test_dashboard import (
@@ -63,6 +64,20 @@ def test_needs_you_frames_only_current_requests(place: DashboardHome) -> None:
     assert "╭─ Needs you" not in empty
     place.handoff(session.id, "- Approve payment")
     assert "╭─ Needs you" in drawn_view(book(place).view("guardian:river"))
+
+
+def test_an_answered_question_names_its_project(place: DashboardHome) -> None:
+    place.guardian("River")
+    session = place.chat("river", "Releases")
+    for name in ("shop", "blog"):
+        place.project(name)
+        place.run(f"{name}-run", "river", place.root / name, "Work")
+    place.handoff(session.id, "- shop: Merge the release\n  Answers: Done\n- blog: Merge the release\n  Answers: Done")
+    needs = read(place).needs
+    assert [need.text for need in needs] == ["Merge the release", "Merge the release"]
+    reader = DashboardReader(place.stores, place.inbox)
+    questions = [reader.question(need.id) for need in needs]
+    assert [question.text for question in questions if question] == ["shop: Merge the release", "blog: Merge the release"]
 
 
 def test_navigation_keeps_unknown_counts(place: DashboardHome) -> None:
