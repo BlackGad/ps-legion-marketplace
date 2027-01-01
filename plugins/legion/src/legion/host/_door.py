@@ -49,6 +49,16 @@ async def post_work[T](workers: Executor | None, operation: Callable[[], T]) -> 
         raise
 
 
+def available_inbox(post: post_letters.PostServices | None) -> post_letters.OwnerInbox:
+    if post is None or not post.index.available:
+        raise post_letters.PostError("Post storage is unavailable")
+    return post.inbox
+
+
+def letter_text(post: post_letters.PostServices | None, letter_id: str) -> str:
+    return available_inbox(post).letter(letter_id).manifest.text
+
+
 @contextlib.contextmanager
 def open_app(
     state: ServiceState,
@@ -78,15 +88,15 @@ def open_app(
         channel_door: ChannelDoor | None = None
 
         def letters() -> post_letters.InboxListing:
-            if post is None or not post.index.available:
-                raise post_letters.PostError("Post storage is unavailable")
-            return post.inbox.list(post_letters.InboxRequest(action="list"))
+            return available_inbox(post).list(post_letters.InboxRequest(action="list"))
 
         dashboard_worker = resources.enter_context(ThreadPoolExecutor(max_workers=1, thread_name_prefix="dashboard"))
         limits_worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="dashboard-limits")
         file_worker = resources.enter_context(ThreadPoolExecutor(max_workers=1, thread_name_prefix="dashboard-files"))
         workers = resources.enter_context(ThreadPoolExecutor(max_workers=4, thread_name_prefix="post")) if post is not None else None
-        dashboard = DashboardDoor(stores, letters, dashboard_worker, clock, limits_worker=limits_worker, file_worker=file_worker, post_worker=workers, answers=post.owner_answers if post else None)
+        answers = post.owner_answers if post else None
+        text = partial(letter_text, post)
+        dashboard = DashboardDoor(stores, letters, dashboard_worker, clock, limits_worker=limits_worker, file_worker=file_worker, post_worker=workers, letter_text=text, answers=answers)
         resources.callback(dashboard.token_worker.shutdown)
         resources.callback(dashboard.stop_limits)
         dashboard.mount(app)
