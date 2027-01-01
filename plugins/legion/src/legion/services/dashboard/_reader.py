@@ -332,6 +332,13 @@ class DashboardReader:
                     self._error("sessions", str(error))
         return sorted(needs, key=lambda need: need.confirmed, reverse=True)
 
+    def question(self, identifier: str) -> DashboardNeed | None:
+        session = identifier.partition(":")[0]
+        if session in self.stores.sessions.session_ids():
+            with suppress(FileNotFoundError):
+                return next((need for need in self._handoff(session, [], None) if need.id == identifier), None)
+        return None
+
     def _handoff(self, session: str, chats: list[DashboardConversation], guardian: str | None) -> list[DashboardNeed]:
         store = self.stores.sessions
         handoff = store.read_handoff(session)

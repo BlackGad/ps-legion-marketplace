@@ -39,7 +39,9 @@ def _save_session_handoff(launch: GuardianLaunch, handoff: str, tags: dict[str, 
     lines = len(needs)
     prepared = sum(bool(need.answers) for need in needs)
     suffix = f", {prepared} with answer buttons" if prepared else ""
-    return f"Handoff saved.\n{json.dumps({'tags': written})}\nNeeds you: {lines} {'line' if lines == 1 else 'lines'} on the dashboard{suffix}."
+    unused = sum(need.unused_answers for need in needs)
+    warning = f"\n{unused} `Answers:` {'line gives' if unused == 1 else 'lines give'} no buttons." if unused else ""
+    return f"Handoff saved.\n{json.dumps({'tags': written})}\nNeeds you: {lines} {'line' if lines == 1 else 'lines'} on the dashboard{suffix}.{warning}"
 
 
 def _client_tool(ctx: Context) -> str:
