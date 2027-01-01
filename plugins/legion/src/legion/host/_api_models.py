@@ -33,7 +33,17 @@ SAMPLE_NEED = {
     "older": False,
     "answers": ["Done", "Not now"],
 }
-SAMPLE_LETTER = {"id": "0123456789abcdef0123456789abcdef", "project": SAMPLE_PROJECT, "sender": "Alex", "saved_at": 1777000000.0, "reason": "Waiting 2 days"}
+SAMPLE_LETTER_TEXT = "Which card brands do we accept?"
+SAMPLE_LETTER = {
+    "id": "0123456789abcdef0123456789abcdef",
+    "project": SAMPLE_PROJECT,
+    "sender": "Alex",
+    "saved_at": 1777000000.0,
+    "reason": "Waiting 2 days",
+    "first_line": SAMPLE_LETTER_TEXT,
+    "start": SAMPLE_LETTER_TEXT,
+    "more": False,
+}
 SAMPLE_ARTIFACT_FILE = {"name": "notes.md", "address": SAMPLE_FILE, "size": 15, "sizeText": "15 B", "kind": "markdown"}
 SAMPLE_ARTIFACT_ROW = {"address": SAMPLE_ARTIFACT, "title": "Release notes", "pinned": False, "files": [SAMPLE_ARTIFACT_FILE]}
 SAMPLE_DOCUMENT_FILE = {"name": "guide.md", "address": f"{SAMPLE_PROJECT}/documents/docs/guide.md", "sizeText": "2 kB", "kind": "markdown"}
@@ -60,6 +70,10 @@ class FileQuery(Described):
 
 class BoxQuery(Described):
     page: str = Field(description="One-use ticket from /dashboard/file or /dashboard/diagram. It works once, for 30 seconds.", examples=["dt-<64 hex characters>"])
+
+
+class LetterQuery(Described):
+    id: str = Field(description="ID of a letter, from data.letters of the view.", examples=[SAMPLE_LETTER["id"]])
 
 
 class PinBody(Described):
@@ -90,6 +104,10 @@ class ErrorBody(Described):
 
 class Ticket(Described):
     box: str = Field(description="One-use ticket. Open /dashboard/box?page=<ticket> within 30 seconds.", examples=["dt-<64 hex characters>"])
+
+
+class LetterText(Described):
+    text: str = Field(description="The whole text. Empty for a letter with files only.", examples=[SAMPLE_LETTER_TEXT])
 
 
 class FileText(Described):
@@ -128,6 +146,9 @@ class Letter(Described):
     sender: str = Field(description="Who sent it.", examples=["Alex"])
     saved_at: float = Field(description="When it arrived, in seconds since 1970.", examples=[SAMPLE_LETTER["saved_at"]])
     reason: str = Field(description="Why it is shown, in words.", examples=["Waiting 2 days"])
+    first_line: str = Field(description="The first line of the text, or (files only).", examples=[SAMPLE_LETTER_TEXT])
+    start: str | None = Field(default=None, description="The first 600 characters of the text. Absent when it cannot be read.", examples=[SAMPLE_LETTER_TEXT])
+    more: bool = Field(description="true when the text goes on after start. /dashboard/letter gives it whole.", examples=[False])
 
 
 class Project(Drawn):

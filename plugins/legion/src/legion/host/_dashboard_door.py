@@ -32,6 +32,7 @@ from legion.host._api_models import (
     AnswerBody,
     BoxQuery,
     FileQuery,
+    LetterQuery,
     PinBody,
 )
 from legion.host._post_refusal import refusal
@@ -91,7 +92,6 @@ from legion.services.stores import Stores
 ASSETS = files("legion.host")
 PALETTE = "".join(f"--{role}:{color};" for role, color in DASHBOARD_COLORS.items())
 LIMITS_TTL = 300
-LETTER_FAILED = "Could not read this letter. Try again."
 _EMPTY_DISPLAY_VALUES = (None, "", [], {})
 
 
@@ -251,7 +251,7 @@ class DashboardDoor:
         app.add_api_route("/dashboard/view", self.view, methods=["GET"], response_class=Response, **_api.VIEW)
         app.add_api_route("/dashboard/limits", self.limits, methods=["GET"], response_class=Response, **_api.LIMITS)
         app.add_api_route("/dashboard/file", self.file, methods=["GET"], response_class=Response, dependencies=[Depends(_one_value)], **_api.FILE)
-        app.add_api_route("/dashboard/letter", self.letter, methods=["GET"], response_class=Response)
+        app.add_api_route("/dashboard/letter", self.letter, methods=["GET"], response_class=Response, dependencies=[Depends(_one_value)], **_api.LETTER)
         app.add_api_route(DIAGRAM_ROUTE, self.diagram, methods=["POST"], response_class=Response, **_api.DIAGRAM)
         app.add_api_route(BOX_ROUTE, self.box, methods=["GET"], response_class=Response, dependencies=[Depends(_one_value)], **_api.BOX)
         app.add_api_route(PIN_ROUTE, self.pin, methods=["POST"], status_code=204, response_class=Response, **_api.PIN)
@@ -378,21 +378,18 @@ class DashboardDoor:
         page = Response(content, media_type=media, headers=headers)
         return JSONResponse({"box": self.issue_box(request, page)}, headers=FILE_HEADERS)
 
-    async def letter(self, request: Request) -> Response:
-        fields = request.query_params.multi_items()
-        if len(fields) != 1 or fields[0][0] != "id":
-            return Response(status_code=404, headers=NO_STORE)
-        return await asyncio.get_running_loop().run_in_executor(self.file_worker, self.render_letter, fields[0][1])
+    async def letter(self, query: Annotated[LetterQuery, Query()]) -> Response:
+        return await asyncio.get_running_loop().run_in_executor(self.file_worker, self.render_letter, query.id)
 
     def render_letter(self, letter_id: str) -> Response:
         try:
             text = DashboardReader(self.stores, self.letters, self.letter_text).letter_text(letter_id)
         except PostError as error:
             if error.code == "missing":
-                return Response(status_code=404, headers=NO_STORE)
-            return JSONResponse({"problem": LETTER_FAILED}, headers=FILE_HEADERS)
+                return _gone()
+            return refusal(503, "unavailable", _api.LETTER_FAILED, FILE_HEADERS)
         if text is None:
-            return Response(status_code=404, headers=NO_STORE)
+            return _gone()
         return JSONResponse({"text": text}, headers=FILE_HEADERS)
 
     async def pin(self, body: Annotated[PinBody, Body(**_api.PIN_BODY)]) -> Response:

@@ -298,6 +298,7 @@ VIEW = _dashboard(
     (
         "Everything the page shows for one place. Call it again every few seconds to stay current; the header `Dashboard-Read-Ms` says how long the reading took. "
         "Without `place` it gives the overview: `data.projects` with their `id`, `data.needs` and `data.letters`. "
+        "The `id` of a letter gives its whole text at `/dashboard/letter`. "
         "With `place=<project id>/artifacts` it adds `display.artifacts`, with `place=<project id>/documents` it adds `display.documents`. "
         "Each file in their rows has an `address`: give it to `/dashboard/file`."
     ),
@@ -332,6 +333,19 @@ FILE = _dashboard(
         },
         **_errors(
             _TOKEN_ERRORS | {400: ("invalid",), 404: ("missing",), 413: ("too_large",), 415: ("not_text",)}, {503: "`unavailable`: The file, or the saved tokens, could not be read. Try again."}
+        ),
+    },
+)
+LETTER_FAILED = "Could not read this letter. Try again."
+LETTER = _dashboard(
+    "Read one letter whole",
+    "The whole text of one letter that the view lists. Reading takes, finishes and changes nothing.",
+    {
+        200: _json("The text.", {"text": models.SAMPLE_LETTER_TEXT}, models.LetterText),
+        **_errors(
+            _TOKEN_ERRORS | {400: ("invalid",), 404: ("missing",)},
+            {404: "`missing`: The letter is not listed or is gone. Read the view again.", 503: "`unavailable`: The letter, or the saved tokens, could not be read. Try again."},
+            {"unavailable": LETTER_FAILED},
         ),
     },
 )

@@ -27,6 +27,7 @@ from legion.services.post.channels import (
     Topic,
 )
 from legion.services.post.letters import (
+    Mailbox,
     Manifest,
     Part,
     PostServices,
@@ -45,7 +46,7 @@ from strategy_fixtures import write_json
 from waiting import eventually
 
 DASHBOARD = {("get", "/dashboard"), ("post", "/dashboard/diagram"), ("post", "/dashboard/pin"), ("post", "/dashboard/answer")}
-DASHBOARD |= {("get", f"/dashboard/{name}") for name in ("view", "limits", "file", "box")}
+DASHBOARD |= {("get", f"/dashboard/{name}") for name in ("view", "limits", "file", "letter", "box")}
 PROGRAM = {("get", "/channel"), ("post", "/channel/letters"), ("post", "/channel/emojis"), ("get", "/channel/events")}
 PROGRAM |= {("get", "/channel/entries" + tail) for tail in ("", "/{entry}", "/{entry}/files/{part}", "/{entry}/files")}
 PROGRAM |= {("post", "/channel/entries/{entry}/result")}
@@ -297,9 +298,13 @@ def test_the_view_and_its_files_match_their_description(tmp_path: Path, schema: 
     state = ServiceState(port=9090, health=Health(pid=42, started_at=datetime.now(UTC), version="1.2.3"), key=SecretStr("a" * 64))
     origin = f"http://{state.address}"
     with (
-        open_test_app(state, lambda: None, place.stores, None, safe=MissingSafe()) as app,
+        open_test_post(place.home, session_exists=lambda _: True) as post,
+        open_test_app(state, lambda: None, place.stores, post, safe=MissingSafe()) as app,
         TestClient(app, base_url=origin) as browser,
     ):
+        # A letter to a deleted Guardian needs the owner, so the view lists it.
+        with post.letters.upload(Reader("keeper", "session", "conversation"), Mailbox(repository=project, guardian="missing"), "listed", Manifest(text="Which cards?")) as upload:
+            pass
         code = browser.post("/dashboard/code", headers=_OWNER).json()["code"]
         exchanged = browser.post("/dashboard/key", headers={"Authorization": f"Bearer {code}", "Origin": origin})
         page = {"Authorization": f"Bearer {exchanged.json()['key']}"}
@@ -314,6 +319,14 @@ def test_the_view_and_its_files_match_their_description(tmp_path: Path, schema: 
         overview = models.View.model_validate_json(json.dumps(get("/dashboard/view")))
         [need] = overview.data.needs
         assert (need.text, need.answers) == (models.SAMPLE_NEED["text"], models.SAMPLE_NEED["answers"])
+        assert overview.data.letters is not None
+        [letter] = overview.data.letters
+        assert (letter.id, letter.start) == (upload.letter_id, "Which cards?")
+        assert get("/dashboard/letter", id=letter.id) == {"text": "Which cards?"}
+        twice_letter = [("id", letter.id), ("id", letter.id)]
+        for params, status, word in ((twice_letter, 400, "invalid"), ({"id": letter.id, "more": "1"}, 400, "invalid"), ({}, 400, "invalid"), ({"id": "0" * 32}, 404, "missing")):
+            refused = browser.get("/dashboard/letter", headers=page, params=params)
+            assert (refused.status_code, refused.json()["code"]) == (status, word), params
         [listed] = overview.data.projects
         shelf = models.View.model_validate_json(json.dumps(get("/dashboard/view", place=f"{listed.id}/artifacts"))).display.artifacts
         assert shelf is not None

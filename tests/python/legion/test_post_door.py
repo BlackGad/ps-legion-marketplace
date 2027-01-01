@@ -2212,10 +2212,14 @@ def test_dashboard_reads_the_text_of_listed_letters_and_takes_nothing(tmp_path: 
     def letters() -> dict[str, dict]:
         return {row["id"]: row for row in client.get("/dashboard/view", headers=view).json()["data"]["letters"]}
 
-    def whole(letter_id: str, headers: dict[str, str] = view) -> tuple[int, dict | None]:
+    def whole(letter_id: str, headers: dict[str, str] = view) -> tuple[int, dict]:
         reply = client.get("/dashboard/letter", params={"id": letter_id}, headers=headers)
         assert reply.headers["cache-control"] == "no-store"
-        return reply.status_code, reply.json() if reply.content else None
+        return reply.status_code, reply.json()
+
+    def refusal(letter_id: str) -> tuple[int, str]:
+        status, answer = whole(letter_id)
+        return status, answer["code"]
 
     shown = letters()
     plain = long.replace("\r\n", "\n")
@@ -2238,7 +2242,7 @@ def test_dashboard_reads_the_text_of_listed_letters_and_takes_nothing(tmp_path: 
     assert whole(files) == (200, {"text": ""})
     assert whole(taken) == (200, {"text": "Taken one"})
     for missing in (unlisted, "0" * 32, "../x", ""):
-        assert whole(missing) == (404, None)
+        assert refusal(missing) == (404, "missing")
     assert rows() == before
 
     original = OwnerInbox.letter
@@ -2251,8 +2255,8 @@ def test_dashboard_reads_the_text_of_listed_letters_and_takes_nothing(tmp_path: 
     row = letters()[page]
     assert "start" not in row
     assert row["first_line"] == "<b>Bold</b> & <script>x()</script>"
-    assert whole(page) == (404, None)
+    assert refusal(page) == (404, "missing")
     monkeypatch.setattr(OwnerInbox, "letter", original)
     next(tmp_path.rglob(f"pack-{page}/manifest.json")).write_bytes(b"damaged")
     assert "start" not in letters()[page]
-    assert whole(page) == (200, {"problem": "Could not read this letter. Try again."})
+    assert whole(page) == (503, {"code": "unavailable", "detail": "Could not read this letter. Try again."})
