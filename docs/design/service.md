@@ -62,7 +62,7 @@ Requests with another `Host` can reach the routes below. They need a single `Hos
 | `/dashboard` | Nothing to read the shell |
 | `/dashboard/view`, `/dashboard/limits`, `/dashboard/file` | One valid dashboard bearer token |
 | `/dashboard/box` | One valid ticket with the issuing token still valid |
-| `POST /dashboard/answer` | A valid bearer token with `read and answer`, one `Origin` equal to `http://` or `https://` plus `Host`, one `need` and one `answer` query field, and an empty body |
+| `POST /dashboard/answer` | A valid bearer token with `read and answer`, one `Origin` equal to `http://` or `https://` plus `Host`, the `need`, `answer` and `confirmed` query fields exactly once each, and an empty body |
 
 Both token rights give the same read access. The first authorized read connects the token, including a busy 202. The service checks reads again at response time. For an answer it checks the token again after the body check, just before sending to Post. A read-only token gets an empty 403. Missing, malformed or rejected tokens get an empty 401 on the three reads and the answer route. A store failure while checking a well-formed token gives an empty 503 with `Legion-Token-Store: unavailable`. A box that cannot be authorized gives the same 403 page as a used address. A token cannot authorize requests on the service address.
 

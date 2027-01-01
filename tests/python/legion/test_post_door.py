@@ -1,6 +1,7 @@
 import asyncio
 import hashlib
 import json
+import os
 import sqlite3
 import sys
 import tracemalloc
@@ -1930,6 +1931,8 @@ def test_dashboard_answer_follows_the_question_and_first_reply(tmp_path: Path, c
     launch = caller(tmp_path, mailbox(tmp_path, "shop", guardian="river"), guardian="river")
     store = SessionStore(tmp_path)
     save_question(store, launch.session_id)
+    earlier = time() - 60
+    os.utime(store.read_handoff(launch.session_id).path, (earlier, earlier))
     tokens = TokenStore(tmp_path)
     if scheme:
         token = tokens.create("Phone", "read")
@@ -1942,7 +1945,7 @@ def test_dashboard_answer_follows_the_question_and_first_reply(tmp_path: Path, c
     reading = answer_view(client, view)
     [need] = reading["data"]["needs"]
     identifier = need["id"]
-    fields = {"need": identifier, "answer": "0"}
+    fields = {"need": identifier, "answer": "0", "confirmed": need["confirmed"]}
     assert reading["display"]["answers"] == {}
     post: PostServices = app.state.mail
     reader = Reader("river", launch.session_id, launch.conversation_id)
@@ -1965,13 +1968,25 @@ def test_dashboard_answer_follows_the_question_and_first_reply(tmp_path: Path, c
     if not scheme:
         assert client.post(route, params=fields, headers=headers | {"Host": OUTSIDE}).status_code == 403
         assert client.post(route, params=fields, headers=headers | {"Authorization": state.authorization}).status_code == 403
-    for params in ({}, fields | {"answer": "-1"}, fields | {"answer": "2"}, fields | {"extra": "0"}, [*fields.items(), ("answer", "1")]):
+    for params in (
+        {"need": identifier, "answer": "0"},
+        fields | {"confirmed": "NaN"},
+        fields | {"confirmed": "2026-05-04"},
+        [*fields.items(), ("confirmed", fields["confirmed"])],
+        fields | {"answer": "-1"},
+        fields | {"answer": "2"},
+        fields | {"extra": "0"},
+        [*fields.items(), ("answer", "1")],
+    ):
         response = client.post(route, params=params, headers=headers)
         assert (response.status_code, response.content) == (400, b"")
     assert client.post(route, params=fields, headers=headers, content=b" ").status_code == 400
     assert client.post(route, params=fields | {"need": "../unknown:000000000000"}, headers=headers).status_code == 404
 
     assert post.letters.waiting(reader) == []
+    save_question(store, launch.session_id)
+    [saved] = answer_view(client, view)["data"]["needs"]
+    assert saved["confirmed"] != fields["confirmed"]
     for _ in range(2):
         response = client.post(route, params=fields, headers=headers)
         assert (response.status_code, response.content, response.headers["Cache-Control"]) == (204, b"", "no-store")
@@ -1992,8 +2007,21 @@ def test_dashboard_answer_follows_the_question_and_first_reply(tmp_path: Path, c
     assert shown() == {identifier: {"answer": "Done", "state": "taken"}}
     client.post(f"{LETTERS}/{letter.letter_id}/done", headers=proof(launch), json={"note": "Read"}).raise_for_status()
     assert shown() == {identifier: {"answer": "Done", "state": "done"}}
+    assert client.post(route, params=fields, headers=headers).status_code == 204
+    assert client.post(route, params=fields | {"answer": "1"}, headers=headers).status_code == 409
+    save_question(store, launch.session_id, "")
     save_question(store, launch.session_id)
     assert shown() == {}
+    [reasked] = answer_view(client, view)["data"]["needs"]
+    assert reasked["id"] == identifier
+    assert client.post(route, params=fields, headers=headers).status_code == 404
+    assert post.letters.waiting(reader) == []
+    assert client.post(route, params=fields | {"confirmed": reasked["confirmed"], "answer": "1"}, headers=headers).status_code == 204
+    [second] = post.letters.waiting(reader)
+    assert second.first_line == "Not now"
+    assert second.letter_id != letter.letter_id
+    client.post(f"{LETTERS}/{second.letter_id}/take", headers=proof(launch)).raise_for_status()
+    client.post(f"{LETTERS}/{second.letter_id}/done", headers=proof(launch), json={"note": "Read"}).raise_for_status()
     save_question(store, launch.session_id, "Merge the revised form")
     assert client.post(route, params=fields, headers=headers).status_code == 404
     [updated] = answer_view(client, view)["data"]["needs"]
@@ -2012,6 +2040,7 @@ def test_outside_answer_checks_the_token_again_after_the_body(tmp_path: Path, cl
     token = tokens.create("Phone", "read and answer")
     view = {"Authorization": f"Bearer {token.text}", "Host": OUTSIDE}
     [need] = answer_view(client, view)["data"]["needs"]
+    fields = {"need": need["id"], "answer": "0", "confirmed": need["confirmed"]}
     changed = False
 
     async def request() -> httpx.Response:
@@ -2026,7 +2055,7 @@ def test_outside_answer_checks_the_token_again_after_the_body(tmp_path: Path, cl
             changed = True
 
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url=f"https://{OUTSIDE}") as transport:
-            return await transport.post("/dashboard/answer", params={"need": need["id"], "answer": "0"}, headers=view | {"Origin": f"https://{OUTSIDE}"}, content=chunks())
+            return await transport.post("/dashboard/answer", params=fields, headers=view | {"Origin": f"https://{OUTSIDE}"}, content=chunks())
 
     reply = asyncio.run(request())
     assert changed
@@ -2045,7 +2074,7 @@ def test_dashboard_answer_waits_for_a_closed_session_or_refuses_if_post_is_stopp
             view = {"Authorization": f"Bearer {browser_view_key(browser, {'Authorization': state.authorization})}"}
             [need] = answer_view(browser, view)["data"]["needs"]
             assert need["chat_closed"]
-            response = browser.post("/dashboard/answer", params={"need": need["id"], "answer": "1"}, headers=view | {"Origin": f"http://{state.address}"})
+            response = browser.post("/dashboard/answer", params={"need": need["id"], "answer": "1", "confirmed": need["confirmed"]}, headers=view | {"Origin": f"http://{state.address}"})
             assert response.status_code == (204 if available else 503)
             if post is not None:
                 sent = {need["id"]: {"answer": "Not now", "state": "new"}}

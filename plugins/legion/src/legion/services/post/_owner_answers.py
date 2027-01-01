@@ -4,6 +4,7 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+from legion.services.post._error import PostError
 from legion.services.post._mail_index import MailIndex, envelope, insert_letter
 from legion.services.post._mailbox import Mailbox
 from legion.services.post._manifest import Manifest
@@ -31,7 +32,7 @@ class OwnerAnswers:
     clock: Callable[[], float]
     notice: Callable[[Mailbox, str], bool]
 
-    def send(self, question: "DashboardNeed", answer: str) -> SentAnswer:
+    def send(self, question: "DashboardNeed", answer: str, *, shown: float | None = None) -> SentAnswer:
         offered = " | ".join(question.answers)
         lines = [question.text, question.details, question.link, f"Answers: {offered}"]
         body = "\n".join(line for line in lines if line)
@@ -42,6 +43,9 @@ class OwnerAnswers:
             with self.index.transaction() as db:
                 earlier = self._latest(db, [question.id]).get(question.id)
                 if earlier is None or not earlier.current(question.confirmed.timestamp()):
+                    if earlier is not None and earlier.done_at is not None and shown is not None and shown < earlier.done_at:
+                        self.files.release([pack.id])
+                        raise PostError("The question has changed. Nothing was sent.", code="missing")
                     insert_letter(
                         db,
                         letter_id=pack.id,

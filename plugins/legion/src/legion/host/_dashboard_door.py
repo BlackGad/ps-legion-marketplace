@@ -342,7 +342,13 @@ class DashboardDoor:
 
     async def answer(self, request: Request) -> Response:
         fields = request.query_params
-        if len(fields.multi_items()) != 2 or fields.keys() != {"need", "answer"} or fields["answer"] not in {"0", "1", "2", "3"} or not fields["need"]:
+        if len(fields.multi_items()) != 3 or fields.keys() != {"need", "answer", "confirmed"} or fields["answer"] not in {"0", "1", "2", "3"} or not fields["need"]:
+            return Response(status_code=400, headers=NO_STORE)
+        try:
+            confirmed = datetime.fromisoformat(fields["confirmed"])
+        except ValueError:
+            return Response(status_code=400, headers=NO_STORE)
+        if confirmed.tzinfo is None:
             return Response(status_code=400, headers=NO_STORE)
         async for chunk in request.stream():
             if chunk:
@@ -350,9 +356,9 @@ class DashboardDoor:
         if self.post_worker is None:
             return Response(status_code=503, headers=NO_STORE)
         token = request.headers["authorization"].removeprefix("Bearer ") if getattr(request.state, "dashboard_outside", False) else None
-        return await asyncio.get_running_loop().run_in_executor(self.post_worker, self.send_answer, fields["need"], int(fields["answer"]), token)
+        return await asyncio.get_running_loop().run_in_executor(self.post_worker, self.send_answer, fields["need"], int(fields["answer"]), confirmed.timestamp(), token)
 
-    def send_answer(self, identifier: str, number: int, token: str | None) -> Response:
+    def send_answer(self, identifier: str, number: int, confirmed: float, token: str | None) -> Response:
         if self.answers is None or not self.answers.index.available:
             return Response(status_code=503, headers=NO_STORE)
         try:
@@ -368,9 +374,9 @@ class DashboardDoor:
                     return grant
                 if grant.right != "read and answer":
                     return Response(status_code=403, headers=NO_STORE)
-            sent = self.answers.send(need, answer)
-        except (PostError, OSError, OverflowError, ValueError):
-            return Response(status_code=503, headers=NO_STORE)
+            sent = self.answers.send(need, answer, shown=confirmed)
+        except (OSError, OverflowError, ValueError) as error:
+            return Response(status_code=404 if isinstance(error, PostError) and error.code == "missing" else 503, headers=NO_STORE)
         if sent.answer != answer:
             return JSONResponse({"answer": sent.answer}, status_code=409, headers=NO_STORE)
         return Response(status_code=204, headers=NO_STORE)

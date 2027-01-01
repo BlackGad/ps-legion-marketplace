@@ -3049,14 +3049,17 @@ def test_dashboard_offers_answers_in_the_row_and_details_without_signing_in_agai
         (204, "taken", "River has read it and goes on."),
         (204, "done", "River has read it and goes on."),
         (404, "changed", "The question has changed. Nothing was sent."),
+        (404, "reasked", "The question has changed. Nothing was sent."),
         (404, "gone", "This question is no longer there. Nothing was sent."),
         (409, "new", "Another answer was sent first. Nothing more was sent. ✓ Done"),
         (409, "removed", "Another answer was sent first. Nothing more was sent. ✓ Done"),
         ("lost", "new", "Legion does not know yet whether the answer was sent."),
         ("lost", "", "Legion does not know yet whether the answer was sent."),
         ("lost", "reasked", "Legion does not know yet whether the answer was sent."),
+        (503, "new", "The answer could not be sent. Try again."),
         (503, "", "The answer could not be sent. Try again."),
         (503, "back", "The answer could not be sent. Try again."),
+        (504, "new", "The answer could not be sent. Try again."),
     ],
 )
 def test_dashboard_shows_the_answer_result(tmp_path: Path, status: int | str, after: str, message: str, outside: bool) -> None:
@@ -3074,6 +3077,8 @@ def test_dashboard_shows_the_answer_result(tmp_path: Path, status: int | str, af
         home.handoff(launch.session_id, *revised)
     elif after == "reasked":
         home.handoff(launch.session_id, question)
+    if outside and isinstance(status, int) and 500 <= status < 600:
+        message = "Legion does not know yet whether the answer was sent."
     updated = browser_read(home)
     if status != 503 or after == "back":
         updated["display"]["answers"] = {}
@@ -3092,18 +3097,23 @@ def test_dashboard_shows_the_answer_result(tmp_path: Path, status: int | str, af
         pressAnswer=f"detail:answer:{identifier}/1",
         answerAfter=updated,
         answerStatus=status,
+        storeHeader="unavailable" if status == 503 and after == "new" else None,
     )
-    assert result["answerRequest"] == [f"/dashboard/answer?need={identifier.replace(':', '%3A')}&answer=1", "POST", "same-origin", None]
+    fields = urlencode({"need": identifier, "answer": "1", "confirmed": need["confirmed"]})
+    assert result["answerRequest"] == [f"/dashboard/answer?{fields}", "POST", "same-origin", None]
     assert result["disabledAnswers"] == [True] * 4
     assert [path for path, _ in result["requests"]].count("/dashboard/view") == 2
-    if status in {409, "lost"} and after == "new":
+    if status in {409, 503, 504, "lost"} and after == "new":
         assert result["answerNoticeBeforeRead"] == message
         assert result["notice"] == (message if status == 409 else "")
         assert ["span", "said", "✓ Done"] in result["detailNodes"]
-    elif after in {"reasked", "removed", "back"}:
+    elif status == 404 and after == "reasked":
+        assert result["detailTitle"] == "Merge the form"
+        assert ["span", "changed", message] in result["detailNodes"]
+    elif after in {"reasked", "removed"} or (after == "back" and not outside):
         assert result["answerNoticeBeforeRead"] == message
         assert message not in result["notice"]
-    elif after in {"gone", ""}:
+    elif after in {"gone", "", "back"}:
         assert result["notice"] == message
     else:
         assert any(text == message for _, _, text in result["detailNodes"])

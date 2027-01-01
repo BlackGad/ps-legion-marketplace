@@ -760,7 +760,7 @@ async function sendAnswer(need, number) {
   draw();
   let reply;
   try {
-    const fields = new URLSearchParams({need:need.id, answer:String(number)});
+    const fields = new URLSearchParams({need:need.id, answer:String(number), confirmed:need.confirmed});
     reply = await request("/dashboard/answer?" + fields, key, {method:"POST", referrerPolicy:"same-origin"});
     if (opening !== attempt) return;
     if (reply.status === 404) replacedAnswers.set(need, seen);
@@ -770,8 +770,9 @@ async function sendAnswer(need, number) {
       answerNotice = {need, refused:true, text:"Another answer was sent first. Nothing more was sent. ✓ " + first.answer};
     } else if (reply.status !== 204) throw new Error();
   } catch {
-    const text = reply ? "The answer could not be sent. Try again." : "Legion does not know yet whether the answer was sent.";
-    if (opening === attempt) answerNotice = {need, text, postStopped:reply?.status === 503};
+    const unknown = !reply || (outside && reply.status >= 500 && reply.status < 600);
+    const text = unknown ? "Legion does not know yet whether the answer was sent." : "The answer could not be sent. Try again.";
+    if (opening === attempt) answerNotice = {need, text, postStopped:!unknown && reply?.status === 503};
   } finally {
     if (opening === attempt) {
       sendingAnswers.delete(need.id);
@@ -786,7 +787,7 @@ function redrawChangedAnswers(needs) {
   for (const id of changedAnswers) if (!needs.some(need => need.id === id)) changedAnswers.delete(id);
   for (const [old, seen] of replacedAnswers) {
     const changes = needs.filter(need => need.session === old.session && (!seen.has(need.id) || need.id === old.id));
-    const replacement = changes.length === 1 ? changes[0] : null;
+    const replacement = changes.find(need => need.id === old.id) ?? (changes.length === 1 ? changes[0] : null);
     const opened = addresses.find(address => address.id === "need:" + old.id);
     if (replacement) {
       changedAnswers.add(replacement.id);
@@ -2098,8 +2099,8 @@ async function request(path, bearer, options = {}) {
   const reply = await fetch(path, {headers:{Authorization:"Bearer " + bearer}, mode:"same-origin", credentials:"omit", redirect:"error", signal:AbortSignal.timeout(15000), ...options});
   if (outside && opening === attempt) {
     if (reply.status === 401) endSignIn(wrongToken);
-    // A tunnel or proxy answers 503 too. Only Legion's own carries this header.
-    if (reply.status === 503 && reply.headers.get("Legion-Token-Store") === "unavailable") endSignIn(unreadableTokens, true);
+    // A failed answer reads again to resolve its result and check the token store.
+    if (options.method !== "POST" && reply.status === 503 && reply.headers.get("Legion-Token-Store") === "unavailable") endSignIn(unreadableTokens, true);
   }
   return reply;
 }
