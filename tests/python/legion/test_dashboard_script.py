@@ -905,9 +905,10 @@ def test_a_letter_without_a_request_keeps_the_quiet_line_off_its_pages(tmp_path:
 @pytest.mark.parametrize(
     ("reply", "expected"),
     [
-        ((200, {"text": "First line\n\n<b>Literal words</b>\nThe end."}), "First line\n\n<b>Literal words</b>\nThe end."),
+        ((200, {"text": "First line\n\n<b>Literal words</b>\nThe end."}), "<b>Literal words</b>\nThe end."),
         ((404, {}), "This letter is gone."),
-        ((200, {"problem": "Unreadable"}), "This letter is damaged."),
+        ((200, {"problem": "Could not read this letter. Try again."}), "Could not read this letter. Try again."),
+        ((200, {"problem": "The letter store is unavailable."}), "The letter store is unavailable."),
         ((500, {}), "Could not read this letter. Try again."),
     ],
 )
@@ -933,6 +934,26 @@ def test_phone_reads_a_whole_letter(tmp_path: Path, reply: tuple[int, dict], exp
     assert back["findResults"][-1]["inlineOpen"] == [row]
     assert back["findResults"][-1]["mainScroll"] == 150
     assert back["findResults"][-1]["focus"] == link
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("subject", ["First line", "Long title " * 14])
+def test_phone_letter_displays_its_first_line_once(tmp_path: Path, subject: str) -> None:
+    home = DashboardHome(tmp_path)
+    body = "\n\n  First paragraph.\n\nSecond paragraph."
+    text = subject + body
+    home.letter(home.project("shop"), text)
+    reading = browser_read(home)
+    letter = reading["data"]["letters"][0]
+    heading = subject[:120].strip()
+    letter.update(first_line=heading, start=text, more=True)
+    row = "letter:" + letter["id"]
+    result = opened(tmp_path, stored=KEPT, answer=reading, viewport=390, letter=(200, {"text": text}), findSteps=[("open", row), ("open", "whole-" + row)])
+    expected = body.removeprefix("\n\n") if subject == heading else text
+    assert expected in result["texts"]
+    assert ["p", "letter-text", expected] in result["detailNodes"]
+    if subject == heading:
+        assert text not in result["texts"]
 
 
 @pytest.mark.integration
@@ -1246,6 +1267,104 @@ def chrome_page(tmp_path: Path, page: Path, size: str, **opening: str) -> str:
     )
     assert "data-result=" in found.stdout, found.stderr[-1000:]
     return found.stdout.split("<body", 1)[1].split(">", 1)[0]
+
+
+def phone_letter_in_chrome(tmp_path: Path, check: str) -> str:
+    home = DashboardHome(tmp_path)
+    home.letter(home.project("shop"), "A long letter")
+    reading = token_read(home)
+    letter = reading["data"]["letters"][0]
+    start = "A long letter\n\n" + "Start of the letter. " * 30
+    letter.update(start=start[:600], more=True)
+    setup = """
+<script>
+const fixture = READING;
+const wholeText = WHOLE_LETTER;
+let refusedPath;
+window.fetch = async path => {
+  if (refusedPath && path.startsWith(refusedPath)) return new Response(null, {status:401});
+  return Response.json(path.includes("/letter?") ? {text:wholeText} :
+    path.endsWith("/limits") ? {subscriptions:[]} : fixture);
+};
+</script>
+""".replace("READING", json.dumps(reading)).replace("WHOLE_LETTER", json.dumps(start + "\n\nWords further down the letter.\n" * 180))
+    checks = """
+<script>
+{
+const expect = (ok, words) => { if (!ok) throw new Error(words); };
+const waitFor = async ready => {
+  for (let n = 0; n < 50 && !ready(); n++) await new Promise(done => setTimeout(done, 10));
+  expect(ready(), "The page did not reach the expected state");
+};
+const signInAgain = async () => {
+  $("#token").value = "sample";
+  $("#signin form").requestSubmit();
+  await waitFor(() => $("#signin").hidden && $("#view").classList.contains("overview"));
+};
+const openLetter = () => {
+  $('[data-id="fold:inbox"]').parentElement.open = true;
+  $(".letter-row button").click();
+  $(".letter-row .overview-link").click();
+};
+(async () => {
+  try {
+    await signInAgain();
+    CHECK
+    document.body.dataset.result = "passed";
+  } catch (error) {
+    document.body.dataset.result = error.message;
+  }
+})();
+}
+</script>
+""".replace("CHECK", check)
+    page = tmp_path / "letter.html"
+    page.write_text(PAGE.replace("{outside}", "true").replace("<script nonce=", setup + "<script nonce=", 1) + checks, "utf-8")
+    return chrome_page(tmp_path, page, "390,844")
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("action", ["sign out", "refresh", "open letter", "refresh with letter"])
+def test_phone_returns_to_sign_in_in_chrome(tmp_path: Path, action: str) -> None:
+    check = """
+const action = ACTION;
+if (action === "sign out") {
+  $("#phone-control").click();
+  $("#sign-out").click();
+} else {
+  if (action === "refresh with letter") openLetter();
+  refusedPath = action === "open letter" ? "/dashboard/letter?" : "/dashboard/view";
+  if (action === "open letter") openLetter();
+  else await read();
+}
+await waitFor(() => !$("#signin").hidden && !document.querySelector("dialog").open);
+expect(getComputedStyle($("#phone-bar")).display === "none", "The old dashboard bar is still visible");
+expect($("#sign-error").textContent === (action === "sign out" ? "" : WRONG), "Wrong sign-in message");
+expect($("#signin form").getBoundingClientRect().height > 0 && document.activeElement === $("#token"), "The sign-in form is hidden or unfocused");
+refusedPath = undefined;
+await signInAgain();
+expect($("#signed-name").textContent === "My phone", "The device name was not restored");
+""".replace("ACTION", json.dumps(action)).replace("WRONG", json.dumps(WRONG))
+    assert 'data-result="passed"' in phone_letter_in_chrome(tmp_path, check)
+
+
+@pytest.mark.integration
+def test_phone_letter_keeps_its_scroll_place_on_refresh_in_chrome(tmp_path: Path) -> None:
+    check = """
+openLetter();
+await waitFor(() => $(".letter-text")?.textContent.includes("Words further down"));
+const panel = document.querySelector("dialog");
+for (const top of [400, 1500, 2500]) {
+  panel.scrollTop = top;
+  expect(panel.scrollTop === top, "The fixture letter is too short");
+  fixture.data.read_at = new Date(Date.parse(fixture.data.read_at) + 60000).toISOString();
+  const body = $(".letter-text");
+  await read();
+  expect(body !== $(".letter-text"), "The refresh did not redraw the letter");
+  expect(panel.scrollTop === top, "The refresh moved the reading place");
+}
+"""
+    assert 'data-result="passed"' in phone_letter_in_chrome(tmp_path, check)
 
 
 @pytest.mark.integration

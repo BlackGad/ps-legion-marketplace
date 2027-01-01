@@ -7,6 +7,7 @@ const outside = "{outside}" === "true";
 const wrongToken = "This token does not work. Check it or make a new one in Legion.";
 const unreadableTokens = "Cannot read or save tokens. Check service folder permissions.";
 const signin = $("#signin"), tokenField = $("#token"), signError = $("#sign-error"), signed = $("#signed");
+const signedName = $("#signed-name");
 const stale = "The dashboard is not up to date.";
 const restarted = "Legion was probably restarted. Open Dashboard in Legion or run legion dashboard.";
 const silent = outside ? "Legion tries again by itself. If this stays, reload the page." : "If Legion was restarted, open Dashboard in Legion or run legion dashboard.";
@@ -51,7 +52,7 @@ function emptyForm(checking = false) {
 function showSignIn(error = "") {
   emptyForm();
   signed.hidden = true;
-  $("#signed-name").textContent = "";
+  signedName.textContent = "";
   $("#sign-warning").hidden = location.protocol === "https:";
   signError.textContent = error;
   signin.hidden = false;
@@ -1163,12 +1164,17 @@ async function readLetter(id) {
     if (reply.ok) {
       const result = await reply.json();
       if (typeof result.text === "string") return result;
-      if (result.problem) return {problem:"This letter is damaged."};
+      if (result.problem) return {problem:result.problem};
     }
   } catch {
     // A connection or response failure leaves the beginning available.
   }
   return {problem:"Could not read this letter. Try again."};
+}
+
+function letterBody(text, heading) {
+  const first = text.split(/\r\n?|\n/, 1)[0];
+  return heading && first === heading ? text.slice(first.length).replace(/^[\r\n]+/, "") : text;
 }
 
 function letterPanel(address) {
@@ -1178,12 +1184,13 @@ function letterPanel(address) {
   const written = "Written " + date(letter.saved_at * 1000);
   element("p", page, written + letterWait(letter), "muted");
   if (letter.guardian) element("p", page, "To " + guardian(letter.guardian), "muted");
-  const body = element("p", page, letter.start || "", "letter-text");
-  const status = element("p", page, "Reading…", "muted");
+  const body = element("p", page, address.text ?? letterBody(letter.start ?? "", letter.first_line), "letter-text");
+  const status = element("p", page, address.text === undefined ? "Reading…" : "", "muted");
   status.setAttribute("role", "status");
   element("p", page, letterAnswer, "muted");
+  if (address.text !== undefined) return;
   (address.reading ||= readLetter(letter.id)).then(({text, problem}) => {
-    if (text !== undefined) body.textContent = text || "This letter has no text.";
+    if (text !== undefined) body.textContent = address.text = text ? letterBody(text, letter.first_line) : "This letter has no text.";
     status.textContent = problem || "";
   });
 }
@@ -1205,7 +1212,8 @@ function inboxWidget(parent, group = null) {
       inPlace(head, "letters", open => {
         if (!open) return;
         const body = element("div", row, null, "need-body");
-        element("p", body, letter.start ?? "The start of this letter is unavailable.", letter.more ? "letter-start" : null);
+        const start = letter.start == null ? "The start of this letter is unavailable." : letterBody(letter.start, letter.first_line);
+        element("p", body, start, letter.more ? "letter-start" : null);
         if (letter.more) {
           const source = "whole-" + id;
           button(body, source, "Open the whole letter", () => openDetail({id, source, letter}), "overview-link");
@@ -2757,7 +2765,7 @@ async function read() {
       emptyForm();
       signin.hidden = true;
       signed.hidden = false;
-      $("#signed-name").textContent = answer.token.name;
+      signedName.textContent = answer.token.name;
     }
     for (const diagram of document.querySelectorAll(".diagram")) diagram.retryDiagram?.();
     const snapshot = JSON.stringify({...answer.data, read_at:answer.data.read_at.slice(0, 16), display:answer.display, canAnswer});
