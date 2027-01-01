@@ -142,14 +142,12 @@ main .file-button { display:flex; gap:8px; align-items:center; width:auto; max-w
 #view .work > .reason { color:var(--muted); font-size:13px }
 .meta i { font-style:normal }
 .row > .meta { display:block }
-.need-text { font-weight:600 }
 .story { font-size:16px; white-space:pre-wrap; overflow-wrap:anywhere }
 .story-paragraph { margin:0; line-height:1.5; white-space:pre-wrap }
 .story-paragraph + .story-paragraph { margin-top:10px }
 .story-paragraph strong { color:var(--text); font-weight:600 }
 .conversation-reason { margin-top:10px }
 .conversation-reason > :first-child { margin-bottom:6px }
-.need-details { white-space:pre-wrap; margin:8px 0; color:var(--detail) }
 a { color:var(--hint) }
 section:has(h2 button) { cursor:pointer }
 .bar { height:6px; background:var(--frame); border-radius:5px; overflow:hidden; margin:8px 0 }
@@ -526,3 +524,20 @@ main .list-preview .goal-pack { display:grid; grid-template-columns:16px minmax(
   .lims { grid-template-columns:minmax(0,1fr) }
 }
 .overview .rest { color:#6E7F93; border-top:1px solid #182638; padding-top:14px }
+
+/* new: answers */
+.overview .q.ans { grid-template-columns:minmax(0,1fr) auto; gap:10px 16px; cursor:default; padding:12px 12px 14px }
+.q.ans > button { grid-column:1; width:auto; margin:-2px -8px; padding:2px 8px }
+.q.ans .gu { align-self:start; padding-top:3px }
+.answers { grid-column:1/-1; display:flex; flex-wrap:wrap; gap:8px; align-items:center }
+:is(main,dialog) .answers button { width:auto; margin:0; padding:6px 16px; border:1px solid #F5A52455; border-radius:8px; color:#E8EEF6; font-size:14px }
+:is(main,dialog) .answers button:hover { background:#F5A5241F }
+:is(main,dialog) .answers button.first { background:#E0B87224; border-color:#E0B872; color:#F3DDB0; font-weight:600 }
+:is(main,dialog) .answers button.first:hover { background:#E0B87240 }
+.answers .said { color:#5CC98B; font-weight:600 }
+.answers .note { color:#8C9BAE; font-size:13px }
+.answers .changed { color:#F5A524; font-size:13px; flex-basis:100% }
+dialog .answers { margin-top:18px }
+dialog .why { font-size:15px; line-height:1.55; margin:12px 0 0; white-space:pre-line }
+@media (max-width:700px) { :is(main,dialog) .answers button { flex:1 1 100%; padding:10px 16px; text-align:center } .overview .q.ans { grid-template-columns:minmax(0,1fr) } }
+:is(main,dialog) .answers button:disabled { cursor:default; opacity:.6 }

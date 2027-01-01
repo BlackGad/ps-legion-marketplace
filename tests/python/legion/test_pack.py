@@ -41,6 +41,7 @@ def test_private_pack_precedence(sources: tuple[Path, Path, Path, Path, Path]) -
     local = build_place_pack(home, place, launch_place=place, auto_rules="AGENTS.md")
     assert "repository Overrides, global Overrides, safety defaults" in base.text
     assert "personal repository notes, Guardian notes, global notes, repository rules" in base.text
+    assert "If it has clear answers, end it with `Answers: <your advice> | <other>`." in base.text
     assert all(part in base.text for part in ("Global override", "Global preference", "Profile tone", "Guardian preference"))
     assert "Repo override" not in base.text
     assert "Repo choice" not in base.text

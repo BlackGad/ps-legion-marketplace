@@ -387,7 +387,8 @@ def test_every_route_by_host_and_credential(tmp_path: Path, state: ServiceState,
                         assert outside.status_code == 200
                     else:
                         assert (outside.status_code, outside.content) == (403, b""), (method, address, kind)
-                    origin = {"Origin": f"http://{state.address}"} if address == "/dashboard/pin" and method == "POST" else {}
+                    writes = {"/dashboard/pin", "/dashboard/answer"}
+                    origin = {"Origin": f"http://{state.address}"} if address in writes and method == "POST" else {}
                     own = browser.request(method, address, headers=auth | origin)
                     if address == "/channel" or address.startswith("/channel/"):
                         if not has_post:
@@ -397,7 +398,7 @@ def test_every_route_by_host_and_credential(tmp_path: Path, state: ServiceState,
                     elif address == "/dashboard" and method == "GET" and kind in {"none", "service"}:
                         assert own.status_code == 200
                     else:
-                        needed = "view" if address in TOKEN_READS | {"/dashboard/pin"} else "service"
+                        needed = "view" if address in TOKEN_READS | writes else "service"
                         if kind != needed or address == "/dashboard/box" or (address == "/dashboard/key" and method == "GET"):
                             assert (own.status_code, own.content) == (403, b""), (method, address, kind)
 
@@ -1908,3 +1909,91 @@ def test_every_other_dashboard_route_stays_read_only(artifact_browser: ArtifactB
         route = "/dashboard" + path
         assert browser.post(route, headers=headers).status_code == (403 if path == "/box" else 405)
         assert browser.post(route, headers=headers | {"Origin": f"http://{state.address}"}).status_code == 403
+
+
+def save_question(store: SessionStore, session: str, text: str = "Merge the form") -> None:
+    question = f"- {text}\n  Tests passed.\n  Answers: Done | Not now\n" if text else ""
+    store.save_handoff(session, "## Now\nWorking.\n\n## Needs you\n" + question, tags=store.read_handoff(session).tags)
+
+
+def answer_view(browser: TestClient, view: dict[str, str]) -> dict:
+    response = browser.get("/dashboard/view", headers=view)
+    assert response.status_code == 200
+    return response.json()
+
+
+def test_dashboard_answer_follows_the_question_and_first_reply(tmp_path: Path, client: TestClient, state: ServiceState, app: FastAPI) -> None:
+    launch = caller(tmp_path, mailbox(tmp_path, "shop", guardian="river"), guardian="river")
+    store = SessionStore(tmp_path)
+    save_question(store, launch.session_id)
+    view = {"Authorization": f"Bearer {browser_view_key(client)}"}
+    headers = view | {"Origin": f"http://{state.address}"}
+    route = "/dashboard/answer"
+    reading = answer_view(client, view)
+    [need] = reading["data"]["needs"]
+    identifier = need["id"]
+    fields = {"need": identifier, "answer": "0"}
+    assert identifier not in reading["display"].get("needs", {})
+
+    for bad in (
+        view,
+        headers | {"Origin": "null"},
+        headers | {"Host": OUTSIDE},
+        {"Authorization": state.authorization, "Origin": headers["Origin"]},
+        [*headers.items(), ("Origin", headers["Origin"])],
+        [*headers.items(), ("Host", state.address), ("Host", state.address)],
+    ):
+        response = client.post(route, params=fields, headers=bad)
+        assert (response.status_code, response.content) == (403, b"")
+    for params in ({}, fields | {"answer": "-1"}, fields | {"answer": "2"}, fields | {"extra": "0"}, [*fields.items(), ("answer", "1")]):
+        response = client.post(route, params=params, headers=headers)
+        assert (response.status_code, response.content) == (400, b"")
+    assert client.post(route, params=fields, headers=headers, content=b" ").status_code == 400
+    assert client.post(route, params=fields | {"need": "../unknown:000000000000"}, headers=headers).status_code == 404
+
+    post: PostServices = app.state.mail
+    reader = Reader("river", launch.session_id, launch.conversation_id)
+    assert post.letters.waiting(reader) == []
+    for _ in range(2):
+        response = client.post(route, params=fields, headers=headers)
+        assert (response.status_code, response.content, response.headers["Cache-Control"]) == (204, b"", "no-store")
+    response = client.post(route, params=fields | {"answer": "1"}, headers=headers)
+    assert (response.status_code, response.json()) == (409, {"answer": "Done"})
+    [letter] = post.letters.waiting(reader)
+    assert letter.first_line == "Done"
+
+    def shown() -> dict:
+        return answer_view(client, view)["display"].get("needs", {}).get(identifier, {})
+
+    assert shown()["sent"] == {"answer": "Done", "state": "new"}
+    client.post(f"{LETTERS}/{letter.letter_id}/take", headers=proof(launch)).raise_for_status()
+    assert shown()["sent"] == {"answer": "Done", "state": "taken"}
+    client.post(f"{LETTERS}/{letter.letter_id}/done", headers=proof(launch), json={"note": "Read"}).raise_for_status()
+    assert shown()["sent"] == {"answer": "Done", "state": "done"}
+    save_question(store, launch.session_id)
+    assert not shown().get("sent")
+    save_question(store, launch.session_id, "Merge the revised form")
+    assert client.post(route, params=fields, headers=headers).status_code == 404
+    [updated] = answer_view(client, view)["data"]["needs"]
+    assert updated["id"] != identifier
+    save_question(store, launch.session_id, "")
+    assert client.post(route, params=fields | {"need": updated["id"]}, headers=headers).status_code == 404
+    assert answer_view(client, view)["data"]["needs"] == []
+    assert post.letters.waiting(reader) == []
+
+
+def test_dashboard_answer_waits_for_a_closed_session_or_refuses_if_post_is_stopped(tmp_path: Path, state: ServiceState) -> None:
+    stores = Stores(tmp_path)
+    session = stores.sessions.create_session("river", "claude", "claude-a", tmp_path)
+    save_question(stores.sessions, session.id)
+    for available in (False, True):
+        opening = open_test_post(tmp_path, session_exists=stores.sessions.session_exists) if available else nullcontext(None)
+        with opening as post, open_test_app(state, lambda: None, stores, post, safe=MissingSafe()) as app, TestClient(app, base_url=f"http://{state.address}") as browser:
+            view = {"Authorization": f"Bearer {browser_view_key(browser, {'Authorization': state.authorization})}"}
+            [need] = answer_view(browser, view)["data"]["needs"]
+            assert need["chat_closed"]
+            response = browser.post("/dashboard/answer", params={"need": need["id"], "answer": "1"}, headers=view | {"Origin": f"http://{state.address}"})
+            assert response.status_code == (204 if available else 503)
+            if post is not None:
+                sent = answer_view(browser, view)["display"]["needs"][need["id"]]["sent"]
+                assert sent == {"answer": "Not now", "state": "new"}

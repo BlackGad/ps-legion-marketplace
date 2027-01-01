@@ -25,6 +25,9 @@ class SentAnswer:
     state: str
     done_at: float | None = None
 
+    def current(self, confirmed: float) -> bool:
+        return self.done_at is None or self.done_at >= confirmed
+
 
 @dataclass(eq=False)
 class OwnerAnswers:
@@ -42,8 +45,9 @@ class OwnerAnswers:
         with stage_pack(self.files, prepared) as pack:
             self.files.publish(pack.folder, pack.id)
             with self.index.transaction() as db:
-                earlier = db.execute(_LATEST, [json.dumps([question.id])]).fetchone()
-                if earlier is None or (earlier["done_at"] is not None and earlier["done_at"] < question.confirmed.timestamp()):
+                row = db.execute(_LATEST, [json.dumps([question.id])]).fetchone()
+                earlier = SentAnswer(row["first_line"], row["state"], row["done_at"]) if row is not None else None
+                if earlier is None or not earlier.current(question.confirmed.timestamp()):
                     insert_letter(
                         db,
                         letter_id=pack.id,
@@ -62,7 +66,7 @@ class OwnerAnswers:
                     earlier = None
             if earlier is not None:
                 self.files.release([pack.id])
-                return SentAnswer(earlier["first_line"], earlier["state"], earlier["done_at"])
+                return earlier
         self.notice(destination, question.session)
         return SentAnswer(answer, "new")
 

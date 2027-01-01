@@ -1024,7 +1024,7 @@ A page answers four questions in this order: do I need to act, what happens now,
 
 | Bright | Quiet |
 | --- | --- |
-| **Needs you**: the only area with a tinted background, a coloured frame and an amber title | Every other area: thin grey frame or none, grey heading |
+| **Needs you**: the only area with a tinted background, a coloured frame and an amber title. The first answer button has a gold fill and border | Every other area: thin grey frame or none, grey heading |
 | Titles of work, in Text | Second lines, times and counts, in Muted or Quiet |
 | Work that runs: a cyan mark, `Working`, the step that is now | Steps to come and steps that are done |
 | A run past its estimate: sand and `!`. A run with a failure: a red word | A run in time |
@@ -1145,7 +1145,7 @@ The browser has no frames around the sections of All work, a project or a Guardi
 
 The page order under a project is Goals, Backlog, Documents, Artifacts, History. Beside a name, an amber count after `◆` says how much needs the owner, and a cyan one how much runs. `?` means the running count is unknown. The drawings leave this list out, and Inbox too.
 
-**Needs you** stands directly below the page title over the full width. When nothing waits, one Quiet line "Nothing needs you" stands at the same place, without a frame. The columns below start at the same height as each other in both cases. A row has its title, below it the project and what the Guardian says about it, at the right the Guardian and an amber `›` in the browser. A project's own page leaves the project out. A row opens its full text in the panel at the right, as today.
+**Needs you** stands directly below the page title over the full width. When nothing waits, one Quiet line "Nothing needs you" stands at the same place, without a frame. The columns below start at the same height as each other in both cases. A question opens its full text in the panel at the right. Browser answers go below the title and context in the row and below the question and link in the panel. Buttons wrap, and on a phone each takes the full row. A sent answer uses a green check and muted status text. A changed question has an amber notice above its choices.
 
 **Inbox** keeps a place of its own on both pages, as [today](dashboard.md#the-page-in-the-terminal): below Needs you on All work, below Now on a project.
 
