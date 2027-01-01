@@ -4,13 +4,13 @@ from collections.abc import Callable, Iterator
 from contextlib import closing, contextmanager, suppress
 from dataclasses import dataclass, field
 from pathlib import Path
+from secrets import compare_digest
 from time import time
 from typing import Literal
 
 from legion.core._bearer_keys import (
     KEY_LIFETIME,
     fingerprint,
-    fingerprints_match,
     make_key,
     parse_fingerprint,
 )
@@ -22,7 +22,7 @@ TokenState = Literal["waiting", "connected", "expired"]
 _PREFIX = "lg-"
 _FORMAT = 1
 _SCHEMA = """CREATE TABLE tokens (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    id INTEGER PRIMARY KEY,
     name TEXT NOT NULL,
     right TEXT NOT NULL CHECK (right IN ('read', 'read and answer')),
     made REAL NOT NULL,
@@ -106,8 +106,8 @@ class TokenStore:
                 db.execute("BEGIN IMMEDIATE")
                 version = db.execute("PRAGMA user_version").fetchone()[0]
                 if version != _FORMAT:
-                    # The exclusive touch can leave a zero-byte file before initialization commits.
-                    if version != 0 or self._path.stat().st_size != 0:
+                    # SQLite can write a header before the first token is created.
+                    if version != 0 or db.execute("SELECT 1 FROM sqlite_schema LIMIT 1").fetchone() is not None:
                         raise TokenStoreError()
                     if not create:
                         yield None
@@ -146,7 +146,7 @@ class TokenStore:
             if db is not None:
                 current = None
                 for row in db.execute("SELECT id, name, right, made, fingerprint, last_used FROM tokens"):
-                    if key_hash is not None and fingerprints_match(row["fingerprint"], key_hash):
+                    if key_hash is not None and compare_digest(row["fingerprint"], key_hash):
                         current = row
                 now = self._clock()
                 if current is not None and _state(current["last_used"], current["made"], now) != "expired":

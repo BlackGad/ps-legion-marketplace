@@ -2,12 +2,12 @@ import logging
 import sqlite3
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from secrets import compare_digest
 from typing import Literal
 
 from legion.core._bearer_keys import (
     KEY_LIFETIME,
     fingerprint,
-    fingerprints_match,
     make_key,
     parse_fingerprint,
 )
@@ -87,7 +87,7 @@ class ProgramKeys:
                 ).fetchall()
             current = None
             for row in rows:
-                if fingerprints_match(row["program_key_hash"], key_hash):
+                if compare_digest(row["program_key_hash"], key_hash):
                     current = row
             if current is not None:
                 grant = ProgramGrant(current["id"], key_hash)
@@ -114,7 +114,7 @@ class ProgramKeys:
                WHERE id = ? AND removed = 0 AND json_extract(data, '$.own_program') = 1""",
             [grant.channel],
         ).fetchone()
-        if row is None or not fingerprints_match(row["program_key_hash"] or "", grant.fingerprint):
+        if row is None or not compare_digest(row["program_key_hash"] or "", grant.fingerprint):
             raise PostError("Use the current program key", code="unauthorized")
 
     def verify(self, grant: ProgramGrant) -> None:

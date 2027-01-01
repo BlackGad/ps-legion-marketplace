@@ -1,9 +1,8 @@
 import re
 from hashlib import sha256
-from secrets import compare_digest, token_urlsafe
+from secrets import token_urlsafe
 
 KEY_LIFETIME = 600
-fingerprints_match = compare_digest
 
 
 def make_key(prefix: str) -> str:

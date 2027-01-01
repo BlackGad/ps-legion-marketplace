@@ -88,7 +88,22 @@ def test_old_view_cannot_change_or_revoke(tmp_path: Path, action: str) -> None:
     assert str(rejected.value) == REJECTED
 
 
-@pytest.mark.parametrize("problem", ["directory", "garbage", "format", "read-only"])
+@pytest.mark.parametrize("probe", ["list", "check"])
+def test_first_creation_heals_empty_store(tmp_path: Path, probe: str) -> None:
+    path = ServiceDirectory(tmp_path).path / "dashboard.sqlite"
+    path.parent.mkdir(parents=True)
+    path.touch(mode=0o600)
+    store = TokenStore(tmp_path, lambda: 1000)
+    if probe == "list":
+        assert store.list() == []
+    else:
+        with pytest.raises(TokenRejectedError):
+            store.check(None)
+    issued = store.create("Phone", "read")
+    assert store.check(issued.text) == TokenGrant("Phone", "read")
+
+
+@pytest.mark.parametrize("problem", ["directory", "garbage", "format", "unversioned-table", "read-only"])
 def test_store_failure(tmp_path: Path, problem: str) -> None:
     store = TokenStore(tmp_path, lambda: 1000)
     path = ServiceDirectory(tmp_path).path / "dashboard.sqlite"
@@ -101,6 +116,11 @@ def test_store_failure(tmp_path: Path, problem: str) -> None:
     elif problem == "format":
         with closing(sqlite3.connect(path)) as db:
             db.execute("PRAGMA user_version = 99")
+    elif problem == "unversioned-table":
+        with closing(sqlite3.connect(path)) as db:
+            db.execute("CREATE TABLE other (id INTEGER PRIMARY KEY)")
+        with pytest.raises(TokenStoreError):
+            store.create("Phone", "read")
     else:
         text = store.create("Phone", "read").text
         path.chmod(stat.S_IREAD)
