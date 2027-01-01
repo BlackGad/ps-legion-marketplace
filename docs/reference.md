@@ -291,6 +291,8 @@ To get the link in Telegram, save the address under Options → Service → Addr
 
 Guardian windows tell their story on the dashboard as work changes. Open a conversation to read the full story with its paragraph breaks. The story says where work is going, what is done, what happens now and what the Guardian is waiting for. Telling the story uses a few tokens.
 
+In browser text previews, fenced Mermaid blocks and `.mmd` and `.mermaid` files open as diagrams. Use **Source** to read the text and **Diagram** to switch back. The terminal shows the source.
+
 Open a task to see its number and milestone name. Open a small request to see its number.
 
 In the browser, All work shows Limits below the counts when accounts are configured. Each quota bar shows a live countdown and the local reset time underneath, or `not started` when there is no reset time. Click a subscription box to see every local, container or remote account sharing it. Click the open box marked **Close** or click outside it to close it. Open the Limits heading for details in the side panel. Paid appears on one line when there is a percentage or amount left. Limits refresh every five minutes while the tab is visible.
