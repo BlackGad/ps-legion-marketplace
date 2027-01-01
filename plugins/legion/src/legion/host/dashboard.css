@@ -5,8 +5,10 @@ body {
   display:grid; grid-template-columns:var(--nav-width,210px) 6px minmax(300px,1fr); grid-template-rows:minmax(0,1fr); height:100dvh;
   overflow-wrap:anywhere; color-scheme:dark;
 }
-button { background:none; border:0; color:inherit; font:inherit; text-align:left; cursor:pointer; padding:0; width:100%; border-radius:8px }
-button:hover { background:var(--hover) }
+button { background:none; border:0; color:inherit; font:inherit; text-align:left; cursor:pointer; padding:0; width:100%; border-radius:8px; -webkit-tap-highlight-color:transparent }
+/* A pointer hovers, a finger presses: every :hover stands in this media rule, beside what a press and the keyboard show. */
+button:active { background:var(--hover) }
+@media (hover:hover) { button:hover { background:var(--hover) } }
 /* What lights up has room around its text, and the text stays where it is. */
 :is(main,dialog) button { margin:-2px -8px; padding:2px 8px; width:calc(100% + 16px) }
 :is(main h2, .pack-tags) button { width:auto }
@@ -14,7 +16,8 @@ main button.artifact-user { width:auto; margin:0; padding:0; text-decoration:und
 :focus-visible { outline:2px solid var(--hint); outline-offset:2px }
 nav { overflow:auto; padding:18px 8px 18px 10px }
 #nav-edge { cursor:ew-resize; touch-action:none; border-inline-start:1px solid var(--frame) }
-#nav-edge:is(:hover,:focus-visible,:active) { background:var(--selected); border-color:var(--hint) }
+#nav-edge:is(:focus-visible,:active) { background:var(--selected); border-color:var(--hint) }
+@media (hover:hover) { #nav-edge:hover { background:var(--selected); border-color:var(--hint) } }
 #nav-edge:focus-visible { outline:none }
 h1 { padding:0 10px 12px; margin:0; color:var(--running); font-size:18px }
 nav h2 { padding:14px 10px 4px; font-weight:400 }
@@ -52,7 +55,8 @@ section > h2 :is(.muted,.quiet) { color:var(--quiet); font-weight:400 }
 .meta { font-size:13px }
 .reason { color:var(--detail) }
 #details .reason { white-space:pre-wrap }
-#details .work-detail:hover { color:var(--hint) }
+#details .work-detail:active { color:var(--hint) }
+@media (hover:hover) { #details .work-detail:hover { color:var(--hint) } }
 .file-content :is(img,audio,video) { max-width:100% }
 .file-content iframe { width:100%; height:65vh; border:0; background:white }
 .file-content .svg-image { display:block; width:100%; border-radius:10px }
@@ -102,15 +106,24 @@ section + section { margin-top:24px }
   position:relative; border-radius:8px; margin:0 -12px; padding:10px 12px; width:calc(100% + 24px);
   &[data-selected] { --row-highlight:#142A3E }
   &[aria-expanded="true"] { --row-highlight:var(--selected) }
-  &:is([data-selected], [aria-expanded="true"], :hover, :focus-within) {
+  -webkit-tap-highlight-color:transparent;
+  &:is([data-selected], [aria-expanded="true"], :active, :focus-visible, :has(:focus-visible)) {
     background:var(--row-highlight,var(--hover));
     &:not(.off) :is(b,.split > :first-child) { color:var(--hint) }
   }
   &:not(.at-row):is(.it,.r,:not(:last-child))::after,
   &.q:first-of-type::before { content:""; position:absolute; inset:auto 12px 0; height:1px; background:var(--row-line); pointer-events:none }
   &.q:first-of-type::before { inset-block:0 auto }
-  &.q:is([data-selected], :hover, :focus-within)::before { opacity:0 }
-  &:is([data-selected], [aria-expanded="true"], :hover, :focus-within, :has(+ :is(.row,.work,.it,.r,.q):is([data-selected], [aria-expanded="true"], :hover, :focus-within)))::after { opacity:0 }
+  &.q:is([data-selected], :active, :focus-visible, :has(:focus-visible))::before { opacity:0 }
+  &:is([data-selected], [aria-expanded="true"], :active, :focus-visible, :has(:focus-visible), :has(+ :is(.row,.work,.it,.r,.q):is([data-selected], [aria-expanded="true"], :active, :focus-visible, :has(:focus-visible))))::after { opacity:0 }
+  @media (hover:hover) {
+    &:is(:hover, :focus-within) {
+      background:var(--row-highlight,var(--hover));
+      &:not(.off) :is(b,.split > :first-child) { color:var(--hint) }
+    }
+    &.q:is(:hover, :focus-within)::before { opacity:0 }
+    &:is(:hover, :focus-within, :has(+ :is(.row,.work,.it,.r,.q):is(:hover, :focus-within)))::after { opacity:0 }
+  }
   & > button { margin:0; padding:0; width:100%; background:none }
 }
 .row { font-size:15px }
@@ -126,7 +139,8 @@ main .pack-tag { color:var(--muted); font-size:13px; width:auto; padding:0; marg
 main .pack-pin { position:absolute; z-index:1; left:-1px; top:50%; translate:0 -50%; width:20px; height:20px; margin:0; padding:0; opacity:0 }
 .pack-pin svg { width:17px; stroke:#8EA3BC }
 .pack-pin[aria-pressed="true"] svg { fill:var(--text); stroke:var(--text) }
-.pack-pin[aria-pressed="true"], .pack-row:is(:hover,:focus-within) .pack-pin { opacity:1 }
+.pack-pin[aria-pressed="true"], .pack-row:focus-within .pack-pin { opacity:1 }
+@media (hover:hover) { .pack-row:hover .pack-pin { opacity:1 } }
 .pack-row .it { grid-template-columns:18px minmax(0,1fr) clamp(78px, 25%, 128px) }
 .pack-row .stt small { color:var(--quiet) }
 .pack-row-tags { margin-left:8px; white-space:pre }
@@ -136,7 +150,8 @@ main .file-button { display:flex; gap:8px; align-items:center; width:auto; max-w
 .file-button span { min-width:0; overflow-wrap:anywhere }
 .file-button small { color:var(--quiet); font-size:13px; white-space:nowrap }
 .file-button .kd { width:15px; height:15px; flex:none; stroke:var(--muted) }
-.file-button:hover { border-color:#4A6076 }
+.file-button:active { border-color:#4A6076 }
+@media (hover:hover) { .file-button:hover { border-color:#4A6076 } }
 .file-button[aria-pressed="true"] { background:var(--selected); border-color:var(--selected); color:var(--hint) }
 .work > .meta, .work > .reason, button > .muted, .tile > .meta, .tile > .reason, .facts small { display:block }
 #view .work > .reason { color:var(--muted); font-size:13px }
@@ -165,7 +180,8 @@ section:has(h2 button) { cursor:pointer }
 .limit-cell:has(.pop) > .ab { visibility:hidden }
 .limits .pop { position:absolute; inset:0 0 auto; z-index:5 }
 .limits .ab { border:1px solid #24364B; border-radius:10px; margin:0; padding:12px 14px; text-align:left; display:flex; flex-direction:column; align-items:stretch; justify-content:flex-start; width:100%; color:var(--text); overflow-wrap:anywhere }
-.limits button.ab:hover { border-color:#3A5270 }
+.limits button.ab:active { border-color:#3A5270 }
+@media (hover:hover) { .limits button.ab:hover { border-color:#3A5270 } }
 .limits button.ab:focus-visible { outline:2px solid var(--hint); outline-offset:2px }
 .limits .pop button.ab { box-shadow:0 14px 34px 6px #000C; background:#0F1B2D; border-color:var(--hint) }
 .quota-close { margin-inline-start:auto; padding-inline-start:8px; color:var(--muted); font-size:13px; font-weight:400 }
@@ -209,7 +225,8 @@ body:has(#signin:not([hidden])) > :is(nav,#nav-edge,main) { display:none }
 .login .small { color:var(--muted); font-size:13px }
 #signed:not([hidden]) { display:flex; justify-content:space-between; align-items:center; gap:12px; color:var(--muted); margin-bottom:18px; line-height:1.5 }
 #signed button { flex:none; width:auto; margin:0; padding:7px 16px; color:var(--text); border:1px solid var(--frame); text-align:center }
-#signed button:hover { background:none; border-color:var(--hint) }
+#signed button:active { background:none; border-color:var(--hint) }
+@media (hover:hover) { #signed button:hover { background:none; border-color:var(--hint) } }
 dialog {
   margin:0 0 0 auto; height:100%; max-height:none; width:var(--panel-width); max-width:100%;
   background:var(--background); color:var(--detail); border:0; border-left:1px solid var(--frame); padding:18px 28px;
@@ -285,14 +302,20 @@ main .list-filters button { width:auto; margin:0; border-radius:16px; padding:6p
 .pack-search + .list-view { margin-top:0 }
 .list-view:has(.list-preview) { grid-template-columns:minmax(260px,5fr) minmax(0,7fr) }
 .list-rows .it b { white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
-.list-rows :where(.pack-row:is(:hover,:focus-within)) > .it { background:var(--row-highlight,var(--hover)) }
-.list-rows .pack-row:is(:hover,:focus-within) > .it b { color:var(--hint) }
-.list-rows .pack-row:is(:hover,:focus-within,:has(+ .pack-row:not([hidden]):is(:hover,:focus-within)),:has(+ .pack-row:not([hidden]) > .it[aria-expanded="true"])) > .it::after { opacity:0 }
+.list-rows :where(.pack-row:is(:active,:has(:focus-visible))) > .it { background:var(--row-highlight,var(--hover)) }
+.list-rows .pack-row:is(:active,:has(:focus-visible)) > .it b { color:var(--hint) }
+.list-rows .pack-row:is(:active,:has(:focus-visible),:has(+ .pack-row:not([hidden]):is(:active,:has(:focus-visible))),:has(+ .pack-row:not([hidden]) > .it[aria-expanded="true"])) > .it::after { opacity:0 }
+@media (hover:hover) {
+  .list-rows :where(.pack-row:is(:hover,:focus-within)) > .it { background:var(--row-highlight,var(--hover)) }
+  .list-rows .pack-row:is(:hover,:focus-within) > .it b { color:var(--hint) }
+  .list-rows .pack-row:is(:hover,:focus-within,:has(+ .pack-row:not([hidden]):is(:hover,:focus-within))) > .it::after { opacity:0 }
+}
 .list-preview { position:sticky; top:0; border-left:1px solid #1C2C3F; padding:0 16px 10px 28px; min-height:320px; max-height:calc(100dvh - 220px); overflow:auto; scrollbar-width:thin }
 .list-preview h2 { font-size:18px; color:#F2F6FA; position:sticky; top:0; z-index:1; margin:0 -16px 0 0; padding:4px 84px 12px 0; background:var(--background) }
 .list-actions { position:sticky; top:0; z-index:2; height:0; margin-right:-16px }
 main .list-larger { position:absolute; right:34px; top:0; width:auto; margin:0; padding:9px 8px; color:var(--muted); line-height:0 }
-main .list-larger:hover { color:var(--hint) }
+main .list-larger:active { color:var(--hint) }
+@media (hover:hover) { main .list-larger:hover { color:var(--hint) } }
 .list-larger svg { width:16px; height:16px; fill:none; stroke:currentColor; stroke-width:1.3; stroke-linecap:round; stroke-linejoin:round }
 .large-view :is(nav, #nav-edge, #signed, #view > :not(.list-view), .list-rows) { visibility:hidden }
 .large-view #page-status { top:0; z-index:6 }
@@ -402,6 +425,12 @@ main .list-preview .goal-pack { display:grid; grid-template-columns:16px minmax(
   .fold > summary { display:flex; gap:9px; align-items:center }
   summary { list-style:none; cursor:pointer; font-weight:600; color:var(--heading) }
   summary::-webkit-details-marker { display:none }
+  /* A finger's press on a fold lights it like a row, with the text where it was. */
+  @media (hover:none) {
+    summary { border-radius:8px; -webkit-tap-highlight-color:transparent }
+    summary:active { background:var(--hover) }
+    .fold > summary { margin:-4px -8px; padding:4px 8px }
+  }
   summary::before { content:"›" / ""; font-size:20px; line-height:1; color:var(--quiet); flex:0 0 10px; transition:.1s }
   details[open] > summary::before { transform:rotate(90deg) }
   summary small { flex:none; max-width:55%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-weight:400 }
@@ -551,9 +580,11 @@ main .list-preview .goal-pack { display:grid; grid-template-columns:16px minmax(
 .q.ans .gu { align-self:start; padding-top:3px }
 .answers { grid-column:1/-1; display:flex; flex-wrap:wrap; gap:8px; align-items:center }
 :is(main,dialog) .answers button { width:auto; margin:0; padding:6px 16px; border:1px solid #F5A52455; border-radius:8px; color:#E8EEF6; font-size:14px }
-:is(main,dialog) .answers button:hover { background:#F5A5241F }
+:is(main,dialog) .answers button:active { background:#F5A5241F }
+@media (hover:hover) { :is(main,dialog) .answers button:hover { background:#F5A5241F } }
 :is(main,dialog) .answers button.first { background:#E0B87224; border-color:#E0B872; color:#F3DDB0; font-weight:600 }
-:is(main,dialog) .answers button.first:hover { background:#E0B87240 }
+:is(main,dialog) .answers button.first:active { background:#E0B87240 }
+@media (hover:hover) { :is(main,dialog) .answers button.first:hover { background:#E0B87240 } }
 .answers .said { color:#5CC98B; font-weight:600 }
 .answers .note { color:#8C9BAE; font-size:13px }
 .answers .changed { color:#F5A524; font-size:13px; flex-basis:100% }

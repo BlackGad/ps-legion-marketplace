@@ -1276,6 +1276,7 @@ Today  29 December ────────                 │ Newsletter      
 **Built.** In a browser window up to 700 pixels wide:
 
 - The page list is one line with the current page and its counts. Long names shorten with an ellipsis and keep their full spoken name. Tap that line again or choose a page to close the list. A refresh that removes the focused item returns focus to that line.
+- A hover look shows only where a real pointer hovers. On a touch screen a press shows the same rounded background, which goes when the finger lifts and replaces the browser's own tap highlight; keyboard focus and the selected row stay.
 - A tap on a section heading folds or opens the section. Its contents line up with the heading text. The open or closed state stays through a refresh, even if sections move. A tap or an artifact search saves the new state across reloads.
 - Needs you starts open, and so does the first project or section with running work. A list page opens its first section. The rest starts closed and shows its number or the one thing that matters: Limits shows the lowest one.
 
