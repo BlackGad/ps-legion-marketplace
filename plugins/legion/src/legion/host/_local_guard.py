@@ -24,7 +24,7 @@ from legion.host._dashboard_door import (
     VIEW_ROUTES,
     DashboardDoor,
 )
-from legion.host._docs_door import PAGES, DocsDoor
+from legion.host._docs_door import PAGES
 from legion.host._post_refusal import post_refusal, refusal
 from legion.host._program_door import ProgramDoor, log_refusal
 from legion.host._service_state import ServiceState
@@ -37,12 +37,11 @@ def _refused(headers: dict[str, str] | None = None) -> Response:
 
 
 class LocalGuard:
-    def __init__(self, app: ASGIApp, state: ServiceState, programs: ProgramDoor | None, dashboard: DashboardDoor, docs: DocsDoor) -> None:
+    def __init__(self, app: ASGIApp, state: ServiceState, programs: ProgramDoor | None, dashboard: DashboardDoor) -> None:
         self.app = app
         self.state = state
         self.programs = programs
         self.dashboard = dashboard
-        self.docs = docs
         self.view_authorization = f"Bearer {dashboard.key}".encode("ascii")
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
@@ -128,7 +127,8 @@ class LocalGuard:
         if len(supplied) == 1 and supplied[0].startswith("Bearer lg-") and ((read and path in READ_ROUTES) or post):
             await self.token_call(scope, receive, send, supplied, own=True)
             return True
-        if read and path in PAGES and await asyncio.to_thread(self.docs.on, path):
+        # A page that is off answers 404 itself, so the switch is not asked here.
+        if read and path in PAGES:
             await self.app(scope, receive, send)
             return True
         return False

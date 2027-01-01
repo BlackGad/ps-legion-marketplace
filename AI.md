@@ -131,7 +131,7 @@ Set `service_port` in the owner's settings through Options → Service → Port.
 
 Set `dashboard_address` through Options → Service → Address for other devices. It stores an HTTP or HTTPS origin for `/dashboard` in channels with a menu. Clear the field to remove the setting. Changes take effect immediately.
 
-`swagger` and `redoc` are boolean settings, on when omitted, set under Options → Service. The service reads them at each request. They open `/swagger` and `/redoc`, their library files and `/openapi.json` to keyless GET requests on the service's own address; `/openapi.json` stays while either is on. Off answers like an unknown address, and unreadable settings count as off. `legion swagger` and `legion redoc` start the service when it is stopped and open the page; they exit 1 with the Options path when the switch is off.
+`swagger` and `redoc` are boolean settings, on when omitted, set under Options → Service. The service reads them at each request. They open `/swagger` and `/redoc`, their library files and `/openapi.json` to keyless GET requests on the service's own address; `/openapi.json` stays while either is on. A page that is off answers 404, and unreadable settings count as off. `legion swagger` and `legion redoc` open the page of the running service and start nothing. With the service stopped they print what `legion dashboard` prints and exit 1; they also exit 1 with the Options path when the switch is off.
 
 ### Status issues
 

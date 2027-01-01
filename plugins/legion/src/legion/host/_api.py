@@ -17,8 +17,8 @@ type Spec = dict[str, Any]
 _GUIDE = """
 Legion runs a service on your computer. This describes the two parts of it that you may call.
 
-* **Dashboard**: what the dashboard page reads and sends.
 * **Your program**: the addresses under `/channel`, for a program of your own that brings letters to your Guardians and delivers what they send back.
+* **Dashboard**: what the dashboard page reads and sends.
 
 **Calls are real.** A letter you bring reaches a Guardian, a result you report settles an answer, and an answer to a question is sent in the owner's name. Try with a test channel first.
 
@@ -51,13 +51,17 @@ The commands are for a Unix-like shell. The address is an example; use the one L
 
 1. Check the key and see the channel:
 
-       curl -H "Authorization: Bearer $KEY" http://127.0.0.1:9090/channel
+       curl -H "Authorization: Bearer $KEY" \\
+         http://127.0.0.1:9090/channel
 
 2. Bring a letter. Each new letter needs a new `id` and `written_at`, the time now in seconds since 1970. Leave `topic` out when the channel's mode is `simple`.
 
        NOW=$(date +%s)
-       curl -H "Authorization: Bearer $KEY" http://127.0.0.1:9090/channel/letters \\
-         -F "metadata={\\"id\\":\\"hello-$NOW\\",\\"written_at\\":$NOW,\\"manifest\\":{\\"text\\":\\"Hello\\"}};type=application/json"
+       LETTER="{\\"id\\":\\"hello-$NOW\\",\\"written_at\\":$NOW,
+         \\"manifest\\":{\\"text\\":\\"Hello\\"}}"
+       curl -H "Authorization: Bearer $KEY" \\
+         -F "metadata=$LETTER;type=application/json" \\
+         http://127.0.0.1:9090/channel/letters
 
    Read `status` in the answer: `accepted` means the Guardian has the letter. With `changed` or `unread` nothing was delivered.
    To repeat a letter that got no answer, send the same `id` and the same `written_at` again.
@@ -67,20 +71,25 @@ The commands are for a Unix-like shell. The address is an example; use the one L
 
 4. Find what waits for delivery. Take the `id` of an entry and set `ENTRY` to it:
 
-       curl -H "Authorization: Bearer $KEY" http://127.0.0.1:9090/channel/entries
+       curl -H "Authorization: Bearer $KEY" \\
+         http://127.0.0.1:9090/channel/entries
 
    To hear of new entries at once, follow events instead. Each line `data: "..."` holds an entry ID. This call never ends.
 
-       curl -N -H "Authorization: Bearer $KEY" http://127.0.0.1:9090/channel/events
+       curl -N -H "Authorization: Bearer $KEY" \\
+         http://127.0.0.1:9090/channel/events
 
 5. Fetch the entry and look at its `kind`:
 
-       curl -H "Authorization: Bearer $KEY" http://127.0.0.1:9090/channel/entries/$ENTRY
+       curl -H "Authorization: Bearer $KEY" \\
+         http://127.0.0.1:9090/channel/entries/$ENTRY
 
 6. Deliver it your way, then report the result. For a `message` set `SENT` to the ID that your provider gave to the message you sent:
 
-       curl -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" \\
-         -d '{"status":"arrived","message_ids":["'$SENT'"]}' http://127.0.0.1:9090/channel/entries/$ENTRY/result
+       curl -H "Authorization: Bearer $KEY" \\
+         -H "Content-Type: application/json" \\
+         -d '{"status":"arrived","message_ids":["'$SENT'"]}' \\
+         http://127.0.0.1:9090/channel/entries/$ENTRY/result
 
    For a `command` or a `reaction` that you carried out, send `{"status":"done"}`.
 
@@ -212,7 +221,7 @@ _FIELDS: dict[str, dict[str, tuple[str, object]]] = {
 _FAILURES = {
     # code: (cause and what to do, example words)
     "invalid": ("A field is missing or wrong. Send what this address describes.", "Send the fields that this address describes."),
-    "unauthorized": ("The key or token is missing, unknown, replaced or withdrawn. Use a current one.", "Use a dashboard token that is still valid."),
+    "unauthorized": ("The dashboard token is missing, unknown, expired or withdrawn. Use a current one.", "Use a dashboard token that is still valid."),
     "forbidden": (
         "This key may not do this, or the Host or Origin header is not accepted. Check the address, the headers and what the key may do.",
         "This call is not accepted from here or with this key.",
@@ -377,7 +386,8 @@ BOX = _dashboard(
 )
 PIN = _dashboard(
     "Put a star on an artifact",
-    "Sets or removes the star. **For the page only:** the page on the Legion computer sends its own private key. A dashboard token cannot call this." + _NEEDS_ORIGIN,
+    "Sets or removes the star. **For the page only:** the page on the Legion computer sends its own private key. "
+    "A dashboard token cannot call this, so Swagger has no Try it out here." + _NEEDS_ORIGIN,
     {204: _empty("Saved. Repeating it is fine."), **_errors({400: ("invalid",), 403: ("forbidden",), 404: ("missing",), 409: ("conflict",)})},
     token=False,
     requestBody={"description": "Which artifact, and whether it has the star, as JSON."},
@@ -433,6 +443,7 @@ BRING = _program(
     (
         "Hands one message with all its files to Legion, as one multipart form. Call it for each message that your user writes. It reaches a Guardian. "
         "Read `status` in the answer: only `accepted` means delivered. "
+        "Give `written_at` the time now, also when you try the call: a letter written before its topic was last set up is answered with `changed`, as the example's old time is. "
         "After 429, 503, 507 or a lost connection send the same form again, with the same `id` and `written_at`. Other errors stay until you change the letter or the channel."
     ),
     {200: _json("What Legion did with it.", {"status": "accepted", "letter_id": "letter-1"})},
@@ -537,6 +548,25 @@ EVENTS = _program(
 )
 
 
+def _plain(schema: Spec) -> None:
+    # ReDoc draws "X or null" as a choice and repeats each field's generated title beside its type. Both only hide the type.
+    options = schema.get("anyOf", [])
+    if len(options) == 2 and {"type": "null"} in options:
+        [other] = [option for option in options if option != {"type": "null"}]
+        del schema["anyOf"]
+        schema.update(other)
+        # A named part or a fixed list of words stays as it is: such a field is left out rather than sent as null.
+        if "type" in other and "enum" not in other:
+            schema["type"] = [other["type"], "null"]
+    schema.pop("title", None)
+    # Allowed anyway. Written out, ReDoc adds a nameless field of "any" type. The page's drawing keys are named in words.
+    if schema.get("additionalProperties") is True:
+        del schema["additionalProperties"]
+    for child in (*schema.get("properties", {}).values(), *schema.get("anyOf", []), schema.get("items"), schema.get("additionalProperties")):
+        if isinstance(child, dict):
+            _plain(child)
+
+
 def describe(app: FastAPI, version: str) -> None:
     def openapi() -> Spec:
         schema = get_openapi(title="Legion", version=version, description=_GUIDE, routes=app.routes, tags=_TAGS)
@@ -557,8 +587,12 @@ def describe(app: FastAPI, version: str) -> None:
             for operation in path.values():
                 # A wrong field is a 400 in the one error form, which each route declares itself.
                 operation["responses"].pop("422", None)
+                for parameter in operation.get("parameters", []):
+                    _plain(parameter["schema"])
         for name in ("HTTPValidationError", "ValidationError"):
             schemas.pop(name, None)
+        for model in schemas.values():
+            _plain(model)
         return schema
 
     app.openapi = openapi

@@ -216,7 +216,9 @@ class View(Described):
         examples=[SAMPLE_DISPLAY],
     )
     warnings: list[str] = Field(default=[], description="Things to tell the owner about this reading. Absent when there are none.", examples=[["A run could not be read."]])
-    token: TokenShown | None = Field(default=None, description="Which token asked. Absent when the page on the Legion computer asked.", examples=[{"name": "Tablet", "right": "read"}])
+    token: TokenShown | None = Field(
+        default=None, description="Which token asked. Absent when the dashboard page on the Legion computer asked with its own key.", examples=[{"name": "Tablet", "right": "read"}]
+    )
 
 
 class Topic(Described):

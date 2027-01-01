@@ -7,7 +7,7 @@ The Legion service is a small background program per user and Legion home. It ho
 | Command | Result |
 | --- | --- |
 | `python -m legion.host run` | Runs the host in this terminal until it is stopped. A second copy for the same home refuses with a plain message and exit code 1. A taken or blocked port reports the error in the terminal and service log, then exits 0 so login managers leave the service stopped |
-| `legion swagger`, `legion redoc` | Opens [the API page](#the-api-pages) in the browser, after starting a stopped service the way `register` does |
+| `legion swagger`, `legion redoc` | Opens [the API page](#the-api-pages) in the browser. With the service stopped it says what `legion dashboard` says and starts nothing |
 | `legion service status` | Reports the running host, start time, version, process and Post availability, or the saved port error when it is stopped. Exit code 0 when it answers, 1 when it is stopped, 2 when status cannot be confirmed |
 | `legion service register` | Configures start at login and starts the service. Exit code 11 when login start is unavailable and 2 for registration failures |
 | `legion service stop` | Asks it to stop, cancels any pending login restart and confirms shutdown. If the host was already down, it prints `skip: Legion service (already stopped, any pending restart is cancelled)` with a login entry or `skip: Legion service (already stopped)` without one. Exit code 2 if it cannot confirm the stop |
@@ -74,9 +74,9 @@ Both token rights give the same read access. The first authorized read connects 
 
 ## The API pages
 
-`/swagger` tries the API, `/redoc` shows it as one page and both read `/openapi.json`. [`_docs_door.py`](../../plugins/legion/src/legion/host/_docs_door.py) serves them with their libraries. They hold no owner data and need no key, but only GET with the service's own `Host` and no `Origin` is let in. The settings `swagger` and `redoc` are read at each request. A page that is off, or settings that cannot be read, answer like an unknown address; `/openapi.json` is gone when both are off.
+`/swagger` tries the API, `/redoc` shows it as one page and both read `/openapi.json`. [`_docs_door.py`](../../plugins/legion/src/legion/host/_docs_door.py) serves them with their libraries. They hold no owner data and need no key, but only GET with the service's own `Host` and no `Origin` is let in. The settings `swagger` and `redoc` are read at each request. A page that is off, or settings that cannot be read, answer 404 to every caller on this computer; `/openapi.json` is gone when both are off.
 
-Swagger UI 5.36.0 (Apache-2.0) and ReDoc 2.5.4 (MIT) ship unchanged beside `mermaid.min.js`, with their licences and notices. Nothing loads from the internet. Swagger keeps no key after a reload. It has no Try it out for `/channel/events`, which never ends, or `/dashboard/box`, whose ticket works once.
+Swagger UI 5.36.0 (Apache-2.0) and ReDoc 2.5.4 (MIT) ship unchanged beside `mermaid.min.js`, with their licences and notices. Nothing loads from the internet. Swagger keeps no key after a reload. It has no Try it out for `/channel/events`, which never ends, `/dashboard/box`, whose ticket works once, or `/dashboard/pin`, which takes only the page's key. ReDoc puts the group of an own program first; Swagger puts the dashboard first.
 
 Both pages start from `default-src 'none'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`, run scripts only by nonce and send `Referrer-Policy: same-origin`, because `no-referrer` would turn the `Origin` of a POST into `null`. Loosenings:
 

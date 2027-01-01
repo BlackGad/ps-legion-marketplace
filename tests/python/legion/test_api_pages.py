@@ -15,7 +15,6 @@ from legion.core._home import settings_path
 from legion.host._commands import HostCommands
 from legion.host._health import Health
 from legion.host._host_client import HostClient
-from legion.host._result import Result
 from legion.host._service_state import ServiceState
 from legion.services.dashboard._tokens import TokenStore
 from legion.services.post.channels import Capabilities
@@ -96,25 +95,21 @@ def test_a_page_loads_only_from_the_service_and_runs_only_its_own_scripts(browse
 
 @pytest.mark.parametrize("swagger", [True, False])
 @pytest.mark.parametrize("redoc", [True, False])
-def test_a_switch_counts_at_once_and_off_answers_as_an_unknown_address(tmp_path: Path, browser: TestClient, state: ServiceState, swagger: bool, redoc: bool) -> None:
+def test_a_switch_counts_at_once_and_off_answers_404(tmp_path: Path, browser: TestClient, state: ServiceState, swagger: bool, redoc: bool) -> None:
     assert all(browser.get(address).status_code == 200 for address in ADDRESSES)
     switch(tmp_path, swagger=swagger, redoc=redoc)
     open_now = {**dict.fromkeys(SWAGGER, swagger), **dict.fromkeys(REDOC, redoc), "/openapi.json": swagger or redoc}
-    for headers in ({}, {"Authorization": state.authorization}):
-        unknown = browser.get("/nothing", headers=headers)
+    for headers in ({}, {"Authorization": state.authorization}, bearer("ps-fixture")):
         for address, on in open_now.items():
-            answer = browser.get(address, headers=headers)
-            if on:
-                assert answer.status_code == 200, address
-            else:
-                assert (answer.status_code, answer.content) == (unknown.status_code, unknown.content), address
+            assert browser.get(address, headers=headers).status_code == (200 if on else 404), address
+            assert browser.get(address, headers=headers | {"Host": "device.example"}).status_code == 403, address
 
 
 def test_unreadable_settings_open_no_page(tmp_path: Path, browser: TestClient) -> None:
     assert browser.get("/swagger").status_code == 200
     settings_path(tmp_path).parent.mkdir(parents=True, exist_ok=True)
     settings_path(tmp_path).write_text("not json", encoding="utf-8")
-    assert browser.get("/swagger").status_code == 403
+    assert browser.get("/swagger").status_code == 404
 
 
 def test_a_token_opens_on_the_own_address_what_it_opens_elsewhere(tmp_path: Path, browser: TestClient, own: dict[str, str]) -> None:
@@ -128,6 +123,8 @@ def test_a_token_opens_on_the_own_address_what_it_opens_elsewhere(tmp_path: Path
 
     assert browser.get("/dashboard/limits", headers=reader).status_code in {200, 202}
     assert browser.get("/dashboard/file?place=missing", headers=reader).status_code == 404
+    letter = browser.get("/dashboard/letter", params={"id": "0" * 32}, headers=reader)
+    assert (letter.status_code, letter.json()["code"]) == (404, "missing")
     ticket = browser.post("/dashboard/diagram", headers=reader | own)
     assert ticket.status_code == 200
     page = {"page": ticket.json()["box"]}
@@ -174,19 +171,24 @@ def opened(monkeypatch: pytest.MonkeyPatch) -> Mock:
 
 
 @pytest.mark.parametrize(("command", "title"), [("swagger", "Swagger"), ("redoc", "ReDoc")])
-@pytest.mark.parametrize("stopped", [False, True])
-def test_a_command_starts_the_service_when_needed_and_opens_the_page(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, opened: Mock, capsys: pytest.CaptureFixture[str], command: str, title: str, stopped: bool
-) -> None:
+def test_a_command_opens_the_page_of_the_running_service(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, opened: Mock, capsys: pytest.CaptureFixture[str], command: str, title: str) -> None:
     url = f"http://127.0.0.1:9090/{command}"
-    monkeypatch.setattr(HostClient, "page_url", Mock(side_effect=[Result(code=1, message="stopped"), url] if stopped else [url]))
-    monkeypatch.setattr(HostClient, "status", Mock(return_value=Result(code=0, message="running")))
-    register = Mock(return_value=Result(code=0, message="registered"))
-    monkeypatch.setattr(HostCommands, "register", register)
+    monkeypatch.setattr(HostClient, "page_url", Mock(return_value=url))
     assert run(["--home", str(tmp_path), command]) == 0
-    assert register.call_count == int(stopped)
     opened.assert_called_once_with(url)
     assert f"Opened {title} at {url}" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("command", ["swagger", "redoc"])
+def test_a_command_says_what_dashboard_says_when_the_service_is_stopped(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, opened: Mock, capsys: pytest.CaptureFixture[str], command: str) -> None:
+    register = Mock()
+    monkeypatch.setattr(HostCommands, "register", register)
+    assert run(["--home", str(tmp_path), "dashboard"]) == 1
+    said = capsys.readouterr().err.splitlines()[0]
+    assert run(["--home", str(tmp_path), command]) == 1
+    assert capsys.readouterr().err.splitlines() == [said]
+    register.assert_not_called()
+    opened.assert_not_called()
 
 
 @pytest.mark.parametrize(("command", "title"), [("swagger", "Swagger"), ("redoc", "ReDoc")])

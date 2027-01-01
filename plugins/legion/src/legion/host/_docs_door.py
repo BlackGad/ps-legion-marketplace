@@ -36,9 +36,9 @@ _SWAGGER_POLICY = "{policy}; script-src 'nonce-{nonce}'; style-src 'self' 'nonce
 # worker that it makes from its own text, so workers may start from blob:.
 _REDOC_POLICY = "{policy}; script-src 'nonce-{nonce}'; style-src 'unsafe-inline'; img-src data:; worker-src blob:"
 
-# The stream never ends and a ticket works once, for the page that asked. Their descriptions say so.
+# No "Try it out": the stream never ends, a ticket works once and the star takes only the page's key. Their descriptions say so.
 _SWAGGER_SCRIPT = """
-const untried = ["/channel/events", "/dashboard/box"];
+const untried = ["/channel/events", "/dashboard/box", "/dashboard/pin"];
 SwaggerUIBundle({
   url: "/openapi.json",
   dom_id: "#page",
@@ -74,18 +74,27 @@ const setAttribute = Element.prototype.setAttribute;
 Element.prototype.setAttribute = function (name, value) {
   if (name !== "src" || !remote(value)) setAttribute.call(this, name, value);
 };
-Redoc.init("/openapi.json", OPTIONS, document.getElementById("page"));
+// A developer who writes a program reads that group first. Swagger keeps the order of the description.
+fetch("/openapi.json").then((answer) => answer.json()).then((description) => {
+  description.tags.sort((one) => (one.name === "Your program" ? -1 : 1));
+  Redoc.init(description, OPTIONS, document.getElementById("page"));
+});
 """
 _FONT = '"Segoe UI", system-ui, sans-serif'
 _REDOC_OPTIONS = {
     "nativeScrollbars": True,
+    # Samples come open.
+    "jsonSamplesExpandLevel": "all",
     "theme": {
         "colors": {
             "primary": {"main": _ACCENT},
             "text": {"primary": _TEXT, "secondary": DASHBOARD_COLORS["detail"]},
             "border": {"dark": _LINE, "light": _LINE},
             "gray": {"50": _SURFACE, "100": _SURFACE},
-            "responses": {name: {"backgroundColor": _SURFACE, "tabTextColor": _TEXT} for name in ("success", "error", "redirect", "info")},
+            # ReDoc's own green and red are too dark to read on a dark page.
+            "responses": {
+                name: {"color": color, "backgroundColor": _SURFACE, "tabTextColor": color} for name, color in (("success", "#7FD6A0"), ("error", "#FF8F87"), ("redirect", _TEXT), ("info", _TEXT))
+            },
         },
         "typography": {
             "fontFamily": _FONT,
@@ -93,7 +102,7 @@ _REDOC_OPTIONS = {
             "code": {"color": _TEXT, "backgroundColor": _SURFACE},
             "links": {"color": _ACCENT, "visited": _ACCENT, "hover": _ACCENT},
         },
-        "schema": {"nestedBackground": _SURFACE},
+        "schema": {"nestedBackground": _SURFACE, "requireLabelColor": "#FF8F87"},
         "sidebar": {"backgroundColor": _SURFACE, "textColor": _TEXT},
         "rightPanel": {"backgroundColor": "#03060D"},
     },
@@ -124,16 +133,14 @@ class DocsDoor:
     def __init__(self, home: Path) -> None:
         self.home = home
 
-    def on(self, path: str) -> bool:
+    def require(self, request: Request) -> None:
         # Read at each call, so a switch counts at once. Settings that cannot be read open nothing.
+        path = request.url.path
         try:
             settings = load_or_empty(self.home, references=False)
         except (SettingsError, OSError):
-            return False
-        return any(getattr(settings, switch) for switch in PAGES[path])
-
-    def require(self, request: Request) -> None:
-        if not self.on(request.url.path):
+            raise HTTPException(404) from None
+        if not any(getattr(settings, switch) for switch in PAGES[path]):
             raise HTTPException(404)
 
     def mount(self, app: FastAPI) -> None:

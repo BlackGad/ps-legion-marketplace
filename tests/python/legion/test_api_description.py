@@ -180,8 +180,8 @@ def test_the_guide_works_as_written(door: Service, schema: dict[str, Any]) -> No
     program = connect(owner, mode="simple", capabilities={"toLegion": ["text", "files"], "fromLegion": ["text"], "modes": ["simple"]})
     assert owner.get("/channel", headers=program).status_code == 200  # Step 1.
     assert f"`{PURPOSES['talk']}`" in guide
-    [form] = [line for line in guide.splitlines() if "metadata=" in line]
-    quoted = form.split('"metadata=', 1)[1].split(";type=", 1)[0].replace('\\"', '"')
+    [quoted] = re.findall(r'LETTER="(\{.*?\})"\n', guide, re.DOTALL)
+    quoted = quoted.replace('\\"', '"')
 
     def bring() -> dict[str, Any]:
         letter = quoted.replace("$NOW", str(int(time())))
@@ -199,7 +199,7 @@ def test_the_guide_works_as_written(door: Service, schema: dict[str, Any]) -> No
     [listed] = owner.get("/channel/entries", headers=program).json()
     entry = owner.get(f"/channel/entries/{listed['id']}", headers=program).json()
     assert entry["kind"] == "message"
-    [report] = re.findall(r"-d '(\{\"status\":\"arrived\".*?)' http", guide)
+    [report] = re.findall(r"-d '(\{\"status\":\"arrived\".*?)' \\", guide)
     result = owner.post(f"/channel/entries/{entry['id']}/result", headers=program | {"Content-Type": "application/json"}, content=report.replace("'$SENT'", "provider-7"))
     assert result.status_code == 204, result.text
     assert owner.get("/channel/entries", headers=program).json() == []
@@ -360,3 +360,13 @@ def test_described_examples_are_consistent(schema: dict[str, Any]) -> None:
 
 def test_the_written_description_is_json(schema: dict[str, Any]) -> None:
     assert json.loads(json.dumps(schema, allow_nan=False))["openapi"].startswith("3.1")
+
+
+def test_types_are_written_so_that_the_page_can_draw_them(schema: dict[str, Any]) -> None:
+    # A choice with null, a generated title or "any further field" would show as noise beside the fields.
+    written = json.dumps(schema["components"]["schemas"])
+    assert '{"type": "null"}' not in written
+    assert '"additionalProperties": true' not in written
+    assert "title" not in schema["components"]["schemas"]["OwnerEmoji"]["properties"]["topic"]
+    assert schema["components"]["schemas"]["OwnerEmoji"]["properties"]["topic"]["type"] == ["string", "null"]
+    assert "title" in schema["components"]["schemas"]["ArtifactRow"]["properties"]
