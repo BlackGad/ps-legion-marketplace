@@ -13,6 +13,7 @@ from legion.console._box import Box
 from legion.console._box_grid import BoxGrid
 from legion.console._widget_book import WidgetBook
 from legion.core._home import repo_key
+from legion.core._text import text_tag
 from legion.reports._dashboard import DashboardGroup
 from legion.reports._dashboard_view import dashboard_book
 from prompt_toolkit.application import get_app_session
@@ -245,6 +246,35 @@ def test_the_terminal_and_the_browser_call_the_same_names_quiet(place: Dashboard
     quiet = next(line for line in drawn(report(place, by=by)).splitlines() if "Quiet" in line)
     assert "River" in quiet
     assert "shop" in quiet
+
+
+def test_prepared_answers_change_only_their_questions_id_and_show_in_details_and_json(place: DashboardHome, capsys: pytest.CaptureFixture[str]) -> None:
+    place.guardian("River")
+    session = place.chat("river", "Payment")
+    handoff = ("- Merge it", "  Tests are green.")
+    place.handoff(session.id, *handoff, "- Check the receipt")
+    old, plain = read(place).needs
+    old_hash = text_tag("Merge it\nTests are green.\nNone\n1")[:12]
+    assert old.id == f"{session.id}:{old_hash}"
+
+    place.handoff(session.id, *handoff, "  Answers: Done | Not now", "- Check the receipt")
+    prepared, still_plain = read(place).needs
+    assert prepared.id != old.id
+    assert still_plain.id == plain.id
+    box = boxes(place, "all")["needs-you"]
+    detail = box.rows[0].detail
+    assert detail is not None
+    assert "Answers: Done | Not now" in drawn_view(detail).splitlines()
+    assert "Answers:" not in drawn_view(book(place).view("all"))
+
+    assert run(["--home", str(place.home), "dashboard", "--json"]) == 0
+    first, second = answer(capsys.readouterr().out)["needs"]
+    assert first["answers"] == ["Done", "Not now"]
+    assert first["details"] == "Tests are green."
+    assert second["answers"] == []
+
+    place.handoff(session.id, *handoff, "  Answers: Not now | Done", "- Check the receipt")
+    assert read(place).needs[0].id != prepared.id
 
 
 def test_every_printed_form_lists_the_lines_with_their_links(place: DashboardHome, capsys: pytest.CaptureFixture[str]) -> None:

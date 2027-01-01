@@ -401,7 +401,11 @@ def test_session_handoff_uses_own_call_id_and_pages(tmp_path: Path, monkeypatch:
             needing = part + "## Needs you\n- Merge it\n"
             answered = await client.call_tool("overseer", {"session": launch.call_id, "handoff": needing, "tags": saved_tags})
             assert answer(answered).splitlines()[2] == "Needs you: 1 line on the dashboard."
-            back = await client.call_tool("overseer", {"session": launch.call_id, "handoff": part, "tags": json.loads(answer(answered).splitlines()[1])["tags"]})
+            choices = needing + "  Answers: Done | Not now\n- Rent a host\n  Answers: Yes | Yes\n"
+            prepared = await client.call_tool("overseer", {"session": launch.call_id, "handoff": choices, "tags": json.loads(answer(answered).splitlines()[1])["tags"]})
+            assert not prepared.isError
+            assert answer(prepared).splitlines()[2] == "Needs you: 2 lines on the dashboard, 1 with answer buttons."
+            back = await client.call_tool("overseer", {"session": launch.call_id, "handoff": part, "tags": json.loads(answer(prepared).splitlines()[1])["tags"]})
             assert json.loads(answer(back).splitlines()[1])["tags"] == saved_tags
             base = answer(await client.call_tool("context", {"max_tokens": 0}))
             assert "Checking receipts." in base

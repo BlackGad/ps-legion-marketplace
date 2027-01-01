@@ -97,6 +97,7 @@ class DashboardNeed(BaseModel):
     confirmed: datetime  # When the session last saved its handoff.
     chat_closed: bool
     older: bool  # Not confirmed for so long that it leaves the count.
+    answers: list[str] = Field(default_factory=list)
 
 
 class DashboardBacklogItem(BaseModel):

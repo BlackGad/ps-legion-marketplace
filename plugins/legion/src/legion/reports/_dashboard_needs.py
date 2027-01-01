@@ -55,6 +55,10 @@ class _Needs:
         ]
         if need.details:
             lines.extend(["", *need.details.split("\n")])
+        if need.answers:
+            if not need.details:
+                lines.append("")
+            lines.append("Answers: " + " | ".join(need.answers))
         if need.link:
             lines.extend(["", need.link])
         return lines

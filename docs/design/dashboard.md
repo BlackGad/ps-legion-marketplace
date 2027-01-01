@@ -151,11 +151,15 @@ Waiting for the hosted tests of pull request 615.
 ## Needs you
 - shop: Merge pull request 612, the card form <https://example.com/shop/pull/612>
   Tests are green and the review has no open points.
+  Answers: Done | Not now
 - Which of the three hosts do we rent?
   I recommend the second one. It costs less and has backups.
 ```
 
 - One top bullet is one line. Indented lines are the full question. `none`, plain paragraphs and code fences make no line.
+- The last indented line can start with `Answers:` and give one to four different answers, each 1 to 40 characters after trimming spaces. Separate them with `|` and put the recommended answer first.
+- Valid answers appear in order on an `Answers: Done | Not now` line in browser and terminal details. Dashboard JSON includes an ordered `answers` array, empty when there are no prepared answers.
+- Changing the prepared answers or their order changes the request ID. An invalid answers line stays in the question text.
 - Only a heading in the first column, outside a code fence, starts or ends `## Needs you` and `## Now`. An indented one is part of the question.
 - A bullet that starts with a name followed by a colon and a space stands at that project when exactly one project has that display name. The dashboard removes the matched name from the text. A bullet without a unique match keeps its whole text under All work and the Guardian. It also appears on the project's page when the session's open conversations show exactly one project.
 - A word with `://` is a link, without the `<>` or `()` around it and the punctuation after it. `[words](url)` at the start of a line or after a space counts by its address, and words with `://` in them are dropped. A link must be `http` or `https` with no user name, password, query part or backslash. Its host is plain ASCII letters, digits, dots and hyphens, or an address in square brackets, with an optional port. Any other such word shows as `[link removed]`.
@@ -165,7 +169,7 @@ Waiting for the hosted tests of pull request 615.
 - A line's age is the time of the last save of its handoff, because a save confirms every bullet in it. A line not confirmed for 7 days moves to "older lines" and leaves the count.
 - A line stays when its chat closes, because what it asks for still waits. It then says "chat closed". It goes with the Guardian's next save without it, or with its session. A session writes only its own handoff.
 - Requests appear in order of their last save, newest first.
-- The answer to a save says how many lines the dashboard shows from it. Nothing is refused.
+- The answer to a save says how many lines the dashboard shows and adds “N with answer buttons” when any requests have prepared answers. Invalid answer lines do not cause a save to fail.
 
 A handoff that cannot be read or decoded, or is over the size limit, gives no lines and is named on the page. The other handoffs still show.
 
