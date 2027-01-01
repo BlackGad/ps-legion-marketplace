@@ -457,6 +457,7 @@ def test_outside_authentication_and_forwarding_headers(tmp_path: Path, client: T
     assert client.get("/status", headers=[("Host", state.address), ("Host", OUTSIDE), ("Authorization", state.authorization)]).status_code == 403
     for scheme in ("http", "https"):
         shell = client.get(f"{scheme}://{OUTSIDE}/dashboard", headers=forwarded | {"Host": OUTSIDE})
+        assert 'const outside = "true"' in shell.text
         assert shell.headers["content-security-policy"].split("; ")[-1] == "frame-src 'self'"
 
     (ServiceDirectory(tmp_path).path / "dashboard.sqlite").write_bytes(b"not a database")
@@ -1555,24 +1556,26 @@ def test_a_box_address_works_once_and_expires(artifact_browser: ArtifactBrowser,
         return answer["box"]
 
     page = fresh()
-    for params in ({}, {"page": "dt-short"}, {"page": "dt-" + "0" * 64}, [("page", page)] * 2, {"page": page, "extra": "one"}):
+    gone = b"Open the file again."
+    wrong = (({"page": "dt-short"}, gone), ({"page": "dt-" + "0" * 64}, gone))
+    for params, said in (({}, b""), *wrong, ([("page", page)] * 2, b""), ({"page": page, "extra": "one"}, b"")):
         refused = browser.get(route, params=params)
-        assert (refused.status_code, refused.content, refused.headers["cache-control"]) == (403, b"", "no-store")
+        assert (refused.status_code, refused.content, refused.headers["cache-control"]) == (403, said, "no-store")
     for headers in ({"Origin": "null"}, {"Host": "elsewhere.invalid"}, view):
         assert browser.get(route, params={"page": page}, headers=headers).status_code == 403
     with ThreadPoolExecutor(max_workers=2) as worker:
         first, second = sorted(worker.map(lambda _: browser.get(route, params={"page": page}), range(2)), key=lambda response: response.status_code)
     assert (first.status_code, first.text) == (200, "<p>Fixture</p>")
-    assert (second.status_code, second.content) == (403, b"")
+    assert (second.status_code, second.content) == (403, gone)
     expired = fresh()
     artifact_clock.return_value = 40.0
-    assert browser.get(route, params={"page": expired}).status_code == 403
+    assert browser.get(route, params={"page": expired}).content == gone
     addresses = [fresh() for _ in range(9)]
     assert browser.get(route, params={"page": addresses[0]}).status_code == 403
     assert browser.get(route, params={"page": addresses[1]}).status_code == 200
 
 
-def test_outside_box_is_single_use_and_follows_its_token(artifact_browser: ArtifactBrowser) -> None:
+def test_outside_box_is_single_use_and_follows_its_token(artifact_browser: ArtifactBrowser, artifact_clock: Mock) -> None:
     place, shop, folder, browser, _ = artifact_browser
     tokens = TokenStore(place.stores.home)
     issued = tokens.create("Tablet", "read")
@@ -1586,11 +1589,15 @@ def test_outside_box_is_single_use_and_follows_its_token(artifact_browser: Artif
     page = ticket()
     assert browser.get("/dashboard/box", params=page).status_code == 403
     assert browser.get("/dashboard/box", params=page, headers={"Host": "elsewhere.invalid"}).text == "<p>Fixture</p>"
-    assert browser.get("/dashboard/box", params=page, headers=outside).status_code == 403
+    used = browser.get("/dashboard/box", params=page, headers=outside)
+    assert (used.status_code, used.text, used.headers["content-type"]) == (403, "Open the file again.", "text/html; charset=utf-8")
+    page = ticket()
+    artifact_clock.return_value += 31
+    assert browser.get("/dashboard/box", params=page, headers=outside).text == "Open the file again."
     page = ticket()
     tokens.change(tokens.list()[0])
     refused = browser.get("/dashboard/box", params=page, headers=outside)
-    assert (refused.status_code, refused.content) == (403, b"")
+    assert (refused.status_code, refused.text) == (403, "Open the file again.")
 
 
 def test_the_box_and_page_policies_are_exact(artifact_browser: ArtifactBrowser, state: ServiceState) -> None:

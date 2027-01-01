@@ -6,10 +6,21 @@
 <style nonce="{nonce}">:root { {palette} }
 {style}</style>
 <body>
+<div id="signin" hidden>
+  <div class="login">
+    <div class="mk">◆</div><b>LEGION</b>
+    <input id="token" type="password" placeholder="Paste your token" aria-label="Token" autocomplete="off">
+    <button id="sign-in">Sign in</button>
+    <p id="sign-warning" class="low" hidden>This page uses HTTP. Open the HTTPS address before pasting a token.</p>
+    <p id="sign-error" class="danger" role="status"></p>
+    <p class="small">Make a token in Legion under Authorization.</p>
+  </div>
+</div>
 <nav id="page-list" aria-label="Dashboard"><h1>Legion</h1></nav>
 <div id="nav-edge" role="separator" aria-label="Page list width" aria-orientation="vertical"
      aria-controls="page-list" aria-valuemin="130" tabindex="0"></div>
 <main>
+  <div id="signed" hidden><span>Signed in with <b id="signed-name"></b></span><button id="sign-out">Sign out</button></div>
   <div id="page-status">
     <div id="status" role="status"></div>
     <div id="notice" role="status"></div>

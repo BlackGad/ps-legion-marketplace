@@ -231,7 +231,8 @@ class DashboardDoor:
             f"base-uri 'none'; frame-ancestors 'none'; form-action 'none'; img-src data: blob: {box_source}; media-src blob:; "
             f"frame-src {box_source}"
         )
-        return HTMLResponse(PAGE.replace("{nonce}", nonce), headers=NO_STORE | {"Content-Security-Policy": policy, "Referrer-Policy": "no-referrer"})
+        page = PAGE.replace("{nonce}", nonce).replace("{outside}", "true" if outside else "false")
+        return HTMLResponse(page, headers=NO_STORE | {"Content-Security-Policy": policy, "Referrer-Policy": "no-referrer"})
 
     async def box(self, request: Request) -> Response:
         fields = request.query_params.multi_items()
@@ -248,6 +249,8 @@ class DashboardDoor:
                         return page
                 except TokenStoreError:
                     pass
+            # The frame shows this for a used or late address. A plain text answer would be white on white there.
+            return Response("Open the file again.", status_code=403, media_type="text/html", headers=FILE_HEADERS)
         return Response(status_code=403, headers=NO_STORE)
 
     async def view(self, request: Request) -> Response:

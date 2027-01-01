@@ -2,6 +2,11 @@
 const $ = selector => document.querySelector(selector);
 const nav = $("nav"), main = $("main"), view = $("#view"), panel = $("dialog"), details = $("#details");
 const reopen = "Run legion dashboard again.";
+// Under another address than this computer's own, a pasted token takes the place of the view key.
+const outside = "{outside}" === "true";
+const wrongToken = "This token does not work. Check it or make a new one in Legion.";
+const unreadableTokens = "Cannot read or save tokens. Check service folder permissions.";
+const signin = $("#signin"), tokenField = $("#token"), signError = $("#sign-error"), signed = $("#signed");
 const stale = "The dashboard is not up to date.";
 const restarted = "Legion was probably restarted. Open Dashboard in Legion or run legion dashboard.";
 const silent = "If Legion was restarted, open Dashboard in Legion or run legion dashboard.";
@@ -34,6 +39,65 @@ function recall() {
 function forget() {
   try { sessionStorage.removeItem(tabKey); } catch {}
 }
+
+// Every change of the sign-in empties the field. While a token is checked, nobody can give another one.
+function emptyForm(checking = false) {
+  tokenField.value = "";
+  tokenField.disabled = $("#sign-in").disabled = checking;
+}
+
+function showSignIn(error = "") {
+  emptyForm();
+  signed.hidden = true;
+  $("#signed-name").textContent = "";
+  $("#sign-warning").hidden = window.isSecureContext;
+  signError.textContent = error;
+  signin.hidden = false;
+  // A disabled field loses the keyboard, so give it back.
+  tokenField.focus();
+}
+
+function signIn() {
+  // An empty field tries the token that the tab kept while Legion could not read its tokens.
+  const token = tokenField.value.trim() || recall()?.key;
+  if (!token) return showSignIn("Paste a token first.");
+  // A header cannot carry every character, and no token has other ones.
+  if (!/^[!-~]+$/.test(token)) return showSignIn(wrongToken);
+  showSignIn();
+  emptyForm(true);
+  attempt++;
+  [key, by, selection, previous] = [token, "project", "all", null];
+  remember();
+  setStatus("Loading…");
+  navigate();
+  readLimits();
+}
+
+// Clears all the page shows and holds. A new attempt drops the replies still on their way.
+function endSignIn(error, keepToken = false) {
+  if (!keepToken) forget();
+  key = null;
+  attempt++;
+  clearTimeout(timer);
+  clearTimeout(quotaTimer);
+  closePanel(false, false);
+  data = display = projectView = historyPage = artifacts = documentsPage = roles = guardianRepairs = quietIds = overviewNeeds = overview = previous = quota = undefined;
+  work = [];
+  workById = new Map();
+  for (const child of [...view.children]) if (child !== packSearch && child !== rangeEditor) view.removeChild(child);
+  nav.replaceChildren();
+  [selection, listFilter, rangeDates, packRows, packEmpty, pinFocus] = ["all", "all", [], [], null, null];
+  packSearch.value = "";
+  packSearch.hidden = rangeEditor.hidden = true;
+  [openQuota, quotaDue, quotaFailed] = [null, 0, false];
+  setStatus("");
+  setNotice("");
+  showSignIn(error);
+}
+
+$("#sign-in").onclick = signIn;
+tokenField.onkeydown = event => { if (event.key === "Enter") signIn(); };
+$("#sign-out").onclick = () => endSignIn("");
 
 function element(tag, parent, text, style) {
   const node = document.createElement(tag);
@@ -948,6 +1012,8 @@ function artifactsView() {
   for (const problem of problems) element("div", view, problem.message, "low");
   listView(artifacts, "artifacts", (list, pack) => {
     const row = element("div", list, null, "pack-row");
+    // Pinning stays on the owner's computer.
+    if (outside) return row;
     const star = button(row, "pin:" + pack.address, null, event => {
       if (event.detail < 2) return pinPack(pack, event.detail === 0);
     }, "pack-pin");
@@ -1872,8 +1938,15 @@ document.addEventListener("keydown", event => {
   next?.focus();
 });
 
-function request(path, bearer, options = {}) {
-  return fetch(path, {headers:{Authorization:"Bearer " + bearer}, mode:"same-origin", credentials:"omit", redirect:"error", signal:AbortSignal.timeout(15000), ...options});
+async function request(path, bearer, options = {}) {
+  const opening = attempt;
+  const reply = await fetch(path, {headers:{Authorization:"Bearer " + bearer}, mode:"same-origin", credentials:"omit", redirect:"error", signal:AbortSignal.timeout(15000), ...options});
+  if (outside && opening === attempt) {
+    if (reply.status === 401) endSignIn(wrongToken);
+    // A tunnel or proxy answers 503 too. Only Legion's own carries this header.
+    if (reply.status === 503 && reply.headers.get("Legion-Token-Store") === "unavailable") endSignIn(unreadableTokens, true);
+  }
+  return reply;
 }
 
 async function readLimits() {
@@ -1960,7 +2033,7 @@ async function read() {
       retry = 300;
       return;
     }
-    if (reply.status === 403) {
+    if (reply.status === 403 && !outside) {
       key = null;
       forget();
       setStatus(restarted);
@@ -1979,6 +2052,12 @@ async function read() {
     const answer = await reply.json();
     if (!current()) return;
     setStatus("");
+    if (outside) {
+      emptyForm();
+      signin.hidden = true;
+      signed.hidden = false;
+      $("#signed-name").textContent = answer.token.name;
+    }
     const snapshot = JSON.stringify({...answer.data, read_at:answer.data.read_at.slice(0, 16), display:answer.display});
     if (previous === snapshot && !pinFocus) {
       if (activeFile?.retry) drawPanel();
@@ -1997,7 +2076,11 @@ async function read() {
     pinFocus = null;
     previous = snapshot;
   } catch {
-    if (current()) setStatus("Read failed. " + stale + " " + silent);
+    if (current()) {
+      // A lost connection is not a sign-out. Before the first view, the sign-in comes back and the token stays.
+      if (outside && signed.hidden) endSignIn("Read failed. Try again.", true);
+      else setStatus("Read failed. " + stale + " " + silent);
+    }
   } finally {
     reading = false;
     const pause = Math.max(2000, 10 * Math.min(serviceMs, performance.now() - started));
@@ -2031,7 +2114,7 @@ function followDetail(place) {
 }
 
 async function openView() {
-  const opening = new URLSearchParams(location.hash.slice(1));
+  const opening = new URLSearchParams(outside ? "" : location.hash.slice(1));
   history.replaceState(history.state, "", location.pathname);
   const code = opening.get("code"), current = ++attempt;
   key = null;
@@ -2044,7 +2127,7 @@ async function openView() {
   quotaFailed = false;
   closePanel();
   setNotice("");
-  setStatus(reopen);
+  setStatus(outside ? "" : reopen);
   const asked = opening.has("code");
   // A new opening replaces what the tab kept, also when its code is refused.
   if (asked) forget();
@@ -2060,7 +2143,10 @@ async function openView() {
       return;
     }
   }
-  if (!tab) return;
+  if (!tab) {
+    if (outside) showSignIn();
+    return;
+  }
   ({key, by, selection} = tab);
   followDetail(opening.get("place") || tab.place);
   if (!opening.has("place") && tab.row && tab.row !== addresses[0]?.id) {

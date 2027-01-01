@@ -1006,7 +1006,7 @@ Service ────────────────────────
 
 ## The quiet style of the dashboard
 
-**Built.** The live browser shares the terminal palette. Browser sections have quiet headings and row rules. Only current Needs you requests tint their section. The quiet line appears when the page has neither current requests nor letters that need the owner. The terminal draws the current requests in an amber frame and keeps the other frames grey. The page list counts running work and current requests.
+**Built.** The live browser shares the terminal palette. Browser sections have quiet headings and row rules. Only current Needs you requests tint their section. Under [another address](dashboard.md#from-another-address), the sign-in is one centred column 380 pixels wide on the page background: an amber `◆`, `LEGION` spaced out in cyan, the token field, a full-width Sign in button, the HTTP warning when it applies, the error in red and a muted hint. Once signed in, a muted line above the page says "Signed in with" and the token's name, with a framed Sign out button at the right. The quiet line appears when the page has neither current requests nor letters that need the owner. The terminal draws the current requests in an amber frame and keeps the other frames grey. The page list counts running work and current requests.
 
 The Project and All work overviews and the five project lists are built in the browser and terminal. The decisions on individual features still apply. What is undecided stands under [Open points](#open-points).
 
