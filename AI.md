@@ -46,7 +46,7 @@ In a terminal, bare `legion` opens the start page in any folder with **New sessi
 
 Each command in the first table writes one answer to stdout in JSON mode. Progress and diagnostics go to stderr. For a text command, read its result from stdout and look for `Error: <what>` on stderr when it exits with an expected failure. Approval plans and prompts are part of stdout. Automatic first-run checks use stderr.
 
-**Authorization** is an owner page in the interactive menu. Dashboard tokens can read the dashboard. The `read and answer` right also sends prepared answers in the owner’s name. The token text appears only on the page that creates or replaces it. [Opening the dashboard on another device](docs/reference.md#check-that-legion-works) needs your own tunnel or proxy.
+**Authorization** is an owner page in the interactive menu. Dashboard tokens can see the dashboard and read the owner’s letters. The `read and answer` right also sends prepared answers in the owner’s name. The token text appears only on the page that creates or replaces it. [Opening the dashboard on another device](docs/reference.md#check-that-legion-works) needs your own tunnel or proxy.
 
 Foreground `legion install` streams uv progress to stderr with private details hidden. Legion provides its own PATH guidance.
 

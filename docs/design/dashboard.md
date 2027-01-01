@@ -379,7 +379,7 @@ sequenceDiagram
 Under any address but the service's own, the page shows the sign-in in place of the dashboard: the mark, LEGION, one field that hides what is pasted, Sign in, the error line and a hint. It uses no opening code and ignores the part of the address after `#`.
 
 - A valid token opens the dashboard with "Signed in with <name>" and Sign out at the top.
-  - `read` opens the dashboard and its files. Under a question with prepared answers it says "This token may only read. Answer in your Guardian's chat or in a channel that takes orders." After an answer it shows that answer and whether the Guardian has read it.
+  - `read` opens the dashboard and its files and reads your letters. Under a question with prepared answers it says "This token may only read. Answer in your Guardian's chat or in a channel that takes orders." After an answer it shows that answer and whether the Guardian has read it.
   - `read and answer` also shows the buttons and the same notices as on the service address. Changing the right updates the open page on its next refresh.
 - Answering is the only write from another address. Artifact stars require the service address. [Outside requests](service.md#the-local-door) describe the token and origin checks.
 - An empty field says "Paste a token first." While the tab still keeps a token, Sign in with an empty field tries that one.

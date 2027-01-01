@@ -74,5 +74,5 @@ def dashboard(context: click.Context, by: "DashboardGroup", project: Path | None
             raise click.ClickException(f"Could not open the default browser. Check your default browser settings and try again. {fallback}")
         return
     letters = partial(dashboard_letters, stores.home)
-    text = partial(dashboard_letter_text, stores.home)
+    text = partial(dashboard_letter_text, stores.home) if as_json else None
     show_report(context, DashboardReport(stores, letters, by=by, project=project, text=text), as_json, no_color, width, as_html=as_html)
