@@ -37,6 +37,8 @@ def start(request: dict, options: MemberOptions) -> dict:
     folder = PureWindowsPath(run) if windows else PurePosixPath(run)
     last = str(folder / "out" / "report.md.last.md")
     model = ["-m", request["model"]] if request["model"] else []
+    level = request.get("effort")
+    effort = ["-c", f'model_reasoning_effort="{level}"'] if level else []
     writable = request["writable"] if options.mode == "Limited" else None
     rights = ["--dangerously-bypass-approvals-and-sandbox"]
     if writable is not None:
@@ -57,9 +59,9 @@ def start(request: dict, options: MemberOptions) -> dict:
         )
         rights = []
     if request["resume"]:
-        args = [*without_legion, "exec", "resume", *model, *rights, "-o", last, request["resume"], "-"]
+        args = [*without_legion, "exec", "resume", *model, *effort, *rights, "-o", last, request["resume"], "-"]
     else:
-        args = [*without_legion, "exec", *model, *rights, "-C", str(folder / "repo"), "-o", last, "-"]
+        args = [*without_legion, "exec", *model, *effort, *rights, "-C", str(folder / "repo"), "-o", last, "-"]
     answer = {"args": args, "stdin": "brief", "fallback": "last"}
     if request["resume"]:
         answer["session"] = request["resume"]
