@@ -67,7 +67,6 @@ const edge = {attributes: {}, setAttribute(name, value) { this.attributes[name] 
 const body = {clientWidth: scenario.viewport ?? 1600, style: anything(), dataset: {}, closest: () => null};
 const bodyClasses = new Set();
 body.classList = {
-  contains: name => bodyClasses.has(name),
   toggle: (name, on) => on ? bodyClasses.add(name) : bodyClasses.delete(name),
 };
 page.body = body;
@@ -436,7 +435,6 @@ process.once("beforeExit", async () => {
       previewScroll: shell.querySelector(".list-preview")?.scrollTop ?? null,
       active: document.activeElement.dataset.id ?? null,
       large: bodyClasses.has("large-view"), largeLabel: find("large-view")?.getAttribute("aria-label") ?? null,
-      largeFocused: document.activeElement.dataset.id === "large-view",
       notice: notice.textContent,
       preview: shell.querySelector(".list-preview")?.childNodes.find(node => node.tag === "h2")?.textContent ?? null,
     });
@@ -2900,7 +2898,7 @@ def test_large_view_returns_to_the_same_list_and_then_closes(tmp_path: Path) -> 
     ]
     assert enter["largeLabel"] == "Back to the list"
     assert leave["largeLabel"] == "Large view"
-    assert all(step["largeFocused"] for step in (enter, refresh, leave))
+    assert all(step["active"] == "large-view" for step in (enter, refresh, leave))
     for step in (leave, double_leave, escape):
         assert (step["opened"], step["listFilter"], step["mainScroll"], step["preview"]) == (row, "older", 240, "Updated idea")
         assert step["previewScroll"] == 135
