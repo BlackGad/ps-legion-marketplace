@@ -417,7 +417,7 @@ The Artifacts page for a project or Guardian shows a single list with All and, w
 - Any other file, or one that is too large, shows its name, size and the reason. In the terminal, the reason for a picture, sound, video or page shows in the browser.
 - Text previews read UTF-8, or UTF-16 or UTF-32 with its mark at the start. Up to 256 KiB is shown, never a part of a larger file.
 
-The browser fetches a file when the owner opens it. A file link opens the artifact preview with that file selected. The tab keeps the open file address on reload. The file worker reads files separately from the dashboard worker. A polling refresh keeps the open file and scroll position, and replaces the contents when a new version is ready. An artifact file's version depends on its size and modification time. A replacement by hand that keeps both is noticed when the file is reopened. A project document's version is its Git object ID. Git LFS pointers display as plain text. If a refresh request fails, the browser keeps what it shows and tries again on the next page reading. The service formats each opened Markdown file without putting it in the cache for dashboard words and reasons. A late reply is dropped if the owner has moved on. A removed artifact closes its preview. A removed file leaves the artifact preview open or returns the document viewer to its folder.
+The browser fetches a file when the owner opens it. A file link opens the artifact preview with that file selected. A tab reload keeps the artifact or document selected and lists its files. For HTML, open the file again to run it. Other files reopen on reload. The file worker reads files separately from the dashboard worker. A polling refresh keeps the open file and scroll position, and replaces the contents when a new version is ready. An artifact file's version depends on its size and modification time. A replacement by hand that keeps both is noticed when the file is reopened. A project document's version is its Git object ID. Git LFS pointers display as plain text. If a refresh request fails, the browser keeps what it shows and tries again on the next page reading. The service formats each opened Markdown file without putting it in the cache for dashboard words and reasons. A late reply is dropped if the owner has moved on. A removed artifact closes its preview. A removed file leaves the artifact preview open or returns the document viewer to its folder.
 
 **Pictures, sound and video.** The script fetches the bytes with the view key and gives them to the page as a local copy. Closing or changing the selected file frees the copy. A player starts only when the owner presses play. The largest file is 100 MiB. The browser decides which codecs it can play.
 
@@ -427,13 +427,14 @@ HTML and SVG can each be up to 5 MiB. An authenticated file request gets an addr
 | --- | --- |
 | Runs inline scripts in HTML | The HTML frame and answer grant only `allow-scripts`. The SVG answer keeps its full sandbox |
 | Blocks forms, pop-ups, downloads and top navigation | The sandbox leaves those permissions off |
-| Has no key and cannot read the dashboard | It has its own empty origin |
-| Blocks fetches, external scripts, pictures, styles, fonts, media and nested pages from other addresses | The box policy allows inline scripts and styles and inline data for pictures, fonts and media |
+| Cannot read the dashboard, keys, tokens, cookies, local storage, disk or other files | The sandbox gives the frame an opaque origin |
+| Blocks fetch, sockets and external scripts, images, styles, fonts, media and frames | The content security policy allows inline scripts and styles, plus data URLs for images, fonts and media |
+| Blocks prerender, connection hints and WebRTC in Chrome and Edge 159 | The HTML response has an empty `Connection-Allowlist` |
 | A link in the frame stays on the dashboard's origin | The local policy also limits the path to the box. Under another host name every protected route still checks its credential. A used, late or revoked box address shows "Open the file again." in the frame |
 
-The box serves the stored HTML bytes as they are. The browser decodes the page. A polling refresh keeps a running page in place until its file version changes.
+The service reads HTML as UTF-8 or as UTF-16 or UTF-32 with a byte-order mark. It sends UTF-8 and shows a message if it cannot decode the file. A polling refresh keeps a running page in place until its file version changes.
 
-A page can send out its own content and the browser's internet address, and it has no access to the dashboard, the disk, cookies or other artifacts. The owner can still open a link in a new tab with the browser's controls. That tab is an ordinary page of that site.
+In a browser that ignores `Connection-Allowlist`, a page can still send its own content and the browser's internet address through WebRTC, prerender or connection hints. A prerender request can carry cookies for the site it calls. After a click inside the frame, the page can take keyboard focus and ask for text. It can show what was typed or send it in a browser that ignores the header. A page's history entries can also make Back take extra steps. Use the close button to leave the preview. A link opened in a new tab with the browser's controls is an ordinary page of that site.
 
 `legion dashboard --json`, `--text` and `--html` do not list artifacts.
 
@@ -441,7 +442,7 @@ A page can send out its own content and the browser's internet address, and it h
 
 **Text.** The Markdown and colour libraries can write HTML themselves, but then the page would insert foreign HTML beside its key. Parts avoid that.
 
-**The box.** A sandbox alone still lets a clicked link move the frame. On the local address the policy names the full box URL. Under another host name the policy uses the browser's own origin with `'self'`. This works with HTTP and HTTPS and uses no proxy headers. Connection hints remain possible as described above.
+**The box.** A sandbox alone still lets a clicked link move the frame. On the local address the dashboard policy names the full box URL. Under another host name it uses the browser's own origin with `'self'`. This works with HTTP and HTTPS and uses no proxy headers.
 
 **The star.** A second key in the same tab would offer no extra protection. The page sends no referrer, so the pin request sets `referrerPolicy: "same-origin"` to send the dashboard's own `Origin` instead of `null`.
 
