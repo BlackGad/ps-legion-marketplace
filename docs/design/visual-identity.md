@@ -1237,7 +1237,7 @@ Each subscription has one box. An account whose subscription is unknown has its 
 - The heading uses the tool's colour for its name and level when available. The icon keeps its own colours in a 24-pixel square tinted with the tool's colour. The tool's initial fills the square if its optional SVG is unavailable. Below the heading are the first account's kind picture and name, then `and 3 more` when there are three other accounts. Each available window shows its name, a 6-pixel bar and the percentage left, with the countdown and reset together underneath or `not started`.
 - A bar and its number are green, sand below 25% and red at 0%, in every box. `!` follows a sand or red number.
 - **Paid** is the last row when it is known. It has a bar but no reset. An amount without a percentage stands in place of the bar.
-- An opened browser box overlays its row and scrolls into view. It lists every account with its kind picture, name and kind. Long lists scroll within the box and keep their place on refresh.
+- An opened browser box overlays its row and scrolls into view. It lists every account with its kind picture, name and kind. Long lists scroll within the box and keep their place on refresh. The open box is marked **Close**.
 - The terminal uses a one-character tool sign and the bars `▰▱`. Enter opens a box over the board at its own place. Each account has its kind sign and name on the left and its kind on the right, above the quota windows. If the box needs more room it moves up. When some accounts still cannot fit, the list ends with `and N more`.
 - The [Limits page](#limits) uses the table, with a row for each account.
 
@@ -1269,13 +1269,13 @@ Today  29 December ────────                 │ Newsletter      
 - **Groups** have a section heading. In the browser a thin line beside it, on the same row, fades out before the right edge. In the terminal the heading stands in a dividing line of the frame.
 - **The preview** has a thin line at its left in the browser, stays in view while the list scrolls and has one thin scroll bar. It holds the title, one quiet line with the facts, and then text with small headings. The owner's words stand in quotation marks, without a line beside them.
 - **A list that cannot be read closes nothing.** An open item stays on the screen, and a refresh closes it only when it is really gone.
-- **Keys** are those of [the dashboard](dashboard.md#keys). With the focus on a list, Up and Down choose a row, Enter shows it and Esc closes the preview.
+- The examples below show the terminal. Up and Down choose a row, Enter shows it and Esc closes the preview. See [dashboard keys](dashboard.md#keys).
 
 #### On a phone
 
 **Built.** In a browser window up to 700 pixels wide:
 
-- The page list is one line with the current page and its counts. Long names shorten with an ellipsis and keep their full spoken name. Choosing a page closes the list. Keyboard Back and refreshes that remove the focused item return focus to that line.
+- The page list is one line with the current page and its counts. Long names shorten with an ellipsis and keep their full spoken name. Tap that line again or choose a page to close the list. A refresh that removes the focused item returns focus to that line.
 - A tap on a section heading folds or opens the section. Its contents line up with the heading text. The open or closed state stays through a refresh, even if sections move. A tap or an artifact search saves the new state across reloads.
 - Needs you starts open, and so does the first project or section with running work. A list page opens its first section. The rest starts closed and shows its number or the one thing that matters: Limits shows the lowest one.
 
@@ -1393,7 +1393,7 @@ shop › Artifacts
 ```
 
 - Pinned artifacts stand first. The browser shows an empty star when the pointer or the keyboard is on the row, and always on a touch screen. A full star is always visible. The search field and the tags stand above the filters.
-- The files of an artifact are buttons in its preview, each with an icon and its size. A click or Enter opens a file below them in the same preview. Until then a line says "Click a file to see it here". No file is loaded before that.
+- In the browser, the files of an artifact are buttons in its preview, each with an icon and its size. A button opens the file below the choices. The open file's button shows × and closes the file. Until a file is open a line says "Click a file to see it here".
 - **Documents** is below Backlog. It shows folders followed by files from the project's last saved state. Each row shows its file count and opens the shared file preview. The search field matches names and paths. The page has no filters and its name has no count.
 
 #### History

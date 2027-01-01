@@ -97,15 +97,13 @@ dialog.showModal = () => { dialog.open = true; };
 dialog.close = () => { dialog.open = false; };
 dialog.getBoundingClientRect = () => ({left:10, top:10, right:100, bottom:100});
 let signedBack;
-const signNodes = Object.fromEntries(["#signin", "#token", "#sign-in", "#sign-error", "#sign-warning", "#signed", "#signed-name", "#sign-out"]
+const signNodes = Object.fromEntries(["#signin", "#signin form", "#token", "#sign-in", "#sign-error", "#sign-warning", "#signed", "#signed-name", "#sign-out"]
   .map(name => [name, {hidden:true, value:"", textContent:""}]));
 // As in a browser, only a visible, enabled field takes the keyboard, and disabling it takes the keyboard away.
 signNodes["#token"].focus = function () { this.focused = !this.disabled && !signNodes["#signin"].hidden; };
 const findPageNode = page.querySelector;
 page.querySelector = selector => selector.startsWith("#kind-") ? {content:{cloneNode: () => "[" + selector.slice(6) + " icon]"}}
   : ({nav:sidebar, main:mainNode, dialog, "#details": detailsNode, "#close": closeButton, "#panel-status": panelStatus, "#nav-edge": edge, ...signNodes}[selector] || findPageNode(selector));
-let keydown;
-page.addEventListener = (name, handler) => { if (name === "keydown") keydown = handler; };
 // Only what was made since the page was last emptied is on it.
 let shown = 0, navStart = 0;
 sidebar.replaceChildren = () => { navStart = made.length; };
@@ -120,18 +118,12 @@ shell.removeChild = node => {
 };
 const searchInput = () => shellChildren.find(node => node.tag === "input" && !node.hidden);
 page.querySelectorAll = selector => {
-  if (selector === "[data-id]") return [...made.slice(navStart), ...shellChildren, ...made.filter(node => node.type === "date" && within(node, shell))];
-  if (selector.startsWith("nav summary, nav button")) {
-    return made.slice(shown).filter(node => node.tag === "button" && !["pack-pin", "pack-tag"].includes(node.className) &&
-      node.parentElement.className !== "answers" && node.parentElement.hidden !== true);
-  }
+  if (selector === "[data-id]") return [...made.slice(navStart), ...shellChildren, ...made.slice(0, navStart).filter(node => within(node, shell))];
   return [];
 };
 page.hidden = false;
-page.activeElement = scenario.bodyFocus ? body : {dataset: {id: scenario.focus}, closest: () => null};
+page.activeElement = {dataset: {id: scenario.focus}, closest: () => null};
 globalThis.getSelection = () => ({isCollapsed: true});
-globalThis.getComputedStyle = () => ({visibility: scenario.coveredList ? "hidden" : "visible"});
-const listScroll = [];
 const dateEditors = new Map();
 page.createElement = tag => {
   const node = made[made.push(anything()) - 1];
@@ -167,24 +159,13 @@ page.createElement = tag => {
   node.removeChild = child => { child.parentElement = null; };
   node.remove = () => { node.parentElement = null; };
   node.replaceChildren = () => { for (const child of node.childNodes) child.remove(); };
-  node.querySelector = selector => node.className === "q ans row" && selector === "button" ? node.childNodes.find(child => child.tag === "button")
-    : node.className === "list-preview" ? made.findLast(child => within(child, node) && String(child.className).split(" ").includes(selector.slice(1)))
+  node.querySelector = selector => node.className === "list-preview" ? made.findLast(child => within(child, node) && String(child.className).split(" ").includes(selector.slice(1)))
     : node.className === "list-view" ? made.findLast(child => child.parentElement === node && child.className === selector.slice(1))
     || (selector.includes("aria-expanded") && made.slice(shown).find(child => within(child, node) && child.attributes["aria-expanded"] === "true")) || null : anything();
-  for (const [name, step] of [["nextElementSibling", 1], ["previousElementSibling", -1]]) {
-    Object.defineProperty(node, name, {get: () => {
-      const parent = node.parentElement;
-      if (parent?.className !== "list-rows") return null;
-      const siblings = parent.childNodes;
-      return siblings[siblings.indexOf(node) + step];
-    }});
-  }
-  node.scrollBy = (x, y) => { if (node.className === "list-preview") listScroll.push(y); };
   Object.defineProperty(node, "childNodes", {get: () => made.filter(child => child.parentElement === node)});
   Object.defineProperty(node, "children", {get: () => node.childNodes});
   node.closest = selector => {
     if (selector === ".pack-row" && node.parentElement?.className === "pack-row") return node.parentElement;
-    if (selector === ".q.ans" && node.parentElement?.parentElement?.className === "q ans row") return node.parentElement.parentElement;
     if (selector.startsWith("details:not") && node.tag !== "summary") {
       return made.find(parent => parent.tag === "details" && parent.open === false && within(node, parent));
     }
@@ -300,20 +281,14 @@ process.once("beforeExit", async () => {
     read();
   }
   if (scenario.detailAnswer) scenario.answer = scenario.detailAnswer;
-  if (scenario.pin || scenario.arrowFrom) {
-    const button = made.findLast(node => node.dataset.id === (scenario.pin || scenario.arrowFrom));
+  if (scenario.pin) {
+    const button = made.findLast(node => node.dataset.id === scenario.pin);
     if (button) {
       page.activeElement = button;
       button.closest = selector => selector === ".pack-row" ? button.parentElement : null;
-      button.parentElement.querySelector = selector => made.find(node => node.parentElement === button.parentElement && node.className.split(" ").includes(selector.slice(1)));
-      const row = button.parentElement.querySelector(".pack-open");
-      if (row) row.closest = () => null;
-      if (scenario.pin) {
-        await button.onclick({detail: scenario.pinDetail});
-        await new Promise(resolve => setImmediate(resolve));
-        if (scenario.secondPin) await find(scenario.secondPin).onclick({detail: 2});
-      }
-      else keydown({key:"ArrowDown", preventDefault:() => {}});
+      await button.onclick({detail: scenario.pinDetail});
+      await new Promise(resolve => setImmediate(resolve));
+      if (scenario.secondPin) await find(scenario.secondPin).onclick({detail: 2});
     }
   }
   for (const [action, value] of scenario.signSteps || []) {
@@ -327,18 +302,23 @@ process.once("beforeExit", async () => {
     else if (action === "sign-out") signNodes["#sign-out"].onclick();
     else if (!signNodes["#token"].disabled) {
       signNodes["#token"].value = value;
-      if (action === "enter") signNodes["#token"].onkeydown({key:"Enter"});
-      else signNodes["#sign-in"].onclick();
+      signNodes["#signin form"].onsubmit({preventDefault() {}});
     }
     await new Promise(resolve => setImmediate(resolve));
   }
-  for (const id of scenario.click) made.findLast(node => node.dataset.id === id).onclick({preventDefault() {}});
+  for (const id of scenario.click) {
+    const target = made.findLast(node => node.dataset.id === id);
+    if (target.tag === "summary") {
+      target.parentElement.open = !target.parentElement.open;
+      target.parentElement.ontoggle();
+    } else target.onclick();
+  }
   if (scenario.pressAnswer) {
     const sending = find(scenario.pressAnswer).onclick();
     if (scenario.signBack) {
       signNodes["#sign-out"].onclick();
       signNodes["#token"].value = scenario.signBack;
-      signNodes["#sign-in"].onclick();
+      signNodes["#signin form"].onsubmit({preventDefault() {}});
       for (let turn = 0; turn < 5; turn++) await new Promise(resolve => setImmediate(resolve));
       signedBack = signNodes["#signin"].hidden && !signNodes["#signed"].hidden;
     }
@@ -371,8 +351,6 @@ process.once("beforeExit", async () => {
       field.oninput();
     } else if (action === "tag") {
       made.slice(shown).find(node => node.tag === "button" && node.textContent === value)?.onclick();
-    } else if (action === "key") {
-      keydown({key:value, isComposing:input?.composing === true, preventDefault:() => {}});
     } else if (action === "open") {
       const target = find(value);
       page.activeElement = target;
@@ -444,8 +422,13 @@ process.once("beforeExit", async () => {
   for (const action of scenario.actions || []) {
     let prevented = false;
     const event = {key:"Escape", preventDefault:() => { prevented = true; }};
-    if (action === "Escape") keydown(event);
-    else if (action === "cancel") dialog.oncancel(event);
+    if (action === "cancel") {
+      dialog.oncancel?.(event);
+      if (!prevented) {
+        dialog.close();
+        dialog.onclose();
+      }
+    }
     else if (action === "outside") {
       const pointer = {button:0, clientX:1, clientY:1};
       dialog.onpointerdown(pointer);
@@ -591,7 +574,6 @@ process.on("exit", () => {
   drawn.goalParts = preview ? made.filter(node => node.parentElement === preview && String(node.className).startsWith("goal-part"))
     .map(node => [node.dataset.id ? String(node.dataset.id) : "", node.className, made.find(child => child.parentElement === node && child.tag === "span")?.textContent]) : [];
   drawn.listRows = made.slice(shown).filter(node => String(node.dataset.id).startsWith("backlog:") && node.tag === "button").map(node => [node.dataset.id, node.attributes["aria-expanded"]]);
-  drawn.listScroll = listScroll;
   drawn.texts.push(...textNodes.map(([, text]) => text));
   drawn.listStarts = made.filter(node => node.tag === "ol").map(node => node.start).filter(Number.isInteger);
   drawn.anchors = made.filter(node => node.tag === "a").map(node => [node.href, node.target, node.rel]);
@@ -806,8 +788,8 @@ def test_an_open_preview_keeps_its_own_details(tmp_path: Path, change: str) -> N
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize("action", ["Escape", "Back", "close", "cancel", "outside"])
-def test_nested_details_handle_escape_and_close(tmp_path: Path, action: str) -> None:
+@pytest.mark.parametrize("action", ["Back", "close", "cancel", "outside"])
+def test_nested_details_follow_back_and_close(tmp_path: Path, action: str) -> None:
     place = DashboardHome(tmp_path)
     shop = place.project("shop", "Spring shop", "Payment")
     write_tasks(shop / f".legion/state/goals/{GOAL}/milestones/{MILESTONE}", GOAL, MILESTONE, [("1", "Refund form", "active", None)])
@@ -818,17 +800,17 @@ def test_nested_details_handle_escape_and_close(tmp_path: Path, action: str) -> 
         answer=browser_read(place, key),
         click=(f"goal:{GOAL}", f"detail:milestone:{GOAL}/{MILESTONE}", f"detail:task:{GOAL}/{MILESTONE}/1"),
         findSteps=[("settle-history", "")],
-        actions=[action] * (3 if action in ("Back", "Escape") else 1),
+        actions=[action] * (3 if action == "Back" else 1),
         backAfterClose=True,
     )
-    if action in ("Back", "Escape"):
+    if action == "Back":
         assert result["actions"] == [
-            {"open": True, "prevented": action == "Escape", "title": "Payment"},
-            {"open": True, "prevented": action == "Escape", "title": "Spring shop"},
-            {"open": False, "prevented": action == "Escape", "title": None},
+            {"open": True, "prevented": False, "title": "Payment"},
+            {"open": True, "prevented": False, "title": "Spring shop"},
+            {"open": False, "prevented": False, "title": None},
         ]
     else:
-        assert result["actions"] == [{"open": False, "prevented": action == "cancel", "title": None}]
+        assert result["actions"] == [{"open": False, "prevented": False, "title": None}]
     assert result["findResults"][0]["historyIndex"] == 2
     assert result["historyIndex"] == 0
 
@@ -1018,6 +1000,7 @@ const changed = check => new Promise(resolve => {
     const top = next().getBoundingClientRect().top;
     box().click();
     verify(popup() === document.activeElement && next().getBoundingClientRect().top === top, "open focus or layout");
+    verify(popup().querySelector(".quota-close").textContent === "Close", "missing close control");
     const list = popup().querySelector(".accs");
     verify(list.scrollHeight > list.clientHeight, "long list does not scroll");
     const kind = list.querySelector("em.container");
@@ -1032,9 +1015,6 @@ const changed = check => new Promise(resolve => {
     box().click();
     document.querySelector("main h1").click();
     verify(!popup() && box() === document.activeElement, "outside click did not close and refocus");
-    box().click();
-    popup().dispatchEvent(new KeyboardEvent("keydown", {key:"Escape",bubbles:true}));
-    verify(!popup() && box() === document.activeElement, "Esc did not close and refocus");
     const main = document.querySelector("main");
     const bottom = main.getBoundingClientRect().bottom;
     document.querySelector(".limits-place").style.marginTop = (bottom - box().getBoundingClientRect().bottom - 10) + "px";
@@ -1169,20 +1149,13 @@ def test_phone_search_keeps_artifacts_open_after_refresh(tmp_path: Path) -> None
 
 
 @pytest.mark.integration
-def test_phone_focus_returns_to_page_list_on_redraw_and_back(tmp_path: Path) -> None:
+def test_phone_focus_returns_to_page_list_on_redraw(tmp_path: Path) -> None:
     place = drawn_home(tmp_path)
     reading = browser_read(place)
     changed = {**reading, "data": {**reading["data"], "letters": []}}
     kept = json.dumps({"key": "k", "selection": "all"})
     steps = [("focus", "fold:inbox"), ("refresh", changed)]
     result = opened(tmp_path, stored=kept, answer=reading, viewport=390, findSteps=steps)
-    assert result["findResults"][-1]["focus"] == "menu"
-
-    key = repo_key(tmp_path / "shop")
-    address = f"{key}/history"
-    kept = json.dumps({"key": "k", "selection": f"project:{address}"})
-    result = opened(tmp_path, stored=kept, answer=browser_read(place, address), viewport=390, findSteps=[("key", "Escape")])
-    assert result["findResults"][-1]["selection"] == f"project:{key}"
     assert result["findResults"][-1]["focus"] == "menu"
 
 
@@ -2206,8 +2179,7 @@ def test_a_pack_opens_from_its_work_item(tmp_path: Path, monkeypatch: pytest.Mon
         tmp_path,
         stored=json.dumps({"key": "k", "selection": shelf}),
         answer=reading,
-        findSteps=[*steps, ("open", f"work-pack:{pack}")],
-        actions=["Escape"],
+        findSteps=[*steps, ("open", f"work-pack:{pack}"), ("open", "close-preview")],
     )
     assert result["findResults"][0]["packs"] == []
     texts = result["texts"]
@@ -2215,10 +2187,10 @@ def test_a_pack_opens_from_its_work_item(tmp_path: Path, monkeypatch: pytest.Mon
     if page == "goals":
         assert "Old idea 39" not in texts
         assert texts.index("Close-out") < heading
-    assert result["findResults"][-1]["preview"] == "Evidence"
+    assert result["findResults"][-2]["preview"] == "Evidence"
     assert result["findResults"][-1]["query"] == ""
     assert result["findResults"][-1]["selection"] == json.loads(result["stored"][TAB])["selection"] == shelf
-    assert not result["actions"][0]["open"]
+    assert result["preview"] is None
 
     def check(pipe: PipeInput, see: Callable[[str], list[str]]) -> None:
         pipe.send_text("/unmatched\r")
@@ -2255,16 +2227,7 @@ def test_a_pack_opens_from_its_work_item(tmp_path: Path, monkeypatch: pytest.Mon
 
 @pytest.mark.integration
 def test_escape_clears_the_search_before_it_leaves_the_page(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    place, _, address, _, steps = artifact_page(tmp_path)
-    result = opened(tmp_path, answer=browser_read(place, address), stored=steps["stored"], findSteps=[("query", "#missing"), ("key", "Escape"), ("key", "Escape")])["findResults"]
-    assert [(step["query"], step["selection"]) for step in result] == [
-        ("#missing", f"project:{address}"),
-        ("", f"project:{address}"),
-        (None, "project:" + address.split("/")[0]),
-    ]
-    assert result[1]["packs"] == [PACK]
-    assert result[1]["requests"] == 0
-    assert [step["empty"] for step in result[:2]] == [True, False]
+    place, *_ = artifact_page(tmp_path)
 
     def check(pipe: PipeInput, see: Callable[[str], list[str]]) -> None:
         pipe.send_text("/#missing\r")
@@ -2278,15 +2241,6 @@ def test_escape_clears_the_search_before_it_leaves_the_page(tmp_path: Path, monk
         assert all("shop › Artifacts" not in line for line in see("❯ shop"))
 
     terminal_artifacts(place, monkeypatch, "shop", check)
-
-
-@pytest.mark.integration
-def test_search_arrows_move_between_the_field_and_the_first_shown_pack(tmp_path: Path) -> None:
-    place, source, address, _, steps = artifact_page(tmp_path)
-    write_json(source.parent.parent / "20260502-100200-a002" / "index.json", {"title": "Other pack", "pinned": True})
-    actions = [("query", "evidence"), ("key", "ArrowDown"), ("key", "ArrowUp")]
-    result = opened(tmp_path, answer=browser_read(place, address), stored=steps["stored"], findSteps=actions)["findResults"]
-    assert [step["focus"] for step in result] == ["pack-search", f"pack:{address}/{PACK}", "pack-search"]
 
 
 @pytest.mark.integration
@@ -2308,7 +2262,7 @@ def test_search_keeps_its_caret_and_composition_during_refresh(tmp_path: Path) -
 
 
 @pytest.mark.integration
-def test_a_refresh_keeps_the_search_the_pointer_and_the_open_pack(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_refresh_keeps_the_search_focus_and_the_open_pack(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     place, source, address, _, steps = artifact_page(tmp_path)
     index = source.parent / "index.json"
     other = "20260502-100200-a002"
@@ -2320,7 +2274,7 @@ def test_a_refresh_keeps_the_search_the_pointer_and_the_open_pack(tmp_path: Path
     write_json(index, {"title": "Evidence kept open"})
     unmatched = browser_read(place, address)
     pack = f"pack:{address}/{PACK}"
-    actions = [("query", "#rev"), ("focus", pack), ("refresh", updated), ("open", pack), ("refresh", unmatched), ("key", "Escape")]
+    actions = [("query", "#rev"), ("focus", pack), ("refresh", updated), ("open", pack), ("refresh", unmatched), ("open", "close-preview")]
     result = opened(tmp_path, answer=reading, stored=steps["stored"], findSteps=actions)["findResults"]
     assert result[2]["query"] == "#rev"
     assert result[2]["focus"] == pack
@@ -2371,6 +2325,17 @@ def test_search_keeps_the_open_file_and_pinned_filter_closes_it(tmp_path: Path) 
     result = opened(tmp_path, answer=browser_read(place, address), findSteps=[("open", "filter:pinned")], **steps)
     assert result["preview"] is None
     assert json.loads(result["stored"][TAB]).get("place") is None
+
+
+@pytest.mark.integration
+def test_the_selected_file_button_closes_just_that_file(tmp_path: Path) -> None:
+    place, _, address, file, steps = artifact_page(tmp_path)
+    button = f"detail:file:{file}"
+    result = opened(tmp_path, answer=browser_read(place, address), stored=steps["stored"], click=(*steps["click"], button))
+    assert result["selectedFile"] is None
+    assert result["preview"] == "Evidence"
+    assert result["focused"] == button
+    assert json.loads(result["stored"][TAB])["place"] == f"{address}/{PACK}"
 
 
 @pytest.mark.integration
@@ -2458,16 +2423,6 @@ def test_the_star_says_its_name_and_state_and_keeps_focus(tmp_path: Path, saved:
         assert result["opened"] is None
     else:
         assert result["notice"] == "The pin could not be saved. Try again."
-
-
-@pytest.mark.integration
-@pytest.mark.parametrize("prefix", ["pack:", "pin:"])
-def test_arrows_pass_over_the_stars(tmp_path: Path, prefix: str) -> None:
-    place, source, address, _, steps = artifact_page(tmp_path)
-    other = "20260501-100200-b002"
-    write_json(source.parent.parent / other / "index.json", {"title": "Later"})
-    result = opened(tmp_path, answer=browser_read(place, address), stored=steps["stored"], arrowFrom=f"{prefix}{address}/{PACK}")
-    assert result["focused"] == f"pack:{address}/{other}"
 
 
 @pytest.mark.integration
@@ -2669,12 +2624,13 @@ def test_a_failed_artifact_listing_keeps_the_open_file(tmp_path: Path) -> None:
 
 
 @pytest.mark.integration
-def test_escape_closes_a_file_when_its_parent_pack_cannot_be_read(tmp_path: Path) -> None:
+def test_close_preview_closes_a_file_when_its_parent_pack_cannot_be_read(tmp_path: Path) -> None:
     place, source, address, _, steps = artifact_page(tmp_path)
     before = browser_read(place, address)
     (source.parent / "index.json").write_text("{", encoding="utf-8")
-    result = opened(tmp_path, answer=before, findSteps=[("refresh", browser_read(place, address))], actions=["Escape"], **steps)
-    assert result["actions"] == [{"open": False, "prevented": True, "title": None}]
+    result = opened(tmp_path, answer=before, findSteps=[("refresh", browser_read(place, address)), ("open", "close-preview")], **steps)
+    assert result["preview"] is None
+    assert result["selectedFile"] is None
 
 
 @pytest.mark.integration
@@ -2736,12 +2692,12 @@ def test_large_view_returns_to_the_same_list_and_then_closes(tmp_path: Path) -> 
             ("double-heading", ""),
             ("double-heading", ""),
             ("double-heading", ""),
-            ("key", "Escape"),
-            ("key", "Escape"),
+            ("open", "large-view"),
+            ("open", "close-preview"),
         ],
     )
-    _, _, _, enter, refresh, _, leave, double_enter, double_leave, enter_again, escape, close = result["findResults"]
-    assert [step["large"] for step in (enter, refresh, leave, double_enter, double_leave, enter_again, escape, close)] == [
+    _, _, _, enter, refresh, _, leave, double_enter, double_leave, enter_again, leave_again, close = result["findResults"]
+    assert [step["large"] for step in (enter, refresh, leave, double_enter, double_leave, enter_again, leave_again, close)] == [
         True,
         True,
         False,
@@ -2754,7 +2710,7 @@ def test_large_view_returns_to_the_same_list_and_then_closes(tmp_path: Path) -> 
     assert enter["largeLabel"] == "Back to the list"
     assert leave["largeLabel"] == "Large view"
     assert all(step["largeFocused"] for step in (enter, refresh, leave))
-    for step in (leave, double_leave, escape):
+    for step in (leave, double_leave, leave_again):
         assert (step["opened"], step["listFilter"], step["mainScroll"], step["preview"]) == (row, "older", 240, "Updated idea")
         assert step["previewScroll"] == 135
     assert close["preview"] is None
@@ -2789,7 +2745,7 @@ def test_leaving_large_view_restores_the_page(tmp_path: Path, action: str, value
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize("close", ["filter:new", "close-preview", "row", "escape", "all", "back", ""])
+@pytest.mark.parametrize("close", ["filter:new", "close-preview", "row", "all", "back", ""])
 def test_preview_tracks_rows_and_closes_on_filter(tmp_path: Path, close: str) -> None:
     place = DashboardHome(tmp_path)
     shop = place.project("shop")
@@ -2807,7 +2763,7 @@ def test_preview_tracks_rows_and_closes_on_filter(tmp_path: Path, close: str) ->
     if close == "back":
         steps += [("open", "filter:older"), ("scroll-main", 240), ("back", "")]
     elif close:
-        steps += [("key", "Escape") if close == "escape" else ("open", row if close == "row" else close)]
+        steps += [("open", row if close == "row" else close)]
         steps += [("settle-history", ""), ("back", "")]
     result = opened(
         tmp_path,
@@ -2864,44 +2820,6 @@ def test_backlog_notice_names_the_missing_item_and_clears(tmp_path: Path, named:
     assert closed["notice"] == f"{name} is no longer in the Backlog. Look for it in Goals or History."
     assert closed["opened"] is None
     assert result["notice"] == ""
-
-
-@pytest.mark.integration
-@pytest.mark.parametrize("covered", [False, True])
-def test_backlog_arrows_after_opening_a_row(tmp_path: Path, covered: bool) -> None:
-    place = DashboardHome(tmp_path)
-    shop = place.project("shop")
-    identifiers = [f"2026050{day}-100200-0001" for day in (3, 2, 1)]
-    for identifier in identifiers:
-        write_json(shop / f".legion/state/backlog/{identifier}.json", item(identifier, "Idea", "open", origin="owner", reason="Fixture reason"))
-    write_json(shop / ".legion/state/backlog/order.json", identifiers)
-    address = f"{repo_key(shop)}/backlog"
-    first, middle, last = [f"backlog:{identifier}" for identifier in identifiers]
-    result = opened(
-        tmp_path,
-        stored=json.dumps({"key": "k", "selection": f"project:{address}"}),
-        answer=browser_read(place, address),
-        detailAnswer=browser_read(place, f"{address}/{identifiers[1]}"),
-        click=(middle,),
-        coveredList=covered,
-        findSteps=[("key", "ArrowDown"), ("focus", "close-preview"), ("key", "ArrowUp")],
-    )
-    assert [result["findResults"][index]["focus"] for index in (0, 2)] == (["close-preview"] * 2 if covered else [last, first])
-    assert result["listScroll"] == ([65, -65] if covered else [])
-    assert result["opened"] == middle
-
-
-@pytest.mark.integration
-def test_backlog_arrow_from_body_moves_to_the_next_row(tmp_path: Path) -> None:
-    place = DashboardHome(tmp_path)
-    shop = place.project("shop")
-    first, second = ["20260502-100200-a001", "20260501-100200-a001"]
-    for identifier in (first, second):
-        write_json(shop / f".legion/state/backlog/{identifier}.json", item(identifier, "Idea", "open", origin="owner", reason="Fixture reason"))
-    write_json(shop / ".legion/state/backlog/order.json", [first, second])
-    address = f"{repo_key(shop)}/backlog/{first}"
-    result = opened(tmp_path, hash="#" + urlencode({"code": "fresh", "place": address}), answer=browser_read(place, address), bodyFocus=True, findSteps=[("key", "ArrowDown")])
-    assert result["findResults"][0]["focus"] == f"backlog:{second}"
 
 
 @pytest.mark.integration
@@ -3011,13 +2929,12 @@ def token_read(place: DashboardHome, address: str = "") -> dict:
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize("action", ["type", "enter"])
-def test_another_address_signs_in_with_a_token(tmp_path: Path, action: str) -> None:
+def test_another_address_signs_in_with_a_token(tmp_path: Path) -> None:
     reading = token_read(drawn_home(tmp_path))
     before = opened(tmp_path, outside=True, hash="#code=fresh")
     assert (before["signIn"], before["signedIn"], before["requests"], before["httpWarning"]) == ("", None, [], False)
 
-    result = opened(tmp_path, outside=True, answer=reading, signSteps=[(action, f" {TOKEN} ")])
+    result = opened(tmp_path, outside=True, answer=reading, signSteps=[("type", f" {TOKEN} ")])
 
     assert (result["signIn"], result["signedIn"], result["typed"], result["status"]) == (None, "My phone", "", "")
     assert {bearer for _, bearer in result["requests"]} == {f"Bearer {TOKEN}"}
@@ -3260,7 +3177,7 @@ def test_signing_in_again_does_not_wait_for_an_answer_still_on_its_way(tmp_path:
 
 
 @pytest.mark.integration
-def test_answer_focus_survives_a_refresh_and_arrows_move_between_questions(tmp_path: Path) -> None:
+def test_answer_focus_survives_a_refresh(tmp_path: Path) -> None:
     home = DashboardHome(tmp_path)
     home.guardian("River")
     launch = home.launch("river", "Requests")
@@ -3275,9 +3192,9 @@ def test_answer_focus_survives_a_refresh_and_arrows_move_between_questions(tmp_p
         tmp_path,
         stored=json.dumps({"key": "k", "selection": "all"}),
         answer=reading,
-        findSteps=[("focus", answer), ("refresh", updated), ("key", "ArrowDown")],
+        findSteps=[("focus", answer), ("refresh", updated)],
     )
-    assert [step["focus"] for step in result["findResults"]] == [answer, answer, f"need:{second}"]
+    assert [step["focus"] for step in result["findResults"]] == [answer, answer]
 
 
 @pytest.mark.integration
