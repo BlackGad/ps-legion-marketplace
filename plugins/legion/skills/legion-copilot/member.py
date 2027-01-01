@@ -30,6 +30,7 @@ def start(request: dict, options: MemberOptions) -> dict:
     else:
         session_arg = f"--session-id={session}"
     model = ["--model", request["model"]] if request["model"] else []
+    effort = ["--reasoning-effort", request["effort"]] if request.get("effort") else []
     run = request["run"]
     folder = PurePosixPath(run) if run.startswith("/") else PureWindowsPath(run)
     words = f"Read the staged brief at {folder / 'brief.md'} to the end and follow its task. If a read is refused, name the refused path in the report at {folder / 'out' / 'report.md'}."
@@ -42,7 +43,7 @@ def start(request: dict, options: MemberOptions) -> dict:
     # The run folder grant also makes the staged brief and inbox readable.
     directories = [f"--add-dir={path}" for path in [run, *(writable or []), *(readable or []), *request.get("member_skills", [])]]
     limits = ["--sandbox", "--no-ask-user"] if writable is not None else []
-    args = [session_arg, *model, "-p", words, "-s", "--allow-all-tools", "--deny-tool=shell(git push)", *limits, *directories, "--disable-mcp-server", "legion"]
+    args = [session_arg, *model, *effort, "-p", words, "-s", "--allow-all-tools", "--deny-tool=shell(git push)", *limits, *directories, "--disable-mcp-server", "legion"]
     answer = {"args": args, "stdin": "none", "fallback": "stdout", "session": session}
     if writable is not None:
         answer["limited"] = True

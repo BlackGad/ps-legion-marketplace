@@ -127,13 +127,15 @@ def test_codex_new_run():
 
 
 def test_codex_model_and_resume():
-    result = plan("codex", model="gpt-x", resume="s-1")
+    result = plan("codex", model="gpt-x", effort="high", resume="s-1")
     assert result["args"] == [
         *CODEX_NO_LEGION,
         "exec",
         "resume",
         "-m",
         "gpt-x",
+        "-c",
+        'model_reasoning_effort="high"',
         "--dangerously-bypass-approvals-and-sandbox",
         "-o",
         "/w/.legion/temp/out/report.md.last.md",
@@ -163,6 +165,41 @@ def test_copilot_new_run_and_resume():
     assert reopened["args"] == [f"--resume={session}", "--model", "m", *tail]
     assert reopened["session"] == session
     assert plan("copilot", resume=session)["args"] == [f"--resume={session}", *tail]
+
+
+FIXTURE_SCRIPTS = {
+    tool.id: path.parent / tool.member.script
+    for path in (REPO / "tests/fixtures/tools").glob("legion-*/tool.json")
+    if (tool := ToolDescriptor.model_validate_json(path.read_bytes())).member is not None
+}
+
+
+@pytest.mark.parametrize("tool", [*MEMBER_SCRIPTS, *FIXTURE_SCRIPTS, "quill"])
+def test_member_effort(tool: str, tmp_path: Path) -> None:
+    if tool == "quill":
+        (tmp_path / "skills").mkdir()
+        script = write_page_tool(tmp_path, "Member only") / "member.py"
+    else:
+        script = (MEMBER_SCRIPTS | FIXTURE_SCRIPTS)[tool]
+    # Reuse a session so Copilot's new UUID does not change the arguments.
+    request = {"call": "start", "run": "/run", "model": None, "resume": "s-1" if tool == "copilot" else None, "options": {}, "writable": None, "readable": None}
+
+    def arguments(**fields: str | None) -> list[str]:
+        result = run_plan(script, request | fields)
+        assert result.returncode == 0, result.stderr
+        return json.loads(result.stdout)["args"]
+
+    default = arguments()
+    assert arguments(effort=None) == default
+    assert any("low" in word for word in arguments(effort="low") if word not in default)
+
+
+def test_claude_refuses_unknown_effort() -> None:
+    request = {"call": "start", "run": "/run", "model": None, "effort": "unknown", "resume": None, "options": {}}
+    result = run_plan(MEMBER_SCRIPTS["claude"], request)
+    assert result.returncode != 0
+    assert result.stdout == ""
+    assert result.stderr.splitlines() == ["Claude Code effort must be low, medium, high, xhigh or max."]
 
 
 @pytest.mark.parametrize("tool", ["claude", "codex", "copilot"])
