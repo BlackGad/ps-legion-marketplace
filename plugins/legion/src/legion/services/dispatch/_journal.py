@@ -62,6 +62,7 @@ UNREADABLE = "{} is not a readable journal; move it aside"
 BUSY = "dispatch journal is busy; try again"
 _runner_wait: ContextVar[float | None] = ContextVar("runner_wait", default=None)
 RunKind = Literal["research", "plan", "build", "check"]
+_RECENT_CLOSED_SECONDS = 24 * 60 * 60
 
 
 @dataclass(frozen=True)
@@ -88,6 +89,7 @@ class Dispatch:
     ended_at: float | None = None
     closed_at: float | None = None
     launch_id: str = ""  # The Guardian window that started the run.
+    model: str | None = None
 
     @property
     def ended(self) -> str | None:
@@ -109,13 +111,14 @@ def _utc_timestamp(value: float | None) -> str | None:
     return datetime.fromtimestamp(value, UTC).isoformat().replace("+00:00", "Z") if value is not None else None
 
 
-# A damaged row fails the read, unless `damaged` collects the IDs of such rows.
+# A damaged row fails the read, unless `damaged` collects IDs and skips damaged closed history.
 def read_dispatches(
     home: Path,
     *,
     repo: Path | None = None,
     include_finished: bool = False,
     include_update_stopped: bool = False,
+    include_closed: bool = False,
     busy_seconds: float = BUSY_SECONDS,
     damaged: list[str] | None = None,
 ) -> list[Dispatch]:
@@ -126,6 +129,11 @@ def read_dispatches(
     if include_update_stopped:
         query += " OR (state = 'stopped' AND reason LIKE ? || '%')"
         parameters = (UPDATE_FORCE_STOP,)
+    if include_closed:
+        query += """ OR id IN (
+            SELECT id FROM dispatches WHERE closed_at IS NOT NULL AND ended_at IS NOT NULL AND state NOT IN ('starting', 'running')
+            ORDER BY ended_at DESC, requested_at, id LIMIT 100
+        )"""
     return _query_dispatches(home, repo, query + " ORDER BY requested_at, id", parameters, busy_seconds=busy_seconds, damaged=damaged)
 
 
@@ -141,7 +149,7 @@ def run_closed_since(home: Path, *, guardian: str, launch_id: str, since: float,
 def read_recent_dispatches(home: Path, repo: Path) -> list[Dispatch]:
     now = time.time()
     query = "SELECT * FROM dispatches WHERE closed_at IS NOT NULL AND ended_at BETWEEN ? AND ? ORDER BY ended_at DESC, requested_at, id"
-    return _query_dispatches(home, repo, query, (now - 24 * 60 * 60, now), limit=20)
+    return _query_dispatches(home, repo, query, (now - _RECENT_CLOSED_SECONDS, now), limit=20)
 
 
 def _query_dispatches(
@@ -177,10 +185,11 @@ def _dispatches_for_repo(rows: sqlite3.Cursor, repo: Path | None, path: Path, li
     for row in rows:
         try:
             dispatch = _dispatch(row, repository)
-        except (AttributeError, KeyError, TypeError, ValueError, OverflowError, RecursionError) as error:
+        except (AttributeError, KeyError, OSError, TypeError, ValueError, OverflowError, RecursionError) as error:
             if damaged is None:
                 raise DispatchError(UNREADABLE.format(path)) from error
-            damaged.append(str(row["id"]))
+            if row["closed_at"] is None or row["ended_at"] is None or row["state"] in ("starting", "running"):
+                damaged.append(str(row["id"]))
             continue
         if dispatch is not None:
             dispatches.append(dispatch)
@@ -199,6 +208,7 @@ def _dispatch(row: Row, repository: Path | None) -> Dispatch | None:
     if not isinstance(account, str) or not isinstance(report, str) or not all(value is None or isinstance(value, str) for value in (task, intent)):
         raise TypeError("the request has another shape")
     kind = request.get("kind")
+    model = request.get("model")
     if "kind" in request and kind not in get_args(RunKind):
         raise TypeError("the request has another shape")
     return Dispatch(
@@ -224,6 +234,7 @@ def _dispatch(row: Row, repository: Path | None) -> Dispatch | None:
         ended_at=row["ended_at"],
         closed_at=row["closed_at"],
         launch_id=json.loads(row["launch"]).get("launch_id", ""),
+        model=model if isinstance(model, str) else None,
     )
 
 

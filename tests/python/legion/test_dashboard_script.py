@@ -548,6 +548,7 @@ process.on("exit", () => {
   const titles = made.filter(node => node.id === "title" || (node.tag === "h2" && node.parentElement?.className === "list-preview")).map(node => node.textContent);
   const left = {opened: addresses[0]?.source ?? null, panelTitle: titles.at(-1), panelTitles: titles,
     detailTitle: drawn.preview ?? made.slice(detailsStart).findLast(node => node.id === "title")?.textContent ?? null,
+    detailNodes: made.slice(detailsStart).map(node => [node.tag, typeof node.className === "string" ? node.className : "", node.textContent]),
     historyMessage: preview?.querySelector(".history-loading")?.textContent ?? null,
     notice: notice.textContent, panelStatus: panelStatus.textContent, detailsKept: scenario.detailsKept, loadingAgain: scenario.loadingAgain,
     scroll: fileScroller().scrollTop, fileTextAfterFailure: scenario.fileTextAfterFailure, scrollAfterFailure: scenario.scrollAfterFailure,
@@ -1493,6 +1494,47 @@ def test_a_project_run_panel_reads_its_milestone_while_open(tmp_path: Path, clos
         assert late["display"]["work"]["run:form"]["taskMilestone"] == f"milestone:{GOAL}/{MILESTONE}"
         assert description in result["texts"]
         assert result["detailTitle"] == "Build the form"
+        nodes = result["detailNodes"]
+        assert nodes.index(["p", "purpose", "Customers need it."]) < nodes.index(["span", "", "Progress"])
+        assert nodes.index(["span", "", "Progress"]) < nodes.index(["small", "muted", "Belongs to"])
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    ("state", "options", "badge", "color", "active", "ended", "started"),
+    [
+        ("running", {}, "Running", "running", True, False, True),
+        ("running", {"minutes": 6}, "Overdue !", "low", True, False, True),
+        ("starting", {"minutes": 6}, "Did not start", "low", False, False, False),
+        ("running", {"watched": False}, "No watcher", "low", False, False, True),
+        ("done", {"model": "fixture-5.6"}, "Finished", "done", False, True, True),
+        ("failed", {}, "Failed", "danger", False, True, False),
+        ("stopped", {}, "Stopped", "low", False, True, True),
+        ("lost", {}, "Lost", "danger", False, True, True),
+    ],
+)
+def test_run_detail_shows_model_and_the_lifecycle_for_its_state(tmp_path: Path, state: str, options: dict, badge: str, color: str, active: bool, ended: bool, started: bool) -> None:
+    place = DashboardHome(tmp_path)
+    place.guardian("River")
+    shop = place.project("shop")
+    place.run("form", "river", shop, "Build the form", state=state, expected=5, **options)
+    if ended and not started:
+        place.change("UPDATE dispatches SET started_at = NULL WHERE id = 'form'")
+    key = repo_key(shop)
+    result = opened(
+        tmp_path,
+        stored=json.dumps({"key": "k", "by": "project", "selection": "all"}),
+        answer=browser_read(place),
+        click=(f"project:{key}/run:form",),
+    )
+    nodes = result["detailNodes"]
+    assert ["span", "model", options.get("model", "Default of the account")] in nodes
+    assert ["span", f"pill {color}", badge] in nodes
+    assert any(style == f"bar {color}" for _, style, _ in nodes) is active
+    assert (["span", "", "Expected end"] in nodes) is active
+    assert (["span", "", "River reads the result"] in nodes) is (ended and started)
+    if ended and state != "done":
+        assert ["li", f"past {color}", None] in nodes
 
 
 @pytest.mark.integration
