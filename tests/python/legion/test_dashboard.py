@@ -23,12 +23,7 @@ from io import BytesIO, StringIO
 from pathlib import Path
 from threading import Event
 from time import monotonic
-from typing import (
-    Any,
-    Protocol,
-    cast,
-    get_args,
-)
+from typing import Any, cast, get_args
 from unittest.mock import Mock
 from urllib.parse import parse_qs, urlencode, urlsplit
 
@@ -3504,14 +3499,10 @@ def test_artifacts_reports_a_damaged_history_entry(place: DashboardHome) -> None
     assert "history_count" not in reading["data"]["project"]
 
 
-class ScreenWait(Protocol):
-    def __call__(self, words: str, *, timeout: float = 5) -> list[str]: ...
-
-
 def terminal_project(
     place: DashboardHome,
     monkeypatch: pytest.MonkeyPatch,
-    check: Callable[[PipeInput, ScreenWait], None],
+    check: Callable[[PipeInput, Callable[[str], list[str]]], None],
     *,
     columns: int,
     rows: int,
@@ -3523,12 +3514,13 @@ def terminal_project(
     with terminal(monkeypatch, None, columns=columns, rows=rows) as screen, ThreadPoolExecutor(max_workers=1) as driver:
         pipe = cast(PipeInput, get_app_session().input)
 
-        def see(words: str, *, timeout: float = 5) -> list[str]:
+        def see(words: str) -> list[str]:
             def lines() -> list[str]:
                 visible = shown(screen.getvalue(), columns, rows)
                 return visible if any(words in line for line in visible) else []
 
-            return eventually(lines, words, timeout=timeout)
+            # After a slow read the page waits ten times as long before the next one.
+            return eventually(lines, words)
 
         def visit() -> None:
             try:
@@ -3673,8 +3665,10 @@ def test_terminal_limits_popup_tracks_refresh_and_uses_the_available_height(
     terminal_project(place, monkeypatch, check, columns=columns, rows=16, interval=0.1, ready="codex-a", initial="\r")
 
 
-def terminal_artifacts(place: DashboardHome, monkeypatch: pytest.MonkeyPatch, owner: str, check: Callable[[PipeInput, ScreenWait], None], *, columns: int = 116, page_name: str = "Artifacts") -> None:
-    def visit(pipe: PipeInput, see: ScreenWait) -> None:
+def terminal_artifacts(
+    place: DashboardHome, monkeypatch: pytest.MonkeyPatch, owner: str, check: Callable[[PipeInput, Callable[[str], list[str]]], None], *, columns: int = 116, page_name: str = "Artifacts"
+) -> None:
+    def visit(pipe: PipeInput, see: Callable[[str], list[str]]) -> None:
         see("│ " + owner)
         see(page_name)
         steps = {"Documents": 3, "Artifacts": 4, "History": 5}[page_name] if owner == "shop" else 1
@@ -4366,10 +4360,6 @@ def test_project_documents_refuse_redirected_git_storage(document_repo: tuple[Da
     start.assert_not_called()
 
 
-# A background refresh waits ten times the preceding read's duration, including Git time.
-DOCUMENT_REFRESH_TIMEOUT = 60
-
-
 @pytest.mark.integration
 def test_a_failed_document_refresh_keeps_the_terminal_file_open(document_repo: tuple[DashboardHome, Path], monkeypatch: pytest.MonkeyPatch) -> None:
     home, repo = document_repo
@@ -4377,18 +4367,18 @@ def test_a_failed_document_refresh_keeps_the_terminal_file_open(document_repo: t
     head = repo / ".git/HEAD"
     saved_head = head.read_bytes()
 
-    def check(pipe: PipeInput, see: ScreenWait) -> None:
+    def check(pipe: PipeInput, see: Callable[[str], list[str]]) -> None:
         see("note.txt")
         pipe.send_text("/NOTE .txt\r\r")
         see("Enter on a file shows it here.")
         pipe.send_text("\r\r")
         see("Committed fixture")
         head.write_bytes(b"ref: refs/heads/missing\n")
-        screen = see("The documents could not be read", timeout=DOCUMENT_REFRESH_TIMEOUT)
+        screen = see("The documents could not be read")
         assert any("Committed fixture" in line for line in screen)
         head.write_bytes(saved_head)
         commit_document(repo, "docs/note.txt", "Updated fixture")
-        see("Updated fixture", timeout=DOCUMENT_REFRESH_TIMEOUT)
+        see("Updated fixture")
 
     terminal_artifacts(home, monkeypatch, "shop", check, page_name="Documents")
 
@@ -4399,7 +4389,7 @@ def test_one_escape_closes_the_preview_after_a_document_disappears(document_repo
     commit_document(repo, "docs/design/first.txt", "Opening fixture")
     commit_document(repo, "docs/design/second.txt", "Remaining fixture")
 
-    def check(pipe: PipeInput, see: ScreenWait) -> None:
+    def check(pipe: PipeInput, see: Callable[[str], list[str]]) -> None:
         see("design")
         pipe.send_text("\r")
         see("Enter on a file shows it here.")
@@ -4408,7 +4398,7 @@ def test_one_escape_closes_the_preview_after_a_document_disappears(document_repo
         (repo / "docs/design/first.txt").unlink()
         document_git(repo, "add", "-u")
         document_git(repo, "commit", "-m", "Remove first document")
-        see("is no longer shown.", timeout=DOCUMENT_REFRESH_TIMEOUT)
+        see("is no longer shown.")
         pipe.send_text("\x1b")
         assert all("╭─ design" not in line for line in see("[Esc] Back"))
 
