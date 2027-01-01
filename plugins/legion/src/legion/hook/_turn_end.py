@@ -95,7 +95,11 @@ def _decide(stores: Stores, environment: Mapping[str, str], deadline: float, lau
     found = attention(home, find_repo_root(launch.repo), guardian=launch.guardian, budget_seconds=deadline - time.monotonic())
     if found.error:
         return {}
-    reasons = [reason] if (reason := attention_reason(found)) else []
+    reasons = []
+    if reason := attention_reason(found):
+        if found.collect:
+            reason += " Then update your story and `## Needs you` if they are out of date."
+        reasons.append(reason)
     if time.monotonic() >= deadline:
         return {}
     context_messages = ""
@@ -115,7 +119,7 @@ def _decide(stores: Stores, environment: Mapping[str, str], deadline: float, lau
     return {"decision": "block", "reason": "\n".join(reasons)} if reasons else {}
 
 
-# Work finished and the story or the handoff was not saved since the last turn boundary. A failed read says nothing.
+# Work finished and the story or handoff was not saved after the latest close. A failed read says nothing.
 def _unsaved_reason(sessions: SessionStore, launch: GuardianLaunch, deadline: float) -> str:
     from legion.services.dispatch import run_closed_since
 
@@ -123,7 +127,8 @@ def _unsaved_reason(sessions: SessionStore, launch: GuardianLaunch, deadline: fl
     if not since or busy_seconds <= 0:
         return ""
     try:
-        if not run_closed_since(sessions.home, guardian=launch.guardian, launch_id=launch.launch_id, since=since, busy_seconds=busy_seconds):
+        closed_at = run_closed_since(sessions.home, guardian=launch.guardian, launch_id=launch.launch_id, since=since, busy_seconds=busy_seconds)
+        if closed_at is None:
             return ""
         handoff = sessions.read_handoff(launch.session_id)
         if handoff.state in ("damaged", "unreadable"):
@@ -132,7 +137,7 @@ def _unsaved_reason(sessions: SessionStore, launch: GuardianLaunch, deadline: fl
         saved = {"story": launch.story_at, "handoff": 0 if handoff.state == "missing" else handoff.path.stat().st_mtime}
     except Exception:
         return ""
-    if not (missing := [name for name, at in saved.items() if at <= since]):
+    if not (missing := [name for name, at in saved.items() if at <= closed_at]):
         return ""
     return (
         f"Work finished, but your {' and your '.join(missing)} {'was' if len(missing) == 1 else 'were'} not saved since. "
