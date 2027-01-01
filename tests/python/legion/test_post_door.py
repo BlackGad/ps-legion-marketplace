@@ -1997,3 +1997,9 @@ def test_dashboard_answer_waits_for_a_closed_session_or_refuses_if_post_is_stopp
             if post is not None:
                 sent = answer_view(browser, view)["display"]["needs"][need["id"]]["sent"]
                 assert sent == {"answer": "Not now", "state": "new"}
+                post.index.available = False
+                assert answer_view(browser, view)["display"]["answers_unavailable"]
+                post.index.available = True
+                assert not answer_view(browser, view)["display"].get("answers_unavailable")
+            else:
+                assert answer_view(browser, view)["display"]["answers_unavailable"]

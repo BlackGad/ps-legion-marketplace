@@ -714,6 +714,7 @@ function runPanel(item) {
 }
 
 const sendingAnswers = new Set(), replacedAnswers = new Map(), changedAnswers = new Set();
+let answerNotice, answersUnavailable;
 const questionChanged = "The question has changed. Nothing was sent.";
 
 function needAnswers(parent, need, inPanel = false) {
@@ -722,6 +723,8 @@ function needAnswers(parent, need, inPanel = false) {
   const reply = overviewNeeds?.[need.id]?.sent;
   if (outside || !need.answers?.length) {
     element("span", row, "Answer in your Guardian's chat or in a channel that takes orders.", "note");
+  } else if (answersUnavailable) {
+    element("span", row, "Legion cannot read your answers right now.", "note");
   } else if (reply) {
     const name = guardian(need.guardian);
     row.setAttribute("role", "status");
@@ -729,6 +732,8 @@ function needAnswers(parent, need, inPanel = false) {
     element("span", row, reply.state !== "new" ? name + " has read it and goes on." : need.chat_closed
       ? "Sent. " + name + " reads it when its window is open again." : "Sent to " + name, "note");
   } else {
+    row.setAttribute("role", "group");
+    row.setAttribute("aria-label", need.text);
     need.answers.forEach((answer, number) => {
       const id = (inPanel ? "detail:" : "") + "answer:" + need.id + "/" + number;
       button(row, id, answer, () => sendAnswer(need, number), number ? undefined : "first").disabled = sendingAnswers.has(need.id);
@@ -741,24 +746,26 @@ async function sendAnswer(need, number) {
   const seen = new Set(data.needs.map(question => question.id));
   sendingAnswers.add(need.id);
   changedAnswers.delete(need.id);
+  if (answerNotice?.need.id === need.id) answerNotice = null;
   setNotice("");
   draw();
+  let reply;
   try {
     const fields = new URLSearchParams({need:need.id, answer:String(number)});
-    const reply = await request("/dashboard/answer?" + fields, key, {method:"POST", referrerPolicy:"same-origin"});
+    reply = await request("/dashboard/answer?" + fields, key, {method:"POST", referrerPolicy:"same-origin"});
     if (reply.status === 404) replacedAnswers.set(need, seen);
     else if (reply.status === 409) {
       const first = await reply.json();
-      setNotice("Another answer was sent first. Nothing more was sent. ✓ " + first.answer);
+      answerNotice = {need, text:"Another answer was sent first. Nothing more was sent. ✓ " + first.answer};
     } else if (reply.status !== 204) throw new Error();
-    previous = undefined;
-    navigate();
   } catch {
-    setNotice("The answer could not be sent. Try again.");
-    sendingAnswers.delete(need.id);
-    draw();
+    const text = reply ? "The answer could not be sent. Try again." : "Legion does not know yet whether the answer was sent.";
+    answerNotice = {need, text, postStopped:reply?.status === 503};
   } finally {
     sendingAnswers.delete(need.id);
+    setNotice();
+    previous = undefined;
+    navigate();
   }
 }
 
@@ -2150,7 +2157,10 @@ function setStatus(text) {
   updatePanelStatus();
 }
 
-function setNotice(text) {
+let pageNotice = "";
+function setNotice(message = pageNotice) {
+  pageNotice = message;
+  const text = [pageNotice, answerNotice?.text].filter(Boolean).join(" ");
   if ($("#notice").textContent !== text) $("#notice").textContent = text;
   updatePanelStatus();
 }
@@ -2191,6 +2201,15 @@ async function read() {
     const answer = await reply.json();
     if (!current() || sendingAnswers.size) return;
     setStatus("");
+    answersUnavailable = answer.display.answers_unavailable;
+    if (answerNotice) {
+      const {need, postStopped} = answerNotice;
+      const latest = answer.data.needs.find(question => question.id === need.id);
+      if (latest?.confirmed !== need.confirmed || answer.display.needs?.[need.id]?.sent || (postStopped && !answersUnavailable)) {
+        answerNotice = null;
+        setNotice();
+      }
+    }
     if (outside) {
       emptyForm();
       signin.hidden = true;

@@ -34,8 +34,9 @@ Start with the project name and a colon followed by a space if the request belon
 
 ```markdown
 - my-project: Merge pull request 12, the new form <https://example.com/my-project/pull/12>
+  Answers: Done | Not now
 ```
 
-The dashboard removes a link with a query part, or one joined to other marks such as `**` or backticks. The save answer says how many lines it shows: check that count.
+Put `Answers:` on the last indented line with one to four choices of up to 40 characters each, without backticks. The dashboard removes a link with a query part, or one joined to other marks such as `**` or backticks. Check the counts in the save reply.
 
-For a merge write `Answers: Done | Not now`. On Done, check on the forge that it is merged before you go on. On Not now, remove the request and ask again when something changes. Never offer an answer that deletes, spends, installs or gives access. Ask for that in the window.
+On Done, check on the forge that it is merged before you go on. If it is not merged, finish the letter, then save the question again and say so. On Not now, remove the request and ask again when something changes. Never offer an answer that deletes, spends, installs or gives access. Ask for that in the window.

@@ -157,9 +157,10 @@ Waiting for the hosted tests of pull request 615.
 ```
 
 - One top bullet is one line. Indented lines are the full question. `none`, plain paragraphs and code fences make no line.
-- The last indented line can start with `Answers:` and give one to four different answers, each 1 to 40 characters after trimming spaces. Separate them with `|` and put the recommended answer first.
+- The last indented line can start with `Answers:` and give one to four different answers without backticks, each 1 to 40 characters after trimming spaces. Separate them with `|` and put the recommended answer first.
 - On this computer's browser dashboard, valid answers appear as buttons in the row and details. Tab reaches them and arrows pass over them. Questions with no prepared answers and dashboards opened from another address say to answer in your Guardian's chat or in a channel that takes orders. Terminal details show the `Answers: Done | Not now` line. Dashboard JSON includes the ordered `answers` array.
 - The first answer goes to the session that asked. The row shows the answer and says Sent, with a note when the window is closed. It says the Guardian has read it upon take or finish. The row leaves when the Guardian removes the question. A handoff saved after the letter is finished can ask the same question again.
+- If a send gets no reply, the page reads again and says the result is unknown. If Post cannot read saved answers, the page shows that in place of the buttons until Post is back.
 - Changing the prepared answers or their order changes the request ID. An invalid answers line stays in the question text.
 - Only a heading in the first column, outside a code fence, starts or ends `## Needs you` and `## Now`. An indented one is part of the question.
 - A bullet that starts with a name followed by a colon and a space stands at that project when exactly one project has that display name. The dashboard removes the matched name from the text. A bullet without a unique match keeps its whole text under All work and the Guardian. It also appears on the project's page when the session's open conversations show exactly one project.
@@ -170,7 +171,7 @@ Waiting for the hosted tests of pull request 615.
 - A line's age is the time of the last save of its handoff, because a save confirms every bullet in it. A line not confirmed for 7 days moves to "older lines" and leaves the count.
 - A line stays when its chat closes, because what it asks for still waits. It then says "chat closed". It goes with the Guardian's next save without it, or with its session. A session writes only its own handoff.
 - Requests appear in order of their last save, newest first.
-- The answer to a save says how many lines the dashboard shows and adds “N with answer buttons” when any requests have prepared answers. Invalid answer lines do not cause a save to fail.
+- The save reply counts the dashboard lines, the requests with answer buttons and any `Answers:` lines that give no buttons. The handoff still saves.
 
 A handoff that cannot be read or decoded, or is over the size limit, gives no lines and is named on the page. The other handoffs still show.
 
@@ -292,7 +293,7 @@ In the terminal, browser and printed dashboard, roadmap problems give one line p
   "projects": [{"id": "shop-1a2b3c4d5e6f", "path": "/work/shop", "name": "shop", "under_work": true, "goal": "Open the spring shop", "milestone": "Payment", "letters": 1}],
   "runs": [{"id": "card-form-1", "guardian": "river", "project": "/work/shop", "task_key": null, "title": "Build the card form", "intent": "Customers cannot pay by card. This adds the form.", "account": "codex-a", "state": "running", "requested": "2026-05-04T09:59:00Z", "started": "2026-05-04T10:00:00Z", "ended": null, "expected_minutes": 30}],
   "letters": [{"id": "00000000000000000000000000000000", "project": "shop-1a2b3c4d5e6f", "guardian": null, "sender": "Stone", "saved_at": 1777881600.0, "reason": "Waiting 2 days"}],
-  "needs": [{"id": "7c1e:9a41c0d2e5f7", "session": "7c1e", "guardian": "river", "project": "shop-1a2b3c4d5e6f", "text": "Merge pull request 612", "details": "Tests are green.", "link": "https://example.com/shop/pull/612", "answers": [], "confirmed": "2026-05-04T10:00:00Z", "chat_closed": false, "older": false, "answers": []}],
+  "needs": [{"id": "7c1e:9a41c0d2e5f7", "session": "7c1e", "guardian": "river", "project": "shop-1a2b3c4d5e6f", "text": "Merge pull request 612", "details": "Tests are green.", "link": "https://example.com/shop/pull/612", "answers": [], "confirmed": "2026-05-04T10:00:00Z", "chat_closed": false, "older": false}],
   "problems": []
 }
 ```
@@ -307,7 +308,7 @@ In the terminal, browser and printed dashboard, roadmap problems give one line p
 
 ## In a browser
 
-The dashboard listens on this computer only. Another device reaches it through the owner's own tunnel or proxy and [signs in with a token](#from-another-address). A tunnel or proxy that rewrites the address to the service's own exposes the local dashboard instead, and whoever then has the view key can read project names, tasks and open questions.
+The dashboard listens on this computer only. Another device reaches it through the owner's own tunnel or proxy and [signs in with a token](#from-another-address). A tunnel or proxy that rewrites the address to the service's own exposes the local dashboard. Whoever has the view key can read it, answer as the owner and pin artifacts.
 
 The [local door](service.md#the-local-door) serves the dashboard on this computer using the service's current port. Saving a port under Options → Service → Port restarts the service through its login entry. Open the dashboard again after a restart. A new tab needs an opening code. The command opens the default browser and ends.
 

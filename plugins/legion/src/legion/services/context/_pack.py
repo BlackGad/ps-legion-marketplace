@@ -57,7 +57,7 @@ _OVERSEER_DEFAULT = (
 )
 _RULES = (
     "1. Before you ask the owner or stop for them, save each request under `## Needs you` in your handoff. "
-    "If it has clear answers, end it with `Answers: <your advice> | <other>`. Remove it once it is settled.\n"
+    "If it has clear answers, end its indented lines with `Answers: <your advice> | <other>`. Remove it once it is settled.\n"
     "2. When you need a decision, ask one question, as the last line of the message. Put your advice before it.\n"
     "3. Use plain words. Say what it means for the owner, without ids or file names.\n"
     "4. When you stop, say what you wait for and who must act.\n"

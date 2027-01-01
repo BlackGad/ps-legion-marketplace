@@ -46,10 +46,10 @@ def test_a_final_answers_line_keeps_the_order_and_leaves_the_details(answers: tu
     assert line.answers == answers
 
 
-@pytest.mark.parametrize("choices", ["A | B | C | D | E", "A" * 41, "Done |  | Not now", "Done | Done"])
+@pytest.mark.parametrize("choices", ["A | B | C | D | E", "A" * 41, "Done |  | Not now", "Done | Done", "`Done | Not now`"])
 def test_invalid_answers_stay_in_the_details(choices: str) -> None:
     (line,) = needs_you_lines(f"## Needs you\n- Merge it\n  Tests are green.\n  Answers: {choices}\n")
-    assert line == HandoffLine("Merge it", f"Tests are green.\nAnswers: {choices}")
+    assert line == HandoffLine("Merge it", f"Tests are green.\nAnswers: {choices}", unused_answers=1)
 
 
 @pytest.mark.parametrize(
@@ -62,14 +62,20 @@ def test_invalid_answers_stay_in_the_details(choices: str) -> None:
 )
 def test_choices_changed_by_display_cleaning_stay_in_the_details(choice: str, shown: str) -> None:
     (line,) = needs_you_lines(f"## Needs you\n- Pick a choice\n  Answers: Okay | {choice}\n")
-    assert line == HandoffLine("Pick a choice", f"Answers: Okay | {shown}")
+    assert line == HandoffLine("Pick a choice", f"Answers: Okay | {shown}", unused_answers=1)
 
 
-@pytest.mark.parametrize("details", ["Answers: Done | Not now\nTests are green.", "```text\nAnswers: Done | Not now"])
+@pytest.mark.parametrize("details", ["Answers: Done | Not now\nTests are green.", "```text\nAnswers: Done | Not now", "`Answers: Done | Not now`"])
 def test_answers_come_only_from_a_final_line_outside_a_code_fence(details: str) -> None:
     indented = "\n".join(f"  {line}" for line in details.splitlines())
     (line,) = needs_you_lines(f"## Needs you\n- Merge it\n{indented}\n")
-    assert line == HandoffLine("Merge it", details)
+    assert line == HandoffLine("Merge it", details, unused_answers=1)
+
+
+def test_an_inline_answers_line_is_counted_even_when_the_last_line_gives_buttons() -> None:
+    (line,) = needs_you_lines("## Needs you\n- Merge it. Answers: Done | Not now\n  Answers: Done | Not now\n")
+    assert line.answers == ("Done", "Not now")
+    assert line.unused_answers == 1
 
 
 @pytest.mark.parametrize("body", ["none", "- none", "- None.", "Nothing for now.", "```\n- fenced\n```", "- "])

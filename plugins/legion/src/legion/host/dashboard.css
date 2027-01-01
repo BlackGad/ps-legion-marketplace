@@ -525,7 +525,6 @@ main .list-preview .goal-pack { display:grid; grid-template-columns:16px minmax(
 }
 .overview .rest { color:#6E7F93; border-top:1px solid #182638; padding-top:14px }
 
-/* new: answers */
 .overview .q.ans { grid-template-columns:minmax(0,1fr) auto; gap:10px 16px; cursor:default; padding:12px 12px 14px }
 .q.ans > button { grid-column:1; width:auto; margin:-2px -8px; padding:2px 8px }
 .q.ans .gu { align-self:start; padding-top:3px }
