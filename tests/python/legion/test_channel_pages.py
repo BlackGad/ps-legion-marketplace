@@ -169,8 +169,15 @@ def show(home: Path, screen: io.StringIO) -> None:
         raise AssertionError("Still on a page:\n" + hidden(screen.getvalue()[-2500:])) from None
 
 
-def drive(monkeypatch: pytest.MonkeyPatch, home: Path, act: Callable[["Screen"], None], *, size: list[int] | None = None) -> str:
-    # Open Channels and let `act` press keys as the screen changes.
+def drive(
+    monkeypatch: pytest.MonkeyPatch,
+    home: Path,
+    act: Callable[["Screen"], None],
+    *,
+    size: list[int] | None = None,
+    open_page: Callable[[], None] | None = None,
+) -> str:
+    # Open a page and let `act` press keys as the screen changes.
     with terminal(monkeypatch, None, columns=100, rows=60, size=size) as output, ThreadPoolExecutor(max_workers=1) as driver:
         screen = Screen(output, cast(PipeInput, get_app_session().input))
 
@@ -184,11 +191,14 @@ def drive(monkeypatch: pytest.MonkeyPatch, home: Path, act: Callable[["Screen"],
                 raise
             if not left.wait(10):  # wait-ok: keys that leave a page open must not hang the test
                 screen.press("\x03")
-                raise AssertionError("The last keys did not leave Channels")
+                raise AssertionError("The last keys did not leave the page")
 
         driving = driver.submit(drive_pages)
         try:
-            show(home, output)
+            if open_page is None:
+                show(home, output)
+            else:
+                open_page()
         finally:
             left.set()
             driving.result()
@@ -329,7 +339,7 @@ def test_fewer_capabilities_say_what_stops_and_ask(monkeypatch: pytest.MonkeyPat
         screen.step(ENTER, "Capabilities")
         screen.step(DOWN * 6 + ENTER, "Stop what the channel is used for?")
         screen.see("⇄  Stone")
-        screen.step("no" + ENTER, "Capabilities")
+        screen.step(ESC, "Capabilities")
         assert "text" in found(channels).channel.capabilities.outgoing
         # The cursor stays on the capability.
         screen.step(ENTER, "Stop what the channel is used for?")
@@ -515,7 +525,7 @@ def test_owner_allows_and_takes_back_orders(monkeypatch: pytest.MonkeyPatch, tmp
         screen.see("Fern / all messages")
         screen.see("any repository")
         screen.see("Anyone who controls this channel")
-        screen.step("no" + ENTER, "Orders")
+        screen.step(ESC, "Orders")
         assert not found(channels).topics[0].orders
         screen.step(ENTER, "Type yes to allow orders")
         screen.step("yes" + ENTER, "Orders are on. Messages written from ")

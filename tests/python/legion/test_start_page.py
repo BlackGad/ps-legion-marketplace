@@ -36,6 +36,7 @@ from legion.core._launch_record import (
 from legion.core._launch_writer import publish_launch
 from legion.core._settings_models import Agent
 from legion.services import limits, status
+from legion.services.dashboard._tokens import TokenStore
 from legion.services.guardians._guardian import Guardian
 from legion.services.guardians._guardian_caller import GuardianCaller
 from legion.services.guardians._guardian_store import GuardianStore
@@ -52,6 +53,19 @@ from waiting import eventually
 
 
 CHANNELS_REMOVED = "Legion removed the old channel settings and kept a copy. To connect Telegram again, open Channels."
+
+
+def test_authorization_follows_inbox_with_a_token_count(tmp_path: Path) -> None:
+    store = TokenStore(tmp_path)
+    store.create("Phone", "read")
+    page = start_page(Stores(tmp_path), "legion", no_color=True, launch=lambda *_: 0)
+    names = [entry.name for entry in page.entries]
+    entry = page.entries[names.index("Inbox") + 1]
+    assert entry.name == "Authorization"
+    assert entry.preview is not None
+    assert entry.preview().text == "1 token"
+    store.create("Tablet", "read and answer")
+    assert entry.preview().text == "2 tokens"
 
 
 @pytest.mark.parametrize("retired", [[{"kind": "example"}], [], "wrong type"])
@@ -570,8 +584,8 @@ def test_rename_prefills_the_title_and_esc_cancels(monkeypatch: pytest.MonkeyPat
     assert SessionStore(tmp_path).read(entry.id).title == expected
 
 
-@pytest.mark.parametrize("answer", ["\x1b", "no\r", "YES\r", " yes\r", "yes\r"])
-def test_delete_asks_about_the_selected_session_and_leaves_its_launch_alone(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, answer: str) -> None:
+@pytest.mark.parametrize(("answer", "deletes"), [("\x1b", False), ("no\r\x1b", False), ("YES\r", True), (" yes \r", True), ("yes\r", True)])
+def test_delete_asks_about_the_selected_session_and_leaves_its_launch_alone(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, answer: str, deletes: bool) -> None:
     entry = SessionStore(tmp_path).create_session("river", "fixture", "sample", tmp_path)
     SessionStore(tmp_path).edit_session(entry.id, lambda session: replace(session, title="A long session title with several words to wrap"))
     SessionStore(tmp_path).save_handoff(entry.id, "## Now\nSome work.\n", tags=SessionStore(tmp_path).read_handoff(entry.id).tags)
@@ -584,14 +598,14 @@ def test_delete_asks_about_the_selected_session_and_leaves_its_launch_alone(monk
     environment = {LAUNCH_ID: launch_id}
     assert GuardianCaller(SessionStore(tmp_path), environment).find() is not None
 
-    exits = "\x1b[A" * (1 if answer == "yes\r" else 3)
+    exits = "\x1b[A" * (1 if deletes else 3)
     with terminal(monkeypatch, "\x1b[B" * 2 + "x" + answer + exits + "\r", columns=34, rows=30) as screen:
         assert start_page(Stores(tmp_path), "legion", no_color=True, launch=lambda _session, _account: pytest.fail("unexpected launch")).show() == 0
     for label in ("Delete this session?", "Title", "several words", "Guardian", "river", "Last activity", "This cannot be undone.", "Type yes to delete:"):
         assert label in screen.getvalue()
     assert read_guardian_launch(tmp_path, launch_id) is not None
     folder = SessionStore(tmp_path).sessions_folder() / entry.id
-    if answer == "yes\r":
+    if deletes:
         assert list(folder.iterdir()) == []
         with pytest.raises(ValueError, match=f"Session {entry.id} was removed"):
             GuardianCaller(SessionStore(tmp_path), environment).find()
@@ -615,7 +629,7 @@ def test_back_leaves_limits_while_its_read_is_blocked(monkeypatch: pytest.Monkey
 
     monkeypatch.setattr(limits, "configured_accounts", accounts)
     try:
-        with terminal(monkeypatch, "\x1b[B\x1b[B\x1b[B\r\x1b" + "\x1b[B" * 5 + "\r") as screen:
+        with terminal(monkeypatch, "\x1b[B\x1b[B\x1b[B\r\x1b" + "\x1b[A" * 4 + "\r") as screen:
             assert run(["--home", str(tmp_path)]) == 0
         eventually(started.is_set, "limits read started")
         assert not finished.is_set()

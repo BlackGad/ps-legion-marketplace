@@ -18,3 +18,4 @@ class Action[T]:
     detail_rows: Sequence[list[Cell]] = ()
     # A line below the row, shown only while the row is the current choice.
     help: str = ""
+    stay: bool = False

@@ -46,6 +46,8 @@ In a terminal, bare `legion` opens the start page in any folder with **New sessi
 
 Each command in the first table writes one answer to stdout in JSON mode. Progress and diagnostics go to stderr. For a text command, read its result from stdout and look for `Error: <what>` on stderr when it exits with an expected failure. Approval plans and prompts are part of stdout. Automatic first-run checks use stderr.
 
+**Authorization** is an owner page in the interactive menu. The token text appears only on the page that creates or replaces it.
+
 Foreground `legion install` streams uv progress to stderr with private details hidden. Legion provides its own PATH guidance.
 
 ```json
