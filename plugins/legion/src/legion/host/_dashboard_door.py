@@ -63,8 +63,7 @@ from legion.services.artifacts._packs import PackNotFoundError
 from legion.services.artifacts._project_docs import LFS_POINTER, list_documents
 from legion.services.dashboard._reader import DashboardReader, UnknownDashboardPageError
 from legion.services.dashboard._tokens import TokenGrant, TokenStore, TokenStoreError
-from legion.services.post._owner_answers import OwnerAnswers, SentAnswer
-from legion.services.post.letters import InboxListing, PostError
+from legion.services.post.letters import InboxListing, OwnerAnswers, PostError, SentAnswer
 from legion.services.stores import Stores
 
 ASSETS = files("legion.host")
