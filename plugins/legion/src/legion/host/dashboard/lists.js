@@ -452,11 +452,7 @@ function goalsPreview(preview, opened, id) {
 }
 
 function pageView(group, page) {
-  const heading = element("header", view);
-  if (page in pageNames) {
-    button(heading, "list-parent", group.name, () => choose(groupId(group)), "list-parent");
-    element("h1", heading, pageNames[page], "list-heading");
-  } else element("b", heading, group.name + " › " + pageNames[page], "project");
+  pageTitle(group, page);
   if (page === "artifacts" || page === "documents") {
     packSearch.before(...[...view.children].filter(child => child !== packSearch && child.className !== "list-view"));
   }

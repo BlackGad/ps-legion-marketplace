@@ -37,6 +37,7 @@ function endSignIn(error, keepToken = false) {
   if (!keepToken) forget();
   key = null;
   menuOpen = false;
+  menuOwner = undefined;
   returningTo = undefined;
   inlineItems.clear();
   inlinePlace = null;

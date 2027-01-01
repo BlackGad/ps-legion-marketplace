@@ -1,8 +1,23 @@
 * { box-sizing:border-box; scrollbar-color:var(--line) transparent }
 body {
+  --page-title-size:24px;
+  --page-label-size:13px;
+  --page-heading-gap:18px;
+  --menu-open-surface:#0E1826;
+  --menu-detail:#C3CEDB;
+  --menu-chevron-size:12px;
+  --menu-row-gap:8px;
+  --menu-running-width:26px;
+  --menu-request-width:30px;
+  --project-current:#7DB9F2;
+  --guardian-current:#F2B3E3;
+  --open-row-gap:6px;
+  --open-row-inset:12px;
+  --open-row-surface:#0F1B2A;
+  --open-row-hover:#0B1420;
   --panel-width:clamp(320px,var(--preferred-panel-width,34vw),85vw);
   margin:0; background:var(--background); color:var(--text); font:14px/1.45 "Segoe UI",system-ui,sans-serif;
-  display:grid; grid-template-columns:var(--nav-width,210px) 6px minmax(300px,1fr); grid-template-rows:minmax(0,1fr); height:100dvh;
+  display:grid; grid-template-columns:var(--nav-width,240px) 6px minmax(300px,1fr); grid-template-rows:minmax(0,1fr); height:100dvh;
   overflow-wrap:anywhere; color-scheme:dark; -webkit-tap-highlight-color:transparent;
 }
 button { background:none; border:0; color:inherit; font:inherit; text-align:left; cursor:pointer; padding:0; width:100%; border-radius:8px }
@@ -14,17 +29,14 @@ button:active { background:var(--hover) }
 :is(main h2, .pack-tags) button { width:auto }
 main button.artifact-user { width:auto; margin:0; padding:0; text-decoration:underline }
 :focus-visible { outline:2px solid var(--hint); outline-offset:2px }
-nav { overflow:auto; padding:18px 8px 18px 10px }
+nav { overflow:auto }
 #phone-bar { display:none }
 #nav-edge { cursor:ew-resize; touch-action:none; border-inline-start:1px solid var(--frame) }
 #nav-edge:is(:focus-visible,:active) { background:var(--selected); border-color:var(--hint) }
 @media (hover:hover) { #nav-edge:hover { background:var(--selected); border-color:var(--hint) } }
 #nav-edge:focus-visible { outline:none }
 h1 { padding:0 10px 12px; margin:0; color:var(--running); font-size:18px }
-nav h2 { padding:14px 10px 4px; font-weight:400 }
-nav button { padding:6px 8px; border-radius:8px }
 nav [aria-current] { background:var(--selected); color:var(--hint); font-weight:600 }
-nav .child-page { padding-left:24px }
 nav small { font-size:12px; flex:none; white-space:nowrap }
 .nav-name { flex:1; overflow:hidden; overflow-wrap:normal; word-break:keep-all; text-overflow:ellipsis }
 .quiet { color:var(--quiet) }
@@ -34,8 +46,6 @@ main { padding:18px 28px 40px; overflow:auto; container-type:inline-size }
 #status:not(:empty), #notice:not(:empty), #panel-status:not(:empty) { padding:6px 0 }
 #panel-status:not(:empty) { background:var(--background) }
 header { margin-bottom:16px }
-header b { font-size:24px }
-header .project { color:var(--text) }
 h2 { font-size:15px; color:var(--heading); margin:0; font-weight:600 }
 h2 button { font-weight:inherit }
 section > h2 { display:flex; gap:10px; align-items:center }
@@ -229,17 +239,14 @@ body:has(#signin:not([hidden])) > :is(nav,#nav-edge,main) { display:none }
 #sign-in { background:#143049; border:1px solid var(--hint); color:var(--hint); text-align:center; padding:10px }
 #sign-error { min-height:21px }
 .login .small { color:var(--muted); font-size:13px }
-#signed:not([hidden]) { display:flex; justify-content:space-between; align-items:center; gap:12px; color:var(--muted); margin-bottom:18px; line-height:1.5 }
-#signed button { flex:none; width:auto; margin:0; padding:7px 16px; color:var(--text); border:1px solid var(--frame); text-align:center }
-#signed button:active { background:none; border-color:var(--hint) }
-@media (hover:hover) { #signed button:hover { background:none; border-color:var(--hint) } }
+#signed { color:var(--muted); line-height:1.5 }
 dialog {
   margin:0 0 0 auto; height:100%; max-height:none; width:var(--panel-width); max-width:100%;
   background:var(--background); color:var(--detail); border:0; border-left:1px solid var(--frame); padding:18px 28px;
   overflow:auto;
 }
 @media (min-width:701px) {
-  body:has(dialog[open]) main:has([data-selected]) { margin-inline-end:min(var(--panel-width),max(0px,calc(100vw - var(--nav-width,210px) - 306px))) }
+  body:has(dialog[open]) main:has([data-selected]) { margin-inline-end:min(var(--panel-width),max(0px,calc(100vw - var(--nav-width) - 306px))) }
 }
 #panel-edge {
   position:fixed; inset:0 calc(var(--panel-width) - 14px) 0 auto; width:14px;
@@ -298,8 +305,7 @@ li.current.low::before { background:var(--low); border-color:var(--low); box-sha
 :where(.it) > .kd { stroke:var(--muted) }
 .it[hidden] { display:none }
 .it.off .kd { opacity:.5 }
-main .list-parent { width:auto; color:var(--muted); font-size:13px }
-.list-heading { padding:0; color:var(--text); font-size:24px; letter-spacing:-.3px }
+.list-heading { padding:0; color:var(--text); font-size:var(--page-title-size); letter-spacing:-.3px }
 .list-filters { display:flex; gap:4px; margin:0 0 14px -14px; flex-wrap:wrap }
 main .list-filters button { width:auto; margin:0; border-radius:16px; padding:6px 14px; color:var(--heading) }
 .list-filters button span { color:var(--quiet); margin-left:7px }
@@ -535,24 +541,27 @@ main .list-preview .goal-pack { display:grid; grid-template-columns:16px minmax(
   nav .guardian-owner { color:var(--guardian) }
   nav .project-owner.quiet { color:#5880A6; font-weight:400 }
   nav .guardian-owner.quiet { color:#9C7093; font-weight:400 }
-  nav .menu-group > button::before { content:"›" / ""; position:absolute; left:12px; width:12px; text-align:center; font-size:22px; font-weight:400; line-height:1; color:var(--quiet); translate:0 -2px }
-  nav button[aria-expanded="true"]::before { transform:rotate(90deg) }
-  nav .current-page { margin-left:10px; color:#C3CEDB; font-size:14px; font-weight:400 }
-  nav .menu-group:has(.menu-pages) { padding-bottom:6px; border-radius:10px; background:#0E1826 }
+  nav .menu-chevron { display:contents }
+  nav .menu-chevron::before { content:"›" / ""; position:absolute; left:12px; width:12px; text-align:center; font-size:22px; font-weight:400; line-height:1; color:var(--quiet); translate:0 -2px }
+  nav button[aria-expanded="true"] > .menu-chevron::before { transform:rotate(90deg) }
+  nav .current-page { margin-left:10px; color:var(--menu-detail); font-size:14px; font-weight:400 }
+  nav .menu-group:has(.menu-pages) { padding-bottom:6px; border-radius:10px; background:var(--menu-open-surface) }
   nav .menu-pages button { padding-left:34px; color:var(--detail) }
   nav .menu-pages .kd { width:17px; height:17px; stroke:var(--muted) }
   nav .menu-pages .kd.backlog { stroke:var(--backlog) }
   nav .menu-pages .kd.goal { stroke:var(--text) }
   nav .menu-pages [aria-current] .kd { stroke:var(--hint) }
   nav .menu-pages [aria-current] { color:var(--hint) }
-  nav .menu-group > .project-owner[data-current-owner] { color:#7DB9F2; font-weight:700 }
+  nav .menu-group > .project-owner[data-current-owner] { color:var(--project-current); font-weight:700 }
   nav .menu-group > .guardian-owner[data-current-owner] { color:#F3B6E6; font-weight:700 }
   nav [data-current-owner]::after { content:""; position:absolute; inset:12px auto 12px 0; width:3px; border-radius:2px; background:currentColor }
   nav #signed:not([hidden]) { display:block; margin:14px 12px 0; padding-top:14px; border-top:1px solid var(--frame); font-size:13px }
-  nav #sign-out { display:block; min-height:44px; margin-top:4px; border:0; padding:0; text-align:left }
+  nav #sign-out { display:block; width:auto; color:var(--text); min-height:44px; margin-top:4px; border:0; padding:0; text-align:left }
+  #signed button:active { background:none }
+  @media (hover:hover) { nav #sign-out:hover { background:none } }
   main, #signin:not([hidden]) { position:fixed; inset:var(--phone-bar-height) 0 0; overflow:auto }
   #signin:not([hidden]) { inset:0 }
-  #view > :is(h1, header:has(.project,.list-heading)), #view > .who > h1, #view > .who:not(:has(.muted)) { display:none }
+  #view > .page-title:not(:has(.muted)), .page-title > :is(.owner-name,.list-heading) { display:none }
   :is(main,dialog) :is(button,summary), #signin :is(input,button) { min-height:44px }
   main .overview .it:last-child::after { content:none }
   .inbox-letter:last-child { border-bottom:0 }
@@ -675,12 +684,9 @@ main .list-preview .goal-pack { display:grid; grid-template-columns:16px minmax(
   .overview .line .m::before { top:5px }
 }
 
-.overview h1 { font-size:24px; margin:0 0 16px; padding:0; color:var(--text) }
-.overview :is(h1,header b.project) { letter-spacing:-.3px }
 .overview .pr:not(:last-child) { margin-bottom:30px }
 .overview .pr h3 { color:#E8EEF6 }
 .overview .pr .window-story { margin-top:12px }
-.overview .who h1 { margin:0; color:var(--guardian) }
 .guardian-overview .windows + .guardian-now { margin-top:26px }
 .guardian-overview .r { grid-template-columns:18px minmax(0,1fr) 140px 130px }
 @media (min-width:701px) {
@@ -840,3 +846,77 @@ dialog .answers { margin-top:18px }
 dialog .why { font-size:15px; line-height:1.55; margin:12px 0 0; white-space:pre-line }
 @media (max-width:700px) { :is(main,dialog) .answers button { flex:1 1 100%; padding:10px 16px; text-align:center } .overview .q.ans { grid-template-columns:minmax(0,1fr) } }
 :is(main,dialog) .answers button:disabled { cursor:default; opacity:.6 }
+
+/* Computer frame and page list */
+@media (min-width:701px) {
+  nav { padding:18px 10px }
+  nav h1 { padding:0 12px 10px }
+  nav h2 { padding:18px 12px 6px; font-size:var(--page-label-size); color:var(--muted) }
+  nav button.split { display:flex; align-items:center; justify-content:initial; gap:var(--menu-row-gap); padding:7px 10px }
+  nav button[data-id="all"] { padding-left:12px; font-weight:600 }
+  nav .menu-group { border-radius:10px; position:relative }
+  nav .menu-group:has(.menu-pages) { background:var(--menu-open-surface); margin:4px 0; padding-bottom:4px }
+  nav .menu-group > .quiet { opacity:.6 }
+  nav .project-owner .nav-name, .page-title .project { color:var(--id) }
+  nav .guardian-owner .nav-name, .page-title .guardian { color:var(--guardian) }
+  nav .project-owner { --current-owner:var(--project-current) }
+  nav .guardian-owner { --current-owner:var(--guardian-current) }
+  nav .menu-group > button { font-weight:600 }
+  nav [data-current-owner] > .nav-name { color:var(--current-owner) }
+  nav [data-current-owner]::after {
+    content:""; position:absolute; left:0; top:8px; height:18px; width:3px; border-radius:2px; background:var(--current-owner)
+  }
+  nav .current-page { margin-left:9px; font-size:var(--page-label-size); font-weight:400; color:var(--menu-detail) }
+  nav .menu-chevron {
+    flex:0 0 var(--menu-chevron-size); width:var(--menu-chevron-size); height:var(--menu-chevron-size);
+    display:inline-grid; place-items:center; transition:rotate .12s
+  }
+  nav .menu-chevron::before {
+    content:""; width:6px; height:6px; border:solid var(--quiet); border-width:0 1.6px 1.6px 0; rotate:-45deg; translate:-1px 0
+  }
+  nav [aria-expanded="true"] > .menu-chevron { rotate:90deg }
+  nav button.child-page { gap:9px; margin:0 4px; width:calc(100% - 8px); padding:5px 8px 5px 24px; color:var(--menu-detail) }
+  nav .child-page[aria-current] { color:var(--hint) }
+  nav .child-page .kd { width:15px; height:15px; flex:none; stroke:var(--muted) }
+  nav .child-page .kd.backlog { stroke:var(--backlog) }
+  nav .child-page[aria-current] .kd { stroke:var(--hint) }
+  nav .running { width:var(--menu-running-width) }
+  nav .running::before {
+    content:""; display:inline-block; width:6px; height:6px; margin-right:5px; border-radius:50%; background:currentColor; translate:0 -1.5px
+  }
+  nav .owner { width:var(--menu-request-width); text-align:right }
+  nav .owner::first-letter { font-size:10px }
+  nav button.split:has(> .running):not(:has(> .owner)) { padding-right:calc(10px + var(--menu-request-width) + var(--menu-row-gap)) }
+  nav #signed { margin:26px 10px 0; padding-top:12px; border-top:1px solid #1C2C3F; line-height:inherit }
+  nav #signed span { display:block; padding:0 12px 2px; font-size:var(--page-label-size) }
+  nav #signed b { color:var(--menu-detail); font-weight:600 }
+  nav #sign-out { padding:7px 12px; color:var(--heading) }
+  @media (hover:hover) { nav #sign-out:hover { color:var(--hint) } }
+  main { scrollbar-gutter:stable }
+  .page-title { margin-bottom:var(--page-heading-gap) }
+  .page-title .owner-name { font-size:var(--page-label-size); font-weight:600 }
+}
+
+/* Shared dashboard headings and rows */
+.section-heading { margin-bottom:8px }
+main .opens { position:relative; margin-inline:calc(-1 * var(--open-row-inset)); border-radius:10px }
+main .opens + .opens::before {
+  content:""; position:absolute; inset:0 var(--open-row-inset) auto; height:1px; background:var(--row-line); pointer-events:none
+}
+main .opens:has(> [aria-expanded="true"]) { margin-block:var(--open-row-gap); background:var(--open-row-surface) }
+main .opens:has(> [aria-expanded="true"]):first-of-type { margin-top:0 }
+main .opens:has(> [aria-expanded="true"])::before, main .opens:has(> [aria-expanded="true"]) + .opens::before { opacity:0 }
+main .opens > .opens-head { display:flex; align-items:center; gap:14px; width:100%; margin:0; padding:9px var(--open-row-inset) }
+main .opens > .opens-body { padding:0 var(--open-row-inset) 14px }
+main .opens > button.opens-head[aria-expanded="true"]:active { background:transparent }
+@media (hover:hover) {
+  main .opens > button.opens-head[aria-expanded="false"]:hover { background:var(--open-row-hover) }
+  main .opens > button.opens-head[aria-expanded="true"]:hover { background:transparent }
+  main .opens > button.opens-head:hover .opens-title { color:var(--hint) }
+}
+
+/* Overview pages */
+
+/* Lists */
+
+/* Files */

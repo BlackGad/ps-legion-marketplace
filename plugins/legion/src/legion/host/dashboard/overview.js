@@ -596,7 +596,7 @@ function focusView(group) {
   view.className = "overview";
   if (group.path) {
     const projectDetails = data.project?.id === group.id && projectView;
-    element("b", element("header", view), group.name, "project");
+    pageTitle(group);
     overviewNeedsWidget(view, group);
     workProblems();
     const {left, right} = columns();
@@ -643,8 +643,8 @@ function focusView(group) {
     }
   } else {
     view.className = "overview guardian-overview";
-    const head = element("header", view, null, "who");
-    element("h1", head, group.name, "guardian");
+    const head = pageTitle(group);
+    head.classList.add("who");
     if (guardianRepairs.ids?.includes(group.id)) element("div", head, guardianRepairs.detail, "muted");
     overviewNeedsWidget(view, group);
     workProblems();
@@ -859,7 +859,7 @@ function accountsAtWork(parent, groups, focused = false) {
 
 function allWork(accountsScroll) {
   view.className = "overview aw";
-  element("h1", view, "All work");
+  pageTitle();
   overviewNeedsWidget(view, null);
   workProblems();
   if (!data.letters || data.letters.length) inboxWidget(view);
@@ -903,6 +903,7 @@ function draw(keepInlinePosition = false) {
   previewScroll = previousPreview?.scrollTop ?? previewScroll;
   if (folded !== narrow()) {
     menuOpen = false;
+    menuOwner = undefined;
     clearInlineSpace();
   }
   folded = narrow();

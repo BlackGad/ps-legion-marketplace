@@ -312,6 +312,8 @@ try {
             await Promise.allSettled(finite.map(animation => animation.finished));
             await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
           })()`);
+          // wait-ok: Chrome paints its native audio controls after the document's animation frames.
+          if (state.ready[1] === ".file-content audio") await delay(300);
           const {data} = await send("Page.captureScreenshot", {format:"png"});
           const bytes = Buffer.from(data, "base64");
           if (bytes.readUInt32BE(16) !== width || bytes.readUInt32BE(20) !== height) throw Error("Wrong screenshot size");

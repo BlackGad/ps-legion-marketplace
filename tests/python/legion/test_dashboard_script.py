@@ -289,7 +289,7 @@ globalThis.fetch = async (path, options) => {
   }
   return {ok: false, status: scenario.service, headers: refusalHeaders};
 };
-const projects = () => made.filter(node => node.className === "project").map(node => node.textContent);
+const projects = () => made.filter(node => node.className === "owner-name project" && within(node, shell)).map(node => node.textContent);
 const strings = name => made.map(node => node[name]).filter(value => typeof value === "string");
 const descriptions = () => made.filter(node => node.className === "description muted").map(node => node.textContent);
 const findResults = [];
@@ -585,6 +585,7 @@ process.on("exit", () => {
   drawn.released = released;
   drawn.signIn = signNodes["#signin"].hidden ? null : signNodes["#sign-error"].textContent;
   drawn.signedIn = signNodes["#signed"].hidden ? null : signNodes["#signed-name"].textContent;
+  drawn.signedInMenu = signNodes["#signed"].parentElement === sidebar;
   drawn.httpWarning = !signNodes["#sign-warning"].hidden;
   drawn.typed = signNodes["#token"].value;
   drawn.keyboard = signNodes["#token"].focused === true && !signNodes["#token"].disabled;
@@ -788,12 +789,11 @@ def test_hover_looks_stand_only_where_a_pointer_hovers() -> None:
 @pytest.mark.integration
 def test_sidebar_clamps_and_switches_at_700_pixels(tmp_path: Path) -> None:
     result = opened(tmp_path, sidebar=True)
-    assert isinstance(result["widths"][1][0], int)
-    assert 210 < result["widths"][1][0] < 480
+    assert result["widths"][:2] == [[240, False], [250, False]]
     assert result["widths"][2] == [480, False]
     assert 130 <= result["widths"][3][0] <= 450
     assert result["widths"][4][1] is True
-    assert result["widths"][5:] == [[210, False], [130, False]]
+    assert result["widths"][5:] == [[240, False], [130, False]]
     assert result["splitterFocused"]
 
 
@@ -838,6 +838,26 @@ def test_phone_menu_starts_from_the_page_each_time(tmp_path: Path) -> None:
     assert [step["phoneTitle"] for step in result] == ["Menu", "Menu", "Menu", "Goals", "Menu"]
     assert result[3]["phoneOwner"] == "shop"
     assert all(step["selection"] == selection for step in result)
+
+
+@pytest.mark.integration
+def test_desktop_menu_opens_one_owner_without_leaving_the_page(tmp_path: Path) -> None:
+    place = drawn_home(tmp_path)
+    key = repo_key(tmp_path / "shop")
+    shop, river = f"project:{key}", "guardian:river"
+    selection = shop + "/goals"
+    result = opened(
+        tmp_path,
+        stored=json.dumps({"key": "k", "selection": selection, "by": "project"}),
+        answer=token_read(place, f"{key}/goals"),
+        outside=True,
+        findSteps=[("open", river), ("open", river), ("open", shop), ("open", shop + "/overview")],
+    )
+    steps = result["findResults"]
+    assert [step["expandedOwners"] for step in steps] == [[river], [], [shop], [shop]]
+    assert [step["selection"] for step in steps] == [selection, selection, selection, shop]
+    assert [step["requests"] for step in steps[:3]] == [0, 0, 0]
+    assert result["signedInMenu"]
 
 
 @pytest.mark.integration
@@ -2366,8 +2386,9 @@ def test_page_choices_without_an_open_item_leave_back_to_the_browser(tmp_path: P
     place = DashboardHome(tmp_path)
     shop = place.project("shop")
     project = f"project:{repo_key(shop)}"
-    result = opened(tmp_path, stored=json.dumps({"key": "k", "selection": "all"}), answer=browser_read(place), findSteps=[("open", project), ("open", "all"), ("back", "")])
-    assert [step["selection"] for step in result["findResults"]] == [project, "all", "all"]
+    steps = [("open", project), ("open", project + "/overview"), ("open", "all"), ("back", "")]
+    result = opened(tmp_path, stored=json.dumps({"key": "k", "selection": "all"}), answer=browser_read(place), findSteps=steps)
+    assert [step["selection"] for step in result["findResults"]] == ["all", project, "all", "all"]
     assert result["historyIndex"] == 0
     assert result["historyEntries"] == [[None, "/previous"], [None, "/dashboard"]]
 

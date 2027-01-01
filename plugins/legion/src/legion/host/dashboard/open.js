@@ -79,6 +79,7 @@ function folding(parent, id, name, value, role, first = false) {
 
 function choose(id, detail = null) {
   menuOpen = false;
+  if (!folded) menuOwner = undefined;
   returningTo = undefined;
   clearInlineSpace();
   if (folded && detail && (addresses.length || id !== selection)) {

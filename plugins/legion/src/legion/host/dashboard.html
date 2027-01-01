@@ -23,11 +23,13 @@
   <div class="phone-heading"><span id="phone-title" role="heading" aria-level="1">All work</span><span id="phone-owner"></span></div>
   <div id="phone-counts"></div>
 </header>
-<nav id="page-list" aria-label="Dashboard"><h1>Legion</h1></nav>
+<nav id="page-list" aria-label="Dashboard">
+  <h1>Legion</h1>
+  <div id="signed" hidden><span>Signed in with <b id="signed-name"></b></span><button id="sign-out">Sign out</button></div>
+</nav>
 <div id="nav-edge" role="separator" aria-label="Page list width" aria-orientation="vertical"
      aria-controls="page-list" aria-valuemin="130" tabindex="0"></div>
 <main>
-  <div id="signed" hidden><span>Signed in with <b id="signed-name"></b></span><button id="sign-out">Sign out</button></div>
   <div id="page-status">
     <div id="status" role="status"></div>
     <div id="notice" role="status"></div>
