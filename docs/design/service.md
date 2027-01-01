@@ -61,15 +61,15 @@ Requests with another `Host` can reach only the following GET routes. They need 
 | --- | --- |
 | `/dashboard` | Nothing to read the shell |
 | `/dashboard/view`, `/dashboard/limits`, `/dashboard/file` | One valid dashboard bearer token |
-| `/dashboard/box` | One valid ticket from the same host, with the issuing token still valid |
+| `/dashboard/box` | One valid ticket with the issuing token still valid |
 
-Both token rights give the same access. The first authorized read connects the token, including a busy 202. The service checks again at response time. Missing or invalid tokens and an unavailable token store give the same empty 401 on the three reads. A token cannot authorize requests on the service address.
+Both token rights give the same access. The first authorized read connects the token, including a busy 202. The service checks again at response time. Missing, malformed or rejected tokens get an empty 401 on the three reads. A store failure while checking a well-formed token gives an empty 503 with `Legion-Token-Store: unavailable`. A box that cannot be authorized gives an empty 403. A token cannot authorize requests on the service address.
 
 ## Dashboard token store
 
 The dashboard token store uses a private `dashboard.sqlite` in the service folder. Each named token has the `read` or `read and answer` right. Creating or changing one returns its `lg-` text once and saves only its SHA-256 fingerprint. The store records when the token was made and its last successful use, rounded down to the minute.
 
-A token waits for its first use for 600 seconds. It then expires if unused, or stays connected until changed or revoked. SQLite transactions let simultaneous checks connect the same token and prevent stale views from changing or revoking a newer token. An absent store starts empty. A store that cannot be read or saved, including one with an unknown format, cannot authorize a token. The local dashboard still uses its existing view key.
+A token waits for its first use for 600 seconds. It then expires if unused, or stays connected until changed or revoked. The service checks tokens on a dedicated worker. It takes a write lock only to record the first use or a new minute and checks the token again under that lock. SQLite transactions let simultaneous checks connect the same token and prevent stale views from changing or revoking a newer token. An absent store starts empty. A store that cannot be read or saved, including one with an unknown format, cannot authorize a token. The local dashboard still uses its existing view key.
 
 ## Code
 

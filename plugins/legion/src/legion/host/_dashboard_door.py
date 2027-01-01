@@ -153,8 +153,9 @@ class DashboardDoor:
         self.key = f"dv-{token_hex(32)}"
         self.codes = OneUse[str]("dc-", clock)
         self.boxes = OneUse[Response]("dt-", clock)
-        self.outside_boxes = OneUse[tuple[str, str, Response]]("dt-", clock)
+        self.outside_boxes = OneUse[tuple[str, Response]]("dt-", clock)
         self.tokens = TokenStore(stores.home)
+        self.token_worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="dashboard-tokens")
         self.pending: asyncio.Future[Response] | None = None
         self.limits_worker = limits_worker
         self.limits_stopping = False
@@ -223,30 +224,27 @@ class DashboardDoor:
 
     async def page(self, request: Request) -> HTMLResponse:
         nonce = token_hex(16)
-        outside = getattr(request.state, "dashboard_host", None) is not None
+        outside = getattr(request.state, "dashboard_outside", False)
         box_source = "'self'" if outside else f"http://{request.headers['host']}{BOX_ROUTE}"
         policy = (
             f"default-src 'none'; script-src 'nonce-{nonce}'; style-src 'nonce-{nonce}'; connect-src 'self'; "
             f"base-uri 'none'; frame-ancestors 'none'; form-action 'none'; img-src data: blob: {box_source}; media-src blob:; "
             f"frame-src {box_source}"
         )
-        if outside:
-            # Both policies apply. The browser supplies its own origin and the second policy narrows the path.
-            policy += f", img-src data: blob: *:*{BOX_ROUTE}; frame-src *:*{BOX_ROUTE}"
         return HTMLResponse(PAGE.replace("{nonce}", nonce), headers=NO_STORE | {"Content-Security-Policy": policy, "Referrer-Policy": "no-referrer"})
 
     async def box(self, request: Request) -> Response:
         fields = request.query_params.multi_items()
         if len(fields) == 1 and fields[0][0] == "page":
             ticket = fields[0][1]
-            host = getattr(request.state, "dashboard_host", None)
-            if host is None:
+            if not getattr(request.state, "dashboard_outside", False):
                 if (page := self.boxes.take(ticket)) is not None:
                     return page
-            elif (outside := self.outside_boxes.take(ticket)) is not None and outside[0] == host:
-                _, revision, page = outside
+            elif (outside := self.outside_boxes.take(ticket)) is not None:
+                revision, page = outside
                 try:
-                    if any(view.revision == revision and view.state == "connected" for view in await asyncio.to_thread(self.tokens.list)):
+                    views = await asyncio.get_running_loop().run_in_executor(self.token_worker, self.tokens.list)
+                    if any(view.revision == revision for view in views):
                         return page
                 except TokenStoreError:
                     pass
@@ -281,8 +279,8 @@ class DashboardDoor:
             return reading
         content, media = reading
         page = Response(content, media_type=media, headers=BOX_HEADERS)
-        host = getattr(request.state, "dashboard_host", None)
-        ticket = self.boxes.issue(page) if host is None else self.outside_boxes.issue((host, request.state.dashboard_revision, page))
+        outside = getattr(request.state, "dashboard_outside", False)
+        ticket = self.outside_boxes.issue((request.state.dashboard_revision, page)) if outside else self.boxes.issue(page)
         return JSONResponse({"box": ticket}, headers=FILE_HEADERS)
 
     async def pin(self, request: Request) -> Response:

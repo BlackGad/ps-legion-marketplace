@@ -1,11 +1,12 @@
 import asyncio
 import hashlib
 import json
+import sqlite3
 import sys
 import tracemalloc
 from collections.abc import AsyncIterator, Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager, nullcontext
+from contextlib import closing, contextmanager, nullcontext
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -29,6 +30,7 @@ from legion.core._launch_record import GuardianLaunch, launch_path
 from legion.core._home import repo_key, settings_path
 from legion.core._launch_writer import publish_launch
 from legion.core._place import find_place
+from legion.core._service_directory import ServiceDirectory
 from legion.core._stop_event import registered_launcher
 from legion.host import _letter_door
 from legion.host._health import Health
@@ -399,7 +401,8 @@ def test_every_route_by_host_and_credential(tmp_path: Path, state: ServiceState,
                             assert (own.status_code, own.content) == (403, b""), (method, address, kind)
 
 
-def test_outside_rechecks_token_even_when_view_is_busy(tmp_path: Path, client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("unavailable", [False, True])
+def test_outside_rechecks_token_even_when_view_is_busy(tmp_path: Path, client: TestClient, monkeypatch: pytest.MonkeyPatch, unavailable: bool) -> None:
     entered, release = Event(), Event()
     original = OwnerInbox.list
 
@@ -420,13 +423,19 @@ def test_outside_rechecks_token_even_when_view_is_busy(tmp_path: Path, client: T
             busy = client.get("/dashboard/view", headers=headers | {"Authorization": f"Bearer {second.text}"})
             assert busy.status_code == 202
             assert all(view.state == "connected" for view in tokens.list())
-            tokens.revoke(next(view for view in tokens.list() if view.id == first.id))
+            if unavailable:
+                (ServiceDirectory(tmp_path).path / "dashboard.sqlite").write_bytes(b"not a database")
+            else:
+                tokens.revoke(next(view for view in tokens.list() if view.id == first.id))
         finally:
             release.set()
         reply = reading.result(timeout=5)
-    assert (reply.status_code, reply.content) == (401, b"")
-    view = client.get("/dashboard/view", headers=headers | {"Authorization": f"Bearer {second.text}"})
-    assert view.json()["token"] == {"name": "Tablet", "right": "read and answer"}
+    if unavailable:
+        assert (reply.status_code, reply.content, reply.headers.get("Legion-Token-Store")) == (503, b"", "unavailable")
+    else:
+        assert (reply.status_code, reply.content, reply.headers.get("Legion-Token-Store")) == (401, b"", None)
+        view = client.get("/dashboard/view", headers=headers | {"Authorization": f"Bearer {second.text}"})
+        assert view.json()["token"] == {"name": "Tablet", "right": "read and answer"}
 
 
 def test_outside_authentication_and_forwarding_headers(tmp_path: Path, client: TestClient, state: ServiceState) -> None:
@@ -448,14 +457,26 @@ def test_outside_authentication_and_forwarding_headers(tmp_path: Path, client: T
     assert client.get("/status", headers=[("Host", state.address), ("Host", OUTSIDE), ("Authorization", state.authorization)]).status_code == 403
     for scheme in ("http", "https"):
         shell = client.get(f"{scheme}://{OUTSIDE}/dashboard", headers=forwarded | {"Host": OUTSIDE})
-        assert "frame-src 'self', img-src data: blob: *:*/dashboard/box; frame-src *:*/dashboard/box" in shell.headers["content-security-policy"]
+        assert shell.headers["content-security-policy"].split("; ")[-1] == "frame-src 'self'"
 
-    (tmp_path / ".legion" / "service" / "dashboard.sqlite").write_bytes(b"not a database")
+    (ServiceDirectory(tmp_path).path / "dashboard.sqlite").write_bytes(b"not a database")
     for path in TOKEN_READS:
-        denied = client.get(path, headers=[*extra, auth])
-        assert (denied.status_code, denied.content, denied.headers["cache-control"]) == (401, b"", "no-store")
+        for supplied, expected in (([], 401), ([auth, auth], 401), ([("Authorization", "Bearer lg-short")], 401), ([auth], 503), ([("Authorization", f"Bearer {old.text}")], 503)):
+            denied = client.get(path, headers=extra + supplied)
+            assert (denied.status_code, denied.content, denied.headers["cache-control"]) == (expected, b"", "no-store")
+            assert denied.headers.get("Legion-Token-Store") == ("unavailable" if expected == 503 else None)
     assert client.get("/status").status_code == 200
     assert client.get("/dashboard/view", headers={"Authorization": f"Bearer {browser_view_key(client)}"}).status_code == 200
+
+
+def test_outside_can_sign_in_after_the_store_is_unlocked(tmp_path: Path, client: TestClient) -> None:
+    current = TokenStore(tmp_path).create("Tablet", "read")
+    headers = {"Host": OUTSIDE, "Authorization": f"Bearer {current.text}"}
+    with closing(sqlite3.connect(ServiceDirectory(tmp_path).path / "dashboard.sqlite")) as other:
+        other.execute("BEGIN IMMEDIATE")
+        busy = client.get("/dashboard/view", headers=headers)
+        assert (busy.status_code, busy.content, busy.headers.get("Legion-Token-Store")) == (503, b"", "unavailable")
+    assert client.get("/dashboard/view", headers=headers).status_code == 200
 
 
 def test_live_limits_share_a_read_and_keep_last_values_on_failure(tmp_path: Path, state: ServiceState, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1564,9 +1585,8 @@ def test_outside_box_is_single_use_and_follows_its_token(artifact_browser: Artif
 
     page = ticket()
     assert browser.get("/dashboard/box", params=page).status_code == 403
-    assert browser.get("/dashboard/box", params=page, headers=outside).text == "<p>Fixture</p>"
+    assert browser.get("/dashboard/box", params=page, headers={"Host": "elsewhere.invalid"}).text == "<p>Fixture</p>"
     assert browser.get("/dashboard/box", params=page, headers=outside).status_code == 403
-    assert browser.get("/dashboard/box", params=ticket(), headers={"Host": "elsewhere.invalid"}).status_code == 403
     page = ticket()
     tokens.change(tokens.list()[0])
     refused = browser.get("/dashboard/box", params=page, headers=outside)

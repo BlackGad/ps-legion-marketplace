@@ -395,14 +395,14 @@ The browser fetches a file when the owner opens it. A file link opens the artifa
 
 **Pictures, sound and video.** The script fetches the bytes with the view key and gives them to the page as a local copy. Closing or changing the selected file frees the copy. A player starts only when the owner presses play. The largest file is 100 MiB. The browser decides which codecs it can play.
 
-HTML and SVG can each be up to 5 MiB. An authenticated file request gets an address that works once and for 30 seconds. A token's box works only under the host name that requested it and while that version of the token can still authorize access. The service drops expired boxes on dashboard readings and file requests. It keeps up to eight local and eight outside boxes in memory and drops the oldest in each group when it needs space. The browser opens HTML in a closed frame and loads SVG as a picture from the isolated address.
+HTML and SVG can each be up to 5 MiB. An authenticated file request gets an address that works once and for 30 seconds. A token's box works while that version of the token can still authorize access. The service drops expired boxes on dashboard readings and file requests. It keeps up to eight local and eight outside boxes in memory and drops the oldest in each group when it needs space. The browser opens HTML in a closed frame and loads SVG as a picture from the isolated address.
 
 | The box | How |
 | --- | --- |
 | Runs no scripts, sends no forms | The frame and the answer both say `sandbox` without permissions |
 | Has no key and cannot read the dashboard | It has its own empty origin |
 | Loads no pictures, styles, fonts or media from elsewhere | The answer's policy allows only what is inside the page |
-| A link cannot take the frame to another site or another Legion page | The dashboard's policy allows the frame only one path, the box itself. A wrong or used address there gives an empty refusal |
+| A link in the frame stays on the dashboard's origin | The local policy also limits the path to the box. Under another host name every protected route still checks its credential. A wrong or used box address gives an empty refusal |
 
 What the box cannot stop: a page can carry a hint that makes the browser look up or contact a named computer. That tells this computer that the page was opened, and from which network address. The page's writer can choose the computer's name, but the hint carries nothing from Legion. The owner can still open a link in a new tab, with the browser's menu, the middle button, or Ctrl or Shift and a click. That tab is an ordinary page of that site and gets nothing from Legion.
 
@@ -412,7 +412,7 @@ What the box cannot stop: a page can carry a hint that makes the browser look up
 
 **Text.** The Markdown and colour libraries can write HTML themselves, but then the page would insert foreign HTML beside its key. Parts avoid that.
 
-**The box.** A sandbox alone still lets a clicked link move the frame. The dashboard limits `frame-src` to the box path. On the local address the policy names the full box URL. Under another host name two policies apply together, one for the browser's own origin and one for the exact box path. This works with HTTP and HTTPS and uses no proxy headers. Connection hints remain possible as described above.
+**The box.** A sandbox alone still lets a clicked link move the frame. On the local address the policy names the full box URL. Under another host name the policy uses the browser's own origin with `'self'`. This works with HTTP and HTTPS and uses no proxy headers. Connection hints remain possible as described above.
 
 **The star.** A second key in the same tab would offer no extra protection. The page sends no referrer, so the pin request sets `referrerPolicy: "same-origin"` to send the dashboard's own `Origin` instead of `null`.
 

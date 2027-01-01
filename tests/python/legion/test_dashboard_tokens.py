@@ -3,7 +3,7 @@ import stat
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from pathlib import Path
-from threading import Barrier
+from threading import Barrier, Event
 
 import pytest
 
@@ -49,14 +49,59 @@ def test_two_first_uses_succeed(tmp_path: Path) -> None:
     ready = Barrier(2, timeout=120)
 
     def check() -> TokenGrant:
-        service = TokenStore(tmp_path, lambda: 1599)
-        ready.wait()
-        return service.check(issued.text)
+        after_read = True
+
+        def clock() -> int:
+            nonlocal after_read
+            if after_read:
+                after_read = False
+                ready.wait()
+            return 1599
+
+        return TokenStore(tmp_path, clock).check(issued.text)
 
     with ThreadPoolExecutor(2) as pool:
         first, second = pool.submit(check), pool.submit(check)
         assert first.result() == second.result() == TokenGrant("Tablet", "read and answer")
     assert store.list()[0].state == "connected"
+
+
+def test_checks_that_need_no_write_work_while_a_writer_is_active(tmp_path: Path) -> None:
+    store = TokenStore(tmp_path, lambda: 1000)
+    current = store.create("Tablet", "read")
+    old = store.create("Phone", "read")
+    store.revoke(next(view for view in store.list() if view.id == old.id))
+    store.check(current.text)
+    with closing(sqlite3.connect(ServiceDirectory(tmp_path).path / "dashboard.sqlite")) as other, ThreadPoolExecutor(4) as pool:
+        other.execute("BEGIN IMMEDIATE")
+        checks = [pool.submit(store.check, text) for text in (old.text, None, current.text, old.text)]
+        assert checks[2].result(timeout=120) == TokenGrant("Tablet", "read")
+        for check in (checks[0], checks[1], checks[3]):
+            with pytest.raises(TokenRejectedError):
+                check.result(timeout=120)
+
+
+@pytest.mark.parametrize("action", ["change", "revoke"])
+def test_change_before_recording_first_use_wins(tmp_path: Path, action: str) -> None:
+    store = TokenStore(tmp_path, lambda: 1000)
+    issued = store.create("Phone", "read")
+    (view,) = store.list()
+    read, record = Event(), Event()
+
+    def clock() -> int:
+        read.set()
+        assert record.wait(120)
+        return 1000
+
+    with ThreadPoolExecutor(1) as pool:
+        check = pool.submit(TokenStore(tmp_path, clock).check, issued.text)
+        try:
+            assert read.wait(120)
+            getattr(store, action)(view)
+        finally:
+            record.set()
+        with pytest.raises(TokenRejectedError):
+            check.result(timeout=120)
 
 
 @pytest.mark.parametrize("action", ["change", "revoke"])
