@@ -236,7 +236,7 @@ function groupId(group) {
 
 const narrow = () => document.body.clientWidth <= 700;
 const foldsKey = "legion-dashboard-folds";
-const countNouns = {"needs-you":"request", windows:"window", inbox:"letter", goals:"goal", backlog:"backlog item", artifacts:"artifact", history:"closed item"};
+const countNouns = {"needs-you":"request", windows:"window", inbox:"letter", milestone:"milestone", goals:"goal", backlog:"backlog item", artifacts:"artifact", history:"closed item"};
 const spokenCount = (value, noun) => /^\d+$/.test(value) ? count(Number(value), noun || "item") : value === "?" ? "Count not known" : value;
 let folds = {};
 try { folds = JSON.parse(localStorage.getItem(foldsKey)) || {}; } catch {}
@@ -246,7 +246,7 @@ function folding(parent, id, name, value, role, first = false) {
   if (!folded) return parent;
   const key = selection + "|" + id;
   const box = element("details", parent, null, id === "needs-you" ? "fold need" : "fold");
-  box.open = folds[key] ?? (id === "needs-you" || id === "windows" || first && !firstShown);
+  box.open = folds[key] ?? (id === "needs-you" || id === "windows" || id === "milestone" || first && !firstShown);
   if (id !== "now" || known) folds[key] ??= box.open;
   firstShown ||= first;
   const summary = element("summary", box);
@@ -1505,12 +1505,28 @@ function accountWorkPanel(account, items) {
 
 function roadmapOverview(parent, box, goal = false) {
   const fold = folding(parent, goal ? box.id : "milestone", box.title.text, box.badge?.text, "muted");
+  if (box.id === "milestones") {
+    const card = element("section", fold, null, "in-work");
+    element("span", element("h2", card, box.title.text), box.badge.text);
+    for (const row of box.rows) {
+      const slot = element("div", card, null, "row");
+      const item = opener(slot, row.id, null, row.id, row.mark.role === "running" ? "ms on" : "ms", row.context);
+      element("i", item).setAttribute("aria-hidden", "true");
+      element("b", item, row.label.text);
+      for (const note of row.notes || []) element("small", item, note.text.trimStart(), note.role === "low" ? "wait" : "");
+    }
+    if (box.footer) button(card, "milestones:more", box.footer.label.text, () => choose(box.footer.target), "more");
+    return;
+  }
   const card = element("section", fold, null, goal ? "goal" : "current-milestone");
   const render = workDetail(box.id);
-  const heading = element("h2", card, render ? null : box.title.text);
-  if (render) opener(heading, box.id, box.title.text, box.id, undefined, box.context);
-  for (const intro of box.intro || []) element(intro.role === "strong" ? "h3" : "small", card, intro.text);
-  if (box.badge?.text) element(goal ? "span" : "small", goal ? heading : card, box.badge.text);
+  const heading = element("h2", card, goal && render ? null : box.title.text);
+  if (goal && render) opener(heading, box.id, box.title.text, box.id, undefined, box.context);
+  for (const intro of box.intro || []) {
+    if (!goal && render && intro.role === "strong") opener(element("h3", card), box.id, intro.text, box.id, undefined, box.context);
+    else element(intro.role === "strong" ? "h3" : "small", card, intro.text);
+  }
+  if (box.badge?.text && (goal || !folded)) element(goal ? "span" : "small", goal ? heading : card, box.badge.text);
   const line = box.timeline ? element("div", card, null, "line") : element("ul", card);
   if (box.timeline) line.style.gridTemplateColumns = "repeat(" + box.rows.length + ",minmax(0,1fr))";
   for (const row of box.rows) {
@@ -1553,7 +1569,7 @@ function focusView(group) {
       for (const box of projectDetails.top) roadmapOverview(view, box, true);
     } else {
       const status = roadmapStatus(group.id);
-      for (const [parent, id, name] of [[right, "milestone", "Current milestone"], [view, "goal", "Goal"]]) {
+      for (const [parent, id, name] of [[right, "milestone", "Milestone in work"], [view, "goal", "Goal"]]) {
         const card = element("section", folding(parent, id, name, status, "muted"));
         element("h2", card, name);
         element("small", card, status);

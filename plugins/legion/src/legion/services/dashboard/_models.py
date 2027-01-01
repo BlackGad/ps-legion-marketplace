@@ -109,8 +109,7 @@ class DashboardBacklogItem(BaseModel):
 class ProjectDetails(BaseModel):
     id: str
     roadmap: GoalList
-    milestone: Milestone | None = Field(exclude=True)
-    more_milestones: int = Field(exclude=True)
+    milestones_in_work: list[tuple[Milestone, bool]] = Field(exclude=True)
     letters: list[InboxRow] | None
     backlog: int
     backlog_items: list[DashboardBacklogItem]

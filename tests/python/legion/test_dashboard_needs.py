@@ -343,7 +343,7 @@ def test_project_overview_puts_goal_last(place: DashboardHome, width: int, busy:
         place.run("payment", "river", shop, "Build checkout")
     text = drawn_view(book(place, key).view(f"project:{key}"), width)
     first = "Approve payment" if busy else "Nothing needs you"
-    assert text.index(first) < text.index("Now") < text.index("Current milestone") < text.index("Goal")
+    assert text.index(first) < text.index("Now") < text.index("Milestone in work") < text.index("Goal")
 
 
 @pytest.mark.parametrize("amount", [1, 5, 12])

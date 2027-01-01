@@ -455,6 +455,7 @@ main .list-preview .goal-pack { display:grid; grid-template-columns:16px minmax(
 .overview .task::before { content:""; position:absolute; left:1px; top:12px; width:8px; height:8px; border-radius:50%; border:1.5px solid #4E5F73 }
 .overview .task.active { color:#E8EEF6; font-weight:600 }
 .overview .task.active::before { background:#00CADD; border-color:#00CADD }
+.overview .task.done::before { background:var(--done); border-color:var(--done) }
 .overview .milestone-note { padding:0; border:0; color:#8C9BAE; font-size:13px }
 .overview :is(.task,.milestone-note:has(button)) + .milestone-note:not(:has(button)) { margin-top:12px }
 .overview .milestone-note::before { content:none }
@@ -462,6 +463,15 @@ main .list-preview .goal-pack { display:grid; grid-template-columns:16px minmax(
 .overview .m.future::before { background:var(--background); border:1.5px solid #4E5F73 }
 .overview .m.now:not(:last-child) { border-color:#24364B }
 .overview .line .m:last-child { border-color:transparent }
+.in-work button.ms { display:grid; grid-template-columns:10px minmax(0,1fr); gap:0 12px; padding:9px 8px }
+.in-work .row { padding:0 }
+.in-work .ms i { width:9px; height:9px; margin-top:7px; border-radius:50%; border:1.5px solid #4E5F73 }
+.in-work .ms.on i { background:#00CADD; border-color:#00CADD }
+.in-work .ms b { font-size:15px; font-weight:600; color:#C3CEDB }
+.in-work .row:first-of-type .ms b { font-size:17px; color:#E8EEF6 }
+.in-work .ms small { grid-column:2 }
+.in-work .ms .wait { color:#E0B872 }
+.in-work .more { color:#8EC5FF; font-size:13px; width:auto; margin-top:8px }
 @container (max-width:1050px) {
   .overview .r { grid-template-columns:18px minmax(0,1fr) 120px }
   .overview .r .gu, .overview .r .ac { display:none }

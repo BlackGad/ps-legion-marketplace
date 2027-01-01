@@ -155,7 +155,7 @@ The chosen project opens **Goals**, **Backlog**, **Documents**, **Artifacts** an
 
 ### A project
 
-The project's own page shows the first three active or waiting goals as timelines. Every further goal in work has a row in **Also in work**. Without a goal in work the page counts paused and planned goals. **Current milestone** shows a milestone in work with or without a goal, and counts any others. See [how the dashboard chooses it](dashboard.md#rules-of-the-content). The last line under the goals shows the backlog count when there are items and opens the full Goals page. When the backlog is the only planned work it opens Backlog. The list shows the newest parked item first and the preview shows why the selected item was parked. **Needs you**, **Now** and **Inbox** follow the goals. Letters appear in **Inbox**. **Needs you** holds only what a Guardian asks the owner, one short question each, such as what comes next or whether to finish with open work. Its choices, such as the paused goals, stand in the details that open from the row. The owner answers the Guardian in its window or on the phone.
+The project's own page shows the first three active or waiting goals as timelines. Every further goal in work has a row in **Also in work**. Without a goal in work the page counts paused and planned goals. **Milestones in work** lists active and waiting milestones with or without a goal. See [how the dashboard orders them](dashboard.md#rules-of-the-content). The last line under the goals shows the backlog count when there are items and opens the full Goals page. When the backlog is the only planned work it opens Backlog. The list shows the newest parked item first and the preview shows why the selected item was parked. **Needs you**, **Now** and **Inbox** follow the goals. Letters appear in **Inbox**. **Needs you** holds only what a Guardian asks the owner, one short question each, such as what comes next or whether to finish with open work. Its choices, such as the paused goals, stand in the details that open from the row. The owner answers the Guardian in its window or on the phone.
 
 ```text
  Legion            │ shop                                                                                1 needs you
@@ -179,7 +179,7 @@ The project's own page shows the first three active or waiting goals as timeline
                    │ │ 3 backlog items · Also paused: Old shop · Without a goal · 1 open                           │
                    │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
                    │
-                   │ ╭─ Needs you ──────────────────────────────────── 1 ─╮  ╭─ Current milestone ──────── 1 of 3 ─╮
+                   │ ╭─ Needs you ──────────────────────────────────── 1 ─╮  ╭─ Milestone in work ──────── 1 of 3 ─╮
                    │ │ • Check the payment terms.                just now │  │ Payment                             │
                    │ │   River                                            │  │ Goal · Open the spring shop         │
                    │ ╰────────────────────────────────────────────────────╯  │ ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ │
@@ -226,7 +226,7 @@ A milestone's **closing steps** follow the tasks.
 | Reflect | What did we learn for next time? |
 | Close-out | Write down what came out. |
 
-While active, waiting, paused or planned tasks are open, the steps take one line, *after the tasks*. An empty milestone shows that line until it reaches a closing step. Each step then shows done, now or to come. A done milestone shows five done steps. A dropped milestone shows its outcome. Paused and waiting milestones keep their state beside the stored closing step. Every milestone has them, with or without a goal. The fixed milestone for small requests is only a place and has none. The box Current milestone uses this summary. The Goals preview lists all five steps under every active or waiting milestone.
+While active, waiting, paused or planned tasks are open, the steps take one line, *after the tasks*. An empty milestone shows that line until it reaches a closing step. Each step then shows done, now or to come. A done milestone shows five done steps. A dropped milestone shows its outcome. Paused and waiting milestones keep their state beside the stored closing step. Every milestone has them, with or without a goal. The fixed milestone for small requests is only a place and has none. The single milestone's task list uses this summary. The Goals preview lists all five steps under every active or waiting milestone.
 
 From a project widget you can still open a single item's details. In the browser, **View in Goals** opens that item's place in the whole goal preview. The preview reads the addressed item's companion file and shows the owner's words. The browser formats them. The terminal displays each tab as one space and leaves out control characters. A missing companion takes no space. An unreadable companion is reported in the details.
 

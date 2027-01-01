@@ -718,7 +718,7 @@ def test_an_open_goal_follows_its_place_on_the_browser_page(tmp_path: Path, nest
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize("change", ["task done", "new current task", "new current milestone"])
+@pytest.mark.parametrize("change", ["task done", "new milestone while task open", "new milestone while milestone open"])
 def test_an_open_preview_keeps_its_own_details(tmp_path: Path, change: str) -> None:
     place = DashboardHome(tmp_path)
     shop = place.project("shop", "Spring shop", "Payment")
@@ -734,7 +734,7 @@ def test_an_open_preview_keeps_its_own_details(tmp_path: Path, change: str) -> N
         write_json(folder / "milestone.json", item(MILESTONE, "Payment", "waiting", goalId=GOAL, waitingOn="Review"))
     milestone = f"milestone:{GOAL}/{MILESTONE}"
     task = f"task:{GOAL}/{MILESTONE}/1"
-    opener, title = (milestone, "Payment") if change == "new current milestone" else (f"{milestone}:{task}", "Refund form")
+    opener, title = (milestone, "Payment") if change == "new milestone while milestone open" else (f"{milestone}:{task}", "Refund form")
     result = opened(
         tmp_path,
         stored=json.dumps({"key": "k", "by": "project", "selection": f"project:{key}"}),
@@ -745,7 +745,7 @@ def test_an_open_preview_keeps_its_own_details(tmp_path: Path, change: str) -> N
     assert result["detailTitle"] == title
     assert result["panelTitles"] == [title, title]
     assert result["notice"] == ""
-    assert ("Shipping" if change != "task done" else "1 of 1 done") in result["texts"]
+    assert ("Shipping" if change != "task done" else "1 of 1 tasks") in result["texts"]
 
 
 @pytest.mark.integration
