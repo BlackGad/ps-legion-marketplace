@@ -339,7 +339,7 @@ def test_fewer_capabilities_say_what_stops_and_ask(monkeypatch: pytest.MonkeyPat
         screen.step(ENTER, "Capabilities")
         screen.step(DOWN * 6 + ENTER, "Stop what the channel is used for?")
         screen.see("⇄  Stone")
-        screen.step("no" + ENTER, "Capabilities")
+        screen.step(ESC, "Capabilities")
         assert "text" in found(channels).channel.capabilities.outgoing
         # The cursor stays on the capability.
         screen.step(ENTER, "Stop what the channel is used for?")
@@ -525,7 +525,7 @@ def test_owner_allows_and_takes_back_orders(monkeypatch: pytest.MonkeyPatch, tmp
         screen.see("Fern / all messages")
         screen.see("any repository")
         screen.see("Anyone who controls this channel")
-        screen.step("no" + ENTER, "Orders")
+        screen.step(ESC, "Orders")
         assert not found(channels).topics[0].orders
         screen.step(ENTER, "Type yes to allow orders")
         screen.step("yes" + ENTER, "Orders are on. Messages written from ")

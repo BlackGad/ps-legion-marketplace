@@ -452,13 +452,13 @@ def test_a_wrong_value_is_explained_and_asked_again(monkeypatch: pytest.MonkeyPa
     assert not settings_path(owner.home).exists()
 
 
-@pytest.mark.parametrize(("answer", "saved"), [("yes", 1), ("no", None)])
+@pytest.mark.parametrize(("answer", "saved"), [(" Yes \r", 1), ("no\r" + ESC, None)])
 def test_fewer_days_with_letters_that_go_ask_first(monkeypatch: pytest.MonkeyPatch, app: FastAPI, owner: PostClient, clock: Clock, answer: str, saved: int | None) -> None:
     post: PostServices = app.state.mail
     old = [finished(post, clock, name, days_ago=2) for name in ("one", "two")]
     recent = finished(post, clock, "recent")
 
-    output = change(monkeypatch, owner, BACKSPACE + "1\r" + answer + "\r")
+    output = change(monkeypatch, owner, BACKSPACE + "1\r" + answer)
 
     assert "Keep finished letters for 1 day?" in output
     assert "2 letters, 8 B" in output

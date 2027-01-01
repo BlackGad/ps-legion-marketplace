@@ -584,8 +584,8 @@ def test_rename_prefills_the_title_and_esc_cancels(monkeypatch: pytest.MonkeyPat
     assert SessionStore(tmp_path).read(entry.id).title == expected
 
 
-@pytest.mark.parametrize("answer", ["\x1b", "no\r", "YES\r", " yes\r", "yes\r"])
-def test_delete_asks_about_the_selected_session_and_leaves_its_launch_alone(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, answer: str) -> None:
+@pytest.mark.parametrize(("answer", "deletes"), [("\x1b", False), ("no\r\x1b", False), ("YES\r", True), (" yes \r", True), ("yes\r", True)])
+def test_delete_asks_about_the_selected_session_and_leaves_its_launch_alone(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, answer: str, deletes: bool) -> None:
     entry = SessionStore(tmp_path).create_session("river", "fixture", "sample", tmp_path)
     SessionStore(tmp_path).edit_session(entry.id, lambda session: replace(session, title="A long session title with several words to wrap"))
     SessionStore(tmp_path).save_handoff(entry.id, "## Now\nSome work.\n", tags=SessionStore(tmp_path).read_handoff(entry.id).tags)
@@ -598,14 +598,14 @@ def test_delete_asks_about_the_selected_session_and_leaves_its_launch_alone(monk
     environment = {LAUNCH_ID: launch_id}
     assert GuardianCaller(SessionStore(tmp_path), environment).find() is not None
 
-    exits = "\x1b[A" * (1 if answer == "yes\r" else 3)
+    exits = "\x1b[A" * (1 if deletes else 3)
     with terminal(monkeypatch, "\x1b[B" * 2 + "x" + answer + exits + "\r", columns=34, rows=30) as screen:
         assert start_page(Stores(tmp_path), "legion", no_color=True, launch=lambda _session, _account: pytest.fail("unexpected launch")).show() == 0
     for label in ("Delete this session?", "Title", "several words", "Guardian", "river", "Last activity", "This cannot be undone.", "Type yes to delete:"):
         assert label in screen.getvalue()
     assert read_guardian_launch(tmp_path, launch_id) is not None
     folder = SessionStore(tmp_path).sessions_folder() / entry.id
-    if answer == "yes\r":
+    if deletes:
         assert list(folder.iterdir()) == []
         with pytest.raises(ValueError, match=f"Session {entry.id} was removed"):
             GuardianCaller(SessionStore(tmp_path), environment).find()

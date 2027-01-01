@@ -1,11 +1,10 @@
 import re
 from pathlib import Path
+from subprocess import DEVNULL, CompletedProcess
 
 import pytest
-from cli_runner import terminal
 from legion.cli._authorization_page import AuthorizationPage
 from legion.services.dashboard._tokens import TokenRejectedError, TokenStore
-from test_channel_key_page import scroll_to
 from test_channel_pages import (
     DOWN,
     ENTER,
@@ -14,12 +13,19 @@ from test_channel_pages import (
     drive,
 )
 from test_dashboard_tokens import STALE, UNAVAILABLE
+from vt_screen import shown
+from waiting import eventually
 
 
 _KEY = re.compile(r"lg-[A-Za-z0-9_-]{43}")
+_WAITING = "The token waits for its first sign-in."
 
 
-@pytest.mark.parametrize("ending", ["used", "expired", "back"])
+def _screen_text(screen: Screen) -> str:
+    return "\n".join(shown(screen.output.getvalue(), 100, 60))
+
+
+@pytest.mark.parametrize("ending", ["used", "expired", "back", "used after back", "expired after back"])
 def test_create_and_show_the_token_once(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
@@ -30,35 +36,75 @@ def test_create_and_show_the_token_once(
     store = TokenStore(tmp_path, lambda: now)
     page = AuthorizationPage(store, color=False)
     keys: list[str] = []
+    copied: list[bytes] = []
+    command = "clip-fixture"
+    copy_available = ending in {"used", "back"}
+    monkeypatch.setattr("legion.cli._authorization_page.which", lambda _: command if copy_available else None)
+
+    def clipboard(args: list[str], *, input: bytes, stdout: int, stderr: int, **options: object) -> CompletedProcess[bytes]:
+        if args != [command]:
+            pytest.fail("The clipboard command must contain only the executable here.")
+        assert stdout == stderr == DEVNULL
+        assert options["timeout"] == 2
+        copied.append(input)
+        return CompletedProcess(args, 0 if ending == "used" else 1)
+
+    monkeypatch.setattr("legion.cli._authorization_page.subprocess.run", clipboard)
+    name = "Phone" if ending != "back" else "A" * 30
 
     def act(screen: Screen) -> None:
         nonlocal now
         screen.step(ENTER, "required")
-        screen.step(DOWN * 2 + ENTER, "Name")
+        screen.step(DOWN * 2 + ENTER, "How you recognise it")
         assert store.list() == []
-        screen.step("Phone" + ENTER, "Answer available later")
+        screen.step(name + ("extra" if ending == "back" else "") + ENTER, "Answer available later")
         screen.step(ENTER, "Create")
         screen.step(DOWN + ENTER, "Waiting for the first sign-in")
         match = _KEY.search(screen.output.getvalue()[screen.mark :])
         assert match is not None
         keys.append(match[0])
+        if copy_available:
+            screen.see("Copy the token")
+            screen.press(ENTER)
+            eventually(lambda: bool(copied), "the clipboard command to run", timeout=5)
+            label = "Copied" if ending == "used" else "Could not copy the token"
+            eventually(lambda: label in _screen_text(screen), label, timeout=5)
+            assert ("Copied" in _screen_text(screen)) == (ending == "used")
+            exact_input = copied == [keys[0].encode("ascii")]
+            assert exact_input, "The clipboard must get the exact token through standard input."
         if ending == "used":
-            assert store.check(keys[0]).right == "read and answer"
+            store.set_right(store.list()[0], "read")
+            eventually(lambda: re.search(r"^ +May +read$", _screen_text(screen), re.MULTILINE), "the current right on the one-time page", timeout=6)
+            assert store.check(keys[0]).right == "read"
             screen.see("Signed in")
+            hidden = keys[0] not in _screen_text(screen)
+            assert hidden, "The signed-in screen must clear the token."
             screen.press(ESC)
         elif ending == "expired":
             now += 600
             screen.see("Token expired.")
         else:
-            screen.step(ESC, "The token waits for its first sign-in.")
+            screen.step(ESC, _WAITING)
+            if ending == "used after back":
+                assert store.check(keys[0]).right == "read and answer"
+            elif ending == "expired after back":
+                now += 600
+            if ending != "back":
+                eventually(lambda: _WAITING not in _screen_text(screen), "the old waiting note to clear", timeout=6)
         screen.see("Last used")
-        screen.step(ENTER, "Authorization / Phone")
+        screen.step(ENTER, f"Authorization / {name}")
+        if ending.startswith("expired"):
+            screen.see("Token expired.")
+        if ending == "back":
+            screen.see("If you no longer have the token")
+            now += 600
+            screen.see("Token expired.")
         screen.press(ESC + ESC)
 
     output = drive(monkeypatch, tmp_path, act, open_page=page.show)
     assert "No tokens yet." in output
-    assert store.list()[0].name == "Phone"
-    assert store.list()[0].state == {"used": "connected", "expired": "expired", "back": "waiting"}[ending]
+    assert store.list()[0].name == name
+    assert store.list()[0].state == ("connected" if ending.startswith("used") else "expired")
     after = output.index("\x1b[?1049l", output.index(keys[0]))
     if keys[0] in output[after:] or keys[0] in caplog.text:
         pytest.fail("The token appeared after the one-time screen or in a log.")
@@ -93,7 +139,7 @@ def test_edit_token_with_confirmation(
                 store.revoke(view)
             screen.step("yes" + ENTER, STALE)
         else:
-            screen.step("yes" + ENTER, "Waiting for the first sign-in")
+            screen.step("no" + ENTER + " Yes " + ENTER, "Waiting for the first sign-in")
             with pytest.raises(TokenRejectedError):
                 store.check(issued.text)
             screen.step(ESC, "Last used")
@@ -112,10 +158,17 @@ def test_edit_token_with_confirmation(
 def test_an_unreadable_token_store_has_a_way_back(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     folder = tmp_path / ".legion/service"
     folder.mkdir(parents=True)
-    (folder / "dashboard.sqlite").write_text("not a database", encoding="utf-8")
-    with terminal(monkeypatch, ESC, columns=100) as output:
-        AuthorizationPage(TokenStore(tmp_path), color=False).show()
-    assert UNAVAILABLE in output.getvalue()
+    database = folder / "dashboard.sqlite"
+    database.write_text("not a database", encoding="utf-8")
+
+    def act(screen: Screen) -> None:
+        screen.see(UNAVAILABLE)
+        database.unlink()
+        screen.see("No tokens yet.")
+        assert UNAVAILABLE not in "\n".join(shown(screen.output.getvalue(), 100, 60))
+        screen.press(ESC)
+
+    drive(monkeypatch, tmp_path, act, open_page=AuthorizationPage(TokenStore(tmp_path), color=False).show)
 
 
 def test_the_token_is_reachable_in_a_narrow_terminal(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
@@ -126,8 +179,11 @@ def test_the_token_is_reachable_in_a_narrow_terminal(monkeypatch: pytest.MonkeyP
         screen.step(ENTER, "Name")
         screen.step("Phone" + ENTER, "Create")
         screen.step(DOWN + ENTER, "Waiting for the first sign-in")
-        size[:] = [30, 8]
-        scroll_to(screen, size, lambda text: _KEY.search(text) is not None, "the whole token")
+        mark = len(screen.output.getvalue())
+        size[:] = [48, 12]
+        eventually(lambda: len(screen.output.getvalue()) > mark, "a narrow redraw", timeout=6)
+        screen.press("\x1b[6~")
+        eventually(lambda: any(_KEY.fullmatch(line) for line in shown(screen.output.getvalue(), *size)), "the unindented token on its own line", timeout=6)
         screen.press(ESC + ESC)
 
     drive(monkeypatch, tmp_path, act, size=size, open_page=AuthorizationPage(TokenStore(tmp_path), color=False).show)
