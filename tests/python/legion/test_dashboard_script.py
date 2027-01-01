@@ -3119,7 +3119,8 @@ def test_signing_in_again_does_not_wait_for_an_answer_still_on_its_way(tmp_path:
     home.guardian("River")
     launch = home.launch("river", "Requests")
     home.handoff(launch.session_id, "- Merge the form\n  Answers: Done | Not now")
-    reading = browser_read(home) | {"token": {"name": "My phone", "right": "read and answer"}}
+    reading = browser_read(home)
+    reading["token"] = {"name": "My phone", "right": "read and answer"}
     reading["display"].pop("answers_unavailable")
     answer = f"answer:{reading['data']['needs'][0]['id']}/0"
     assert opened(tmp_path, stored=SIGNED, outside=True, answer=reading, pressAnswer=answer, signBack=TOKEN)["signedBack"]
