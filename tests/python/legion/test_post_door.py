@@ -1987,7 +1987,7 @@ def test_dashboard_answer_follows_the_question_and_first_reply(tmp_path: Path, c
     if scheme:
         read_only = tokens.create("Reader", "read")
         reading = answer_view(client, view | {"Authorization": f"Bearer {read_only.text}"})
-        assert identifier not in reading["display"].get("needs", {})
+        assert reading["display"]["needs"][identifier]["sent"] == {"answer": "Done", "state": "new"}
     client.post(f"{LETTERS}/{letter.letter_id}/take", headers=proof(launch)).raise_for_status()
     assert shown()["sent"] == {"answer": "Done", "state": "taken"}
     client.post(f"{LETTERS}/{letter.letter_id}/done", headers=proof(launch), json={"note": "Read"}).raise_for_status()

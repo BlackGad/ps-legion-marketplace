@@ -423,11 +423,10 @@ class DashboardDoor:
         display = {"known": reading.data.known, "work": browser_work(reading.data), "roles": ROLES, "guardian_repairs": repairs, "quiet": sorted(quiet_ids(reading.data))}
         display["overview"] = browser_overview(WorkCells(reading.data))
         sent: dict[str, SentAnswer] | None = None
-        may_answer = token is None or token.right == "read and answer"
-        if may_answer and self.answers is not None:
+        if self.answers is not None:
             with suppress(PostError):  # Needs you is still available when Post is stopped.
                 sent = self.answers.sent(need.id for need in reading.data.needs if need.answers)
-        if may_answer and sent is None:
+        if sent is None:
             display["answers_unavailable"] = True
         display["needs"] = {
             need.id: {"sent": {"answer": reply.answer, "state": reply.state}} for need in reading.data.needs if sent and (reply := sent.get(need.id)) and reply.current(need.confirmed.timestamp())

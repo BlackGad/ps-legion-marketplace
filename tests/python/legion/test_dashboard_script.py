@@ -91,6 +91,7 @@ dialog.open = false;
 dialog.showModal = () => { dialog.open = true; };
 dialog.close = () => { dialog.open = false; };
 dialog.getBoundingClientRect = () => ({left:10, top:10, right:100, bottom:100});
+let signedBack;
 const signNodes = Object.fromEntries(["#signin", "#token", "#sign-in", "#sign-error", "#sign-warning", "#signed", "#signed-name", "#sign-out"]
   .map(name => [name, {hidden:true, value:"", textContent:""}]));
 // As in a browser, only a visible, enabled field takes the keyboard, and disabling it takes the keyboard away.
@@ -329,6 +330,13 @@ process.once("beforeExit", async () => {
   for (const id of scenario.click) made.findLast(node => node.dataset.id === id).onclick({preventDefault() {}});
   if (scenario.pressAnswer) {
     const sending = find(scenario.pressAnswer).onclick();
+    if (scenario.signBack) {
+      signNodes["#sign-out"].onclick();
+      signNodes["#token"].value = scenario.signBack;
+      signNodes["#sign-in"].onclick();
+      for (let turn = 0; turn < 5; turn++) await new Promise(resolve => setImmediate(resolve));
+      signedBack = signNodes["#signin"].hidden && !signNodes["#signed"].hidden;
+    }
     disabledAnswers = made.slice(shown).filter(node => node.tag === "button" && node.parentElement.className === "answers").map(node => node.disabled);
     scenario.holdReads = true;
     releaseAnswer();
@@ -578,7 +586,7 @@ process.on("exit", () => {
     fileRows: made.filter(node => String(node.dataset.id).startsWith("detail:file:")).map(node => node.className), clicked, actions, focused: focused.at(-1) ?? null,
     reopened: scenario.reopened, answerRequest, disabledAnswers, answerNoticeBeforeRead,
     answerGroups: made.slice(shown).filter(node => node.className === "answers" && node.attributes.role === "group").map(node => node.attributes["aria-label"])};
-  console.log(JSON.stringify({...drawn, ...left, status: status.textContent, stored: Object.fromEntries(stored), requests}));
+  console.log(JSON.stringify({...drawn, ...left, status: status.textContent, stored: Object.fromEntries(stored), requests, signedBack}));
 });
 """
 NODE = shutil.which("node")  # Found before a test hides the PATH.
@@ -3019,7 +3027,11 @@ def test_dashboard_offers_answers_in_the_row_and_details_without_signing_in_agai
     assert "Answer in your Guardian's chat or in a channel that takes orders." in local["texts"]
     read_only = reading | {"token": {"name": "My phone", "right": "read"}}
     can_answer = reading | {"token": {"name": "My phone", "right": "read and answer"}}
+    answered = read_only | {"display": reading["display"] | {"needs": {question["id"]: {"sent": {"answer": "Done", "state": "taken"}}}}}
     click = ("need:" + question["id"],)
+    away = opened(tmp_path, stored=SIGNED, answer=answered, outside=True, click=click)
+    assert away["texts"].count("✓ Done") == away["texts"].count("River has read it and goes on.") == 2
+    assert not any(text.startswith("This token may only read.") for text in away["texts"])
     away = opened(tmp_path, stored=SIGNED, answer=read_only, then=can_answer, outside=True, click=click)
     assert away["answerGroups"] == local["answerGroups"]
     away = opened(tmp_path, stored=SIGNED, answer=can_answer, then=read_only, outside=True, click=click)
@@ -3086,7 +3098,7 @@ def test_dashboard_shows_the_answer_result(tmp_path: Path, status: int | str, af
     assert [path for path, _ in result["requests"]].count("/dashboard/view") == 2
     if status in {409, "lost"} and after == "new":
         assert result["answerNoticeBeforeRead"] == message
-        assert result["notice"] == ""
+        assert result["notice"] == (message if status == 409 else "")
         assert ["span", "said", "✓ Done"] in result["detailNodes"]
     elif after in {"reasked", "removed", "back"}:
         assert result["answerNoticeBeforeRead"] == message
@@ -3099,6 +3111,18 @@ def test_dashboard_shows_the_answer_result(tmp_path: Path, status: int | str, af
         assert result["detailTitle"] == "Merge the revised form"
     if status == 204:
         assert ["span", "said", "✓ Done"] in result["detailNodes"]
+
+
+@pytest.mark.integration
+def test_signing_in_again_does_not_wait_for_an_answer_still_on_its_way(tmp_path: Path) -> None:
+    home = DashboardHome(tmp_path)
+    home.guardian("River")
+    launch = home.launch("river", "Requests")
+    home.handoff(launch.session_id, "- Merge the form\n  Answers: Done | Not now")
+    reading = browser_read(home) | {"token": {"name": "My phone", "right": "read and answer"}}
+    reading["display"].pop("answers_unavailable")
+    answer = f"answer:{reading['data']['needs'][0]['id']}/0"
+    assert opened(tmp_path, stored=SIGNED, outside=True, answer=reading, pressAnswer=answer, signBack=TOKEN)["signedBack"]
 
 
 @pytest.mark.integration

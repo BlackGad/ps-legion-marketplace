@@ -91,6 +91,7 @@ function endSignIn(error, keepToken = false) {
   packSearch.hidden = rangeEditor.hidden = true;
   [openQuota, quotaDue, quotaFailed] = [null, 0, false];
   answerNotice = canAnswer = answersUnavailable = undefined;
+  sendingAnswers.clear();
   changedAnswers.clear();
   replacedAnswers.clear();
   setStatus("");
@@ -728,16 +729,16 @@ function needAnswers(parent, need, inPanel = false) {
   const reply = overviewNeeds?.[need.id]?.sent;
   if (!need.answers?.length) {
     element("span", row, "Answer in your Guardian's chat or in a channel that takes orders.", "note");
-  } else if (!canAnswer) {
-    element("span", row, "This token may only read. Answer in your Guardian's chat or in a channel that takes orders.", "note");
-  } else if (answersUnavailable) {
-    element("span", row, "Legion cannot read your answers right now.", "note");
   } else if (reply) {
     const name = guardian(need.guardian);
     row.setAttribute("role", "status");
     element("span", row, "✓ " + reply.answer, "said");
     element("span", row, reply.state !== "new" ? name + " has read it and goes on." : need.chat_closed
       ? "Sent. " + name + " reads it when its window is open again." : "Sent to " + name, "note");
+  } else if (!canAnswer) {
+    element("span", row, "This token may only read. Answer in your Guardian's chat or in a channel that takes orders.", "note");
+  } else if (answersUnavailable) {
+    element("span", row, "Legion cannot read your answers right now.", "note");
   } else {
     row.setAttribute("role", "group");
     row.setAttribute("aria-label", need.text);
@@ -766,16 +767,18 @@ async function sendAnswer(need, number) {
     else if (reply.status === 409) {
       const first = await reply.json();
       if (opening !== attempt) return;
-      answerNotice = {need, text:"Another answer was sent first. Nothing more was sent. ✓ " + first.answer};
+      answerNotice = {need, refused:true, text:"Another answer was sent first. Nothing more was sent. ✓ " + first.answer};
     } else if (reply.status !== 204) throw new Error();
   } catch {
     const text = reply ? "The answer could not be sent. Try again." : "Legion does not know yet whether the answer was sent.";
     if (opening === attempt) answerNotice = {need, text, postStopped:reply?.status === 503};
   } finally {
-    sendingAnswers.delete(need.id);
-    setNotice();
-    previous = undefined;
-    navigate();
+    if (opening === attempt) {
+      sendingAnswers.delete(need.id);
+      setNotice();
+      previous = undefined;
+      navigate();
+    }
   }
 }
 
@@ -2214,9 +2217,9 @@ async function read() {
     answersUnavailable = answer.display.answers_unavailable;
     canAnswer = !outside || answer.token?.right === "read and answer";
     if (answerNotice) {
-      const {need, postStopped} = answerNotice;
+      const {need, postStopped, refused} = answerNotice;
       const latest = answer.data.needs.find(question => question.id === need.id);
-      if (!canAnswer || latest?.confirmed !== need.confirmed || answer.display.needs?.[need.id]?.sent || (postStopped && !answersUnavailable)) {
+      if (!canAnswer || latest?.confirmed !== need.confirmed || (answer.display.needs?.[need.id]?.sent && !refused) || (postStopped && !answersUnavailable)) {
         answerNotice = null;
         setNotice();
       }
