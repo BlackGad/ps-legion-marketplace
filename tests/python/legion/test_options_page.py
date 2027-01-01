@@ -205,7 +205,15 @@ def test_options_refuses_an_invalid_service_port(monkeypatch: pytest.MonkeyPatch
     assert not settings_path(tmp_path).exists()
 
 
-@pytest.mark.parametrize(("typed", "saved"), [("  https://pc.example.net/dashboard  ", "https://pc.example.net"), ("http://pc.example.net:8080/", "http://pc.example.net:8080")])
+@pytest.mark.parametrize(
+    ("typed", "saved"),
+    [
+        ("  https://pc.example.net/dashboard  ", "https://pc.example.net"),
+        ("http://pc.example.net:8080/", "http://pc.example.net:8080"),
+        ("https://my-host.example.net:1", "https://my-host.example.net:1"),
+        ("https://[2001:db8::1]:65535/dashboard", "https://[2001:db8::1]:65535"),
+    ],
+)
 def test_options_sets_and_clears_the_dashboard_address(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, typed: str, saved: str) -> None:
     restart = Mock()
     monkeypatch.setattr(HostCommands, "restart_port", restart)
@@ -232,6 +240,14 @@ def test_options_sets_and_clears_the_dashboard_address(monkeypatch: pytest.Monke
         "https://pc.example.net/dashboard?code=example",
         "https://pc.example.net/dashboard#example",
         "https://name@pc.example.net",
+        "https://my_host_1",
+        "https://.",
+        "https://---",
+        "https://-pc.example.net",
+        "https://pc-.example.net",
+        "https://pc..example.net",
+        "https://[...]",
+        "https://pc.example.net:0",
         "https://pc.example.net:65536",
         "https://pc.example.net/other",
     ],

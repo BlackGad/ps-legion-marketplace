@@ -905,7 +905,7 @@ The owner changes the menu on the page of the channel. It belongs to the channel
 - A choice written before its topic changed is refused. The answer goes out only while that topic is unchanged and the channel still has its menu. Otherwise it is dropped. A reply to an answer is an ordinary message.
 - Status, Limits and Inbox answer with short Markdown for chat. The answer leaves out paths, commands to type and technical errors.
 - Dashboard uses the current Address for other devices under Options → Service. It sends a bare link ending in `/dashboard`, or gives the settings location when the address is empty.
-- The default descriptions are “How Legion is doing”, “What is left on each account” and “Letters that wait”. A Message description starts with its prepared text. A description that matches the default follows it when it changes.
+- The default descriptions are “How Legion is doing”, “What is left on each account”, “Letters that wait” and “Open the dashboard”. A Message description starts with its prepared text. A description that matches the default follows it when it changes.
 - Legion reads the answers one after another. Those that still wait when the service stops are dropped.
 - A Message item without a prepared text sends the command itself. The prepared text is always text, also when it is a command such as `/status`.
 - For a Guardian, a message counts the same as text that the owner types in that topic, not more.

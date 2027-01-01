@@ -1,6 +1,7 @@
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass
+from ipaddress import IPv6Address
 from typing import (
     Annotated,
     Literal,
@@ -10,7 +11,6 @@ from typing import (
     Union,
     cast,
 )
-from urllib.parse import urlsplit
 
 from pydantic import (
     AfterValidator,
@@ -43,14 +43,17 @@ def parse_dashboard_address(value: str | None) -> str | None:
     address = value.strip() if value is not None else ""
     if not address:
         return None
-    if re.fullmatch(r"(?i:https?)://(?:[\w.-]+|\[[A-Fa-f0-9:.]+\])(?::[0-9]+)?(?:/dashboard|/)?", address):
+    label = r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
+    match = re.fullmatch(rf"((?ai:https?))://({label}(?:\.{label})*|\[([A-Fa-f0-9:.]+)\])(:[0-9]+)?(?:/dashboard|/)?", address)
+    if match:
+        scheme, host, ipv6, port = match.groups()
         try:
-            url = urlsplit(address)
-            _ = url.port  # Check the port range before using the authority unchanged.
+            if ipv6:
+                IPv6Address(ipv6)
+            if port is None or 1 <= int(port[1:]) <= 65535:
+                return f"{scheme.lower()}://{host}{port or ''}"
         except ValueError:
             pass
-        else:
-            return f"{url.scheme}://{url.netloc}"
     raise ValueError(DASHBOARD_ADDRESS_INPUT)
 
 
