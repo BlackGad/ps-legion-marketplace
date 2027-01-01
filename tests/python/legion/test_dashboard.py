@@ -1571,11 +1571,13 @@ def test_a_long_run_shows_its_plan_on_narrow_cards_and_in_the_browser(place: Das
     assert any("■ Receipts" in line for line in lines)
 
 
-@pytest.mark.parametrize(("run_state", "badge", "model"), [("running", "Running", None), ("done", "Finished", "fixture-5.6")])
+@pytest.mark.parametrize(("run_state", "badge", "model"), [("running", "Running", None), ("done", "Finished", "fixture-5.6"), ("failed", "Failed", None)])
 def test_terminal_run_detail_puts_description_first_and_shows_lifecycle(place: DashboardHome, run_state: str, badge: str, model: str | None) -> None:
     place.guardian("River")
     shop = place.project("shop")
     place.run("form", "river", shop, "Build the form", state=run_state, model=model, expected=5)
+    if run_state == "failed":
+        place.change("UPDATE dispatches SET started_at = NULL WHERE id = 'form'")
     source = report(place, project=shop)
     view = source.view(source.read())
     row = next(row for piece in view.pieces if isinstance(piece, BoxGrid) for column in piece.columns for box in column for row in box.rows if row.id == "run:form")
@@ -1584,10 +1586,10 @@ def test_terminal_run_detail_puts_description_first_and_shows_lifecycle(place: D
     words = [model or "Default of the account", badge, "Build the form", "Customers need it.", "Progress", "Given to codex-a", "Guardian", "Belongs to"]
     positions = [panel.index(word) for word in words]
     assert positions == sorted(positions)
-    if run_state == "done":
+    if run_state != "running":
         assert "Took " in panel
         assert " · 5 expected" in panel
-        assert "River reads the result · next" in panel
+        assert ("River reads the result · next" in panel) is (run_state == "done")
         assert "Expected end" not in panel
     else:
         assert "Running since" in panel
@@ -1841,7 +1843,7 @@ def test_current_milestone_prefers_latest_linked_activity_then_the_leading_goal(
         if active_goal:
             write_tasks(shop / f".legion/state/goals/{GOAL}/milestones/{MILESTONE}", GOAL, MILESTONE, [("1", "Payment form", "active", None)])
             place.run("payment", "river", shop, "Payment form", minutes=5, state="done", task_key=f"{MILESTONE}/1")
-        place.run("guide", "river", shop, "Check the guide", minutes=10 if state != "running" else 0, task_key=f"{separate}/1", state="done" if state == "closed" else state)
+        place.run("guide", "river", shop, "Check the guide", minutes=10, task_key=f"{separate}/1", state="done" if state == "closed" else state)
         if state in ("done", "closed"):
             place.change("UPDATE dispatches SET ended_at = started_at + 600 WHERE id = ?", "guide")
         if state == "closed":
@@ -1870,6 +1872,23 @@ def test_current_milestone_prefers_latest_linked_activity_then_the_leading_goal(
     terminal = drawn(report(place, project=shop))
     assert title in terminal
     assert ("1 more in work" in terminal) == active_goal
+
+
+def test_current_milestone_uses_only_the_newest_hundred_closed_runs(place: DashboardHome) -> None:
+    shop = place.project("shop", "Shop goal", "Payment")
+    milestone = "20260501-110000-a003"
+    folder = shop / f".legion/state/goals/{GOAL}/milestones/{milestone}"
+    write_json(folder / "milestone.json", item(milestone, "Publish the guide", "active", goalId=GOAL))
+    write_tasks(folder, GOAL, milestone, [("1", "Check the guide", "active", None)])
+    place.run("guide", "river", shop, "Check the guide", minutes=3 * 24 * 60, state="done", task_key=f"{milestone}/1")
+    for index in range(99):
+        place.run(f"other-{index}", "river", shop, "Other work", state="done")
+    place.change("UPDATE dispatches SET closed_at = ended_at")
+    assert project(read(place), "shop").milestone == "Publish the guide"
+
+    place.run("latest", "river", shop, "Latest work", state="done")
+    place.change("UPDATE dispatches SET closed_at = ended_at WHERE id = 'latest'")
+    assert project(read(place), "shop").milestone == "Payment"
 
 
 @pytest.mark.parametrize("other_milestone", [False, True])
@@ -2037,6 +2056,24 @@ def test_a_damaged_run_is_named_and_counts_nowhere(place: DashboardHome, stateme
     assert "Not known" in text
     assert "Quiet" not in text
     assert "1 running" in text
+
+
+@pytest.mark.parametrize(
+    "statement",
+    [
+        "UPDATE dispatches SET closed_at = ended_at, request = '{}' WHERE id = 'broken'",
+        "UPDATE dispatches SET closed_at = ended_at, request = json_set(request, '$.expected_minutes', 'ten') WHERE id = 'broken'",
+    ],
+)
+def test_a_damaged_closed_run_leaves_the_project_quiet(place: DashboardHome, statement: str) -> None:
+    shop = place.project("shop")
+    place.run("broken", "river", shop, "Old work", state="done", task_key=f"{MILESTONE}/1")
+    place.change(statement)
+    data = read(place)
+
+    assert data.runs == []
+    assert data.problems == []
+    assert project(data, "shop").under_work is False
 
 
 def test_a_damaged_run_of_another_project_does_not_reach_the_takeover_brief(place: DashboardHome) -> None:

@@ -1501,23 +1501,25 @@ def test_a_project_run_panel_reads_its_milestone_while_open(tmp_path: Path, clos
 
 @pytest.mark.integration
 @pytest.mark.parametrize(
-    ("state", "options", "badge", "color", "active", "ended"),
+    ("state", "options", "badge", "color", "active", "ended", "started"),
     [
-        ("running", {}, "Running", "running", True, False),
-        ("running", {"minutes": 6}, "Overdue !", "low", True, False),
-        ("starting", {"minutes": 6}, "Did not start", "low", False, False),
-        ("running", {"watched": False}, "No watcher", "low", False, False),
-        ("done", {"model": "fixture-5.6"}, "Finished", "done", False, True),
-        ("failed", {}, "Failed", "danger", False, True),
-        ("stopped", {}, "Stopped", "low", False, True),
-        ("lost", {}, "Lost", "danger", False, True),
+        ("running", {}, "Running", "running", True, False, True),
+        ("running", {"minutes": 6}, "Overdue !", "low", True, False, True),
+        ("starting", {"minutes": 6}, "Did not start", "low", False, False, False),
+        ("running", {"watched": False}, "No watcher", "low", False, False, True),
+        ("done", {"model": "fixture-5.6"}, "Finished", "done", False, True, True),
+        ("failed", {}, "Failed", "danger", False, True, False),
+        ("stopped", {}, "Stopped", "low", False, True, True),
+        ("lost", {}, "Lost", "danger", False, True, True),
     ],
 )
-def test_run_detail_shows_model_and_the_lifecycle_for_its_state(tmp_path: Path, state: str, options: dict, badge: str, color: str, active: bool, ended: bool) -> None:
+def test_run_detail_shows_model_and_the_lifecycle_for_its_state(tmp_path: Path, state: str, options: dict, badge: str, color: str, active: bool, ended: bool, started: bool) -> None:
     place = DashboardHome(tmp_path)
     place.guardian("River")
     shop = place.project("shop")
     place.run("form", "river", shop, "Build the form", state=state, expected=5, **options)
+    if ended and not started:
+        place.change("UPDATE dispatches SET started_at = NULL WHERE id = 'form'")
     key = repo_key(shop)
     result = opened(
         tmp_path,
@@ -1530,7 +1532,9 @@ def test_run_detail_shows_model_and_the_lifecycle_for_its_state(tmp_path: Path, 
     assert ["span", f"pill {color}", badge] in nodes
     assert any(style == f"bar {color}" for _, style, _ in nodes) is active
     assert (["span", "", "Expected end"] in nodes) is active
-    assert (["span", "", "River reads the result"] in nodes) is ended
+    assert (["span", "", "River reads the result"] in nodes) is (ended and started)
+    if ended and state != "done":
+        assert ["li", f"past {color}", None] in nodes
 
 
 @pytest.mark.integration

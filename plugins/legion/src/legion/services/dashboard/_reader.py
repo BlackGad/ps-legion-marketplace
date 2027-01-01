@@ -224,7 +224,7 @@ class DashboardReader:
     def _runs(self) -> list[DashboardRun] | None:
         damaged: list[str] = []
         try:
-            dispatches = read_dispatches(self.stores.home, include_finished=True, include_recently_closed=True, busy_seconds=1, damaged=damaged)
+            dispatches = read_dispatches(self.stores.home, include_finished=True, include_closed=True, busy_seconds=1, damaged=damaged)
         except (DispatchError, OSError, ValueError) as error:
             self._error("runs", str(error))
             return None
@@ -233,10 +233,13 @@ class DashboardReader:
         runs = []
         for run in dispatches:
             self.launched[run.id] = run.launch_id
+            closed = run.closed_at is not None
+            if closed and run.state in ("starting", "running"):
+                damaged.append(run.id)
+                continue
             try:
-                closed = run.closed_at is not None
-                if (closed and run.state in ("starting", "running")) or (run.repo is not None and not run.repo.is_absolute()):
-                    raise ValueError("a run that is open and closed, or a project without its full path")
+                if run.repo is not None and not run.repo.is_absolute():
+                    raise ValueError("a project without its full path")
                 if closed and (not run.task_key or run.repo is None):
                     continue
                 (self.closed_activity if closed else runs).append(
@@ -259,7 +262,8 @@ class DashboardReader:
                     )
                 )
             except (OSError, OverflowError, TypeError, ValueError):
-                damaged.append(run.id)
+                if not closed or run.ended_at is None:
+                    damaged.append(run.id)
         for identifier in damaged:
             self._problem("runs", f"The record of run {identifier} is damaged")
         return runs
@@ -466,7 +470,7 @@ class DashboardReader:
         linked = {
             f"{item.id}/{task.id}": item for item in milestones if item.goal_id not in closed and item.status not in ("done", "dropped") and occurrences[item.id] == 1 for task in item.tasks or []
         }
-        recent = sorted(runs, key=lambda item: item.ended or item.started or item.requested, reverse=True)
+        recent = sorted(runs, key=lambda item: (item.state in UNDER_WORK, item.ended or item.started or item.requested), reverse=True)
         return [(run, linked[run.task_key]) for run in recent if run.task_key is not None and run.task_key in linked]
 
     def _goals_in_work(self, goals: list[Goal], running: list[Milestone]) -> list[tuple[Goal, Milestone | None]]:

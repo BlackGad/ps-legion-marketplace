@@ -468,7 +468,8 @@ class WorkCells:
             lines.append(Cell(f"{'◉' if item.started or active else '○'}  {word} · {when}", role=start_role))
         if item.ended:
             lines.append(Cell(f"●  {badge.text} · {_clock(item.ended, now)}", role=badge.role))
-            lines.append(Cell(f"○  {guardian.text} reads the result · next", role="muted"))
+            if item.started:
+                lines.append(Cell(f"○  {guardian.text} reads the result · next", role="muted"))
         elif active and expected:
             end = began + timedelta(minutes=expected)
             lines.append(Cell(f"○  Expected end · {_clock(end, now)}", role="muted"))

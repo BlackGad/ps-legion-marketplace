@@ -684,8 +684,8 @@ function runPanel(item) {
   }
   const guardianName = guardian(item.guardian);
   if (item.ended) {
-    timeline(line, badge, date(item.ended), "past", badgeColor);
-    timeline(line, guardianName + " reads the result", "next", "");
+    timeline(line, badge, date(item.ended), "past", badgeColor).className = "past " + badgeColor;
+    if (item.started) timeline(line, guardianName + " reads the result", "next", "");
   } else if (running && expected) {
     timeline(line, "Expected end", date(Date.parse(item.started || item.requested) + expected * 60000), "");
   }

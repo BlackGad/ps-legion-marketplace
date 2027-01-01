@@ -231,7 +231,8 @@ dialog::backdrop { background:transparent }
 #close:focus:not(:focus-visible) { outline:none }
 #close { float:right; width:26px; text-align:center; color:var(--muted); font-size:18px }
 h3 { margin:2px 0; font-size:18px; font-weight:600; color:var(--text) }
-.task-head { display:flex; align-items:center; gap:10px; padding-right:34px; font-size:13px; font-weight:600; color:var(--muted) }
+.task-head { display:flex; flex-wrap:wrap; align-items:center; gap:10px; padding-right:34px; font-size:13px; font-weight:600; color:var(--muted) }
+.task-head > :first-child { white-space:nowrap }
 .task-head .pill { margin-left:auto }
 .new h3 { font-size:22px; line-height:1.25; margin:12px 0 0; color:var(--hint) }
 .task-head .model { color:var(--text); font-weight:400 }
@@ -257,6 +258,8 @@ li.past { border-color:var(--step-line) }
 li:last-child { border-color:transparent; padding-bottom:0 }
 li::before { content:""; position:absolute; left:-7px; top:4px; width:12px; height:12px; border-radius:50%; background:var(--background); border:2px solid var(--step-next); box-sizing:border-box }
 li.past::before { background:var(--step-done); border-color:var(--step-done) }
+.new li.past:is(.low, .danger)::before { background:currentColor; border-color:currentColor }
+.new li.past:is(.low, .danger) > .split > :first-child { color:inherit }
 li.current::before { background:var(--running); border-color:var(--running); box-shadow:0 0 0 4px color-mix(in srgb,var(--running) 20%,transparent) }
 li.current.low::before { background:var(--low); border-color:var(--low); box-shadow:0 0 0 4px color-mix(in srgb,var(--low) 20%,transparent) }
 :is(main,dialog) li .row { padding-block:3px; font-size:13.5px }

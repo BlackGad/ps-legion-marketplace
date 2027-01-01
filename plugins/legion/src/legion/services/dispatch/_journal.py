@@ -111,14 +111,14 @@ def _utc_timestamp(value: float | None) -> str | None:
     return datetime.fromtimestamp(value, UTC).isoformat().replace("+00:00", "Z") if value is not None else None
 
 
-# A damaged row fails the read, unless `damaged` collects the IDs of such rows.
+# A damaged row fails the read, unless `damaged` collects IDs and skips damaged closed history.
 def read_dispatches(
     home: Path,
     *,
     repo: Path | None = None,
     include_finished: bool = False,
     include_update_stopped: bool = False,
-    include_recently_closed: bool = False,
+    include_closed: bool = False,
     busy_seconds: float = BUSY_SECONDS,
     damaged: list[str] | None = None,
 ) -> list[Dispatch]:
@@ -129,10 +129,11 @@ def read_dispatches(
     if include_update_stopped:
         query += " OR (state = 'stopped' AND reason LIKE ? || '%')"
         parameters = (UPDATE_FORCE_STOP,)
-    if include_recently_closed:
-        now = time.time()
-        query += " OR (closed_at IS NOT NULL AND ended_at BETWEEN ? AND ?)"
-        parameters += (now - _RECENT_CLOSED_SECONDS, now)
+    if include_closed:
+        query += """ OR id IN (
+            SELECT id FROM dispatches WHERE closed_at IS NOT NULL AND ended_at IS NOT NULL AND state NOT IN ('starting', 'running')
+            ORDER BY ended_at DESC, requested_at, id LIMIT 100
+        )"""
     return _query_dispatches(home, repo, query + " ORDER BY requested_at, id", parameters, busy_seconds=busy_seconds, damaged=damaged)
 
 
@@ -182,10 +183,11 @@ def _dispatches_for_repo(rows: sqlite3.Cursor, repo: Path | None, path: Path, li
     for row in rows:
         try:
             dispatch = _dispatch(row, repository)
-        except (AttributeError, KeyError, TypeError, ValueError, OverflowError, RecursionError) as error:
+        except (AttributeError, KeyError, OSError, TypeError, ValueError, OverflowError, RecursionError) as error:
             if damaged is None:
                 raise DispatchError(UNREADABLE.format(path)) from error
-            damaged.append(str(row["id"]))
+            if row["closed_at"] is None or row["ended_at"] is None or row["state"] in ("starting", "running"):
+                damaged.append(str(row["id"]))
             continue
         if dispatch is not None:
             dispatches.append(dispatch)
