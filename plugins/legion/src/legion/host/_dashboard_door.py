@@ -90,6 +90,8 @@ from legion.services.post.letters import InboxListing, OwnerAnswers, PostError
 from legion.services.stores import Stores
 
 ASSETS = files("legion.host")
+SCRIPT_PARTS = ("base", "text", "open", "overview", "lists", "files", "menu", "service")
+SCRIPT = "\n".join(ASSETS.joinpath("dashboard", f"{part}.js").read_text("utf-8") for part in SCRIPT_PARTS)  # file-ok: Legion's own package
 PALETTE = "".join(f"--{role}:{color};" for role, color in DASHBOARD_COLORS.items())
 LIMITS_TTL = 300
 _EMPTY_DISPLAY_VALUES = (None, "", [], {})
@@ -121,7 +123,7 @@ PAGE = (
     .read_text("utf-8")  # file-ok: Legion's own package
     .replace("{style}", ASSETS.joinpath("dashboard.css").read_text("utf-8"))  # file-ok: Legion's own package
     .replace("{palette}", PALETTE)
-    .replace("{script}", ASSETS.joinpath("dashboard.js").read_text("utf-8"))  # file-ok: Legion's own package
+    .replace("{script}", SCRIPT)
     .replace('"{resetCountdown}"', json.dumps(RESET_COUNTDOWN))
     .replace('["{resetUnits}"]', json.dumps([asdict(unit) for unit in RESET_UNITS]))
     .replace('"{limitsInterval}"', str(LIMITS_TTL * 1000))
