@@ -394,10 +394,14 @@ process.once("beforeExit", async () => {
       await settleHistory();
     } else if (action === "scroll-main") {
       mainNode.scrollTop = value;
+    } else if (action === "scroll-preview") {
+      shell.querySelector(".list-preview").scrollTop = value;
     } else if (action === "double-heading") {
       shell.querySelector(".list-preview").childNodes.find(node => node.tag === "h2").ondblclick();
     } else if (action === "resize") {
       body.clientWidth = value;
+      // A browser can blur the toggle when the phone layout hides it, before resize runs.
+      if (value <= 700 && page.activeElement.dataset.id === "large-view") page.activeElement = body;
       resize();
     } else if (action === "sign-out") {
       signNodes["#sign-out"].onclick();
@@ -429,6 +433,8 @@ process.once("beforeExit", async () => {
       dateEditing: [...dateEditors].map(([id, node]) => [find(id) === node, page.activeElement === node]),
       selection, listFilter, opened: addresses[0]?.source ?? null, focus: focused.at(-1) ?? null,
       historyIndex, mainScroll: mainNode.scrollTop, file: activeFile?.address ?? null,
+      previewScroll: shell.querySelector(".list-preview")?.scrollTop ?? null,
+      active: document.activeElement.dataset.id ?? null,
       large: bodyClasses.has("large-view"), largeLabel: find("large-view")?.getAttribute("aria-label") ?? null,
       largeFocused: document.activeElement.dataset.id === "large-view",
       notice: notice.textContent,
@@ -2099,6 +2105,19 @@ def test_both_views_show_pinned_by_name_then_the_rest_with_files(tmp_path: Path)
     assert "2 KB" in drawn_view(pack_detail)
     assert not any(path.startswith("/dashboard/file") for path, _ in result["requests"])
 
+    goal = f"{repo_key(shop)}/goals/goal:{GOAL}"
+    linked = opened(
+        tmp_path,
+        answer=reading,
+        stored=kept,
+        click=(f"pack:{address}/{PACK}",),
+        detailAnswer=browser_read(place, goal),
+        findSteps=[("open", "large-view"), ("open", f"artifact-user:{goal}"), ("settle-history", "")],
+    )
+    assert linked["findResults"][0]["large"]
+    assert linked["findResults"][-1]["large"] is False
+    assert linked["preview"] == "Spring shop"
+
 
 @pytest.mark.integration
 @pytest.mark.parametrize("owner", ["shop", "River"])
@@ -2709,8 +2728,10 @@ def test_large_view_returns_to_the_same_list_and_then_closes(tmp_path: Path) -> 
         findSteps=[
             ("open", "filter:older"),
             ("scroll-main", 240),
+            ("scroll-preview", 135),
             ("open", "large-view"),
             ("refresh", browser_read(place, selected)),
+            ("scroll-preview", 360),
             ("open", "large-view"),
             ("double-heading", ""),
             ("double-heading", ""),
@@ -2719,7 +2740,7 @@ def test_large_view_returns_to_the_same_list_and_then_closes(tmp_path: Path) -> 
             ("key", "Escape"),
         ],
     )
-    enter, refresh, leave, double_enter, double_leave, enter_again, escape, close = result["findResults"][2:]
+    _, _, _, enter, refresh, _, leave, double_enter, double_leave, enter_again, escape, close = result["findResults"]
     assert [step["large"] for step in (enter, refresh, leave, double_enter, double_leave, enter_again, escape, close)] == [
         True,
         True,
@@ -2735,6 +2756,7 @@ def test_large_view_returns_to_the_same_list_and_then_closes(tmp_path: Path) -> 
     assert all(step["largeFocused"] for step in (enter, refresh, leave))
     for step in (leave, double_leave, escape):
         assert (step["opened"], step["listFilter"], step["mainScroll"], step["preview"]) == (row, "older", 240, "Updated idea")
+        assert step["previewScroll"] == 135
     assert close["preview"] is None
     assert close["mainScroll"] == 240
 
@@ -2747,16 +2769,11 @@ def test_large_view_returns_to_the_same_list_and_then_closes(tmp_path: Path) -> 
         ("open", "all", None),
         ("sign-out", "", None),
         ("resize", 390, "Evidence"),
-        ("open", "other", "Other"),
     ],
 )
 def test_leaving_large_view_restores_the_page(tmp_path: Path, action: str, value: str | int, preview: str | None) -> None:
-    place, source, address, _, steps = artifact_page(tmp_path)
-    other = "20260501-100200-b002"
-    write_json(source.parent.parent / other / "index.json", {"title": "Other"})
+    place, _, address, _, steps = artifact_page(tmp_path)
     reading = browser_read(place, address)
-    if value == "other":
-        value = f"pack:{address}/{other}"
     steps_to_run = [("scroll-main", 240), ("open", "large-view"), ("scroll-main", 0), ("settle-history", ""), (action, value)]
     if action == "resize":
         steps_to_run.append(("double-heading", ""))
@@ -2765,6 +2782,8 @@ def test_leaving_large_view_restores_the_page(tmp_path: Path, action: str, value
     last = result["findResults"][-1]
     assert last["large"] is False
     assert last["preview"] == preview
+    if action == "resize":
+        assert last["active"] == "close-preview"
     if value != "all":
         assert last["mainScroll"] == 240
 

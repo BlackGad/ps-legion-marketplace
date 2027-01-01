@@ -305,10 +305,7 @@ function navigation(list, group) {
 function openDetail(address) {
   const before = readPlace(), nested = address.source.startsWith("detail:");
   setNotice("");
-  if (!nested) {
-    if (address.id !== addresses[0]?.id) setLarge(false);
-    addresses.length = 0;
-  }
+  if (!nested) addresses.length = 0;
   addresses.push(address);
   if (nested) panel.scrollTop = 0;
   drawPanel();
@@ -475,10 +472,11 @@ navEdge.onkeydown = event => {
 window.addEventListener("resize", () => {
   sizeNavigation();
   if (narrow()) {
-    const focusClose = scrollBeforeLarge && document.activeElement.dataset.id === "large-view";
+    const active = document.activeElement;
+    const focusClose = scrollBeforeLarge && (active === document.body || active.dataset.id === "large-view");
     setLarge(false);
     if (focusClose) find("close-preview")?.focus({preventScroll:true});
-  }
+  } else updateLargeStatus();
   if (data && narrow() !== folded) draw();
 });
 sizeNavigation();
@@ -1487,13 +1485,32 @@ function markLargeButton(node) {
   node.replaceChildren($(scrollBeforeLarge ? "#kind-smaller" : "#kind-larger").content.cloneNode(true));
 }
 
+function updateLargeStatus() {
+  if (!scrollBeforeLarge) return;
+  const status = $("#page-status");
+  const bottom = status.offsetHeight ? status.getBoundingClientRect().bottom : 0;
+  document.body.style.setProperty("--large-status-bottom", bottom + "px");
+}
+
 function setLarge(open) {
   if (open === Boolean(scrollBeforeLarge)) return;
   const preview = view.querySelector(".list-preview");
   if (open && (!preview || narrow())) return;
+  const blocks = open && preview.scrollTop > 0 ? [...preview.querySelectorAll(".file-content > .formatted-text > *")] : [];
+  const target = open && preview.dataset.target ? find(preview.dataset.target) : null;
+  const heading = target || blocks.length ? preview.querySelector("h2") : null;
+  const line = heading?.getBoundingClientRect().bottom;
+  const bounds = target?.getBoundingClientRect();
+  const reading = bounds && bounds.top >= line - 1 && bounds.bottom <= preview.getBoundingClientRect().bottom
+    ? target : blocks.find(block => block.getBoundingClientRect().bottom > line);
+  const before = reading && reading.getBoundingClientRect().top - line;
   if (open) scrollBeforeLarge = {preview:preview.scrollTop, main:main.scrollTop};
   document.body.classList.toggle("large-view", open);
-  if (!open) {
+  if (open) {
+    updateLargeStatus();
+    // Reflow can change the height of the content above the visible target or text.
+    if (reading) preview.scrollTop += reading.getBoundingClientRect().top - heading.getBoundingClientRect().bottom - before;
+  } else {
     if (preview) preview.scrollTop = scrollBeforeLarge.preview;
     main.scrollTop = scrollBeforeLarge.main;
     scrollBeforeLarge = undefined;
@@ -1559,7 +1576,7 @@ function drawListPreview(page, render, previousPreview = view.querySelector(".li
   preview.scrollTop = previewScroll;
   if (target && previousPreview?.dataset.target !== target) {
     const anchor = find(target);
-    if (anchor) preview.scrollTop = anchor.offsetTop;
+    if (anchor) preview.scrollTop = anchor.offsetTop - (narrow() ? 0 : heading.offsetHeight);
   }
   if (target) preview.dataset.target = target;
   return true;
@@ -2215,6 +2232,7 @@ function navigate() {
 function updatePanelStatus() {
   const text = [$("#status").textContent, $("#notice").textContent].filter(Boolean).join(" ");
   if ($("#panel-status").textContent !== text) $("#panel-status").textContent = text;
+  updateLargeStatus();
 }
 
 function setStatus(text) {
