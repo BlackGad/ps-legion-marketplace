@@ -91,6 +91,7 @@ dialog.open = false;
 dialog.showModal = () => { dialog.open = true; };
 dialog.close = () => { dialog.open = false; };
 dialog.getBoundingClientRect = () => ({left:10, top:10, right:100, bottom:100});
+let signedBack;
 const signNodes = Object.fromEntries(["#signin", "#token", "#sign-in", "#sign-error", "#sign-warning", "#signed", "#signed-name", "#sign-out"]
   .map(name => [name, {hidden:true, value:"", textContent:""}]));
 // As in a browser, only a visible, enabled field takes the keyboard, and disabling it takes the keyboard away.
@@ -247,7 +248,7 @@ globalThis.fetch = async (path, options) => {
     await new Promise(resolve => { releaseAnswer = resolve; });
     if (scenario.answerAfter) scenario.answer = scenario.answerAfter;
     if (scenario.answerStatus === "lost") throw new TypeError("Connection lost");
-    return {status:scenario.answerStatus, json:async () => ({answer:"Done"})};
+    return {status:scenario.answerStatus, headers:refusalHeaders, json:async () => ({answer:"Done"})};
   }
   if (path.startsWith("/dashboard/pin")) {
     pinRequests.push([path, options.method, options.referrerPolicy, options.body ?? null]);
@@ -329,6 +330,13 @@ process.once("beforeExit", async () => {
   for (const id of scenario.click) made.findLast(node => node.dataset.id === id).onclick({preventDefault() {}});
   if (scenario.pressAnswer) {
     const sending = find(scenario.pressAnswer).onclick();
+    if (scenario.signBack) {
+      signNodes["#sign-out"].onclick();
+      signNodes["#token"].value = scenario.signBack;
+      signNodes["#sign-in"].onclick();
+      for (let turn = 0; turn < 5; turn++) await new Promise(resolve => setImmediate(resolve));
+      signedBack = signNodes["#signin"].hidden && !signNodes["#signed"].hidden;
+    }
     disabledAnswers = made.slice(shown).filter(node => node.tag === "button" && node.parentElement.className === "answers").map(node => node.disabled);
     scenario.holdReads = true;
     releaseAnswer();
@@ -578,7 +586,7 @@ process.on("exit", () => {
     fileRows: made.filter(node => String(node.dataset.id).startsWith("detail:file:")).map(node => node.className), clicked, actions, focused: focused.at(-1) ?? null,
     reopened: scenario.reopened, answerRequest, disabledAnswers, answerNoticeBeforeRead,
     answerGroups: made.slice(shown).filter(node => node.className === "answers" && node.attributes.role === "group").map(node => node.attributes["aria-label"])};
-  console.log(JSON.stringify({...drawn, ...left, status: status.textContent, stored: Object.fromEntries(stored), requests}));
+  console.log(JSON.stringify({...drawn, ...left, status: status.textContent, stored: Object.fromEntries(stored), requests, signedBack}));
 });
 """
 NODE = shutil.which("node")  # Found before a test hides the PATH.
@@ -1826,7 +1834,7 @@ def test_the_browser_and_the_terminal_show_the_same_awkward_lines(tmp_path: Path
     old = place.chat("river", "Old", shop, minutes=20000)
     place.handoff(old.id, "- shop: An old question <https://example.com/old>", days=8)
     reading = browser_read(place)
-    reading["display"].pop("answers_unavailable")
+    reading["display"]["answers"] = {}
     needs = reading["data"]["needs"]
     stored = json.dumps({"key": "k", "by": "project", "selection": "all"})
     result = opened(Path(place.root), stored=stored, answer=reading, click=("needs-you", f"need:{needs[0]['id']}"))
@@ -3006,13 +3014,13 @@ def test_this_computer_opens_as_before_and_only_it_offers_stars(tmp_path: Path) 
 
 
 @pytest.mark.integration
-def test_dashboard_offers_answers_in_the_row_and_details_only_on_this_computer(tmp_path: Path) -> None:
+def test_dashboard_offers_answers_in_the_row_and_details_without_signing_in_again(tmp_path: Path) -> None:
     home = DashboardHome(tmp_path)
     home.guardian("River")
     launch = home.launch("river", "Requests")
     home.handoff(launch.session_id, "- Merge the form\n  All tests passed.\n  Answers: Done | Not now", "- Read the drawing")
     reading = browser_read(home)
-    reading["display"].pop("answers_unavailable")
+    reading["display"]["answers"] = {}
     question = next(need for need in reading["data"]["needs"] if need["answers"])
     tab = json.dumps({"key": "k", "selection": "all"})
     local = opened(tmp_path, stored=tab, answer=reading, click=("need:" + question["id"],))
@@ -3020,13 +3028,22 @@ def test_dashboard_offers_answers_in_the_row_and_details_only_on_this_computer(t
     assert local["texts"].count("Done") == 2
     assert local["answerGroups"] == ["Merge the form", "Merge the form"]
     assert "Answer in your Guardian's chat or in a channel that takes orders." in local["texts"]
-    reading["token"] = {"name": "My phone"}
-    away = opened(tmp_path, stored=tab, answer=reading, outside=True)
-    assert "Done" not in away["texts"]
-    assert "Answer in your Guardian's chat or in a channel that takes orders." in away["texts"]
+    read_only = reading | {"token": {"name": "My phone", "right": "read"}}
+    can_answer = reading | {"token": {"name": "My phone", "right": "read and answer"}}
+    answered = read_only | {"display": reading["display"] | {"answers": {question["id"]: {"answer": "Done", "state": "taken"}}}}
+    click = ("need:" + question["id"],)
+    away = opened(tmp_path, stored=SIGNED, answer=answered, outside=True, click=click)
+    assert away["texts"].count("✓ Done") == away["texts"].count("River has read it and goes on.") == 2
+    assert not any(text.startswith("This token may only read.") for text in away["texts"])
+    away = opened(tmp_path, stored=SIGNED, answer=read_only, then=can_answer, outside=True, click=click)
+    assert away["answerGroups"] == local["answerGroups"]
+    away = opened(tmp_path, stored=SIGNED, answer=can_answer, then=read_only, outside=True, click=click)
+    assert away["answerGroups"] == []
+    assert away["texts"].count("This token may only read. Answer in your Guardian's chat or in a channel that takes orders.") == 2
 
 
 @pytest.mark.integration
+@pytest.mark.parametrize("outside", [False, True])
 @pytest.mark.parametrize(
     ("status", "after", "message"),
     [
@@ -3035,24 +3052,27 @@ def test_dashboard_offers_answers_in_the_row_and_details_only_on_this_computer(t
         (204, "taken", "River has read it and goes on."),
         (204, "done", "River has read it and goes on."),
         (404, "changed", "The question has changed. Nothing was sent."),
+        (404, "reasked", "The question has changed. Nothing was sent."),
         (404, "gone", "This question is no longer there. Nothing was sent."),
         (409, "new", "Another answer was sent first. Nothing more was sent. ✓ Done"),
         (409, "removed", "Another answer was sent first. Nothing more was sent. ✓ Done"),
         ("lost", "new", "Legion does not know yet whether the answer was sent."),
         ("lost", "", "Legion does not know yet whether the answer was sent."),
         ("lost", "reasked", "Legion does not know yet whether the answer was sent."),
+        (503, "new", "The answer could not be sent. Try again."),
         (503, "", "The answer could not be sent. Try again."),
         (503, "back", "The answer could not be sent. Try again."),
+        (504, "new", "The answer could not be sent. Try again."),
     ],
 )
-def test_dashboard_shows_the_answer_result(tmp_path: Path, status: int | str, after: str, message: str) -> None:
+def test_dashboard_shows_the_answer_result(tmp_path: Path, status: int | str, after: str, message: str, outside: bool) -> None:
     home = DashboardHome(tmp_path)
     home.guardian("River")
     launch = home.launch("river", "Requests")
     question = "- Merge the form\n  Answers: Done | Not now"
     home.handoff(launch.session_id, question, days=1 if after == "reasked" else 0)
     reading = browser_read(home)
-    reading["display"].pop("answers_unavailable")
+    reading["display"]["answers"] = {}
     [need] = reading["data"]["needs"]
     identifier = need["id"]
     if after in {"changed", "gone", "removed"}:
@@ -3060,33 +3080,43 @@ def test_dashboard_shows_the_answer_result(tmp_path: Path, status: int | str, af
         home.handoff(launch.session_id, *revised)
     elif after == "reasked":
         home.handoff(launch.session_id, question)
+    if outside and isinstance(status, int) and 500 <= status < 600:
+        message = "Legion does not know yet whether the answer was sent."
     updated = browser_read(home)
     if status != 503 or after == "back":
-        updated["display"].pop("answers_unavailable")
+        updated["display"]["answers"] = {}
     if after in {"new", "closed", "taken", "done"}:
-        updated["display"]["needs"] = {identifier: {"sent": {"answer": "Done", "state": "new" if after == "closed" else after}}}
+        updated["display"]["answers"] = {identifier: {"answer": "Done", "state": "new" if after == "closed" else after}}
         updated["data"]["needs"][0]["chat_closed"] = after == "closed"
 
+    if outside:
+        reading["token"] = updated["token"] = {"name": "My phone", "right": "read and answer"}
     result = opened(
         tmp_path,
-        stored=json.dumps({"key": "k", "selection": "all"}),
+        stored=SIGNED if outside else json.dumps({"key": "k", "selection": "all"}),
+        outside=outside,
         answer=reading,
         click=("need:" + identifier,),
         pressAnswer=f"detail:answer:{identifier}/1",
         answerAfter=updated,
         answerStatus=status,
+        storeHeader="unavailable" if status == 503 and after == "new" else None,
     )
-    assert result["answerRequest"] == [f"/dashboard/answer?need={identifier.replace(':', '%3A')}&answer=1", "POST", "same-origin", None]
+    fields = urlencode({"need": identifier, "answer": "1", "confirmed": need["confirmed"]})
+    assert result["answerRequest"] == [f"/dashboard/answer?{fields}", "POST", "same-origin", None]
     assert result["disabledAnswers"] == [True] * 4
     assert [path for path, _ in result["requests"]].count("/dashboard/view") == 2
-    if status in {409, "lost"} and after == "new":
+    if status in {409, 503, 504, "lost"} and after == "new":
         assert result["answerNoticeBeforeRead"] == message
-        assert result["notice"] == ""
+        assert result["notice"] == (message if status == 409 else "")
         assert ["span", "said", "✓ Done"] in result["detailNodes"]
-    elif after in {"reasked", "removed", "back"}:
+    elif status == 404 and after == "reasked":
+        assert result["detailTitle"] == "Merge the form"
+        assert ["span", "changed", message] in result["detailNodes"]
+    elif after in {"reasked", "removed"} or (after == "back" and not outside):
         assert result["answerNoticeBeforeRead"] == message
         assert message not in result["notice"]
-    elif after in {"gone", ""}:
+    elif after in {"gone", "", "back"}:
         assert result["notice"] == message
     else:
         assert any(text == message for _, _, text in result["detailNodes"])
@@ -3097,18 +3127,30 @@ def test_dashboard_shows_the_answer_result(tmp_path: Path, status: int | str, af
 
 
 @pytest.mark.integration
+def test_signing_in_again_does_not_wait_for_an_answer_still_on_its_way(tmp_path: Path) -> None:
+    home = DashboardHome(tmp_path)
+    home.guardian("River")
+    launch = home.launch("river", "Requests")
+    home.handoff(launch.session_id, "- Merge the form\n  Answers: Done | Not now")
+    reading = browser_read(home)
+    reading["token"] = {"name": "My phone", "right": "read and answer"}
+    reading["display"]["answers"] = {}
+    answer = f"answer:{reading['data']['needs'][0]['id']}/0"
+    assert opened(tmp_path, stored=SIGNED, outside=True, answer=reading, pressAnswer=answer, signBack=TOKEN)["signedBack"]
+
+
+@pytest.mark.integration
 def test_answer_focus_survives_a_refresh_and_arrows_move_between_questions(tmp_path: Path) -> None:
     home = DashboardHome(tmp_path)
     home.guardian("River")
     launch = home.launch("river", "Requests")
     home.handoff(launch.session_id, "- First\n  Answers: Done | Not now", "- Second\n  Answers: Yes | No")
     reading = browser_read(home)
-    reading["display"].pop("answers_unavailable")
+    reading["display"]["answers"] = {}
     first, second = [need["id"] for need in reading["data"]["needs"]]
     answer = f"answer:{first}/0"
     updated = browser_read(home)
-    updated["display"].pop("answers_unavailable")
-    updated["display"]["needs"] = {second: {"sent": {"answer": "Yes", "state": "new"}}}
+    updated["display"]["answers"] = {second: {"answer": "Yes", "state": "new"}}
     result = opened(
         tmp_path,
         stored=json.dumps({"key": "k", "selection": "all"}),
@@ -3133,7 +3175,6 @@ def test_post_unavailable_hides_answer_buttons_in_the_row_and_details(tmp_path: 
     assert "Done" not in drawn["texts"]
     assert drawn["answerGroups"] == []
     resumed = browser_read(home)
-    resumed["display"].pop("answers_unavailable")
-    resumed["display"]["needs"] = {need["id"]: {"sent": {"answer": "Done", "state": "new"}}}
+    resumed["display"]["answers"] = {need["id"]: {"answer": "Done", "state": "new"}}
     restored = opened(tmp_path, stored=tab, answer=reading, click=click, then=resumed)
     assert ["span", "said", "✓ Done"] in restored["detailNodes"]

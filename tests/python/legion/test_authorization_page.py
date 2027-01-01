@@ -55,10 +55,11 @@ def test_create_and_show_the_token_once(
 
     def act(screen: Screen) -> None:
         nonlocal now
+        eventually(lambda: "New token" in _screen_text(screen), "the New token action")
         screen.step(ENTER, "required")
         screen.step(DOWN * 2 + ENTER, "How you recognise it")
         assert store.list() == []
-        screen.step(name + ("extra" if ending == "back" else "") + ENTER, "Answer available later")
+        screen.step(name + ("extra" if ending == "back" else "") + ENTER, "Answer questions in your name")
         screen.step(ENTER, "Create")
         screen.step(DOWN + ENTER, "Waiting for the first sign-in")
         match = _KEY.search(screen.output.getvalue()[screen.mark :])
@@ -121,10 +122,11 @@ def test_edit_token_with_confirmation(
     issued = store.create("Tablet", "read")
 
     def act(screen: Screen) -> None:
-        screen.step(ENTER, "Answer available later")
+        eventually(lambda: "Tablet" in _screen_text(screen), "the Tablet token")
+        screen.step(ENTER, "Answer questions in your name")
         for right in ("read and answer", "read"):
-            screen.press(ENTER)
-            eventually(lambda right=right: store.check(issued.text).right == right, f"the right {right!r}", timeout=10)
+            screen.step(ENTER, "Answer questions in your name")
+            eventually(lambda right=right: store.check(issued.text).right == right, f"the right {right!r}")
         screen.step(DOWN + ENTER, "Change the token?")
         screen.step(ESC, "What it may do")
         assert store.check(issued.text).right == "read"

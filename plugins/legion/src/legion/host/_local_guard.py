@@ -14,6 +14,7 @@ from starlette.types import (
 
 from legion.core._bearer_keys import parse_fingerprint
 from legion.host._dashboard_door import (
+    ANSWER_ROUTE,
     BOX_ROUTE,
     NO_STORE,
     READ_ROUTES,
@@ -24,10 +25,8 @@ from legion.host._dashboard_door import (
 from legion.host._post_refusal import post_refusal
 from legion.host._program_door import ProgramDoor, log_refusal
 from legion.host._service_state import ServiceState
-from legion.services.dashboard._tokens import TokenGrant, TokenRejectedError, TokenStoreError
+from legion.services.dashboard._tokens import TokenGrant
 from legion.services.post.letters import PostError
-
-TOKEN_UNAVAILABLE = {"Legion-Token-Store": "unavailable"}
 
 
 class LocalGuard:
@@ -50,15 +49,18 @@ class LocalGuard:
         response_headers = NO_STORE if dashboard else None
         origins = [f"http://{self.state.address}"] if path in WRITE_ROUTES and scope["method"] == "POST" else []
         hosts = headers.getlist("host")
-        if hosts != [self.state.address] and len(hosts) == 1 and not headers.getlist("origin") and scope["method"] == "GET":
-            if path == "/dashboard" or (path == BOX_ROUTE and not supplied):
+        supplied_origins = headers.getlist("origin")
+        if hosts != [self.state.address] and len(hosts) == 1:
+            outside_read = scope["method"] == "GET" and not supplied_origins
+            outside_answer = path == ANSWER_ROUTE and scope["method"] == "POST" and supplied_origins in ([f"https://{hosts[0]}"], [f"http://{hosts[0]}"])
+            if outside_read and (path == "/dashboard" or (path == BOX_ROUTE and not supplied)):
                 scope.setdefault("state", {})["dashboard_outside"] = True
                 await self.app(scope, receive, send)
                 return
-            if path in READ_ROUTES:
+            if (outside_read and path in READ_ROUTES) or outside_answer:
                 await self.token_call(scope, receive, send, supplied)
                 return
-        if headers.getlist("origin") != origins or hosts != [self.state.address]:
+        if supplied_origins != origins or hosts != [self.state.address]:
             if program:
                 log_refusal(403)
             await Response(status_code=403, headers=response_headers)(scope, receive, send)
@@ -95,12 +97,7 @@ class LocalGuard:
             await self.program_call(self.programs, scope, receive, send, supplied)
 
     async def check_token(self, text: str) -> TokenGrant | Response:
-        try:
-            return await asyncio.get_running_loop().run_in_executor(self.dashboard.token_worker, self.dashboard.tokens.check, text)
-        except TokenRejectedError:
-            return Response(status_code=401, headers=NO_STORE)
-        except TokenStoreError:
-            return Response(status_code=503, headers=NO_STORE | TOKEN_UNAVAILABLE)
+        return await asyncio.get_running_loop().run_in_executor(self.dashboard.token_worker, self.dashboard.check_token, text)
 
     async def token_call(self, scope: Scope, receive: Receive, send: Send, supplied: list[str]) -> None:
         text = supplied[0].removeprefix("Bearer ") if len(supplied) == 1 and supplied[0].startswith("Bearer ") else ""
@@ -114,6 +111,12 @@ class LocalGuard:
             return
 
         scope.setdefault("state", {}).update(dashboard_outside=True, dashboard_token=grant, dashboard_revision=revision)
+        if scope["method"] == "POST":
+            if grant.right != "read and answer":
+                await Response(status_code=403, headers=NO_STORE)(scope, receive, send)
+            else:
+                await self.app(scope, receive, send)
+            return
         allowed = True
 
         async def send_checked(message: Message) -> None:

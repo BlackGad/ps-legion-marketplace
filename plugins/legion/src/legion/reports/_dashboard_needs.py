@@ -7,11 +7,6 @@ from legion.services.dashboard._models import DashboardNeed
 from legion.services.sessions._session import activity_text
 
 
-def need_summary(need: DashboardNeed, project: str = "") -> str:
-    line = need.details.splitlines()[0] if need.details else ""
-    return " · ".join(filter(None, [project, line]))
-
-
 def needs_text(amount: int) -> str:
     return f"{amount} need{'s' if amount == 1 else ''} you"
 
@@ -53,12 +48,11 @@ class _Needs:
             Cell(parts=self._where(need)),
             Cell(f"Last confirmed {activity_text(need.confirmed, now, clock=True)}", role="muted"),
         ]
-        if need.details:
-            lines.extend(["", *need.details.split("\n")])
+        question = need.details.split("\n") if need.details else []
         if need.answers:
-            if not need.details:
-                lines.append("")
-            lines.append("Answers: " + " | ".join(need.answers))
+            question.append("Answers: " + " | ".join(need.answers))
+        if question:
+            lines.extend(["", *question])
         if need.link:
             lines.extend(["", need.link])
         return lines
@@ -67,7 +61,8 @@ class _Needs:
         age = age_text(need.confirmed, self.cells.data.read_at)
         link = [Cell(f"  {need.link}", role="muted")] if self.printed and need.link else []
 
-        summary = need_summary(need, self.projects.get(need.project or "", "") if self.show_project else "")
+        project = self.projects.get(need.project or "", "") if self.show_project else ""
+        summary = " · ".join(filter(None, [project, *need.details.splitlines()[:1]]))
         who = Cell(self.cells.names.get(need.guardian, need.guardian), role="guardian") if self.show_guardian else Cell(age, role="muted")
         return BoxRow(
             Cell(need.text, role="strong"),

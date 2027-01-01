@@ -1,9 +1,11 @@
 import json
+import sqlite3
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from legion.services.post._mail_index import MailIndex, insert_letter
+from legion.services.post._error import PostError
+from legion.services.post._mail_index import MailIndex, envelope, insert_letter
 from legion.services.post._mailbox import Mailbox
 from legion.services.post._manifest import Manifest
 from legion.services.post._pack_files import PackFiles
@@ -11,12 +13,6 @@ from legion.services.post._staged_pack import PackManifest, stage_pack
 
 if TYPE_CHECKING:
     from legion.services.dashboard._models import DashboardNeed
-
-
-_LATEST = """SELECT message_id, first_line, state, done_at FROM letters WHERE sequence IN (
-    SELECT max(sequence) FROM letters WHERE source = '' AND source_channel IS NULL AND authority = 'order'
-        AND message_id IN (SELECT value FROM json_each(?)) GROUP BY message_id
-)"""
 
 
 @dataclass(frozen=True)
@@ -36,7 +32,7 @@ class OwnerAnswers:
     clock: Callable[[], float]
     notice: Callable[[Mailbox, str], bool]
 
-    def send(self, question: "DashboardNeed", answer: str) -> SentAnswer:
+    def send(self, question: "DashboardNeed", answer: str, *, shown: float | None = None) -> SentAnswer:
         offered = " | ".join(question.answers)
         lines = [question.text, question.details, question.link, f"Answers: {offered}"]
         body = "\n".join(line for line in lines if line)
@@ -45,9 +41,11 @@ class OwnerAnswers:
         with stage_pack(self.files, prepared) as pack:
             self.files.publish(pack.folder, pack.id)
             with self.index.transaction() as db:
-                row = db.execute(_LATEST, [json.dumps([question.id])]).fetchone()
-                earlier = SentAnswer(row["first_line"], row["state"], row["done_at"]) if row is not None else None
+                earlier = self._latest(db, [question.id]).get(question.id)
                 if earlier is None or not earlier.current(question.confirmed.timestamp()):
+                    if earlier is not None and earlier.done_at is not None and shown is not None and shown < earlier.done_at:
+                        self.files.release([pack.id])
+                        raise PostError("The question has changed. Nothing was sent.", code="missing")
                     insert_letter(
                         db,
                         letter_id=pack.id,
@@ -61,7 +59,7 @@ class OwnerAnswers:
                         at=self.clock(),
                         reply_session=question.session,
                         source_name="Dashboard",
-                        dashboard_answer=True,
+                        authority="order",
                     )
                     earlier = None
             if earlier is not None:
@@ -72,8 +70,11 @@ class OwnerAnswers:
         return result
 
     def sent(self, ids: Iterable[str]) -> dict[str, SentAnswer]:
-        requested = list(ids)
-        if not requested:
-            return {}
         with self.index.connection() as db:
-            return {row["message_id"]: SentAnswer(row["first_line"], row["state"], row["done_at"]) for row in db.execute(_LATEST, [json.dumps(requested)])}
+            return self._latest(db, list(ids))
+
+    @staticmethod
+    def _latest(db: sqlite3.Connection, ids: list[str]) -> dict[str, SentAnswer]:
+        rows = db.execute("SELECT * FROM letters WHERE message_id IN (SELECT value FROM json_each(?)) ORDER BY sequence", [json.dumps(ids)])
+        letters = [envelope(row) for row in rows]
+        return {letter.message_id: SentAnswer(letter.first_line, letter.state, letter.done_at) for letter in letters if letter.dashboard_order}

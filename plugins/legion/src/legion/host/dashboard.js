@@ -13,7 +13,7 @@ const silent = outside ? "Legion tries again by itself. If this stays, reload th
 // The browser gives each tab its own store, so a reload finds the view key and the choice again.
 const tabKey = "legion-dashboard-tab";
 let key, timer, reading = false, changed = false, attempt = 0;
-let by, selection, data, work, known, display, projectView, historyPage, artifacts, documentsPage, activeFile, roles, guardianRepairs, quietIds, overviewNeeds, overview, workById, previous;
+let by, selection, data, work, known, display, projectView, historyPage, artifacts, documentsPage, activeFile, roles, guardianRepairs, quietIds, sentAnswers, overview, workById, previous;
 const addresses = [];
 let packEmpty, packRows = [];
 let pinFocus;
@@ -81,7 +81,7 @@ function endSignIn(error, keepToken = false) {
   clearTimeout(timer);
   clearTimeout(quotaTimer);
   closePanel(false, false);
-  data = display = projectView = historyPage = artifacts = documentsPage = roles = guardianRepairs = quietIds = overviewNeeds = overview = previous = quota = undefined;
+  data = display = projectView = historyPage = artifacts = documentsPage = roles = guardianRepairs = quietIds = sentAnswers = overview = previous = quota = undefined;
   work = [];
   workById = new Map();
   for (const child of [...view.children]) if (child !== packSearch && child !== rangeEditor) view.removeChild(child);
@@ -90,6 +90,10 @@ function endSignIn(error, keepToken = false) {
   packSearch.value = "";
   packSearch.hidden = rangeEditor.hidden = true;
   [openQuota, quotaDue, quotaFailed] = [null, 0, false];
+  answerNotice = canAnswer = undefined;
+  sendingAnswers.clear();
+  changedAnswers.clear();
+  replacedAnswers.clear();
   setStatus("");
   setNotice("");
   showSignIn(error);
@@ -718,23 +722,27 @@ function runPanel(item) {
 }
 
 const sendingAnswers = new Set(), replacedAnswers = new Map(), changedAnswers = new Set();
-let answerNotice, answersUnavailable;
+let answerNotice, canAnswer;
 const questionChanged = "The question has changed. Nothing was sent.";
 
 function needAnswers(parent, need, inPanel = false) {
   const row = element("div", parent, null, "answers");
-  if (changedAnswers.has(need.id)) element("span", row, questionChanged, "changed").setAttribute("role", "status");
-  const reply = overviewNeeds?.[need.id]?.sent;
-  if (outside || !need.answers?.length) {
+  if (canAnswer && changedAnswers.has(need.id)) {
+    element("span", row, questionChanged, "changed").setAttribute("role", "status");
+  }
+  const reply = sentAnswers?.[need.id];
+  if (!need.answers?.length) {
     element("span", row, "Answer in your Guardian's chat or in a channel that takes orders.", "note");
-  } else if (answersUnavailable) {
-    element("span", row, "Legion cannot read your answers right now.", "note");
   } else if (reply) {
     const name = guardian(need.guardian);
     row.setAttribute("role", "status");
     element("span", row, "✓ " + reply.answer, "said");
     element("span", row, reply.state !== "new" ? name + " has read it and goes on." : need.chat_closed
       ? "Sent. " + name + " reads it when its window is open again." : "Sent to " + name, "note");
+  } else if (!canAnswer) {
+    element("span", row, "This token may only read. Answer in your Guardian's chat or in a channel that takes orders.", "note");
+  } else if (!sentAnswers) {
+    element("span", row, "Legion cannot read your answers right now.", "note");
   } else {
     row.setAttribute("role", "group");
     row.setAttribute("aria-label", need.text);
@@ -747,6 +755,7 @@ function needAnswers(parent, need, inPanel = false) {
 
 async function sendAnswer(need, number) {
   if (sendingAnswers.has(need.id)) return;
+  const opening = attempt;
   const seen = new Set(data.needs.map(question => question.id));
   sendingAnswers.add(need.id);
   changedAnswers.delete(need.id);
@@ -755,21 +764,26 @@ async function sendAnswer(need, number) {
   draw();
   let reply;
   try {
-    const fields = new URLSearchParams({need:need.id, answer:String(number)});
+    const fields = new URLSearchParams({need:need.id, answer:String(number), confirmed:need.confirmed});
     reply = await request("/dashboard/answer?" + fields, key, {method:"POST", referrerPolicy:"same-origin"});
+    if (opening !== attempt) return;
     if (reply.status === 404) replacedAnswers.set(need, seen);
     else if (reply.status === 409) {
       const first = await reply.json();
-      answerNotice = {need, text:"Another answer was sent first. Nothing more was sent. ✓ " + first.answer};
+      if (opening !== attempt) return;
+      answerNotice = {need, refused:true, text:"Another answer was sent first. Nothing more was sent. ✓ " + first.answer};
     } else if (reply.status !== 204) throw new Error();
   } catch {
-    const text = reply ? "The answer could not be sent. Try again." : "Legion does not know yet whether the answer was sent.";
-    answerNotice = {need, text, postStopped:reply?.status === 503};
+    const unknown = !reply || (outside && reply.status >= 500 && reply.status < 600);
+    const text = unknown ? "Legion does not know yet whether the answer was sent." : "The answer could not be sent. Try again.";
+    if (opening === attempt) answerNotice = {need, text, postStopped:!unknown && reply?.status === 503};
   } finally {
-    sendingAnswers.delete(need.id);
-    setNotice();
-    previous = undefined;
-    navigate();
+    if (opening === attempt) {
+      sendingAnswers.delete(need.id);
+      setNotice();
+      previous = undefined;
+      navigate();
+    }
   }
 }
 
@@ -777,7 +791,7 @@ function redrawChangedAnswers(needs) {
   for (const id of changedAnswers) if (!needs.some(need => need.id === id)) changedAnswers.delete(id);
   for (const [old, seen] of replacedAnswers) {
     const changes = needs.filter(need => need.session === old.session && (!seen.has(need.id) || need.id === old.id));
-    const replacement = changes.length === 1 ? changes[0] : null;
+    const replacement = changes.find(need => need.id === old.id) ?? (changes.length === 1 ? changes[0] : null);
     const opened = addresses.find(address => address.id === "need:" + old.id);
     if (replacement) {
       changedAnswers.add(replacement.id);
@@ -848,15 +862,6 @@ function needsPanel(heading, needs) {
   }
 }
 
-function needRow(card, id, label, summary, who, detail) {
-  const row = opener(card, id, null, detail, "q");
-  const text = element("span", row);
-  element("b", text, label);
-  if (summary) element("small", text, summary);
-  element("span", row, who, "gu");
-  element("span", row, "›", "ch").setAttribute("aria-hidden", "true");
-}
-
 function overviewNeedsWidget(parent, group) {
   const lines = itemsOf(data.needs, group);
   const needs = lines.filter(need => !need.older);
@@ -884,7 +889,12 @@ function overviewNeedsWidget(parent, group) {
     }
     for (const letter of own ? letters || [] : []) {
       const id = "letter:" + letter.id;
-      needRow(card, id, "Letter from " + (letter.sender || "Unknown sender"), "Inbox · " + letter.reason, display[id].age);
+      const row = opener(card, id, null, id, "q");
+      const text = element("span", row);
+      element("b", text, "Letter from " + (letter.sender || "Unknown sender"));
+      element("small", text, "Inbox · " + letter.reason);
+      element("span", row, display[id].age, "gu");
+      element("span", row, "›", "ch").setAttribute("aria-hidden", "true");
     }
   }
   if (own && !letters) inboxWidget(parent, group);
@@ -2093,8 +2103,8 @@ async function request(path, bearer, options = {}) {
   const reply = await fetch(path, {headers:{Authorization:"Bearer " + bearer}, mode:"same-origin", credentials:"omit", redirect:"error", signal:AbortSignal.timeout(15000), ...options});
   if (outside && opening === attempt) {
     if (reply.status === 401) endSignIn(wrongToken);
-    // A tunnel or proxy answers 503 too. Only Legion's own carries this header.
-    if (reply.status === 503 && reply.headers.get("Legion-Token-Store") === "unavailable") endSignIn(unreadableTokens, true);
+    // A failed answer reads again to resolve its result and check the token store.
+    if (options.method !== "POST" && reply.status === 503 && reply.headers.get("Legion-Token-Store") === "unavailable") endSignIn(unreadableTokens, true);
   }
   return reply;
 }
@@ -2205,11 +2215,11 @@ async function read() {
     const answer = await reply.json();
     if (!current() || sendingAnswers.size) return;
     setStatus("");
-    answersUnavailable = answer.display.answers_unavailable;
+    canAnswer = !outside || answer.token?.right === "read and answer";
     if (answerNotice) {
-      const {need, postStopped} = answerNotice;
+      const {need, postStopped, refused} = answerNotice;
       const latest = answer.data.needs.find(question => question.id === need.id);
-      if (latest?.confirmed !== need.confirmed || answer.display.needs?.[need.id]?.sent || (postStopped && !answersUnavailable)) {
+      if (!canAnswer || latest?.confirmed !== need.confirmed || (answer.display.answers?.[need.id] && !refused) || (postStopped && answer.display.answers)) {
         answerNotice = null;
         setNotice();
       }
@@ -2220,14 +2230,14 @@ async function read() {
       signed.hidden = false;
       $("#signed-name").textContent = answer.token.name;
     }
-    const snapshot = JSON.stringify({...answer.data, read_at:answer.data.read_at.slice(0, 16), display:answer.display});
+    const snapshot = JSON.stringify({...answer.data, read_at:answer.data.read_at.slice(0, 16), display:answer.display, canAnswer});
     if (previous === snapshot && !pinFocus) {
       if (activeFile?.retry) drawPanel();
       return;
     }
     data = answer.data;
     redrawChangedAnswers(data.needs);
-    ({known, work:display = {}, project:projectView, history:historyPage, artifacts, documents:documentsPage, roles, guardian_repairs:guardianRepairs, quiet:quietIds = [], needs:overviewNeeds, overview} = answer.display);
+    ({known, work:display = {}, project:projectView, history:historyPage, artifacts, documents:documentsPage, roles, guardian_repairs:guardianRepairs, quiet:quietIds = [], answers:sentAnswers, overview} = answer.display);
     work = (data.runs || []).map(run => ({...run, uid:"run:" + run.id, projects:run.project ? [run.project] : []}));
     for (const g of data.guardians) {
       for (const chat of g.conversations) if (chat.window) work.push({...chat, uid:"chat:" + chat.session + ":" + chat.id, guardian:g.id});

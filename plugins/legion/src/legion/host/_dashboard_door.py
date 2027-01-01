@@ -62,13 +62,13 @@ from legion.services.artifacts._file_kinds import (
 from legion.services.artifacts._packs import PackNotFoundError
 from legion.services.artifacts._project_docs import LFS_POINTER, list_documents
 from legion.services.dashboard._reader import DashboardReader, UnknownDashboardPageError
-from legion.services.dashboard._tokens import TokenGrant, TokenStore, TokenStoreError
-from legion.services.post.letters import (
-    InboxListing,
-    OwnerAnswers,
-    PostError,
-    SentAnswer,
+from legion.services.dashboard._tokens import (
+    TokenGrant,
+    TokenRejectedError,
+    TokenStore,
+    TokenStoreError,
 )
+from legion.services.post.letters import InboxListing, OwnerAnswers, PostError
 from legion.services.stores import Stores
 
 ASSETS = files("legion.host")
@@ -111,6 +111,7 @@ PAGE = (
 )
 
 NO_STORE = {"Cache-Control": "no-store"}
+TOKEN_UNAVAILABLE = {"Legion-Token-Store": "unavailable"}
 FILE_HEADERS = NO_STORE | {"X-Content-Type-Options": "nosniff"}
 PIN_ROUTE = "/dashboard/pin"
 ANSWER_ROUTE = "/dashboard/answer"
@@ -330,18 +331,33 @@ class DashboardDoor:
             return Response(status_code=409, headers=NO_STORE)
         return Response(status_code=204, headers=NO_STORE)
 
+    def check_token(self, text: str) -> TokenGrant | Response:
+        try:
+            return self.tokens.check(text)
+        except TokenRejectedError:
+            return Response(status_code=401, headers=NO_STORE)
+        except TokenStoreError:
+            return Response(status_code=503, headers=NO_STORE | TOKEN_UNAVAILABLE)
+
     async def answer(self, request: Request) -> Response:
         fields = request.query_params
-        if len(fields.multi_items()) != 2 or fields.keys() != {"need", "answer"} or fields["answer"] not in {"0", "1", "2", "3"} or not fields["need"]:
+        if len(fields.multi_items()) != 3 or fields.keys() != {"need", "answer", "confirmed"} or fields["answer"] not in {"0", "1", "2", "3"} or not fields["need"]:
+            return Response(status_code=400, headers=NO_STORE)
+        try:
+            confirmed = datetime.fromisoformat(fields["confirmed"])
+        except ValueError:
+            return Response(status_code=400, headers=NO_STORE)
+        if confirmed.tzinfo is None:
             return Response(status_code=400, headers=NO_STORE)
         async for chunk in request.stream():
             if chunk:
                 return Response(status_code=400, headers=NO_STORE)
         if self.post_worker is None:
             return Response(status_code=503, headers=NO_STORE)
-        return await asyncio.get_running_loop().run_in_executor(self.post_worker, self.send_answer, fields["need"], int(fields["answer"]))
+        token = request.headers["authorization"].removeprefix("Bearer ") if getattr(request.state, "dashboard_outside", False) else None
+        return await asyncio.get_running_loop().run_in_executor(self.post_worker, self.send_answer, fields["need"], int(fields["answer"]), confirmed.timestamp(), token)
 
-    def send_answer(self, identifier: str, number: int) -> Response:
+    def send_answer(self, identifier: str, number: int, confirmed: float, token: str | None) -> Response:
         if self.answers is None or not self.answers.index.available:
             return Response(status_code=503, headers=NO_STORE)
         try:
@@ -351,9 +367,15 @@ class DashboardDoor:
             if number >= len(need.answers):
                 return Response(status_code=400, headers=NO_STORE)
             answer = need.answers[number]
-            sent = self.answers.send(need, answer)
-        except (PostError, OSError, OverflowError, ValueError):
-            return Response(status_code=503, headers=NO_STORE)
+            if token is not None:
+                grant = self.check_token(token)
+                if isinstance(grant, Response):
+                    return grant
+                if grant.right != "read and answer":
+                    return Response(status_code=403, headers=NO_STORE)
+            sent = self.answers.send(need, answer, shown=confirmed)
+        except (OSError, OverflowError, ValueError) as error:
+            return Response(status_code=404 if isinstance(error, PostError) and error.code == "missing" else 503, headers=NO_STORE)
         if sent.answer != answer:
             return JSONResponse({"answer": sent.answer}, status_code=409, headers=NO_STORE)
         return Response(status_code=204, headers=NO_STORE)
@@ -405,15 +427,11 @@ class DashboardDoor:
         repairs = {"ids": sorted(guardian_repair_ids(reading.data)), "mark": GUARDIAN_REPAIR_MARK, "detail": GUARDIAN_REPAIR_DETAIL}
         display = {"known": reading.data.known, "work": browser_work(reading.data), "roles": ROLES, "guardian_repairs": repairs, "quiet": sorted(quiet_ids(reading.data))}
         display["overview"] = browser_overview(WorkCells(reading.data))
-        sent: dict[str, SentAnswer] | None = None
-        if token is None and self.answers is not None:
+        answers: dict[str, dict[str, str]] | None = None
+        if self.answers is not None:
             with suppress(PostError):  # Needs you is still available when Post is stopped.
                 sent = self.answers.sent(need.id for need in reading.data.needs if need.answers)
-        if token is None and sent is None:
-            display["answers_unavailable"] = True
-        display["needs"] = {
-            need.id: {"sent": {"answer": reply.answer, "state": reply.state}} for need in reading.data.needs if sent and (reply := sent.get(need.id)) and reply.current(need.confirmed.timestamp())
-        }
+                answers = {need.id: {"answer": reply.answer, "state": reply.state} for need in reading.data.needs if (reply := sent.get(need.id)) and reply.current(need.confirmed.timestamp())}
         artifacts = artifact_rows(reading.data)
         if reading.data.artifact_owner:
             display["artifacts"] = {
@@ -480,7 +498,9 @@ class DashboardDoor:
                     if opened and not opened.problem
                     else None,
                 }
+        # Empty answers tell the page that Post can be read, so they are not left out.
+        shown = {**cast(dict[str, JsonValue], _display_json(display)), "answers": answers}
         return JSONResponse(
-            {**answer.model_dump(exclude_defaults=True, exclude_none=True), "display": _display_json(display), **({"token": asdict(token)} if token is not None else {})},
+            {**answer.model_dump(exclude_defaults=True, exclude_none=True), "display": shown, **({"token": asdict(token)} if token is not None else {})},
             headers=NO_STORE | {"X-Content-Type-Options": "nosniff"},
         )

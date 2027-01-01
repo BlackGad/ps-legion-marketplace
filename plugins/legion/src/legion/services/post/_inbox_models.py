@@ -44,7 +44,6 @@ class InboxRow(LetterSummary):
     revision: str
     reason: str = ""
     attention: InboxReason | None = Field(default=None, exclude_if=lambda value: value is None)
-    answer_session: str | None = Field(default=None, exclude=True)
 
 
 class InboxListing(BaseModel):
