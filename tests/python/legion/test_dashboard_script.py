@@ -2274,7 +2274,7 @@ def test_the_browser_and_the_terminal_show_the_same_awkward_lines(tmp_path: Path
     assert "4 need you" not in result["texts"]
     assert "Letter in shop" in result["texts"]
     assert "Waiting 2 days" not in result["texts"]
-    assert "Which card brands do we accept?" not in json.dumps(reading)
+    assert reading["data"]["letters"][0]["first_line"] == "Which card brands do we accept?"
     assert result["status"] == ""
     inbox = opened(Path(place.root), stored=stored, answer=reading, click=("inbox",))
     assert "1 letter needs you" in inbox["texts"]

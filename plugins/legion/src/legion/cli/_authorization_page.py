@@ -92,7 +92,7 @@ def _last_used(token: TokenView, *, detail: bool = False) -> Cell:
 
 def _rights[T](right: TokenRight, toggle: Callable[[], T], *, describe_read: bool = False) -> ActionGroup[T]:
     label = Cell(parts=[Cell("✓", role="done"), Cell(" read")])
-    description = [Cell("See the dashboard. Every token may do this", role="muted")] if describe_read else []
+    description = [Cell("See the dashboard and read your letters. Every token may do this", role="muted")] if describe_read else []
     mark = Cell("✓", role="done") if right == "read and answer" else Cell("–", role="muted")
     answer = Cell(parts=[mark, Cell(" answer")])
     return ActionGroup(
