@@ -2881,8 +2881,8 @@ def test_escape_only_leaves_large_view(tmp_path: Path) -> None:
     assert wrong_message["large"]
     assert all(not step["large"] for step in (normal, left, from_frame, normal_frame))
     assert all(step["preview"] == "Evidence" and step["file"] == file and step["previewScroll"] == 135 for step in (normal, left, from_frame, normal_frame))
-    assert left["largeFocused"]
-    assert from_frame["largeFocused"]
+    assert left["active"] == "large-view"
+    assert from_frame["active"] == "large-view"
 
 
 @pytest.mark.integration
