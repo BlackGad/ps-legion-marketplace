@@ -1052,7 +1052,7 @@ A mark has its meaning only in its place. Outside these places `●` is an accou
 
 | Place | Done | Now | To come |
 | --- | --- | --- | --- |
-| Overview: the tasks of Current milestone | One row with their number | `●` | `○` |
+| Overview: tasks of a single milestone | One row with their number | `●` | `○` |
 | Timeline: the milestones of a goal | `●` | `◉` | `○` |
 | Preview: tasks and closing steps | `✓` | `•` | `·` |
 | The list of goals | – | `◉` in work, `‖` paused | `○` planned |
@@ -1192,17 +1192,17 @@ Now  3 running
 ╰──────────────────────────────────────────────────────────────╯
 ```
 
-**Project**, from top to bottom: Needs you, two columns with Now at the left and Current milestone at the right, then Goal over the full width.
+**Project**, from top to bottom: Needs you, two columns with Now at the left and the milestone box at the right, then Goal over the full width.
 
 ```text
 ╭─ Needs you ────────────────────────────────────────────────────────────────────────────────────── 1 ─╮
 │ Merge the card form                                                                            River │
 │ It is checked and ready.                                                                             │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────────╯
-╭─ Now ──────────────────────────────────────────── 2 running ─╮  ╭─ Current milestone ─────── 1 of 6 ─╮
+╭─ Now ──────────────────────────────────────────── 2 running ─╮  ╭─ Milestone in work ────────────────╮
 │ River · Payment page                     Stand by  1 min ago │  │ Payment                            │
-│ The card form is ready to merge.                  ● claude-a │  ├────────────────────────────────────┤
-├──────────────────────────────────────────────────────────────┤  │ 1 task done                        │
+│ The card form is ready to merge.                  ● claude-a │  │ 1 of 6 done · 1 active             │
+├──────────────────────────────────────────────────────────────┤  │ ● Card form                        │
 │ ■ Build the receipts                            Build 18 min │  │ ● Receipts                         │
 │   Customers get a receipt by mail.                 ● codex-a │  │ ○ Refunds                          │
 ├──────────────────────────────────────────────────────────────┤  │ ○ Bank transfer                    │
@@ -1225,7 +1225,7 @@ Now  3 running
 - At ten running tasks, the browser rows get shorter and leave the reasons and the late explanation in the details. The late time keeps its sand colour and `!`.
 
 - **All work** groups Now by project. Below the name stands the goal and its milestone, as in `Open the spring shop › Payment`.
-- **Current milestone** shows its name and progress, with separate counts for active, waiting and paused tasks. Only active tasks get a filled cyan dot. Waiting and paused work keeps its notes. Planned tasks have empty dots. The list ends with any extra task count and the closing steps.
+- **Milestones in work** shows a filled cyan dot for a milestone with a run under work and an empty dot for the rest. A milestone's waiting note uses sand in both layouts. With one milestone, **Milestone in work** shows its tasks. Active tasks use cyan dots, the last three finished tasks use green dots, and planned tasks have empty dots. A count above the finished rows opens the full milestone when there are earlier finished tasks. Waiting and paused tasks keep their notes. The list ends with any extra planned task count and the closing steps.
 - **Goal** shows its name, its description and a horizontal line of milestones: green dots and line for what is done, a cyan dot for now, an empty dot and a grey line for what comes. A last Quiet line names the backlog, paused goals and further goals. Several goals in work stand as [today](dashboard.md#one-project).
 
 ### Boxes for limits

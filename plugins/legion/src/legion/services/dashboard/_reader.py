@@ -53,7 +53,6 @@ from legion.services.strategy._read import (
     goals_list,
     headings,
     history_outline,
-    in_work,
 )
 
 _CONFIRMED_FOR = timedelta(days=7)
@@ -436,17 +435,22 @@ class DashboardReader:
             activity = self._milestone_activity(reading.goals, standalone, linked)
             running = [item for run, item in activity if run.state in UNDER_WORK]
             work = self._goals_in_work(reading.goals, running)
-            lead, milestone = work[0] if work else (None, None)
-            opened = [*standalone, *(item for parent in reading.goals if parent.status not in ("done", "dropped", "paused") for item in parent.milestones or [])]
-            candidates = [item for item in opened if item.status in ("active", "waiting")]
-            current = next((item for run, item in activity if run.state in UNDER_WORK or item in candidates), None)
-            current = current or (milestone if milestone in candidates else in_work(candidates))
+            lead = work[0][0] if work else None
+            opened = [*(item for parent in reading.goals if parent.status not in ("done", "dropped", "paused") for item in parent.milestones or []), *standalone]
+            in_progress = [item for item in opened if item.status in ("active", "waiting")]
+            milestones: dict[tuple[str, str], tuple[Milestone, bool]] = {}
+            for run, item in activity:
+                if run.state in UNDER_WORK or item in in_progress:
+                    milestones.setdefault((item.goal_id, item.id), (item, run.state in UNDER_WORK))
+            for item in in_progress:
+                milestones.setdefault((item.goal_id, item.id), (item, False))
+            ordered = list(milestones.values())
+            current = ordered[0][0] if ordered else None
             goal = next((parent for parent in reading.goals if parent.id == current.goal_id), None) if current else lead
             for problem in reading.problems:
                 self._problem("project", problem, key, roadmap=True)
             if key == selected and roadmap is not None:
-                more = len({(item.goal_id, item.id) for item in [*candidates, *running]}) - bool(current)
-                details = self._details(key, roadmap, current, more, work, letters, place)
+                details = self._details(key, roadmap, ordered, work, letters, place)
             projects.append(
                 DashboardProject(
                     id=key,
@@ -525,7 +529,7 @@ class DashboardReader:
         return key
 
     def _details(
-        self, key: str, roadmap: GoalList, milestone: Milestone | None, more: int, work: list[tuple[Goal, Milestone | None]], letters: dict[str, list[InboxRow]] | None, place: str
+        self, key: str, roadmap: GoalList, milestones: list[tuple[Milestone, bool]], work: list[tuple[Goal, Milestone | None]], letters: dict[str, list[InboxRow]] | None, place: str
     ) -> ProjectDetails:
         path = self.paths[key]
         backlog = backlog_list(path)
@@ -548,8 +552,7 @@ class DashboardReader:
         return ProjectDetails(
             id=key,
             roadmap=roadmap,
-            milestone=milestone,
-            more_milestones=more,
+            milestones_in_work=milestones,
             letters=letters[key] if letters is not None else None,
             backlog=len(backlog.items),
             backlog_items=[DashboardBacklogItem(id=item.id, title=item.title, reason=item.reason, status=item.status) for item in backlog.items],

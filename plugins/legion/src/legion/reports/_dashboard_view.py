@@ -27,7 +27,12 @@ from legion.reports._dashboard_goals import goals_badge, goals_box
 from legion.reports._dashboard_history import history_box
 from legion.reports._dashboard_lists import backlog_box
 from legion.reports._dashboard_needs import needs_box, needs_text, total
-from legion.reports._dashboard_roadmap import list_badge, printed_backlog, project_display
+from legion.reports._dashboard_roadmap import (
+    MILESTONE_IN_WORK,
+    list_badge,
+    printed_backlog,
+    project_display,
+)
 from legion.reports._dashboard_work import (
     NO_PROJECT,
     Now,
@@ -359,7 +364,7 @@ def _focus(cells: WorkCells, group: Group, packs: PacksByItem, *, printed: bool 
             after.append(BoxGrid([display.top]))
         else:
             status = Cell(roadmap_status(data, group.id), role="muted")
-            right = [Box("milestone", Cell("Current milestone"), [BoxRow(status)])]
+            right = [Box("milestone", Cell(MILESTONE_IN_WORK), [BoxRow(status)])]
             after.append(BoxGrid([[Box("goal", Cell("Goal"), [BoxRow(status)])]]))
     else:
         if group.id in guardian_repair_ids(data):
