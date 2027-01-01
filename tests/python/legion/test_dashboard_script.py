@@ -1793,6 +1793,7 @@ def test_the_browser_and_the_terminal_show_the_same_awkward_lines(tmp_path: Path
         "- shop: <img src=x onerror=alert(1)> **merge** it <https://example.com/pull/1>",
         "  Red \x1b[31m text \u202e and <script>alert(2)</script>.",
         "  Signed: https://example.com/a?sig=secret",
+        "  Answers: Done | Not now",
         "- Rent a host [here](javascript:alert(3)) <https://user:secret@example.com/>",
         "- Open other:<ftp://example.org>//example.org",
     )
@@ -1811,6 +1812,7 @@ def test_the_browser_and_the_terminal_show_the_same_awkward_lines(tmp_path: Path
         assert need["text"] in printed
     assert needs[0]["details"] == "Red \\x1b[31m text \\u202e and <script>alert(2)</script>.\nSigned: [link removed]"
     assert needs[0]["details"] in result["texts"]
+    assert ["div", "need-details", "Answers: Done | Not now"] in result["detailNodes"]
     assert result["links"] == ["https://example.com/pull/1", "https://example.com/pull/1"]
     assert "3 need you" in result["texts"]
     assert "4 need you" not in result["texts"]

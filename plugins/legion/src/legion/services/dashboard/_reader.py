@@ -349,6 +349,8 @@ class DashboardReader:
         found = []
         for line in lines:
             content = f"{line.text}\n{line.details}\n{line.link}"
+            if line.answers:
+                content += f"\n{line.answers!r}"
             seen[content] += 1
             need = DashboardNeed(
                 id=f"{session}:{text_tag(f'{content}\n{seen[content]}')[:12]}",
@@ -358,6 +360,7 @@ class DashboardReader:
                 text=line.text,
                 details=line.details,
                 link=line.link,
+                answers=list(line.answers),
                 confirmed=confirmed,
                 chat_closed=not chats,
                 older=self.now - confirmed > _CONFIRMED_FOR,

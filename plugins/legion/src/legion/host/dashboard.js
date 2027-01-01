@@ -722,6 +722,7 @@ function needTile(parent, need) {
   element("div", parent, needWhere(need, true, true), "meta");
   element("div", parent, "Last confirmed " + date(need.confirmed), "meta");
   if (need.details) element("div", parent, need.details, "need-details");
+  if (need.answers?.length) element("div", parent, "Answers: " + need.answers.join(" | "), "need-details");
   if (need.link) {
     const link = element("a", element("div", parent), need.link);
     link.href = need.link;

@@ -35,8 +35,11 @@ def _save_session_handoff(launch: GuardianLaunch, handoff: str, tags: dict[str, 
         raise ValueError(recovery) from None
     except _files.FileChangedError:
         raise ValueError(f"changed since you read it:\n{HANDOFF_FILE}\n{recovery}") from None
-    lines = len(needs_you_lines(handoff))
-    return f"Handoff saved.\n{json.dumps({'tags': written})}\nNeeds you: {lines} {'line' if lines == 1 else 'lines'} on the dashboard."
+    needs = needs_you_lines(handoff)
+    lines = len(needs)
+    prepared = sum(bool(need.answers) for need in needs)
+    suffix = f", {prepared} with answer buttons" if prepared else ""
+    return f"Handoff saved.\n{json.dumps({'tags': written})}\nNeeds you: {lines} {'line' if lines == 1 else 'lines'} on the dashboard{suffix}."
 
 
 def _client_tool(ctx: Context) -> str:

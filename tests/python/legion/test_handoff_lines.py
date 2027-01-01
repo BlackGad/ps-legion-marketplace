@@ -38,6 +38,27 @@ def test_bullets_of_needs_you_become_lines_with_their_details() -> None:
     assert second == HandoffLine("Which of the three hosts do we rent?")
 
 
+@pytest.mark.parametrize("answers", [("A" * 40,), ("Done", "Not now"), ("First", "Second", "Third", "Fourth")])
+def test_a_final_answers_line_keeps_the_order_and_leaves_the_details(answers: tuple[str, ...]) -> None:
+    choices = " | ".join(answers)
+    (line,) = needs_you_lines(f"## Needs you\n- Merge it\n  Tests are green.\n  Answers: {choices}\n\n")
+    assert line.details == "Tests are green."
+    assert line.answers == answers
+
+
+@pytest.mark.parametrize("choices", ["A | B | C | D | E", "A" * 41, "Done |  | Not now", "Done | Done"])
+def test_invalid_answers_stay_in_the_details(choices: str) -> None:
+    (line,) = needs_you_lines(f"## Needs you\n- Merge it\n  Tests are green.\n  Answers: {choices}\n")
+    assert line == HandoffLine("Merge it", f"Tests are green.\nAnswers: {choices}")
+
+
+@pytest.mark.parametrize("details", ["Answers: Done | Not now\nTests are green.", "```text\nAnswers: Done | Not now"])
+def test_answers_come_only_from_a_final_line_outside_a_code_fence(details: str) -> None:
+    indented = "\n".join(f"  {line}" for line in details.splitlines())
+    (line,) = needs_you_lines(f"## Needs you\n- Merge it\n{indented}\n")
+    assert line == HandoffLine("Merge it", details)
+
+
 @pytest.mark.parametrize("body", ["none", "- none", "- None.", "Nothing for now.", "```\n- fenced\n```", "- "])
 def test_text_without_a_bullet_makes_no_line(body: str) -> None:
     assert needs_you_lines(f"## Now\nnone\n## Needs you\n{body}\n") == []
