@@ -65,6 +65,11 @@ const shell = anything();
 const sidebar = anything(), mainNode = {scrollTop:0};
 const edge = {attributes: {}, setAttribute(name, value) { this.attributes[name] = Number(value); }, setPointerCapture() {}, focus() { page.activeElement = this; }};
 const body = {clientWidth: scenario.viewport ?? 1600, style: anything(), dataset: {}, closest: () => null};
+const bodyClasses = new Set();
+body.classList = {
+  contains: name => bodyClasses.has(name),
+  toggle: (name, on) => on ? bodyClasses.add(name) : bodyClasses.delete(name),
+};
 page.body = body;
 shell.querySelector = selector => {
   if (selector === ".limits-place") return made.findLast(node => node.className === "limits-place" && within(node, shell));
@@ -389,6 +394,13 @@ process.once("beforeExit", async () => {
       await settleHistory();
     } else if (action === "scroll-main") {
       mainNode.scrollTop = value;
+    } else if (action === "double-heading") {
+      shell.querySelector(".list-preview").childNodes.find(node => node.tag === "h2").ondblclick();
+    } else if (action === "resize") {
+      body.clientWidth = value;
+      resize();
+    } else if (action === "sign-out") {
+      signNodes["#sign-out"].onclick();
     } else if (action === "refresh") {
       await new Promise(resolve => setImmediate(resolve));
       scenario.answer = value;
@@ -417,6 +429,8 @@ process.once("beforeExit", async () => {
       dateEditing: [...dateEditors].map(([id, node]) => [find(id) === node, page.activeElement === node]),
       selection, listFilter, opened: addresses[0]?.source ?? null, focus: focused.at(-1) ?? null,
       historyIndex, mainScroll: mainNode.scrollTop, file: activeFile?.address ?? null,
+      large: bodyClasses.has("large-view"), largeLabel: find("large-view")?.getAttribute("aria-label") ?? null,
+      largeFocused: document.activeElement.dataset.id === "large-view",
       notice: notice.textContent,
       preview: shell.querySelector(".list-preview")?.childNodes.find(node => node.tag === "h2")?.textContent ?? null,
     });
@@ -567,6 +581,7 @@ process.on("exit", () => {
   drawn.textNodes = textNodes;
   const preview = shell.querySelector(".list-preview");
   drawn.preview = preview ? made.find(node => node.parentElement === preview && node.tag === "h2")?.textContent : null;
+  drawn.largeLabel = made.findLast(node => node.dataset.id === "large-view" && within(node, shell))?.attributes["aria-label"] ?? null;
   drawn.goalParts = preview ? made.filter(node => node.parentElement === preview && String(node.className).startsWith("goal-part"))
     .map(node => [node.dataset.id ? String(node.dataset.id) : "", node.className, made.find(child => child.parentElement === node && child.tag === "span")?.textContent]) : [];
   drawn.listRows = made.slice(shown).filter(node => String(node.dataset.id).startsWith("backlog:") && node.tag === "button").map(node => [node.dataset.id, node.attributes["aria-expanded"]]);
@@ -869,6 +884,7 @@ def test_project_pages_list_every_item_and_survive_a_reload(tmp_path: Path, page
     assert all(name in printed and name in result["texts"] for name in names)
     assert result["opened"] == click[0]
     assert result["preview"] == names[-1]
+    assert result["largeLabel"] == "Large view"
     if page == "goals":
         assert "No milestones yet" in result["texts"]
     else:
@@ -1179,6 +1195,7 @@ def test_legacy_rows_with_blank_fields_render_in_the_project_and_history(tmp_pat
     project = opened(tmp_path, stored=json.dumps({"key": "k", "by": "project", "selection": f"project:{key}"}), answer=browser_read(place, key), click=(f"goal:{GOAL}",))
     assert project["status"] == ""
     assert project["panelTitle"] == "Spring shop"
+    assert project["largeLabel"] is None
     assert "1 of 1 milestones done" in project["texts"]
 
     address = f"{key}/history"
@@ -1191,6 +1208,7 @@ def test_legacy_rows_with_blank_fields_render_in_the_project_and_history(tmp_pat
         click=(row["id"],),
     )
     assert history["status"] == ""
+    assert history["largeLabel"] == "Large view"
     later, earlier = history["days"]
     assert "Saturday" in later
     assert "4 January 2020" in later
@@ -2069,6 +2087,7 @@ def test_both_views_show_pinned_by_name_then_the_rest_with_files(tmp_path: Path)
     assert "note.txt" not in initial["texts"]
     result = opened(tmp_path, answer=reading, stored=kept, click=(f"pack:{address}/{PACK}",))
     assert result["preview"] == "Winter evidence"
+    assert result["largeLabel"] == "Large view"
     assert all(word in result["texts"] for word in ("note.txt", "Test results", "2 KB", "Click a file to see it here."))
     assert "Spring shop" in result["texts"]
     assert any("Used by" in word for word in result["texts"])
@@ -2507,6 +2526,7 @@ def test_the_browser_opens_a_committed_document_in_its_folder(tmp_path: Path, op
         assert [step["documents"] for step in opened_folder["findResults"]] == [[], [folder]]
         assert [step["requests"] for step in opened_folder["findResults"]] == [0, 0]
         assert opened_folder["preview"] == "design"
+        assert opened_folder["largeLabel"] == "Large view"
         assert "Click a file to see it here." in opened_folder["texts"]
         assert not any(path.startswith("/dashboard/file") for path, _ in opened_folder["requests"])
         reloaded_folder = opened(tmp_path, answer=answer, stored=opened_folder["stored"][TAB])
@@ -2610,7 +2630,8 @@ def test_a_removed_artifact_closes_its_inline_preview(tmp_path: Path) -> None:
     place, source, address, _, steps = artifact_page(tmp_path)
     before = browser_read(place, address)
     shutil.rmtree(source.parent)
-    result = opened(tmp_path, answer=before, then=browser_read(place, address), **steps)
+    result = opened(tmp_path, answer=before, findSteps=[("open", "large-view"), ("refresh", browser_read(place, address))], **steps)
+    assert [step["large"] for step in result["findResults"]] == [True, False]
     assert result["preview"] is None
     assert json.loads(result["stored"][TAB]).get("place") is None
 
@@ -2667,6 +2688,85 @@ def test_a_task_link_stays_in_its_goal_after_the_milestone_finishes(tmp_path: Pa
     assert result["opened"] == f"goal:{GOAL}"
     assert [name for key, _, name in result["goalParts"] if key == f"goal-preview:{task}"] == ["Card form"]
     assert result["notice"] == ""
+
+
+@pytest.mark.integration
+def test_large_view_returns_to_the_same_list_and_then_closes(tmp_path: Path) -> None:
+    place = DashboardHome(tmp_path)
+    shop = place.project("shop")
+    address = f"{repo_key(shop)}/backlog"
+    identifier = "20260501-100200-a001"
+    row = f"backlog:{identifier}"
+    selected = f"{address}/{identifier}"
+    path = shop / ".legion/state/backlog" / f"{identifier}.json"
+    write_json(path, item(identifier, "Original idea", "open", origin="owner", reason="Fixture idea"))
+    before = browser_read(place, selected)
+    write_json(path, item(identifier, "Updated idea", "open", origin="owner", reason="Fixture idea"))
+    result = opened(
+        tmp_path,
+        hash="#" + urlencode({"code": "fresh", "place": selected}),
+        answer=before,
+        findSteps=[
+            ("open", "filter:older"),
+            ("scroll-main", 240),
+            ("open", "large-view"),
+            ("refresh", browser_read(place, selected)),
+            ("open", "large-view"),
+            ("double-heading", ""),
+            ("double-heading", ""),
+            ("double-heading", ""),
+            ("key", "Escape"),
+            ("key", "Escape"),
+        ],
+    )
+    enter, refresh, leave, double_enter, double_leave, enter_again, escape, close = result["findResults"][2:]
+    assert [step["large"] for step in (enter, refresh, leave, double_enter, double_leave, enter_again, escape, close)] == [
+        True,
+        True,
+        False,
+        True,
+        False,
+        True,
+        False,
+        False,
+    ]
+    assert enter["largeLabel"] == "Back to the list"
+    assert leave["largeLabel"] == "Large view"
+    assert all(step["largeFocused"] for step in (enter, refresh, leave))
+    for step in (leave, double_leave, escape):
+        assert (step["opened"], step["listFilter"], step["mainScroll"], step["preview"]) == (row, "older", 240, "Updated idea")
+    assert close["preview"] is None
+    assert close["mainScroll"] == 240
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    ("action", "value", "preview"),
+    [
+        ("back", "", None),
+        ("open", "all", None),
+        ("sign-out", "", None),
+        ("resize", 390, "Evidence"),
+        ("open", "other", "Other"),
+    ],
+)
+def test_leaving_large_view_restores_the_page(tmp_path: Path, action: str, value: str | int, preview: str | None) -> None:
+    place, source, address, _, steps = artifact_page(tmp_path)
+    other = "20260501-100200-b002"
+    write_json(source.parent.parent / other / "index.json", {"title": "Other"})
+    reading = browser_read(place, address)
+    if value == "other":
+        value = f"pack:{address}/{other}"
+    steps_to_run = [("scroll-main", 240), ("open", "large-view"), ("scroll-main", 0), ("settle-history", ""), (action, value)]
+    if action == "resize":
+        steps_to_run.append(("double-heading", ""))
+    result = opened(tmp_path, answer=reading, findSteps=steps_to_run, **steps)
+    assert result["findResults"][1]["large"]
+    last = result["findResults"][-1]
+    assert last["large"] is False
+    assert last["preview"] == preview
+    if value != "all":
+        assert last["mainScroll"] == 240
 
 
 @pytest.mark.integration
@@ -2817,6 +2917,7 @@ def test_both_views_open_the_artifacts_of_a_guardian(tmp_path: Path) -> None:
     assert other_title not in stale["texts"]
     opened_pack = opened(tmp_path, answer=reading, stored=kept, click=(f"pack:{address}/{PACK}",))
     assert opened_pack["preview"] == "Evidence"
+    assert opened_pack["largeLabel"] == "Large view"
     assert ARTIFACT_NAME in opened_pack["texts"]
     assert other_title not in opened_pack["texts"]
     assert not any(path.startswith("/dashboard/file") for path, _ in opened_pack["requests"])

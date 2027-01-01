@@ -18,6 +18,7 @@ const addresses = [];
 let packEmpty, packRows = [];
 let pinFocus;
 let listFilter = "all", previewScroll = 0;
+let scrollBeforeLarge;
 let rangeDates = [];
 const limitsInterval = "{limitsInterval}";
 const resetCountdown = "{resetCountdown}";
@@ -304,7 +305,10 @@ function navigation(list, group) {
 function openDetail(address) {
   const before = readPlace(), nested = address.source.startsWith("detail:");
   setNotice("");
-  if (!nested) addresses.length = 0;
+  if (!nested) {
+    if (address.id !== addresses[0]?.id) setLarge(false);
+    addresses.length = 0;
+  }
   addresses.push(address);
   if (nested) panel.scrollTop = 0;
   drawPanel();
@@ -340,6 +344,7 @@ function syncDetailHistory() {
 
 function closePanel(refresh = true, returnFocus = true) {
   const before = readPlace();
+  setLarge(false);
   if (panel.open) panel.close();
   const focus = find(addresses[0]?.source);
   releaseFileCopy(activeFile);
@@ -469,6 +474,11 @@ navEdge.onkeydown = event => {
 };
 window.addEventListener("resize", () => {
   sizeNavigation();
+  if (narrow()) {
+    const focusClose = scrollBeforeLarge && document.activeElement.dataset.id === "large-view";
+    setLarge(false);
+    if (focusClose) find("close-preview")?.focus({preventScroll:true});
+  }
   if (data && narrow() !== folded) draw();
 });
 sizeNavigation();
@@ -1470,9 +1480,34 @@ function fileOpening(page, address) {
   return {row, opened:row, waiting, unavailable:true};
 }
 
+function markLargeButton(node) {
+  const name = scrollBeforeLarge ? "Back to the list" : "Large view";
+  node.title = name;
+  node.setAttribute("aria-label", name);
+  node.replaceChildren($(scrollBeforeLarge ? "#kind-smaller" : "#kind-larger").content.cloneNode(true));
+}
+
+function setLarge(open) {
+  if (open === Boolean(scrollBeforeLarge)) return;
+  const preview = view.querySelector(".list-preview");
+  if (open && (!preview || narrow())) return;
+  if (open) scrollBeforeLarge = {preview:preview.scrollTop, main:main.scrollTop};
+  document.body.classList.toggle("large-view", open);
+  if (!open) {
+    if (preview) preview.scrollTop = scrollBeforeLarge.preview;
+    main.scrollTop = scrollBeforeLarge.main;
+    scrollBeforeLarge = undefined;
+  }
+  const control = preview?.querySelector(".list-larger");
+  if (control) markLargeButton(control);
+}
+
 function drawListPreview(page, render, previousPreview = view.querySelector(".list-preview"), resolve = listOpening) {
   const address = addresses[0], list = view.querySelector(".list-view");
-  if (!address || !list || !page) return true;
+  if (!address || !list || !page) {
+    setLarge(false);
+    return true;
+  }
   const opening = resolve(page, address);
   const {row, opened, waiting, unavailable, problem, style, target} = opening;
   const old = list.querySelector(".list-preview");
@@ -1508,8 +1543,16 @@ function drawListPreview(page, render, previousPreview = view.querySelector(".li
   if (row?.id === address.id) address.title = title;
   preview.dataset.row = address.id;
   preview.setAttribute("aria-label", title);
-  button(preview, "close-preview", "×", () => closePanel(), "list-close").setAttribute("aria-label", "Close preview");
-  element("h2", preview, title);
+  const actions = element("div", preview, null, "list-actions");
+  button(actions, "close-preview", "×", () => closePanel(), "list-close").setAttribute("aria-label", "Close preview");
+  const larger = button(actions, "large-view", null, () => {
+    setLarge(!scrollBeforeLarge);
+    larger.focus({preventScroll:true});
+  }, "list-larger");
+  markLargeButton(larger);
+  const heading = element("h2", preview, title);
+  heading.onmousedown = event => { if (event.detail > 1) event.preventDefault(); };
+  heading.ondblclick = () => setLarge(!scrollBeforeLarge);
   if (opened) render(preview, opened, address.id);
   else element("p", preview, "Loading…", "muted");
   if (body?.parentElement === preview) body.before(...[...preview.children].filter(child => child !== body));
@@ -1942,6 +1985,7 @@ function restoreFocus(node) {
 function draw() {
   let focus = document.activeElement.dataset.id;
   const top = main.scrollTop, offset = nav.scrollTop;
+  const beforeLarge = scrollBeforeLarge;
   const previousPreview = view.querySelector(".list-preview");
   const accountsScroll = view.querySelector(".limits-place")?.querySelector(".pop .accs")?.scrollTop ?? 0;
   const fileLayout = previousPreview && activeFile?.scroller === previousPreview ? previousPreview.parentElement : null;
@@ -2008,7 +2052,7 @@ function draw() {
     if (!node && focus.startsWith("milestone:")) node = find(focus.split(":task:")[0]);
     restoreFocus(node);
   }
-  main.scrollTop = top;
+  main.scrollTop = beforeLarge && !scrollBeforeLarge ? beforeLarge.main : top;
   nav.scrollTop = offset;
   if (current && current.dataset.id !== markedPage) {
     markedPage = current.dataset.id;
@@ -2020,6 +2064,13 @@ document.addEventListener("keydown", event => {
   if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.isComposing || !data) return;
   const key = event.key;
   const preview = view.querySelector(".list-preview");
+  if (scrollBeforeLarge) {
+    if (key === "Escape") setLarge(false);
+    else if (key === "ArrowUp" || key === "ArrowDown") preview.scrollBy(0, key === "ArrowDown" ? 65 : -65);
+    else return;
+    event.preventDefault();
+    return;
+  }
   if (openQuota && key === "Escape" && !panel.open && view.querySelector(".limits-place")) {
     event.preventDefault();
     toggleQuota(null);
@@ -2036,7 +2087,7 @@ document.addEventListener("keydown", event => {
     backPanel();
     return;
   }
-  if (preview && (document.activeElement === document.body || document.activeElement.dataset.id === "close-preview") && (key === "ArrowUp" || key === "ArrowDown")) {
+  if (preview && (document.activeElement === document.body || ["close-preview", "large-view"].includes(document.activeElement.dataset.id)) && (key === "ArrowUp" || key === "ArrowDown")) {
     event.preventDefault();
     const row = find(addresses[0]?.source), down = key === "ArrowDown";
     if (row && getComputedStyle(row).visibility === "visible") {
