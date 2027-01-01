@@ -1509,10 +1509,10 @@ def test_a_project_run_panel_reads_its_milestone_while_open(tmp_path: Path, clos
     ("state", "options", "badge", "color", "active", "ended", "started"),
     [
         ("running", {}, "Running", "running", True, False, True),
-        ("running", {"minutes": 6}, "Overdue !", "low", True, False, True),
+        ("running", {"minutes": 6, "effort": "medium"}, "Overdue !", "low", True, False, True),
         ("starting", {"minutes": 6}, "Did not start", "low", False, False, False),
         ("running", {"watched": False}, "No watcher", "low", False, False, True),
-        ("done", {"model": "fixture-5.6"}, "Finished", "done", False, True, True),
+        ("done", {"model": "fixture-5.6", "effort": "high"}, "Finished", "done", False, True, True),
         ("failed", {}, "Failed", "danger", False, True, False),
         ("stopped", {}, "Stopped", "low", False, True, True),
         ("lost", {}, "Lost", "danger", False, True, True),
@@ -1534,6 +1534,9 @@ def test_run_detail_shows_model_and_the_lifecycle_for_its_state(tmp_path: Path, 
     )
     nodes = result["detailNodes"]
     assert ["span", "model", options.get("model", "Default of the account")] in nodes
+    effort = options.get("effort")
+    assert [text for _, style, text in nodes if style == "level"] == ([effort] if effort else [])
+    assert (["span", ", "] in result["textNodes"]) is bool(effort)
     assert ["span", f"pill {color}", badge] in nodes
     assert any(style == f"bar {color}" for _, style, _ in nodes) is active
     assert (["span", "", "Expected end"] in nodes) is active
