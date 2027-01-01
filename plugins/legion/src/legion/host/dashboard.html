@@ -16,6 +16,13 @@
     <p class="small">Make a token in Legion under Authorization.</p>
   </form>
 </div>
+<header id="phone-bar">
+  <button id="phone-control" data-id="menu" type="button" aria-label="Open menu" aria-controls="page-list">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path class="menu-icon" d="M4 6h16M4 12h16M4 18h16"/><path class="close-icon" d="m6 6 12 12m0-12L6 18"/><path class="back-icon" d="m11 5-7 7 7 7M4 12h16"/></svg>
+  </button>
+  <div class="phone-heading"><span id="phone-title" role="heading" aria-level="1">All work</span><span id="phone-owner"></span></div>
+  <div id="phone-counts"></div>
+</header>
 <nav id="page-list" aria-label="Dashboard"><h1>Legion</h1></nav>
 <div id="nav-edge" role="separator" aria-label="Page list width" aria-orientation="vertical"
      aria-controls="page-list" aria-valuemin="130" tabindex="0"></div>
@@ -33,6 +40,9 @@
   <div id="panel-status" role="status"></div>
   <div id="details"></div>
 </dialog>
+<template id="kind-overview"><svg class="kd" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 3.5h11v9h-11zM2.5 6.5h11M6.5 6.5v6"/></svg></template>
+<template id="kind-artifacts"><svg class="kd" viewBox="0 0 16 16" aria-hidden="true"><path d="m8 1.5 5.5 3.2v6.6L8 14.5l-5.5-3.2V4.7zm0 6.4v6.6M2.5 4.7 8 7.9l5.5-3.2"/></svg></template>
+<template id="kind-history"><svg class="kd" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6"/><path d="M8 4.5V8l2.5 1.5"/></svg></template>
 <template id="kind-goal"><svg class="kd goal" viewBox="0 0 16 16"><title>goal</title><circle cx="8" cy="8" r="6"/><circle cx="8" cy="8" r="2.4"/></svg></template>
 <template id="kind-milestone"><svg class="kd milestone" viewBox="0 0 16 16"><title>milestone</title><path d="M4 14.5V2"/><path d="M4 2.5h8.5l-2.2 3 2.2 3H4"/></svg></template>
 <template id="kind-task"><svg class="kd task" viewBox="0 0 16 16"><title>task</title><rect x="2.5" y="2.5" width="11" height="11" rx="2.5"/><path d="M5.3 8.2l2 2 3.6-4.2"/></svg></template>

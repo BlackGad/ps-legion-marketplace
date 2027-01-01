@@ -15,6 +15,7 @@ button:active { background:var(--hover) }
 main button.artifact-user { width:auto; margin:0; padding:0; text-decoration:underline }
 :focus-visible { outline:2px solid var(--hint); outline-offset:2px }
 nav { overflow:auto; padding:18px 8px 18px 10px }
+#phone-bar { display:none }
 #nav-edge { cursor:ew-resize; touch-action:none; border-inline-start:1px solid var(--frame) }
 #nav-edge:is(:focus-visible,:active) { background:var(--selected); border-color:var(--hint) }
 @media (hover:hover) { #nav-edge:hover { background:var(--selected); border-color:var(--hint) } }
@@ -394,15 +395,15 @@ main .list-preview .goal-pack { display:grid; grid-template-columns:16px minmax(
   }
 }
 @media (max-width:700px) {
-  body:has(.list-preview) :is(nav, #view > header, .list-filters, .pack-search, .pack-tags, .history-range) { visibility:hidden }
+  body:has(.list-preview) :is(#view > header, .list-filters, .pack-search, .pack-tags, .history-range) { visibility:hidden }
   main .pack-pin { top:26px }
   .list-view:has(.list-preview) { grid-template-columns:minmax(0,1fr) }
   .list-view:has(.list-preview) .list-rows { visibility:hidden }
-  .list-preview { position:fixed; inset:0; z-index:3; border:0; padding:16px; background:var(--background); max-height:none }
+  .list-preview { position:fixed; inset:var(--phone-bar-height) 0 0; z-index:3; border:0; padding:16px; background:var(--background); max-height:none }
   main .list-larger { display:none }
   .list-actions, .list-preview h2 { position:static }
   .list-preview h2 { margin:0; padding:4px 34px 12px 0 }
-  main .list-close { right:12px; top:12px; font-size:28px }
+  main .list-close { display:none }
   main .list-filters button { padding:6px 10px }
   .list-filters { margin-left:-10px }
 }
@@ -411,15 +412,66 @@ main .list-preview .goal-pack { display:grid; grid-template-columns:16px minmax(
   .row > .split > :first-child { flex-basis:100% }
 }
 @media (max-width:700px) {
-  body { grid-template-columns:100%; grid-template-rows:auto minmax(0,1fr) }
-  nav { grid-row:1; max-height:75dvh; overflow:auto; padding:0; border-bottom:1px solid var(--frame) }
+  body { --phone-bar-height:56px; display:block; position:fixed; inset:0; height:auto; overflow:hidden }
+  * { scrollbar-width:none }
+  #phone-bar {
+    position:fixed; inset:0 0 auto; z-index:12; display:flex; align-items:center; gap:8px;
+    height:var(--phone-bar-height); margin:0; padding-right:18px;
+    background:var(--selected); border-bottom:1px solid var(--line); color:var(--text)
+  }
+  body:has(#signin:not([hidden])) > #phone-bar { display:none }
+  #phone-control {
+    flex:0 0 48px; display:grid; place-items:center; width:48px; height:55px; color:inherit;
+    margin:0; padding:0; border-radius:0
+  }
+  #phone-control:focus-visible { outline-offset:-3px }
+  #phone-control svg { width:22px; height:22px; fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round; stroke-linejoin:round }
+  #phone-bar[data-mode="menu"] :is(.close-icon,.back-icon),
+  #phone-bar[data-mode="close"] :is(.menu-icon,.back-icon),
+  #phone-bar[data-mode="back"] :is(.menu-icon,.close-icon) { display:none }
+  .phone-heading { flex:1; min-width:0; margin-left:-8px }
+  .phone-heading > span { display:block; overflow:hidden; white-space:nowrap; text-overflow:ellipsis }
+  #phone-title { font-size:16px; line-height:21px; font-weight:600 }
+  #phone-owner { color:var(--muted); font-size:13px; line-height:17px }
+  #phone-owner.guardian { color:var(--guardian) }
+  #phone-counts small { font-size:13px }
+  #phone-counts:empty { display:none }
+  nav {
+    display:none; position:fixed; inset:var(--phone-bar-height) 0 0; z-index:11;
+    padding:8px 10px 24px; overflow:auto; overscroll-behavior:contain; background:var(--background)
+  }
+  .phone-menu-open nav { display:block }
   nav h1 { display:none }
-  nav h2 { margin:8px 18px 2px; padding:0; color:var(--muted); font-weight:500 }
-  nav button { display:flex; padding:9px 18px 9px 28px; border-radius:0 }
-  nav .child-page { padding-left:40px }
-  nav small { margin-left:8px }
-  .nav-name { flex:0 1 auto; margin-right:auto; white-space:nowrap }
-  .top > summary { display:flex; gap:9px; align-items:center; padding:14px 18px; color:var(--text) }
+  nav h2 { margin:14px 12px 4px; padding:0; color:var(--muted); font-size:14px; font-weight:600 }
+  nav button.split { position:relative; display:flex; align-items:center; gap:10px; min-height:44px; padding:4px 12px }
+  nav .nav-name { min-width:0; white-space:nowrap }
+  nav small { font-size:13px }
+  nav .owner { width:44px; text-align:right }
+  nav .running::before { content:""; display:inline-block; width:7px; height:7px; margin-right:6px; border-radius:50%; background:currentColor; vertical-align:2px }
+  nav button:has(> .running):not(:has(> .owner)) { padding-right:66px }
+  nav .menu-group > button { padding-left:34px; font-weight:600 }
+  nav .project-owner { color:#6FA8DC }
+  nav .guardian-owner { color:var(--guardian) }
+  nav .project-owner.quiet { color:#5880A6; font-weight:400 }
+  nav .guardian-owner.quiet { color:#9C7093; font-weight:400 }
+  nav .menu-group > button::before { content:"›" / ""; position:absolute; left:12px; font-size:20px; line-height:1; color:var(--muted) }
+  nav button[aria-expanded="true"]::before { transform:rotate(90deg) }
+  nav .current-page { margin-left:10px; color:#C3CEDB; font-size:14px; font-weight:400 }
+  nav .menu-group:has(.menu-pages) { margin-bottom:4px; padding-bottom:6px; border-radius:12px; background:#0E1826 }
+  nav .menu-pages button { padding-left:34px; color:var(--detail) }
+  nav .menu-pages .kd { width:17px; height:17px; stroke:var(--muted) }
+  nav .menu-pages .kd.backlog { stroke:var(--backlog) }
+  nav .menu-pages [aria-current] .kd { stroke:var(--hint) }
+  nav .menu-pages [aria-current] { color:var(--hint) }
+  nav [data-current-owner]::after, nav > [aria-current]::after { content:""; position:absolute; inset:12px auto 12px 0; width:3px; border-radius:2px; background:var(--hint) }
+  nav #signed:not([hidden]) { display:block; margin:14px 12px 0; padding-top:14px; border-top:1px solid var(--frame); font-size:13px }
+  nav #sign-out { display:block; min-height:44px; margin-top:4px; border:0; padding:0; text-align:left }
+  main, #signin:not([hidden]) { position:fixed; inset:var(--phone-bar-height) 0 0; overflow:auto }
+  #signin:not([hidden]) { inset:0 }
+  #view > :is(h1, header:has(.project,.list-heading)), #view > .who > h1, #view > .who:not(:has(.muted)) { display:none }
+  :is(main,dialog) :is(button,summary), #signin :is(input,button) { min-height:44px }
+  main .overview :is(.it,.r):last-child::after { content:none }
+  .inbox-letter:last-child { border-bottom:0 }
   .fold { border-bottom:1px solid var(--row-line); padding:11px 0 }
   .fold > summary { display:flex; gap:9px; align-items:center }
   summary { list-style:none; cursor:pointer; font-weight:600; color:var(--heading) }
@@ -434,21 +486,22 @@ main .list-preview .goal-pack { display:grid; grid-template-columns:16px minmax(
   details[open] > summary::before { transform:rotate(90deg) }
   summary small { flex:none; max-width:55%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-weight:400 }
   .fold summary small { font-size:inherit }
-  .top summary small ~ small { margin-left:0 }
   .fold.need { border:1px solid color-mix(in srgb,var(--owner) 33%,transparent); background:var(--needs); border-radius:10px; padding:11px 14px; margin:10px 0 }
   .fold.need > summary { color:var(--owner) }
   :is(.fold, .overview .fold) > section { margin:8px 0 0 19px }
   .overview .fold > .ask { background:none; border:0; padding:0 }
   .fold > section > h2:not(:has(button)) { display:none }
-  /* The summary is the heading. Its button stays reachable and shows when it has the keyboard. */
-  .fold > section > :is(h2, button[data-id^="card:"]):not(:focus-within, :focus) { position:absolute; width:1px; height:1px; margin:0; padding:0; overflow:hidden; clip-path:inset(50%) }
+  /* The summary replaces the heading. Keep the goal opener visible inside its expanded section. */
+  .fold > section > :is(h2:not(:has(button[data-id^="goal:"])), button[data-id^="card:"]):not(:focus-within, :focus) {
+    position:absolute; width:1px; height:1px; margin:0; padding:0; overflow:hidden; clip-path:inset(50%)
+  }
   :is(main,dialog) .it, .pack-row .it { grid-template-columns:18px minmax(0,1fr) }
   .it .stt { grid-column:2; grid-row:2; display:flex; gap:10px; align-items:baseline; margin-top:-8px }
   #nav-edge { display:none }
-  dialog { width:100% }
-  #panel-edge { display:none }
-  main { padding:16px }
-  #page-status { top:-16px }
+  dialog { position:fixed; inset:0; height:auto; width:100%; margin:0; border:0; padding:calc(var(--phone-bar-height) + 12px) 16px 24px }
+  #panel-edge, dialog #close { display:none }
+  main { padding:12px 16px 32px }
+  #page-status, #panel-status:not(:empty) { top:-12px }
 }
 
 .overview h2 { font-size:15px;margin:0 0 10px;font-weight:600;color:#A9B6C6 }
