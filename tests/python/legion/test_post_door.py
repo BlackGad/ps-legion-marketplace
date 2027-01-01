@@ -1587,7 +1587,8 @@ def test_a_box_address_works_once_and_expires(artifact_browser: ArtifactBrowser,
         assert browser.get(route, params={"page": page}, headers=headers).status_code == 403
     with ThreadPoolExecutor(max_workers=2) as worker:
         first, second = sorted(worker.map(lambda _: browser.get(route, params={"page": page}), range(2)), key=lambda response: response.status_code)
-    assert (first.status_code, first.text) == (200, "<p>Fixture</p>")
+    assert first.status_code == 200
+    assert first.text.endswith("</script><p>Fixture</p>")
     assert (second.status_code, second.content) == (403, gone)
     expired = fresh()
     artifact_clock.return_value = 40.0
@@ -1610,7 +1611,7 @@ def test_outside_box_is_single_use_and_follows_its_token(artifact_browser: Artif
 
     page = ticket()
     assert browser.get("/dashboard/box", params=page).status_code == 403
-    assert browser.get("/dashboard/box", params=page, headers={"Host": "elsewhere.invalid"}).text == "<p>Fixture</p>"
+    assert browser.get("/dashboard/box", params=page, headers={"Host": "elsewhere.invalid"}).text.endswith("</script><p>Fixture</p>")
     used = browser.get("/dashboard/box", params=page, headers=outside)
     assert (used.status_code, used.text, used.headers["content-type"]) == (403, "Open the file again.", "text/html; charset=utf-8")
     page = ticket()
@@ -1635,15 +1636,32 @@ def test_the_box_and_page_policies_are_exact(artifact_browser: ArtifactBrowser, 
     html = "<style>p{color:red}</style><p>Café</p>"
     (folder / "sample.html").write_bytes(html.encode("utf-16"))
     box = browser.get("/dashboard/box", params={"page": artifact_reply(artifact_browser, "sample.html").json()["box"]})
-    assert box.content == html.encode()
+    assert box.content.startswith(b"<script>")
+    assert box.content.endswith(b"</script>" + html.encode())
+    assert (folder / "sample.html").read_bytes() == html.encode("utf-16")
     assert box.headers["content-security-policy"] == (
-        "default-src 'none'; style-src 'unsafe-inline'; img-src data:; media-src data:; font-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'self'; sandbox"
+        "default-src 'none'; style-src 'unsafe-inline'; img-src data:; media-src data:; font-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'self'; "
+        "script-src 'unsafe-inline'; sandbox allow-scripts"
     )
     assert box.headers["referrer-policy"] == "no-referrer"
     assert box.headers["x-dns-prefetch-control"] == "off"
     assert box.headers["x-content-type-options"] == "nosniff"
     assert box.headers["cache-control"] == "no-store"
     assert box.headers["content-type"] == "text/html; charset=utf-8"
+
+
+@pytest.mark.parametrize(
+    "opening",
+    [b"", b"<!-- Greeting -->\n<!DOCTYPE html>\n", b'<!doctype html><html lang="en"><head data-label="one > two">'],
+)
+def test_first_html_script_keeps_the_document_opening(artifact_browser: ArtifactBrowser, opening: bytes) -> None:
+    _, _, folder, browser, _ = artifact_browser
+    body = b"<script>document.title = typeof RTCPeerConnection</script><textarea>Unclosed"
+    (folder / "sample.html").write_bytes(opening + body)
+    box = browser.get("/dashboard/box", params={"page": artifact_reply(artifact_browser, "sample.html").json()["box"]})
+    assert box.content.startswith(opening + b"<script>")
+    assert box.content.endswith(b"</script>" + body)
+    assert b"RTCPeerConnection" in box.content[len(opening) : -len(body)]
 
 
 def test_svg_is_only_a_picture_in_our_page(artifact_browser: ArtifactBrowser) -> None:
@@ -1653,7 +1671,9 @@ def test_svg_is_only_a_picture_in_our_page(artifact_browser: ArtifactBrowser) ->
     box = browser.get("/dashboard/box", params={"page": answer["box"]})
     assert box.content == b"<svg/>"
     assert box.headers["content-type"] == "image/svg+xml"
-    assert box.headers["content-security-policy"].endswith("; sandbox")
+    assert box.headers["content-security-policy"] == (
+        "default-src 'none'; style-src 'unsafe-inline'; img-src data:; media-src data:; font-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'self'; sandbox"
+    )
     assert browser.get("/dashboard/box", params={"page": answer["box"]}).status_code == 403
 
 

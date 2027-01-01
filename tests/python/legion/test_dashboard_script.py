@@ -169,6 +169,7 @@ page.createElement = tag => {
   node.replaceChildren = () => { for (const child of node.childNodes) child.remove(); };
   node.querySelector = selector => node.className === "q ans row" && selector === "button" ? node.childNodes.find(child => child.tag === "button")
     : node.className === "list-preview" ? made.findLast(child => within(child, node) && String(child.className).split(" ").includes(selector.slice(1)))
+    : selector === "iframe" ? node.childNodes.find(child => child.tag === "iframe") ?? null
     : node.className === "list-view" ? made.findLast(child => child.parentElement === node && child.className === selector.slice(1))
     || (selector.includes("aria-expanded") && made.slice(shown).find(child => within(child, node) && child.attributes["aria-expanded"] === "true")) || null : anything();
   for (const [name, step] of [["nextElementSibling", 1], ["previousElementSibling", -1]]) {
@@ -200,11 +201,12 @@ page.createElement = tag => {
 globalThis.document = page;
 page.createElementNS = (_namespace, tag) => page.createElement(tag);
 globalThis.window = anything();
-let hashchange, resize, popstate;
+let hashchange, resize, popstate, message;
 window.addEventListener = (name, handler) => {
   if (name === "hashchange") hashchange = handler;
   if (name === "resize") resize = handler;
   if (name === "popstate") popstate = handler;
+  if (name === "message") message = handler;
 };
 const local = new Map(Object.entries(scenario.local ?? {}));
 globalThis.localStorage = {getItem: key => local.get(key) ?? null, setItem: (key, value) => local.set(key, value), removeItem: key => local.delete(key)};
@@ -409,6 +411,11 @@ process.once("beforeExit", async () => {
       await new Promise(resolve => setImmediate(resolve));
       scenario.answer = value;
       await read();
+    } else if (action === "frame-message") {
+      await new Promise(resolve => setImmediate(resolve));
+      const [fromFrame, data] = value;
+      const frame = activeFile.body.querySelector("iframe");
+      message?.({data, source:fromFrame ? frame.contentWindow : window});
     } else if (action === "compose") {
       input.composing = true;
     } else if (action === "commit") {
@@ -2491,7 +2498,7 @@ def test_nothing_is_fetched_before_a_file_is_opened(tmp_path: Path, name: str, t
     assert node["tag"] == tag
     if tag == "iframe":
         assert node["src"] == "/dashboard/box?page=" + box
-        assert node["attributes"]["sandbox"] == ""
+        assert node["attributes"]["sandbox"] == "allow-scripts"
     elif name.endswith(".svg"):
         assert node["src"] == "/dashboard/box?page=" + box
     else:
@@ -2707,6 +2714,38 @@ def test_a_task_link_stays_in_its_goal_after_the_milestone_finishes(tmp_path: Pa
     assert result["opened"] == f"goal:{GOAL}"
     assert [name for key, _, name in result["goalParts"] if key == f"goal-preview:{task}"] == ["Card form"]
     assert result["notice"] == ""
+
+
+@pytest.mark.integration
+def test_html_frame_escape_only_leaves_large_view_and_refresh_only_reloads_a_change(tmp_path: Path) -> None:
+    place, source, address, _, steps = artifact_page(tmp_path)
+    html = source.rename(source.with_suffix(".html"))
+    file = f"{address}/{PACK}/{html.name}"
+    before = browser_read(place, address)
+    html.write_text("<p>A new version</p>", encoding="utf-8")
+    after = browser_read(place, address)
+    result = opened(
+        tmp_path,
+        answer=before,
+        stored=steps["stored"],
+        box="dt-" + "a" * 64,
+        click=(steps["click"][0], f"detail:file:{file}"),
+        findSteps=[
+            ("frame-message", (True, "legion:escape")),
+            ("open", "large-view"),
+            ("frame-message", (False, "legion:escape")),
+            ("frame-message", (True, {"type": "legion:escape"})),
+            ("refresh", before),
+            ("frame-message", (True, "legion:escape")),
+            ("refresh", before),
+            ("refresh", after),
+        ],
+    )
+    assert [step["large"] for step in result["findResults"]] == [False, True, True, True, True, False, False, False]
+    assert all(step["preview"] == "Evidence" and step["file"] == file for step in result["findResults"])
+    route = "/dashboard/file?" + urlencode({"place": file})
+    assert [path for path, _ in result["requests"] if path == route] == [route, route]
+    assert [step["requests"] for step in result["findResults"][-4:]] == [1, 0, 1, 2]
 
 
 @pytest.mark.integration

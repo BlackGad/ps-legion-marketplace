@@ -103,7 +103,7 @@ Enter on a Limits subscription box opens it over the board, covering the full he
 | --- | --- |
 | Arrows | Up and Down move through the list or widgets. From a widget row they move through its rows and continue into the next widget. Right enters the widgets or rows. From a row, Left and Right move along the Goal timeline or to the neighbouring column when there is one |
 | Enter | On a list entry or a project card, show that project or Guardian. On All work in the list, move into its widgets. On a widget or a row, open its details. In the details of a line with a link, open the link |
-| Esc | Close the details, then go back from Goals or Backlog to the project, then to All work, then leave the page. In the browser, after a click inside an HTML page, click outside it before pressing Esc |
+| Esc | Close the details, then go back from Goals or Backlog to the project, then to All work, then leave the page. In the browser, Esc first leaves the large view, including from inside an HTML page if the page lets the key through |
 | Page Up, Page Down | Scroll what is longer than the window |
 | P | On an artifact row or its preview, switch its pin |
 | / | On Documents or Artifacts, start the search |
@@ -350,7 +350,7 @@ sequenceDiagram
 - **The view key** is made new at each start of the service. The service keeps it in memory, and the browser tab keeps a copy. It opens `/dashboard/view`, `/dashboard/limits` and `/dashboard/file` across this Legion home. It grants two writes on the service address: pinning an artifact and sending a prepared answer as the owner.
 - **The star** uses `POST /dashboard/pin` with one artifact address in `place` and `true` or `false` in `pinned`. The service finds the artifact in its own list and changes only the pin. A repeat with the same state succeeds.
 - **An answer button** uses `POST /dashboard/answer` with the question ID in `need`, the zero-based choice in `answer` and the displayed ISO 8601 timestamp with its UTC offset in `confirmed`. The service accepts a known session and rereads its handoff. Post saves the first answer and accepts a repeat of that answer. A changed or removed question returns 404. A question asked again after its answer was finished also returns 404 if the press came from a view confirmed before that finish. A different answer returns 409 with the first answer. Post unavailable returns 503.
-- On the service address both writes require the view key, the exact `Host`, and exactly one `Origin` matching the dashboard's own address. Each query field appears once and the body is empty. A foreign page has another origin and no key. The closed box has no origin and no scripts.
+- On the service address both writes require the view key, the exact `Host`, and exactly one `Origin` matching the dashboard's own address. Each query field appears once and the body is empty. A foreign page has another origin and no key. Scripts in the closed HTML frame have an opaque origin and no key.
 - The opening code works once, expires after 30 seconds and opens only the exchange. The service keeps up to eight codes in memory and drops the oldest when it needs space.
 - Another user on the same Linux computer who reads the process list during those 30 seconds could use the code first, in which case the owner's page asks them to run the command again.
 - The script clears the fragment at once and exchanges the code in the Authorization header. It keeps the view key, the chosen project or Guardian and the `--by` grouping in the tab's `sessionStorage`, never in `localStorage` or the address. A reload without an opening code restores the current list, its filter and its open row. An opening code in the address wins. A refused view key is removed from the store. A new opening code drops what the tab kept, also when the code is refused. A tab opened on its own starts with an empty store and needs an opening code. A tab that is reopened, duplicated or opened from this one can carry the key, which works while the service that made it runs.
@@ -425,12 +425,15 @@ HTML and SVG can each be up to 5 MiB. An authenticated file request gets an addr
 
 | The box | How |
 | --- | --- |
-| Runs no scripts, sends no forms | The frame and the answer both say `sandbox` without permissions |
+| Runs inline scripts in HTML | The HTML frame and answer grant only `allow-scripts`. The SVG answer keeps its full sandbox |
+| Blocks forms, pop-ups, downloads and top navigation | The sandbox leaves those permissions off |
 | Has no key and cannot read the dashboard | It has its own empty origin |
-| Loads no pictures, styles, fonts or media from elsewhere | The answer's policy allows only what is inside the page |
+| Blocks fetches, external scripts, pictures, styles, fonts, media and nested pages from other addresses | The box policy allows inline scripts and styles and inline data for pictures, fonts and media |
 | A link in the frame stays on the dashboard's origin | The local policy also limits the path to the box. Under another host name every protected route still checks its credential. A used, late or revoked box address shows "Open the file again." in the frame |
 
-What the box cannot stop: a page can carry a hint that makes the browser look up or contact a named computer. That tells this computer that the page was opened, and from which network address. The page's writer can choose the computer's name, but the hint carries nothing from Legion. The owner can still open a link in a new tab, with the browser's menu, the middle button, or Ctrl or Shift and a click. That tab is an ordinary page of that site and gets nothing from Legion.
+The service adds a script before the HTML's own scripts. It removes the WebRTC connection constructors from the page's window and sends a fixed message if the page lets Esc through. The dashboard only accepts that message from the open frame while in large view. A polling refresh keeps a running page in place until its file version changes.
+
+A hostile page could still send out its own content and the browser's internet address through browser features such as connection hints or WebRTC. A child frame made with `srcdoc` can still have a WebRTC constructor of its own. The HTML cannot read the dashboard, its keys or tokens, or other files. A script can use processor time. The owner can still open a link in a new tab with the browser's controls. That tab is an ordinary page of that site.
 
 `legion dashboard --json`, `--text` and `--html` do not list artifacts.
 

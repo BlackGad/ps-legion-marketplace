@@ -1,5 +1,6 @@
 import asyncio
 import json
+import re
 from collections.abc import Callable
 from concurrent.futures import CancelledError, Executor, ThreadPoolExecutor
 from contextlib import suppress
@@ -121,11 +122,29 @@ VIEW_ROUTES = READ_ROUTES | WRITE_ROUTES
 BOX_ROUTE = "/dashboard/box"
 OPENING_LIMIT = 8
 OPENING_TTL = 30
+BOX_POLICY = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; media-src data:; font-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'self'"
 BOX_HEADERS = FILE_HEADERS | {
-    "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; img-src data:; media-src data:; font-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'self'; sandbox",
+    "Content-Security-Policy": BOX_POLICY + "; sandbox",
     "Referrer-Policy": "no-referrer",
     "X-DNS-Prefetch-Control": "off",
 }
+HTML_BOX_HEADERS = BOX_HEADERS | {"Content-Security-Policy": BOX_POLICY + "; script-src 'unsafe-inline'; sandbox allow-scripts"}
+HTML_BOX_SCRIPT = b"""<script>
+for (const name of ["RTCPeerConnection", "webkitRTCPeerConnection", "mozRTCPeerConnection"]) delete window[name];
+addEventListener("keydown", event => {
+  if (event.key === "Escape") setTimeout(() => {
+    if (!event.defaultPrevented) parent.postMessage("legion:escape", "*");
+  }, 0);
+});
+</script>"""
+# Keep the doctype and explicit head before the first script. Stop at any other markup.
+_HTML_SPACE = rb"[ \t\r\n\f]*+"
+_HTML_GAP = _HTML_SPACE + rb"(?:<!--(?!>|->)(?:(?!<!--|--!?>)[\s\S])*--!?>" + _HTML_SPACE + rb")*"
+_HTML_ATTRIBUTES = rb"""(?:[ \t\r\n\f]+[^ \t\r\n\f"'<>/=]+(?:[ \t\r\n\f]*=[ \t\r\n\f]*(?:"[^"]*"|'[^']*'|[^ \t\r\n\f"'<>=]+))?)*[ \t\r\n\f]*>"""
+_HTML_OPENING = re.compile(
+    _HTML_GAP + rb"(?:<!doctype[ \t\r\n\f]+[^>]*>" + _HTML_GAP + rb")?(?:<html" + _HTML_ATTRIBUTES + _HTML_GAP + rb")?(?:<head" + _HTML_ATTRIBUTES + rb")?",
+    re.IGNORECASE,
+)
 
 
 class OneUse[T]:
@@ -304,7 +323,13 @@ class DashboardDoor:
         if isinstance(reading, Response):
             return reading
         content, media = reading
-        page = Response(content, media_type=media, headers=BOX_HEADERS)
+        headers = BOX_HEADERS
+        if media == "text/html":
+            opening = _HTML_OPENING.match(content)
+            start = opening.end() if opening else 0
+            content = content[:start] + HTML_BOX_SCRIPT + content[start:]
+            headers = HTML_BOX_HEADERS
+        page = Response(content, media_type=media, headers=headers)
         outside = getattr(request.state, "dashboard_outside", False)
         ticket = self.outside_boxes.issue((request.state.dashboard_revision, page)) if outside else self.boxes.issue(page)
         return JSONResponse({"box": ticket}, headers=FILE_HEADERS)
