@@ -205,6 +205,46 @@ def test_options_refuses_an_invalid_service_port(monkeypatch: pytest.MonkeyPatch
     assert not settings_path(tmp_path).exists()
 
 
+@pytest.mark.parametrize(("typed", "saved"), [("  https://pc.example.net/dashboard  ", "https://pc.example.net"), ("http://pc.example.net:8080/", "http://pc.example.net:8080")])
+def test_options_sets_and_clears_the_dashboard_address(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, typed: str, saved: str) -> None:
+    restart = Mock()
+    monkeypatch.setattr(HostCommands, "restart_port", restart)
+    page = options(PostClient(Mock(), tmp_path))
+    page.selected = "service-port"
+    with terminal(monkeypatch, DOWN + f"\r{typed}\r" + ESC, rows=40) as screen:
+        page.show()
+    assert "Address for other devices" in screen.getvalue()
+    assert "Address saved." in screen.getvalue()
+    path = settings_path(tmp_path)
+    assert json.loads(path.read_bytes())["dashboard_address"] == saved
+
+    with terminal(monkeypatch, "\r" + BACKSPACE * len(saved) + "\r" + ESC, rows=40) as screen:
+        page.show()
+    assert "Address cleared." in screen.getvalue()
+    assert "dashboard_address" not in json.loads(path.read_bytes())
+    restart.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "typed",
+    [
+        "pc.example.net",
+        "https://pc.example.net/dashboard?code=example",
+        "https://pc.example.net/dashboard#example",
+        "https://name@pc.example.net",
+        "https://pc.example.net:65536",
+        "https://pc.example.net/other",
+    ],
+)
+def test_options_refuses_an_invalid_dashboard_address(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, typed: str) -> None:
+    page = options(PostClient(Mock(), tmp_path))
+    page.selected = "dashboard-address"
+    with terminal(monkeypatch, f"\r{typed}\r" + ESC + ESC, rows=40) as screen:
+        page.show()
+    assert "Enter an http:// or https:// address with a host and optional port, or leave it empty." in screen.getvalue()
+    assert not settings_path(tmp_path).exists()
+
+
 @pytest.mark.usefixtures("quill")
 def test_empty_options_page_starts_at_access(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     skill = tmp_path / "packaged/skills/legion-fixture"

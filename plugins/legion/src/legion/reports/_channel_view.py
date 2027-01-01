@@ -30,7 +30,7 @@ PURPOSE_HINTS = {
     "follow": ("Follow the work", "Guardians tell you what happens in a repository"),
     "leave": ("Leave messages", "You write, the letters wait for a repository"),
 }
-MENU_ACTIONS: dict[MenuAction, str] = {"status": "Status", "limits": "Limits", "inbox": "Inbox", "message": "Message"}
+MENU_ACTIONS: dict[MenuAction, str] = {"status": "Status", "limits": "Limits", "inbox": "Inbox", "dashboard": "Dashboard", "message": "Message"}
 LEGEND = f"{ARROWS['talk']}talk with a Guardian · {ARROWS['follow']}follow the work · {ARROWS['leave']}leave messages"
 CAPABILITY_GROUPS: tuple[tuple[str, Literal["incoming", "outgoing", "modes"], tuple[str, ...]], ...] = (
     ("To Legion", "incoming", get_args(ToLegion)),

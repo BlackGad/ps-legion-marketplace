@@ -884,7 +884,8 @@ A channel that can show a menu offers the owner a list to choose from, such as t
   "id": "e44", "kind": "command", "command": "menu_update",
   "items": [
     { "name": "status", "text": "What is running and what needs you" },
-    { "name": "limits", "text": "How much is left on each account" }
+    { "name": "limits", "text": "How much is left on each account" },
+    { "name": "dashboard", "text": "Open the dashboard" }
   ]
 }
 ```
@@ -893,16 +894,17 @@ The owner changes the menu on the page of the channel. It belongs to the channel
 
 | Action | What happens |
 | --- | --- |
-| Status, Limits, Inbox | Legion answers in the same topic at once. This needs no Guardian and uses no quota |
+| Status, Limits, Inbox, Dashboard | Legion answers in the same topic or main chat. This needs no Guardian and uses no quota |
 | Message | The text that the owner prepared goes to whoever reads the topic where the item is chosen: its Guardian or a mailbox |
 
-- `status`, `limits` and `inbox` are reserved words. They always mean their own action.
+- `status`, `limits`, `inbox` and `dashboard` are reserved words. They always mean their own action. Post includes `dashboard` in every channel menu.
 - A typed command alone in a message, such as `/status`, is the same as a choice, including when it arrives as an edit. A typed command that the menu lacks, and is not reserved, is an ordinary message. A choice of such a command is answered as for a changed topic, because its item is gone. What goes on as text needs `text` to Legion, like typed text.
 - A choice written before its item last got another command, action or text is answered as for a changed topic, also when the item changes while the message arrives. A new description changes nothing.
-- Only the owner's own choice is answered with Status, Limits or Inbox. From a named sender or as forwarded text it goes on as information, as does a Message item.
+- Only the owner's own choice gets a Legion answer. From a named sender or as forwarded text it goes on as information, as does a Message item.
 - The answer is an ordinary message entry without a letter. The receipt of the choice says `accepted` without a letter ID, and the answer follows. A repeat of the same choice is not answered again. A read that fails is answered with one sentence.
 - A choice written before its topic changed is refused. The answer goes out only while that topic is unchanged and the channel still has its menu. Otherwise it is dropped. A reply to an answer is an ordinary message.
 - Status, Limits and Inbox answer with short Markdown for chat. The answer leaves out paths, commands to type and technical errors.
+- Dashboard uses the current Address for other devices under Options → Service. It sends a bare link ending in `/dashboard`, or gives the settings location when the address is empty.
 - The default descriptions are “How Legion is doing”, “What is left on each account” and “Letters that wait”. A Message description starts with its prepared text. A description that matches the default follows it when it changes.
 - Legion reads the answers one after another. Those that still wait when the service stops are dropped.
 - A Message item without a prepared text sends the command itself. The prepared text is always text, also when it is a command such as `/status`.
@@ -911,7 +913,7 @@ The owner changes the menu on the page of the channel. It belongs to the channel
 - A choice comes back as a message with the command, such as `"menu": "status"`. The program does not see the prepared text. A typed `/status` means the same.
 - Only a person in `legion` changes the menu, because the prepared text speaks for the owner.
 - A command has up to 32 small letters, digits or underscores.
-- The menu needs `menu` and `text` from Legion, because Legion answers in the channel. An empty list removes it. When a channel gets its menu back, it gets the present list, also an empty one.
+- The menu needs incoming `menu` and outgoing `text`, because Legion answers in the channel. Post queues the full menu at service start for paired channels that support it, and when a channel gets its menu back.
 
 #### Results and message IDs
 
