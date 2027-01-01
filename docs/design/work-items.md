@@ -179,16 +179,16 @@ The project's own page shows the first three active or waiting goals as timeline
                    │ │ 3 backlog items · Also paused: Old shop · Without a goal · 1 open                           │
                    │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
                    │
-                   │ ╭─ Needs you ──────────────────────────────────── 1 ─╮  ╭─ Milestone in work ──────── 1 of 3 ─╮
+                   │ ╭─ Needs you ──────────────────────────────────── 1 ─╮  ╭─ Milestone in work ─────────────────╮
                    │ │ • Check the payment terms.                just now │  │ Payment                             │
-                   │ │   River                                            │  │ Goal · Open the spring shop         │
-                   │ ╰────────────────────────────────────────────────────╯  │ ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ │
+                   │ │   River                                            │  │ 1 of 3 done · 1 active              │
+                   │ ╰────────────────────────────────────────────────────╯  │                                     │
                    │                                                         │                                     │
-                   │ ╭─ Now ────────────────────────────────────────── 2 ─╮  │ 1 task                         done │
-                   │ │ Story · River                             just now │  │ 2 Try with customers         active │
-                   │ │ Customers can enter their card details. We are     │  │ 3 Prepare the release       planned │
-                   │ │ testing receipts next.                             │  ╰─────────────────────────────────────╯
-                   │ │ ────────────────────────────────────────────────── │
+                   │ ╭─ Now ────────────────────────────────────────── 2 ─╮  │ ● Card form                         │
+                   │ │ Story · River                             just now │  │ ● Try with customers                │
+                   │ │ Customers can enter their card details. We are     │  │ ○ Prepare the release               │
+                   │ │ testing receipts next.                             │  │ Closing steps       after the tasks │
+                   │ │ ────────────────────────────────────────────────── │  ╰─────────────────────────────────────╯
                    │ │ • Payment page · River                    Stand by │
                    │ │   Your decision                                    │
                    │ │ ────────────────────────────────────────────────── │

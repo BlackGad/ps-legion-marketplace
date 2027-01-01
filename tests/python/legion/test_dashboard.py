@@ -1698,12 +1698,18 @@ def test_projects_of_one_name_show_the_folder_above(place: DashboardHome) -> Non
     assert [item.name for item in read(place).projects] == ["blog", "home-page/shop", "work/shop"]
 
 
-def test_the_first_active_goal_and_milestone_count_before_a_waiting_one(place: DashboardHome) -> None:
+def test_overview_and_project_use_the_same_roadmap_order(place: DashboardHome) -> None:
     shop = place.project("shop", "Second", "Payment")
     first = "20260101-100000-a000"
     folder = shop / ".legion/state/goals"
     write_json(folder / first / "goal.json", item(first, "First", "waiting", waitingOn="owner"))
-    assert (project(read(place), "shop").goal, project(read(place), "shop").milestone) == ("Second", "Payment")
+    first_milestone = folder / first / "milestones" / MILESTONE / "milestone.json"
+    write_json(first_milestone, item(MILESTONE, "Catalogue", "waiting", goalId=first, waitingOn="owner"))
+    overview = project(read(place), "shop")
+    box = browser_read(place, repo_key(shop))["display"]["project"]["milestone"]
+    assert (overview.goal, overview.milestone) == ("First", "Catalogue")
+    assert [row["label"]["text"] for row in box["rows"]] == ["Catalogue", "Payment"]
+    write_json(first_milestone, item(MILESTONE, "Catalogue", "planned", goalId=first))
     write_json(folder / GOAL / "goal.json", item(GOAL, "Second", "planned"))
     assert (project(read(place), "shop").goal, project(read(place), "shop").milestone) == ("Second", "Payment")
     write_json(folder / GOAL / "milestones" / MILESTONE / "milestone.json", item(MILESTONE, "Payment", "planned", goalId=GOAL))
@@ -1823,6 +1829,7 @@ def test_dashboard_shows_small_requests(place: DashboardHome, has_goal: bool) ->
     assert (first.get("intro") or [first["rows"][0]["label"]])[0]["text"] == ("Shop goal" if has_goal else "No goal in work · 0 paused · 0 planned")
     assert first["footer"]["label"]["text"] == footer
     assert display["milestone"]["id"] == f"milestone:{SMALL_GOAL}/{MILESTONE}"
+    assert {"text": "Confirm the examples.", "role": "low"} in display["milestone"]["intro"]
     heading = project(read(place), "shop")
     assert (heading.goal, heading.milestone) == (None, "Publish the guide")
     current = next(box for grid in view.pieces if isinstance(grid, BoxGrid) for column in grid.columns for box in column if box.title.text == "Milestone in work")
@@ -1905,6 +1912,8 @@ def test_project_milestone_rows_share_progress_and_links(place: DashboardHome, s
             tasks: list[tuple[str, str, str, str | None]] = [("1", "Examples", "done", None)]
             if not n:
                 tasks += [("2", "Check the guide", "active", None), ("3", "Publish", "active", None)]
+            if size == 1:
+                tasks += [(str(i + 3), f"Finished {i}", "done", None) for i in range(1, 30)]
             write_tasks(folder, GOAL, key, tasks)
     place.guardian("River")
     place.run("guide", "river", shop, "Check the guide", task_key=f"{keys[0]}/2")
@@ -1916,10 +1925,13 @@ def test_project_milestone_rows_share_progress_and_links(place: DashboardHome, s
     terminal = drawn_view(view, 150)
     if size == 1:
         assert box["title"]["text"] == "Milestone in work"
-        done = next(row for row in box["rows"] if row["label"]["text"] == "Examples")
+        assert [row["label"]["text"] for row in box["rows"][:5]] == ["27 more done", "Finished 27", "Finished 28", "Finished 29", "Check the guide"]
+        done = box["rows"][1]
         assert done["mark"]["text"] == "● "
         assert done["mark"]["role"] == "done"
-        assert "● Examples" in terminal
+        assert "27 more done" in terminal
+        assert "● Finished 27" in terminal
+        assert "● Finished 26" not in terminal
         return
 
     rows = box["rows"]
@@ -1938,6 +1950,43 @@ def test_project_milestone_rows_share_progress_and_links(place: DashboardHome, s
         assert box["footer"]["target"] == f"project:{key}/goals"
         assert box["footer"]["label"]["text"] == "2 more in Goals"
         assert "2 more in Goals" in terminal
+
+
+def test_terminal_keeps_the_selected_milestone_as_the_count_changes(place: DashboardHome, monkeypatch: pytest.MonkeyPatch) -> None:
+    shop = place.project("shop", "Shop goal", "Alpha")
+    folders = shop / f".legion/state/goals/{GOAL}/milestones"
+    write_tasks(folders / MILESTONE, GOAL, MILESTONE, [("1", "Work", "active", None)])
+    beta = "20260501-110000-a003"
+    page = DashboardPage(report(place), color=False, interval=0.1)
+    with terminal(monkeypatch, None, columns=116, rows=35) as screen, ThreadPoolExecutor(max_workers=1) as driver:
+        pipe = cast(PipeInput, get_app_session().input)
+
+        def current() -> str:
+            return "\n".join(shown(screen.getvalue(), 116, 35))
+
+        def see(word: str) -> None:
+            eventually(lambda: word in current(), word, timeout=5)
+
+        def visit() -> None:
+            try:
+                see("Quiet  shop")
+                pipe.send_text("\x1b[B\r")
+                see("❯ Now")
+                pipe.send_text("\x1b[B\x1b[C")
+                see("❯● Work")
+                write_json(folders / beta / "milestone.json", item(beta, "Beta", "active", goalId=GOAL))
+                see("❯○ Alpha")
+                assert "no longer shown" not in current()
+                write_json(folders / beta / "milestone.json", item(beta, "Beta", "planned", goalId=GOAL))
+                see("❯ Milestone in work")
+                assert "no longer shown" not in current()
+            finally:
+                pipe.send_text("\x03")
+
+        visiting = driver.submit(visit)
+        with suppress(KeyboardInterrupt):
+            page.show()
+        visiting.result()
 
 
 def test_current_milestone_uses_only_the_newest_hundred_closed_runs(place: DashboardHome) -> None:

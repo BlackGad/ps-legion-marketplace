@@ -470,7 +470,7 @@ main .list-preview .goal-pack { display:grid; grid-template-columns:16px minmax(
 .in-work .ms b { font-size:15px; font-weight:600; color:#C3CEDB }
 .in-work .row:first-of-type .ms b { font-size:17px; color:#E8EEF6 }
 .in-work .ms small { grid-column:2 }
-.in-work .ms .wait { color:#E0B872 }
+.in-work .ms .wait, .overview .current-milestone > small.low { color:#E0B872 }
 .in-work .more { color:#8EC5FF; font-size:13px; width:auto; margin-top:8px }
 @container (max-width:1050px) {
   .overview .r { grid-template-columns:18px minmax(0,1fr) 120px }

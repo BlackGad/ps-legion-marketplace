@@ -718,7 +718,7 @@ def test_an_open_goal_follows_its_place_on_the_browser_page(tmp_path: Path, nest
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize("change", ["task done", "new milestone while task open", "new milestone while milestone open"])
+@pytest.mark.parametrize("change", ["task done", "new milestone while task open", "new milestone while milestone open", "new milestone while task focused"])
 def test_an_open_preview_keeps_its_own_details(tmp_path: Path, change: str) -> None:
     place = DashboardHome(tmp_path)
     shop = place.project("shop", "Spring shop", "Payment")
@@ -734,12 +734,18 @@ def test_an_open_preview_keeps_its_own_details(tmp_path: Path, change: str) -> N
         write_json(folder / "milestone.json", item(MILESTONE, "Payment", "waiting", goalId=GOAL, waitingOn="Review"))
     milestone = f"milestone:{GOAL}/{MILESTONE}"
     task = f"task:{GOAL}/{MILESTONE}/1"
+    stored = json.dumps({"key": "k", "by": "project", "selection": f"project:{key}"})
+    after = browser_read(place, key)
+    if change == "new milestone while task focused":
+        result = opened(tmp_path, stored=stored, answer=before, findSteps=[("focus", f"{milestone}:{task}"), ("refresh", after)])
+        assert result["findResults"][-1]["focus"] == milestone
+        return
     opener, title = (milestone, "Payment") if change == "new milestone while milestone open" else (f"{milestone}:{task}", "Refund form")
     result = opened(
         tmp_path,
-        stored=json.dumps({"key": "k", "by": "project", "selection": f"project:{key}"}),
+        stored=stored,
         answer=before,
-        then=browser_read(place, key),
+        then=after,
         click=(opener,),
     )
     assert result["detailTitle"] == title

@@ -201,14 +201,16 @@ def _milestone_box(details: ProjectDetails, goal: Goal | None, current: Mileston
     done = [task for task in tasks if task.status == "done"]
     in_work = [task for task in tasks if task.status in ("active", "waiting", "paused")]
     planned = [task for task in tasks if task.status == "planned"]
-    rows = []
-    for task in [*done, *in_work, *planned[:3]]:
+    rows = [BoxRow(Cell(f"{len(done) - 3} more done", role="muted"), id="more-done")] if len(done) > 3 else []
+    for task in [*done[-3:], *in_work, *planned[:3]]:
         row = _task_row(details, current, task, packs, terminal=step.detail is not None, preview=True)
         dot = Cell("● " if task.status in ("active", "done") else "○ ", role=row.value.role, fallback=task.status)
         rows.append(replace(row, label=Cell(task.title), mark=dot, value=Cell()))
     if len(planned) > 3:
         rows.append(BoxRow(Cell(f"{len(planned) - 3} more", role="muted"), id="more"))
-    intro = [Cell(current.title, role="strong", line_limit=1), *_description(current.pause_note, preview=True), *_description(current.waiting_on)]
+    intro = [Cell(current.title, role="strong", line_limit=1), *_description(current.pause_note, preview=True)]
+    if current.waiting_on:
+        intro.append(Cell(current.waiting_on, role="low" if current.status == "waiting" else "muted"))
     if not goal:
         intro.append(Cell(WITHOUT_A_GOAL, role="muted"))
     rows.extend(closing)

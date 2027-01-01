@@ -10,7 +10,6 @@ from stat import S_ISDIR
 from legion.core._home import repo_key, resolve_directory, same_path
 from legion.core._place import Place, find_place
 from legion.core._strategy_models import (
-    NO_GOAL,
     TIMESTAMP_ID_PATTERN,
     Goal,
     GoalList,
@@ -54,7 +53,6 @@ from legion.services.strategy._read import (
     goals_list,
     headings,
     history_outline,
-    in_work,
 )
 
 _CONFIRMED_FOR = timedelta(days=7)
@@ -437,24 +435,22 @@ class DashboardReader:
             activity = self._milestone_activity(reading.goals, standalone, linked)
             running = [item for run, item in activity if run.state in UNDER_WORK]
             work = self._goals_in_work(reading.goals, running)
-            lead, milestone = work[0] if work else (None, None)
+            lead = work[0][0] if work else None
             opened = [*(item for parent in reading.goals if parent.status not in ("done", "dropped", "paused") for item in parent.milestones or []), *standalone]
             in_progress = [item for item in opened if item.status in ("active", "waiting")]
-            # All work still shows one milestone. Without a linked run it prefers its leading goal, then work without a goal.
-            candidates = sorted(in_progress, key=lambda item: item.goal_id != NO_GOAL)
-            current = next((item for run, item in activity if run.state in UNDER_WORK or item in candidates), None)
-            current = current or (milestone if milestone in candidates else in_work(candidates))
+            milestones: dict[tuple[str, str], tuple[Milestone, bool]] = {}
+            for run, item in activity:
+                if run.state in UNDER_WORK or item in in_progress:
+                    milestones.setdefault((item.goal_id, item.id), (item, run.state in UNDER_WORK))
+            for item in in_progress:
+                milestones.setdefault((item.goal_id, item.id), (item, False))
+            ordered = list(milestones.values())
+            current = ordered[0][0] if ordered else None
             goal = next((parent for parent in reading.goals if parent.id == current.goal_id), None) if current else lead
             for problem in reading.problems:
                 self._problem("project", problem, key, roadmap=True)
             if key == selected and roadmap is not None:
-                milestones: dict[tuple[str, str], tuple[Milestone, bool]] = {}
-                for run, item in activity:
-                    if run.state in UNDER_WORK or item in in_progress:
-                        milestones.setdefault((item.goal_id, item.id), (item, run.state in UNDER_WORK))
-                for item in in_progress:
-                    milestones.setdefault((item.goal_id, item.id), (item, False))
-                details = self._details(key, roadmap, list(milestones.values()), work, letters, place)
+                details = self._details(key, roadmap, ordered, work, letters, place)
             projects.append(
                 DashboardProject(
                     id=key,

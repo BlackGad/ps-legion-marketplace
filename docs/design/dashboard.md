@@ -42,11 +42,11 @@ shop
 ╭─ Now ────────────────────── 1 running ─╮  ╭─ Milestone in work ──────────╮
 │ River · Payment               Stand by │  │ Payment                      │
 │ runs on ● claude-a · 2 min ago          │  │ 1 of 3 done · 1 active        │
-│ The card form is being built.           │  │ ● Card form                  │
-│ Read the whole story                    │  │ ○ Refunds                    │
-│ ─────────────────────────────────────── │  │ Closing steps after the tasks│
-│ ■ Build the card form            12 min │  ╰──────────────────────────────╯
-│   Customers cannot pay by card.         │
+│ The card form is being built.           │  │ ● Prices                     │
+│ Read the whole story                    │  │ ● Card form                  │
+│ ─────────────────────────────────────── │  │ ○ Refunds                    │
+│ ■ Build the card form            12 min │  │ Closing steps after the tasks│
+│   Customers cannot pay by card.         │  ╰──────────────────────────────╯
 │   River · ● codex-a                     │
 ╰─────────────────────────────────────────╯
 
@@ -74,7 +74,7 @@ The timeline shows archived and recorded milestones from done through now, next 
 
 Open details follow their work item between its goal box and Also in work. If the item or its parent leaves the dashboard, the details close and the notice names the missing item when its name is available. When a backlog item goes away, the browser points to Goals or History. A dropped milestone's outcome stays visible in its goal details.
 
-Needs you spans the page. Now stands on the left above Inbox, with a box for each Guardian window followed by the runs. Milestones in work stands on the right and goal timelines span the bottom. Each row shows task progress and the first active task, or the waiting note. A run under work gives its milestone a filled cyan dot. The first five rows are shown, followed by a link to Goals for any others. With one milestone, Milestone in work shows the task list, notes and closing steps. Finished tasks have green dots. Up to three planned tasks are shown, with a “more” row opening the full list. Dropped tasks are available in details and excluded from the progress count. Cards stack at narrow widths.
+Needs you spans the page. Now stands on the left above Inbox, with a box for each Guardian window followed by the runs. Milestones in work stands on the right and goal timelines span the bottom. Each row shows task progress and the first active task, or the waiting note. A run under work gives its milestone a filled cyan dot. The first five rows are shown, followed by a link to Goals for any others. With one milestone, Milestone in work shows the task list, notes and closing steps. The last three finished tasks have green dots. A “more done” row opens the full list when there are earlier finished tasks. Up to three planned tasks are shown, with a “more” row opening the full list. Dropped tasks are available in details and excluded from the progress count. Cards stack at narrow widths.
 
 ### The details of a widget
 
@@ -134,7 +134,7 @@ In terminal Backlog, Up and Down choose a row, Enter shows its preview, Esc clos
 - Goals with a member working on a task come first, newest run first by start or request time. The first such run for a goal supplies its current milestone.
 - Without a linked run, the takeover brief's choice leads. It prefers the first active goal with an active milestone, then the first active or waiting goal. The other active goals follow, then waiting goals, both in the owner's order. Within each goal the display looks for an active, waiting or paused milestone, in that order.
 - The project milestone box shows every active or waiting milestone, including standalone milestones. A planned milestone or one under a paused goal shows while a linked run is under work. Milestones with a linked run under work come first, then those with ended runs. Both groups use the latest finish, start or request time. The dashboard reads the newest 100 closed runs by finish time and skips damaged closed records. Milestones without linked activity follow in roadmap order. On Goals, paused goals come newest pause first, followed by planned goals in the owner's order.
-- All work project summaries use the current milestone and its parent goal, if it has one. Linked runs under work come first, then ended runs for active or waiting milestones outside paused goals. With no eligible run, the leading goal's active or waiting milestone comes first, then other active or waiting milestones outside paused goals. Without a current milestone, the heading uses the first goal in work, if any.
+- All work project summaries use the first milestone from that same list and its parent goal, if it has one. With an empty list, the heading uses the first goal in work, if any.
 
 ### Printed once
 

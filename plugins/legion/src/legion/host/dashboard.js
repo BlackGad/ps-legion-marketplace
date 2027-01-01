@@ -1524,7 +1524,7 @@ function roadmapOverview(parent, box, goal = false) {
   if (goal && render) opener(heading, box.id, box.title.text, box.id, undefined, box.context);
   for (const intro of box.intro || []) {
     if (!goal && render && intro.role === "strong") opener(element("h3", card), box.id, intro.text, box.id, undefined, box.context);
-    else element(intro.role === "strong" ? "h3" : "small", card, intro.text);
+    else element(intro.role === "strong" ? "h3" : "small", card, intro.text, intro.role === "low" ? "low" : "");
   }
   if (box.badge?.text && (goal || !folded)) element(goal ? "span" : "small", goal ? heading : card, box.badge.text);
   const line = box.timeline ? element("div", card, null, "line") : element("ul", card);
@@ -1535,7 +1535,7 @@ function roadmapOverview(parent, box, goal = false) {
     const slot = element(box.timeline ? "div" : "li", line, null, style);
     const summary = style === "milestone-note" && row.value?.text ? row.label.text + " · " + row.value.text : row.label.text;
     const label = detail ? opener(slot, box.id + ":" + row.id, row.label.text, row.id, undefined, row.context)
-      : row.id === "more" && render ? opener(slot, box.id + ":more", row.label.text, box.id, undefined, box.context)
+      : (row.id === "more" || row.id === "more-done") && render ? opener(slot, box.id + ":" + row.id, row.label.text, box.id, undefined, box.context)
       : element("span", slot, summary);
     if (row.mark?.fallback || (box.timeline && row.value?.text)) label.setAttribute("aria-label", row.label.text + " · " + (row.mark?.fallback || row.value.text));
     if (!box.timeline) {
@@ -1894,7 +1894,11 @@ function draw() {
   } else if (group) focusView(group);
   else allWork(accountsScroll);
   if (!drawPanel(previousPreview)) focus = selection;
-  if (focus && !dateInputs.includes(document.activeElement) && (focus !== "pack-search" || packSearch.hidden)) restoreFocus(find(focus === "pack-search" ? selection : focus));
+  if (focus && !dateInputs.includes(document.activeElement) && (focus !== "pack-search" || packSearch.hidden)) {
+    let node = find(focus === "pack-search" ? selection : focus);
+    if (!node && focus.startsWith("milestone:")) node = find(focus.split(":task:")[0]);
+    restoreFocus(node);
+  }
   main.scrollTop = top;
   nav.scrollTop = offset;
   if (current && current.dataset.id !== markedPage) {
