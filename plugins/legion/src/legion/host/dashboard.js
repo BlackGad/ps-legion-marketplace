@@ -147,33 +147,17 @@ const diagramSources = () => [...document.querySelectorAll(".diagram > pre")];
 let diagramFrame, diagramQueue = Promise.resolve(), diagramCount = 0;
 
 async function renderDiagram(id, source, bearer) {
-  let deadline, ready = Boolean(diagramFrame);
+  let deadline;
   const {promise, resolve} = Promise.withResolvers();
   const receive = event => {
-    if (!diagramFrame || event.source !== diagramFrame.contentWindow || event.origin !== "null") return;
-    if (!ready) {
-      if (event.data?.ready === true) send();
-      return;
-    }
+    if (event.source !== diagramFrame.contentWindow || event.origin !== "null") return;
     if (event.data?.id !== id) return;
     const {svg, width} = event.data;
     if (typeof svg === "string" && svg.length < 1024 * 1024 && Number.isSafeInteger(width) && width > 0) resolve({svg, width});
     else resolve(null);
   };
-  const timeout = () => {
-    diagramFrame?.remove();
-    diagramFrame = null;
-    resolve(ready ? null : undefined);
-  };
-  const send = () => {
-    ready = true;
-    clearTimeout(deadline);
-    deadline = setTimeout(timeout, 5000);
-    diagramFrame.contentWindow.postMessage({id, source}, "*");
-  };
   try {
     if (key !== bearer) return;
-    window.addEventListener("message", receive);
     if (!diagramFrame) {
       const reply = await request("/dashboard/diagram", bearer);
       const {box} = await reply.json();
@@ -182,9 +166,19 @@ async function renderDiagram(id, source, bearer) {
       frame.className = "diagram-bench";
       frame.setAttribute("sandbox", "allow-scripts");
       frame.src = "/dashboard/box?" + new URLSearchParams({page:box});
-      deadline = setTimeout(timeout, 15000);
-      document.body.append(diagramFrame = frame);
-    } else send();
+      await new Promise(loaded => {
+        frame.onload = loaded;
+        document.body.append(frame);
+      });
+      diagramFrame = frame;
+    }
+    window.addEventListener("message", receive);
+    deadline = setTimeout(() => {
+      diagramFrame.remove();
+      diagramFrame = null;
+      resolve(null);
+    }, 5000);
+    diagramFrame.contentWindow.postMessage({id, source}, "*");
     return await promise;
   } catch {
     return undefined;

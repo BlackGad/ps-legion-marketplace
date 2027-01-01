@@ -648,7 +648,7 @@ const node = (tag, textContent) => ({
   contentWindow:{postMessage(data){sent.push(data);}},
 });
 const document = {createElement:node, querySelectorAll:()=>sources,
-  body:{append(frame){ frames.push(frame); queueMicrotask(() => reply(frame.contentWindow,{ready:true})); }}};
+  body:{append(frame){ frames.push(frame); }}};
 const element = (tag, parent, text) => { const n=node(tag,text); parent.append(n); return n; };
 const button = (parent,id,text,onclick) => Object.assign(element("button",parent,text),{id,onclick});
 const request = async () => ({ok:routeReady, json:async()=>({box:"dt-"+"a".repeat(64)})});
@@ -659,7 +659,12 @@ const reply = (source, data, origin="null") => window.dispatchEvent(Object.assig
 (async () => {
   const source=node("pre","first"), drawing=drawDiagram(source);
   await tick();
-  const [frame]=frames, [first]=sent;
+  const [frame]=frames;
+  assert.equal(alarm,undefined);
+  assert.equal(sent.length,0);
+  frame.onload();
+  await tick();
+  const [first]=sent;
   assert.equal(frame.sandbox,"allow-scripts");
   const picture = {id:first.id,svg:"<svg/>",width:50};
   reply({},picture);
@@ -712,12 +717,14 @@ const reply = (source, data, origin="null") => window.dispatchEvent(Object.assig
   routeReady=true;
   const next=node("pre","next"), recovered=drawDiagram(next);
   await tick();
+  frames[1].onload();
+  await tick();
   reply(frames[1].contentWindow,{...picture,id:sent.at(-1).id});
   await recovered;
   assert.equal(next.box.children[0].textContent,"Source");
 
   const fs=require("node:fs"), vm=require("node:vm");
-  const sandbox=vm.createContext({structuredClone,window:{addEventListener(){}},parent:{postMessage(){}},
+  const sandbox=vm.createContext({structuredClone,window:{addEventListener(){}},
     DIAGRAM_COLORS:{text:"#ddd",background:"#080C16",hover:"#0F1C2B",quiet:"#6E7F93",frame:"#24364B"}});
   for (const path of process.argv.slice(2)) vm.runInContext(fs.readFileSync(path,"utf8"),sandbox);
   const directive={htmlLabels:true,dompurifyConfig:{},altFontFamily:"serif",wrap:true};
