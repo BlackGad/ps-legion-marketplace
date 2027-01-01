@@ -12,7 +12,7 @@ from starlette.types import (
     Send,
 )
 
-from legion.core._bearer_keys import fingerprint
+from legion.core._bearer_keys import parse_fingerprint
 from legion.host._dashboard_door import (
     BOX_ROUTE,
     NO_STORE,
@@ -33,6 +33,7 @@ OUTSIDE_GET = {
     "/dashboard/file": "token",
     BOX_ROUTE: "ticket",
 }
+TOKEN_UNAVAILABLE = {"Legion-Token-Store": "unavailable"}
 
 
 class LocalGuard:
@@ -40,7 +41,7 @@ class LocalGuard:
         self.app = app
         self.state = state
         self.programs = programs
-        self.tokens = dashboard.tokens
+        self.dashboard = dashboard
         self.view_authorization = f"Bearer {dashboard.key}".encode("ascii")
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
@@ -58,11 +59,11 @@ class LocalGuard:
         if hosts != [self.state.address] and len(hosts) == 1 and not headers.getlist("origin") and scope["method"] == "GET":
             access = OUTSIDE_GET.get(path)
             if access == "page" or (access == "ticket" and not supplied):
-                scope.setdefault("state", {})["dashboard_host"] = hosts[0]
+                scope.setdefault("state", {})["dashboard_outside"] = True
                 await self.app(scope, receive, send)
                 return
             if access == "token":
-                await self.token_call(scope, receive, send, hosts[0], supplied)
+                await self.token_call(scope, receive, send, supplied)
                 return
         if headers.getlist("origin") != origins or hosts != [self.state.address]:
             if program:
@@ -100,29 +101,35 @@ class LocalGuard:
         else:
             await self.program_call(self.programs, scope, receive, send, supplied)
 
-    async def check_token(self, text: str) -> TokenGrant | None:
+    async def check_token(self, text: str) -> TokenGrant | Response:
         try:
-            return await asyncio.to_thread(self.tokens.check, text)
-        except (TokenRejectedError, TokenStoreError):
-            return None
+            return await asyncio.get_running_loop().run_in_executor(self.dashboard.token_worker, self.dashboard.tokens.check, text)
+        except TokenRejectedError:
+            return Response(status_code=401, headers=NO_STORE)
+        except TokenStoreError:
+            return Response(status_code=503, headers=NO_STORE | TOKEN_UNAVAILABLE)
 
-    async def token_call(self, scope: Scope, receive: Receive, send: Send, host: str, supplied: list[str]) -> None:
-        refused = Response(status_code=401, headers=NO_STORE)
-        text = supplied[0][7:] if len(supplied) == 1 and supplied[0].startswith("Bearer lg-") else ""
-        grant = await self.check_token(text) if text else None
-        if grant is None:
-            await refused(scope, receive, send)
+    async def token_call(self, scope: Scope, receive: Receive, send: Send, supplied: list[str]) -> None:
+        text = supplied[0].removeprefix("Bearer ") if len(supplied) == 1 and supplied[0].startswith("Bearer ") else ""
+        revision = parse_fingerprint(text, "lg-")
+        if revision is None:
+            await Response(status_code=401, headers=NO_STORE)(scope, receive, send)
+            return
+        grant = await self.check_token(text)
+        if isinstance(grant, Response):
+            await grant(scope, receive, send)
             return
 
-        scope.setdefault("state", {}).update(dashboard_host=host, dashboard_token=grant, dashboard_revision=fingerprint(text))
+        scope.setdefault("state", {}).update(dashboard_outside=True, dashboard_token=grant, dashboard_revision=revision)
         allowed = True
 
         async def send_checked(message: Message) -> None:
             nonlocal allowed
             if message["type"] == "http.response.start":
-                allowed = await self.check_token(text) is not None
-                if not allowed:
-                    await refused(scope, receive, send)
+                checked = await self.check_token(text)
+                if isinstance(checked, Response):
+                    allowed = False
+                    await checked(scope, receive, send)
             if allowed:
                 await send(message)
 
