@@ -284,11 +284,11 @@ function progress(parent, done, total, color = "done") {
   if (total) element("span", element("div", parent, null, "bar " + color)).style.width = Math.min(100, 100 * done / total) + "%";
 }
 
-function date(time) {
+function date(time, showToday = false) {
   if (!time) return "Not known";
   const when = new Date(time);
   const today = when.toDateString() === new Date(data.read_at).toDateString();
-  const day = today ? "" : when.toLocaleDateString("en-GB", {day:"numeric", month:"short"}) + " ";
+  const day = today ? (showToday ? "today " : "") : when.toLocaleDateString("en-GB", {day:"numeric", month:"short"}) + " ";
   return day + when.toTimeString().slice(0, 5);
 }
 
@@ -1143,11 +1143,76 @@ function inboxPanel(name, letters) {
   element("div", details, "In legion, page Inbox", "reason");
 }
 
+const letterAnswer = "To answer, give or delete it, open Inbox in legion.";
+
+function letterWait(letter) {
+  const age = display["letter:" + letter.id]?.age;
+  if (!age || age === "just now") return age ? " · " + age : "";
+  return " · waits " + (age === "yesterday" ? "1 day" : age.replace(/ ago$/, ""));
+}
+
+function letterHeading(parent, letter) {
+  element("span", parent, letter.sender || "Unknown sender", "guardian");
+  parent.append(" → " + (projectById(letter.project)?.name || "Unassigned"));
+}
+
+async function readLetter(id) {
+  try {
+    const reply = await request("/dashboard/letter?" + new URLSearchParams({id}), key);
+    if (reply.status === 404) return {problem:"This letter is gone."};
+    if (reply.ok) {
+      const result = await reply.json();
+      if (typeof result.text === "string") return result;
+      if (result.problem) return {problem:"This letter is damaged."};
+    }
+  } catch {
+    // A connection or response failure leaves the beginning available.
+  }
+  return {problem:"Could not read this letter. Try again."};
+}
+
+function letterPanel(address) {
+  const {letter} = address;
+  const page = element("article", details, null, "letter-page");
+  element("h2", page, letter.first_line || "Letter").id = "title";
+  const written = "Written " + date(letter.saved_at * 1000);
+  element("p", page, written + letterWait(letter), "muted");
+  if (letter.guardian) element("p", page, "To " + guardian(letter.guardian), "muted");
+  const body = element("p", page, letter.start || "", "letter-text");
+  const status = element("p", page, "Reading…", "muted");
+  status.setAttribute("role", "status");
+  element("p", page, letterAnswer, "muted");
+  (address.reading ||= readLetter(letter.id)).then(({text, problem}) => {
+    if (text !== undefined) body.textContent = text || "This letter has no text.";
+    status.textContent = problem || "";
+  });
+}
+
 function inboxWidget(parent, group = null) {
   const letters = lettersFor(group);
-  const card = widget(folding(parent, "inbox", "Inbox", letters ? letters.length : "?", "muted"), "inbox", "Inbox");
-  if (letters?.length) element("span", card.querySelector("h2"), letters.length, "owner");
+  const fold = folding(parent, "inbox", "Inbox", letters ? letters.length : "?", "muted");
+  const card = folded ? element("section", fold) : widget(fold, "inbox", "Inbox");
+  if (!folded && letters?.length) element("span", card.querySelector("h2"), letters.length, "owner");
   for (const letter of letters || []) {
+    if (folded) {
+      const id = "letter:" + letter.id;
+      const row = element("div", card, null, "letter-row need-inline");
+      const head = button(row, id, null, null, "need-title");
+      element("b", head, letter.first_line || "Letter");
+      const line = element("small", head);
+      letterHeading(line, letter);
+      line.append(letterWait(letter));
+      inPlace(head, "letters", open => {
+        if (!open) return;
+        const body = element("div", row, null, "need-body");
+        element("p", body, letter.start ?? "The start of this letter is unavailable.", letter.more ? "letter-start" : null);
+        if (letter.more) {
+          const source = "whole-" + id;
+          button(body, source, "Open the whole letter", () => openDetail({id, source, letter}), "overview-link");
+        } else element("small", body, "Written " + date(letter.saved_at * 1000, true) + ". " + letterAnswer, "need-by");
+      });
+      continue;
+    }
     const where = projectById(letter.project);
     const label = group?.path && letter.guardian ? "Letter to " + guardian(letter.guardian) : where ? "Letter in " + where.name : "Letter";
     split(opener(card, "letter:" + letter.id, null, undefined, "row"), label, "needs you", "owner");
@@ -1172,13 +1237,14 @@ function overviewNeedsWidget(parent, group) {
   const older = lines.filter(need => need.older);
   const own = group && !group.path;
   const letters = lettersFor(group);
-  const amount = needs.length + (own ? letters?.length || 0 : 0);
+  const desktopLetters = own && !folded ? letters || [] : [];
+  const amount = needs.length + desktopLetters.length;
   if (!amount && !letters?.length) element("p", parent, own && letters ? "Nothing needs you · no letters" : "Nothing needs you", "calm");
   if (amount) {
     const fold = folding(parent, "needs-you", "Needs you", amount, "owner");
     const card = element("section", fold, null, "ask");
     const heading = element("h2", card);
-    if (needs.length && !(own && letters?.length)) opener(heading, "needs-you", "Needs you");
+    if (needs.length && !desktopLetters.length) opener(heading, "needs-you", "Needs you");
     else heading.textContent = "Needs you";
     element("span", heading, amount);
     for (const need of needs) {
@@ -1202,7 +1268,7 @@ function overviewNeedsWidget(parent, group) {
       element("span", row, own ? display[id].age : guardian(need.guardian), "gu");
       needAnswers(row, need);
     }
-    for (const letter of own ? letters || [] : []) {
+    for (const letter of desktopLetters) {
       const id = "letter:" + letter.id;
       const row = opener(card, id, null, id, "q");
       const text = element("span", row);
@@ -1212,7 +1278,7 @@ function overviewNeedsWidget(parent, group) {
       element("span", row, "›", "ch").setAttribute("aria-hidden", "true");
     }
   }
-  if (own && !letters) inboxWidget(parent, group);
+  if (own && (!letters || folded && letters.length)) inboxWidget(parent, group);
   if (older.length) {
     const text = count(older.length, "older line");
     opener(parent, "older", text, "older", "row muted");
@@ -1302,9 +1368,17 @@ function detailFor(address) {
     return item ? () => workPanel(item) : known ? null : undefined;
   }
   if (kind === "inbox" || kind === "letter") {
+    if (folded && address.letter) return () => letterPanel(address);
     const letters = lettersFor(group);
     if (!letters && panel.open) return;
-    if (kind === "letter" && !letters?.some(letter => letter.id === key)) return null;
+    if (kind === "letter" && !address.letter) {
+      const letter = letters?.find(letter => letter.id === key);
+      if (!letter) return null;
+      if (folded) {
+        address.letter = letter;
+        return () => letterPanel(address);
+      }
+    }
     return () => inboxPanel(group?.name, letters);
   }
   if (["need", "needs-you", "older"].includes(kind)) {
@@ -2392,7 +2466,7 @@ function workProblems() {
 let markedPage = "all", menuOpen = false, menuOwner, folded, firstShown;
 const phoneBar = $("#phone-bar"), phoneControl = $("#phone-control");
 const detailNames = {goal:"Goal", milestone:"Milestone", task:"Task", run:"Run", chat:"Story", need:"Needs you",
-  "needs-you":"Needs you", older:"Needs you", inbox:"Inbox", letter:"Inbox", limits:"Limits", account:"Account"};
+  "needs-you":"Needs you", older:"Needs you", inbox:"Inbox", letter:"Letter", limits:"Limits", account:"Account"};
 
 function placePhoneBar(inPanel) {
   const parent = folded && inPanel ? panel : document.body;
@@ -2415,8 +2489,10 @@ function drawPhoneBar() {
   if (address) phoneControl.removeAttribute("aria-expanded");
   else phoneControl.setAttribute("aria-expanded", String(menuOpen));
   $("#phone-title").textContent = menuOpen ? "Menu" : title;
-  $("#phone-owner").textContent = menuOpen ? "" : group?.name || "";
-  $("#phone-owner").classList.toggle("guardian", Boolean(group && !group.path));
+  const owner = $("#phone-owner");
+  owner.textContent = menuOpen ? "" : address?.letter ? "" : group?.name || "";
+  owner.classList.toggle("guardian", Boolean(!address?.letter && group && !group.path));
+  if (address?.letter) letterHeading(owner, address.letter);
   const current = page ? nav.querySelector("[aria-current]") : find(id);
   const counts = menuOpen || address || !current || page === "history" ? [] : [...current.childNodes].filter(node => node.className === (page ? "muted" : "owner"));
   $("#phone-counts").replaceChildren(...counts.map(node => node.cloneNode(true)));

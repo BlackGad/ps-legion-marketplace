@@ -732,6 +732,24 @@ main .list-preview .goal-pack { display:grid; grid-template-columns:16px minmax(
   .need-body .answers button { min-height:48px; border:0; background:#F5A52414 }
   .need-body .answers button.first { background:#E0B87238 }
   .need-body .answers button:active { background:#E0B87259 }
+  .overview .letter-row { margin-inline:-14px }
+  .overview .letter-row + .letter-row { margin-top:0 }
+  .overview .letter-row + .letter-row::before { top:0; background:var(--row-line) }
+  .overview .letter-row:has([aria-expanded="true"]) { background:#101C2C }
+  .overview .letter-row .need-title { display:block; font-size:14px; font-weight:400; line-height:1.45 }
+  .letter-row b { display:block; font-size:15px; line-height:1.4 }
+  .letter-row .need-title small { margin-top:2px; font-weight:400 }
+  .letter-row .need-by { margin-top:10px }
+  .overview .letter-row .need-title:active { background:var(--hover) }
+  .letter-row .letter-start { max-height:118px; overflow:hidden; mask-image:linear-gradient(#000 55%,transparent) }
+  .overview .letter-row .overview-link {
+    width:calc(100% + 28px); min-height:48px; margin:10px -14px -14px; padding:0 14px; border-color:var(--row-line)
+  }
+  .letter-page { padding-top:20px; color:var(--text) }
+  #details .letter-page h2 { margin:0; padding:4px 0 8px; font-size:19px; line-height:1.3; color:#F2F6FA }
+  .letter-page p { margin:0 0 8px }
+  .letter-page .letter-text { white-space:pre-wrap }
+  .letter-page p:empty { display:none }
   .overview .now-inline { position:relative; margin:0 -14px; padding:0 14px; border-radius:10px }
   .overview .now-inline + .now-inline { margin-top:7px }
   .overview .now-inline + .now-inline::before { content:""; position:absolute; inset:-4px 14px auto; height:1px; background:var(--row-line) }

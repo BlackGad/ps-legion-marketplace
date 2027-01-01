@@ -75,6 +75,8 @@ shell.querySelector = selector => {
   if (selector === ".limits-place") return made.findLast(node => node.className === "limits-place" && within(node, shell));
   if (selector === ".list-view") return shellChildren.find(node => node.className === "list-view");
   if (selector === ".list-preview") return made.findLast(node => node.className === "list-preview" && within(node, shell));
+  if (selector === '.list-rows [aria-expanded="true"]') return made.slice(shown).find(node =>
+    node.attributes["aria-expanded"] === "true" && made.some(list => list.className === "list-rows" && within(node, list)));
   return selector.startsWith(".list-") ? made.slice(shown).find(node =>
     node.className === selector.slice(1) || (selector.includes("aria-expanded") && node.attributes["aria-expanded"] === "true")) : null;
 };
@@ -257,6 +259,10 @@ globalThis.fetch = async (path, options) => {
       return {ok:true, status:204};
     }
     return {ok:false, status:409};
+  }
+  if (path.startsWith("/dashboard/letter?")) {
+    const [status, body] = scenario.letter;
+    return {ok: status === 200, status, json: async () => body};
   }
   if (path.startsWith("/dashboard/file")) {
     const refresh = scenario.fileRefresh && requests.filter(([url]) => url.startsWith("/dashboard/file")).length > 1;
@@ -893,6 +899,40 @@ def test_a_letter_without_a_request_keeps_the_quiet_line_off_its_pages(tmp_path:
             assert any("Letter from " in line and "›" in line for line in terminal.splitlines())
         assert "Nothing needs you" not in browser["texts"]
         assert "Nothing needs you" not in terminal
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    ("reply", "expected"),
+    [
+        ((200, {"text": "First line\n\n<b>Literal words</b>\nThe end."}), "First line\n\n<b>Literal words</b>\nThe end."),
+        ((404, {}), "This letter is gone."),
+        ((200, {"problem": "Unreadable"}), "This letter is damaged."),
+        ((500, {}), "Could not read this letter. Try again."),
+    ],
+)
+def test_phone_reads_a_whole_letter(tmp_path: Path, reply: tuple[int, dict], expected: str) -> None:
+    home = DashboardHome(tmp_path)
+    shop = home.project("shop")
+    home.letter(shop, "First line\n\nBeginning of the letter.")
+    reading = browser_read(home)
+    letter = reading["data"]["letters"][0]
+    letter.update(sender="Fern", first_line="First line", start="First line\n\nBeginning of the letter.", more=True)
+    row = "letter:" + letter["id"]
+    link = "whole-" + row
+    folds = {"legion-dashboard-folds": json.dumps({"all|inbox": True})}
+    steps = [("open", row), ("scroll-main", 150), ("open", link)]
+    result = opened(tmp_path, stored=KEPT, answer=reading, viewport=390, local=folds, letter=reply, findSteps=steps)
+    assert result["findResults"][0]["inlineOpen"] == [row]
+    assert result["findResults"][2]["phoneTitle"] == "Letter"
+    assert f"/dashboard/letter?id={letter['id']}" in [request[0] for request in result["requests"]]
+    assert any(node[2] == expected for node in result["detailNodes"])
+
+    back = opened(tmp_path, stored=KEPT, answer=reading, viewport=390, local=folds, letter=reply, findSteps=[*steps, ("back", None)])
+    assert back["findResults"][-1]["opened"] is None
+    assert back["findResults"][-1]["inlineOpen"] == [row]
+    assert back["findResults"][-1]["mainScroll"] == 150
+    assert back["findResults"][-1]["focus"] == link
 
 
 @pytest.mark.integration
