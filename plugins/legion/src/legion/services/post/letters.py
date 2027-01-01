@@ -24,6 +24,7 @@ from legion.services.post._inbox_models import (
 from legion.services.post._letters import Letters
 from legion.services.post._mailbox import GuardianName, Mailbox
 from legion.services.post._manifest import BLOCK_BYTES, METADATA_LIMIT, Manifest
+from legion.services.post._owner_answers import OwnerAnswers
 from legion.services.post._owner_inbox import OwnerInbox, finished_matches
 from legion.services.post._pack_files import POST_FOLDER
 from legion.services.post._part import PART_ID, Attachment, Part
@@ -48,6 +49,7 @@ __all__ = [
     "InboxAttention",
     "InboxReason",
     "Letters",
+    "OwnerAnswers",
     "OwnerInbox",
     "PostServices",
     "open_post",

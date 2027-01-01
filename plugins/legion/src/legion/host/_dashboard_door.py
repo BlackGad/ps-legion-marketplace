@@ -68,8 +68,7 @@ from legion.services.dashboard._tokens import (
     TokenStore,
     TokenStoreError,
 )
-from legion.services.post._owner_answers import OwnerAnswers
-from legion.services.post.letters import InboxListing, PostError
+from legion.services.post.letters import InboxListing, OwnerAnswers, PostError
 from legion.services.stores import Stores
 
 ASSETS = files("legion.host")
