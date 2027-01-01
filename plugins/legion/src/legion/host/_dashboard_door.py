@@ -132,6 +132,14 @@ HTML_BOX_HEADERS = BOX_HEADERS | {
     "Content-Security-Policy": BOX_POLICY + "; script-src 'unsafe-inline'; sandbox allow-scripts",
     "Connection-Allowlist": "()",
 }
+HTML_BOX_ESCAPE = b"""<script>
+window.addEventListener("keydown", event => {
+  if (event.key === "Escape" && !event.repeat && !event.defaultPrevented && !document.querySelector(":modal")) {
+    parent.postMessage("legion:leave-large-view", "*");
+  }
+});
+document.currentScript.remove();
+</script>"""
 
 
 class OneUse[T]:
@@ -428,7 +436,7 @@ class DashboardDoor:
                 return data, "image/svg+xml"
             if kind == "page":
                 value, _ = decode_text(data)
-                return value.encode(), "text/html"
+                return value.encode() + HTML_BOX_ESCAPE, "text/html"
             text, problem = file_text(data)
         except (UnknownDashboardPageError, FileNotFoundError):
             return Response(status_code=404, headers=NO_STORE)
