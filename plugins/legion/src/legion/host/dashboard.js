@@ -1847,6 +1847,22 @@ function setLarge(open) {
   if (control) markLargeButton(control);
 }
 
+function leaveLarge() {
+  if (!scrollBeforeLarge || panel.open) return false;
+  setLarge(false);
+  find("large-view")?.focus({preventScroll:true});
+  return true;
+}
+
+window.addEventListener("keydown", event => {
+  if (event.key === "Escape" && !event.repeat && !event.defaultPrevented && leaveLarge()) event.preventDefault();
+});
+
+window.addEventListener("message", event => {
+  if (event.data !== "legion:leave-large-view" || event.origin !== "null" || !event.source) return;
+  if (event.source === activeFile?.body.querySelector("iframe")?.contentWindow) leaveLarge();
+});
+
 function drawListPreview(page, render, previousPreview = view.querySelector(".list-preview"), resolve = listOpening) {
   const address = addresses[0], list = view.querySelector(".list-view");
   if (!address || !list || !page) {

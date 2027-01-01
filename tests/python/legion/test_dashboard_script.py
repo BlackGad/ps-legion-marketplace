@@ -168,7 +168,8 @@ page.createElement = tag => {
   node.removeChild = child => { child.parentElement = null; };
   node.remove = () => { node.parentElement = null; };
   node.replaceChildren = () => { for (const child of node.childNodes) child.remove(); };
-  node.querySelector = selector => node.className === "list-preview" ? made.findLast(child => within(child, node) && String(child.className).split(" ").includes(selector.slice(1)))
+  node.querySelector = selector => selector === "iframe" ? node.childNodes.find(child => child.tag === selector)
+    : node.className === "list-preview" ? made.findLast(child => within(child, node) && String(child.className).split(" ").includes(selector.slice(1)))
     : node.className === "list-view" ? made.findLast(child => child.parentElement === node && child.className === selector.slice(1))
     || (selector.includes("aria-expanded") && made.slice(shown).find(child => within(child, node) && child.attributes["aria-expanded"] === "true")) || null : anything();
   Object.defineProperty(node, "childNodes", {get: () => made.filter(child => child.parentElement === node)});
@@ -193,10 +194,13 @@ globalThis.document = page;
 page.createElementNS = (_namespace, tag) => page.createElement(tag);
 globalThis.window = anything();
 let hashchange, resize, popstate;
+const keyHandlers = [], messageHandlers = [];
 window.addEventListener = (name, handler) => {
   if (name === "hashchange") hashchange = handler;
   if (name === "resize") resize = handler;
   if (name === "popstate") popstate = handler;
+  if (name === "keydown") keyHandlers.push(handler);
+  if (name === "message") messageHandlers.push(handler);
 };
 const local = new Map(Object.entries(scenario.local ?? {}));
 globalThis.localStorage = {getItem: key => local.get(key) ?? null, setItem: (key, value) => local.set(key, value), removeItem: key => local.delete(key)};
@@ -343,6 +347,7 @@ process.once("beforeExit", async () => {
     await new Promise(resolve => setImmediate(resolve));
   }
   for (const [action, value] of scenario.findSteps || []) {
+    let prevented = false;
     const input = searchInput();
     const before = requests.length;
     if (action === "query" && input) {
@@ -387,6 +392,16 @@ process.once("beforeExit", async () => {
       shell.querySelector(".list-preview").scrollTop = value;
     } else if (action === "double-heading") {
       shell.querySelector(".list-preview").childNodes.find(node => node.tag === "h2").ondblclick();
+    } else if (action === "key") {
+      const event = {key:value, preventDefault() { prevented = this.defaultPrevented = true; }};
+      keyHandlers.forEach(handler => handler(event));
+    } else if (action === "frame-message") {
+      await new Promise(resolve => setImmediate(resolve));
+      const frame = activeFile.body.querySelector("iframe");
+      const [sender, data] = value;
+      messageHandlers.forEach(handler => handler({source:sender === "file" ? frame.contentWindow : {}, origin:"null", data}));
+    } else if (action === "dialog") {
+      dialog[value ? "showModal" : "close"]();
     } else if (action === "resize") {
       body.clientWidth = value;
       // A browser can blur the toggle when the phone layout hides it, before resize runs.
@@ -429,7 +444,7 @@ process.once("beforeExit", async () => {
       previewScroll: shell.querySelector(".list-preview")?.scrollTop ?? null,
       active: document.activeElement.dataset.id ?? null,
       large: bodyClasses.has("large-view"), largeLabel: find("large-view")?.getAttribute("aria-label") ?? null,
-      largeFocused: document.activeElement.dataset.id === "large-view",
+      largeFocused: document.activeElement.dataset.id === "large-view", prevented,
       notice: notice.textContent,
       preview: shell.querySelector(".list-preview")?.childNodes.find(node => node.tag === "h2")?.textContent ?? null,
     });
@@ -3064,6 +3079,47 @@ def test_html_frame_is_only_reloaded_when_the_file_changes(tmp_path: Path) -> No
     route = "/dashboard/file?" + urlencode({"place": file})
     assert [path for path, _ in result["requests"] if path == route] == [route, route]
     assert [step["requests"] for step in result["findResults"]] == [0, 1, 0, 1, 2]
+
+
+@pytest.mark.integration
+def test_escape_only_leaves_large_view(tmp_path: Path) -> None:
+    place, source, address, _, steps = artifact_page(tmp_path)
+    html = source.rename(source.with_suffix(".html"))
+    file = f"{address}/{PACK}/{html.name}"
+    message = "legion:leave-large-view"
+    result = opened(
+        tmp_path,
+        answer=browser_read(place, address),
+        stored=steps["stored"],
+        box="dt-" + "a" * 64,
+        click=(steps["click"][0], f"detail:file:{file}"),
+        findSteps=[
+            ("scroll-preview", 135),
+            ("key", "Escape"),
+            ("open", "large-view"),
+            ("key", "ArrowLeft"),
+            ("key", "e"),
+            ("dialog", True),
+            ("key", "Escape"),
+            ("dialog", False),
+            ("key", "Escape"),
+            ("open", "large-view"),
+            ("frame-message", ("wrong", message)),
+            ("frame-message", ("file", "wrong")),
+            ("frame-message", ("file", message)),
+            ("frame-message", ("file", message)),
+        ],
+    )
+    _, normal, entered, arrow, letter, _, dialog, _, left, _, wrong_window, wrong_message, from_frame, normal_frame = result["findResults"]
+    assert all(step["large"] for step in (entered, arrow, letter, dialog))
+    assert not any(step["prevented"] for step in (normal, arrow, letter, dialog))
+    assert left["prevented"]
+    assert wrong_window["large"]
+    assert wrong_message["large"]
+    assert all(not step["large"] for step in (normal, left, from_frame, normal_frame))
+    assert all(step["preview"] == "Evidence" and step["file"] == file and step["previewScroll"] == 135 for step in (normal, left, from_frame, normal_frame))
+    assert left["largeFocused"]
+    assert from_frame["largeFocused"]
 
 
 @pytest.mark.integration

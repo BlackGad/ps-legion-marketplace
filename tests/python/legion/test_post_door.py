@@ -1587,7 +1587,8 @@ def test_a_box_address_works_once_and_expires(artifact_browser: ArtifactBrowser,
         assert browser.get(route, params={"page": page}, headers=headers).status_code == 403
     with ThreadPoolExecutor(max_workers=2) as worker:
         first, second = sorted(worker.map(lambda _: browser.get(route, params={"page": page}), range(2)), key=lambda response: response.status_code)
-    assert (first.status_code, first.text) == (200, "<p>Fixture</p>")
+    assert first.status_code == 200
+    assert first.text.startswith("<p>Fixture</p>")
     assert (second.status_code, second.content) == (403, gone)
     expired = fresh()
     artifact_clock.return_value = 40.0
@@ -1610,7 +1611,7 @@ def test_outside_box_is_single_use_and_follows_its_token(artifact_browser: Artif
 
     page = ticket()
     assert browser.get("/dashboard/box", params=page).status_code == 403
-    assert browser.get("/dashboard/box", params=page, headers={"Host": "elsewhere.invalid"}).text == "<p>Fixture</p>"
+    assert browser.get("/dashboard/box", params=page, headers={"Host": "elsewhere.invalid"}).text.startswith("<p>Fixture</p>")
     used = browser.get("/dashboard/box", params=page, headers=outside)
     assert (used.status_code, used.text, used.headers["content-type"]) == (403, "Open the file again.", "text/html; charset=utf-8")
     page = ticket()
@@ -1635,7 +1636,8 @@ def test_the_box_and_page_policies_are_exact(artifact_browser: ArtifactBrowser, 
     html = "<!doctype html><script>document.title = 'Café'</script>\r\n"
     (folder / "sample.html").write_bytes(html.encode())
     box = browser.get("/dashboard/box", params={"page": artifact_reply(artifact_browser, "sample.html").json()["box"]})
-    assert box.content == html.encode()
+    assert box.content.startswith(html.encode())
+    assert 'parent.postMessage("legion:leave-large-view", "*")' in box.text[len(html) :]
     assert box.headers["connection-allowlist"] == "()"
     assert box.headers["content-security-policy"] == (
         "default-src 'none'; style-src 'unsafe-inline'; img-src data:; media-src data:; font-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'self'; "
@@ -1674,7 +1676,7 @@ def test_html_box_decodes_marked_text_as_utf8(artifact_browser: ArtifactBrowser,
     text = "\ufeff" + html if encoding.endswith("-be") else html
     (folder / "sample.htm").write_bytes(text.encode(encoding))
     box = browser.get("/dashboard/box", params={"page": artifact_reply(artifact_browser, "sample.htm").json()["box"]})
-    assert box.content == html.encode()
+    assert box.content.startswith(html.encode("utf-8"))
 
 
 def test_an_unreadable_html_file_returns_a_problem_instead_of_a_box(artifact_browser: ArtifactBrowser) -> None:
