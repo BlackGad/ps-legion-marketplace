@@ -78,6 +78,7 @@ function signIn() {
 function endSignIn(error, keepToken = false) {
   if (!keepToken) forget();
   key = null;
+  diagrams.clear();
   attempt++;
   clearTimeout(timer);
   clearTimeout(quotaTimer);
@@ -137,6 +138,120 @@ function appendParts(parent, parts) {
     if (tag === "span" && syntaxColors.has(extra)) node.className = "syntax-" + extra;
     if (tag === "ol" && Number.isInteger(extra)) node.start = extra;
     appendParts(node, children);
+    if (tag === "pre" && extra === "mermaid") drawDiagram(node);
+  }
+}
+
+const diagrams = new Map();
+const diagramSources = () => [...document.querySelectorAll(".diagram > pre")];
+let diagramFrame, diagramQueue = Promise.resolve(), diagramCount = 0;
+
+async function renderDiagram(id, source, bearer) {
+  let deadline, ready = Boolean(diagramFrame);
+  const {promise, resolve} = Promise.withResolvers();
+  const receive = event => {
+    if (!diagramFrame || event.source !== diagramFrame.contentWindow || event.origin !== "null") return;
+    if (!ready) {
+      if (event.data?.ready === true) send();
+      return;
+    }
+    if (event.data?.id !== id) return;
+    const {svg, width} = event.data;
+    if (typeof svg === "string" && svg.length < 1024 * 1024 && Number.isSafeInteger(width) && width > 0) resolve({svg, width});
+    else resolve(null);
+  };
+  const timeout = () => {
+    diagramFrame?.remove();
+    diagramFrame = null;
+    resolve(ready ? null : undefined);
+  };
+  const send = () => {
+    ready = true;
+    clearTimeout(deadline);
+    deadline = setTimeout(timeout, 5000);
+    diagramFrame.contentWindow.postMessage({id, source}, "*");
+  };
+  try {
+    if (key !== bearer) return;
+    window.addEventListener("message", receive);
+    if (!diagramFrame) {
+      const reply = await request("/dashboard/diagram", bearer);
+      const {box} = await reply.json();
+      if (!reply.ok || !/^dt-[0-9a-f]{64}$/.test(box) || key !== bearer) return;
+      const frame = document.createElement("iframe");
+      frame.className = "diagram-bench";
+      frame.setAttribute("sandbox", "allow-scripts");
+      frame.src = "/dashboard/box?" + new URLSearchParams({page:box});
+      deadline = setTimeout(timeout, 15000);
+      document.body.append(diagramFrame = frame);
+    } else send();
+    return await promise;
+  } catch {
+    return undefined;
+  } finally {
+    clearTimeout(deadline);
+    window.removeEventListener("message", receive);
+  }
+}
+
+async function drawDiagram(source) {
+  const id = ++diagramCount, text = source.textContent;
+  const occurrence = diagramSources().filter(pre => pre.textContent === text).length;
+  const box = document.createElement("div");
+  box.className = "diagram";
+  source.replaceWith(box);
+  const waiting = element("p", box, "Loading…", "muted");
+  source.hidden = true;
+  box.append(source);
+  queueMicrotask(() => {
+    if (id !== diagramCount) return;
+    const visible = new Set(diagramSources().map(pre => pre.textContent));
+    for (const saved of diagrams.keys()) if (!visible.has(saved)) diagrams.delete(saved);
+  });
+  let saved = diagrams.get(text);
+  if (!saved) {
+    const bearer = key;
+    saved = {id, sources:new Set()};
+    diagrams.set(text, saved);
+    saved.pending = diagramQueue = diagramQueue.then(async () => {
+      if (diagrams.get(text) !== saved) return;
+      if (diagramSources().some(pre => pre.textContent === text)) saved.result = await renderDiagram(id, text, bearer);
+      if (saved.result === undefined && diagrams.get(text) === saved) diagrams.delete(text);
+      return saved.result;
+    });
+  }
+  try {
+    const cached = saved.result;
+    const result = cached === undefined ? await saved.pending : cached;
+    if (result === undefined) {
+      box.retryDiagram = () => { box.replaceWith(source); drawDiagram(source); };
+      return;
+    }
+    const {svg, width} = result;
+    box.style.setProperty("--diagram-width", width + "px");
+    const picture = document.createElement("div"), image = element("img", picture);
+    picture.className = "diagram-picture";
+    image.alt = "Diagram";
+    image.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg);
+    if (!cached) await image.decode();
+    const toggle = button(box, `diagram-source:${saved.id}:${occurrence}`, "Source", () => {
+      if (saved.sources.has(occurrence)) saved.sources.delete(occurrence);
+      else saved.sources.add(occurrence);
+      show();
+    }, "diagram-switch");
+    const show = () => {
+      picture.hidden = saved.sources.has(occurrence);
+      source.hidden = !picture.hidden;
+      toggle.textContent = source.hidden ? "Source" : "Diagram";
+    };
+    show();
+    waiting.remove();
+    box.prepend(toggle, picture);
+  } catch {
+    saved.result = null;
+    source.hidden = false;
+    waiting.textContent = "This diagram could not be drawn.";
+    box.append(waiting);
   }
 }
 
@@ -2304,6 +2419,7 @@ async function read() {
       signed.hidden = false;
       $("#signed-name").textContent = answer.token.name;
     }
+    for (const diagram of document.querySelectorAll(".diagram")) diagram.retryDiagram?.();
     const snapshot = JSON.stringify({...answer.data, read_at:answer.data.read_at.slice(0, 16), display:answer.display, canAnswer});
     if (previous === snapshot && !pinFocus) {
       if (activeFile?.retry) drawPanel();
