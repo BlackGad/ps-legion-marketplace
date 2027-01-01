@@ -163,7 +163,7 @@ copilot plugin marketplace add BlackGad/ps-legion-marketplace#stable
 copilot plugin install legion@ps-legion-marketplace
 ```
 
-Codex hooks need trust through `/hooks` in the selected account. Reinstalling preserves trust. Legion reminds you when an update changes the hook file or its script. If Codex asks for review, open `/hooks` in the affected account, inspect the Legion commands and approve them there. When a session's start hook has not checked in, the Guardian tells you that letters may not wake the session. Approve the hooks and start the session again. Codex updates refresh all Git marketplaces in that account, including unrelated ones.
+Codex hooks need trust through `/hooks` in the selected account. Reinstalling preserves trust. Legion reminds you when an update changes the hook file or its script. If Codex asks for review, open `/hooks` in the affected account, inspect the Legion commands and approve them there. In the Codex app, approve them under **Settings → Hooks**, also after an update. Until then the app skips them without a message. When a session's start hook has not checked in, the Guardian tells you that letters may not wake the session. Approve the hooks and start the session again. Codex updates refresh all Git marketplaces in that account, including unrelated ones.
 
 Opening a Copilot Guardian session turns on experimental mode for that Copilot account. This also applies to members and to sessions you open yourself with that account. Copilot may ask you to allow the Legion letter extension to launch, including after `/clear` if you allowed it only for the previous conversation. After `/clear`, Copilot can wake again after its next turn, when Legion learns the new chat ID.
 
