@@ -223,6 +223,8 @@ class DashboardDoor:
         self.codes = OneUse[str]("dc-", clock)
         self.boxes = OneUse[Response]("dt-", clock)
         self.outside_boxes = OneUse[tuple[str, Response]]("dt-", clock)
+        # Tickets of token calls on the service's own address. Those of another address do not open here.
+        self.token_boxes = OneUse[tuple[str, Response]]("dt-", clock)
         self.tokens = TokenStore(stores.home)
         self.token_worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="dashboard-tokens")
         self.pending: asyncio.Future[Response] | None = None
@@ -321,15 +323,16 @@ class DashboardDoor:
 
     def issue_box(self, request: Request, page: Response) -> str:
         if getattr(request.state, "dashboard_outside", False):
-            return self.outside_boxes.issue((request.state.dashboard_revision, page))
+            boxes = self.token_boxes if request.state.dashboard_own else self.outside_boxes
+            return boxes.issue((request.state.dashboard_revision, page))
         return self.boxes.issue(page)
 
     async def box(self, request: Request, query: Annotated[BoxQuery, Query()]) -> Response:
-        if not getattr(request.state, "dashboard_outside", False):
-            if (page := self.boxes.take(query.page)) is not None:
-                return page
-        elif (outside := self.outside_boxes.take(query.page)) is not None:
-            revision, page = outside
+        outside = getattr(request.state, "dashboard_outside", False)
+        if not outside and (page := self.boxes.take(query.page)) is not None:
+            return page
+        if (issued := (self.outside_boxes if outside else self.token_boxes).take(query.page)) is not None:
+            revision, page = issued
             try:
                 views = await asyncio.get_running_loop().run_in_executor(self.token_worker, self.tokens.list)
                 if any(view.revision == revision for view in views):
@@ -342,6 +345,7 @@ class DashboardDoor:
     async def view(self, request: Request) -> Response:
         self.boxes.drop_expired()
         self.outside_boxes.drop_expired()
+        self.token_boxes.drop_expired()
         if self.pending is not None and not self.pending.done():
             # The tab tries on its next tick. No second read waits in the worker.
             return Response(status_code=202, headers=NO_STORE)
@@ -355,6 +359,7 @@ class DashboardDoor:
     async def file(self, request: Request, query: Annotated[FileQuery, Query()]) -> Response:
         self.boxes.drop_expired()
         self.outside_boxes.drop_expired()
+        self.token_boxes.drop_expired()
         document = document_address(query.place)
         address = (document[0], None, document[1]) if document else artifact_address(query.place)
         if not address or not address[2]:

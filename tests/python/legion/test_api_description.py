@@ -59,11 +59,10 @@ def test_every_route_is_shown_or_deliberately_hidden(door: Service) -> None:
     assert shown == DASHBOARD | PROGRAM
 
 
-def test_the_service_publishes_nothing(door: Service) -> None:
+def test_fastapi_publishes_no_pages_of_its_own(door: Service) -> None:
     owner, app, _ = door
     assert (app.openapi_url, app.docs_url, app.redoc_url) == (None, None, None)
-    for address in ("/openapi.json", "/docs", "/redoc"):
-        assert owner.get(address, headers={"Authorization": f"Bearer {'a' * 64}"}).status_code == 404
+    assert owner.get("/docs", headers={"Authorization": f"Bearer {'a' * 64}"}).status_code == 404
 
 
 def operations(schema: dict[str, Any]) -> Iterator[tuple[str, str, dict[str, Any]]]:
@@ -121,12 +120,12 @@ def test_everything_shown_has_a_text_and_an_example(schema: dict[str, Any]) -> N
 
 def test_groups_and_keys(schema: dict[str, Any]) -> None:
     assert [tag["name"] for tag in schema["tags"]] == ["Dashboard", "Your program"]
-    assert set(schema["components"]["securitySchemes"]) == {"dashboardToken", "programKey"}
+    assert set(schema["components"]["securitySchemes"]) == {"Dashboard", "Your program"}
     for method, path, operation in operations(schema):
         program = (method, path) in PROGRAM
         assert operation["tags"] == ["Your program" if program else "Dashboard"], path
         assert "422" not in operation["responses"], path
-        assert operation["security"] in ([[{"programKey": []}]] if program else [[], [{"dashboardToken": []}]]), path
+        assert operation["security"] in ([[{"Your program": []}]] if program else [[], [{"Dashboard": []}]]), path
     assert "/channel/events" in schema["info"]["description"]
 
 

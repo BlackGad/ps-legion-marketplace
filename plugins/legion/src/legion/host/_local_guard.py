@@ -24,6 +24,7 @@ from legion.host._dashboard_door import (
     VIEW_ROUTES,
     DashboardDoor,
 )
+from legion.host._docs_door import PAGES, DocsDoor
 from legion.host._post_refusal import post_refusal, refusal
 from legion.host._program_door import ProgramDoor, log_refusal
 from legion.host._service_state import ServiceState
@@ -36,11 +37,12 @@ def _refused(headers: dict[str, str] | None = None) -> Response:
 
 
 class LocalGuard:
-    def __init__(self, app: ASGIApp, state: ServiceState, programs: ProgramDoor | None, dashboard: DashboardDoor) -> None:
+    def __init__(self, app: ASGIApp, state: ServiceState, programs: ProgramDoor | None, dashboard: DashboardDoor, docs: DocsDoor) -> None:
         self.app = app
         self.state = state
         self.programs = programs
         self.dashboard = dashboard
+        self.docs = docs
         self.view_authorization = f"Bearer {dashboard.key}".encode("ascii")
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
@@ -57,17 +59,14 @@ class LocalGuard:
         origins = [f"http://{self.state.address}"] if path in BROWSER_POSTS and scope["method"] == "POST" else []
         hosts = headers.getlist("host")
         supplied_origins = headers.getlist("origin")
-        if hosts != [self.state.address] and len(hosts) == 1:
-            outside_read = scope["method"] == "GET" and not supplied_origins
-            outside_post = path in {ANSWER_ROUTE, DIAGRAM_ROUTE} and scope["method"] == "POST" and supplied_origins in ([f"https://{hosts[0]}"], [f"http://{hosts[0]}"])
-            if outside_read and (path == "/dashboard" or (path == BOX_ROUTE and not supplied)):
-                scope.setdefault("state", {})["dashboard_outside"] = True
-                await self.app(scope, receive, send)
+        own_host = hosts == [self.state.address]
+        if len(hosts) == 1:
+            handle = self.own_call if own_host else self.other_call
+            if await handle(scope, receive, send, supplied):
                 return
-            if (outside_read and path in READ_ROUTES) or outside_post:
-                await self.token_call(scope, receive, send, supplied)
-                return
-        if supplied_origins != origins or hosts != [self.state.address]:
+        own_origin = supplied_origins == [f"http://{self.state.address}"]
+        # A program sends no Origin. The Swagger page of this service sends the service's own.
+        if not own_host or (supplied_origins != origins and not (program and own_origin)):
             if program:
                 log_refusal(403)
             await denied(scope, receive, send)
@@ -103,10 +102,41 @@ class LocalGuard:
         else:
             await self.program_call(self.programs, scope, receive, send, supplied)
 
+    async def other_call(self, scope: Scope, receive: Receive, send: Send, supplied: list[str]) -> bool:
+        # What another address, such as a tunnel, takes.
+        path = scope["path"]
+        headers = Headers(scope=scope)
+        host, origins = headers["host"], headers.getlist("origin")
+        read = scope["method"] == "GET" and not origins
+        post = path in {ANSWER_ROUTE, DIAGRAM_ROUTE} and scope["method"] == "POST" and origins in ([f"https://{host}"], [f"http://{host}"])
+        if read and (path == "/dashboard" or (path == BOX_ROUTE and not supplied)):
+            scope.setdefault("state", {})["dashboard_outside"] = True
+            await self.app(scope, receive, send)
+            return True
+        if (read and path in READ_ROUTES) or post:
+            await self.token_call(scope, receive, send, supplied)
+            return True
+        return False
+
+    async def own_call(self, scope: Scope, receive: Receive, send: Send, supplied: list[str]) -> bool:
+        # What the service's own address takes beside the view and service keys.
+        path = scope["path"]
+        origins = Headers(scope=scope).getlist("origin")
+        read = scope["method"] == "GET" and not origins
+        # A dashboard token opens here what it opens from another address.
+        post = path in {ANSWER_ROUTE, DIAGRAM_ROUTE} and scope["method"] == "POST" and origins == [f"http://{self.state.address}"]
+        if len(supplied) == 1 and supplied[0].startswith("Bearer lg-") and ((read and path in READ_ROUTES) or post):
+            await self.token_call(scope, receive, send, supplied, own=True)
+            return True
+        if read and path in PAGES and await asyncio.to_thread(self.docs.on, path):
+            await self.app(scope, receive, send)
+            return True
+        return False
+
     async def check_token(self, text: str) -> TokenGrant | Response:
         return await asyncio.get_running_loop().run_in_executor(self.dashboard.token_worker, self.dashboard.check_token, text)
 
-    async def token_call(self, scope: Scope, receive: Receive, send: Send, supplied: list[str]) -> None:
+    async def token_call(self, scope: Scope, receive: Receive, send: Send, supplied: list[str], *, own: bool = False) -> None:
         text = supplied[0].removeprefix("Bearer ") if len(supplied) == 1 and supplied[0].startswith("Bearer ") else ""
         revision = parse_fingerprint(text, "lg-")
         if revision is None:
@@ -117,7 +147,7 @@ class LocalGuard:
             await grant(scope, receive, send)
             return
 
-        scope.setdefault("state", {}).update(dashboard_outside=True, dashboard_token=grant, dashboard_revision=revision)
+        scope.setdefault("state", {}).update(dashboard_outside=True, dashboard_token=grant, dashboard_revision=revision, dashboard_own=own)
         if scope["path"] == ANSWER_ROUTE:
             if grant.right != "read and answer":
                 await refusal(403, "forbidden", "This token can only read.", NO_STORE)(scope, receive, send)

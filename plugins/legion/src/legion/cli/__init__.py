@@ -11,6 +11,7 @@ import click
 from legion.cli._account_commands import account
 from legion.cli._backlog_commands import backlog
 from legion.cli._container_commands import container
+from legion.cli._api_page_commands import redoc, swagger
 from legion.cli._dashboard_command import dashboard
 from legion.cli._dispatch_commands import dispatch_runner, forget_container_command, wait_command
 from legion.cli._goals_commands import goals
@@ -48,7 +49,7 @@ _MEMBER_COMMANDS = {"_turn-end", "_dispatch-run", "mcp"}
 
 _OWNER_COMMAND_GROUPS = (
     ("Start work", ("run",)),
-    ("See how things are", ("dashboard", "status", "limits", "inbox", "guardian", "session", "goals", "backlog")),
+    ("See how things are", ("dashboard", "swagger", "redoc", "status", "limits", "inbox", "guardian", "session", "goals", "backlog")),
     ("Keep Legion installed", ("install", "update", "uninstall", "service")),
     ("Accounts and machines", ("account", "remote", "container")),
     ("Tools from a shell", ("mcp",)),
@@ -129,7 +130,7 @@ def main(context: click.Context, home: Optional[Path], no_color: bool) -> None:
         _refuse_member(context)
     context.meta["explicit_home"] = home
     # These commands select the home after Click has parsed the subcommand or its JSON flag.
-    if command in {"mcp", "dashboard", "status", "limits", "inbox", "guardian", "session", "goals", "backlog", "install", "uninstall", "update", "container", "account", "service"}:
+    if command in {"mcp", "dashboard", "swagger", "redoc", "status", "limits", "inbox", "guardian", "session", "goals", "backlog", "install", "uninstall", "update", "container", "account", "service"}:
         return
     select_home(context, start=command is None, repair=command != "_turn-end")
     if command is None:
@@ -152,6 +153,8 @@ for command in (
     backlog,
     container,
     dashboard,
+    swagger,
+    redoc,
     dispatch_runner,
     forget_container_command,
     wait_command,

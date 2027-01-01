@@ -318,6 +318,8 @@ class PersonalisationSettings(SettingsModel):
     dashboard_address: Annotated[str | None, AfterValidator(parse_dashboard_address)] = Field(
         None, alias="dashboard_address", description="HTTP or HTTPS address for other devices, with a host and optional port. Omit to leave it unset."
     )
+    swagger: bool = Field(True, description="Whether the service shows Swagger on this computer, to try the API. On when omitted.")
+    redoc: bool = Field(True, description="Whether the service shows ReDoc on this computer, to read the API. On when omitted.")
 
     @field_validator("tool_options")
     @classmethod

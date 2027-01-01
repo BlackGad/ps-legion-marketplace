@@ -29,9 +29,10 @@ Send a key as `Authorization: Bearer <key>`. Each key works only on its own grou
 * **Program key** (`ps-...`): in Legion open Channels, choose Connect a channel, then your own program. Legion shows the key and the address once.
   A key that is not used within ten minutes stops working.
 * **Dashboard token** (`lg-...`): in Legion open Authorization below Inbox and choose New token. Use it first within ten minutes.
-  It works when you reach the service through another address, such as your own tunnel or proxy. On the Legion computer itself only the dashboard page that Legion opens can call these addresses.
+  It works on the Legion computer's own address and through another address, such as your own tunnel or proxy.
 
-The `Host` header must name the address you call. A program sends no `Origin` header. Where a dashboard address says so, it needs `Origin`, as a browser sends it.
+The `Host` header must name the address you call. A program sends no `Origin` header.
+On `/channel` only the service's own origin is accepted besides, for the Swagger page. Where a dashboard address says so, it needs `Origin`, as a browser sends it.
 
 ## A first program
 
@@ -67,16 +68,16 @@ Two answers differ: a used or late ticket on `/dashboard/box` is a short HTML pa
 
 _TAGS = [
     {"name": "Dashboard", "description": "Reads what Legion knows and sends answers. Key: a dashboard token."},
-    {"name": "Your program", "description": "Letters in and messages out for a program of your own. Key: the program key. Calls are real: use a test channel while you try."},
+    {"name": "Your program", "description": "Letters in and messages out for a program of your own. Key: the program key. Calls are real: connect a separate test channel to try them."},
 ]
 
 _SECURITY_SCHEMES = {
-    "dashboardToken": {
+    "Dashboard": {
         "type": "http",
         "scheme": "bearer",
-        "description": "A dashboard token, lg-..., from Authorization in Legion. It works only through another address than the Legion computer's own.",
+        "description": "A dashboard token, lg-..., from Authorization in Legion.",
     },
-    "programKey": {"type": "http", "scheme": "bearer", "description": "The key of your program's channel, ps-..., from Channels in Legion."},
+    "Your program": {"type": "http", "scheme": "bearer", "description": "The key of your program's channel, ps-..., from Channels in Legion."},
 }
 
 _DIGEST = "3a6eb0790f39ac87c94f3856b2dd2c5d110e6811602261a9a923d3bb23adc8b7"
@@ -213,13 +214,13 @@ def _route(tag: str, key: list[dict[str, list[str]]], summary: str, description:
 
 
 def _dashboard(summary: str, description: str, responses: dict[int | str, Any], *, token: bool = True, **extra: Any) -> Spec:
-    return _route("Dashboard", [{"dashboardToken": []}] if token else [], summary, description, responses, **extra)
+    return _route("Dashboard", [{"Dashboard": []}] if token else [], summary, description, responses, **extra)
 
 
 def _program(summary: str, description: str, responses: dict[int | str, Any], *, codes: dict[int, tuple[str, ...]] | None = None, **extra: Any) -> Spec:
     statuses = {401: ("unauthorized",), 403: ("forbidden",), 503: ("unavailable",)} | (codes or {})
     responses = responses | _errors(statuses)
-    return _route("Your program", [{"programKey": []}], summary, description, responses, **extra)
+    return _route("Your program", [{"Your program": []}], summary, description, responses, **extra)
 
 
 def _body(description: str, media: str, schema: Spec, example: object, **content: Any) -> Spec:
@@ -286,7 +287,8 @@ DIAGRAM = _dashboard(
 )
 BOX = _dashboard(
     "Open a closed box",
-    "Shows an HTML file, an SVG picture or the diagram drawer apart from the dashboard, for use as a frame or picture address. The ticket is the key: send no `Authorization`.",
+    "Shows an HTML file, an SVG picture or the diagram drawer apart from the dashboard, for use as a frame or picture address. The ticket is the key: send no `Authorization`. "
+    "It works once, for the page that asked, so Swagger has no Try it out here.",
     {
         200: _bytes("What the ticket names.", "text/html", "image/svg+xml", example="<!doctype html>..."),
         **_errors({400: ("invalid",)}),
@@ -448,7 +450,7 @@ EVENTS = _program(
     "Follow new entries",
     (
         "Optional: keep the connection open and get the ID of each new entry at once. "
-        "**This call never ends**, so do not run it from a page that waits for the answer. After a break, call it again and read `/channel/entries`."
+        "**This call never ends**, so do not run it from a page that waits for the answer: Swagger has no Try it out here. After a break, call it again and read `/channel/entries`."
     ),
     {
         200: {

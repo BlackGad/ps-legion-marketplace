@@ -1,5 +1,7 @@
 /plugins/legion/tools.json text eol=lf
 /plugins/legion/src/legion/host/mermaid.min.js -text -diff
+/plugins/legion/src/legion/host/swagger-ui* -text -diff
+/plugins/legion/src/legion/host/redoc* -text -diff
 /plugins/legion/skills/*/*.options.json text eol=lf
 /plugins/legion/skills/*/*/options.schema.json text eol=lf
 /plugins/legion/**/hooks/*.json text eol=lf

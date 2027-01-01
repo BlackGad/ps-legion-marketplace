@@ -77,6 +77,10 @@ class HostClient:
             pass
         return self._unanswered(stopped)
 
+    def page_url(self, path: str) -> str | Result:
+        state = self._published_state(Result(code=1, message="Legion service is not running"))
+        return state if isinstance(state, Result) else f"http://{state.address}{path}"
+
     def status(self) -> Result:
         health = self.health()
         if isinstance(health, Result):

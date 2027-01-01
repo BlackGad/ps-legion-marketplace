@@ -22,6 +22,16 @@ def dashboard_letters(home: Path) -> "InboxListing":
         return PostClient(http, home).inbox(InboxRequest(action="list"), InboxListing)
 
 
+BROWSER_FAILED = "Could not open the default browser. Check your default browser settings and try again."
+
+
+def open_browser(url: str) -> bool:
+    try:
+        return webbrowser.open(url)
+    except (OSError, webbrowser.Error):
+        return False
+
+
 @click.command("dashboard", help="Open the live dashboard in your default browser.")
 @click.option("--by", type=click.Choice(["guardian", "project"]), default="project", help="Group the work by project or by Guardian.")
 @click.option("--project", type=click.Path(path_type=Path), help="Show one project, given by its folder.")
@@ -58,12 +68,8 @@ def dashboard(context: click.Context, by: "DashboardGroup", project: Path | None
         if isinstance(url, Result):
             click.echo(f"{url.message}\n{fallback}", err=True)
             context.exit(url.code)
-        try:
-            opened = webbrowser.open(f"{url}&{urlencode(opening)}")
-        except (OSError, webbrowser.Error):
-            opened = False
-        if not opened:
-            raise click.ClickException(f"Could not open the default browser. Check your default browser settings and try again. {fallback}")
+        if not open_browser(f"{url}&{urlencode(opening)}"):
+            raise click.ClickException(f"{BROWSER_FAILED} {fallback}")
         return
     letters = partial(dashboard_letters, stores.home)
     show_report(context, DashboardReport(stores, letters, by=by, project=project), as_json, no_color, width, as_html=as_html)
