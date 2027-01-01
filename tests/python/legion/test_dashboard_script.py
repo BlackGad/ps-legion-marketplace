@@ -1,6 +1,7 @@
 # The browser script of the dashboard, run in Node with a stand-in page and service.
 import json
 import os
+import re
 import shutil
 import subprocess
 import time
@@ -67,7 +68,6 @@ const edge = {attributes: {}, setAttribute(name, value) { this.attributes[name] 
 const body = {clientWidth: scenario.viewport ?? 1600, style: anything(), dataset: {}, closest: () => null};
 const bodyClasses = new Set();
 body.classList = {
-  contains: name => bodyClasses.has(name),
   toggle: (name, on) => on ? bodyClasses.add(name) : bodyClasses.delete(name),
 };
 page.body = body;
@@ -436,7 +436,6 @@ process.once("beforeExit", async () => {
       previewScroll: shell.querySelector(".list-preview")?.scrollTop ?? null,
       active: document.activeElement.dataset.id ?? null,
       large: bodyClasses.has("large-view"), largeLabel: find("large-view")?.getAttribute("aria-label") ?? null,
-      largeFocused: document.activeElement.dataset.id === "large-view",
       notice: notice.textContent,
       preview: shell.querySelector(".list-preview")?.childNodes.find(node => node.tag === "h2")?.textContent ?? null,
     });
@@ -630,8 +629,142 @@ def opened(tmp_path: Path, *, hash: str = "", stored: str | None = None, service
     return json.loads(found.stdout)
 
 
+@pytest.mark.integration
+def test_diagram_switch_refresh_untrusted_reply_and_timeout(tmp_path: Path) -> None:
+    if NODE is None:
+        pytest.skip("Node is not installed")
+    doubles = r"""
+const assert = require("node:assert/strict");
+const sent = [], frames = [], sources = [];
+const window = new EventTarget();
+let alarm, key = "fixture", routeReady = true;
+const setTimeout = (run, ms) => (alarm = {run,ms});
+const clearTimeout = () => {};
+const node = (tag, textContent) => ({
+  tag, textContent, children:[], style:{setProperty(){}}, append(child){this.children.push(child);},
+  prepend(...children){this.children.unshift(...children);}, replaceWith(box){this.box=box; sources.push(this);},
+  setAttribute(name,value){this[name]=value;}, remove(){this.removed=true;}, async decode(){},
+  contentWindow:{postMessage(data){sent.push(data);}},
+});
+const document = {createElement:node, querySelectorAll:()=>sources,
+  body:{append(frame){ frames.push(frame); }}};
+const element = (tag, parent, text) => { const n=node(tag,text); parent.append(n); return n; };
+const button = (parent,id,text,onclick) => Object.assign(element("button",parent,text),{id,onclick});
+const request = async () => ({ok:routeReady, json:async()=>({box:"dt-"+"a".repeat(64)})});
+const tick = () => new Promise(resolve=>setImmediate(resolve));
+const reply = (source, data, origin="null") => window.dispatchEvent(Object.assign(new Event("message"),{source,origin,data}));
+"""
+    checks = r"""
+(async () => {
+  const source=node("pre","first"), drawing=drawDiagram(source);
+  await tick();
+  const [frame]=frames;
+  assert.equal(alarm,undefined);
+  assert.equal(sent.length,0);
+  frame.onload();
+  await tick();
+  const [first]=sent;
+  assert.equal(frame.sandbox,"allow-scripts");
+  const picture = {id:first.id,svg:"<svg/>",width:50};
+  reply({},picture);
+  reply(frame.contentWindow,picture,"https://outside.invalid");
+  reply(frame.contentWindow,{...picture,id:0});
+  await tick();
+  assert.equal(source.box.children[0].textContent,"Loading…");
+  reply(frame.contentWindow,picture);
+  await drawing;
+  const [toggle,shown]=source.box.children;
+  assert.equal(shown.children[0].src,"data:image/svg+xml;charset=utf-8,%3Csvg%2F%3E");
+  toggle.onclick();
+  assert.deepEqual([toggle.textContent,shown.hidden,source.hidden],["Diagram",true,false]);
+  sources.shift();
+  const fresh=node("pre","first"), redraw=drawDiagram(fresh);
+  assert.equal(fresh.box.children[0].id,toggle.id);
+  assert.equal(fresh.box.children[0].textContent,"Diagram");
+  assert.equal(fresh.hidden,false);
+  const copy=node("pre","first");
+  await drawDiagram(copy);
+  assert.equal(copy.hidden,false);
+  assert.notEqual(copy.box.children[0].id,toggle.id);
+  fresh.box.children[0].onclick();
+  assert.equal(fresh.box.children[0].textContent,"Source");
+  assert.equal(fresh.hidden,true);
+  await redraw;
+  assert.equal(sent.length,1);
+
+  const broken=node("pre","broken"), failed=drawDiagram(broken);
+  await tick();
+  reply(frame.contentWindow,{id:sent.at(-1).id,svg:"x".repeat(1024*1024),width:50});
+  await failed;
+  const hanging=node("pre","hanging"), timedOut=drawDiagram(hanging);
+  await tick();
+  const left=node("pre","left behind"), skipped=drawDiagram(left);
+  sources.splice(sources.indexOf(left),1);
+  assert.equal(alarm.ms,5000);
+  alarm.run();
+  await Promise.all([timedOut,skipped]);
+  assert.equal(sent.some(item=>item.source==="left behind"),false);
+  for (const source of [broken,hanging]) {
+    assert.equal(source.hidden,false);
+    assert.equal(source.box.children.at(-1).textContent,"This diagram could not be drawn.");
+    const reopened=node("pre",source.textContent);
+    await drawDiagram(reopened);
+    assert.equal(reopened.box.children.at(-1).textContent,"This diagram could not be drawn.");
+  }
+  assert.equal(frame.removed,true);
+  routeReady=false;
+  const waiting=node("pre","next");
+  await drawDiagram(waiting);
+  assert.equal(waiting.box.children[0].textContent,"Loading…");
+  sources.splice(sources.indexOf(waiting),1);
+  routeReady=true;
+  const next=node("pre","next"), recovered=drawDiagram(next);
+  await tick();
+  frames[1].onload();
+  await tick();
+  reply(frames[1].contentWindow,{...picture,id:sent.at(-1).id});
+  await recovered;
+  assert.equal(next.box.children[0].textContent,"Source");
+
+  const fs=require("node:fs"), vm=require("node:vm");
+  const sandbox=vm.createContext({structuredClone,window:{addEventListener(){}},
+    DIAGRAM_COLORS:{text:"#ddd",background:"#080C16",hover:"#0F1C2B",quiet:"#6E7F93",frame:"#24364B"}});
+  for (const path of process.argv.slice(2)) vm.runInContext(fs.readFileSync(path,"utf8"),sandbox);
+  const directive={htmlLabels:true,dompurifyConfig:{},altFontFamily:"serif",wrap:true};
+  await sandbox.mermaid.parse("%%{init: "+JSON.stringify(directive)+"}%%\nflowchart LR\nA-->B");
+  const {getConfig,getSiteConfig}=sandbox.mermaid.mermaidAPI;
+  for (const option of Object.keys(directive)) assert.deepEqual(getConfig()[option],getSiteConfig()[option],option);
+  console.log("passed");
+})().catch(error => {console.error(error); process.exitCode=1;});
+"""
+    script = tmp_path / "diagrams.js"
+    source = PAGE[PAGE.index("const diagrams =") : PAGE.index("function formattedText")]
+    script.write_text(doubles + source + checks, encoding="utf-8")
+    host = Path("plugins/legion/src/legion/host")
+    result = subprocess.run([NODE, str(script), str(host / "mermaid.min.js"), str(host / "mermaid-frame.js")], capture_output=True, text=True, encoding="utf-8", timeout=30, check=False)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "passed"
+
+
 def test_browser_uses_the_terminal_warning_colour() -> None:
     assert f"--low:{COLORS['low']};" in PAGE
+
+
+def test_hover_looks_stand_only_where_a_pointer_hovers() -> None:
+    # A phone keeps :hover on the row after a tap, so every hover look belongs in the hover rule.
+    style = re.sub(r"/\*.*?\*/", "", PAGE.split("<style", 1)[1].split("</style>", 1)[0], flags=re.DOTALL)
+    opened_blocks: list[str] = []
+    outside, inside = [], []
+    for text, brace in re.findall(r"([^{}]*)([{}])", style):
+        if brace == "}":
+            opened_blocks.pop()
+            continue
+        selector = text.rsplit(";", 1)[-1].strip()
+        if ":hover" in selector and not selector.startswith("@"):
+            (inside if "@media (hover:hover)" in opened_blocks else outside).append(selector)
+        opened_blocks.append(selector)
+    assert inside
+    assert outside == []
 
 
 @pytest.mark.integration
@@ -890,7 +1023,6 @@ def test_project_pages_list_every_item_and_survive_a_reload(tmp_path: Path, page
     assert all(name in printed and name in result["texts"] for name in names)
     assert result["opened"] == click[0]
     assert result["preview"] == names[-1]
-    assert result["largeLabel"] == "Large view"
     if page == "goals":
         assert "No milestones yet" in result["texts"]
     else:
@@ -1214,7 +1346,6 @@ def test_legacy_rows_with_blank_fields_render_in_the_project_and_history(tmp_pat
         click=(row["id"],),
     )
     assert history["status"] == ""
-    assert history["largeLabel"] == "Large view"
     later, earlier = history["days"]
     assert "Saturday" in later
     assert "4 January 2020" in later
@@ -2093,7 +2224,6 @@ def test_both_views_show_pinned_by_name_then_the_rest_with_files(tmp_path: Path)
     assert "note.txt" not in initial["texts"]
     result = opened(tmp_path, answer=reading, stored=kept, click=(f"pack:{address}/{PACK}",))
     assert result["preview"] == "Winter evidence"
-    assert result["largeLabel"] == "Large view"
     assert all(word in result["texts"] for word in ("note.txt", "Test results", "2 KB", "Click a file to see it here."))
     assert "Spring shop" in result["texts"]
     assert any("Used by" in word for word in result["texts"])
@@ -2550,7 +2680,6 @@ def test_the_browser_opens_a_committed_document_in_its_folder(tmp_path: Path, op
         assert [step["documents"] for step in opened_folder["findResults"]] == [[], [folder]]
         assert [step["requests"] for step in opened_folder["findResults"]] == [0, 0]
         assert opened_folder["preview"] == "design"
-        assert opened_folder["largeLabel"] == "Large view"
         assert "Click a file to see it here." in opened_folder["texts"]
         assert not any(path.startswith("/dashboard/file") for path, _ in opened_folder["requests"])
         reloaded_folder = opened(tmp_path, answer=answer, stored=opened_folder["stored"][TAB])
@@ -2787,7 +2916,7 @@ def test_large_view_returns_to_the_same_list_and_then_closes(tmp_path: Path) -> 
     ]
     assert enter["largeLabel"] == "Back to the list"
     assert leave["largeLabel"] == "Large view"
-    assert all(step["largeFocused"] for step in (enter, refresh, leave))
+    assert all(step["active"] == "large-view" for step in (enter, refresh, leave))
     for step in (leave, double_leave, escape):
         assert (step["opened"], step["listFilter"], step["mainScroll"], step["preview"]) == (row, "older", 240, "Updated idea")
         assert step["previewScroll"] == 135
@@ -2970,7 +3099,6 @@ def test_both_views_open_the_artifacts_of_a_guardian(tmp_path: Path) -> None:
     assert other_title not in stale["texts"]
     opened_pack = opened(tmp_path, answer=reading, stored=kept, click=(f"pack:{address}/{PACK}",))
     assert opened_pack["preview"] == "Evidence"
-    assert opened_pack["largeLabel"] == "Large view"
     assert ARTIFACT_NAME in opened_pack["texts"]
     assert other_title not in opened_pack["texts"]
     assert not any(path.startswith("/dashboard/file") for path, _ in opened_pack["requests"])

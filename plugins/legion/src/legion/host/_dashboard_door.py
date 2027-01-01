@@ -117,7 +117,8 @@ FILE_HEADERS = NO_STORE | {"X-Content-Type-Options": "nosniff"}
 PIN_ROUTE = "/dashboard/pin"
 ANSWER_ROUTE = "/dashboard/answer"
 WRITE_ROUTES = frozenset({PIN_ROUTE, ANSWER_ROUTE})
-READ_ROUTES = frozenset({"/dashboard/view", "/dashboard/limits", "/dashboard/file", "/dashboard/letter"})
+DIAGRAM_ROUTE = "/dashboard/diagram"
+READ_ROUTES = frozenset({"/dashboard/view", "/dashboard/limits", "/dashboard/file", "/dashboard/letter", DIAGRAM_ROUTE})
 VIEW_ROUTES = READ_ROUTES | WRITE_ROUTES
 BOX_ROUTE = "/dashboard/box"
 OPENING_LIMIT = 8
@@ -203,6 +204,7 @@ class DashboardDoor:
         app.add_api_route("/dashboard/limits", self.limits, methods=["GET"], response_class=JSONResponse)
         app.add_api_route("/dashboard/file", self.file, methods=["GET"], response_class=JSONResponse)
         app.add_api_route("/dashboard/letter", self.letter, methods=["GET"], response_class=JSONResponse)
+        app.add_api_route(DIAGRAM_ROUTE, self.diagram, methods=["GET"], response_class=JSONResponse)
         app.add_api_route(BOX_ROUTE, self.box, methods=["GET"], response_class=HTMLResponse)
         app.add_api_route(PIN_ROUTE, self.pin, methods=["POST"])
         app.add_api_route(ANSWER_ROUTE, self.answer, methods=["POST"])
@@ -266,6 +268,25 @@ class DashboardDoor:
         page = PAGE.replace("{nonce}", nonce).replace("{outside}", "true" if outside else "false")
         return HTMLResponse(page, headers=NO_STORE | {"Content-Security-Policy": policy, "Referrer-Policy": "no-referrer"})
 
+    async def diagram(self, request: Request) -> Response:
+        nonce = token_hex(16)
+        library = ASSETS.joinpath("mermaid.min.js").read_text("utf-8")  # file-ok: Legion's own package
+        script = ASSETS.joinpath("mermaid-frame.js").read_text("utf-8")  # file-ok: Legion's own package
+        script = script.replace("DIAGRAM_COLORS", json.dumps(DASHBOARD_COLORS))
+        policy = f"default-src 'none'; script-src 'nonce-{nonce}'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'; sandbox allow-scripts"
+        style = '*{box-sizing:border-box}body{margin:0;font:14px/1.45 "Segoe UI",system-ui,sans-serif;overflow-wrap:anywhere;color-scheme:dark}body>div{position:fixed;visibility:hidden;width:100%}'
+        page = HTMLResponse(
+            f'<!doctype html><meta charset="utf-8"><style>{style}</style><body><script nonce="{nonce}">{library}\n{script}</script>',
+            headers=BOX_HEADERS | {"Content-Security-Policy": policy, "Connection-Allowlist": "()"},
+        )
+        ticket = self.issue_box(request, page)
+        return JSONResponse({"box": ticket}, headers=FILE_HEADERS)
+
+    def issue_box(self, request: Request, page: Response) -> str:
+        if getattr(request.state, "dashboard_outside", False):
+            return self.outside_boxes.issue((request.state.dashboard_revision, page))
+        return self.boxes.issue(page)
+
     async def box(self, request: Request) -> Response:
         fields = request.query_params.multi_items()
         if len(fields) == 1 and fields[0][0] == "page":
@@ -315,9 +336,7 @@ class DashboardDoor:
         content, media = reading
         headers = HTML_BOX_HEADERS if media == "text/html" else BOX_HEADERS
         page = Response(content, media_type=media, headers=headers)
-        outside = getattr(request.state, "dashboard_outside", False)
-        ticket = self.outside_boxes.issue((request.state.dashboard_revision, page)) if outside else self.boxes.issue(page)
-        return JSONResponse({"box": ticket}, headers=FILE_HEADERS)
+        return JSONResponse({"box": self.issue_box(request, page)}, headers=FILE_HEADERS)
 
     async def letter(self, request: Request) -> Response:
         fields = request.query_params.multi_items()
