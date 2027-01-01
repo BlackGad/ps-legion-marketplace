@@ -1,5 +1,30 @@
 # Changelog
 
+## [0.58.0](https://github.com/BlackGad/ps-legion-marketplace/compare/v0.57.0...v0.58.0) (2027-01-01)
+
+
+### Features
+
+* **dashboard:** let Back close the open item first ([#680](https://github.com/BlackGad/ps-legion-marketplace/issues/680)) ([5143f4c](https://github.com/BlackGad/ps-legion-marketplace/commit/5143f4c2b9123a381f370e9069b97151d52834c4))
+* **dashboard:** show each subscription in one clear box ([#689](https://github.com/BlackGad/ps-legion-marketplace/issues/689)) ([0f1657a](https://github.com/BlackGad/ps-legion-marketplace/commit/0f1657a1c5fc001687ffbbe118bef802a4400b11))
+* help Guardians keep you informed ([#692](https://github.com/BlackGad/ps-legion-marketplace/issues/692)) ([53ed47f](https://github.com/BlackGad/ps-legion-marketplace/commit/53ed47f7f35a6ccd5121001025ba48f6f6231f95))
+* **teams:** run Teams through Post with a channel for each topic ([#600](https://github.com/BlackGad/ps-legion-marketplace/issues/600)) ([9835746](https://github.com/BlackGad/ps-legion-marketplace/commit/98357463952620d51303ba433750162aa4ff1c35))
+
+
+### Fixes
+
+* **dashboard:** show a question on its project's page ([#682](https://github.com/BlackGad/ps-legion-marketplace/issues/682)) ([9a86316](https://github.com/BlackGad/ps-legion-marketplace/commit/9a86316b25e596108d3bfb73db0d70248e892a0e))
+* **dispatch:** keep a finished member's result when the journal is busy ([#690](https://github.com/BlackGad/ps-legion-marketplace/issues/690)) ([9ae9a05](https://github.com/BlackGad/ps-legion-marketplace/commit/9ae9a054b77978bbcb1b47c381b9eebd9f714c18))
+* **dispatch:** start a member although a file or the journal is busy for a moment ([#684](https://github.com/BlackGad/ps-legion-marketplace/issues/684)) ([0b51a7a](https://github.com/BlackGad/ps-legion-marketplace/commit/0b51a7a10f1887799a24d4f3314caa06f1979536))
+* wait for a file that another program holds ([#691](https://github.com/BlackGad/ps-legion-marketplace/issues/691)) ([504b4ef](https://github.com/BlackGad/ps-legion-marketplace/commit/504b4ef99479e21cbce27163d44024adb5a154e4))
+
+
+### Tests
+
+* let a slow start not fail the limits and topic tests ([#683](https://github.com/BlackGad/ps-legion-marketplace/issues/683)) ([e4c2600](https://github.com/BlackGad/ps-legion-marketplace/commit/e4c2600321449eecfc3f4231783828c03b31944e))
+* let slow starts and deep folders not fail the setup tests ([#686](https://github.com/BlackGad/ps-legion-marketplace/issues/686)) ([007d6b0](https://github.com/BlackGad/ps-legion-marketplace/commit/007d6b0cf0376674bf20afb5a72329ddcb18622c))
+* let the fence and container tests wait for the event ([#685](https://github.com/BlackGad/ps-legion-marketplace/issues/685)) ([0f33def](https://github.com/BlackGad/ps-legion-marketplace/commit/0f33def63e194be31f482f99cc96ad3d042e3f47))
+
 ## [0.57.0](https://github.com/BlackGad/ps-legion-marketplace/compare/v0.56.0...v0.57.0) (2026-12-31)
 
 
