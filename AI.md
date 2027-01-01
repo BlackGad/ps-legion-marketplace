@@ -129,6 +129,8 @@ For a letter's `source_kind` or a topic's `channel_kind`, use [legion-teams](plu
 
 Set `service_port` in the owner's settings through Options → Service → Port. Options accepts ports from 1024 to 65535 that browsers allow. An empty field selects a system-assigned port. Saving restarts the service through its login entry. Without an entry, Options gives the manual restart steps. A taken or blocked port leaves the service stopped, and `legion service status` reports the port problem. Programs read the address file for the bound port.
 
+Set `dashboard_address` through Options → Service → Address for other devices. It stores an HTTP or HTTPS origin for `/dashboard` in channels with a menu. Clear the field to remove the setting. Changes take effect immediately.
+
 ### Status issues
 
 The CLI, Status page and MCP overview use the same [status model](plugins/legion/src/legion/services/status/_models.py). Owner commands, including `legion status` and `legion mcp <tool>`, can remove retired settings during home selection and write the notice to stderr. The Status collector, coding-tool hooks and `legion mcp` server leave retired settings out when reading. The interactive page reads the report on open, on F5 or Refresh, and after an issue action. The account's `placement` is `local`, `container` or `ssh`, with the recorded SSH alias in `worker`. A known login file gives a boolean `login_file_present`. Unavailable sign-in information gives null. Deploy saves the verified Legion version as `workers[].version` in personalisation. Status reads it locally as `legion_version` on the worker and its SSH accounts. It is null until recorded.
