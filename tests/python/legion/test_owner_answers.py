@@ -67,6 +67,13 @@ def test_dashboard_answer_carries_the_question_and_its_holder_can_use_it(tmp_pat
         assert moved.envelope.authority == "information"
         assert moved.envelope.reply_session is None
         assert not post.orders.check(Reader("stone", "stone-session", "stone-chat"), letter.letter_id, None).allowed
+        assert post.owner_answers.sent([need.id]) == {}
+        replacement = post.owner_answers.send(need, "Not now")
+        assert replacement.answer == "Not now"
+        assert post.owner_answers.sent([need.id]) == {need.id: replacement}
+        [new_letter] = post.letters.waiting(ASKING)
+        assert new_letter.letter_id != letter.letter_id
+        assert new_letter.authority == "order"
 
 
 def test_guardian_and_channel_letters_cannot_claim_dashboard_authority(tmp_path: Path) -> None:
@@ -143,10 +150,15 @@ def test_only_the_asking_session_is_woken(tmp_path: Path, tool: str) -> None:
     notify = Mock(side_effect=notices.answer)
     with open_test_post(tmp_path, session_exists=sessions.session_exists, answer_notice=notify) as post:
         need = question(asking.session_id)
-        post.owner_answers.send(need, "Done")
-        post.owner_answers.send(need, "Not now")
-        eventually(lambda: bool(tried), "the asking session wakes")
-        assert tried == [(asking, LETTER_POINTER)]
-        notify.assert_called_once_with(Mailbox(guardian="river"), asking.session_id)
+        first = post.owner_answers.send(need, "Done")
+        assert post.owner_answers.send(need, "Not now") == first
+        assert notify.call_count == 2
+        eventually(lambda: len(tried) >= 2, "the asking session wakes for each press")
+        assert tried == [(asking, LETTER_POINTER)] * 2
+        reader = Reader("river", asking.session_id, asking.conversation_id)
+        [letter] = post.letters.waiting(reader)
+        post.letters.take(reader, letter.letter_id)
+        assert post.owner_answers.send(need, "Done").state == "taken"
+        assert notify.call_count == 2
         closed = PostNotices(sessions, wake, lambda launch: launch.launch_id == sibling.launch_id)
         assert not closed.answer(Mailbox(guardian="river"), asking.session_id)

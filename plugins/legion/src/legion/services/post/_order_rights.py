@@ -41,17 +41,14 @@ class OrderRights:
 
     def check(self, reader: Reader, letter_id: str, repository: Path | None) -> OrderAnswer:
         # Whether the letter allows a protected action on `repository` right now. Nothing is kept.
-        known_repository = True
-        try:
-            repository = self.topics.repository(repository)
-        except PostError:
-            known_repository = False
         with self.index.connection() as db:
             row = self._order(db, letter_id)
         held = row is not None and (row["state"], row["taken_guardian"], row["taken_session"]) == ("taken", reader.guardian, reader.session)
         if row is not None and row["source_guardian"] == "" and row["source_channel"] is None and row["authority"] == "order":
             return OrderAnswer(allowed=held, answer=_DASHBOARD_SCOPE if held else _NOT_HELD)
-        if not known_repository:
+        try:
+            repository = self.topics.repository(repository)
+        except PostError:
             return OrderAnswer(allowed=False, answer=_NO_REPOSITORY)
         if row is None or not held:
             return OrderAnswer(allowed=False, answer=_NOT_HELD)

@@ -158,7 +158,7 @@ Waiting for the hosted tests of pull request 615.
 
 - One top bullet is one line. Indented lines are the full question. `none`, plain paragraphs and code fences make no line.
 - The last indented line can start with `Answers:` and give one to four different answers, each 1 to 40 characters after trimming spaces. Separate them with `|` and put the recommended answer first.
-- On this computer's browser dashboard, valid answers appear as buttons in the row and details. Tab reaches them and arrows pass over them. Questions with no prepared answers and dashboards opened from another address say to answer in the window or in your chat channel. Terminal details show the `Answers: Done | Not now` line. Dashboard JSON includes the ordered `answers` array.
+- On this computer's browser dashboard, valid answers appear as buttons in the row and details. Tab reaches them and arrows pass over them. Questions with no prepared answers and dashboards opened from another address say to answer in your Guardian's chat or in a channel that takes orders. Terminal details show the `Answers: Done | Not now` line. Dashboard JSON includes the ordered `answers` array.
 - The first answer goes to the session that asked. The row shows the answer and says Sent, with a note when the window is closed. It says the Guardian has read it upon take or finish. The row leaves when the Guardian removes the question. A handoff saved after the letter is finished can ask the same question again.
 - Changing the prepared answers or their order changes the request ID. An invalid answers line stays in the question text.
 - Only a heading in the first column, outside a code fence, starts or ends `## Needs you` and `## Now`. An indented one is part of the question.

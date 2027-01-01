@@ -742,14 +742,23 @@ Guardian who asked. The letter starts with the answer and carries the question,
 details, link and choices. The envelope shows Dashboard as the sender.
 
 Post checks and saves the answer in one write transaction. A repeat returns the
-first answer and its state. The same question can receive a new answer if a later
-handoff save still asks it after the earlier letter is done. The status lookup
-returns the latest saved choice, letter state and finish time by question ID.
-Post stores the question ID and asking session in existing letter fields.
+first answer and its state, and tries the wake again while the letter is new.
+The same question can receive a new answer if a later handoff save still asks
+it after the earlier letter is done. Deleting or expiring that finished letter
+also lets Post accept an answer without a later save. A computer clock change
+can make a handoff save look newer or older than the finish, so Post can accept
+an answer too soon or keep the first answer until a save has a later time.
+The status lookup returns the latest order's choice, state and finish time by
+question ID. Post stores the question ID and asking session in existing letter fields.
 
 The notice goes only to the asking session. The letter waits in the Guardian's
 mailbox if that session cannot be woken. Other sessions see which session the
-answer is for. Giving the letter to another Guardian makes it information.
+answer is for. Putting the letter back keeps the chosen answer and makes it
+new again. Giving the letter to another Guardian makes it information and lets
+the owner answer the question again.
+
+Any session of the same Guardian that takes the order may act on its full
+question, since sessions can work as one Guardian.
 
 The session holding the unfinished dashboard order gets the scope sentence
 “This approves only the answer to its question, never deleting, spending,

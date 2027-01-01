@@ -721,7 +721,7 @@ function needAnswers(parent, need, inPanel = false) {
   if (changedAnswers.has(need.id)) element("span", row, questionChanged, "changed").setAttribute("role", "status");
   const reply = overviewNeeds?.[need.id]?.sent;
   if (outside || !need.answers?.length) {
-    element("span", row, "Answer in the window or in your chat channel.", "note");
+    element("span", row, "Answer in your Guardian's chat or in a channel that takes orders.", "note");
   } else if (reply) {
     const name = guardian(need.guardian);
     row.setAttribute("role", "status");
@@ -793,7 +793,7 @@ function needTile(parent, need) {
   element("small", who, "Guardian", "muted");
   element("span", who, guardian(need.guardian), "guardian");
   const asked = element("div", facts);
-  element("small", asked, "Asked", "muted");
+  element("small", asked, "Last confirmed", "muted");
   element("span", asked, display["need:" + need.id]?.age || date(need.confirmed));
 }
 

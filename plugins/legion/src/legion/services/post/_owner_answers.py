@@ -14,7 +14,7 @@ if TYPE_CHECKING:
 
 
 _LATEST = """SELECT message_id, first_line, state, done_at FROM letters WHERE sequence IN (
-    SELECT max(sequence) FROM letters WHERE source = '' AND source_channel IS NULL
+    SELECT max(sequence) FROM letters WHERE source = '' AND source_channel IS NULL AND authority = 'order'
         AND message_id IN (SELECT value FROM json_each(?)) GROUP BY message_id
 )"""
 
@@ -66,9 +66,10 @@ class OwnerAnswers:
                     earlier = None
             if earlier is not None:
                 self.files.release([pack.id])
-                return earlier
-        self.notice(destination, question.session)
-        return SentAnswer(answer, "new")
+        result = earlier or SentAnswer(answer, "new")
+        if result.state == "new":
+            self.notice(destination, question.session)
+        return result
 
     def sent(self, ids: Iterable[str]) -> dict[str, SentAnswer]:
         requested = list(ids)

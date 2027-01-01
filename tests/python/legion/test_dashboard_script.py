@@ -3007,11 +3007,11 @@ def test_dashboard_offers_answers_in_the_row_and_details_only_on_this_computer(t
     local = opened(tmp_path, stored=tab, answer=reading, click=("need:" + question["id"],))
     assert [node for node in local["detailNodes"] if node[0] == "button" and node[1] in {"first", ""}] == [["button", "first", "Done"], ["button", "", "Not now"]]
     assert local["texts"].count("Done") == 2
-    assert "Answer in the window or in your chat channel." in local["texts"]
+    assert "Answer in your Guardian's chat or in a channel that takes orders." in local["texts"]
     reading["token"] = {"name": "My phone"}
     away = opened(tmp_path, stored=tab, answer=reading, outside=True)
     assert "Done" not in away["texts"]
-    assert "Answer in the window or in your chat channel." in away["texts"]
+    assert "Answer in your Guardian's chat or in a channel that takes orders." in away["texts"]
 
 
 @pytest.mark.integration
