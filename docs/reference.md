@@ -163,7 +163,7 @@ copilot plugin marketplace add BlackGad/ps-legion-marketplace#stable
 copilot plugin install legion@ps-legion-marketplace
 ```
 
-Codex hooks need trust through `/hooks` in the selected account. Reinstalling preserves trust. Legion reminds you when an update changes the hook file or its script. If Codex asks for review, open `/hooks` in the affected account, inspect the Legion commands and approve them there. When a session's start hook has not checked in, the Guardian tells you that letters may not wake the session. Approve the hooks and start the session again. Codex updates refresh all Git marketplaces in that account, including unrelated ones.
+Codex hooks need trust through `/hooks` in the selected account. Reinstalling preserves trust. Legion reminds you when an update changes the hook file or its script. If Codex asks for review, open `/hooks` in the affected account, inspect the Legion commands and approve them there. In the Codex app, approve them under **Settings → Hooks**, also after an update. Until then the app skips them without a message. When a session's start hook has not checked in, the Guardian tells you that letters may not wake the session. Approve the hooks and start the session again. Codex updates refresh all Git marketplaces in that account, including unrelated ones.
 
 Opening a Copilot Guardian session turns on experimental mode for that Copilot account. This also applies to members and to sessions you open yourself with that account. Copilot may ask you to allow the Legion letter extension to launch, including after `/clear` if you allowed it only for the previous conversation. After `/clear`, Copilot can wake again after its next turn, when Legion learns the new chat ID.
 
@@ -276,6 +276,8 @@ The tests run only when you ask. `legion install` and `legion update` end with a
 
 On Start, open Inbox to see letters that need you. Give letters to another Guardian, put them back or delete them. Use Delete waiting messages to clear the outgoing messages shown on the page. Channel commands stay in the queue. A message the channel already picked up is marked unconfirmed and may still arrive. Save files to a path you choose. Open file asks you to confirm the full file name each time and keeps the copy in Legion's temp folder until the next file is opened. Filter finished letters by date, Guardian and repository. Delete all finished letters includes letters hidden by the filters and leaves letters finished after the page was read. In a talk topic you can ask a Guardian to list and read these letters, and with [Orders](design/post.md#orders) on also to give, put back or delete one that the topic's repository setting covers; otherwise ask for the change at the computer.
 
+Open **Authorization** below **Inbox** to see the dashboard token count, names, rights, creation and last use. Choose **New token** and give it a name of up to 30 characters. Choose **Copy the token** before leaving the page. If the clipboard command is unavailable or fails, select the token text in the terminal. Sign in with it for the first time within ten minutes. A token can read the dashboard, and the optional answer right is for later. Open a token to switch that right, change the token or revoke it. Type `yes` to confirm, with either case and optional spaces around it. Esc goes back.
+
 On Start, open **Options** to choose how long finished letters can be read: 1 to 365 days, 3 by default. It counts at once. When fewer days would delete letters, Legion shows their number and size and asks first. It needs the running Legion service to count them.
 
 Status shows the worker's version from the last deploy by this Legion home. An older release offers **Update**. A missing version reads **Unknown**, and a missing operating system still needs a deploy.
@@ -376,7 +378,7 @@ To prepare an SSH login, enroll the worker and sign in, see [Remote workers](#re
 
 | Command | What it does |
 | --- | --- |
-| `legion` | Open the start page with New session selected, Continue on another account one empty line below New session when sessions exist, five recent sessions from all folders with pinned sessions first, and the Guardians, Limits, Status, Dashboard, Inbox and Options views. Show all opens the full list. The session pages show the first read warning and point to the command that lists any others. |
+| `legion` | Open the start page with New session selected, Continue on another account one empty line below New session when sessions exist, five recent sessions from all folders with pinned sessions first, and the Guardians, Channels, Limits, Status, Dashboard, Inbox, Authorization and Options views. Show all opens the full list. The session pages show the first read warning and point to the command that lists any others. |
 | `legion --session <short id> [--account <id>]` | Continue a session without opening the start page. Set `--account` to choose the account. |
 | `legion --guardian <id> --account <id>` | Start a new session in the current repository. Use `--repo <path>` for another repository. |
 | `legion guardian list [--json]` | See each Guardian's ID, name, duties and the most recent session activity. If a Guardian needs a repair, the list shows its ID and the fix. |

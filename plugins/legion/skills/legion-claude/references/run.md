@@ -14,6 +14,6 @@ For interactive launches, use the [launcher guide](../../legion-personalisation/
 
 ## Keep the session responsive
 
-Claude Code delivers a completion notice for a background shell command. Run `legion wait <id>` in the background for a worker, or start a background command such as `gh run watch <id> --exit-status` for a hosted check. Read the result when the completion notice arrives. Follow [legion-overseer](../../legion-overseer/SKILL.md) for pending results and letters.
+Claude Code delivers a completion notice for a background shell command. Run `legion wait <id>` in the background for a worker, with the longest time limit the tool allows, and start it again if it ends while the worker still runs. Or start a background command such as `gh run watch <id> --exit-status` for a hosted check. Read the result when the completion notice arrives. Follow [legion-overseer](../../legion-overseer/SKILL.md) for pending results and letters.
 
 Claude Code's AskUserQuestion blocks the session. Use the plain-message question flow in [owner communication](../../legion-personalisation/SKILL.md#owner-communication).

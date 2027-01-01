@@ -186,7 +186,7 @@ def test_guardian_adds_edits_and_deletes_duties(monkeypatch: pytest.MonkeyPatch,
         pipe.send_text("x")
         eventually(lambda: "Delete this duty?" in screen(), "duty confirmation opened")
         rows = screen().count("❯ • Write notes!")
-        pipe.send_text("no\r")
+        pipe.send_text(ESC)
         eventually(lambda: screen().count("❯ • Write notes!") > rows, "declining kept the duty selected")
         confirmations = screen().count("Delete this duty?")
         pipe.send_text("X")
@@ -285,7 +285,7 @@ def test_guardian_list_confirms_deletion_with_a_session_in_use(monkeypatch: pyte
         ),
     )
     page = guardians_page(tmp_path)
-    with terminal(monkeypatch, "xno\r" + ESC, rows=25) as declined:
+    with terminal(monkeypatch, "x" + ESC * 2, rows=25) as declined:
         page.show()
     assert profile.exists()
     assert not SessionStore(tmp_path).session_removed(session.id)

@@ -235,7 +235,7 @@ def test_open_warns_for_each_file_and_clears_the_previous_copy(monkeypatch: pyte
     attachment = part(payload).model_copy(update={"display_name": f"invoice.pdf{hidden}.exe"})
     send(post, manifest=Manifest(text="Work", parts=[attachment]), chunks=[payload])
     open_file = "\r" + DOWN + "\r" + DOWN + "\r"
-    with terminal(monkeypatch, open_file + "no\r" + ESC * 2, rows=25) as screen:
+    with terminal(monkeypatch, open_file + ESC * 3, rows=25) as screen:
         inbox.show()
     assert ".exe" in screen.getvalue().partition("Open this file?")[2]
     assert "Opening a file can run a program" in screen.getvalue()
@@ -280,7 +280,7 @@ def test_stopped_inbox_explains_login_registration_before_starting(monkeypatch: 
     client = PostClient(Mock(), tmp_path)
     start = Mock()
     page = InboxPage(client, GuardianStore(tmp_path), Mock(spec=InboxFiles), start, color=False)
-    with terminal(monkeypatch, "\rno\r" + ESC, rows=24) as screen:
+    with terminal(monkeypatch, "\r" + ESC * 2, rows=24) as screen:
         page.show()
     assert "Register this copy of Legion to start now and at login?" in screen.getvalue()
     start.assert_not_called()

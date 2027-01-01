@@ -80,6 +80,8 @@ legion dashboard
 
 It follows the work as it changes and also shows how much room each subscription has left and when it resets. To stay in the terminal, run `legion` and choose **Dashboard**.
 
+Use **Authorization** to make and revoke dashboard sign-in tokens for your devices.
+
 ### Steer from your phone
 
 ![A phone connected to the overseer, which leads its members.](docs/images/d4-remote.png)
