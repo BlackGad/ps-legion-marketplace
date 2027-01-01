@@ -57,9 +57,9 @@ class SkillChannels:
     runners: dict[str, SkillRunner] = field(default_factory=dict, init=False)
 
     def mount(self, app: FastAPI) -> None:
-        app.add_api_route("/post/owner/channels/kinds", self.kinds, methods=["GET"])
-        app.add_api_route("/post/owner/channels/pairing", self.pair, methods=["POST"], response_model_exclude_none=True)
-        app.add_api_route("/post/owner/channels/{channel}/options", self.edit_options, methods=["PATCH"])
+        app.add_api_route("/post/owner/channels/kinds", self.kinds, methods=["GET"], include_in_schema=False)
+        app.add_api_route("/post/owner/channels/pairing", self.pair, methods=["POST"], response_model_exclude_none=True, include_in_schema=False)
+        app.add_api_route("/post/owner/channels/{channel}/options", self.edit_options, methods=["PATCH"], include_in_schema=False)
 
     def kinds(self) -> list[Kind]:
         return list(self.library.kinds().values())

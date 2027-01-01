@@ -12,14 +12,27 @@ from dataclasses import (
 from datetime import UTC, datetime
 from importlib.resources import files
 from secrets import token_hex
-from typing import cast
+from typing import Annotated, cast
 
-from fastapi import FastAPI, Request
+from fastapi import (
+    Body,
+    FastAPI,
+    Query,
+    Request,
+)
 from pydantic import JsonValue
 from starlette.responses import HTMLResponse, JSONResponse, Response
 
 from legion.console._style import DASHBOARD_COLORS
 from legion.core._text import decode_text
+from legion.host import _api
+from legion.host._api_models import (
+    AnswerBody,
+    BoxQuery,
+    FileQuery,
+    PinBody,
+)
+from legion.host._post_refusal import refusal
 from legion.host._text_parts import file_parts, markdown_parts
 from legion.reports._answer import Answer
 from legion.reports._dashboard import DashboardReport
@@ -53,8 +66,10 @@ from legion.reports._limits_view import (
 from legion.reports._report import ReportError
 from legion.services.artifacts._address import artifact_address, document_address
 from legion.services.artifacts._file_kinds import (
+    FILE_TOO_LARGE,
     NOT_TEXT,
     READ_FAILED,
+    TOO_LARGE,
     file_kind,
     file_text,
     media_type,
@@ -113,12 +128,17 @@ PAGE = (
 NO_STORE = {"Cache-Control": "no-store"}
 TOKEN_UNAVAILABLE = {"Legion-Token-Store": "unavailable"}
 FILE_HEADERS = NO_STORE | {"X-Content-Type-Options": "nosniff"}
+# Why a file cannot be shown, as status and code.
+FILE_PROBLEMS = {READ_FAILED: (503, "unavailable"), TOO_LARGE: (413, "too_large"), FILE_TOO_LARGE: (413, "too_large"), NOT_TEXT: (415, "not_text")}
 PIN_ROUTE = "/dashboard/pin"
 ANSWER_ROUTE = "/dashboard/answer"
 WRITE_ROUTES = frozenset({PIN_ROUTE, ANSWER_ROUTE})
 DIAGRAM_ROUTE = "/dashboard/diagram"
-READ_ROUTES = frozenset({"/dashboard/view", "/dashboard/limits", "/dashboard/file", DIAGRAM_ROUTE})
-VIEW_ROUTES = READ_ROUTES | WRITE_ROUTES
+KEY_ROUTE = "/dashboard/key"
+# What the page sends with POST. A browser then names its origin.
+BROWSER_POSTS = WRITE_ROUTES | {DIAGRAM_ROUTE, KEY_ROUTE}
+READ_ROUTES = frozenset({"/dashboard/view", "/dashboard/limits", "/dashboard/file"})
+VIEW_ROUTES = READ_ROUTES | WRITE_ROUTES | {DIAGRAM_ROUTE}
 BOX_ROUTE = "/dashboard/box"
 OPENING_LIMIT = 8
 OPENING_TTL = 30
@@ -140,6 +160,19 @@ window.addEventListener("keydown", event => {
 });
 document.currentScript.remove();
 </script>"""
+
+
+def _gone() -> Response:
+    return refusal(404, "missing", "Nothing is at this address.", NO_STORE)
+
+
+def _unsent() -> Response:
+    return refusal(503, "unavailable", "The answer could not be sent.", NO_STORE)
+
+
+def _unshown(problem: str | None) -> Response:
+    assert problem is not None
+    return refusal(*FILE_PROBLEMS[problem], problem, FILE_HEADERS)
 
 
 class OneUse[T]:
@@ -202,16 +235,16 @@ class DashboardDoor:
         self.limits_failed = False
 
     def mount(self, app: FastAPI) -> None:
-        app.add_api_route("/dashboard", self.page, methods=["GET"], response_class=HTMLResponse)
-        app.add_api_route("/dashboard/code", self.grant, methods=["GET"])
-        app.add_api_route("/dashboard/key", self.exchange, methods=["GET"])
-        app.add_api_route("/dashboard/view", self.view, methods=["GET"], response_class=JSONResponse)
-        app.add_api_route("/dashboard/limits", self.limits, methods=["GET"], response_class=JSONResponse)
-        app.add_api_route("/dashboard/file", self.file, methods=["GET"], response_class=JSONResponse)
-        app.add_api_route(DIAGRAM_ROUTE, self.diagram, methods=["GET"], response_class=JSONResponse)
-        app.add_api_route(BOX_ROUTE, self.box, methods=["GET"], response_class=HTMLResponse)
-        app.add_api_route(PIN_ROUTE, self.pin, methods=["POST"])
-        app.add_api_route(ANSWER_ROUTE, self.answer, methods=["POST"])
+        app.add_api_route("/dashboard", self.page, methods=["GET"], response_class=Response, **_api.PAGE)
+        app.add_api_route("/dashboard/code", self.grant, methods=["POST"], include_in_schema=False)
+        app.add_api_route(KEY_ROUTE, self.exchange, methods=["POST"], include_in_schema=False)
+        app.add_api_route("/dashboard/view", self.view, methods=["GET"], response_class=Response, **_api.VIEW)
+        app.add_api_route("/dashboard/limits", self.limits, methods=["GET"], response_class=Response, **_api.LIMITS)
+        app.add_api_route("/dashboard/file", self.file, methods=["GET"], response_class=Response, **_api.FILE)
+        app.add_api_route(DIAGRAM_ROUTE, self.diagram, methods=["POST"], response_class=Response, **_api.DIAGRAM)
+        app.add_api_route(BOX_ROUTE, self.box, methods=["GET"], response_class=Response, **_api.BOX)
+        app.add_api_route(PIN_ROUTE, self.pin, methods=["POST"], status_code=204, response_class=Response, **_api.PIN)
+        app.add_api_route(ANSWER_ROUTE, self.answer, methods=["POST"], status_code=204, response_class=Response, **_api.ANSWER)
 
     async def limits(self) -> Response:
         if not self.limits_stopping and not self.limits_pending and self.clock() >= self.limits_expires:
@@ -291,24 +324,20 @@ class DashboardDoor:
             return self.outside_boxes.issue((request.state.dashboard_revision, page))
         return self.boxes.issue(page)
 
-    async def box(self, request: Request) -> Response:
-        fields = request.query_params.multi_items()
-        if len(fields) == 1 and fields[0][0] == "page":
-            ticket = fields[0][1]
-            if not getattr(request.state, "dashboard_outside", False):
-                if (page := self.boxes.take(ticket)) is not None:
+    async def box(self, request: Request, query: Annotated[BoxQuery, Query()]) -> Response:
+        if not getattr(request.state, "dashboard_outside", False):
+            if (page := self.boxes.take(query.page)) is not None:
+                return page
+        elif (outside := self.outside_boxes.take(query.page)) is not None:
+            revision, page = outside
+            try:
+                views = await asyncio.get_running_loop().run_in_executor(self.token_worker, self.tokens.list)
+                if any(view.revision == revision for view in views):
                     return page
-            elif (outside := self.outside_boxes.take(ticket)) is not None:
-                revision, page = outside
-                try:
-                    views = await asyncio.get_running_loop().run_in_executor(self.token_worker, self.tokens.list)
-                    if any(view.revision == revision for view in views):
-                        return page
-                except TokenStoreError:
-                    pass
-            # The frame shows this for a used or late address. A plain text answer would be white on white there.
-            return Response("Open the file again.", status_code=403, media_type="text/html", headers=FILE_HEADERS)
-        return Response(status_code=403, headers=NO_STORE)
+            except TokenStoreError:
+                pass
+        # The frame shows this for a used or late address. A plain text answer would be white on white there.
+        return Response("Open the file again.", status_code=403, media_type="text/html", headers=FILE_HEADERS)
 
     async def view(self, request: Request) -> Response:
         self.boxes.drop_expired()
@@ -323,17 +352,13 @@ class DashboardDoor:
         response.headers["Dashboard-Read-Ms"] = str(round((self.clock() - started) * 1000))
         return response
 
-    async def file(self, request: Request) -> Response:
+    async def file(self, request: Request, query: Annotated[FileQuery, Query()]) -> Response:
         self.boxes.drop_expired()
         self.outside_boxes.drop_expired()
-        fields = request.query_params.multi_items()
-        if len(fields) != 1 or fields[0][0] != "place":
-            return Response(status_code=404, headers=NO_STORE)
-        place = fields[0][1]
-        document = document_address(place)
-        address = (document[0], None, document[1]) if document else artifact_address(place)
+        document = document_address(query.place)
+        address = (document[0], None, document[1]) if document else artifact_address(query.place)
         if not address or not address[2]:
-            return Response(status_code=404, headers=NO_STORE)
+            return _gone()
         reading = await asyncio.get_running_loop().run_in_executor(self.file_worker, self.render_file, *address)
         if isinstance(reading, Response):
             return reading
@@ -342,75 +367,57 @@ class DashboardDoor:
         page = Response(content, media_type=media, headers=headers)
         return JSONResponse({"box": self.issue_box(request, page)}, headers=FILE_HEADERS)
 
-    async def pin(self, request: Request) -> Response:
-        fields = request.query_params
-        if len(fields.multi_items()) != 2 or fields.keys() != {"place", "pinned"} or fields["pinned"] not in {"true", "false"}:
-            return Response(status_code=400, headers=NO_STORE)
-        address = artifact_address(fields["place"])
+    async def pin(self, body: Annotated[PinBody, Body(**_api.PIN_BODY)]) -> Response:
+        address = artifact_address(body.place)
         if not address or not address[1] or address[2]:
-            return Response(status_code=400, headers=NO_STORE)
-        async for chunk in request.stream():
-            if chunk:
-                return Response(status_code=400, headers=NO_STORE)
+            return refusal(400, "invalid", "The place does not name an artifact.", NO_STORE)
         owner, pack, _ = address
-        return await asyncio.get_running_loop().run_in_executor(self.file_worker, self.save_pin, owner, pack, fields["pinned"] == "true")
+        return await asyncio.get_running_loop().run_in_executor(self.file_worker, self.save_pin, owner, pack, body.pinned)
 
     def save_pin(self, owner: str, pack: str, pinned: bool) -> Response:
         try:
             DashboardReader(self.stores, self.letters).packs_of(owner).change(pack, pinned=pinned)
         except (UnknownDashboardPageError, PackNotFoundError, FileNotFoundError):
-            return Response(status_code=404, headers=NO_STORE)
+            return _gone()
         except (OSError, ValueError):
-            return Response(status_code=409, headers=NO_STORE)
+            return refusal(409, "conflict", "The pin could not be saved.", NO_STORE)
         return Response(status_code=204, headers=NO_STORE)
 
     def check_token(self, text: str) -> TokenGrant | Response:
         try:
             return self.tokens.check(text)
         except TokenRejectedError:
-            return Response(status_code=401, headers=NO_STORE)
+            return refusal(401, "unauthorized", "Use a dashboard token that is still valid.", NO_STORE)
         except TokenStoreError:
-            return Response(status_code=503, headers=NO_STORE | TOKEN_UNAVAILABLE)
+            return refusal(503, "unavailable", "Saved tokens cannot be read.", NO_STORE | TOKEN_UNAVAILABLE)
 
-    async def answer(self, request: Request) -> Response:
-        fields = request.query_params
-        if len(fields.multi_items()) != 3 or fields.keys() != {"need", "answer", "confirmed"} or fields["answer"] not in {"0", "1", "2", "3"} or not fields["need"]:
-            return Response(status_code=400, headers=NO_STORE)
-        try:
-            confirmed = datetime.fromisoformat(fields["confirmed"])
-        except ValueError:
-            return Response(status_code=400, headers=NO_STORE)
-        if confirmed.tzinfo is None:
-            return Response(status_code=400, headers=NO_STORE)
-        async for chunk in request.stream():
-            if chunk:
-                return Response(status_code=400, headers=NO_STORE)
+    async def answer(self, request: Request, body: Annotated[AnswerBody, Body(**_api.ANSWER_BODY)]) -> Response:
         if self.post_worker is None:
-            return Response(status_code=503, headers=NO_STORE)
+            return _unsent()
         token = request.headers["authorization"].removeprefix("Bearer ") if getattr(request.state, "dashboard_outside", False) else None
-        return await asyncio.get_running_loop().run_in_executor(self.post_worker, self.send_answer, fields["need"], int(fields["answer"]), confirmed.timestamp(), token)
+        return await asyncio.get_running_loop().run_in_executor(self.post_worker, self.send_answer, body.need, body.answer, body.confirmed.timestamp(), token)
 
     def send_answer(self, identifier: str, number: int, confirmed: float, token: str | None) -> Response:
         if self.answers is None or not self.answers.index.available:
-            return Response(status_code=503, headers=NO_STORE)
+            return _unsent()
         try:
             need = DashboardReader(self.stores, self.letters).question(identifier)
             if need is None:
-                return Response(status_code=404, headers=NO_STORE)
+                return _gone()
             if number >= len(need.answers):
-                return Response(status_code=400, headers=NO_STORE)
+                return refusal(400, "invalid", "The question has no answer with this number.", NO_STORE)
             answer = need.answers[number]
             if token is not None:
                 grant = self.check_token(token)
                 if isinstance(grant, Response):
                     return grant
                 if grant.right != "read and answer":
-                    return Response(status_code=403, headers=NO_STORE)
+                    return refusal(403, "forbidden", "This token can only read.", NO_STORE)
             sent = self.answers.send(need, answer, shown=confirmed)
         except (OSError, OverflowError, ValueError) as error:
-            return Response(status_code=404 if isinstance(error, PostError) and error.code == "missing" else 503, headers=NO_STORE)
+            return _gone() if isinstance(error, PostError) and error.code == "missing" else _unsent()
         if sent.answer != answer:
-            return JSONResponse({"answer": sent.answer}, status_code=409, headers=NO_STORE)
+            return refusal(409, "conflict", f"Another answer was sent first. Nothing more was sent. ✓ {sent.answer}", NO_STORE)
         return Response(status_code=204, headers=NO_STORE)
 
     def render_file(self, owner: str, pack: str | None, name: str) -> Response | tuple[bytes, str]:
@@ -423,7 +430,7 @@ class DashboardDoor:
             else:
                 data, problem = reader.packs_of(owner).read(pack, name)
             if data is None:
-                return JSONResponse({"problem": problem}, headers=FILE_HEADERS)
+                return _unshown(problem)
             if pack is None and data.startswith(LFS_POINTER):
                 name, kind, mime = "", "text", None
             if mime:
@@ -435,13 +442,14 @@ class DashboardDoor:
                 return value.encode() + HTML_BOX_ESCAPE, "text/html"
             text, problem = file_text(data)
         except (UnknownDashboardPageError, FileNotFoundError):
-            return Response(status_code=404, headers=NO_STORE)
+            return _gone()
         except OSError:
-            text, problem = None, READ_FAILED
+            return _unshown(READ_FAILED)
         except UnicodeError:
-            text, problem = None, NOT_TEXT
-        body = {"problem": problem} if text is None else {"parts": file_parts(name, text, markdown=kind == "markdown")}
-        return JSONResponse(body, headers=FILE_HEADERS)
+            return _unshown(NOT_TEXT)
+        if text is None:
+            return _unshown(problem)
+        return JSONResponse({"parts": file_parts(name, text, markdown=kind == "markdown")}, headers=FILE_HEADERS)
 
     def render(self, place: str = "", token: TokenGrant | None = None) -> Response:
         if (address := artifact_address(place)) and address[1]:
@@ -452,8 +460,9 @@ class DashboardDoor:
         try:
             reading = report.read(place=place)
         except ReportError as error:
-            status = 404 if isinstance(error.__cause__, UnknownDashboardPageError) else 500
-            return Response(status_code=status, headers=NO_STORE)
+            if isinstance(error.__cause__, UnknownDashboardPageError):
+                return _gone()
+            return refusal(500, "failed", "Legion could not read the dashboard.", NO_STORE)
         data = reading.data.model_dump(mode="json", by_alias=True, exclude_none=True, exclude={"project": {"letters": True, "roadmap": {"problems"}, "backlog_items": True}, "problems": True})
         data["problems"] = [problem.model_dump(mode="json", exclude_none=True) for problem in reading.data.work_problems]
         answer = Answer(ok=True, data=data, warnings=reading.warnings)

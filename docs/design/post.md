@@ -799,7 +799,7 @@ The topic list and context show the Guardian's failed and unconfirmed counts and
 | `POST /channel/entries/{entry}/result` | Report [what happened to it](#results-and-message-ids) |
 | `GET /channel/events` | Optional: keep the line open and get the IDs of new entries at once |
 
-See the [Post refusal table](#post-refusals) for the JSON body and codes, and use only the HTTP status when an error reply has no such body.
+The [service description](service.md#the-description) is the home of the fields, answers and errors of these calls. See the [Post refusal table](#post-refusals) for the JSON body and codes.
 
 In the multipart form, the first part is `metadata` without a filename. Its JSON fields are `id`, `written_at` (Unix seconds), optional `topic`, `answers`, `edits`, `sender`, `forwarded`, `informational` and `menu`, and a `manifest` with `text` and `parts`. In a talk topic, the paired writer's own words or voice carry the owner's word. `sender` names anybody else who wrote it, and `"sender": null` says that the program does not know the writer. `forwarded: true` marks text that was passed on. These make the message information, along with a blank name or `informational: true`. Use `informational: true` for a sticker rendered as text. A program leaves `sender` out only when the owner wrote the message. `menu` is one [command](#the-menu); anything else is refused as an invalid message. Each part declares `part_id`, `display_name`, `size`, a SHA-256 `digest`, optional `type` and optional `voice`. Send the attachment bytes as form parts named by their `part_id`. Each attachment form part needs a filename.
 

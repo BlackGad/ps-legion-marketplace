@@ -57,6 +57,7 @@ from legion.core._home import dispatch_journal, repo_key, repository_notes_path
 from legion.core._run import RunResult, TransferLimitError
 from legion.core._strategy_models import MilestoneStage
 from legion.host import _text_parts
+from legion.host._api_models import FileQuery
 from legion.host._dashboard_door import DashboardDoor
 from legion.host._health import Health
 from legion.host._host_client import HostClient
@@ -2524,9 +2525,9 @@ def test_guardian_overview_survives_an_unavailable_guardian_list(place: Dashboar
     with ThreadPoolExecutor() as worker:
         door = DashboardDoor(place.stores, place.inbox, worker, monotonic, limits_worker=worker, file_worker=worker)
         request = Request({"type": "http", "query_string": f"place={owner}/artifacts/{PACK}/note.md".encode()})
-        response = asyncio.run(door.file(request))
-    assert response.status_code == 200
-    assert "problem" in json.loads(bytes(response.body))
+        response = asyncio.run(door.file(request, FileQuery(place=f"{owner}/artifacts/{PACK}/note.md")))
+    assert response.status_code == 503
+    assert json.loads(bytes(response.body))["code"] == "unavailable"
 
 
 def test_a_dashboard_read_drops_expired_box_pages(place: DashboardHome) -> None:
@@ -2538,9 +2539,9 @@ def test_a_dashboard_read_drops_expired_box_pages(place: DashboardHome) -> None:
     clock = Mock(return_value=10.0)
     with ThreadPoolExecutor() as worker:
         door = DashboardDoor(place.stores, place.inbox, worker, clock, limits_worker=worker, file_worker=worker)
-        assert asyncio.run(door.file(file)).status_code == 200
+        assert asyncio.run(door.file(file, FileQuery(place=f"{address}/{PACK}/sample.html"))).status_code == 200
         clock.return_value = 39.0
-        assert asyncio.run(door.file(file)).status_code == 200
+        assert asyncio.run(door.file(file, FileQuery(place=f"{address}/{PACK}/sample.html"))).status_code == 200
         assert len(door.boxes.entries) == 2
         clock.return_value = 40.0
         assert asyncio.run(door.view(view)).status_code == 200
@@ -2716,7 +2717,7 @@ def test_browser_command_passes_the_initial_view_to_the_opener(place: DashboardH
     monkeypatch.setattr(ServiceFolder, "read", lambda _: state)
 
     def grant(_transport: httpx.HTTPTransport, request: httpx.Request) -> httpx.Response:
-        assert request.url.path == "/dashboard/code"
+        assert (request.method, request.url.path) == ("POST", "/dashboard/code")
         assert request.headers["Authorization"] == state.authorization
         return httpx.Response(200, json={"code": code, "key": key})
 
@@ -4100,7 +4101,7 @@ def test_a_document_opens_as_it_was_committed(document_repo: tuple[DashboardHome
     with ThreadPoolExecutor() as worker:
         door = DashboardDoor(home.stores, home.inbox, worker, monotonic, limits_worker=worker, file_worker=worker)
         query = urlencode({"place": file["address"]}).encode()
-        response = asyncio.run(door.file(Request({"type": "http", "query_string": query})))
+        response = asyncio.run(door.file(Request({"type": "http", "query_string": query}), FileQuery(place=file["address"])))
     assert response.status_code == 200
     assert b"Committed text" in bytes(response.body)
     view = DashboardPage(report(home), color=False).read(file["address"]).view(f"project:{repo_key(repo)}/documents")
@@ -4364,9 +4365,9 @@ def test_project_documents_refuse_redirected_git_storage(document_repo: tuple[Da
     with ThreadPoolExecutor() as worker:
         door = DashboardDoor(home.stores, home.inbox, worker, monotonic, limits_worker=worker, file_worker=worker)
         query = urlencode({"place": file["address"]}).encode()
-        response = asyncio.run(door.file(Request({"type": "http", "query_string": query})))
-    assert response.status_code == 200
-    assert json.loads(bytes(response.body)) == {"problem": "This file could not be read. Try again."}
+        response = asyncio.run(door.file(Request({"type": "http", "query_string": query}), FileQuery(place=file["address"])))
+    assert response.status_code == 503
+    assert json.loads(bytes(response.body)) == {"code": "unavailable", "detail": "This file could not be read. Try again."}
     start.assert_not_called()
 
 
@@ -4471,7 +4472,7 @@ def test_other_pages_start_no_git_for_documents(place: DashboardHome, monkeypatc
         door = DashboardDoor(place.stores, place.inbox, worker, monotonic, limits_worker=worker, file_worker=worker)
         for address, expected in ((f"{key}/artifacts/{PACK}/evidence.txt", 200), (f"{key}/artifacts/docs/note.txt", 404)):
             query = urlencode({"place": address}).encode()
-            assert asyncio.run(door.file(Request({"type": "http", "query_string": query}))).status_code == expected
+            assert asyncio.run(door.file(Request({"type": "http", "query_string": query}), FileQuery(place=address))).status_code == expected
     assert commands == []
     file = document_page(place, repo)["rows"][0]["files"][0]
     assert commands == ["ls-tree"]

@@ -67,7 +67,7 @@ class HostClient:
         base = f"http://{state.address}/dashboard"
         try:
             with httpx.Client(timeout=1, trust_env=False) as client:
-                response = client.get(f"{base}/code", headers={"Authorization": state.authorization})
+                response = client.post(f"{base}/code", headers={"Authorization": state.authorization})
                 response.raise_for_status()
                 body = response.json()
             code = body.get("code") if isinstance(body, dict) else None

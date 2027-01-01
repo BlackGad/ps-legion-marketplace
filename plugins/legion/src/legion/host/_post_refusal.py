@@ -29,8 +29,10 @@ class PostRefusalError(PostError):
     pass
 
 
+def refusal(status: int, code: str, detail: str, headers: dict[str, str] | None = None) -> JSONResponse:
+    # The one error form of the local service.
+    return JSONResponse({"code": code, "detail": detail}, status_code=status, headers=headers)
+
+
 def post_refusal(error: PostError) -> JSONResponse:
-    return JSONResponse(
-        {"code": error.code, "detail": str(error)},
-        status_code=POST_STATUSES[error.code],
-    )
+    return refusal(POST_STATUSES[error.code], error.code, str(error))

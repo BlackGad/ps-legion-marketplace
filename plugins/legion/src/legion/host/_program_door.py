@@ -9,6 +9,7 @@ from functools import partial
 from fastapi import FastAPI, Request
 from starlette.responses import Response, StreamingResponse
 
+from legion.host import _api
 from legion.host._menu_replies import MenuQuestion, MenuReplies
 from legion.host._post_file import PostFile, stream_file
 from legion.host._post_form import PostForm
@@ -53,15 +54,15 @@ class ProgramDoor:
     def mount(self, app: FastAPI) -> None:
         entries = "/channel/entries"
         entry = f"{entries}/{{entry}}"
-        app.add_api_route("/channel", self.state, methods=["GET"])
-        app.add_api_route("/channel/letters", self.bring, methods=["POST"])
-        app.add_api_route("/channel/emojis", self.emoji, methods=["POST"])
-        app.add_api_route(entries, self.ready, methods=["GET"])
-        app.add_api_route(entry, self.fetch, methods=["GET"])
-        app.add_api_route(f"{entry}/files/{{part}}", self.file, methods=["GET"])
-        app.add_api_route(f"{entry}/files", self.zip, methods=["GET"])
-        app.add_api_route(f"{entry}/result", self.result, methods=["POST"])
-        app.add_api_route("/channel/events", self.events, methods=["GET"])
+        app.add_api_route("/channel", self.state, methods=["GET"], response_model=None, **_api.STATE)
+        app.add_api_route("/channel/letters", self.bring, methods=["POST"], **_api.BRING)
+        app.add_api_route("/channel/emojis", self.emoji, methods=["POST"], status_code=204, response_class=Response, **_api.EMOJI)
+        app.add_api_route(entries, self.ready, methods=["GET"], response_model=None, **_api.READY)
+        app.add_api_route(entry, self.fetch, methods=["GET"], response_model=None, **_api.FETCH)
+        app.add_api_route(f"{entry}/files/{{part}}", self.file, methods=["GET"], response_class=Response, **_api.PROGRAM_FILE)
+        app.add_api_route(f"{entry}/files", self.zip, methods=["GET"], response_class=Response, **_api.ZIP)
+        app.add_api_route(f"{entry}/result", self.result, methods=["POST"], status_code=204, response_class=Response, **_api.RESULT)
+        app.add_api_route("/channel/events", self.events, methods=["GET"], response_class=Response, **_api.EVENTS)
 
     def revoke(self, channel: str, *, grant: ProgramGrant | None = None) -> None:
         for task, active in self.calls.items():
