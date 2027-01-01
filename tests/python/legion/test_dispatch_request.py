@@ -78,10 +78,15 @@ def test_task_key_validates_milestone_and_number(key: str, valid: bool) -> None:
         ({"repo": None, "commit": None, "worktree": "work"}, None, "require repo"),
         ({"repo": None, "commit": None, "task_key": "20261217-094500-c3d4/2"}, None, "require repo"),
         ({"mode": "build"}, None, "Extra inputs"),
+        ({"effort": "a" * 20}, "review", None),
+        ({"effort": "a" * 21}, None, "effort"),
+        ({"effort": ""}, None, "effort"),
+        ({"effort": "Low"}, None, "effort"),
+        ({"effort": "low2"}, None, "effort"),
         ({"resume": "prior"}, None, "resuming a review requires worktree"),
     ],
 )
-def test_dispatch_checkout_inputs(changes: dict[str, Any], mode: str | None, error: str | None) -> None:
+def test_dispatch_inputs(changes: dict[str, Any], mode: str | None, error: str | None) -> None:
     inputs = {
         "id": "review",
         "repo": "repo",
