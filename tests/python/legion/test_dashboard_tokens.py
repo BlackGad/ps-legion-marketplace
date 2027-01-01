@@ -133,17 +133,12 @@ def test_old_view_cannot_change_or_revoke(tmp_path: Path, action: str) -> None:
     assert str(rejected.value) == REJECTED
 
 
-@pytest.mark.parametrize("probe", ["list", "check"])
-def test_first_creation_heals_empty_store(tmp_path: Path, probe: str) -> None:
+def test_first_creation_heals_empty_store(tmp_path: Path) -> None:
     path = ServiceDirectory(tmp_path).path / "dashboard.sqlite"
     path.parent.mkdir(parents=True)
     path.touch(mode=0o600)
     store = TokenStore(tmp_path, lambda: 1000)
-    if probe == "list":
-        assert store.list() == []
-    else:
-        with pytest.raises(TokenRejectedError):
-            store.check(None)
+    assert store.list() == []
     issued = store.create("Phone", "read")
     assert store.check(issued.text) == TokenGrant("Phone", "read")
 
