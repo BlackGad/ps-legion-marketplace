@@ -90,6 +90,9 @@ function endSignIn(error, keepToken = false) {
   packSearch.value = "";
   packSearch.hidden = rangeEditor.hidden = true;
   [openQuota, quotaDue, quotaFailed] = [null, 0, false];
+  answerNotice = canAnswer = answersUnavailable = undefined;
+  changedAnswers.clear();
+  replacedAnswers.clear();
   setStatus("");
   setNotice("");
   showSignIn(error);
@@ -714,15 +717,19 @@ function runPanel(item) {
 }
 
 const sendingAnswers = new Set(), replacedAnswers = new Map(), changedAnswers = new Set();
-let answerNotice, answersUnavailable;
+let answerNotice, answersUnavailable, canAnswer;
 const questionChanged = "The question has changed. Nothing was sent.";
 
 function needAnswers(parent, need, inPanel = false) {
   const row = element("div", parent, null, "answers");
-  if (changedAnswers.has(need.id)) element("span", row, questionChanged, "changed").setAttribute("role", "status");
+  if (canAnswer && changedAnswers.has(need.id)) {
+    element("span", row, questionChanged, "changed").setAttribute("role", "status");
+  }
   const reply = overviewNeeds?.[need.id]?.sent;
-  if (outside || !need.answers?.length) {
+  if (!need.answers?.length) {
     element("span", row, "Answer in your Guardian's chat or in a channel that takes orders.", "note");
+  } else if (!canAnswer) {
+    element("span", row, "This token may only read. Answer in your Guardian's chat or in a channel that takes orders.", "note");
   } else if (answersUnavailable) {
     element("span", row, "Legion cannot read your answers right now.", "note");
   } else if (reply) {
@@ -743,6 +750,7 @@ function needAnswers(parent, need, inPanel = false) {
 
 async function sendAnswer(need, number) {
   if (sendingAnswers.has(need.id)) return;
+  const opening = attempt;
   const seen = new Set(data.needs.map(question => question.id));
   sendingAnswers.add(need.id);
   changedAnswers.delete(need.id);
@@ -753,14 +761,16 @@ async function sendAnswer(need, number) {
   try {
     const fields = new URLSearchParams({need:need.id, answer:String(number)});
     reply = await request("/dashboard/answer?" + fields, key, {method:"POST", referrerPolicy:"same-origin"});
+    if (opening !== attempt) return;
     if (reply.status === 404) replacedAnswers.set(need, seen);
     else if (reply.status === 409) {
       const first = await reply.json();
+      if (opening !== attempt) return;
       answerNotice = {need, text:"Another answer was sent first. Nothing more was sent. ✓ " + first.answer};
     } else if (reply.status !== 204) throw new Error();
   } catch {
     const text = reply ? "The answer could not be sent. Try again." : "Legion does not know yet whether the answer was sent.";
-    answerNotice = {need, text, postStopped:reply?.status === 503};
+    if (opening === attempt) answerNotice = {need, text, postStopped:reply?.status === 503};
   } finally {
     sendingAnswers.delete(need.id);
     setNotice();
@@ -2202,10 +2212,11 @@ async function read() {
     if (!current() || sendingAnswers.size) return;
     setStatus("");
     answersUnavailable = answer.display.answers_unavailable;
+    canAnswer = !outside || answer.token?.right === "read and answer";
     if (answerNotice) {
       const {need, postStopped} = answerNotice;
       const latest = answer.data.needs.find(question => question.id === need.id);
-      if (latest?.confirmed !== need.confirmed || answer.display.needs?.[need.id]?.sent || (postStopped && !answersUnavailable)) {
+      if (!canAnswer || latest?.confirmed !== need.confirmed || answer.display.needs?.[need.id]?.sent || (postStopped && !answersUnavailable)) {
         answerNotice = null;
         setNotice();
       }
@@ -2216,7 +2227,7 @@ async function read() {
       signed.hidden = false;
       $("#signed-name").textContent = answer.token.name;
     }
-    const snapshot = JSON.stringify({...answer.data, read_at:answer.data.read_at.slice(0, 16), display:answer.display});
+    const snapshot = JSON.stringify({...answer.data, read_at:answer.data.read_at.slice(0, 16), display:answer.display, canAnswer});
     if (previous === snapshot && !pinFocus) {
       if (activeFile?.retry) drawPanel();
       return;

@@ -96,7 +96,7 @@ def _rights[T](right: TokenRight, toggle: Callable[[], T], *, describe_read: boo
     mark = Cell("✓", role="done") if right == "read and answer" else Cell("–", role="muted")
     answer = Cell(parts=[mark, Cell(" answer")])
     return ActionGroup(
-        [Action("read", label, None, description), Action("answer", answer, toggle, [Cell("Answer available later", role="muted")], enter="Switch")],
+        [Action("read", label, None, description), Action("answer", answer, toggle, [Cell("Answer questions in your name", role="muted")], enter="Switch")],
         "What it may do",
     )
 

@@ -247,7 +247,7 @@ globalThis.fetch = async (path, options) => {
     await new Promise(resolve => { releaseAnswer = resolve; });
     if (scenario.answerAfter) scenario.answer = scenario.answerAfter;
     if (scenario.answerStatus === "lost") throw new TypeError("Connection lost");
-    return {status:scenario.answerStatus, json:async () => ({answer:"Done"})};
+    return {status:scenario.answerStatus, headers:refusalHeaders, json:async () => ({answer:"Done"})};
   }
   if (path.startsWith("/dashboard/pin")) {
     pinRequests.push([path, options.method, options.referrerPolicy, options.body ?? null]);
@@ -3003,7 +3003,7 @@ def test_this_computer_opens_as_before_and_only_it_offers_stars(tmp_path: Path) 
 
 
 @pytest.mark.integration
-def test_dashboard_offers_answers_in_the_row_and_details_only_on_this_computer(tmp_path: Path) -> None:
+def test_dashboard_offers_answers_in_the_row_and_details_without_signing_in_again(tmp_path: Path) -> None:
     home = DashboardHome(tmp_path)
     home.guardian("River")
     launch = home.launch("river", "Requests")
@@ -3017,13 +3017,18 @@ def test_dashboard_offers_answers_in_the_row_and_details_only_on_this_computer(t
     assert local["texts"].count("Done") == 2
     assert local["answerGroups"] == ["Merge the form", "Merge the form"]
     assert "Answer in your Guardian's chat or in a channel that takes orders." in local["texts"]
-    reading["token"] = {"name": "My phone"}
-    away = opened(tmp_path, stored=tab, answer=reading, outside=True)
-    assert "Done" not in away["texts"]
-    assert "Answer in your Guardian's chat or in a channel that takes orders." in away["texts"]
+    read_only = reading | {"token": {"name": "My phone", "right": "read"}}
+    can_answer = reading | {"token": {"name": "My phone", "right": "read and answer"}}
+    click = ("need:" + question["id"],)
+    away = opened(tmp_path, stored=SIGNED, answer=read_only, then=can_answer, outside=True, click=click)
+    assert away["answerGroups"] == local["answerGroups"]
+    away = opened(tmp_path, stored=SIGNED, answer=can_answer, then=read_only, outside=True, click=click)
+    assert away["answerGroups"] == []
+    assert away["texts"].count("This token may only read. Answer in your Guardian's chat or in a channel that takes orders.") == 2
 
 
 @pytest.mark.integration
+@pytest.mark.parametrize("outside", [False, True])
 @pytest.mark.parametrize(
     ("status", "after", "message"),
     [
@@ -3042,7 +3047,7 @@ def test_dashboard_offers_answers_in_the_row_and_details_only_on_this_computer(t
         (503, "back", "The answer could not be sent. Try again."),
     ],
 )
-def test_dashboard_shows_the_answer_result(tmp_path: Path, status: int | str, after: str, message: str) -> None:
+def test_dashboard_shows_the_answer_result(tmp_path: Path, status: int | str, after: str, message: str, outside: bool) -> None:
     home = DashboardHome(tmp_path)
     home.guardian("River")
     launch = home.launch("river", "Requests")
@@ -3064,9 +3069,12 @@ def test_dashboard_shows_the_answer_result(tmp_path: Path, status: int | str, af
         updated["display"]["needs"] = {identifier: {"sent": {"answer": "Done", "state": "new" if after == "closed" else after}}}
         updated["data"]["needs"][0]["chat_closed"] = after == "closed"
 
+    if outside:
+        reading["token"] = updated["token"] = {"name": "My phone", "right": "read and answer"}
     result = opened(
         tmp_path,
-        stored=json.dumps({"key": "k", "selection": "all"}),
+        stored=SIGNED if outside else json.dumps({"key": "k", "selection": "all"}),
+        outside=outside,
         answer=reading,
         click=("need:" + identifier,),
         pressAnswer=f"detail:answer:{identifier}/1",

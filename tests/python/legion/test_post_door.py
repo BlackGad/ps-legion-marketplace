@@ -377,7 +377,8 @@ def test_every_route_by_host_and_credential(tmp_path: Path, state: ServiceState,
                 address = address.replace("{" + parameter + "}", "1")
             for method in methods | {"HEAD"}:
                 for kind, auth in credentials.items():
-                    outside = browser.request(method, address, headers=auth | {"Host": OUTSIDE})
+                    outside_origin = {"Origin": f"https://{OUTSIDE}"} if method == "POST" else {}
+                    outside = browser.request(method, address, headers=auth | {"Host": OUTSIDE} | outside_origin)
                     if method == "GET" and address in TOKEN_READS:
                         if kind == "token":
                             assert outside.status_code in {200, 202, 404}
@@ -385,6 +386,8 @@ def test_every_route_by_host_and_credential(tmp_path: Path, state: ServiceState,
                             assert (outside.status_code, outside.content) == (401, b"")
                     elif method == "GET" and address == "/dashboard":
                         assert outside.status_code == 200
+                    elif method == "POST" and address == "/dashboard/answer":
+                        assert (outside.status_code, outside.content) == (400 if kind == "token" else 401, b"")
                     else:
                         assert (outside.status_code, outside.content) == (403, b""), (method, address, kind)
                     writes = {"/dashboard/pin", "/dashboard/answer"}
@@ -1922,37 +1925,52 @@ def answer_view(browser: TestClient, view: dict[str, str]) -> dict:
     return response.json()
 
 
-def test_dashboard_answer_follows_the_question_and_first_reply(tmp_path: Path, client: TestClient, state: ServiceState, app: FastAPI) -> None:
+@pytest.mark.parametrize("scheme", ["", "http", "https"])
+def test_dashboard_answer_follows_the_question_and_first_reply(tmp_path: Path, client: TestClient, state: ServiceState, app: FastAPI, scheme: str) -> None:
     launch = caller(tmp_path, mailbox(tmp_path, "shop", guardian="river"), guardian="river")
     store = SessionStore(tmp_path)
     save_question(store, launch.session_id)
-    view = {"Authorization": f"Bearer {browser_view_key(client)}"}
-    headers = view | {"Origin": f"http://{state.address}"}
+    tokens = TokenStore(tmp_path)
+    if scheme:
+        token = tokens.create("Phone", "read")
+        view = {"Authorization": f"Bearer {token.text}", "Host": OUTSIDE}
+    else:
+        view = {"Authorization": f"Bearer {browser_view_key(client)}"}
+    host = OUTSIDE if scheme else state.address
+    headers = view | {"Origin": f"{scheme or 'http'}://{host}"}
     route = "/dashboard/answer"
     reading = answer_view(client, view)
     [need] = reading["data"]["needs"]
     identifier = need["id"]
     fields = {"need": identifier, "answer": "0"}
     assert identifier not in reading["display"].get("needs", {})
+    post: PostServices = app.state.mail
+    reader = Reader("river", launch.session_id, launch.conversation_id)
+    if scheme:
+        assert client.post(route, params=fields, headers=headers).status_code == 403
+        assert post.letters.waiting(reader) == []
+        tokens.set_right(tokens.list()[0], "read and answer")
+        assert answer_view(client, view)["token"] == {"name": "Phone", "right": "read and answer"}
 
     for bad in (
         view,
         headers | {"Origin": "null"},
-        headers | {"Host": OUTSIDE},
-        {"Authorization": state.authorization, "Origin": headers["Origin"]},
+        headers | {"Origin": "https://foreign.example"},
+        headers | {"Origin": f"{scheme or 'http'}://{host.split(':')[0]}:8123"},
+        [("Authorization", headers["Authorization"]), ("Origin", headers["Origin"]), ("Host", host), ("Host", host)],
         [*headers.items(), ("Origin", headers["Origin"])],
-        [*headers.items(), ("Host", state.address), ("Host", state.address)],
     ):
         response = client.post(route, params=fields, headers=bad)
         assert (response.status_code, response.content) == (403, b"")
+    if not scheme:
+        assert client.post(route, params=fields, headers=headers | {"Host": OUTSIDE}).status_code == 403
+        assert client.post(route, params=fields, headers=headers | {"Authorization": state.authorization}).status_code == 403
     for params in ({}, fields | {"answer": "-1"}, fields | {"answer": "2"}, fields | {"extra": "0"}, [*fields.items(), ("answer", "1")]):
         response = client.post(route, params=params, headers=headers)
         assert (response.status_code, response.content) == (400, b"")
     assert client.post(route, params=fields, headers=headers, content=b" ").status_code == 400
     assert client.post(route, params=fields | {"need": "../unknown:000000000000"}, headers=headers).status_code == 404
 
-    post: PostServices = app.state.mail
-    reader = Reader("river", launch.session_id, launch.conversation_id)
     assert post.letters.waiting(reader) == []
     for _ in range(2):
         response = client.post(route, params=fields, headers=headers)
@@ -1966,6 +1984,10 @@ def test_dashboard_answer_follows_the_question_and_first_reply(tmp_path: Path, c
         return answer_view(client, view)["display"].get("needs", {}).get(identifier, {})
 
     assert shown()["sent"] == {"answer": "Done", "state": "new"}
+    if scheme:
+        read_only = tokens.create("Reader", "read")
+        reading = answer_view(client, view | {"Authorization": f"Bearer {read_only.text}"})
+        assert identifier not in reading["display"].get("needs", {})
     client.post(f"{LETTERS}/{letter.letter_id}/take", headers=proof(launch)).raise_for_status()
     assert shown()["sent"] == {"answer": "Done", "state": "taken"}
     client.post(f"{LETTERS}/{letter.letter_id}/done", headers=proof(launch), json={"note": "Read"}).raise_for_status()
@@ -1980,6 +2002,37 @@ def test_dashboard_answer_follows_the_question_and_first_reply(tmp_path: Path, c
     assert client.post(route, params=fields | {"need": updated["id"]}, headers=headers).status_code == 404
     assert answer_view(client, view)["data"]["needs"] == []
     assert post.letters.waiting(reader) == []
+
+
+@pytest.mark.parametrize(("revoke", "status_code"), [(False, 403), (True, 401)])
+def test_outside_answer_checks_the_token_again_after_the_body(tmp_path: Path, client: TestClient, app: FastAPI, revoke: bool, status_code: int) -> None:
+    launch = caller(tmp_path, mailbox(tmp_path, "shop", guardian="river"), guardian="river")
+    save_question(SessionStore(tmp_path), launch.session_id)
+    tokens = TokenStore(tmp_path)
+    token = tokens.create("Phone", "read and answer")
+    view = {"Authorization": f"Bearer {token.text}", "Host": OUTSIDE}
+    [need] = answer_view(client, view)["data"]["needs"]
+    changed = False
+
+    async def request() -> httpx.Response:
+        async def chunks() -> AsyncIterator[bytes]:
+            nonlocal changed
+            yield b""
+            current = tokens.list()[0]
+            if revoke:
+                tokens.revoke(current)
+            else:
+                tokens.set_right(current, "read")
+            changed = True
+
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url=f"https://{OUTSIDE}") as transport:
+            return await transport.post("/dashboard/answer", params={"need": need["id"], "answer": "0"}, headers=view | {"Origin": f"https://{OUTSIDE}"}, content=chunks())
+
+    reply = asyncio.run(request())
+    assert changed
+    assert (reply.status_code, reply.content) == (status_code, b"")
+    post: PostServices = app.state.mail
+    assert post.letters.waiting(Reader("river", launch.session_id, launch.conversation_id)) == []
 
 
 def test_dashboard_answer_waits_for_a_closed_session_or_refuses_if_post_is_stopped(tmp_path: Path, state: ServiceState) -> None:
