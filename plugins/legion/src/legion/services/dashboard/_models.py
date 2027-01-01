@@ -60,7 +60,8 @@ class DashboardRun(BaseModel):
     kind: RunKind | None = Field(None, exclude=True)
     intent: str | None
     account: str
-    model: str | None = Field(None, exclude=True)
+    model: str | None = None
+    effort: str | None = None
     tool: str = Field(exclude=True)
     state: RunState
     requested: datetime

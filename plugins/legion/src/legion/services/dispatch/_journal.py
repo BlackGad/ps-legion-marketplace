@@ -90,6 +90,7 @@ class Dispatch:
     closed_at: float | None = None
     launch_id: str = ""  # The Guardian window that started the run.
     model: str | None = None
+    effort: str | None = None
 
     @property
     def ended(self) -> str | None:
@@ -209,6 +210,7 @@ def _dispatch(row: Row, repository: Path | None) -> Dispatch | None:
         raise TypeError("the request has another shape")
     kind = request.get("kind")
     model = request.get("model")
+    effort = request.get("effort")
     if "kind" in request and kind not in get_args(RunKind):
         raise TypeError("the request has another shape")
     return Dispatch(
@@ -235,6 +237,7 @@ def _dispatch(row: Row, repository: Path | None) -> Dispatch | None:
         closed_at=row["closed_at"],
         launch_id=json.loads(row["launch"]).get("launch_id", ""),
         model=model if isinstance(model, str) else None,
+        effort=effort if isinstance(effort, str) else None,
     )
 
 

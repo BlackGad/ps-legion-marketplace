@@ -234,6 +234,7 @@ h3 { margin:2px 0; font-size:18px; font-weight:600; color:var(--text) }
 .task-head .pill { margin-left:auto }
 .new h3 { font-size:22px; line-height:1.25; margin:12px 0 0; color:var(--hint) }
 .task-head .model { color:var(--text); font-weight:400 }
+.task-head .level { color:var(--muted) }
 .task-head .model::before { content:"·"; color:var(--quiet); margin-right:10px }
 .new .purpose { font-size:16px; line-height:1.55; color:var(--text); margin:16px 0 0; max-width:62ch; white-space:pre-wrap }
 .new .part { margin-top:28px; padding-top:16px; border-top:1px solid var(--row-line) }

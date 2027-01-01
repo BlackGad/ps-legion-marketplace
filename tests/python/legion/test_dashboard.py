@@ -1578,11 +1578,20 @@ def test_a_long_run_shows_its_plan_on_narrow_cards_and_in_the_browser(place: Das
     assert any("■ Receipts" in line for line in lines)
 
 
-@pytest.mark.parametrize(("run_state", "badge", "model"), [("running", "Running", None), ("done", "Finished", "fixture-5.6"), ("failed", "Failed", None)])
-def test_terminal_run_detail_puts_description_first_and_shows_lifecycle(place: DashboardHome, run_state: str, badge: str, model: str | None) -> None:
+@pytest.mark.parametrize(
+    ("run_state", "badge", "model", "effort", "label"),
+    [
+        ("running", "Running", "fixture-5.6", None, "fixture-5.6"),
+        ("done", "Finished", "fixture-5.6", "high", "fixture-5.6, high"),
+        ("failed", "Failed", None, "medium", "Default of the account, medium"),
+    ],
+)
+def test_terminal_run_detail_puts_description_first_and_shows_lifecycle(place: DashboardHome, run_state: str, badge: str, model: str | None, effort: str | None, label: str) -> None:
     place.guardian("River")
     shop = place.project("shop")
-    place.run("form", "river", shop, "Build the form", state=run_state, model=model, expected=5)
+    place.run("form", "river", shop, "Build the form", state=run_state, model=model, effort=effort, expected=5)
+    if effort is None:
+        place.change("UPDATE dispatches SET request = json_remove(request, '$.effort') WHERE id = 'form'")
     if run_state == "failed":
         place.change("UPDATE dispatches SET started_at = NULL WHERE id = 'form'")
     source = report(place, project=shop)
@@ -1590,7 +1599,7 @@ def test_terminal_run_detail_puts_description_first_and_shows_lifecycle(place: D
     row = next(row for piece in view.pieces if isinstance(piece, BoxGrid) for column in piece.columns for box in column for row in box.rows if row.id == "run:form")
     assert row.detail is not None
     panel = drawn_view(row.detail)
-    words = [model or "Default of the account", badge, "Build the form", "Customers need it.", "Progress", "Given to codex-a", "Guardian", "Belongs to"]
+    words = [f" · {label} · {badge}", "Build the form", "Customers need it.", "Progress", "Given to codex-a", "Guardian", "Belongs to"]
     positions = [panel.index(word) for word in words]
     assert positions == sorted(positions)
     if run_state != "running":
@@ -2644,6 +2653,7 @@ def test_json_has_the_fields_of_the_design_and_is_the_same_for_both_views(tmp_pa
         answers.append(answer(capsys.readouterr().out))
     for found in answers:
         del found["read_at"]
+    assert [(item["model"], item["effort"]) for item in answers[0]["runs"]] == [("fixture-5.6", "high"), (None, None), (None, None)]
     assert answers[0] == answers[1]
     details = answers[2].pop("project")
     assert answers[2] == answers[0]
