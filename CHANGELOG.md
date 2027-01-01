@@ -1,5 +1,39 @@
 # Changelog
 
+## [0.59.0](https://github.com/BlackGad/ps-legion-marketplace/compare/v0.58.0...v0.59.0) (2027-01-01)
+
+
+### Features
+
+* **console:** manage dashboard tokens under Authorization ([#696](https://github.com/BlackGad/ps-legion-marketplace/issues/696)) ([ac90950](https://github.com/BlackGad/ps-legion-marketplace/commit/ac9095010a8151bdbf0e2606c2b6b3e780f6295a))
+* **dashboard:** answer a Guardian from another device ([#706](https://github.com/BlackGad/ps-legion-marketplace/issues/706)) ([19b104b](https://github.com/BlackGad/ps-legion-marketplace/commit/19b104b0a751bac06552146d75ad258e1a9f3acf))
+* **dashboard:** answer a Guardian with a prepared button ([#705](https://github.com/BlackGad/ps-legion-marketplace/issues/705)) ([80a1bd6](https://github.com/BlackGad/ps-legion-marketplace/commit/80a1bd63c9810d040d859190c7ae34aab8bf98f5))
+* **dashboard:** keep tokens for the sign-in ([#693](https://github.com/BlackGad/ps-legion-marketplace/issues/693)) ([e93efb1](https://github.com/BlackGad/ps-legion-marketplace/commit/e93efb15446521b1c36e47996a2bc0a1f35501b0))
+* **dashboard:** open from outside only with a token ([#694](https://github.com/BlackGad/ps-legion-marketplace/issues/694)) ([7bec40d](https://github.com/BlackGad/ps-legion-marketplace/commit/7bec40d2cbb1febc84d9dcba70f38a4ad3d98154))
+* **dashboard:** read prepared answers of a question ([#703](https://github.com/BlackGad/ps-legion-marketplace/issues/703)) ([a6a7ee1](https://github.com/BlackGad/ps-legion-marketplace/commit/a6a7ee1024df687559a351fd8098da0c0bd1a97a))
+* **dashboard:** say first what a task is about ([#700](https://github.com/BlackGad/ps-legion-marketplace/issues/700)) ([dcba2d1](https://github.com/BlackGad/ps-legion-marketplace/commit/dcba2d18fe2ad64256535988aaea6b2cce75892d))
+* **dashboard:** show every milestone in work ([#702](https://github.com/BlackGad/ps-legion-marketplace/issues/702)) ([bcd3f70](https://github.com/BlackGad/ps-legion-marketplace/commit/bcd3f70f1e57cd117d66c5ccf25090a99eec16a3))
+* **dashboard:** show how hard the model thinks beside its name ([#707](https://github.com/BlackGad/ps-legion-marketplace/issues/707)) ([2f9da4d](https://github.com/BlackGad/ps-legion-marketplace/commit/2f9da4dc19eb2935fc9d1d66f24fb6a687f137a7))
+* **dashboard:** sign in with a token from another device ([#697](https://github.com/BlackGad/ps-legion-marketplace/issues/697)) ([59a3c23](https://github.com/BlackGad/ps-legion-marketplace/commit/59a3c2363230e507db54efdda643ebd97aab4109))
+* **dispatch:** choose member reasoning effort per dispatch ([#688](https://github.com/BlackGad/ps-legion-marketplace/issues/688)) ([e45a86d](https://github.com/BlackGad/ps-legion-marketplace/commit/e45a86dc01c8cb2fea44cd0b530e92e7f538b931))
+* **post:** carry the owner's answer from the dashboard ([#704](https://github.com/BlackGad/ps-legion-marketplace/issues/704)) ([08825ca](https://github.com/BlackGad/ps-legion-marketplace/commit/08825ca6044f8a42513370667c690e006eda4b22))
+
+
+### Fixes
+
+* **dashboard:** say what helps on another device ([#701](https://github.com/BlackGad/ps-legion-marketplace/issues/701)) ([6aa245f](https://github.com/BlackGad/ps-legion-marketplace/commit/6aa245fc01377c8b6bf5c87392eb9b71014138d8))
+* **hooks:** remind also after a collected result ([#699](https://github.com/BlackGad/ps-legion-marketplace/issues/699)) ([0976a25](https://github.com/BlackGad/ps-legion-marketplace/commit/0976a2519cf392d99abeba720ae58f297d365596))
+
+
+### Documentation
+
+* say where the Codex app and Copilot ask for approval ([#698](https://github.com/BlackGad/ps-legion-marketplace/issues/698)) ([3903d79](https://github.com/BlackGad/ps-legion-marketplace/commit/3903d79d51ed46a62d93c63b06b1b3479f22db4d))
+
+
+### Tests
+
+* **dashboard:** wait for terminal pages with the shared time ([#708](https://github.com/BlackGad/ps-legion-marketplace/issues/708)) ([fcbb65c](https://github.com/BlackGad/ps-legion-marketplace/commit/fcbb65c20e26fccf808d78e37f8bb1ff1d511178))
+
 ## [0.58.0](https://github.com/BlackGad/ps-legion-marketplace/compare/v0.57.0...v0.58.0) (2027-01-01)
 
 
