@@ -462,6 +462,12 @@ The HTML response adds a script that sends a fixed message on Esc. The dashboard
 
 **Terminal.** Formatted text there stays out for now. The page draws again on every key and would need a memory for drawn text and colours for three palettes.
 
+## Comparing browser pictures
+
+Run `tests/python/legion/dashboard_pictures.py` in the repository's test environment with an output directory under `.legion/temp/`. It uses Node and headless Chrome to open the overview, list, file and frame states at 390 × 844 and 1400 × 900. It saves the fixture alongside the PNGs and reports any state the browser could not reach.
+
+Run it again with a different output directory and `--compare <first-directory>` to reuse the fixture and compare the PNGs byte for byte. Use `--page <file>` when capturing a saved `PAGE` template from an earlier checkout.
+
 ## Empty and broken
 
 | Case | What the page does |

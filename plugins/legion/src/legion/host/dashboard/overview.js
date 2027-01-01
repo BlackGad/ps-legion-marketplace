@@ -45,11 +45,13 @@ function workCard(parent, item) {
   if (age) meta.append(" · " + age);
 }
 
-function accountDot(parent, color) {
-  if (!color) return;
-  const dot = element("i", parent);
-  dot.style.backgroundColor = color;
-  dot.setAttribute("aria-hidden", "true");
+function accountName(parent, name, color) {
+  if (color) {
+    const dot = element("i", parent);
+    dot.style.backgroundColor = color;
+    dot.setAttribute("aria-hidden", "true");
+  }
+  parent.append(name);
 }
 
 function storyParagraphs(parent, story) {
@@ -73,8 +75,7 @@ function windowStory(parent, item, prefix, full = false) {
   open.append(" · " + title);
   if (!folded && item.account) {
     const account = element("span", top, "runs on ", "window-account");
-    accountDot(account, accountColor);
-    account.append(item.account);
+    accountName(account, item.account, accountColor);
   }
   const status = element("span", top, null, "window-status");
   if (item.working != null) element("span", status, label, "pill " + (color === "running" ? "wk" : "sb"));
@@ -127,8 +128,7 @@ function nowRows(parent, page, prefix, compact = page?.compact, hideGuardian = f
     if (!compact && !folded && item.intent) element("small", text, item.intent).title = item.intent;
     if (!hideGuardian) element("span", row, guardian(item.guardian), "gu");
     const account = element("span", row, null, "ac");
-    accountDot(account, accountColor);
-    account.append(item.account || "");
+    accountName(account, item.account || "", accountColor);
     const clock = element("span", row, time, "tm " + (late ? "late" : ["danger", "low"].includes(color) ? color : "muted"));
     if (!folded && !compact && late) element("small", clock, late);
     if (folded) inPlace(row, prefix, expanded => {
@@ -543,19 +543,6 @@ function accountWorkPanel(account, items) {
 
 function roadmapOverview(parent, box, goal = false) {
   const fold = folding(parent, goal ? box.id : "milestone", box.title.text, box.badge?.text, "muted");
-  if (box.id === "milestones") {
-    const card = element("section", fold, null, "in-work");
-    element("span", element("h2", card, box.title.text), box.badge.text);
-    for (const row of box.rows) {
-      const slot = element("div", card, null, "row");
-      const item = opener(slot, row.id, null, row.id, row.mark.role === "running" ? "ms on" : "ms", row.context);
-      element("i", item).setAttribute("aria-hidden", "true");
-      element("b", item, row.label.text);
-      for (const note of row.notes || []) element("small", item, note.text.trimStart(), note.role === "low" ? "wait" : "");
-    }
-    if (box.footer) button(card, "milestones:more", box.footer.label.text, () => choose(box.footer.target), "more");
-    return;
-  }
   const card = element("section", fold, null, goal ? "goal" : "current-milestone");
   const render = workDetail(box.id);
   const heading = element("h2", card, goal && render ? null : box.title.text);
@@ -586,16 +573,18 @@ function roadmapOverview(parent, box, goal = false) {
   }
 }
 
-function overviewWorkList(parent, id, name, rows) {
-  if (!rows.length) return;
-  const card = element("section", folding(parent, id, name, rows.length, "muted", true), null, "in-work");
-  element("h2", card, name);
-  for (const {id, place, title, note, active} of rows) {
+function overviewWorkList(parent, id, name, rows, {badge, footer} = {}) {
+  if (!rows.length && badge === undefined) return;
+  const card = element("section", folding(parent, id, name, badge ?? rows.length, "muted", true), null, "in-work");
+  const heading = element("h2", card, name);
+  if (badge !== undefined) element("span", heading, badge);
+  for (const {id, place, title, notes = [], active} of rows) {
     const row = opener(element("div", card, null, "row"), id, null, id, active ? "ms on" : "ms", place);
     element("i", row).setAttribute("aria-hidden", "true");
     element("b", row, title);
-    if (note) element("small", row, note);
+    for (const {text, style} of notes) element("small", row, text, style);
   }
+  if (footer) button(card, "milestones:more", footer.label.text, () => choose(footer.target), "more");
 }
 
 function columns() {
@@ -615,25 +604,33 @@ function focusView(group) {
     nowRows(nowSection(left, now), now, "now/");
     if (!data.letters || lettersFor(group).length) inboxWidget(left, group);
     if (projectDetails) {
+      const box = projectDetails.milestone;
       if (folded) {
-        const box = projectDetails.milestone;
         const roadmap = data.project.roadmap;
         const active = new Set([...roadmap.milestones, ...roadmap.goals.flatMap(goal => goal.milestones || [])]
           .filter(item => item.status === "active").map(milestoneKey));
         const milestones = box.id === "milestones" ? box.rows.map(row => ({
-          id:row.id, place:row.context, title:row.label.text, note:row.notes?.[0]?.text.trim(), active:active.has(row.id),
+          id:row.id, place:row.context, title:row.label.text, active:active.has(row.id),
+          notes:[{text:row.notes?.[0]?.text.trim()}].filter(note => note.text),
         })) : box.id.startsWith("milestone:") && box.intro?.length ? [{
-          id:box.id, place:box.context, title:box.intro[0].text, note:box.badge?.text, active:active.has(box.id),
+          id:box.id, place:box.context, title:box.intro[0].text, active:active.has(box.id),
+          notes:[{text:box.badge?.text}].filter(note => note.text),
         }] : [];
         overviewWorkList(right, "milestone", "Milestones in work", milestones);
         const goals = projectDetails.goals_page.rows.filter(row => row.id.startsWith("goal:") && row.mark === "work");
         overviewWorkList(view, "goals", "Goals in work", goals.map(row => {
           const tally = /^\d+ of \d+/.test(row.tally) ? row.tally + " done" : row.tally;
-          return {id:row.id, place:row.place, title:row.title, note:[row.value === "Waiting" && "waiting", tally].filter(Boolean).join(" · "),
-            active:row.value !== "Waiting"};
+          const note = [row.value === "Waiting" && "waiting", tally].filter(Boolean).join(" · ");
+          return {id:row.id, place:row.place, title:row.title, notes:note ? [{text:note}] : [], active:row.value !== "Waiting"};
         }));
       } else {
-        roadmapOverview(right, projectDetails.milestone);
+        if (box.id === "milestones") {
+          const rows = box.rows.map(row => ({
+            id:row.id, place:row.context, title:row.label.text, active:row.mark.role === "running",
+            notes:(row.notes || []).map(note => ({text:note.text.trimStart(), style:note.role === "low" ? "wait" : ""})),
+          }));
+          overviewWorkList(right, "milestone", box.title.text, rows, {badge:box.badge.text, footer:box.footer});
+        } else roadmapOverview(right, box);
         for (const box of projectDetails.top) roadmapOverview(view, box, true);
       }
     } else {
@@ -830,9 +827,7 @@ function runsOn(parent, accounts) {
   const own = element("small", parent, "runs on ", "window-account");
   for (const [index, account] of accounts.entries()) {
     if (index) own.append(" · ");
-    const name = element("span", own);
-    accountDot(name, account.color);
-    name.append(account.name);
+    accountName(element("span", own), account.name, account.color);
   }
 }
 
@@ -849,16 +844,12 @@ function accountsAtWork(parent, groups, focused = false) {
     }
     if (focused || folded) for (const account of group.own || []) {
       const row = element("div", card, null, "at-own");
-      const name = element("span", row);
-      accountDot(name, account.color);
-      name.append(account.name);
+      accountName(element("span", row), account.name, account.color);
       element("span", row, "overseer", "pill guardian");
     }
     for (const account of group.workers || []) {
       const row = opener(card, "account:" + group.guardian + ":" + account.tool + ":" + account.name, null, undefined, "at-row");
-      const name = element("span", row);
-      accountDot(name, account.color);
-      name.append(account.name);
+      accountName(element("span", row), account.name, account.color);
       element("span", row, account.count);
     }
   }

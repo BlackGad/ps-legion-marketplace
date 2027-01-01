@@ -324,6 +324,22 @@ function historyOpening(page, address) {
     problem:page.failed === address.place ? page.problem : ""};
 }
 
+function detailBox(parent, id, title, preview = element("aside", parent, null, "list-preview")) {
+  preview.dataset.row = id;
+  preview.setAttribute("aria-label", title);
+  const actions = element("div", preview, null, "list-actions");
+  button(actions, "close-preview", "×", () => closePanel(), "list-close").setAttribute("aria-label", "Close preview");
+  const larger = button(actions, "large-view", null, () => {
+    setLarge(!scrollBeforeLarge);
+    larger.focus({preventScroll:true});
+  }, "list-larger");
+  markLargeButton(larger);
+  const heading = element("h2", preview, title);
+  heading.onmousedown = event => { if (event.detail > 1) event.preventDefault(); };
+  heading.ondblclick = () => setLarge(!scrollBeforeLarge);
+  return {preview, heading};
+}
+
 function drawListPreview(page, render, previousPreview = view.querySelector(".list-preview"), resolve = listOpening) {
   const address = addresses[0], list = view.querySelector(".list-view");
   if (!address || !list || !page) {
@@ -359,22 +375,10 @@ function drawListPreview(page, render, previousPreview = view.querySelector(".li
   const selected = find(address.source);
   list.querySelector('[aria-expanded="true"]')?.setAttribute("aria-expanded", "false");
   selected?.setAttribute("aria-expanded", "true");
-  const preview = body ? old : element("aside", list, null, "list-preview");
-  if (style) preview.classList.add(style);
   const title = (folded && opened?.title) || row?.title || opened.title;
   if (row?.id === address.id) address.title = title;
-  preview.dataset.row = address.id;
-  preview.setAttribute("aria-label", title);
-  const actions = element("div", preview, null, "list-actions");
-  button(actions, "close-preview", "×", () => closePanel(), "list-close").setAttribute("aria-label", "Close preview");
-  const larger = button(actions, "large-view", null, () => {
-    setLarge(!scrollBeforeLarge);
-    larger.focus({preventScroll:true});
-  }, "list-larger");
-  markLargeButton(larger);
-  const heading = element("h2", preview, title);
-  heading.onmousedown = event => { if (event.detail > 1) event.preventDefault(); };
-  heading.ondblclick = () => setLarge(!scrollBeforeLarge);
+  const {preview, heading} = detailBox(list, address.id, title, body ? old : undefined);
+  if (style) preview.classList.add(style);
   if (opened) render(preview, opened, address.id, heading);
   else element("p", preview, "Loading…", "muted");
   if (body?.parentElement === preview) body.before(...[...preview.children].filter(child => child !== body));
@@ -399,6 +403,20 @@ function backlogPreview(preview, opened) {
   packLinks(itemPacks(opened.id.slice("backlog:".length)), preview);
 }
 
+function partRow(parent, goal, {kind, title, state = "", notes = [], rail, tone, id}) {
+  const inset = goal && kind !== "milestone" && kind !== "note" && title !== "Milestones";
+  const row = element("div", parent, null, "goal-part " + kind + (inset ? " inset" : "") + (rail ? " rail-" + rail : "") + " " + (tone || state.split(" ")[0]));
+  if (id) row.dataset.id = "goal-preview:" + id;
+  if (kind === "heading" || kind === "note") {
+    element(kind === "note" ? "p" : inset || !folded && title !== "Milestones" ? "h5" : "h4", row, title, kind === "note" ? "muted" : "");
+    return;
+  }
+  element("i", row).setAttribute("aria-hidden", "true");
+  const text = element("span", row, title);
+  for (const note of notes) element("em", text, note);
+  element("small", row, state);
+}
+
 function goalsPreview(preview, opened, id) {
   element("p", preview, opened.kind + " · " + opened.status, "muted");
   if (opened.description) element("p", preview, opened.description);
@@ -407,19 +425,7 @@ function goalsPreview(preview, opened, id) {
     element("h4", preview, label);
     element("p", preview, text);
   }
-  for (const {kind, title, state = "", notes = [], rail, tone, id:key} of opened.lines) {
-    const inset = opened.kind === "Goal" && kind !== "milestone" && kind !== "note" && title !== "Milestones";
-    const row = element("div", preview, null, "goal-part " + kind + (inset ? " inset" : "") + (rail ? " rail-" + rail : "") + " " + (tone || state.split(" ")[0]));
-    if (key) row.dataset.id = "goal-preview:" + key;
-    if (kind === "heading" || kind === "note") {
-      element(kind === "note" ? "p" : inset || !folded && title !== "Milestones" ? "h5" : "h4", row, title, kind === "note" ? "muted" : "");
-      continue;
-    }
-    element("i", row).setAttribute("aria-hidden", "true");
-    const text = element("span", row, title);
-    for (const note of notes) element("em", text, note);
-    element("small", row, state);
-  }
+  for (const line of opened.lines) partRow(preview, opened.kind === "Goal", line);
   const words = projectView.opened_words;
   if (words?.id === id) {
     if (words.error) element("p", preview, words.error, "muted");
