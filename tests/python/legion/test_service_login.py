@@ -75,6 +75,15 @@ def test_register_starts_a_stopped_host(login: Mock, created: bool, monkeypatch:
     assert login.mock_calls == [call.status(), call.register()]
 
 
+def test_register_starts_a_registered_host_when_the_lock_has_no_state(login: Mock, paths: ServiceFolder, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    login.status.return_value = ServiceStatus.REGISTERED
+    login.register.return_value = False
+    paths.path.mkdir(parents=True)
+    with FileLock(paths.lock, preserve_lock_file=True):
+        assert command("register", monkeypatch, capsys) == (0, "Legion service registered to start at login")
+    assert login.mock_calls == [call.status(), call.register()]
+
+
 def test_port_change_stops_before_reporting_a_taken_port_then_automatic_starts(
     login: Mock, paths: ServiceFolder, published_lock: FileLock, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -200,11 +209,19 @@ def test_container_defines_the_login_entry_for_the_selected_home(paths: ServiceF
     ],
 )
 def test_register_leaves_a_running_host_alone(
-    login: Mock, paths: ServiceFolder, status: ServiceStatus, code: int, message: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    login: Mock, published_lock: FileLock, status: ServiceStatus, code: int, message: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     login.status.return_value = status
-    paths.path.mkdir(parents=True)
-    with FileLock(paths.lock, preserve_lock_file=True):
+    health = Health(pid=42, started_at=datetime.now(UTC), version=version("legion"))
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        assert request.method == "GET"
+        assert request.url.path == "/status"
+        return httpx.Response(200, json=health.model_dump(mode="json"))
+
+    client = httpx.Client(transport=httpx.MockTransport(answer))
+    monkeypatch.setattr(httpx, "Client", Mock(return_value=client))
+    with published_lock:
         assert command("register", monkeypatch, capsys) == (code, message)
     assert login.mock_calls == [call.status()]
 
