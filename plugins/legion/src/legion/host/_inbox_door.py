@@ -67,16 +67,16 @@ class InboxDoor:
                 if action == "give":
                     destination = Mailbox(guardian=query.guardian).known(self.guardians)
                 changed = inbox.change(query.selection, action, destination.guardian if destination else None)
-                current = inbox.current(query.selection.letter_id) if action != "delete" or not changed else None
-                if changed and current is not None:
-                    if current.answer_session:
-                        self.notices.answer(current.destination, current.answer_session)
+                if changed and action != "delete" and (letter := inbox.envelope(query.selection.letter_id)):
+                    if letter.from_dashboard and letter.reply_session:
+                        self.notices.answer(letter.destination, letter.reply_session)
                     else:
-                        self.notices.start(current.destination, "", None)
+                        self.notices.start(letter.destination, "", None)
+                current = None if changed else inbox.current(query.selection.letter_id)
                 reason = None
                 if not changed and destination and current and current.revision == query.selection.revision and current.destination.guardian == destination.guardian:
                     reason = "This Guardian already has the letter."
-                return InboxChanged(changed=changed, current=None if changed else current, reason=reason)
+                return InboxChanged(changed=changed, current=current, reason=reason)
             raise PostError("Choose an Inbox action and supply its letter ID and revision")
 
         if owner and query.action == "file" and query.letter_id and query.part_id:

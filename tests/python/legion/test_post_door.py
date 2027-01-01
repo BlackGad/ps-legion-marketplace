@@ -1943,7 +1943,7 @@ def test_dashboard_answer_follows_the_question_and_first_reply(tmp_path: Path, c
     [need] = reading["data"]["needs"]
     identifier = need["id"]
     fields = {"need": identifier, "answer": "0"}
-    assert identifier not in reading["display"].get("needs", {})
+    assert reading["display"]["answers"] == {}
     post: PostServices = app.state.mail
     reader = Reader("river", launch.session_id, launch.conversation_id)
     if scheme:
@@ -1981,19 +1981,19 @@ def test_dashboard_answer_follows_the_question_and_first_reply(tmp_path: Path, c
     assert letter.first_line == "Done"
 
     def shown() -> dict:
-        return answer_view(client, view)["display"].get("needs", {}).get(identifier, {})
+        return answer_view(client, view)["display"]["answers"]
 
-    assert shown()["sent"] == {"answer": "Done", "state": "new"}
+    assert shown() == {identifier: {"answer": "Done", "state": "new"}}
     if scheme:
         read_only = tokens.create("Reader", "read")
         reading = answer_view(client, view | {"Authorization": f"Bearer {read_only.text}"})
-        assert reading["display"]["needs"][identifier]["sent"] == {"answer": "Done", "state": "new"}
+        assert reading["display"]["answers"] == {identifier: {"answer": "Done", "state": "new"}}
     client.post(f"{LETTERS}/{letter.letter_id}/take", headers=proof(launch)).raise_for_status()
-    assert shown()["sent"] == {"answer": "Done", "state": "taken"}
+    assert shown() == {identifier: {"answer": "Done", "state": "taken"}}
     client.post(f"{LETTERS}/{letter.letter_id}/done", headers=proof(launch), json={"note": "Read"}).raise_for_status()
-    assert shown()["sent"] == {"answer": "Done", "state": "done"}
+    assert shown() == {identifier: {"answer": "Done", "state": "done"}}
     save_question(store, launch.session_id)
-    assert not shown().get("sent")
+    assert shown() == {}
     save_question(store, launch.session_id, "Merge the revised form")
     assert client.post(route, params=fields, headers=headers).status_code == 404
     [updated] = answer_view(client, view)["data"]["needs"]
@@ -2048,11 +2048,11 @@ def test_dashboard_answer_waits_for_a_closed_session_or_refuses_if_post_is_stopp
             response = browser.post("/dashboard/answer", params={"need": need["id"], "answer": "1"}, headers=view | {"Origin": f"http://{state.address}"})
             assert response.status_code == (204 if available else 503)
             if post is not None:
-                sent = answer_view(browser, view)["display"]["needs"][need["id"]]["sent"]
-                assert sent == {"answer": "Not now", "state": "new"}
+                sent = {need["id"]: {"answer": "Not now", "state": "new"}}
+                assert answer_view(browser, view)["display"]["answers"] == sent
                 post.index.available = False
-                assert answer_view(browser, view)["display"]["answers_unavailable"]
+                assert answer_view(browser, view)["display"]["answers"] is None
                 post.index.available = True
-                assert not answer_view(browser, view)["display"].get("answers_unavailable")
+                assert answer_view(browser, view)["display"]["answers"] == sent
             else:
-                assert answer_view(browser, view)["display"]["answers_unavailable"]
+                assert answer_view(browser, view)["display"]["answers"] is None

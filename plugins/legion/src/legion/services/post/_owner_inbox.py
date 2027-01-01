@@ -98,8 +98,7 @@ class OwnerInbox:
                     detail = activity_text(datetime.fromtimestamp(waiting_since, UTC), now).removeprefix("active ")
                     attention = InboxReason(kind="waiting", detail=detail)
             reason = attention.text(str(letter.taken_guardian) if attention.kind == "taken" else "") if attention else ""
-            answer_session = letter.reply_session if letter.from_dashboard else None
-            yield InboxRow.model_validate(letter.model_dump() | {"reason": reason, "attention": attention, "revision": letter.revision, "answer_session": answer_session})
+            yield InboxRow.model_validate(letter.model_dump() | {"reason": reason, "attention": attention, "revision": letter.revision})
 
     def list(self, query: InboxRequest, *, owner: bool = True) -> InboxListing:
         read_at = self._clock()
@@ -130,9 +129,13 @@ class OwnerInbox:
             outgoing_count=self._queue.waiting_count(read_at) if owner_list else 0,
         )
 
-    def current(self, letter_id: str) -> InboxRow | None:
+    def envelope(self, letter_id: str) -> Envelope | None:
         row = self._row(letter_id)
-        return next(self._rows([envelope(row)])) if row is not None else None
+        return envelope(row) if row is not None else None
+
+    def current(self, letter_id: str) -> InboxRow | None:
+        letter = self.envelope(letter_id)
+        return next(self._rows([letter])) if letter is not None else None
 
     def open(self, letter_id: str) -> InboxLetter:
         letter = self.letter(letter_id)

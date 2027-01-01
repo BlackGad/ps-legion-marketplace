@@ -4,7 +4,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from legion.services.post._error import PostError
-from legion.services.post._mail_index import MailIndex
+from legion.services.post._mail_index import MailIndex, envelope
 from legion.services.post._reader import Reader
 from legion.services.post._topic_data import OrderAnswer, Topic, orders_count_note
 from legion.services.post._topics import Topics
@@ -44,7 +44,7 @@ class OrderRights:
         with self.index.connection() as db:
             row = self._order(db, letter_id)
         held = row is not None and (row["state"], row["taken_guardian"], row["taken_session"]) == ("taken", reader.guardian, reader.session)
-        if row is not None and row["source_guardian"] == "" and row["source_channel"] is None and row["authority"] == "order":
+        if row is not None and envelope(row).dashboard_order:
             return OrderAnswer(allowed=held, answer=_DASHBOARD_SCOPE if held else _NOT_HELD)
         try:
             repository = self.topics.repository(repository)
@@ -73,8 +73,7 @@ class OrderRights:
         # The letter with the topic whose right it arrived under, while that right is alive,
         # and the topic it came from, while that is unchanged and takes orders.
         return db.execute(
-            """SELECT letters.state, letters.taken_guardian, letters.taken_session, letters.authority, letters.source AS source_guardian, letters.source_channel,
-                      topics.data AS topic, source.data AS source_data, source.orders_at AS allowed_at
+            """SELECT letters.*, topics.data AS topic, source.data AS source_data, source.orders_at AS allowed_at
                FROM letters LEFT JOIN topics ON topics.orders_id = letters.order_right
                LEFT JOIN topics AS source ON source.channel = letters.source_channel AND source.id = COALESCE(letters.source_topic, '')
                    AND source.epoch = letters.source_epoch AND source.orders_id IS NOT NULL

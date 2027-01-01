@@ -13,7 +13,7 @@ const silent = outside ? "Legion tries again by itself. If this stays, reload th
 // The browser gives each tab its own store, so a reload finds the view key and the choice again.
 const tabKey = "legion-dashboard-tab";
 let key, timer, reading = false, changed = false, attempt = 0;
-let by, selection, data, work, known, display, projectView, historyPage, artifacts, documentsPage, activeFile, roles, guardianRepairs, quietIds, overviewNeeds, overview, workById, previous;
+let by, selection, data, work, known, display, projectView, historyPage, artifacts, documentsPage, activeFile, roles, guardianRepairs, quietIds, sentAnswers, overview, workById, previous;
 const addresses = [];
 let packEmpty, packRows = [];
 let pinFocus;
@@ -81,7 +81,7 @@ function endSignIn(error, keepToken = false) {
   clearTimeout(timer);
   clearTimeout(quotaTimer);
   closePanel(false, false);
-  data = display = projectView = historyPage = artifacts = documentsPage = roles = guardianRepairs = quietIds = overviewNeeds = overview = previous = quota = undefined;
+  data = display = projectView = historyPage = artifacts = documentsPage = roles = guardianRepairs = quietIds = sentAnswers = overview = previous = quota = undefined;
   work = [];
   workById = new Map();
   for (const child of [...view.children]) if (child !== packSearch && child !== rangeEditor) view.removeChild(child);
@@ -90,7 +90,7 @@ function endSignIn(error, keepToken = false) {
   packSearch.value = "";
   packSearch.hidden = rangeEditor.hidden = true;
   [openQuota, quotaDue, quotaFailed] = [null, 0, false];
-  answerNotice = canAnswer = answersUnavailable = undefined;
+  answerNotice = canAnswer = undefined;
   sendingAnswers.clear();
   changedAnswers.clear();
   replacedAnswers.clear();
@@ -718,7 +718,7 @@ function runPanel(item) {
 }
 
 const sendingAnswers = new Set(), replacedAnswers = new Map(), changedAnswers = new Set();
-let answerNotice, answersUnavailable, canAnswer;
+let answerNotice, canAnswer;
 const questionChanged = "The question has changed. Nothing was sent.";
 
 function needAnswers(parent, need, inPanel = false) {
@@ -726,7 +726,7 @@ function needAnswers(parent, need, inPanel = false) {
   if (canAnswer && changedAnswers.has(need.id)) {
     element("span", row, questionChanged, "changed").setAttribute("role", "status");
   }
-  const reply = overviewNeeds?.[need.id]?.sent;
+  const reply = sentAnswers?.[need.id];
   if (!need.answers?.length) {
     element("span", row, "Answer in your Guardian's chat or in a channel that takes orders.", "note");
   } else if (reply) {
@@ -737,7 +737,7 @@ function needAnswers(parent, need, inPanel = false) {
       ? "Sent. " + name + " reads it when its window is open again." : "Sent to " + name, "note");
   } else if (!canAnswer) {
     element("span", row, "This token may only read. Answer in your Guardian's chat or in a channel that takes orders.", "note");
-  } else if (answersUnavailable) {
+  } else if (!sentAnswers) {
     element("span", row, "Legion cannot read your answers right now.", "note");
   } else {
     row.setAttribute("role", "group");
@@ -857,15 +857,6 @@ function needsPanel(heading, needs) {
   }
 }
 
-function needRow(card, id, label, summary, who, detail) {
-  const row = opener(card, id, null, detail, "q");
-  const text = element("span", row);
-  element("b", text, label);
-  if (summary) element("small", text, summary);
-  element("span", row, who, "gu");
-  element("span", row, "›", "ch").setAttribute("aria-hidden", "true");
-}
-
 function overviewNeedsWidget(parent, group) {
   const lines = itemsOf(data.needs, group);
   const needs = lines.filter(need => !need.older);
@@ -893,7 +884,12 @@ function overviewNeedsWidget(parent, group) {
     }
     for (const letter of own ? letters || [] : []) {
       const id = "letter:" + letter.id;
-      needRow(card, id, "Letter from " + (letter.sender || "Unknown sender"), "Inbox · " + letter.reason, display[id].age);
+      const row = opener(card, id, null, id, "q");
+      const text = element("span", row);
+      element("b", text, "Letter from " + (letter.sender || "Unknown sender"));
+      element("small", text, "Inbox · " + letter.reason);
+      element("span", row, display[id].age, "gu");
+      element("span", row, "›", "ch").setAttribute("aria-hidden", "true");
     }
   }
   if (own && !letters) inboxWidget(parent, group);
@@ -2214,12 +2210,11 @@ async function read() {
     const answer = await reply.json();
     if (!current() || sendingAnswers.size) return;
     setStatus("");
-    answersUnavailable = answer.display.answers_unavailable;
     canAnswer = !outside || answer.token?.right === "read and answer";
     if (answerNotice) {
       const {need, postStopped, refused} = answerNotice;
       const latest = answer.data.needs.find(question => question.id === need.id);
-      if (!canAnswer || latest?.confirmed !== need.confirmed || (answer.display.needs?.[need.id]?.sent && !refused) || (postStopped && !answersUnavailable)) {
+      if (!canAnswer || latest?.confirmed !== need.confirmed || (answer.display.answers?.[need.id] && !refused) || (postStopped && answer.display.answers)) {
         answerNotice = null;
         setNotice();
       }
@@ -2237,7 +2232,7 @@ async function read() {
     }
     data = answer.data;
     redrawChangedAnswers(data.needs);
-    ({known, work:display = {}, project:projectView, history:historyPage, artifacts, documents:documentsPage, roles, guardian_repairs:guardianRepairs, quiet:quietIds = [], needs:overviewNeeds, overview} = answer.display);
+    ({known, work:display = {}, project:projectView, history:historyPage, artifacts, documents:documentsPage, roles, guardian_repairs:guardianRepairs, quiet:quietIds = [], answers:sentAnswers, overview} = answer.display);
     work = (data.runs || []).map(run => ({...run, uid:"run:" + run.id, projects:run.project ? [run.project] : []}));
     for (const g of data.guardians) {
       for (const chat of g.conversations) if (chat.window) work.push({...chat, uid:"chat:" + chat.session + ":" + chat.id, guardian:g.id});

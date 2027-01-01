@@ -3,6 +3,7 @@ import sqlite3
 from collections.abc import Callable, Iterator
 from contextlib import closing, contextmanager, suppress
 from pathlib import Path
+from typing import Literal
 
 from legion.core import _files
 from legion.services.post._channel_overview import ChannelHealth
@@ -116,10 +117,9 @@ def insert_letter(
     quoted_message_id: str | None = None,
     source_name: str | None = None,
     source_topic: SavedTopic | None = None,
-    owner_word: bool = False,
+    authority: Literal["information", "owner_word", "order"] = "information",
     order_right: str | None = None,
     answer_missing: bool = False,
-    dashboard_answer: bool = False,
 ) -> None:
     db.execute(
         """INSERT INTO letters(letter_id, source, source_session, destination, destination_key, message_id,
@@ -146,7 +146,7 @@ def insert_letter(
             source_topic.topic.id if source_topic else None,
             source_topic.epoch if source_topic else None,
             source_topic.topic.what_comes_in if source_topic else None,
-            "order" if order_right or dashboard_answer else "owner_word" if owner_word else "information",
+            authority,
             order_right,
             answer_missing,
         ],

@@ -1831,7 +1831,7 @@ def test_the_browser_and_the_terminal_show_the_same_awkward_lines(tmp_path: Path
     old = place.chat("river", "Old", shop, minutes=20000)
     place.handoff(old.id, "- shop: An old question <https://example.com/old>", days=8)
     reading = browser_read(place)
-    reading["display"].pop("answers_unavailable")
+    reading["display"]["answers"] = {}
     needs = reading["data"]["needs"]
     stored = json.dumps({"key": "k", "by": "project", "selection": "all"})
     result = opened(Path(place.root), stored=stored, answer=reading, click=("needs-you", f"need:{needs[0]['id']}"))
@@ -3017,7 +3017,7 @@ def test_dashboard_offers_answers_in_the_row_and_details_without_signing_in_agai
     launch = home.launch("river", "Requests")
     home.handoff(launch.session_id, "- Merge the form\n  All tests passed.\n  Answers: Done | Not now", "- Read the drawing")
     reading = browser_read(home)
-    reading["display"].pop("answers_unavailable")
+    reading["display"]["answers"] = {}
     question = next(need for need in reading["data"]["needs"] if need["answers"])
     tab = json.dumps({"key": "k", "selection": "all"})
     local = opened(tmp_path, stored=tab, answer=reading, click=("need:" + question["id"],))
@@ -3027,7 +3027,7 @@ def test_dashboard_offers_answers_in_the_row_and_details_without_signing_in_agai
     assert "Answer in your Guardian's chat or in a channel that takes orders." in local["texts"]
     read_only = reading | {"token": {"name": "My phone", "right": "read"}}
     can_answer = reading | {"token": {"name": "My phone", "right": "read and answer"}}
-    answered = read_only | {"display": reading["display"] | {"needs": {question["id"]: {"sent": {"answer": "Done", "state": "taken"}}}}}
+    answered = read_only | {"display": reading["display"] | {"answers": {question["id"]: {"answer": "Done", "state": "taken"}}}}
     click = ("need:" + question["id"],)
     away = opened(tmp_path, stored=SIGNED, answer=answered, outside=True, click=click)
     assert away["texts"].count("✓ Done") == away["texts"].count("River has read it and goes on.") == 2
@@ -3066,7 +3066,7 @@ def test_dashboard_shows_the_answer_result(tmp_path: Path, status: int | str, af
     question = "- Merge the form\n  Answers: Done | Not now"
     home.handoff(launch.session_id, question, days=1 if after == "reasked" else 0)
     reading = browser_read(home)
-    reading["display"].pop("answers_unavailable")
+    reading["display"]["answers"] = {}
     [need] = reading["data"]["needs"]
     identifier = need["id"]
     if after in {"changed", "gone", "removed"}:
@@ -3076,9 +3076,9 @@ def test_dashboard_shows_the_answer_result(tmp_path: Path, status: int | str, af
         home.handoff(launch.session_id, question)
     updated = browser_read(home)
     if status != 503 or after == "back":
-        updated["display"].pop("answers_unavailable")
+        updated["display"]["answers"] = {}
     if after in {"new", "closed", "taken", "done"}:
-        updated["display"]["needs"] = {identifier: {"sent": {"answer": "Done", "state": "new" if after == "closed" else after}}}
+        updated["display"]["answers"] = {identifier: {"answer": "Done", "state": "new" if after == "closed" else after}}
         updated["data"]["needs"][0]["chat_closed"] = after == "closed"
 
     if outside:
@@ -3121,7 +3121,7 @@ def test_signing_in_again_does_not_wait_for_an_answer_still_on_its_way(tmp_path:
     home.handoff(launch.session_id, "- Merge the form\n  Answers: Done | Not now")
     reading = browser_read(home)
     reading["token"] = {"name": "My phone", "right": "read and answer"}
-    reading["display"].pop("answers_unavailable")
+    reading["display"]["answers"] = {}
     answer = f"answer:{reading['data']['needs'][0]['id']}/0"
     assert opened(tmp_path, stored=SIGNED, outside=True, answer=reading, pressAnswer=answer, signBack=TOKEN)["signedBack"]
 
@@ -3133,12 +3133,11 @@ def test_answer_focus_survives_a_refresh_and_arrows_move_between_questions(tmp_p
     launch = home.launch("river", "Requests")
     home.handoff(launch.session_id, "- First\n  Answers: Done | Not now", "- Second\n  Answers: Yes | No")
     reading = browser_read(home)
-    reading["display"].pop("answers_unavailable")
+    reading["display"]["answers"] = {}
     first, second = [need["id"] for need in reading["data"]["needs"]]
     answer = f"answer:{first}/0"
     updated = browser_read(home)
-    updated["display"].pop("answers_unavailable")
-    updated["display"]["needs"] = {second: {"sent": {"answer": "Yes", "state": "new"}}}
+    updated["display"]["answers"] = {second: {"answer": "Yes", "state": "new"}}
     result = opened(
         tmp_path,
         stored=json.dumps({"key": "k", "selection": "all"}),
@@ -3163,7 +3162,6 @@ def test_post_unavailable_hides_answer_buttons_in_the_row_and_details(tmp_path: 
     assert "Done" not in drawn["texts"]
     assert drawn["answerGroups"] == []
     resumed = browser_read(home)
-    resumed["display"].pop("answers_unavailable")
-    resumed["display"]["needs"] = {need["id"]: {"sent": {"answer": "Done", "state": "new"}}}
+    resumed["display"]["answers"] = {need["id"]: {"answer": "Done", "state": "new"}}
     restored = opened(tmp_path, stored=tab, answer=reading, click=click, then=resumed)
     assert ["span", "said", "✓ Done"] in restored["detailNodes"]

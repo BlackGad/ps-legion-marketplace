@@ -68,7 +68,7 @@ from legion.services.dashboard._tokens import (
     TokenStore,
     TokenStoreError,
 )
-from legion.services.post._owner_answers import OwnerAnswers, SentAnswer
+from legion.services.post._owner_answers import OwnerAnswers
 from legion.services.post.letters import InboxListing, PostError
 from legion.services.stores import Stores
 
@@ -422,15 +422,11 @@ class DashboardDoor:
         repairs = {"ids": sorted(guardian_repair_ids(reading.data)), "mark": GUARDIAN_REPAIR_MARK, "detail": GUARDIAN_REPAIR_DETAIL}
         display = {"known": reading.data.known, "work": browser_work(reading.data), "roles": ROLES, "guardian_repairs": repairs, "quiet": sorted(quiet_ids(reading.data))}
         display["overview"] = browser_overview(WorkCells(reading.data))
-        sent: dict[str, SentAnswer] | None = None
+        answers: dict[str, dict[str, str]] | None = None
         if self.answers is not None:
             with suppress(PostError):  # Needs you is still available when Post is stopped.
                 sent = self.answers.sent(need.id for need in reading.data.needs if need.answers)
-        if sent is None:
-            display["answers_unavailable"] = True
-        display["needs"] = {
-            need.id: {"sent": {"answer": reply.answer, "state": reply.state}} for need in reading.data.needs if sent and (reply := sent.get(need.id)) and reply.current(need.confirmed.timestamp())
-        }
+                answers = {need.id: {"answer": reply.answer, "state": reply.state} for need in reading.data.needs if (reply := sent.get(need.id)) and reply.current(need.confirmed.timestamp())}
         artifacts = artifact_rows(reading.data)
         if reading.data.artifact_owner:
             display["artifacts"] = {
@@ -497,7 +493,9 @@ class DashboardDoor:
                     if opened and not opened.problem
                     else None,
                 }
+        # Empty answers tell the page that Post can be read, so they are not left out.
+        shown = {**cast(dict[str, JsonValue], _display_json(display)), "answers": answers}
         return JSONResponse(
-            {**answer.model_dump(exclude_defaults=True, exclude_none=True), "display": _display_json(display), **({"token": asdict(token)} if token is not None else {})},
+            {**answer.model_dump(exclude_defaults=True, exclude_none=True), "display": shown, **({"token": asdict(token)} if token is not None else {})},
             headers=NO_STORE | {"X-Content-Type-Options": "nosniff"},
         )
