@@ -359,24 +359,38 @@ function groupId(group) {
   return group ? (group.path ? "project:" : "guardian:") + group.id : "all";
 }
 
+function currentOwner(id = selection.split("/")[0]) {
+  return [...data.projects, ...data.guardians].find(group => groupId(group) === id);
+}
+
 const narrow = () => document.body.clientWidth <= 700;
 const inlineItems = new Map();
-let inlinePlace;
+let inlinePlace, inlineScroll;
 
 function clearInlineSpace() {
   view.style.removeProperty("--inline-before");
   view.style.removeProperty("--inline-after");
+  inlineScroll = undefined;
 }
+
+main.onscroll = () => {
+  if (inlineScroll === undefined || main.scrollTop === inlineScroll) return;
+  const top = main.scrollTop - (parseFloat(view.style.getPropertyValue("--inline-before")) || 0);
+  clearInlineSpace();
+  main.scrollTop = top;
+};
 
 function keepInlineTitle(node, top) {
   main.scrollTop += node.getBoundingClientRect().top - top;
   const gap = top - node.getBoundingClientRect().top;
   // At either scroll limit, make the room needed to keep the pressed title under the finger.
-  if (Math.abs(gap) < 1) return;
-  const side = gap > 0 ? "--inline-before" : "--inline-after";
-  const current = parseFloat(view.style.getPropertyValue(side)) || 0;
-  view.style.setProperty(side, (current + Math.abs(gap)) + "px");
-  if (gap < 0) main.scrollTop -= gap;
+  if (Math.abs(gap) >= 1) {
+    const side = gap > 0 ? "--inline-before" : "--inline-after";
+    const current = parseFloat(view.style.getPropertyValue(side)) || 0;
+    view.style.setProperty(side, (current + Math.abs(gap)) + "px");
+    if (gap < 0) main.scrollTop -= gap;
+    inlineScroll = main.scrollTop;
+  } else if (inlineScroll !== undefined) inlineScroll = main.scrollTop;
 }
 
 function inPlace(node, list, render) {
@@ -797,7 +811,7 @@ function windowStory(parent, item, prefix, full = false) {
     inPlace(open, prefix, expanded => {
       if (expanded && more) storyParagraphs(box, story);
       else if (first) element("p", box, first, "story-paragraph");
-      if (more) button(box, open.dataset.id + ":story", expanded ? "Show less ⌃" : "Read more ⌄", () => open.click(), "whole-story");
+      if (more) element("span", box, expanded ? "Show less" : "Read more", "whole-story");
     });
     box.onclick = event => { if (!event.target.closest("a,button") && getSelection()?.isCollapsed) open.click(); };
   } else if (full && item.story) storyParagraphs(box, item.story);
@@ -807,7 +821,7 @@ function windowStory(parent, item, prefix, full = false) {
   }
 }
 
-function nowRows(parent, page, prefix, compact = page?.compact, hideGuardian = false) {
+function nowRows(parent, page, prefix, compact = page?.compact, hideGuardian = false, grouped = false) {
   if (!page?.items?.length || !known) element("small", parent, known ? "No work" : "Not known");
   let workHeading = false;
   for (const id of page?.items || []) {
@@ -818,7 +832,7 @@ function nowRows(parent, page, prefix, compact = page?.compact, hideGuardian = f
       continue;
     }
     const {time, late, accountColor, color, runKind} = display[id];
-    if (folded && !workHeading) {
+    if (folded && grouped && !workHeading) {
       element("h3", parent, "Work", "now-part");
       workHeading = true;
     }
@@ -869,11 +883,14 @@ function nowGroups(parent, groups, compact, focused = false) {
       count.append(!known ? "Not known" : now.running ? now.running + " running" : "nothing running");
       inPlace(head, "now-projects", expanded => {
         if (!expanded) {
-          const preview = now.items?.map(id => display[id]?.storyLine || workById.get(id)?.intent).find(Boolean);
+          const preview = now.items?.map(id => {
+            const item = workById.get(id);
+            return display[id]?.storyLine || (item && (focused ? itemTitle(item) : item.intent));
+          }).find(Boolean);
           if (preview) element("small", head, preview, "project-line");
           return;
         }
-        nowRows(card, now, key + "/", compact, focused);
+        nowRows(card, now, key + "/", compact, focused, true);
         if (id) button(card, "open:" + id, "Open " + name, () => choose(id), "overview-link");
       });
       continue;
@@ -945,18 +962,20 @@ function runPanel(item, parent = details) {
   if (item.intent) element("p", panel, item.intent, "purpose");
 
   const life = element("div", panel, null, "part");
-  const summary = split(life, "Progress");
   const running = active(item);
   const expected = item.expected_minutes;
   const role = item.state === "overdue" ? "low" : "running";
-  const estimate = expected ? expected + " expected" : "No estimate";
-  if (item.ended) element("span", summary, "Took " + elapsed + " min · " + estimate, "muted");
-  else if (running) {
-    const total = element("span", summary, null, "muted");
-    element("b", total, elapsed + " min" + (role === "low" ? " !" : ""), role);
-    total.append((expected ? " of " : " · ") + estimate);
-    progress(life, elapsed, expected, role);
+  if (!folded) {
+    const summary = split(life, "Progress");
+    const estimate = expected ? expected + " expected" : "No estimate";
+    if (item.ended) element("span", summary, "Took " + elapsed + " min · " + estimate, "muted");
+    else if (running) {
+      const total = element("span", summary, null, "muted");
+      element("b", total, elapsed + " min" + (role === "low" ? " !" : ""), role);
+      total.append((expected ? " of " : " · ") + estimate);
+    }
   }
+  if (running && !item.ended) progress(life, elapsed, expected, role);
   const line = element("ol", life);
   if (!inline || item.requested !== item.started) timeline(line, "Given to " + item.account, date(item.requested), "past");
   if (item.started || item.ended || running) {
@@ -986,9 +1005,13 @@ function runPanel(item, parent = details) {
     const [goalId] = taskMilestone.slice("milestone:".length).split("/");
     const goal = roadmap.goals.find(item => item.id === goalId);
     const milestone = (goal ? goal.milestones : roadmap.milestones)?.find(item => milestoneKey(item) === taskMilestone);
-    element("div", part, inline && milestone ? taskLabel.replace(milestone.title + " · ", "") : taskLabel, "label");
-    if (inline && milestone) opener(part, taskMilestone, milestone.title, taskMilestone, "overview-link", data.project.id + "/goals/" + taskMilestone);
-    else {
+    if (inline && milestone) {
+      const link = opener(part, taskMilestone, null, taskMilestone, "overview-link milestone-link", data.project.id + "/goals/" + taskMilestone);
+      const facts = split(link, "Milestone", taskLabel.replace(milestone.title + " · ", ""), "muted");
+      facts.classList.add("milestone-kind");
+      element("b", link, milestone.title);
+    } else {
+      element("div", part, taskLabel, "label");
       description(part, milestone?.description);
       for (const task of milestone?.tasks || []) taskRow(part, task, item.task_key.split("/")[1]);
     }
@@ -1273,7 +1296,6 @@ function phoneRoadmapDetail(item, id, opened) {
   element("h3", preview, item.title).id = "title";
   if (opened?.id === id) goalsPreview(preview, opened, id);
   else element("p", preview, "Loading…", "muted");
-  if (id.startsWith("goal:")) showInGoals(id);
 }
 
 // Undefined means the reading cannot settle this address yet. Null means it is gone.
@@ -1281,7 +1303,7 @@ function detailFor(address) {
   const {id} = address;
   const splitAt = id.indexOf(":");
   const kind = splitAt < 0 ? id : id.slice(0, splitAt), key = id.slice(splitAt + 1);
-  const group = [...data.projects, ...data.guardians].find(item => groupId(item) === selection);
+  const group = currentOwner();
   if (kind === "run" || kind === "chat") {
     const item = workById.get(id);
     return item ? () => workPanel(item) : known ? null : undefined;
@@ -1358,15 +1380,11 @@ function renderDetail(previousPreview) {
   return true;
 }
 
-function showInGoals(id) {
-  const shelf = data.project.id + "/goals";
-  button(details, "show-in-goals", "View in Goals", () => choose("project:" + shelf, {id, place:shelf + "/" + id, source:id}), "work-detail");
-}
-
 function ownerWords(id) {
-  showInGoals(id);
+  const shelf = data.project.id + "/goals";
+  if (!folded) button(details, "show-in-goals", "View in Goals", () => choose("project:" + shelf, {id, place:shelf + "/" + id, source:id}), "work-detail");
   const words = projectView?.opened_words;
-  if (words?.id !== id || readPlace() !== data.project.id + "/goals/" + id) return;
+  if (words?.id !== id || readPlace() !== shelf + "/" + id) return;
   if (words.error) element("div", details, words.error, "muted");
   else {
     element("div", details, "Your words", "label");
@@ -1770,8 +1788,8 @@ function listView(page, name, wrap, tags) {
 }
 
 function listOpening(page, address) {
-  return {row:page.rows?.find(row => row.id === address.id),
-    opened:page.preview?.id === address.id ? page.preview : null, waiting:page.read_failed};
+  const opened = page.preview?.id === address.id ? page.preview : null;
+  return {row:page.rows?.find(row => row.id === address.id), opened, waiting:page.read_failed && !opened};
 }
 
 function goalOpening(page, address) {
@@ -2102,10 +2120,13 @@ function focusView(group) {
     if (projectDetails) {
       if (folded) {
         const box = projectDetails.milestone;
+        const roadmap = data.project.roadmap;
+        const active = new Set([...roadmap.milestones, ...roadmap.goals.flatMap(goal => goal.milestones || [])]
+          .filter(item => item.status === "active").map(milestoneKey));
         const milestones = box.id === "milestones" ? box.rows.map(row => ({
-          id:row.id, place:row.context, title:row.label.text, note:row.notes?.[0]?.text.trim(), active:row.mark.role === "running",
+          id:row.id, place:row.context, title:row.label.text, note:row.notes?.[0]?.text.trim(), active:active.has(row.id),
         })) : box.id.startsWith("milestone:") && box.intro?.length ? [{
-          id:box.id, place:box.context, title:box.intro[0].text, note:box.badge?.text, active:box.intro[1]?.role !== "low",
+          id:box.id, place:box.context, title:box.intro[0].text, note:box.badge?.text, active:active.has(box.id),
         }] : [];
         overviewWorkList(right, "milestone", "Milestones in work", milestones);
         const goals = projectDetails.goals_page.rows.filter(row => row.id.startsWith("goal:") && row.mark === "work");
@@ -2289,10 +2310,7 @@ function drawLimits(place, accountsScroll = place.querySelector(".pop .accs")?.s
     const id = "quota:" + subscription.key;
     const closed = button(cell, id, null, () => toggleQuota(id), "ab");
     if (folded) {
-      inPlace(closed, "limits", expanded => {
-        quotaBlock(closed, subscription, expanded);
-        if (expanded) element("span", closed.querySelector(".an"), "Close", "quota-close");
-      });
+      inPlace(closed, "limits", expanded => quotaBlock(closed, subscription, expanded));
       continue;
     }
     closed.setAttribute("aria-expanded", "false");
@@ -2406,7 +2424,7 @@ function drawPhoneBar() {
   main.inert = Boolean(folded && menuOpen);
   if (!folded || !data) return;
   const [id, page] = selection.split("/");
-  const group = [...data.projects, ...data.guardians].find(owner => groupId(owner) === id);
+  const group = currentOwner(id);
   const address = addresses.at(-1);
   const kind = address?.id.split(":")[0];
   const title = kind === "milestone" ? "Milestone" : pageNames[page] || detailNames[kind] || (group ? "Overview" : "All work");
@@ -2418,7 +2436,7 @@ function drawPhoneBar() {
   $("#phone-owner").textContent = menuOpen ? "" : group?.name || "";
   $("#phone-owner").classList.toggle("guardian", Boolean(group && !group.path));
   const current = page ? nav.querySelector("[aria-current]") : find(id);
-  const counts = menuOpen || address || !current ? [] : [...current.childNodes].filter(node => node.className === (page ? "muted" : "owner"));
+  const counts = menuOpen || address || !current || page === "history" ? [] : [...current.childNodes].filter(node => node.className === (page ? "muted" : "owner"));
   $("#phone-counts").replaceChildren(...counts.map(node => node.cloneNode(true)));
 }
 
@@ -2487,15 +2505,20 @@ function draw(keepInlinePosition = false) {
   const beforeLarge = scrollBeforeLarge;
   const previousPreview = view.querySelector(".list-preview");
   const previousFilters = folded ? view.querySelector(".list-filters") : null;
+  const filterScroll = previousFilters?.scrollLeft ?? 0;
+  const previousFilter = previousFilters?.querySelector('[aria-pressed="true"]')?.dataset.id;
   const accountsScroll = view.querySelector(".limits-place")?.querySelector(".pop .accs")?.scrollTop ?? 0;
   const fileLayout = previousPreview && activeFile?.scroller === previousPreview ? previousPreview.parentElement : null;
   previewScroll = previousPreview?.scrollTop ?? previewScroll;
-  if (folded !== narrow()) menuOpen = false;
+  if (folded !== narrow()) {
+    menuOpen = false;
+    clearInlineSpace();
+  }
   folded = narrow();
   inlinePlace = null;
   firstShown = false;
   const [groupKey, page] = selection.split("/");
-  const group = [...data.projects, ...data.guardians].find(g => groupId(g) === groupKey);
+  const group = currentOwner(groupKey);
   if (!group && selection !== "all") {
     closePanel();
     selection = "all";
@@ -2519,12 +2542,12 @@ function draw(keepInlinePosition = false) {
   else allWork(accountsScroll);
   const filters = folded && view.querySelector(".list-filters");
   if (filters) {
-    filters.scrollLeft = previousFilters?.scrollLeft ?? 0;
+    filters.scrollLeft = filterScroll;
     const selected = find("filter:" + listFilter);
-    if (selected && previousFilters?.querySelector('[aria-pressed="true"]')?.dataset.id !== selected.dataset.id) {
+    if (selected && previousFilter !== selected.dataset.id) {
       const offset = selected.offsetLeft - filters.scrollLeft;
-      if (offset < 0) filters.scrollLeft += offset;
-      else filters.scrollLeft += Math.max(0, offset + selected.offsetWidth - filters.clientWidth);
+      if (offset < 16) filters.scrollLeft += offset - 16;
+      else filters.scrollLeft += Math.max(0, offset + selected.offsetWidth + 16 - filters.clientWidth);
     }
   }
   if (!drawPanel(previousPreview)) focus = selection;

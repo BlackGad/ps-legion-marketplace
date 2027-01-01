@@ -1288,7 +1288,7 @@ The layout inside the page follows the space left for its content:
 | --- | --- |
 | Two columns do not fit in [their smallest widths](#text-and-space): below 684 for an overview, 640 for Goals and 764 for Backlog | The columns of an overview stack. The preview covers the list, and × goes back to it |
 | Now is narrower than 700 | The rows of runs leave out Guardian and account |
-| Content up to 700 pixels wide | The preview covers the whole page. In every row of a list the state moves below the text. Needs you leaves out the Guardian. The milestones of the goal stand below each other. On a phone, All work stacks Needs you, any Inbox, Now, Accounts at work and Limits |
+| Content up to 700 pixels wide | The preview covers the whole page. List states move below the text. History keeps the state at the right edge. Needs you leaves out the Guardian. The milestones of the goal stand below each other. On a phone, All work stacks Needs you, any Inbox, Now, Accounts at work and Limits |
 
 In the terminal a list or a left column needs 43 columns, a preview, and a right column 33, with 2 between them. Beside the list of pages that fits [from 100 columns](dashboard.md#width). Below that the columns stack and the preview covers the list. Filters wrap to the next line. Tight limits boxes and rows use the steps of [Console output](console.md#width). Limits boxes take up to 36 columns each. In plain text the heading still shows the tool and the account rows still spell out their kinds.
 
@@ -1427,7 +1427,7 @@ Today 3  Yesterday 1  [Week 4]  All 24  Custom range
 
 ### A Guardian and Inbox
 
-**Built.** Needs you spans the Guardian page and includes that Guardian's letters. Below it, Windows uses the same cards as All work, adding project links and the whole story. Full stories in the cards and conversation details have a stronger first line, 1.5 line height and 10 pixels between paragraphs. Now groups the runs by project. Accounts at work lists overseer accounts first, then worker accounts and their active run counts. The Needs you box leaves 26 pixels below it. On a phone the columns stack and the sections fold.
+**Built.** Needs you spans the Guardian page and includes that Guardian's letters. Below it, Windows uses the same cards as All work, adding project links and the whole story. Full stories on wider screens have a stronger first line, 1.5 line height and 10 pixels between paragraphs. Phone stories use the same grey for the opening line and the rest of the story. Now groups the runs by project. Accounts at work lists overseer accounts first, then worker accounts and their active run counts. The Needs you box leaves 26 pixels below it. On a phone the columns stack and the sections fold.
 
 Inbox uses quiet headings and the same row spacing, separators and hover as other browser lists. It shows the reason for each letter that needs the owner and says where to read and answer it.
 

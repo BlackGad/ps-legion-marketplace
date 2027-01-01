@@ -844,30 +844,24 @@ def test_phone_detail_bar_and_back_keep_the_list_position(tmp_path: Path, page: 
 
 
 @pytest.mark.integration
-def test_phone_back_from_view_in_goals_returns_to_the_overview_detail(tmp_path: Path) -> None:
+def test_phone_overview_goal_has_its_timeline_without_a_second_goals_button(tmp_path: Path) -> None:
     place = drawn_home(tmp_path)
     key = repo_key(tmp_path / "shop")
     shop = f"project:{key}"
-    overview = browser_read(place, key)
+    goal = f"goal:{GOAL}"
     result = opened(
         tmp_path,
         stored=json.dumps({"key": "k", "selection": shop}),
-        answer=overview,
+        answer=browser_read(place, key),
         viewport=390,
         findSteps=[
-            ("scroll-main", 210),
-            ("open", f"goal:{GOAL}"),
-            ("open", "show-in-goals"),
-            ("refresh", browser_read(place, f"{key}/goals/goal:{GOAL}")),
-            ("back", ""),
-            ("refresh", overview),
+            ("open", goal),
+            ("refresh", browser_read(place, f"{key}/goals/{goal}")),
         ],
-    )["findResults"]
-    assert result[3]["phoneTitle"] == "Goals"
-    assert result[-1]["phoneTitle"] == "Goal"
-    assert result[-1]["selection"] == shop
-    assert result[-1]["opened"] == f"goal:{GOAL}"
-    assert result[-1]["mainScroll"] == 210
+    )
+    assert result["findResults"][-1]["phoneTitle"] == "Goal"
+    assert "Milestones" in result["texts"]
+    assert "View in Goals" not in result["texts"]
 
 
 @pytest.mark.integration
@@ -1287,14 +1281,17 @@ const changed = check => new Promise(resolve => {
 def test_phone_list_filters_and_file_rows_in_chrome(tmp_path: Path) -> None:
     place = DashboardHome(tmp_path)
     shop = place.project("shop")
-    pack = artifact(shop, tags=["payment", "research"])
+    pack = artifact(shop, pinned=True, tags=["payment", "research"])
+    for index in range(4):
+        artifact(shop, identifier=f"20260502-100000-a00{index}", tags=[f"tag-{index}-{n}" for n in range(4)])
     for name in ("x" * 130 + ".md", "notes.txt", "data.json", "data.yml", "page.htm", "site.css", "site.js", "photo.svg", "sound.ogg", "video.mp4", "unknown"):
         (pack / name).write_text("File body", encoding="utf-8")
     shelf = repo_key(shop) + "/artifacts"
     fixture = """
 <script>
+const fixtureReading = READING;
 window.fetch = async path => new Response(JSON.stringify(path.includes("/file?") ? {parts:["p File body"]} :
-  path.endsWith("/key") ? {key:"sample"} : path.endsWith("/limits") ? {subscriptions:[]} : READING));
+  path.endsWith("/key") ? {key:"sample"} : path.endsWith("/limits") ? {subscriptions:[]} : fixtureReading));
 const verify = (ok, message) => { if (!ok) throw new Error(message); };
 </script>
 """.replace("READING", json.dumps(browser_read(place, shelf)))
@@ -1302,12 +1299,17 @@ const verify = (ok, message) => { if (!ok) throw new Error(message); };
 <script>
 {
 const view = document.querySelector("#view");
-const observer = new MutationObserver(() => {
+const observer = new MutationObserver(async () => {
   if (!view.querySelector(".pack-open")) return;
   observer.disconnect();
   try {
     const filters = view.querySelector(".list-filters");
     verify(filters.querySelector(".pack-tags"), "tags must follow filters in the same strip");
+    filters.scrollLeft = 200;
+    verify(filters.scrollLeft === 200, "fixture strip does not scroll");
+    fixtureReading.data.read_at = "2026-08-20T12:00:00Z";
+    await read();
+    verify(view.querySelector(".list-filters").scrollLeft === 200, "refresh moved the filter strip");
     view.querySelector(".pack-open").click();
     const preview = view.querySelector(".list-preview");
     const icons = [...preview.querySelectorAll(".file-kind")].map(node => node.classList[2]).sort();
@@ -1334,6 +1336,74 @@ observer.observe(view, {childList:true,subtree:true});
     page.write_text(shell + checks, "utf-8")
     body = chrome_page(tmp_path, page, "500,844", project=shelf)
     assert 'data-result="passed"' in body, body
+
+
+@pytest.mark.integration
+def test_phone_history_titles_get_three_lines_in_chrome(tmp_path: Path) -> None:
+    place = DashboardHome(tmp_path)
+    shop = place.project("shop")
+    archive_work(shop, "goal", GOAL)
+    shelf = repo_key(shop) + "/history"
+    reading = browser_read(place, shelf)
+    [row] = reading["display"]["history"]["rows"]
+    row["tags"] = ["all", "week"]
+    row["title"] = "Fix the broken links on the help page that customers reported"
+    check = """
+const row = document.querySelector("[data-history] .it b");
+if (row) document.body.dataset.result = getComputedStyle(row).webkitLineClamp;
+"""
+    assert 'data-result="3"' in read_in_phone_chrome(tmp_path, reading, check, project=shelf)
+
+
+@pytest.mark.integration
+def test_phone_scroll_reclaims_room_after_switching_requests(tmp_path: Path) -> None:
+    place = DashboardHome(tmp_path)
+    place.guardian("River")
+    launch = place.launch("river", "Requests")
+    place.handoff(launch.session_id, "- First request", "- Second request", "  " + "A long explanation. " * 50, "- Third request")
+    reading = browser_read(place)
+    assert len(reading["data"]["needs"]) == 3
+    check = """
+const titles = () => [...document.querySelectorAll(".need-title")];
+if (titles().length !== 3) return;
+disconnect();
+titles()[1].click();
+const y = titles()[2].getBoundingClientRect().top;
+titles()[2].click();
+const overview = document.querySelector("#view"), scroller = document.querySelector("main");
+if (Math.abs(titles()[2].getBoundingClientRect().top - y) > 1 || !parseFloat(overview.style.getPropertyValue("--inline-before"))) {
+  document.body.dataset.result = "the pressed title needs room";
+  return;
+}
+scroller.scrollTop += 32;
+scroller.dispatchEvent(new Event("scroll"));
+document.body.dataset.result = overview.style.getPropertyValue("--inline-before") || "passed";
+"""
+    assert 'data-result="passed"' in read_in_phone_chrome(tmp_path, reading, check)
+
+
+def read_in_phone_chrome(tmp_path: Path, reading: dict, check: str, **opening: str) -> str:
+    fixture = """
+<script>
+window.fetch = async path => new Response(JSON.stringify(path.endsWith("/key") ? {key:"sample"} :
+  path.endsWith("/limits") ? {subscriptions:[]} : READING));
+</script>
+""".replace("READING", json.dumps(reading))
+    checks = """
+<script>
+{
+const observer = new MutationObserver(() => {
+  const disconnect = () => observer.disconnect();
+  CHECK
+  if (document.body.dataset.result) disconnect();
+});
+observer.observe(document.querySelector("#view"), {childList:true,subtree:true});
+}
+</script>
+""".replace("CHECK", check)
+    page = tmp_path / "phone.html"
+    page.write_text(PAGE.replace("{outside}", "false").replace("<script nonce=", fixture + "<script nonce=", 1) + checks, "utf-8")
+    return chrome_page(tmp_path, page, "500,844", **opening)
 
 
 @pytest.mark.integration
@@ -3277,6 +3347,24 @@ def test_backlog_notice_names_the_missing_item_and_clears(tmp_path: Path, named:
     assert closed["notice"] == f"{name} is no longer in the Backlog. Look for it in Goals or History."
     assert closed["opened"] is None
     assert result["notice"] == ""
+
+
+@pytest.mark.integration
+def test_a_healthy_backlog_item_opens_when_another_item_is_damaged(tmp_path: Path) -> None:
+    place = DashboardHome(tmp_path)
+    shop = place.project("shop")
+    shelf = repo_key(shop) + "/backlog"
+    identifier = "20260501-100200-a001"
+    folder = shop / ".legion/state/backlog"
+    write_json(folder / f"{identifier}.json", item(identifier, "Tidy the notes", "open", origin="owner", reason="Fixture reason"))
+    write_json(folder / "20260501-100200-a002.json", {})
+    result = opened(
+        tmp_path,
+        stored=json.dumps({"key": "k", "selection": f"project:{shelf}"}),
+        answer=browser_read(place, shelf),
+        findSteps=[("open", f"backlog:{identifier}"), ("refresh", browser_read(place, f"{shelf}/{identifier}"))],
+    )
+    assert "Why it matters" in result["texts"]
 
 
 @pytest.mark.integration

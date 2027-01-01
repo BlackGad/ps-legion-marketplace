@@ -295,7 +295,7 @@ In browser text previews, fenced Mermaid blocks and `.mmd` and `.mermaid` files 
 
 Open a task to see its number and milestone name. Open a small request to see its number.
 
-In the browser, All work shows Limits below the counts when accounts are configured. Each quota bar shows a live countdown and the local reset time underneath, or `not started` when there is no reset time. Click a subscription box to see every local, container or remote account sharing it. Click the open box marked **Close** or click outside it to close it. Open the Limits heading for details in the side panel. Paid appears on one line when there is a percentage or amount left. Limits refresh every five minutes while the tab is visible.
+In the browser, All work shows Limits below the counts when accounts are configured. Each quota bar shows a live countdown and the local reset time underneath, or `not started` when there is no reset time. Click a subscription box to see every local, container or remote account sharing it. On a phone, tap the open box again to close it. On a wide screen, click the open box marked **Close** or click outside it. Open the Limits heading for details in the side panel. Paid appears on one line when there is a percentage or amount left. Limits refresh every five minutes while the tab is visible.
 
 The dashboard, Status, Limits and the lists fit the terminal width. Set `--width <columns>` after the verb. Set `NO_COLOR` or pass `--no-color` for plain text. JSON keeps original paths and values. [Console output](design/console.md)
 
@@ -403,7 +403,7 @@ To prepare an SSH login, enroll the worker and sign in, see [Remote workers](#re
 
 Choose at most one of `--text`, `--html` and `--json`. Use `--width` and `--no-color` with `--text` or `--html`.
 
-On a phone, swipe the list filters sideways. Artifact tags are on the same line, and the dates for **Custom range** appear directly under it. A milestone shows its tasks, closing steps and artifacts, then **Part of the goal**. Tap it to read the goal. The arrow or browser Back returns to the same place in the milestone.
+On a phone, swipe the list filters sideways. The strip keeps its place on refresh. Artifact tags are on the same line, and the dates for **Custom range** appear directly under it. A milestone shows its tasks, closing steps and artifacts, then **Part of the goal**. Tap it to read the goal. The arrow or browser Back returns to the same place in the milestone.
 
 Open a run in the live dashboard to see its description, progress, Guardian and milestone. The header shows the requested model or Default of the account, followed by the chosen reasoning level when present. An ended run shows its elapsed time. If it started, the last step names the Guardian who reads its result next.
 
