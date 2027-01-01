@@ -394,6 +394,10 @@ The service turns Markdown into parts for headings, lists, tables, links and cod
 
 The renderer colours only listed languages within their individual length limits and leaves the rest plain.
 
+The browser draws fenced `mermaid` blocks and text files ending in `.mmd` or `.mermaid`. **Source** shows the original text and **Diagram** brings back the picture. A wide picture shrinks to 86% of its original width before it scrolls sideways. When drawing fails or takes five seconds, the browser shows the source and “This diagram could not be drawn.” The terminal keeps the source.
+
+Legion bundles [Mermaid 11.17.0](https://github.com/mermaid-js/mermaid/tree/mermaid%4011.17.0) under the MIT license. The first diagram opens a one-use box with a separate origin and only `allow-scripts`. The box policy allows only Legion's script and inline styles. It blocks network resources. Mermaid uses strict security and SVG labels with diagram configuration locked. The dashboard accepts a bounded SVG string from its own renderer window for the current request and displays it as an image. It keeps unchanged drawings on refresh. If a drawing times out, the next diagram gets a fresh box.
+
 All code in one file shares a one-second colouring budget. The renderer checks the deadline between tokens. A block still being coloured at the deadline and every later block stay plain. Before colouring, the renderer uses LF line endings and supplies a final line break. Inside a Markdown code example, Pygments colours Markdown syntax and treats inner code as literal text.
 
 | Shown as Markdown | Always plain |

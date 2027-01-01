@@ -78,6 +78,7 @@ function signIn() {
 function endSignIn(error, keepToken = false) {
   if (!keepToken) forget();
   key = null;
+  diagrams.clear();
   attempt++;
   clearTimeout(timer);
   clearTimeout(quotaTimer);
@@ -137,6 +138,93 @@ function appendParts(parent, parts) {
     if (tag === "span" && syntaxColors.has(extra)) node.className = "syntax-" + extra;
     if (tag === "ol" && Number.isInteger(extra)) node.start = extra;
     appendParts(node, children);
+    if (tag === "pre" && extra === "mermaid") drawDiagram(node);
+  }
+}
+
+const diagrams = new Map();
+let diagramFrame, diagramQueue = Promise.resolve(), diagramCount = 0;
+
+async function renderDiagram(id, source, bearer) {
+  let deadline;
+  const {promise, resolve, reject} = Promise.withResolvers();
+  const receive = event => {
+    if (!diagramFrame || event.source !== diagramFrame.contentWindow || event.origin !== "null" || event.data?.id !== id) return;
+    const {svg, width} = event.data;
+    if (typeof svg === "string" && svg.length < 1024 * 1024 && Number.isSafeInteger(width) && width > 0) resolve({svg, width});
+    else reject();
+  };
+  const timeout = () => {
+    diagramFrame?.remove();
+    diagramFrame = null;
+    reject();
+  };
+  const send = () => {
+    clearTimeout(deadline);
+    deadline = setTimeout(timeout, 5000);
+    diagramFrame.contentWindow.postMessage({id, source}, "*");
+  };
+  try {
+    if (key !== bearer) return;
+    window.addEventListener("message", receive);
+    if (!diagramFrame) {
+      const reply = await request("/dashboard/diagram", bearer);
+      const {box} = await reply.json();
+      if (!reply.ok || !/^dt-[0-9a-f]{64}$/.test(box) || key !== bearer) return;
+      const frame = document.createElement("iframe");
+      frame.className = "diagram-bench";
+      frame.setAttribute("sandbox", "allow-scripts");
+      frame.onload = () => { if (diagramFrame === frame) send(); };
+      frame.src = "/dashboard/box?" + new URLSearchParams({page:box});
+      deadline = setTimeout(timeout, 15000);
+      document.body.append(diagramFrame = frame);
+    } else send();
+    return await promise;
+  } catch {
+    return null;
+  } finally {
+    if (diagramFrame) diagramFrame.onload = null;
+    clearTimeout(deadline);
+    window.removeEventListener("message", receive);
+  }
+}
+
+async function drawDiagram(source) {
+  const id = ++diagramCount, text = source.textContent;
+  const box = document.createElement("div");
+  box.className = "diagram";
+  source.replaceWith(box);
+  const waiting = element("p", box, "Loading…", "muted");
+  source.hidden = true;
+  box.append(source);
+  queueMicrotask(() => {
+    if (id !== diagramCount) return;
+    const visible = new Set([...document.querySelectorAll(".diagram > pre")].map(pre => pre.textContent));
+    for (const saved of diagrams.keys()) if (!visible.has(saved)) diagrams.delete(saved);
+  });
+  try {
+    if (!diagrams.has(text)) {
+      const bearer = key;
+      diagrams.set(text, diagramQueue = diagramQueue.then(() => renderDiagram(id, text, bearer)));
+    }
+    const {svg, width} = await diagrams.get(text);
+    box.style.setProperty("--diagram-width", width + "px");
+    const picture = document.createElement("div"), image = element("img", picture);
+    picture.className = "diagram-picture";
+    image.alt = "Diagram";
+    image.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg);
+    await image.decode();
+    const toggle = button(box, "diagram-source:" + id, "Source", () => {
+      source.hidden = !source.hidden;
+      picture.hidden = !source.hidden;
+      toggle.textContent = source.hidden ? "Source" : "Diagram";
+    }, "diagram-switch");
+    waiting.remove();
+    box.prepend(toggle, picture);
+  } catch {
+    source.hidden = false;
+    waiting.textContent = "This diagram could not be drawn.";
+    box.append(waiting);
   }
 }
 

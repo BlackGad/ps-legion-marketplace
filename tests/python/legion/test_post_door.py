@@ -332,7 +332,7 @@ def test_slow_dashboard_leaves_status_and_post_available(client: TestClient, mon
 
 
 OUTSIDE = "device.example:8443"
-TOKEN_READS = {"/dashboard/view", "/dashboard/limits", "/dashboard/file"}
+TOKEN_READS = {"/dashboard/view", "/dashboard/limits", "/dashboard/file", "/dashboard/diagram"}
 
 
 @pytest.mark.parametrize("has_post", [True, False])
@@ -1645,6 +1645,24 @@ def test_the_box_and_page_policies_are_exact(artifact_browser: ArtifactBrowser, 
     assert box.headers["x-content-type-options"] == "nosniff"
     assert box.headers["cache-control"] == "no-store"
     assert box.headers["content-type"] == "text/html; charset=utf-8"
+
+
+def test_mermaid_preview_uses_a_one_use_script_only_box(artifact_browser: ArtifactBrowser) -> None:
+    _, _, folder, browser, view = artifact_browser
+    source = "flowchart LR\nA --> B\n"
+    for name, text in {"diagram.md": f"```mermaid\n{source}```\n", "diagram.mmd": source, "diagram.mermaid": source}.items():
+        (folder / name).write_bytes(text.encode("utf-8"))
+        assert artifact_reply(artifact_browser, name).json() == {"parts": [["pre", "mermaid", ["code", None, source]]]}
+    assert browser.get("/dashboard/diagram").status_code == 403
+    ticket = browser.get("/dashboard/diagram", headers=view).json()["box"]
+    box = browser.get("/dashboard/box", params={"page": ticket})
+    nonce = box.text.split('<script nonce="', 1)[1].split('"', 1)[0]
+    assert box.headers["content-security-policy"] == (
+        f"default-src 'none'; script-src 'nonce-{nonce}'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'; sandbox allow-scripts"
+    )
+    assert box.headers["referrer-policy"] == "no-referrer"
+    assert "11.17.0" in box.text
+    assert browser.get("/dashboard/box", params={"page": ticket}).status_code == 403
 
 
 def test_svg_is_only_a_picture_in_our_page(artifact_browser: ArtifactBrowser) -> None:
