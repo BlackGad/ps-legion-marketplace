@@ -74,6 +74,7 @@ from legion.services.stores import Stores
 ASSETS = files("legion.host")
 PALETTE = "".join(f"--{role}:{color};" for role, color in DASHBOARD_COLORS.items())
 LIMITS_TTL = 300
+LETTER_FAILED = "Could not read this letter. Try again."
 _EMPTY_DISPLAY_VALUES = (None, "", [], {})
 
 
@@ -116,7 +117,7 @@ FILE_HEADERS = NO_STORE | {"X-Content-Type-Options": "nosniff"}
 PIN_ROUTE = "/dashboard/pin"
 ANSWER_ROUTE = "/dashboard/answer"
 WRITE_ROUTES = frozenset({PIN_ROUTE, ANSWER_ROUTE})
-READ_ROUTES = frozenset({"/dashboard/view", "/dashboard/limits", "/dashboard/file"})
+READ_ROUTES = frozenset({"/dashboard/view", "/dashboard/limits", "/dashboard/file", "/dashboard/letter"})
 VIEW_ROUTES = READ_ROUTES | WRITE_ROUTES
 BOX_ROUTE = "/dashboard/box"
 OPENING_LIMIT = 8
@@ -168,10 +169,12 @@ class DashboardDoor:
         limits_worker: ThreadPoolExecutor,
         file_worker: Executor,
         post_worker: Executor | None = None,
+        letter_text: Callable[[str], str] | None = None,
         answers: OwnerAnswers | None = None,
     ) -> None:
         self.stores = stores
         self.letters = letters
+        self.letter_text = letter_text
         self.worker = worker
         self.file_worker = file_worker
         self.post_worker = post_worker
@@ -199,6 +202,7 @@ class DashboardDoor:
         app.add_api_route("/dashboard/view", self.view, methods=["GET"], response_class=JSONResponse)
         app.add_api_route("/dashboard/limits", self.limits, methods=["GET"], response_class=JSONResponse)
         app.add_api_route("/dashboard/file", self.file, methods=["GET"], response_class=JSONResponse)
+        app.add_api_route("/dashboard/letter", self.letter, methods=["GET"], response_class=JSONResponse)
         app.add_api_route(BOX_ROUTE, self.box, methods=["GET"], response_class=HTMLResponse)
         app.add_api_route(PIN_ROUTE, self.pin, methods=["POST"])
         app.add_api_route(ANSWER_ROUTE, self.answer, methods=["POST"])
@@ -315,6 +319,23 @@ class DashboardDoor:
         ticket = self.outside_boxes.issue((request.state.dashboard_revision, page)) if outside else self.boxes.issue(page)
         return JSONResponse({"box": ticket}, headers=FILE_HEADERS)
 
+    async def letter(self, request: Request) -> Response:
+        fields = request.query_params.multi_items()
+        if len(fields) != 1 or fields[0][0] != "id":
+            return Response(status_code=404, headers=NO_STORE)
+        return await asyncio.get_running_loop().run_in_executor(self.file_worker, self.render_letter, fields[0][1])
+
+    def render_letter(self, letter_id: str) -> Response:
+        try:
+            text = DashboardReader(self.stores, self.letters, self.letter_text).letter_text(letter_id)
+        except PostError as error:
+            if error.code == "missing":
+                return Response(status_code=404, headers=NO_STORE)
+            return JSONResponse({"problem": LETTER_FAILED}, headers=FILE_HEADERS)
+        if text is None:
+            return Response(status_code=404, headers=NO_STORE)
+        return JSONResponse({"text": text}, headers=FILE_HEADERS)
+
     async def pin(self, request: Request) -> Response:
         fields = request.query_params
         if len(fields.multi_items()) != 2 or fields.keys() != {"place", "pinned"} or fields["pinned"] not in {"true", "false"}:
@@ -421,7 +442,7 @@ class DashboardDoor:
             place = f"{address[0]}/artifacts"
         elif document := document_address(place):
             place = f"{document[0]}/documents"
-        report = DashboardReport(self.stores, self.letters)
+        report = DashboardReport(self.stores, self.letters, text=self.letter_text)
         try:
             reading = report.read(place=place)
         except ReportError as error:

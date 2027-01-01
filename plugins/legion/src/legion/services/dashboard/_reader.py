@@ -58,6 +58,7 @@ from legion.services.strategy._read import (
 _CONFIRMED_FOR = timedelta(days=7)
 
 
+LETTER_START = 600  # How much of a letter's text comes with its row.
 PROJECT_PAGES = ("goals", "backlog", "documents", "artifacts", "history")
 
 
@@ -67,9 +68,10 @@ class UnknownDashboardPageError(ValueError):
 
 class DashboardReader:
     # Reads the facts once without repairing them, allowing a short wait for a busy journal.
-    def __init__(self, stores: Stores, letters: Callable[[], InboxListing]) -> None:
+    def __init__(self, stores: Stores, letters: Callable[[], InboxListing], text: Callable[[str], str] | None = None) -> None:
         self.stores = stores
         self.letters = letters  # The letters that need the owner.
+        self.text = text  # The text of one letter, as the Inbox opens it.
         self.now = datetime.now(UTC)
         self.problems: list[DashboardProblem] = []
         self.paths: dict[str, Path] = {}  # The main checkout of each project by its ID.
@@ -101,13 +103,24 @@ class DashboardReader:
                 reason = row.reason
                 if row.attention and row.attention.kind == "taken" and row.taken_guardian:
                     reason = row.attention.text(names.get(row.taken_guardian, row.taken_guardian))
-                summaries.append(DashboardLetter(id=row.letter_id, project=project, guardian=row.destination.guardian or row.taken_guardian, sender=sender, saved_at=row.saved_at, reason=reason))
+                start, more = self._start(row.letter_id)
+                summary = DashboardLetter(
+                    id=row.letter_id,
+                    first_line=row.first_line,
+                    start=start,
+                    more=more,
+                    project=project,
+                    guardian=row.destination.guardian or row.taken_guardian,
+                    sender=sender,
+                    saved_at=row.saved_at,
+                    reason=reason,
+                )
+                summaries.append(summary)
         projects, details = self._projects(guardians, runs or [], letters, key, known=known, place=place if selected is None else "")
         if details and len(parts := place.split("/", 2)) == 3 and parts[:2] == [details.id, "goals"]:
             details.opened_work = parts[2]
             details.opened_words = opened_words(self.paths[details.id], details.roadmap, parts[2])
         self._name_projects(needs, projects, conversations)
-        previews = {row.letter_id: row.first_line for row in inbox.letters if row.first_line} if inbox is not None else {}
         artifacts: dict[str, object] = {}
         opened = None
         documents = None
@@ -140,7 +153,6 @@ class DashboardReader:
             problems=self.problems,
             known=known,
             project=details,
-            letter_previews=previews,
             artifact_owner=owner if packs is not None else "",
             artifacts=artifacts,
             artifact_file=opened,
@@ -412,6 +424,25 @@ class DashboardReader:
         identifiers = names.keys() | newest.keys() | conversations.keys() | damaged | {need.guardian for need in needs}
         order = sorted(identifiers, key=lambda identifier: (-newest.get(identifier, 0), names.get(identifier, identifier).casefold()))
         return [DashboardGuardian(id=identifier, name=names.get(identifier, identifier or "Unassigned"), conversations=conversations.get(identifier, [])) for identifier in order]
+
+    def letter_text(self, letter_id: str) -> str | None:
+        # The whole text of a letter that the dashboard lists, None for any other. Reading takes nothing.
+        if all(row.letter_id != letter_id for row in self.letters().letters):
+            return None
+        return self._plain_text(letter_id)
+
+    def _plain_text(self, letter_id: str) -> str:
+        assert self.text is not None
+        return self.text(letter_id).replace("\r\n", "\n")
+
+    def _start(self, letter_id: str) -> tuple[str | None, bool]:
+        if self.text is None:
+            return None, False
+        try:
+            text = self._plain_text(letter_id)
+        except PostError:  # Gone since the list, or damaged: the row stays without its text.
+            return None, False
+        return text[:LETTER_START], len(text) > LETTER_START
 
     def _letters(self) -> InboxListing | None:
         try:

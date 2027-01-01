@@ -122,8 +122,8 @@ def _inbox(cells: WorkCells, group: Group | None = None) -> Box:
             Cell("Written " + activity_text(datetime.fromtimestamp(letter.saved_at, UTC), data.read_at, clock=True), role="muted"),
             Cell(letter.reason, role="owner"),
         ]
-        if preview := data.letter_previews.get(letter.id):
-            row.append(Cell(preview))
+        if letter.first_line:
+            row.append(Cell(letter.first_line))
         lines.extend(["", *row])
         detail = View([Lines([lines[0], "", *row])])
         if isinstance(group, DashboardGuardian):
