@@ -62,6 +62,7 @@ from legion.services.artifacts._file_kinds import (
 from legion.services.artifacts._packs import PackNotFoundError
 from legion.services.artifacts._project_docs import LFS_POINTER, list_documents
 from legion.services.dashboard._reader import DashboardReader, UnknownDashboardPageError
+from legion.services.dashboard._tokens import TokenGrant, TokenStore, TokenStoreError
 from legion.services.post.letters import InboxListing
 from legion.services.stores import Stores
 
@@ -152,6 +153,9 @@ class DashboardDoor:
         self.key = f"dv-{token_hex(32)}"
         self.codes = OneUse[str]("dc-", clock)
         self.boxes = OneUse[Response]("dt-", clock)
+        self.outside_boxes = OneUse[tuple[str, Response]]("dt-", clock)
+        self.tokens = TokenStore(stores.home)
+        self.token_worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="dashboard-tokens")
         self.pending: asyncio.Future[Response] | None = None
         self.limits_worker = limits_worker
         self.limits_stopping = False
@@ -220,34 +224,48 @@ class DashboardDoor:
 
     async def page(self, request: Request) -> HTMLResponse:
         nonce = token_hex(16)
+        outside = getattr(request.state, "dashboard_outside", False)
+        box_source = "'self'" if outside else f"http://{request.headers['host']}{BOX_ROUTE}"
         policy = (
             f"default-src 'none'; script-src 'nonce-{nonce}'; style-src 'nonce-{nonce}'; connect-src 'self'; "
-            f"base-uri 'none'; frame-ancestors 'none'; form-action 'none'; img-src data: blob: http://{request.headers['host']}{BOX_ROUTE}; media-src blob:; "
-            f"frame-src http://{request.headers['host']}{BOX_ROUTE}"
+            f"base-uri 'none'; frame-ancestors 'none'; form-action 'none'; img-src data: blob: {box_source}; media-src blob:; "
+            f"frame-src {box_source}"
         )
         return HTMLResponse(PAGE.replace("{nonce}", nonce), headers=NO_STORE | {"Content-Security-Policy": policy, "Referrer-Policy": "no-referrer"})
 
     async def box(self, request: Request) -> Response:
         fields = request.query_params.multi_items()
         if len(fields) == 1 and fields[0][0] == "page":
-            page = self.boxes.take(fields[0][1])
-            if page is not None:
-                return page
+            ticket = fields[0][1]
+            if not getattr(request.state, "dashboard_outside", False):
+                if (page := self.boxes.take(ticket)) is not None:
+                    return page
+            elif (outside := self.outside_boxes.take(ticket)) is not None:
+                revision, page = outside
+                try:
+                    views = await asyncio.get_running_loop().run_in_executor(self.token_worker, self.tokens.list)
+                    if any(view.revision == revision for view in views):
+                        return page
+                except TokenStoreError:
+                    pass
         return Response(status_code=403, headers=NO_STORE)
 
     async def view(self, request: Request) -> Response:
         self.boxes.drop_expired()
+        self.outside_boxes.drop_expired()
         if self.pending is not None and not self.pending.done():
             # The tab tries on its next tick. No second read waits in the worker.
             return Response(status_code=202, headers=NO_STORE)
         started = self.clock()
-        self.pending = asyncio.get_running_loop().run_in_executor(self.worker, self.render, request.query_params.get("place", ""))
+        token = getattr(request.state, "dashboard_token", None)
+        self.pending = asyncio.get_running_loop().run_in_executor(self.worker, self.render, request.query_params.get("place", ""), token)
         response = await asyncio.shield(self.pending)
         response.headers["Dashboard-Read-Ms"] = str(round((self.clock() - started) * 1000))
         return response
 
     async def file(self, request: Request) -> Response:
         self.boxes.drop_expired()
+        self.outside_boxes.drop_expired()
         fields = request.query_params.multi_items()
         if len(fields) != 1 or fields[0][0] != "place":
             return Response(status_code=404, headers=NO_STORE)
@@ -260,8 +278,10 @@ class DashboardDoor:
         if isinstance(reading, Response):
             return reading
         content, media = reading
-        page = self.boxes.issue(Response(content, media_type=media, headers=BOX_HEADERS))
-        return JSONResponse({"box": page}, headers=FILE_HEADERS)
+        page = Response(content, media_type=media, headers=BOX_HEADERS)
+        outside = getattr(request.state, "dashboard_outside", False)
+        ticket = self.outside_boxes.issue((request.state.dashboard_revision, page)) if outside else self.boxes.issue(page)
+        return JSONResponse({"box": ticket}, headers=FILE_HEADERS)
 
     async def pin(self, request: Request) -> Response:
         fields = request.query_params
@@ -315,7 +335,7 @@ class DashboardDoor:
         body = {"problem": problem} if text is None else {"parts": file_parts(name, text, markdown=kind == "markdown")}
         return JSONResponse(body, headers=FILE_HEADERS)
 
-    def render(self, place: str = "") -> Response:
+    def render(self, place: str = "", token: TokenGrant | None = None) -> Response:
         if (address := artifact_address(place)) and address[1]:
             place = f"{address[0]}/artifacts"
         elif document := document_address(place):
@@ -401,6 +421,6 @@ class DashboardDoor:
                     else None,
                 }
         return JSONResponse(
-            {**answer.model_dump(exclude_defaults=True, exclude_none=True), "display": _display_json(display)},
+            {**answer.model_dump(exclude_defaults=True, exclude_none=True), "display": _display_json(display), **({"token": asdict(token)} if token is not None else {})},
             headers=NO_STORE | {"X-Content-Type-Options": "nosniff"},
         )

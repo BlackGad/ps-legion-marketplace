@@ -83,7 +83,7 @@ class TokenStore:
         self._clock = clock
 
     @contextmanager
-    def _transaction(self, *, create: bool = False) -> Iterator[sqlite3.Connection | None]:
+    def _transaction(self, *, write: bool = False, create: bool = False) -> Iterator[sqlite3.Connection | None]:
         try:
             for suffix in ("", "-journal", "-wal", "-shm"):
                 if not owner_path_safe(self._path.with_name(self._path.name + suffix), self._folder.home):
@@ -103,7 +103,7 @@ class TokenStore:
                 raise TokenStoreError()
             with closing(sqlite3.connect(f"{self._path.as_uri()}?mode=rw", uri=True)) as db, db:
                 db.row_factory = sqlite3.Row
-                db.execute("BEGIN IMMEDIATE")
+                db.execute("BEGIN IMMEDIATE" if write or create else "BEGIN")
                 version = db.execute("PRAGMA user_version").fetchone()[0]
                 if version != _FORMAT:
                     # SQLite can write a header before the first token is created.
@@ -142,22 +142,37 @@ class TokenStore:
 
     def check(self, text: str | None) -> TokenGrant:
         key_hash = parse_fingerprint(text or "", _PREFIX)
+        if key_hash is None:
+            raise TokenRejectedError()
+        current = None
         with self._transaction() as db:
             if db is not None:
-                current = None
                 for row in db.execute("SELECT id, name, right, made, fingerprint, last_used FROM tokens"):
-                    if key_hash is not None and compare_digest(row["fingerprint"], key_hash):
+                    if compare_digest(row["fingerprint"], key_hash):
                         current = row
-                now = self._clock()
-                if current is not None and _state(current["last_used"], current["made"], now) != "expired":
-                    db.execute("UPDATE tokens SET last_used = ? WHERE id = ?", (int(now // 60) * 60, current["id"]))
-                    return TokenGrant(current["name"], current["right"])
-        raise TokenRejectedError()
+        now = self._clock()
+        if current is None or _state(current["last_used"], current["made"], now) == "expired":
+            raise TokenRejectedError()
+        if current["last_used"] == int(now // 60) * 60:
+            return TokenGrant(current["name"], current["right"])
+
+        with self._transaction(write=True) as db:
+            if db is None:
+                raise TokenRejectedError()
+            # Another first use, change or revoke may have committed since the read.
+            row = db.execute("SELECT name, right, made, fingerprint, last_used FROM tokens WHERE id = ?", (current["id"],)).fetchone()
+            now = self._clock()
+            if row is None or not compare_digest(row["fingerprint"], key_hash) or _state(row["last_used"], row["made"], now) == "expired":
+                raise TokenRejectedError()
+            minute = int(now // 60) * 60
+            if row["last_used"] != minute:
+                db.execute("UPDATE tokens SET last_used = ? WHERE id = ?", (minute, current["id"]))
+            return TokenGrant(row["name"], row["right"])
 
     def change(self, view: TokenView) -> IssuedToken:
         text = make_key(_PREFIX)
         revision = fingerprint(text)
-        with self._transaction() as db:
+        with self._transaction(write=True) as db:
             if (
                 db is None
                 or not db.execute(
@@ -169,12 +184,12 @@ class TokenStore:
         return IssuedToken(view.id, text, revision)
 
     def revoke(self, view: TokenView) -> None:
-        with self._transaction() as db:
+        with self._transaction(write=True) as db:
             if db is None or not db.execute("DELETE FROM tokens WHERE id = ? AND fingerprint = ? AND right = ?", (view.id, view.revision, view.right)).rowcount:
                 raise StaleTokenError()
 
     def set_right(self, view: TokenView, right: TokenRight) -> None:
-        with self._transaction() as db:
+        with self._transaction(write=True) as db:
             if (
                 db is None
                 or not db.execute(

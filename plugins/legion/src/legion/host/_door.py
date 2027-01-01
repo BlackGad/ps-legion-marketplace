@@ -86,6 +86,7 @@ def open_app(
         limits_worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="dashboard-limits")
         file_worker = resources.enter_context(ThreadPoolExecutor(max_workers=1, thread_name_prefix="dashboard-files"))
         dashboard = DashboardDoor(stores, letters, dashboard_worker, clock, limits_worker=limits_worker, file_worker=file_worker)
+        resources.callback(dashboard.token_worker.shutdown)
         resources.callback(dashboard.stop_limits)
         dashboard.mount(app)
         app.add_api_route("/limits", dashboard.limits, methods=["GET"], response_class=JSONResponse)
@@ -123,7 +124,7 @@ def open_app(
 
         if post is None:
             unavailable = post_refusal(post_letters.PostError(startup_error or "Post storage is unavailable", code="unavailable"))
-            app.add_middleware(LocalGuard, state=state, programs=None, view_key=dashboard.key)
+            app.add_middleware(LocalGuard, state=state, programs=None, dashboard=dashboard)
             app.router.routes.append(Route("/channel", unavailable))
             app.mount("/channel", unavailable)
             app.mount("/post", unavailable)
@@ -146,7 +147,7 @@ def open_app(
             skills = SkillChannels(services.channels, work, replies, library, storage, environment, start_runner, clock)
             maintenance = PostMaintenance(work, services.maintain, events, replies, skills)
             app.router.lifespan_context = maintenance.lifespan
-            app.add_middleware(LocalGuard, state=state, programs=programs, view_key=dashboard.key)
+            app.add_middleware(LocalGuard, state=state, programs=programs, dashboard=dashboard)
             app.add_exception_handler(post_letters.PostError, refused)
             letter_door.mount(app)
 
