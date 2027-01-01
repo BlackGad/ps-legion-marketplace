@@ -1190,8 +1190,13 @@ function fileListPreview(preview, row) {
     button(meta, "artifact-user:" + user.place, user.title, () => choose("project:" + shelf, {id, place:user.place, source:id}), "artifact-user");
   });
   if (row.subtitle) element("p", preview, row.subtitle);
-  const chosen = addresses[1], file = row.files?.find(file => "file:" + file.address === chosen?.id);
-  if (chosen && !file) {
+  const chosen = addresses[1];
+  let file = row.files?.find(file => "file:" + file.address === chosen?.id);
+  if (chosen?.restored && file?.kind === "page") {
+    addresses.length = 1;
+    file = undefined;
+    remember();
+  } else if (chosen && !file) {
     addresses.length = 1;
     remember();
     setNotice(missingItemNotice(chosen));
@@ -1296,7 +1301,7 @@ async function readFile(file) {
         };
       } else {
         node.title = file.name;
-        node.setAttribute("sandbox", "");
+        node.setAttribute("sandbox", "allow-scripts");
       }
       node.src = "/dashboard/box?" + new URLSearchParams({page:answer.box});
       replaceFile(file, {}, node);
@@ -2313,6 +2318,7 @@ async function openView() {
   }
   ({key, by, selection} = tab);
   followDetail(opening.get("place") || tab.place);
+  if (!opening.has("place") && addresses[1]) addresses[1].restored = true;
   if (!opening.has("place") && tab.row && tab.row !== addresses[0]?.id) {
     addresses[0] = {id:tab.row, place:addresses[0]?.place, source:tab.row};
   }

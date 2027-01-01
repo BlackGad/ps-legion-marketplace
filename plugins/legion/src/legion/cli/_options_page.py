@@ -28,15 +28,20 @@ from legion.core._member_mode import (
     mode_help,
 )
 from legion.core._service_contract import BROWSER_BLOCKED_PORTS, MAX_SERVICE_PORT, MIN_SERVICE_PORT
-from legion.core._settings_models import PersonalisationSettings, ToolDescriptor
+from legion.core._settings_models import (
+    DASHBOARD_ADDRESS_INPUT,
+    PersonalisationSettings,
+    ToolDescriptor,
+    parse_dashboard_address,
+)
 from legion.core._tool_options import read_tool_options
 from legion.host._host_client import HostClient
 from legion.host._service_folder import ServiceFolder
 
-
 _ROLES: list[Literal["overseer", "member"]] = ["member", "overseer"]
 _CUSTOM = "Custom"
 _PORT_INPUT = f"Enter a port from {MIN_SERVICE_PORT} to {MAX_SERVICE_PORT}, or leave it empty for automatic."
+_ADDRESS_LABEL = "Address for other devices"
 
 
 def _parse_port(value: str) -> int | None:
@@ -84,7 +89,7 @@ class OptionsPage:
         tools = {tool.id: tool for tool in self.tools}
         found = {role: {tool.id: options for tool in self.tools if (options := read_tool_options(settings, tool, role)) is not None} for role in _ROLES}
         # One width, so the values of all groups stand in one column.
-        width = max(map(len, [self.finished_letters.label, *(f"  {option.title}" for by_tool in found.values() for options in by_tool.values() for option in options)])) + 1
+        width = max(map(len, [self.finished_letters.label, _ADDRESS_LABEL, *(f"  {option.title}" for by_tool in found.values() for options in by_tool.values() for option in options)])) + 1
 
         access = settings.member_mode or _CUSTOM
         help_line = f"Each tool has its own mode. It starts with {FULL_ACCESS}." if access == _CUSTOM else mode_help(access)
@@ -121,7 +126,10 @@ class OptionsPage:
         port = str(settings.service_port) if settings.service_port is not None else "Automatic"
         cells = [Cell(port if readable else "unknown", role="side")]
         port_row = Action("service-port", Cell("Port".ljust(width), role="hint"), partial(self.run_row, "service-port", self.change_port), cells, enter="Change")
-        groups.extend([ActionGroup([row], "Letters"), ActionGroup([port_row], "Service")])
+        address = settings.dashboard_address or "None"
+        cells = [Cell(address if readable else "unknown", role="side")]
+        address_row = Action("dashboard-address", Cell(_ADDRESS_LABEL.ljust(width), role="hint"), partial(self.run_row, "dashboard-address", self.change_dashboard_address), cells, enter="Change")
+        groups.extend([ActionGroup([row], "Letters"), ActionGroup([port_row, address_row], "Service")])
         return [replace(group, actions=[replace(action, help=f"    {action.help.lstrip()}") if action.help else action for action in group.actions]) for group in groups]
 
     def change_port(self) -> str:
@@ -165,6 +173,22 @@ class OptionsPage:
 
         Page(View([Section("Options / Service / Port"), Lines(["Restarting the Legion service..."])]), color=self.color).watch(restart, cancellable=False)
         return message or client.port_problem() or _service_contract.PORT_UNCONFIRMED
+
+    def change_dashboard_address(self) -> str:
+        try:
+            current = _settings_io.load_or_empty(self.home).dashboard_address
+            view = View([Section(f"Options / Service / {_ADDRESS_LABEL}"), Lines([DASHBOARD_ADDRESS_INPUT])])
+            typed = Page(view, color=self.color).read(current or "", prefill=True, validate=parse_dashboard_address)
+            if typed is None:
+                return ""
+            address = parse_dashboard_address(typed)
+            with _settings_io.writer(self.home, require_existing=False):
+                settings = _settings_io.load_or_empty(self.home)
+                if settings.dashboard_address != address:
+                    _settings_io.save_locked(self.home, settings.model_copy(update={"dashboard_address": address}))
+        except _settings_io.SettingsError as error:
+            return str(error)
+        return "Address saved." if address else "Address cleared."
 
     def change_access(self, access: str) -> str:
         try:

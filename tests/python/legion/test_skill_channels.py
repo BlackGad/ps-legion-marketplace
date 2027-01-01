@@ -21,14 +21,15 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from secrets import token_hex
 from tempfile import TemporaryDirectory
-from typing import BinaryIO, ClassVar
 from threading import Event
 from time import time
+from typing import BinaryIO, ClassVar
 
 import pytest
 import test_channel_pages as pages
 import test_post_door
 from app_fakes import make_link
+from channel_program_fixture import MemoryProgram, memory_program
 from fake_cli import write_shim
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -69,7 +70,6 @@ from post_fixtures import (
 )
 from ssh_fake import windows_executable
 from waiting import eventually
-from channel_program_fixture import MemoryProgram, memory_program
 
 state = test_post_door.state
 client = test_post_door.client
@@ -798,6 +798,20 @@ def test_connected_channel_installs_an_updated_list(lantern: Lantern, app: FastA
         eventually(lambda: lantern.opened == 3, "connect with the updated packages")
         [second] = installed()
         assert second.read_text() == "lamp-core==2.0"
+
+
+def test_start_refreshes_the_bot_menu(lantern: Lantern, app: FastAPI, state: ServiceState) -> None:
+    with TestClient(app, base_url=f"http://{state.address}", headers={"Authorization": state.authorization}) as client:
+        connect(client, lantern)
+        assert client.patch(BASE + "/fern", json={"menu": {"id": "status", "add": True, "command": "status"}}).is_success
+        mail: PostServices = app.state.mail
+        eventually(lambda: not mail.queue.pending("fern"), "initial entries settled")
+    lantern.sent.clear()
+
+    with TestClient(app, base_url=f"http://{state.address}", headers={"Authorization": state.authorization}):
+        [update] = eventually(lambda: [d.entry.command for d in lantern.sent if d.entry.command and d.entry.command.kind == "menu_update"], "menu refresh at startup", timeout=5)
+        assert update.items is not None
+        assert [item.name for item in update.items] == ["status", "dashboard"]
 
 
 def test_safe_restart_and_refusal(lantern: Lantern, app: FastAPI, state: ServiceState) -> None:

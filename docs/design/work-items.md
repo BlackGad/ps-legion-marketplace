@@ -143,7 +143,7 @@ The selected project opens its Goals, Backlog, Artifacts and History pages in th
 - Search works while you type. Both views compare the query, title, description and tags in lowercase NFC. Plain words look at title and description, and `#res` looks for tags starting with `res`. Every word must match. An open artifact stays visible until you close it. When a search finds no artifact, the page says “Nothing found.”
 - Documents lists the top-level folders first, then each top-level file. Each row shows its file count and opens the same file choices and preview as Artifacts. Search matches names and paths.
 
-**What can be shown.** [Dashboard](dashboard.md#files) says how each kind of file is shown, the size limits and what happens to the rest. An HTML page runs no scripts and gets no data from Legion, because an agent wrote it and it may hold text from the internet.
+**What can be shown.** [Dashboard](dashboard.md#files) says how each kind of file is shown, the size limits and what happens to the rest. An HTML page runs its inline scripts in a closed frame. Its scripts have no access to dashboard data, credentials or other files.
 
 ## How it looks
 

@@ -1,6 +1,7 @@
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass
+from ipaddress import IPv6Address
 from typing import (
     Annotated,
     Literal,
@@ -29,12 +30,31 @@ from pydantic.json_schema import JsonSchemaValue
 from pydantic_core import InitErrorDetails, PydanticCustomError
 
 from legion.core._member_mode import MEMBER_MODES, MODE_OPTION, MemberMode
-from legion.core._service_contract import MAX_SERVICE_PORT, MIN_SERVICE_PORT
 from legion.core._plugin import NAME_PATTERN
+from legion.core._service_contract import MAX_SERVICE_PORT, MIN_SERVICE_PORT
 
 DEFAULT_REREAD_HOURS = 2
 DEFAULT_FINISHED_LETTER_DAYS = 3
 MAX_FINISHED_LETTER_DAYS = 365
+DASHBOARD_ADDRESS_INPUT = "Enter an http:// or https:// address with a host and optional port, or leave it empty."
+
+
+def parse_dashboard_address(value: str | None) -> str | None:
+    address = value.strip() if value is not None else ""
+    if not address:
+        return None
+    label = r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
+    match = re.fullmatch(rf"((?ai:https?))://({label}(?:\.{label})*|\[([A-Fa-f0-9:.]+)\])(:[0-9]+)?(?:/dashboard|/)?", address)
+    if match:
+        scheme, host, ipv6, port = match.groups()
+        try:
+            if ipv6:
+                IPv6Address(ipv6)
+            if port is None or 1 <= int(port[1:]) <= 65535:
+                return f"{scheme.lower()}://{host}{port or ''}"
+        except ValueError:
+            pass
+    raise ValueError(DASHBOARD_ADDRESS_INPUT)
 
 
 def _unique[Items: Sequence[str]](items: Items) -> Items:
@@ -295,6 +315,9 @@ class PersonalisationSettings(SettingsModel):
     reread_hours: int = Field(DEFAULT_REREAD_HOURS, alias="reread_hours", ge=0, description="Hours between overseer context rereads. Zero disables periodic rereads.")
     finished_letter_days: int = Field(DEFAULT_FINISHED_LETTER_DAYS, alias="finished_letter_days", ge=1, le=MAX_FINISHED_LETTER_DAYS, description="Days that finished letters can be read.")
     service_port: int | None = Field(None, alias="service_port", ge=MIN_SERVICE_PORT, le=MAX_SERVICE_PORT, description="Loopback port for the service. Omit for automatic.")
+    dashboard_address: Annotated[str | None, AfterValidator(parse_dashboard_address)] = Field(
+        None, alias="dashboard_address", description="HTTP or HTTPS address for other devices, with a host and optional port. Omit to leave it unset."
+    )
 
     @field_validator("tool_options")
     @classmethod

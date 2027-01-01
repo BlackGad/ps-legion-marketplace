@@ -83,7 +83,18 @@ class Channels:
             self._write_channel(db, None, channel)
             if len(channel.capabilities.modes) == 2:
                 self.entries.queue_command(db, channel.id, Command(kind="mode_update", mode=channel.mode), self.clock())
+            if channel.has_menu:
+                self._queue_menu(db, channel, self.clock())
             return ChannelSave(channel.id)
+
+    def refresh_menu(self, channel_id: str) -> None:
+        with self.index.transaction() as db:
+            channel = read_channel(db, channel_id)
+            if channel is not None and channel.has_menu:
+                self._queue_menu(db, channel, self.clock())
+
+    def _queue_menu(self, db: sqlite3.Connection, channel: Channel, at: float) -> str:
+        return self.entries.queue_command(db, channel.id, Command(kind="menu_update", items=channel.shown_menu), at)
 
     def update_capabilities(self, channel: str, capabilities: Capabilities) -> Channel:
         with self.index.transaction() as db:
@@ -148,9 +159,9 @@ class Channels:
             for item in self.topics.saved(db, channel=channel.id):
                 if item.topic.id is not None:
                     queued.append(self.entries.queue_command(db, channel.id, Command(kind="topic_add", topic=item.topic.id, name=item.topic.name), at, provider_id=item.provider_id))
-        # A menu that comes back may find an old list on the channel, also when it is empty now.
+        # A menu that comes back may find an old list on the channel.
         if channel.has_menu and (not previous.has_menu or channel.shown_menu != previous.shown_menu):
-            queued.append(self.entries.queue_command(db, channel.id, Command(kind="menu_update", items=channel.shown_menu), at))
+            queued.append(self._queue_menu(db, channel, at))
         return queued
 
     def remove_channel(self, channel: str, agreed: frozenset[str | None]) -> Binding | None:

@@ -350,7 +350,7 @@ sequenceDiagram
 - **The view key** is made new at each start of the service. The service keeps it in memory, and the browser tab keeps a copy. It opens `/dashboard/view`, `/dashboard/limits` and `/dashboard/file` across this Legion home. It grants two writes on the service address: pinning an artifact and sending a prepared answer as the owner.
 - **The star** uses `POST /dashboard/pin` with one artifact address in `place` and `true` or `false` in `pinned`. The service finds the artifact in its own list and changes only the pin. A repeat with the same state succeeds.
 - **An answer button** uses `POST /dashboard/answer` with the question ID in `need`, the zero-based choice in `answer` and the displayed ISO 8601 timestamp with its UTC offset in `confirmed`. The service accepts a known session and rereads its handoff. Post saves the first answer and accepts a repeat of that answer. A changed or removed question returns 404. A question asked again after its answer was finished also returns 404 if the press came from a view confirmed before that finish. A different answer returns 409 with the first answer. Post unavailable returns 503.
-- On the service address both writes require the view key, the exact `Host`, and exactly one `Origin` matching the dashboard's own address. Each query field appears once and the body is empty. A foreign page has another origin and no key. The closed box has no origin and no scripts.
+- On the service address both writes require the view key, the exact `Host`, and exactly one `Origin` matching the dashboard's own address. Each query field appears once and the body is empty. A foreign page has another origin and no key. Scripts in the closed HTML frame have an opaque origin and no key.
 - The opening code works once, expires after 30 seconds and opens only the exchange. The service keeps up to eight codes in memory and drops the oldest when it needs space.
 - Another user on the same Linux computer who reads the process list during those 30 seconds could use the code first, in which case the owner's page asks them to run the command again.
 - The script clears the fragment at once and exchanges the code in the Authorization header. It keeps the view key, the chosen project or Guardian and the `--by` grouping in the tab's `sessionStorage`, never in `localStorage` or the address. A reload without an opening code restores the current list, its filter and its open row. An opening code in the address wins. A refused view key is removed from the store. A new opening code drops what the tab kept, also when the code is refused. A tab opened on its own starts with an empty store and needs an opening code. A tab that is reopened, duplicated or opened from this one can carry the key, which works while the service that made it runs.
@@ -415,9 +415,9 @@ The Artifacts page for a project or Guardian shows a single list with All and, w
 - Files ending in `.md` or `.markdown` are shown as Markdown.
 - For other text, Pygments uses the file name to choose the language. The limits above decide whether it gets colours. A damaged JSON file still shows. Logs and CSV stay plain.
 - Any other file, or one that is too large, shows its name, size and the reason. In the terminal, the reason for a picture, sound, video or page shows in the browser.
-- A file must be text in UTF-8, or in UTF-16 or UTF-32 with its mark at the start. Up to 256 KiB is shown, never a part of a larger file.
+- Text previews read UTF-8, or UTF-16 or UTF-32 with its mark at the start. Up to 256 KiB is shown, never a part of a larger file.
 
-The browser fetches a file when the owner opens it. A file link opens the artifact preview with that file selected. The tab keeps the open file address on reload. The file worker reads files separately from the dashboard worker. A polling refresh keeps the open file and scroll position, and replaces the contents when a new version is ready. An artifact file's version depends on its size and modification time. A replacement by hand that keeps both is noticed when the file is reopened. A project document's version is its Git object ID. Git LFS pointers display as plain text. If a refresh request fails, the browser keeps what it shows and tries again on the next page reading. The service formats each opened Markdown file without putting it in the cache for dashboard words and reasons. A late reply is dropped if the owner has moved on. A removed artifact closes its preview. A removed file leaves the artifact preview open or returns the document viewer to its folder.
+The browser fetches a file when the owner opens it. A file link opens the artifact preview with that file selected. A tab reload keeps the artifact or document selected and lists its files. For HTML, open the file again to run it. Other files reopen on reload. The file worker reads files separately from the dashboard worker. A polling refresh keeps the open file and scroll position, and replaces the contents when a new version is ready. An artifact file's version depends on its size and modification time. A replacement by hand that keeps both is noticed when the file is reopened. A project document's version is its Git object ID. Git LFS pointers display as plain text. If a refresh request fails, the browser keeps what it shows and tries again on the next page reading. The service formats each opened Markdown file without putting it in the cache for dashboard words and reasons. A late reply is dropped if the owner has moved on. A removed artifact closes its preview. A removed file leaves the artifact preview open or returns the document viewer to its folder.
 
 **Pictures, sound and video.** The script fetches the bytes with the view key and gives them to the page as a local copy. Closing or changing the selected file frees the copy. A player starts only when the owner presses play. The largest file is 100 MiB. The browser decides which codecs it can play.
 
@@ -425,12 +425,16 @@ HTML and SVG can each be up to 5 MiB. An authenticated file request gets an addr
 
 | The box | How |
 | --- | --- |
-| Runs no scripts, sends no forms | The frame and the answer both say `sandbox` without permissions |
-| Has no key and cannot read the dashboard | It has its own empty origin |
-| Loads no pictures, styles, fonts or media from elsewhere | The answer's policy allows only what is inside the page |
+| Runs inline scripts in HTML | The HTML frame and answer grant only `allow-scripts`. The SVG answer keeps its full sandbox |
+| Blocks forms, pop-ups, downloads and top navigation | The sandbox leaves those permissions off |
+| Cannot read the dashboard, keys, tokens, cookies, local storage, disk or other files | The sandbox gives the frame an opaque origin |
+| Blocks fetch, sockets and external scripts, images, styles, fonts, media and frames | The content security policy allows inline scripts and styles, plus data URLs for images, fonts and media |
+| Blocks prerender, connection hints and WebRTC in Chrome and Edge 159 | The HTML response has an empty `Connection-Allowlist` |
 | A link in the frame stays on the dashboard's origin | The local policy also limits the path to the box. Under another host name every protected route still checks its credential. A used, late or revoked box address shows "Open the file again." in the frame |
 
-What the box cannot stop: a page can carry a hint that makes the browser look up or contact a named computer. That tells this computer that the page was opened, and from which network address. The page's writer can choose the computer's name, but the hint carries nothing from Legion. The owner can still open a link in a new tab, with the browser's menu, the middle button, or Ctrl or Shift and a click. That tab is an ordinary page of that site and gets nothing from Legion.
+The service reads HTML as UTF-8 or as UTF-16 or UTF-32 with a byte-order mark. It sends UTF-8 and shows a message if it cannot decode the file. A polling refresh keeps a running page in place until its file version changes.
+
+In a browser that ignores `Connection-Allowlist`, a page can still send its own content and the browser's internet address through WebRTC, prerender or connection hints. A prerender request can carry cookies for the site it calls. After a click inside the frame, the page can take keyboard focus and ask for text. It can show what was typed or send it in a browser that ignores the header. A page's history entries can also make Back take extra steps. Use the close button to leave the preview. A link opened in a new tab with the browser's controls is an ordinary page of that site.
 
 `legion dashboard --json`, `--text` and `--html` do not list artifacts.
 
@@ -438,7 +442,7 @@ What the box cannot stop: a page can carry a hint that makes the browser look up
 
 **Text.** The Markdown and colour libraries can write HTML themselves, but then the page would insert foreign HTML beside its key. Parts avoid that.
 
-**The box.** A sandbox alone still lets a clicked link move the frame. On the local address the policy names the full box URL. Under another host name the policy uses the browser's own origin with `'self'`. This works with HTTP and HTTPS and uses no proxy headers. Connection hints remain possible as described above.
+**The box.** A sandbox alone still lets a clicked link move the frame. On the local address the dashboard policy names the full box URL. Under another host name it uses the browser's own origin with `'self'`. This works with HTTP and HTTPS and uses no proxy headers.
 
 **The star.** A second key in the same tab would offer no extra protection. The page sends no referrer, so the pin request sets `referrerPolicy: "same-origin"` to send the dashboard's own `Origin` instead of `null`.
 

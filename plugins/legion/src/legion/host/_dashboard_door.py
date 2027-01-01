@@ -121,10 +121,15 @@ VIEW_ROUTES = READ_ROUTES | WRITE_ROUTES
 BOX_ROUTE = "/dashboard/box"
 OPENING_LIMIT = 8
 OPENING_TTL = 30
+BOX_POLICY = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; media-src data:; font-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'self'"
 BOX_HEADERS = FILE_HEADERS | {
-    "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; img-src data:; media-src data:; font-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'self'; sandbox",
+    "Content-Security-Policy": BOX_POLICY + "; sandbox",
     "Referrer-Policy": "no-referrer",
     "X-DNS-Prefetch-Control": "off",
+}
+HTML_BOX_HEADERS = BOX_HEADERS | {
+    "Content-Security-Policy": BOX_POLICY + "; script-src 'unsafe-inline'; sandbox allow-scripts",
+    "Connection-Allowlist": "()",
 }
 
 
@@ -304,7 +309,8 @@ class DashboardDoor:
         if isinstance(reading, Response):
             return reading
         content, media = reading
-        page = Response(content, media_type=media, headers=BOX_HEADERS)
+        headers = HTML_BOX_HEADERS if media == "text/html" else BOX_HEADERS
+        page = Response(content, media_type=media, headers=headers)
         outside = getattr(request.state, "dashboard_outside", False)
         ticket = self.outside_boxes.issue((request.state.dashboard_revision, page)) if outside else self.boxes.issue(page)
         return JSONResponse({"box": ticket}, headers=FILE_HEADERS)
