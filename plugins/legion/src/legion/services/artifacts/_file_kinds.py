@@ -69,7 +69,7 @@ def file_kind(name: str) -> str:
 
 def file_icon(name: str) -> str:
     ending = PurePosixPath(name).suffix.lower()
-    if ending in {".json", ".yaml", ".yml", ".toml", ".py", ".js", ".css", ".sh", ".ps1", ".xml"}:
-        return "code"
+    if ending in {".json", ".yaml", ".yml", ".css", ".js"}:
+        return "yaml" if ending == ".yml" else ending[1:]
     kind = file_kind(name)
-    return {"markdown": "text", "svg": "picture"}.get(kind, kind)
+    return {"markdown": "md", "svg": "image", "picture": "image", "page": "html", "sound": "audio", "video": "video"}.get(kind, "txt")

@@ -1158,14 +1158,40 @@ def test_history_takes_dates_in_either_order_and_a_link_opens_outside_the_week(t
     assert filtered["findResults"][-1]["opened"] is None
 
 
-@pytest.mark.integration
-def test_subscription_box_in_chrome(tmp_path: Path) -> None:
+def chrome_page(tmp_path: Path, page: Path, size: str, **opening: str) -> str:
     chrome = shutil.which("chrome") or shutil.which("google-chrome") or shutil.which("chromium")
     if chrome is None:
         installed = Path(os.environ.get("PROGRAMFILES", "C:/Program Files")) / "Google/Chrome/Application/chrome.exe"
         if not installed.is_file():
             pytest.skip("Chrome is not installed")
         chrome = str(installed)
+    found = subprocess.run(
+        [
+            chrome,
+            "--headless",
+            "--disable-gpu",
+            "--disable-extensions",
+            "--no-first-run",
+            "--no-default-browser-check",
+            "--disable-background-networking",
+            f"--user-data-dir={tmp_path / 'chrome'}",
+            f"--window-size={size}",
+            "--virtual-time-budget=2500",
+            "--dump-dom",
+            page.as_uri() + "#" + urlencode({"code": "sample", **opening}),
+        ],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        timeout=120,
+        check=False,
+    )
+    assert "data-result=" in found.stdout, found.stderr[-1000:]
+    return found.stdout.split("<body", 1)[1].split(">", 1)[0]
+
+
+@pytest.mark.integration
+def test_subscription_box_in_chrome(tmp_path: Path) -> None:
     reading = browser_read(DashboardHome(tmp_path))
     fixture = r"""
 <script>
@@ -1238,30 +1264,60 @@ const changed = check => new Promise(resolve => {
     page = tmp_path / "limits.html"
     shell = PAGE.replace("const limitsInterval = 300000", "const limitsInterval = 100")
     page.write_text(shell.replace('<script nonce="{nonce}">', fixture + '<script nonce="{nonce}">') + checks, "utf-8")
-    found = subprocess.run(
-        [
-            chrome,
-            "--headless",
-            "--disable-gpu",
-            "--disable-extensions",
-            "--no-first-run",
-            "--no-default-browser-check",
-            "--disable-background-networking",
-            f"--user-data-dir={tmp_path / 'chrome'}",
-            "--window-size=1100,850",
-            "--virtual-time-budget=2500",
-            "--dump-dom",
-            page.as_uri() + "#code=sample",
-        ],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        # This test took 10 to 21 s on the hosted Windows runner, 3 s on Linux, and once ran into a limit of 30 s.
-        timeout=120,
-        check=False,
-    )
-    assert "data-result=" in found.stdout, found.stderr[-1000:]
-    body = found.stdout.split("<body", 1)[1].split(">", 1)[0]
+    body = chrome_page(tmp_path, page, "1100,850")
+    assert 'data-result="passed"' in body, body
+
+
+@pytest.mark.integration
+def test_phone_list_filters_and_file_rows_in_chrome(tmp_path: Path) -> None:
+    place = DashboardHome(tmp_path)
+    shop = place.project("shop")
+    pack = artifact(shop, tags=["payment", "research"])
+    for name in ("x" * 130 + ".md", "notes.txt", "data.json", "data.yml", "page.htm", "site.css", "site.js", "photo.svg", "sound.ogg", "video.mp4", "unknown"):
+        (pack / name).write_text("File body", encoding="utf-8")
+    shelf = repo_key(shop) + "/artifacts"
+    fixture = """
+<script>
+window.fetch = async path => new Response(JSON.stringify(path.includes("/file?") ? {parts:["p File body"]} :
+  path.endsWith("/key") ? {key:"sample"} : path.endsWith("/limits") ? {subscriptions:[]} : READING));
+const verify = (ok, message) => { if (!ok) throw new Error(message); };
+</script>
+""".replace("READING", json.dumps(browser_read(place, shelf)))
+    checks = """
+<script>
+{
+const view = document.querySelector("#view");
+const observer = new MutationObserver(() => {
+  if (!view.querySelector(".pack-open")) return;
+  observer.disconnect();
+  try {
+    const filters = view.querySelector(".list-filters");
+    verify(filters.querySelector(".pack-tags"), "tags must follow filters in the same strip");
+    view.querySelector(".pack-open").click();
+    const preview = view.querySelector(".list-preview");
+    const icons = [...preview.querySelectorAll(".file-kind")].map(node => node.classList[2]).sort();
+    verify(icons.join() === "audio,css,html,image,js,json,md,txt,txt,video,yaml", "unexpected file signs: " + icons);
+    const file = [...preview.querySelectorAll(".file-button")].find(node => node.textContent.startsWith("xxx"));
+    verify(file.getBoundingClientRect().height >= 44 && file.scrollWidth <= file.clientWidth, "long file row overflows");
+    file.click();
+    const opened = view.querySelector(".list-preview");
+    verify(opened.querySelector("h2").textContent.length > 130 && opened.scrollWidth === opened.clientWidth, "long file detail does not fit");
+    verify(opened.querySelector(".file-buttons").getBoundingClientRect().height === 0, "file choices are visible in file detail");
+    document.querySelector("#phone-control").click();
+    verify(view.querySelector(".file-buttons").getBoundingClientRect().height > 0, "back did not restore the file choices");
+    document.body.dataset.result = "passed";
+  } catch (error) {
+    document.body.dataset.result = error.message;
+  }
+});
+observer.observe(view, {childList:true,subtree:true});
+}
+</script>
+"""
+    page = tmp_path / "files.html"
+    shell = PAGE.replace("{outside}", "false").replace("<script nonce=", fixture + "<script nonce=", 1)
+    page.write_text(shell + checks, "utf-8")
+    body = chrome_page(tmp_path, page, "500,844", project=shelf)
     assert 'data-result="passed"' in body, body
 
 
@@ -2923,6 +2979,42 @@ def test_a_goal_link_opens_the_detail(tmp_path: Path) -> None:
 
 
 @pytest.mark.integration
+def test_a_phone_milestone_reads_like_its_goal(tmp_path: Path) -> None:
+    place = DashboardHome(tmp_path)
+    shop = place.project("shop", "Spring shop", "Payment")
+    folder = shop / ".legion/state/goals" / GOAL / "milestones" / MILESTONE
+    write_tasks(folder, GOAL, MILESTONE, [("1", "Card form", "active", None)])
+    address = f"{repo_key(shop)}/goals/milestone:{GOAL}/{MILESTONE}"
+    reading = browser_read(place, address)
+    result = opened(tmp_path, hash="#" + urlencode({"code": "fresh", "place": address}), answer=reading, viewport=390)
+    assert result["preview"] == "Payment"
+    assert "Milestone · in work · 0 of 1 task" in result["texts"]
+    assert [name for _, _, name in result["goalParts"] if name] == ["Card form", "Rethink", "Simplify", "Judge", "Reflect", "Close-out"]
+    assert "Part of the goal" in result["texts"]
+
+
+@pytest.mark.parametrize("back", ["arrow", "browser"])
+@pytest.mark.integration
+def test_phone_back_from_the_parent_goal_restores_the_milestone(tmp_path: Path, back: str) -> None:
+    place = DashboardHome(tmp_path)
+    shop = place.project("shop", "Spring shop", "Payment")
+    milestone = f"{repo_key(shop)}/goals/milestone:{GOAL}/{MILESTONE}"
+    goal = f"{repo_key(shop)}/goals/goal:{GOAL}"
+    reading = browser_read(place, milestone)
+    steps = [
+        ("scroll-preview", 120),
+        ("open", "part-of-goal"),
+        ("refresh", browser_read(place, goal)),
+        ("open", "menu") if back == "arrow" else ("back", ""),
+        ("refresh", reading),
+    ]
+    results = opened(tmp_path, hash="#" + urlencode({"code": "fresh", "place": milestone}), answer=reading, viewport=390, findSteps=steps)["findResults"]
+    assert results[2]["preview"] == "Spring shop"
+    assert results[-1]["preview"] == "Payment"
+    assert results[-1]["previewScroll"] == 120
+
+
+@pytest.mark.integration
 def test_a_task_link_stays_in_its_goal_after_the_milestone_finishes(tmp_path: Path) -> None:
     place = DashboardHome(tmp_path)
     shop = place.project("shop", "Spring shop", "Payment")
@@ -3033,7 +3125,7 @@ def test_large_view_returns_to_the_same_list_and_then_closes(tmp_path: Path) -> 
         ("back", "", None),
         ("open", "all", None),
         ("sign-out", "", None),
-        ("resize", 390, "Evidence"),
+        ("resize", 390, ARTIFACT_NAME),
     ],
 )
 def test_leaving_large_view_restores_the_page(tmp_path: Path, action: str, value: str | int, preview: str | None) -> None:

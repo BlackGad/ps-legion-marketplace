@@ -431,7 +431,7 @@ function choose(id, detail = null) {
   menuOpen = false;
   returningTo = undefined;
   clearInlineSpace();
-  if (folded && detail && id !== selection) {
+  if (folded && detail && (addresses.length || id !== selection)) {
     detail.from = {selection, listFilter, rangeDates, addresses:[...addresses], search:packSearch.value,
       main:main.scrollTop, detail:panel.open ? panel.scrollTop : view.querySelector(".list-preview")?.scrollTop,
       focus:document.activeElement.dataset.id};
@@ -1260,12 +1260,20 @@ function workDetail(id) {
   const [goalId, milestoneId] = key.split("/");
   const entry = projectView.goals?.[goalId], roadmap = data.project.roadmap;
   const goal = entry && roadmap.goals.find(item => item.id === goalId);
-  if (kind === "goal") return goal && (() => goalPanel(goal, entry));
+  if (kind === "goal") return goal && (() => folded ? phoneRoadmapDetail(goal, id, projectView.goals_page.preview) : goalPanel(goal, entry));
   const milestone = (goal ? goal.milestones : roadmap.milestones)?.find(item =>
     item.goalId === goalId && item.id === milestoneId && item.status !== "dropped");
-  if (kind === "milestone") return milestone && (() => milestonePanel(goal, milestone));
+  if (kind === "milestone") return milestone && (() => folded ? phoneRoadmapDetail(milestone, id, projectView.goals_page.milestone) : milestonePanel(goal, milestone));
   const task = (milestone?.tasks || roadmap.tasks).find(item => taskKey(item) === id);
   if (task) return () => taskPanel(task, milestone);
+}
+
+function phoneRoadmapDetail(item, id, opened) {
+  const preview = element("div", details, null, "roadmap-detail goal-preview");
+  element("h3", preview, item.title).id = "title";
+  if (opened?.id === id) goalsPreview(preview, opened, id);
+  else element("p", preview, "Loading…", "muted");
+  if (id.startsWith("goal:")) showInGoals(id);
 }
 
 // Undefined means the reading cannot settle this address yet. Null means it is gone.
@@ -1350,11 +1358,15 @@ function renderDetail(previousPreview) {
   return true;
 }
 
-function ownerWords(id) {
+function showInGoals(id) {
   const shelf = data.project.id + "/goals";
   button(details, "show-in-goals", "View in Goals", () => choose("project:" + shelf, {id, place:shelf + "/" + id, source:id}), "work-detail");
+}
+
+function ownerWords(id) {
+  showInGoals(id);
   const words = projectView?.opened_words;
-  if (words?.id !== id || readPlace() !== shelf + "/" + id) return;
+  if (words?.id !== id || readPlace() !== data.project.id + "/goals/" + id) return;
   if (words.error) element("div", details, words.error, "muted");
   else {
     element("div", details, "Your words", "label");
@@ -1462,7 +1474,7 @@ function artifactsView() {
     star.setAttribute("aria-label", "Pin " + pack.title);
     star.setAttribute("aria-pressed", String(pack.pinned));
     return row;
-  });
+  }, tags);
 }
 
 async function pinPack(pack, keyboard) {
@@ -1478,7 +1490,7 @@ async function pinPack(pack, keyboard) {
   }
 }
 
-function fileListPreview(preview, row) {
+function fileListPreview(preview, row, id, heading) {
   const meta = element("p", preview, [row.value, row.date].join(" · "), "muted");
   if (row.usedBy?.length) element("span", meta, " · Used by ");
   row.usedBy?.forEach((user, index) => {
@@ -1500,12 +1512,15 @@ function fileListPreview(preview, row) {
     setNotice(missingItemNotice(chosen));
   }
   fileRows(row.files, preview, file);
-  if (file) showFile(file, preview);
+  if (file) {
+    if (folded) heading.textContent = file.name;
+    showFile(file, preview);
+  }
   else {
     releaseFileCopy(activeFile);
     activeFile?.body.remove();
     activeFile = null;
-    element("p", preview, "Click a file to see it here.", "muted");
+    element("p", preview, "Click a file to see it here.", "muted file-hint");
   }
 }
 
@@ -1517,13 +1532,16 @@ function fileRows(files, parent, selected) {
     const id = "file:" + file.address, source = "detail:" + id, chosen = selected === file;
     const node = button(buttons, source, null, () => {
       setNotice("");
-      if (folded && addresses.length === 1) addresses[0].scroll = parent.scrollTop;
+      if (folded) {
+        addresses[0].scroll = parent.scrollTop;
+        parent.scrollTop = 0;
+      }
       if (chosen) addresses.splice(1);
       else addresses.splice(1, 1, {id, source, title:file.name});
       remember();
       previewScroll = parent.scrollTop;
       drawPanel();
-      find(source)?.focus({preventScroll:true});
+      (folded ? phoneControl : find(source))?.focus({preventScroll:true});
     }, "file-button");
     node.append($("#kind-file-" + file.icon).content.cloneNode(true));
     element("span", node, file.name);
@@ -1677,7 +1695,7 @@ function applyRange() {
   draw();
 }
 
-function listView(page, name, wrap) {
+function listView(page, name, wrap, tags) {
   const rows = page.rows || [], choices = page.filters || [];
   const history = name === "history", searchable = name === "artifacts" || name === "documents";
   const filters = choices.length ? element("div", view, null, "list-filters") : null;
@@ -1697,6 +1715,7 @@ function listView(page, name, wrap) {
     node.setAttribute("aria-pressed", String(filter.id === listFilter));
     if (filter.count != null) element("span", node, filter.count);
   }
+  if (folded && filters && tags) filters.append(tags);
   const kept = searchable && view.querySelector(".list-view");
   const list = kept ? kept.querySelector(".list-rows") : element("div", element("div", view, null, "list-view"), null, "list-rows");
   if (kept) {
@@ -1706,7 +1725,8 @@ function listView(page, name, wrap) {
   }
   if (history && listFilter === "custom") {
     if (rangeEditor.hidden) dateInputs.forEach((input, i) => { input.value = rangeDates[i] ?? page.today; });
-    rangeEditor.before(...[...view.children].filter(child => child !== rangeEditor && child !== packSearch));
+    if (folded) list.parentElement.before(rangeEditor);
+    else rangeEditor.before(...[...view.children].filter(child => child !== rangeEditor && child !== packSearch));
     rangeEditor.hidden = false;
   }
   if (history) list.parentElement.setAttribute("data-history", "");
@@ -1755,7 +1775,7 @@ function listOpening(page, address) {
 }
 
 function goalOpening(page, address) {
-  const opened = page.requested === address.id ? page.preview : null;
+  const opened = page.requested === address.id ? (folded && page.milestone || page.preview) : null;
   if (opened) {
     address.root = opened.id;
     address.source = opened.id;
@@ -1864,7 +1884,7 @@ function drawListPreview(page, render, previousPreview = view.querySelector(".li
   selected?.setAttribute("aria-expanded", "true");
   const preview = body ? old : element("aside", list, null, "list-preview");
   if (style) preview.classList.add(style);
-  const title = row?.title || opened.title;
+  const title = (folded && opened?.title) || row?.title || opened.title;
   if (row?.id === address.id) address.title = title;
   preview.dataset.row = address.id;
   preview.setAttribute("aria-label", title);
@@ -1878,7 +1898,7 @@ function drawListPreview(page, render, previousPreview = view.querySelector(".li
   const heading = element("h2", preview, title);
   heading.onmousedown = event => { if (event.detail > 1) event.preventDefault(); };
   heading.ondblclick = () => setLarge(!scrollBeforeLarge);
-  if (opened) render(preview, opened, address.id);
+  if (opened) render(preview, opened, address.id, heading);
   else element("p", preview, "Loading…", "muted");
   if (body?.parentElement === preview) body.before(...[...preview.children].filter(child => child !== body));
   preview.scrollTop = previewScroll;
@@ -1915,7 +1935,7 @@ function goalsPreview(preview, opened, id) {
     const row = element("div", preview, null, "goal-part " + kind + (inset ? " inset" : "") + (rail ? " rail-" + rail : "") + " " + (tone || state.split(" ")[0]));
     if (key) row.dataset.id = "goal-preview:" + key;
     if (kind === "heading" || kind === "note") {
-      element(kind === "note" ? "p" : title === "Milestones" ? "h4" : "h5", row, title, kind === "note" ? "muted" : "");
+      element(kind === "note" ? "p" : inset || !folded && title !== "Milestones" ? "h5" : "h4", row, title, kind === "note" ? "muted" : "");
       continue;
     }
     element("i", row).setAttribute("aria-hidden", "true");
@@ -1933,6 +1953,19 @@ function goalsPreview(preview, opened, id) {
   }
   const packs = opened.pack_keys.flatMap(itemPacks);
   packLinks([...new Map(packs.map(pack => [pack.address, pack])).values()], preview);
+  if (folded && opened.kind === "Milestone") {
+    const goalId = id.slice("milestone:".length).split("/")[0];
+    const goal = data.project.roadmap.goals.find(item => item.id === goalId);
+    if (goal) {
+      const shelf = data.project.id + "/goals", key = "goal:" + goalId;
+      const link = button(preview, "part-of-goal", null,
+        () => choose("project:" + shelf, {id:key, source:key, place:shelf + "/" + key}), "goal-link");
+      const text = element("span", link);
+      element("small", text, "Part of the goal");
+      element("b", text, goal.title);
+      element("i", link, "›").setAttribute("aria-hidden", "true");
+    }
+  }
 }
 
 function pageView(group, page) {
@@ -2360,7 +2393,7 @@ function drawPhoneBar() {
   const group = [...data.projects, ...data.guardians].find(owner => groupId(owner) === id);
   const address = addresses.at(-1);
   const kind = address?.id.split(":")[0];
-  const title = pageNames[page] || detailNames[kind] || (group ? "Overview" : "All work");
+  const title = kind === "milestone" ? "Milestone" : pageNames[page] || detailNames[kind] || (group ? "Overview" : "All work");
   phoneBar.dataset.mode = menuOpen ? "close" : address ? "back" : "menu";
   phoneControl.setAttribute("aria-label", menuOpen ? "Close menu" : address ? "Back" : "Open menu");
   if (address) phoneControl.removeAttribute("aria-expanded");
@@ -2437,6 +2470,7 @@ function draw(keepInlinePosition = false) {
   const anchorTop = anchor && anchor.getBoundingClientRect().top;
   const beforeLarge = scrollBeforeLarge;
   const previousPreview = view.querySelector(".list-preview");
+  const previousFilters = folded ? view.querySelector(".list-filters") : null;
   const accountsScroll = view.querySelector(".limits-place")?.querySelector(".pop .accs")?.scrollTop ?? 0;
   const fileLayout = previousPreview && activeFile?.scroller === previousPreview ? previousPreview.parentElement : null;
   previewScroll = previousPreview?.scrollTop ?? previewScroll;
@@ -2467,6 +2501,16 @@ function draw(keepInlinePosition = false) {
     pageView(group, page);
   } else if (group) focusView(group);
   else allWork(accountsScroll);
+  const filters = folded && view.querySelector(".list-filters");
+  if (filters) {
+    filters.scrollLeft = previousFilters?.scrollLeft ?? 0;
+    const selected = find("filter:" + listFilter);
+    if (selected && previousFilters?.querySelector('[aria-pressed="true"]')?.dataset.id !== selected.dataset.id) {
+      const offset = selected.offsetLeft - filters.scrollLeft;
+      if (offset < 0) filters.scrollLeft += offset;
+      else filters.scrollLeft += Math.max(0, offset + selected.offsetWidth - filters.clientWidth);
+    }
+  }
   if (!drawPanel(previousPreview)) focus = selection;
   if (focus && !dateInputs.includes(document.activeElement) && (focus !== "pack-search" || packSearch.hidden)) {
     let node = find(focus === "pack-search" ? selection : focus);
