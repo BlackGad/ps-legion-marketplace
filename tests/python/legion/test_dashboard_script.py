@@ -2509,7 +2509,12 @@ def test_nothing_is_fetched_before_a_file_is_opened(tmp_path: Path, name: str, t
     assert node["tag"] == tag
     if tag == "iframe":
         assert node["src"] == "/dashboard/box?page=" + box
-        assert node["attributes"]["sandbox"] == ""
+        assert node["attributes"]["sandbox"] == "allow-scripts"
+        reloaded = opened(tmp_path, stored=result["stored"][TAB], answer=answer, box=box)
+        assert reloaded["preview"] == "Evidence"
+        assert reloaded["selectedFile"] is None
+        assert reloaded["fileRows"] == ["file-button"]
+        assert not any(path.startswith("/dashboard/file") for path, _ in reloaded["requests"])
     elif name.endswith(".svg"):
         assert node["src"] == "/dashboard/box?page=" + box
     else:
@@ -2725,6 +2730,35 @@ def test_a_task_link_stays_in_its_goal_after_the_milestone_finishes(tmp_path: Pa
     assert result["opened"] == f"goal:{GOAL}"
     assert [name for key, _, name in result["goalParts"] if key == f"goal-preview:{task}"] == ["Card form"]
     assert result["notice"] == ""
+
+
+@pytest.mark.integration
+def test_html_frame_is_only_reloaded_when_the_file_changes(tmp_path: Path) -> None:
+    place, source, address, _, steps = artifact_page(tmp_path)
+    html = source.rename(source.with_suffix(".html"))
+    file = f"{address}/{PACK}/{html.name}"
+    before = browser_read(place, address)
+    html.write_text("<p>A new version</p>", encoding="utf-8")
+    after = browser_read(place, address)
+    result = opened(
+        tmp_path,
+        answer=before,
+        stored=steps["stored"],
+        box="dt-" + "a" * 64,
+        click=(steps["click"][0], f"detail:file:{file}"),
+        findSteps=[
+            ("open", "large-view"),
+            ("refresh", before),
+            ("open", "large-view"),
+            ("refresh", before),
+            ("refresh", after),
+        ],
+    )
+    assert [step["large"] for step in result["findResults"]] == [True, True, False, False, False]
+    assert all(step["preview"] == "Evidence" and step["file"] == file for step in result["findResults"])
+    route = "/dashboard/file?" + urlencode({"place": file})
+    assert [path for path, _ in result["requests"] if path == route] == [route, route]
+    assert [step["requests"] for step in result["findResults"]] == [0, 1, 0, 1, 2]
 
 
 @pytest.mark.integration
