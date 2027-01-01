@@ -33,8 +33,8 @@ class InboxDoor:
     queue: Queue
 
     def mount(self, app: FastAPI) -> None:
-        app.add_api_route("/post/owner/inbox", self.owner_inbox, methods=["POST"], response_model=None)
-        app.add_api_route("/post/guardian/inbox", self.guardian_inbox, methods=["POST"], response_model=None)
+        app.add_api_route("/post/owner/inbox", self.owner_inbox, methods=["POST"], response_model=None, include_in_schema=False)
+        app.add_api_route("/post/guardian/inbox", self.guardian_inbox, methods=["POST"], response_model=None, include_in_schema=False)
 
     async def owner_inbox(self, request: Request) -> InboxListing | InboxLetter | InboxChanged | ExpiringLetters | PostFile:
         return await self._inbox_request(request, owner=True)

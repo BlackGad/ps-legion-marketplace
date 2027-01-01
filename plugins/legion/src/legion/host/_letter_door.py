@@ -68,18 +68,18 @@ class LetterDoor:
     attention: Callable[[], InboxAttention]
 
     def mount(self, app: FastAPI) -> None:
-        app.add_api_route("/post/filters", self.filters, methods=["POST"])
-        app.add_api_route("/post/messages", self.submit_message, methods=["POST"])
-        app.add_api_route("/post/summary", self.summary, methods=["POST"])
-        app.add_api_route(_LETTERS, self.submit, methods=["POST"])
-        app.add_api_route(_LETTERS, self.waiting, methods=["GET"])
-        app.add_api_route(f"{_LETTERS}/{{letter_id}}", self.fetch, methods=["GET"])
-        app.add_api_route(f"{_LETTERS}/{{letter_id}}/files/{{part_id}}", self.download, methods=["GET"])
-        app.add_api_route(f"{_LETTERS}/{{letter_id}}/take", self.take, methods=["POST"])
-        app.add_api_route(f"{_LETTERS}/{{letter_id}}/put-back", self.put_back, methods=["POST"])
-        app.add_api_route(f"{_LETTERS}/{{letter_id}}/done", self.finish, methods=["POST"])
-        app.add_api_route(f"{_LETTERS}/{{letter_id}}/order", self.order, methods=["POST"])
-        app.add_api_route(f"{_LETTERS}/{{letter_id}}/emoji", self.react, methods=["POST"], status_code=204, response_class=Response)
+        app.add_api_route("/post/filters", self.filters, methods=["POST"], include_in_schema=False)
+        app.add_api_route("/post/messages", self.submit_message, methods=["POST"], include_in_schema=False)
+        app.add_api_route("/post/summary", self.summary, methods=["POST"], include_in_schema=False)
+        app.add_api_route(_LETTERS, self.submit, methods=["POST"], include_in_schema=False)
+        app.add_api_route(_LETTERS, self.waiting, methods=["GET"], include_in_schema=False)
+        app.add_api_route(f"{_LETTERS}/{{letter_id}}", self.fetch, methods=["GET"], include_in_schema=False)
+        app.add_api_route(f"{_LETTERS}/{{letter_id}}/files/{{part_id}}", self.download, methods=["GET"], include_in_schema=False)
+        app.add_api_route(f"{_LETTERS}/{{letter_id}}/take", self.take, methods=["POST"], include_in_schema=False)
+        app.add_api_route(f"{_LETTERS}/{{letter_id}}/put-back", self.put_back, methods=["POST"], include_in_schema=False)
+        app.add_api_route(f"{_LETTERS}/{{letter_id}}/done", self.finish, methods=["POST"], include_in_schema=False)
+        app.add_api_route(f"{_LETTERS}/{{letter_id}}/order", self.order, methods=["POST"], include_in_schema=False)
+        app.add_api_route(f"{_LETTERS}/{{letter_id}}/emoji", self.react, methods=["POST"], status_code=204, response_class=Response, include_in_schema=False)
 
     def verify(self, request: Request) -> GuardianLaunch:
         values = request.headers.getlist("Legion-Call-Id")

@@ -165,7 +165,7 @@ async function renderDiagram(id, source, bearer) {
   try {
     if (key !== bearer) return;
     if (!diagramFrame) {
-      const reply = await request("/dashboard/diagram", bearer);
+      const reply = await request("/dashboard/diagram", bearer, {method:"POST", referrerPolicy:"same-origin"});
       const {box} = await reply.json();
       if (!reply.ok || !/^dt-[0-9a-f]{64}$/.test(box) || key !== bearer) return;
       const frame = document.createElement("iframe");
@@ -1059,14 +1059,14 @@ async function sendAnswer(need, number) {
   draw();
   let reply;
   try {
-    const fields = new URLSearchParams({need:need.id, answer:String(number), confirmed:need.confirmed});
-    reply = await request("/dashboard/answer?" + fields, key, {method:"POST", referrerPolicy:"same-origin"});
+    const body = JSON.stringify({need:need.id, answer:number, confirmed:need.confirmed});
+    reply = await request("/dashboard/answer", key, {method:"POST", referrerPolicy:"same-origin", body});
     if (opening !== attempt) return;
     if (reply.status === 404) replacedAnswers.set(need, seen);
     else if (reply.status === 409) {
       const first = await reply.json();
       if (opening !== attempt) return;
-      answerNotice = {need, refused:true, text:"Another answer was sent first. Nothing more was sent. ✓ " + first.answer};
+      answerNotice = {need, refused:true, text:first.detail};
     } else if (reply.status !== 204) throw new Error();
   } catch {
     const unknown = !reply || (outside && reply.status >= 500 && reply.status < 600);
@@ -1161,11 +1161,9 @@ async function readLetter(id) {
   try {
     const reply = await request("/dashboard/letter?" + new URLSearchParams({id}), key);
     if (reply.status === 404) return {problem:"This letter is gone."};
-    if (reply.ok) {
-      const result = await reply.json();
-      if (typeof result.text === "string") return result;
-      if (result.problem) return {problem:result.problem};
-    }
+    const result = await reply.json();
+    if (typeof result.text === "string") return result;
+    if (result.detail) return {problem:result.detail};
   } catch {
     // A connection or response failure leaves the beginning available.
   }
@@ -1571,9 +1569,9 @@ function artifactsView() {
 }
 
 async function pinPack(pack, keyboard) {
-  const query = new URLSearchParams({place:pack.address, pinned:String(!pack.pinned)});
+  const body = JSON.stringify({place:pack.address, pinned:!pack.pinned});
   try {
-    const reply = await request("/dashboard/pin?" + query, key, {method:"POST", referrerPolicy:"same-origin"});
+    const reply = await request("/dashboard/pin", key, {method:"POST", referrerPolicy:"same-origin", body});
     if (reply.status !== 204) throw new Error();
     setNotice("");
     pinFocus = keyboard ? "pin:" + pack.address : null;
@@ -1672,6 +1670,14 @@ async function readFile(file) {
   try {
     const reply = await request("/dashboard/file?" + new URLSearchParams({place:file.address}), key);
     if (activeFile !== file) return;
+    // Too large or not text: the answer says why. Any other failure reads as unreadable.
+    if (reply.status === 413 || reply.status === 415) {
+      const {detail} = await reply.json();
+      if (activeFile !== file) return;
+      replaceFile(file, {problem:detail});
+      file.shown = false;
+      return;
+    }
     if (!reply.ok) throw new Error();
     const tag = {picture:"img", sound:"audio", video:"video"}[file.kind];
     if (tag && /^(image|audio|video)\//.test(reply.headers?.get("Content-Type") || "")) {
@@ -1695,10 +1701,6 @@ async function readFile(file) {
     }
     const answer = await reply.json();
     if (activeFile !== file) return;
-    if (answer.problem === fileReadProblem && file.shown) {
-      file.retry = true;
-      return;
-    }
     if (["page", "svg"].includes(file.kind) && /^dt-[0-9a-f]{64}$/.test(answer.box)) {
       const node = document.createElement(file.kind === "svg" ? "img" : "iframe");
       if (file.kind === "svg") {
@@ -2637,11 +2639,12 @@ function draw(keepInlinePosition = false) {
 
 async function request(path, bearer, options = {}) {
   const opening = attempt;
-  const reply = await fetch(path, {headers:{Authorization:"Bearer " + bearer}, mode:"same-origin", credentials:"omit", redirect:"error", signal:AbortSignal.timeout(15000), ...options});
+  const headers = {Authorization:"Bearer " + bearer, ...(options.body && {"Content-Type":"application/json"})};
+  const reply = await fetch(path, {headers, mode:"same-origin", credentials:"omit", redirect:"error", signal:AbortSignal.timeout(15000), ...options});
   if (outside && opening === attempt) {
     if (reply.status === 401) endSignIn(wrongToken);
     // A failed answer reads again to resolve its result and check the token store.
-    if (options.method !== "POST" && reply.status === 503 && reply.headers.get("Legion-Token-Store") === "unavailable") endSignIn(unreadableTokens, true);
+    if (path !== "/dashboard/answer" && reply.status === 503 && reply.headers.get("Legion-Token-Store") === "unavailable") endSignIn(unreadableTokens, true);
   }
   return reply;
 }
@@ -2854,7 +2857,7 @@ async function openView() {
   let tab = asked ? null : recall();
   if (asked) {
     try {
-      const reply = await request("/dashboard/key", code);
+      const reply = await request("/dashboard/key", code, {method:"POST", referrerPolicy:"same-origin"});
       if (!reply.ok) return;
       const grant = await reply.json();
       if (current !== attempt) return;

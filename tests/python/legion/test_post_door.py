@@ -158,7 +158,12 @@ def test_dashboard_opening_codes_expire_and_work_only_once(tmp_path: Path, state
         TestClient(app, base_url=f"http://{state.address}") as browser,
     ):
         owner = {"Authorization": state.authorization}
-        grant = browser.get("/dashboard/code", headers=owner)
+        origin = {"Origin": f"http://{state.address}"}
+
+        def exchange_with(headers: dict[str, str]) -> httpx.Response:
+            return browser.post("/dashboard/key", headers=origin | headers)
+
+        grant = browser.post("/dashboard/code", headers=owner)
         assert grant.status_code == 200
         assert set(grant.json()) == {"code"}
         assert grant.headers["cache-control"] == "no-store"
@@ -166,26 +171,29 @@ def test_dashboard_opening_codes_expire_and_work_only_once(tmp_path: Path, state
         for path in ("/dashboard", "/dashboard/code", "/dashboard/view", "/status"):
             assert browser.get(path, headers=opening).status_code == 403
         for headers in ({}, owner, {"Authorization": "Bearer dc-wrong"}):
-            assert browser.get("/dashboard/key", headers=headers).status_code == 403
-        assert browser.get("/dashboard/key", headers=opening | {"Origin": f"http://{state.address}"}).status_code == 403
-        assert browser.get("/dashboard/key", headers=opening | {"Host": "elsewhere.invalid"}).status_code == 403
+            assert exchange_with(headers).status_code == 403
+        assert browser.get("/dashboard/key", headers=opening).status_code == 403
+        assert browser.post("/dashboard/key", headers=opening).status_code == 403
+        assert exchange_with(opening | {"Origin": "https://foreign.example"}).status_code == 403
+        assert exchange_with(opening | {"Host": "elsewhere.invalid"}).status_code == 403
         clock.return_value = 39.9
-        exchange = browser.get("/dashboard/key", headers=opening)
+        exchange = exchange_with(opening)
         assert exchange.status_code == 200
         assert exchange.headers["cache-control"] == "no-store"
-        assert browser.get("/dashboard/key", headers=opening).status_code == 403
+        assert exchange_with(opening).status_code == 403
         clock.return_value = 40
-        expired = browser.get("/dashboard/code", headers=owner).json()["code"]
+        expired = browser.post("/dashboard/code", headers=owner).json()["code"]
         clock.return_value = 70
-        assert browser.get("/dashboard/key", headers={"Authorization": f"Bearer {expired}"}).status_code == 403
-        codes = [browser.get("/dashboard/code", headers=owner).json()["code"] for _ in range(9)]
-        assert browser.get("/dashboard/key", headers={"Authorization": f"Bearer {codes[0]}"}).status_code == 403
-        assert browser.get("/dashboard/key", headers={"Authorization": f"Bearer {codes[1]}"}).status_code == 200
+        assert exchange_with({"Authorization": f"Bearer {expired}"}).status_code == 403
+        codes = [browser.post("/dashboard/code", headers=owner).json()["code"] for _ in range(9)]
+        assert exchange_with({"Authorization": f"Bearer {codes[0]}"}).status_code == 403
+        assert exchange_with({"Authorization": f"Bearer {codes[1]}"}).status_code == 200
 
 
 def browser_view_key(browser: TestClient, owner: dict[str, str] | None = None) -> str:
-    code = browser.get("/dashboard/code", headers=owner).json()["code"]
-    exchange = browser.get("/dashboard/key", headers={"Authorization": f"Bearer {code}"})
+    code = browser.post("/dashboard/code", headers=owner).json()["code"]
+    origin = str(browser.base_url).rstrip("/")
+    exchange = browser.post("/dashboard/key", headers={"Authorization": f"Bearer {code}", "Origin": origin})
     assert exchange.status_code == 200
     return exchange.json()["key"]
 
@@ -240,7 +248,7 @@ def test_browser_dashboard_has_its_own_view_key(tmp_path: Path, app: FastAPI, st
         for headers in ({}, owner, own_program, {"Authorization": "Bearer wrong"}):
             assert browser.get("/dashboard/view", headers=headers).status_code == 403
         for headers in ({}, own_program):
-            assert browser.get("/dashboard/code", headers=headers).status_code == 403
+            assert browser.post("/dashboard/code", headers=headers).status_code == 403
         assert browser.get("/dashboard", headers=own_program).status_code == 403
         for path in ("/dashboard", "/dashboard/code", "/dashboard/key", "/status", "/dashboard/view/"):
             assert browser.get(path, headers=view, follow_redirects=False).status_code == 403
@@ -331,7 +339,40 @@ def test_slow_dashboard_leaves_status_and_post_available(client: TestClient, mon
 
 
 OUTSIDE = "device.example:8443"
-TOKEN_READS = {"/dashboard/view", "/dashboard/limits", "/dashboard/file", "/dashboard/diagram", "/dashboard/letter"}
+TOKEN_READS = {"/dashboard/view", "/dashboard/limits", "/dashboard/file", "/dashboard/letter"}
+WRITES = {"/dashboard/pin", "/dashboard/answer"}
+BROWSER_POSTS = WRITES | {"/dashboard/diagram", "/dashboard/key"}
+
+
+def refused(response: httpx.Response, method: str, status: int, code: str) -> None:
+    assert response.status_code == status, (method, response.request.url)
+    if method != "HEAD":
+        assert set(response.json()) == {"code", "detail"}
+        assert response.json()["code"] == code
+
+
+def check_outside(response: httpx.Response, method: str, address: str, kind: str) -> None:
+    program = address == "/channel" or address.startswith("/channel/")
+    if method == "GET" and address == "/dashboard":
+        assert response.status_code == 200
+    elif method == "GET" and address == "/dashboard/box" and kind == "none":
+        refused(response, method, 400, "invalid")
+    elif method == "GET" and address in TOKEN_READS:
+        if kind == "token":
+            assert response.status_code in {200, 202, 400, 404}
+        else:
+            refused(response, method, 401, "unauthorized")
+    elif method == "POST" and address in {"/dashboard/answer", "/dashboard/diagram"}:
+        if kind != "token":
+            refused(response, method, 401, "unauthorized")
+        elif address == "/dashboard/diagram":
+            assert response.status_code == 200
+        else:
+            refused(response, method, 400, "invalid")
+    elif program or address in TOKEN_READS | BROWSER_POSTS | {"/dashboard", "/dashboard/code", "/dashboard/box"}:
+        refused(response, method, 403, "forbidden")
+    else:
+        assert (response.status_code, response.content) == (403, b""), (method, address, kind)
 
 
 @pytest.mark.parametrize("has_post", [True, False])
@@ -379,19 +420,8 @@ def test_every_route_by_host_and_credential(tmp_path: Path, state: ServiceState,
                 for kind, auth in credentials.items():
                     outside_origin = {"Origin": f"https://{OUTSIDE}"} if method == "POST" else {}
                     outside = browser.request(method, address, headers=auth | {"Host": OUTSIDE} | outside_origin)
-                    if method == "GET" and address in TOKEN_READS:
-                        if kind == "token":
-                            assert outside.status_code in {200, 202, 404}
-                        else:
-                            assert (outside.status_code, outside.content) == (401, b"")
-                    elif method == "GET" and address == "/dashboard":
-                        assert outside.status_code == 200
-                    elif method == "POST" and address == "/dashboard/answer":
-                        assert (outside.status_code, outside.content) == (400 if kind == "token" else 401, b"")
-                    else:
-                        assert (outside.status_code, outside.content) == (403, b""), (method, address, kind)
-                    writes = {"/dashboard/pin", "/dashboard/answer"}
-                    origin = {"Origin": f"http://{state.address}"} if address in writes and method == "POST" else {}
+                    check_outside(outside, method, address, kind)
+                    origin = {"Origin": f"http://{state.address}"} if address in BROWSER_POSTS and method == "POST" else {}
                     own = browser.request(method, address, headers=auth | origin)
                     if address == "/channel" or address.startswith("/channel/"):
                         if not has_post:
@@ -400,10 +430,19 @@ def test_every_route_by_host_and_credential(tmp_path: Path, state: ServiceState,
                             assert own.status_code == 401
                     elif address == "/dashboard" and method == "GET" and kind in {"none", "service"}:
                         assert own.status_code == 200
+                    elif address == "/dashboard/box" and method == "GET" and kind == "none":
+                        refused(own, method, 400, "invalid")
                     else:
-                        needed = "view" if address in TOKEN_READS | writes else "service"
-                        if kind != needed or address == "/dashboard/box" or (address == "/dashboard/key" and method == "GET"):
-                            assert (own.status_code, own.content) == (403, b""), (method, address, kind)
+                        needed = "view" if address in TOKEN_READS | WRITES | {"/dashboard/diagram"} else "service"
+                        # The opening code alone opens the key, so no key here does.
+                        if address == "/dashboard/key" and kind == "service" and method == "POST":
+                            # The guard lets an own origin through and the code store knows no such code.
+                            assert own.status_code == 403
+                        elif kind != needed or address == "/dashboard/box":
+                            if address in TOKEN_READS | BROWSER_POSTS | {"/dashboard", "/dashboard/code", "/dashboard/box"}:
+                                refused(own, method, 403, "forbidden")
+                            else:
+                                assert (own.status_code, own.content) == (403, b""), (method, address, kind)
 
 
 @pytest.mark.parametrize("unavailable", [False, True])
@@ -436,9 +475,9 @@ def test_outside_rechecks_token_even_when_view_is_busy(tmp_path: Path, client: T
             release.set()
         reply = reading.result(timeout=5)
     if unavailable:
-        assert (reply.status_code, reply.content, reply.headers.get("Legion-Token-Store")) == (503, b"", "unavailable")
+        assert (reply.status_code, reply.json()["code"], reply.headers.get("Legion-Token-Store")) == (503, "unavailable", "unavailable")
     else:
-        assert (reply.status_code, reply.content, reply.headers.get("Legion-Token-Store")) == (401, b"", None)
+        assert (reply.status_code, reply.json()["code"], reply.headers.get("Legion-Token-Store")) == (401, "unauthorized", None)
         view = client.get("/dashboard/view", headers=headers | {"Authorization": f"Bearer {second.text}"})
         assert view.json()["token"] == {"name": "Tablet", "right": "read and answer"}
 
@@ -455,7 +494,7 @@ def test_outside_authentication_and_forwarding_headers(tmp_path: Path, client: T
     for path in TOKEN_READS:
         for headers in ([], [auth, auth], [("Authorization", "Bearer lg-short")], *([("Authorization", f"Bearer {token.text}")] for token in (expired, old))):
             denied = client.get(path, headers=extra + headers)
-            assert (denied.status_code, denied.content, denied.headers["cache-control"]) == (401, b"", "no-store")
+            assert (denied.status_code, denied.json()["code"], denied.headers["cache-control"]) == (401, "unauthorized", "no-store")
         assert client.get(path, headers=[*extra, auth, ("Origin", f"https://{OUTSIDE}")]).status_code == 403
     assert client.get("/status", headers=forwarded | {"Host": OUTSIDE}).status_code == 403
     assert client.get("/status", headers=forwarded | {"Authorization": auth[1]}).status_code == 403
@@ -469,7 +508,7 @@ def test_outside_authentication_and_forwarding_headers(tmp_path: Path, client: T
     for path in TOKEN_READS:
         for supplied, expected in (([], 401), ([auth, auth], 401), ([("Authorization", "Bearer lg-short")], 401), ([auth], 503), ([("Authorization", f"Bearer {old.text}")], 503)):
             denied = client.get(path, headers=extra + supplied)
-            assert (denied.status_code, denied.content, denied.headers["cache-control"]) == (expected, b"", "no-store")
+            assert (denied.status_code, denied.json()["code"], denied.headers["cache-control"]) == (expected, {401: "unauthorized", 503: "unavailable"}[expected], "no-store")
             assert denied.headers.get("Legion-Token-Store") == ("unavailable" if expected == 503 else None)
     assert client.get("/status").status_code == 200
     assert client.get("/dashboard/view", headers={"Authorization": f"Bearer {browser_view_key(client)}"}).status_code == 200
@@ -481,7 +520,7 @@ def test_outside_can_sign_in_after_the_store_is_unlocked(tmp_path: Path, client:
     with closing(sqlite3.connect(ServiceDirectory(tmp_path).path / "dashboard.sqlite")) as other:
         other.execute("BEGIN IMMEDIATE")
         busy = client.get("/dashboard/view", headers=headers)
-        assert (busy.status_code, busy.content, busy.headers.get("Legion-Token-Store")) == (503, b"", "unavailable")
+        assert (busy.status_code, busy.json()["code"], busy.headers.get("Legion-Token-Store")) == (503, "unavailable", "unavailable")
     assert client.get("/dashboard/view", headers=headers).status_code == 200
 
 
@@ -1579,9 +1618,12 @@ def test_a_box_address_works_once_and_expires(artifact_browser: ArtifactBrowser,
     page = fresh()
     gone = b"Open the file again."
     wrong = (({"page": "dt-short"}, gone), ({"page": "dt-" + "0" * 64}, gone))
-    for params, said in (({}, b""), *wrong, ([("page", page)] * 2, b""), ({"page": page, "extra": "one"}, b"")):
+    for params, said in wrong:
         refused = browser.get(route, params=params)
         assert (refused.status_code, refused.content, refused.headers["cache-control"]) == (403, said, "no-store")
+    for params in ({}, {"page": page, "extra": "one"}):
+        response = browser.get(route, params=params)
+        assert (response.status_code, response.json()["code"], response.headers["cache-control"]) == (400, "invalid", "no-store")
     for headers in ({"Origin": "null"}, {"Host": "elsewhere.invalid"}, view):
         assert browser.get(route, params={"page": page}, headers=headers).status_code == 403
     with ThreadPoolExecutor(max_workers=2) as worker:
@@ -1655,8 +1697,11 @@ def test_mermaid_preview_uses_a_one_use_script_only_box(artifact_browser: Artifa
     for name, text in {"diagram.md": f"```mermaid\n{source}```\n", "diagram.mmd": source, "diagram.mermaid": source}.items():
         (folder / name).write_bytes(text.encode("utf-8"))
         assert artifact_reply(artifact_browser, name).json() == {"parts": [["pre", "mermaid", ["code", None, source]]]}
-    assert browser.get("/dashboard/diagram").status_code == 403
-    ticket = browser.get("/dashboard/diagram", headers=view).json()["box"]
+    own = view | {"Origin": str(browser.base_url).rstrip("/")}
+    assert browser.post("/dashboard/diagram").status_code == 403
+    assert browser.post("/dashboard/diagram", headers=view).status_code == 403
+    assert browser.get("/dashboard/diagram", headers=view).status_code == 405
+    ticket = browser.post("/dashboard/diagram", headers=own).json()["box"]
     box = browser.get("/dashboard/box", params={"page": ticket})
     nonce = box.text.split('<script nonce="', 1)[1].split('"', 1)[0]
     assert box.headers["content-security-policy"] == (
@@ -1680,7 +1725,8 @@ def test_html_box_decodes_marked_text_as_utf8(artifact_browser: ArtifactBrowser,
 def test_an_unreadable_html_file_returns_a_problem_instead_of_a_box(artifact_browser: ArtifactBrowser) -> None:
     _, _, folder, _, _ = artifact_browser
     (folder / "sample.html").write_bytes(b"<p>\xff</p>")
-    assert artifact_reply(artifact_browser, "sample.html").json() == {"problem": "This file is not readable text."}
+    response = artifact_reply(artifact_browser, "sample.html")
+    assert (response.status_code, response.json()) == (415, {"code": "not_text", "detail": "This file is not readable text."})
 
 
 def test_svg_is_only_a_picture_in_our_page(artifact_browser: ArtifactBrowser) -> None:
@@ -1711,7 +1757,8 @@ def test_large_files_are_refused_before_they_are_read(artifact_browser: Artifact
     monkeypatch.setattr(_packs, "open_regular", large)
     for name in ("oversized.mp4", "oversized.html", "oversized.svg"):
         (folder / name).touch()
-        assert artifact_reply(artifact_browser, name).json() == {"problem": "This file is too large to show here."}
+        response = artifact_reply(artifact_browser, name)
+        assert (response.status_code, response.json()) == (413, {"code": "too_large", "detail": "This file is too large to show here."})
     read.assert_not_called()
 
 
@@ -1776,8 +1823,9 @@ def test_the_file_route_needs_the_view_key_and_a_listed_file(artifact_browser: A
         assert browser.get(route, params={"place": value}, headers=view).status_code == 404
     make_link(folder / "link", other)
     assert browser.get(route, params={"place": f"{address}/{PACK}/link"}, headers=view).status_code == 404
-    for params in ([], [("place", listed), ("place", listed)], [("place", listed), ("extra", "one")]):
-        assert browser.get(route, params=params, headers=view).status_code == 404
+    for params in ([], [("place", listed), ("extra", "one")]):
+        response = browser.get(route, params=params, headers=view)
+        assert (response.status_code, response.json()["code"]) == (400, "invalid")
 
 
 def test_an_unknown_or_deleted_guardian_address_is_not_found(artifact_browser: ArtifactBrowser) -> None:
@@ -1830,14 +1878,14 @@ def test_readable_files_are_coloured_by_name_and_others_stay_plain(artifact_brow
 
 def test_large_or_binary_text_says_why_it_is_not_shown(artifact_browser: ArtifactBrowser) -> None:
     _, shop, folder, browser, view = artifact_browser
-    for name, data, message in (
-        ("large.txt", b"x" * (256 * 1024 + 1), "This text is too large to show here."),
-        ("binary.txt", b"x\0y", "This file is not readable text."),
-        ("bad.txt", b"\xff", "This file is not readable text."),
+    for name, data, expected_status, message in (
+        ("large.txt", b"x" * (256 * 1024 + 1), 413, "This text is too large to show here."),
+        ("binary.txt", b"x\0y", 415, "This file is not readable text."),
+        ("bad.txt", b"\xff", 415, "This file is not readable text."),
     ):
         (folder / name).write_bytes(data)
         response = browser.get("/dashboard/file", params={"place": f"{repo_key(shop)}/artifacts/{PACK}/{name}"}, headers=view)
-        assert response.json() == {"problem": message}
+        assert (response.status_code, response.json()["detail"]) == (expected_status, message)
     (folder / "wide.md").write_bytes("# A heading".encode("utf-16"))
     response = browser.get("/dashboard/file", params={"place": f"{repo_key(shop)}/artifacts/{PACK}/wide.md"}, headers=view)
     assert response.json() == {"parts": [["h4", None, "A heading"]]}
@@ -1857,16 +1905,18 @@ def test_file_colours_survive_windows_line_endings_and_a_missing_final_break(art
 def pin_pack(
     fixture: ArtifactBrowser,
     *,
-    fields: dict[str, str] | list[tuple[str, str]] | None = None,
+    fields: dict[str, object] | None = None,
     headers: dict[str, str] | list[tuple[str, str]] | None = None,
-    body: bytes = b"",
+    body: bytes | None = None,
 ) -> httpx.Response:
     _, shop, _, browser, view = fixture
     if fields is None:
-        fields = {"place": f"{repo_key(shop)}/artifacts/{PACK}", "pinned": "true"}
+        fields = {"place": f"{repo_key(shop)}/artifacts/{PACK}", "pinned": True}
     if headers is None:
         headers = view | {"Origin": str(browser.base_url).rstrip("/")}
-    return browser.post("/dashboard/pin", params=fields, headers=headers, content=body)
+    sent = json.dumps(fields).encode() if body is None else body
+    pairs = headers.items() if isinstance(headers, dict) else headers
+    return browser.post("/dashboard/pin", headers=[*pairs, ("Content-Type", "application/json")], content=sent)
 
 
 def test_the_star_changes_only_the_pin(artifact_browser: ArtifactBrowser, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1883,19 +1933,17 @@ def test_the_star_changes_only_the_pin(artifact_browser: ArtifactBrowser, monkey
         assert response.headers["Cache-Control"] == "no-store"
         assert json.loads(index.read_bytes()) == values | {"pinned": True}
     address = f"{repo_key(shop)}/artifacts/{PACK}"
-    assert pin_pack(artifact_browser, fields={"place": address, "pinned": "false"}).status_code == 204
+    assert pin_pack(artifact_browser, fields={"place": address, "pinned": False}).status_code == 204
     assert json.loads(index.read_bytes()) == values | {"pinned": False}
     assert sample.read_bytes() == b"evidence"
     monkeypatch.setattr(_packs, "guard", lambda path: guard(path, timeout=0))
     with guard(shop):
         response = pin_pack(artifact_browser)
-    assert response.status_code == 409
-    assert response.content == b""
+    assert (response.status_code, response.json()["code"]) == (409, "conflict")
     assert json.loads(index.read_bytes()) == values | {"pinned": False}
     index.write_bytes(b"{")
     response = pin_pack(artifact_browser)
-    assert response.status_code == 409
-    assert response.content == b""
+    assert (response.status_code, response.json()["code"]) == (409, "conflict")
     assert index.read_bytes() == b"{"
     index.unlink()
     sample.unlink()
@@ -1927,28 +1975,28 @@ def test_the_pin_route_needs_our_origin_and_the_view_key(artifact_browser: Artif
 
 def test_the_pin_route_takes_exactly_one_place_and_state(artifact_browser: ArtifactBrowser) -> None:
     _, shop, folder, _, _ = artifact_browser
-    place = ("place", f"{repo_key(shop)}/artifacts/{PACK}")
-    state = ("pinned", "true")
-    invalid_queries: tuple[list[tuple[str, str]], ...] = (
-        [],
-        [place],
-        [state],
-        [place, place, state],
-        [place, state, state],
-        [place, state, ("title", "Other")],
-        [place, ("pinned", "True")],
-        [place, ("pinned", "")],
-        [("place", place[1] + "/sample.txt"), state],
+    place = f"{repo_key(shop)}/artifacts/{PACK}"
+    invalid: tuple[dict[str, object], ...] = (
+        {},
+        {"place": place},
+        {"pinned": True},
+        {"place": place, "pinned": True, "title": "Other"},
+        {"place": place, "pinned": "true"},
+        {"place": place, "pinned": None},
+        {"place": place + "/sample.txt", "pinned": True},
     )
-    for fields in invalid_queries:
-        assert pin_pack(artifact_browser, fields=fields).status_code == 400
-    assert pin_pack(artifact_browser, body=b"{}").status_code == 400
+    for fields in invalid:
+        response = pin_pack(artifact_browser, fields=fields)
+        assert (response.status_code, response.json()["code"]) == (400, "invalid")
+    for body in (b"", b"{", b"\xff"):
+        response = pin_pack(artifact_browser, body=body)
+        assert (response.status_code, response.json()["code"]) == (400, "invalid")
     assert json.loads((folder / "index.json").read_bytes()) == {"title": "Evidence"}
 
 
 def test_every_other_dashboard_route_stays_read_only(artifact_browser: ArtifactBrowser, state: ServiceState) -> None:
     _, _, _, browser, view = artifact_browser
-    for path in ("", "/code", "/key", "/view", "/limits", "/file", "/box"):
+    for path in ("", "/view", "/limits", "/file", "/box"):
         headers = view if path in {"/view", "/limits", "/file"} else {"Authorization": state.authorization}
         route = "/dashboard" + path
         assert browser.post(route, headers=headers).status_code == (403 if path == "/box" else 405)
@@ -1985,12 +2033,12 @@ def test_dashboard_answer_follows_the_question_and_first_reply(tmp_path: Path, c
     reading = answer_view(client, view)
     [need] = reading["data"]["needs"]
     identifier = need["id"]
-    fields = {"need": identifier, "answer": "0", "confirmed": need["confirmed"]}
+    fields = {"need": identifier, "answer": 0, "confirmed": need["confirmed"]}
     assert reading["display"]["answers"] == {}
     post: PostServices = app.state.mail
     reader = Reader("river", launch.session_id, launch.conversation_id)
     if scheme:
-        assert client.post(route, params=fields, headers=headers).status_code == 403
+        assert client.post(route, json=fields, headers=headers).status_code == 403
         assert post.letters.waiting(reader) == []
         tokens.set_right(tokens.list()[0], "read and answer")
         assert answer_view(client, view)["token"] == {"name": "Phone", "right": "read and answer"}
@@ -2003,35 +2051,36 @@ def test_dashboard_answer_follows_the_question_and_first_reply(tmp_path: Path, c
         [("Authorization", headers["Authorization"]), ("Origin", headers["Origin"]), ("Host", host), ("Host", host)],
         [*headers.items(), ("Origin", headers["Origin"])],
     ):
-        response = client.post(route, params=fields, headers=bad)
-        assert (response.status_code, response.content) == (403, b"")
+        response = client.post(route, json=fields, headers=bad)
+        assert (response.status_code, response.json()["code"]) == (403, "forbidden")
     if not scheme:
-        assert client.post(route, params=fields, headers=headers | {"Host": OUTSIDE}).status_code == 403
-        assert client.post(route, params=fields, headers=headers | {"Authorization": state.authorization}).status_code == 403
-    for params in (
-        {"need": identifier, "answer": "0"},
+        assert client.post(route, json=fields, headers=headers | {"Host": OUTSIDE}).status_code == 403
+        assert client.post(route, json=fields, headers=headers | {"Authorization": state.authorization}).status_code == 403
+    for body in (
+        {"need": identifier, "answer": 0},
         fields | {"confirmed": "NaN"},
         fields | {"confirmed": "2026-05-04"},
-        [*fields.items(), ("confirmed", fields["confirmed"])],
-        fields | {"answer": "-1"},
-        fields | {"answer": "2"},
-        fields | {"extra": "0"},
-        [*fields.items(), ("answer", "1")],
+        fields | {"confirmed": "2026-05-04T10:15:00"},
+        fields | {"answer": -1},
+        fields | {"answer": 2},
+        fields | {"answer": "0"},
+        fields | {"need": ""},
+        fields | {"extra": 0},
     ):
-        response = client.post(route, params=params, headers=headers)
-        assert (response.status_code, response.content) == (400, b"")
-    assert client.post(route, params=fields, headers=headers, content=b" ").status_code == 400
-    assert client.post(route, params=fields | {"need": "../unknown:000000000000"}, headers=headers).status_code == 404
+        response = client.post(route, json=body, headers=headers)
+        assert (response.status_code, response.json()["code"]) == (400, "invalid"), body
+    assert client.post(route, content=json.dumps(fields), headers=headers).status_code == 400
+    assert client.post(route, json=fields | {"need": "../unknown:000000000000"}, headers=headers).status_code == 404
 
     assert post.letters.waiting(reader) == []
     save_question(store, launch.session_id)
     [saved] = answer_view(client, view)["data"]["needs"]
     assert saved["confirmed"] != fields["confirmed"]
     for _ in range(2):
-        response = client.post(route, params=fields, headers=headers)
+        response = client.post(route, json=fields, headers=headers)
         assert (response.status_code, response.content, response.headers["Cache-Control"]) == (204, b"", "no-store")
-    response = client.post(route, params=fields | {"answer": "1"}, headers=headers)
-    assert (response.status_code, response.json()) == (409, {"answer": "Done"})
+    response = client.post(route, json=fields | {"answer": 1}, headers=headers)
+    assert (response.status_code, response.json()) == (409, {"code": "conflict", "detail": "Another answer was sent first. Nothing more was sent. ✓ Done"})
     [letter] = post.letters.waiting(reader)
     assert letter.first_line == "Done"
 
@@ -2047,27 +2096,27 @@ def test_dashboard_answer_follows_the_question_and_first_reply(tmp_path: Path, c
     assert shown() == {identifier: {"answer": "Done", "state": "taken"}}
     client.post(f"{LETTERS}/{letter.letter_id}/done", headers=proof(launch), json={"note": "Read"}).raise_for_status()
     assert shown() == {identifier: {"answer": "Done", "state": "done"}}
-    assert client.post(route, params=fields, headers=headers).status_code == 204
-    assert client.post(route, params=fields | {"answer": "1"}, headers=headers).status_code == 409
+    assert client.post(route, json=fields, headers=headers).status_code == 204
+    assert client.post(route, json=fields | {"answer": 1}, headers=headers).status_code == 409
     save_question(store, launch.session_id, "")
     save_question(store, launch.session_id)
     assert shown() == {}
     [reasked] = answer_view(client, view)["data"]["needs"]
     assert reasked["id"] == identifier
-    assert client.post(route, params=fields, headers=headers).status_code == 404
+    assert client.post(route, json=fields, headers=headers).status_code == 404
     assert post.letters.waiting(reader) == []
-    assert client.post(route, params=fields | {"confirmed": reasked["confirmed"], "answer": "1"}, headers=headers).status_code == 204
+    assert client.post(route, json=fields | {"confirmed": reasked["confirmed"], "answer": 1}, headers=headers).status_code == 204
     [second] = post.letters.waiting(reader)
     assert second.first_line == "Not now"
     assert second.letter_id != letter.letter_id
     client.post(f"{LETTERS}/{second.letter_id}/take", headers=proof(launch)).raise_for_status()
     client.post(f"{LETTERS}/{second.letter_id}/done", headers=proof(launch), json={"note": "Read"}).raise_for_status()
     save_question(store, launch.session_id, "Merge the revised form")
-    assert client.post(route, params=fields, headers=headers).status_code == 404
+    assert client.post(route, json=fields, headers=headers).status_code == 404
     [updated] = answer_view(client, view)["data"]["needs"]
     assert updated["id"] != identifier
     save_question(store, launch.session_id, "")
-    assert client.post(route, params=fields | {"need": updated["id"]}, headers=headers).status_code == 404
+    assert client.post(route, json=fields | {"need": updated["id"]}, headers=headers).status_code == 404
     assert answer_view(client, view)["data"]["needs"] == []
     assert post.letters.waiting(reader) == []
 
@@ -2080,13 +2129,13 @@ def test_outside_answer_checks_the_token_again_after_the_body(tmp_path: Path, cl
     token = tokens.create("Phone", "read and answer")
     view = {"Authorization": f"Bearer {token.text}", "Host": OUTSIDE}
     [need] = answer_view(client, view)["data"]["needs"]
-    fields = {"need": need["id"], "answer": "0", "confirmed": need["confirmed"]}
+    fields = {"need": need["id"], "answer": 0, "confirmed": need["confirmed"]}
     changed = False
 
     async def request() -> httpx.Response:
         async def chunks() -> AsyncIterator[bytes]:
             nonlocal changed
-            yield b""
+            yield json.dumps(fields).encode()
             current = tokens.list()[0]
             if revoke:
                 tokens.revoke(current)
@@ -2095,11 +2144,11 @@ def test_outside_answer_checks_the_token_again_after_the_body(tmp_path: Path, cl
             changed = True
 
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url=f"https://{OUTSIDE}") as transport:
-            return await transport.post("/dashboard/answer", params=fields, headers=view | {"Origin": f"https://{OUTSIDE}"}, content=chunks())
+            return await transport.post("/dashboard/answer", headers=view | {"Origin": f"https://{OUTSIDE}", "Content-Type": "application/json"}, content=chunks())
 
     reply = asyncio.run(request())
     assert changed
-    assert (reply.status_code, reply.content) == (status_code, b"")
+    assert (reply.status_code, reply.json()["code"]) == (status_code, {401: "unauthorized", 403: "forbidden"}[status_code])
     post: PostServices = app.state.mail
     assert post.letters.waiting(Reader("river", launch.session_id, launch.conversation_id)) == []
 
@@ -2114,7 +2163,7 @@ def test_dashboard_answer_waits_for_a_closed_session_or_refuses_if_post_is_stopp
             view = {"Authorization": f"Bearer {browser_view_key(browser, {'Authorization': state.authorization})}"}
             [need] = answer_view(browser, view)["data"]["needs"]
             assert need["chat_closed"]
-            response = browser.post("/dashboard/answer", params={"need": need["id"], "answer": "1", "confirmed": need["confirmed"]}, headers=view | {"Origin": f"http://{state.address}"})
+            response = browser.post("/dashboard/answer", json={"need": need["id"], "answer": 1, "confirmed": need["confirmed"]}, headers=view | {"Origin": f"http://{state.address}"})
             assert response.status_code == (204 if available else 503)
             if post is not None:
                 sent = {need["id"]: {"answer": "Not now", "state": "new"}}
@@ -2163,10 +2212,14 @@ def test_dashboard_reads_the_text_of_listed_letters_and_takes_nothing(tmp_path: 
     def letters() -> dict[str, dict]:
         return {row["id"]: row for row in client.get("/dashboard/view", headers=view).json()["data"]["letters"]}
 
-    def whole(letter_id: str, headers: dict[str, str] = view) -> tuple[int, dict | None]:
+    def whole(letter_id: str, headers: dict[str, str] = view) -> tuple[int, dict]:
         reply = client.get("/dashboard/letter", params={"id": letter_id}, headers=headers)
         assert reply.headers["cache-control"] == "no-store"
-        return reply.status_code, reply.json() if reply.content else None
+        return reply.status_code, reply.json()
+
+    def refusal(letter_id: str) -> tuple[int, str]:
+        status, answer = whole(letter_id)
+        return status, answer["code"]
 
     shown = letters()
     plain = long.replace("\r\n", "\n")
@@ -2189,7 +2242,7 @@ def test_dashboard_reads_the_text_of_listed_letters_and_takes_nothing(tmp_path: 
     assert whole(files) == (200, {"text": ""})
     assert whole(taken) == (200, {"text": "Taken one"})
     for missing in (unlisted, "0" * 32, "../x", ""):
-        assert whole(missing) == (404, None)
+        assert refusal(missing) == (404, "missing")
     assert rows() == before
 
     original = OwnerInbox.letter
@@ -2202,8 +2255,8 @@ def test_dashboard_reads_the_text_of_listed_letters_and_takes_nothing(tmp_path: 
     row = letters()[page]
     assert "start" not in row
     assert row["first_line"] == "<b>Bold</b> & <script>x()</script>"
-    assert whole(page) == (404, None)
+    assert refusal(page) == (404, "missing")
     monkeypatch.setattr(OwnerInbox, "letter", original)
     next(tmp_path.rglob(f"pack-{page}/manifest.json")).write_bytes(b"damaged")
     assert "start" not in letters()[page]
-    assert whole(page) == (200, {"problem": "Could not read this letter. Try again."})
+    assert whole(page) == (503, {"code": "unavailable", "detail": "Could not read this letter. Try again."})

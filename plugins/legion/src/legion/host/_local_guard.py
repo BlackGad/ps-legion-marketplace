@@ -16,17 +16,23 @@ from legion.core._bearer_keys import parse_fingerprint
 from legion.host._dashboard_door import (
     ANSWER_ROUTE,
     BOX_ROUTE,
+    BROWSER_POSTS,
+    DIAGRAM_ROUTE,
+    KEY_ROUTE,
     NO_STORE,
     READ_ROUTES,
     VIEW_ROUTES,
-    WRITE_ROUTES,
     DashboardDoor,
 )
-from legion.host._post_refusal import post_refusal
+from legion.host._post_refusal import post_refusal, refusal
 from legion.host._program_door import ProgramDoor, log_refusal
 from legion.host._service_state import ServiceState
 from legion.services.dashboard._tokens import TokenGrant
 from legion.services.post.letters import PostError
+
+
+def _refused(headers: dict[str, str] | None = None) -> Response:
+    return refusal(403, "forbidden", "This call is not accepted from here or with this key.", headers)
 
 
 class LocalGuard:
@@ -45,43 +51,44 @@ class LocalGuard:
         path = scope["path"]
         supplied = headers.getlist("authorization")
         program = path == "/channel" or path.startswith("/channel/")
-        dashboard = path in VIEW_ROUTES or path in {"/dashboard", "/dashboard/code", "/dashboard/key", BOX_ROUTE}
-        response_headers = NO_STORE if dashboard else None
-        origins = [f"http://{self.state.address}"] if path in WRITE_ROUTES and scope["method"] == "POST" else []
+        dashboard = path in VIEW_ROUTES or path in {"/dashboard", "/dashboard/code", KEY_ROUTE, BOX_ROUTE}
+        # The described addresses refuse in the one error form. The owner's own stay bare, which Legion's commands expect.
+        denied = _refused(NO_STORE) if dashboard else _refused() if program else Response(status_code=403)
+        origins = [f"http://{self.state.address}"] if path in BROWSER_POSTS and scope["method"] == "POST" else []
         hosts = headers.getlist("host")
         supplied_origins = headers.getlist("origin")
         if hosts != [self.state.address] and len(hosts) == 1:
             outside_read = scope["method"] == "GET" and not supplied_origins
-            outside_answer = path == ANSWER_ROUTE and scope["method"] == "POST" and supplied_origins in ([f"https://{hosts[0]}"], [f"http://{hosts[0]}"])
+            outside_post = path in {ANSWER_ROUTE, DIAGRAM_ROUTE} and scope["method"] == "POST" and supplied_origins in ([f"https://{hosts[0]}"], [f"http://{hosts[0]}"])
             if outside_read and (path == "/dashboard" or (path == BOX_ROUTE and not supplied)):
                 scope.setdefault("state", {})["dashboard_outside"] = True
                 await self.app(scope, receive, send)
                 return
-            if (outside_read and path in READ_ROUTES) or outside_answer:
+            if (outside_read and path in READ_ROUTES) or outside_post:
                 await self.token_call(scope, receive, send, supplied)
                 return
         if supplied_origins != origins or hosts != [self.state.address]:
             if program:
                 log_refusal(403)
-            await Response(status_code=403, headers=response_headers)(scope, receive, send)
+            await denied(scope, receive, send)
             return
         if not program:
             if path == BOX_ROUTE:
                 if scope["method"] == "GET" and not supplied:
                     await self.app(scope, receive, send)
                 else:
-                    await Response(status_code=403, headers=NO_STORE)(scope, receive, send)
+                    await denied(scope, receive, send)
                 return
             shell = path == "/dashboard" and not supplied
-            exchange = path == "/dashboard/key" and len(supplied) == 1 and supplied[0].startswith("Bearer dc-")
-            if scope["method"] == "GET" and (shell or exchange):
+            exchange = path == KEY_ROUTE and len(supplied) == 1 and supplied[0].startswith("Bearer dc-")
+            if (scope["method"] == "GET" and shell) or (scope["method"] == "POST" and exchange):
                 await self.app(scope, receive, send)
                 return
             expected = self.view_authorization if path in VIEW_ROUTES else self.state.authorization.encode("ascii")
             if len(supplied) != 1 or not compare_digest(supplied[0].encode("latin-1"), expected):
                 if any(value.startswith("Bearer ps-") for value in supplied):
                     log_refusal(403)
-                await Response(status_code=403, headers=response_headers)(scope, receive, send)
+                await denied(scope, receive, send)
                 return
             owner_call = path == "/post/owner/inbox" or path == "/post/owner/channels" or path.startswith("/post/owner/channels/")
             if owner_call and "legion-call-id" in headers:
@@ -103,7 +110,7 @@ class LocalGuard:
         text = supplied[0].removeprefix("Bearer ") if len(supplied) == 1 and supplied[0].startswith("Bearer ") else ""
         revision = parse_fingerprint(text, "lg-")
         if revision is None:
-            await Response(status_code=401, headers=NO_STORE)(scope, receive, send)
+            await refusal(401, "unauthorized", "Use a dashboard token that is still valid.", NO_STORE)(scope, receive, send)
             return
         grant = await self.check_token(text)
         if isinstance(grant, Response):
@@ -111,9 +118,9 @@ class LocalGuard:
             return
 
         scope.setdefault("state", {}).update(dashboard_outside=True, dashboard_token=grant, dashboard_revision=revision)
-        if scope["method"] == "POST":
+        if scope["path"] == ANSWER_ROUTE:
             if grant.right != "read and answer":
-                await Response(status_code=403, headers=NO_STORE)(scope, receive, send)
+                await refusal(403, "forbidden", "This token can only read.", NO_STORE)(scope, receive, send)
             else:
                 await self.app(scope, receive, send)
             return
