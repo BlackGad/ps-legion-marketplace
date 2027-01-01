@@ -63,7 +63,7 @@ const scenario = JSON.parse(require("node:fs").readFileSync(process.argv[2], "ut
 const status = {textContent: ""}, stored = new Map(Object.entries(scenario.stored)), requests = [];
 const page = anything();
 const shell = anything();
-const sidebar = anything(), mainNode = {scrollTop:0, prepend: node => { node.parentElement = mainNode; }};
+const sidebar = anything(), mainNode = {scrollTop:0, getBoundingClientRect: () => ({top:56,bottom:844}), prepend: node => { node.parentElement = mainNode; }};
 const edge = {attributes: {}, setAttribute(name, value) { this.attributes[name] = Number(value); }, setPointerCapture() {}, focus() { page.activeElement = this; }};
 const body = {clientWidth: scenario.viewport ?? 1600, style: anything(), dataset: {}, closest: () => null};
 const bodyClasses = new Set();
@@ -185,6 +185,7 @@ page.createElement = tag => {
     focused.push(node.dataset.id);
     if (scenario.findSteps) page.activeElement = node;
   };
+  node.getBoundingClientRect = () => ({top:120,bottom:164});
   node.scrollIntoView = options => (node.attributes["aria-current"] ? navScrolls : pinScrolls).push([node.dataset.id, options]);
   return node;
 };
@@ -420,6 +421,7 @@ process.once("beforeExit", async () => {
       dates: ["date:0", "date:1"].map(find).filter(node => node && within(node, shell) && !node.parentElement.parentElement.hidden).map(node => node.value),
       dateEditing: [...dateEditors].map(([id, node]) => [find(id) === node, page.activeElement === node]),
       selection, listFilter, opened: addresses[0]?.source ?? null, focus: focused.at(-1) ?? null,
+      inlineOpen: visible.filter(node => node.attributes["aria-expanded"] === "true" && within(node, shell)).map(node => node.dataset.id),
       historyIndex, mainScroll: mainNode.scrollTop, file: activeFile?.address ?? null,
       phoneTitle: phoneNodes["#phone-title"].textContent,
       phoneOwner: phoneNodes["#phone-owner"].textContent,
@@ -676,7 +678,7 @@ def test_the_marked_page_is_brought_into_view_on_narrow_windows(tmp_path: Path) 
         stored=json.dumps({"key": "k", "selection": "all", "by": "project"}),
         answer=reading,
         viewport=390,
-        click=(f"card:{selection}",),
+        click=(f"card:{selection}", f"open:{selection}"),
         findSteps=[("refresh", browser_read(place, key)), ("open", "menu")],
     )
     assert result["navScrolls"] == [[selection + "/overview", {"block": "nearest", "inline": "nearest"}]]
@@ -1175,7 +1177,8 @@ def test_a_phone_folds_sections_and_keeps_the_choice(tmp_path: Path) -> None:
     assert folds["fold:accounts"][1] is False
     address = repo_key(tmp_path / "shop")
     project = opened(tmp_path, stored=json.dumps({"key": "k", "selection": f"project:{address}"}), answer=browser_read(place, address), viewport=390)
-    assert [name for name, *_ in project["folds"]] == ["fold:needs-you", "fold:now", "fold:inbox", "fold:milestone", f"fold:goal:{GOAL}"]
+    assert [name for name, *_ in project["folds"]] == ["fold:needs-you", "fold:now", "fold:inbox", "fold:milestone", "fold:goals"]
+    assert "0 of 1 milestone done" in project["texts"]
 
     closed = opened(tmp_path, stored=stored, answer=reading, viewport=390, click=("fold:needs-you",))
     again = opened(tmp_path, stored=stored, answer=reading, viewport=390, local=closed["local"])
@@ -1195,7 +1198,74 @@ def test_phone_project_now_uses_the_selected_project_before_the_reply(tmp_path: 
     kept = json.dumps({"key": "k", "selection": f"project:{shop_id}"})
     steps = [("open", "menu"), ("open", f"project:{blog_id}"), ("open", f"project:{blog_id}/overview"), ("refresh", browser_read(place, blog_id))]
     result = opened(tmp_path, stored=kept, answer=browser_read(place, shop_id), viewport=390, findSteps=steps)
-    assert [(step["now"], step["nowOpen"]) for step in result["findResults"][-2:]] == [(["now/run:blog-task"], True)] * 2
+    assert [(step["now"], step["nowOpen"]) for step in result["findResults"][-2:]] == [(["now/run:blog-task"], False)] * 2
+
+
+@pytest.mark.integration
+def test_phone_now_opens_one_project_and_restores_it_after_refresh_and_resize(tmp_path: Path) -> None:
+    place = DashboardHome(tmp_path)
+    shop, blog = place.project("shop"), place.project("blog")
+    place.run("shop-task", "river", shop, "Checkout")
+    place.run("blog-task", "river", blog, "Release notes")
+    before = browser_read(place)
+    shop_id, blog_id = (f"card:project:{repo_key(path)}" for path in (shop, blog))
+    place.run("recent-task", "river", blog, "Add diagrams")
+    after = browser_read(place)
+    steps = [("open", shop_id), ("resize", 1400), ("resize", 390), ("open", blog_id), ("refresh", after), ("open", blog_id)]
+    result = opened(tmp_path, stored=json.dumps({"key": "k", "selection": "all", "by": "project"}), answer=before, viewport=390, findSteps=steps)["findResults"]
+    assert [step["selection"] for step in result] == ["all"] * len(steps)
+    assert [step["inlineOpen"] for step in result] == [[shop_id], [], [shop_id], [blog_id], [blog_id], []]
+    assert not any(step["opened"] for step in result)
+
+
+@pytest.mark.integration
+def test_phone_story_and_task_share_the_project_overview_list(tmp_path: Path) -> None:
+    home = drawn_home(tmp_path)
+    shop = repo_key(tmp_path / "shop")
+    reading = browser_read(home, shop)
+    now = next(project["now"] for project in reading["display"]["overview"]["project"] if project["id"] == f"project:{shop}")
+    [story] = [key for key in now["items"] if key.startswith("chat:")]
+    story, task = f"now/{story}", "now/run:card-form-1"
+    result = opened(
+        tmp_path,
+        stored=json.dumps({"key": "k", "selection": f"project:{shop}"}),
+        answer=reading,
+        viewport=390,
+        findSteps=[("open", story), ("open", task), ("open", task)],
+    )["findResults"]
+    assert [step["inlineOpen"] for step in result] == [[story], [task], []]
+    assert not any(step["opened"] for step in result)
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("status", [204, 409])
+def test_phone_request_uses_the_existing_answer_and_keeps_the_inline_result(tmp_path: Path, status: int) -> None:
+    home = DashboardHome(tmp_path)
+    home.guardian("River")
+    launch = home.launch("river", "Requests")
+    home.handoff(launch.session_id, "- Merge the form\n  Answers: Done | Not now")
+    reading = browser_read(home)
+    reading["display"]["answers"] = {}
+    [need] = reading["data"]["needs"]
+    identifier = need["id"]
+    updated = browser_read(home)
+    updated["display"]["answers"] = {identifier: {"answer": "Done", "state": "new"}}
+    result = opened(
+        tmp_path,
+        stored=json.dumps({"key": "k", "selection": "all", "by": "project"}),
+        answer=reading,
+        viewport=390,
+        click=(f"need:{identifier}",),
+        pressAnswer=f"detail:answer:{identifier}/1",
+        answerAfter=updated,
+        answerStatus=status,
+    )
+    fields = urlencode({"need": identifier, "answer": "1", "confirmed": need["confirmed"]})
+    assert result["answerRequest"] == [f"/dashboard/answer?{fields}", "POST", "same-origin", None]
+    assert result["detailTitle"] is None
+    assert "✓ Done" in result["texts"]
+    if status == 409:
+        assert result["notice"] == "Another answer was sent first. Nothing more was sent. ✓ Done"
 
 
 @pytest.mark.integration
@@ -1212,7 +1282,7 @@ def test_both_views_name_an_unassigned_run(tmp_path: Path) -> None:
 
 
 @pytest.mark.integration
-def test_phone_folds_keep_their_first_state_when_projects_move(tmp_path: Path) -> None:
+def test_phone_guardian_keeps_the_open_project_when_projects_move(tmp_path: Path) -> None:
     place = drawn_home(tmp_path)
     shop, blog = tmp_path / "shop", tmp_path / "blog"
     place.run("blog-work", "river", blog, "Check the release")
@@ -1221,9 +1291,15 @@ def test_phone_folds_keep_their_first_state_when_projects_move(tmp_path: Path) -
     order = {key: index for index, key in enumerate(projects)}
     reading["data"]["projects"].sort(key=lambda project: order.get(project["id"], len(order)))
     changed = {**reading, "data": {**reading["data"], "projects": reading["data"]["projects"][::-1]}}
-    result = opened(tmp_path, stored=json.dumps({"key": "k", "selection": "guardian:river"}), answer=reading, viewport=390, findSteps=[("refresh", changed)])
-    folds = {name: is_open for name, _, is_open, _ in result["folds"]}
-    assert [folds[f"fold:group:{key}"] for key in projects] == [True, False]
+    trigger = f"card:{projects[0]}"
+    result = opened(
+        tmp_path,
+        stored=json.dumps({"key": "k", "selection": "guardian:river"}),
+        answer=reading,
+        viewport=390,
+        findSteps=[("open", trigger), ("refresh", changed)],
+    )
+    assert [step["inlineOpen"] for step in result["findResults"]] == [[trigger], [trigger]]
 
 
 @pytest.mark.integration

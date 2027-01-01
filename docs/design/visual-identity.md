@@ -1278,7 +1278,7 @@ Today  29 December ────────                 │ Newsletter      
 - The 56 px bar stays above the content. It shows the page title and, on a second line, the project in grey or the Guardian in pink. All work has one line. The menu opens below the bar, with the current owner expanded and the current page marked. In a detail, the arrow takes the menu button's place. Scrollbars are hidden and controls have at least 44 px to press.
 - A hover look shows only where a real pointer hovers. On a touch screen a press shows the same rounded background, which goes when the finger lifts and replaces the browser's own tap highlight; keyboard focus and the selected row stay.
 - A tap on a section heading folds or opens the section. Its contents line up with the heading text. The open or closed state stays through a refresh, even if sections move. A tap or an artifact search saves the new state across reloads.
-- Needs you starts open, and so does the first project or section with running work. A list page opens its first section. The rest starts closed and shows its number or the one thing that matters: Limits shows the lowest one.
+- Needs you starts open, with each request showing just its title. Now starts open on All work and Guardian overviews when work is running. On a project overview, Now starts closed. Project rows in Now start closed and show the name, running and late counts, and a short preview. Expanded titles stay in place when you switch rows. A closed Limits section shows its lowest remaining percentage.
 
 Wider windows fold nothing.
 
