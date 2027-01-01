@@ -964,6 +964,8 @@ asyncio.run(main())
             "legion",
             "run",
             "dashboard",
+            "swagger",
+            "redoc",
             "status",
             "limits",
             "inbox",
