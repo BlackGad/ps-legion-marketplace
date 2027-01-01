@@ -231,6 +231,7 @@ const fileScroller = () => activeFile?.scroller || dialog;
 const pinScrolls = [];
 const navScrolls = [];
 const refusalHeaders = {get: name => name === "Legion-Token-Store" ? scenario.storeHeader ?? null : "1"};
+const held = [];
 globalThis.fetch = async (path, options) => {
   requests.push([path, options.headers.Authorization]);
   if (scenario.service === "gone") throw new TypeError("gone");
@@ -257,6 +258,7 @@ globalThis.fetch = async (path, options) => {
     if (scenario.media) return {ok:true, status:200, headers:{get:() => scenario.media}, blob:async () => new Blob(["fixture"], {type:scenario.media})};
     return {ok: true, status: 200, json: async () => ({parts: [["p", null, refresh ? "Updated fixture" : path.endsWith("next.txt") ? "Next fixture" : "Opened fixture"]]})};
   }
+  if (scenario.holdReads) await new Promise(resolve => held.push(resolve));
   const refused = scenario.refused?.[options.headers.Authorization];
   if (refused) return {ok: false, status: refused, headers: refusalHeaders};
   const answer = scenario.answer;
@@ -297,9 +299,15 @@ process.once("beforeExit", async () => {
     }
   }
   for (const [action, value] of scenario.signSteps || []) {
-    if (action === "repair") delete scenario.refused;
+    // A browser passes no click or key to a disabled control. A script or password manager can still fill it.
+    if (action === "fill") signNodes["#token"].value = value;
+    else if (action === "answer") {
+      scenario.holdReads = false;
+      held.splice(0).forEach(resolve => resolve());
+    }
+    else if (action === "repair") delete scenario.refused;
     else if (action === "sign-out") signNodes["#sign-out"].onclick();
-    else {
+    else if (!signNodes["#token"].disabled) {
       signNodes["#token"].value = value;
       if (action === "enter") signNodes["#token"].onkeydown({key:"Enter"});
       else signNodes["#sign-in"].onclick();
@@ -510,6 +518,7 @@ process.on("exit", () => {
   drawn.signedIn = signNodes["#signed"].hidden ? null : signNodes["#signed-name"].textContent;
   drawn.httpWarning = !signNodes["#sign-warning"].hidden;
   drawn.typed = signNodes["#token"].value;
+  drawn.disabled = ["#token", "#sign-in"].map(name => signNodes[name].disabled === true);
   drawn.onPage = [shellChildren.length, sidebar.querySelector("[aria-current]") ? 1 : 0];
   drawn.historyEntries = historyEntries;
   drawn.historyIndex = historyIndex;
@@ -2872,10 +2881,30 @@ def test_a_503_from_another_server_keeps_the_page_and_the_token(tmp_path: Path) 
 
 
 @pytest.mark.integration
-def test_a_lost_connection_is_not_a_sign_out(tmp_path: Path) -> None:
-    result = opened(tmp_path, outside=True, stored=SIGNED, service="gone")
-    assert (result["signIn"], TAB in result["stored"]) == (None, True)
-    assert result["status"].startswith("Read failed.")
+@pytest.mark.parametrize("failure", [{"service": "gone"}, {"service": 503}], ids=["no network", "proxy 503"])
+def test_a_failed_first_view_keeps_the_sign_in_and_the_token(tmp_path: Path, failure: dict) -> None:
+    result = opened(tmp_path, outside=True, signSteps=[("type", TOKEN)], **failure)
+    assert result["signIn"].startswith("Read failed.")
+    assert (result["signedIn"], result["typed"], result["disabled"]) == (None, "", [False, False])
+    assert json.loads(result["stored"][TAB])["key"] == TOKEN
+    assert [path for path, _ in result["requests"]].count("/dashboard/view") == 1
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("ending", ["success", "Sign out", 401])
+def test_no_second_token_is_sent_or_left_in_the_field(tmp_path: Path, ending: str | int) -> None:
+    other = "lg-" + "b" * 43
+    steps = [("type", TOKEN), ("type", other), ("enter", "broken ü"), ("fill", other), ("answer", "")]
+    if ending == "Sign out":
+        steps += [("fill", other), ("sign-out", "")]
+    refused = {f"Bearer {TOKEN}": ending} if ending == 401 else {}
+
+    result = opened(tmp_path, outside=True, answer=token_read(drawn_home(tmp_path)), refused=refused, holdReads=True, signSteps=steps)
+
+    assert {bearer for _, bearer in result["requests"]} == {f"Bearer {TOKEN}"}
+    assert (result["typed"], result["disabled"]) == ("", [False, False])
+    expected = {"success": (None, "My phone"), "Sign out": ("", None), 401: (WRONG, None)}[ending]
+    assert (result["signIn"], result["signedIn"]) == expected
 
 
 @pytest.mark.integration

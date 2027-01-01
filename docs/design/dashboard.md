@@ -370,7 +370,8 @@ Under any address but the service's own, the page shows the sign-in in place of 
 - An empty field says "Paste a token first." While the tab still keeps a token, Sign in with an empty field tries that one.
 - A 401 from any read forgets the token, clears what the page shows and holds, drops replies still on their way and shows "This token does not work. Check it or make a new one in Legion." Sign out does the same without a message.
 - A 503 with the header `Legion-Token-Store: unavailable` clears the page too and shows "Cannot read or save tokens. Check service folder permissions." The tab keeps the token, so a reload or Sign in with an empty field tries it again.
-- A lost connection is not a sign-out, and neither is a 503 without that header, such as one from a tunnel. The page keeps its view and says the read failed.
+- A lost connection is not a sign-out, and neither is a 503 without that header, such as one from a tunnel. The page keeps its view and says the read failed. Before the first view has arrived, the sign-in comes back with that message and the tab keeps the token.
+- While a token is checked, the field and Sign in are disabled. The field is empty after every sign-in, refusal and Sign out.
 - The tab keeps the token in `sessionStorage`, in place of the view key. That is the narrowest browser storage that lasts through a reload: one tab, gone when the tab closes. A duplicated tab gets its own copy. The token goes only into the `Authorization` header.
 - Where the browser does not count the connection as secure, the sign-in warns "This page uses HTTP. Open the HTTPS address before pasting a token." and still works. HTTPS and `localhost` get no warning.
 
@@ -414,7 +415,7 @@ HTML and SVG can each be up to 5 MiB. An authenticated file request gets an addr
 | Runs no scripts, sends no forms | The frame and the answer both say `sandbox` without permissions |
 | Has no key and cannot read the dashboard | It has its own empty origin |
 | Loads no pictures, styles, fonts or media from elsewhere | The answer's policy allows only what is inside the page |
-| A link in the frame stays on the dashboard's origin | The local policy also limits the path to the box. Under another host name every protected route still checks its credential. A wrong or used box address gives an empty refusal |
+| A link in the frame stays on the dashboard's origin | The local policy also limits the path to the box. Under another host name every protected route still checks its credential. A used, late or revoked box address shows "Open the file again." in the frame |
 
 What the box cannot stop: a page can carry a hint that makes the browser look up or contact a named computer. That tells this computer that the page was opened, and from which network address. The page's writer can choose the computer's name, but the hint carries nothing from Legion. The owner can still open a link in a new tab, with the browser's menu, the middle button, or Ctrl or Shift and a click. That tab is an ordinary page of that site and gets nothing from Legion.
 

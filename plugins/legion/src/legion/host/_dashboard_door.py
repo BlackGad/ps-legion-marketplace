@@ -249,6 +249,8 @@ class DashboardDoor:
                         return page
                 except TokenStoreError:
                     pass
+            # The frame shows this for a used or late address. A plain text answer would be white on white there.
+            return Response("Open the file again.", status_code=403, media_type="text/html", headers=FILE_HEADERS)
         return Response(status_code=403, headers=NO_STORE)
 
     async def view(self, request: Request) -> Response:

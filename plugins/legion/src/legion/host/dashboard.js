@@ -40,7 +40,14 @@ function forget() {
   try { sessionStorage.removeItem(tabKey); } catch {}
 }
 
+// Every change of the sign-in empties the field. While a token is checked, nobody can give another one.
+function emptyForm(checking = false) {
+  tokenField.value = "";
+  tokenField.disabled = $("#sign-in").disabled = checking;
+}
+
 function showSignIn(error = "") {
+  emptyForm();
   signed.hidden = true;
   $("#signed-name").textContent = "";
   $("#sign-warning").hidden = window.isSecureContext;
@@ -51,11 +58,11 @@ function showSignIn(error = "") {
 function signIn() {
   // An empty field tries the token that the tab kept while Legion could not read its tokens.
   const token = tokenField.value.trim() || recall()?.key;
-  tokenField.value = "";
   if (!token) return showSignIn("Paste a token first.");
   // A header cannot carry every character, and no token has other ones.
   if (!/^[!-~]+$/.test(token)) return showSignIn(wrongToken);
   showSignIn();
+  emptyForm(true);
   attempt++;
   [key, by, selection, previous] = [token, "project", "all", null];
   remember();
@@ -2044,6 +2051,7 @@ async function read() {
     if (!current()) return;
     setStatus("");
     if (outside) {
+      emptyForm();
       signin.hidden = true;
       signed.hidden = false;
       $("#signed-name").textContent = answer.token.name;
@@ -2067,9 +2075,10 @@ async function read() {
     previous = snapshot;
   } catch {
     if (current()) {
-      // A lost connection is not a sign-out. The page and its status line stay.
-      signin.hidden = true;
-      setStatus("Read failed. " + stale + " " + silent);
+      const failed = "Read failed. " + stale + " " + silent;
+      // A lost connection is not a sign-out. Before the first view, the sign-in comes back and the token stays.
+      if (outside && signed.hidden) endSignIn(failed, true);
+      else setStatus(failed);
     }
   } finally {
     reading = false;
