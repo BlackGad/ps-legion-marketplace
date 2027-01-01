@@ -455,6 +455,9 @@ def test_account_continuation_esc_returns_through_single_session_list_to_menu_en
 def test_account_shortcut_keeps_the_session_and_selects_an_account(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, columns: int, shows_earlier: bool) -> None:
     store = SessionStore(tmp_path)
     session = store.create_session("river", "codex", "codex-a", tmp_path)
+    # Two records saved within one clock tick have no order.
+    [first] = store.sessions_folder().glob("*/conversations/*.json")
+    os.utime(first, (1, 1))
     store.create_conversation(session.id, "codex", "codex-b", tmp_path)
     account = {"id": "claude-a", "tool": "claude", "configDir": str(tmp_path / "claude")}
     settings = settings_path(tmp_path)
