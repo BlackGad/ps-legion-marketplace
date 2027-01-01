@@ -93,6 +93,8 @@ dialog.close = () => { dialog.open = false; };
 dialog.getBoundingClientRect = () => ({left:10, top:10, right:100, bottom:100});
 const signNodes = Object.fromEntries(["#signin", "#token", "#sign-in", "#sign-error", "#sign-warning", "#signed", "#signed-name", "#sign-out"]
   .map(name => [name, {hidden:true, value:"", textContent:""}]));
+// As in a browser, only a visible, enabled field takes the keyboard, and disabling it takes the keyboard away.
+signNodes["#token"].focus = function () { this.focused = !this.disabled && !signNodes["#signin"].hidden; };
 const findPageNode = page.querySelector;
 page.querySelector = selector => selector.startsWith("#kind-") ? {content:{cloneNode: () => "[" + selector.slice(6) + " icon]"}}
   : ({nav:sidebar, main:mainNode, dialog, "#details": detailsNode, "#close": closeButton, "#panel-status": panelStatus, "#nav-edge": edge, ...signNodes}[selector] || findPageNode(selector));
@@ -518,6 +520,7 @@ process.on("exit", () => {
   drawn.signedIn = signNodes["#signed"].hidden ? null : signNodes["#signed-name"].textContent;
   drawn.httpWarning = !signNodes["#sign-warning"].hidden;
   drawn.typed = signNodes["#token"].value;
+  drawn.keyboard = signNodes["#token"].focused === true && !signNodes["#token"].disabled;
   drawn.disabled = ["#token", "#sign-in"].map(name => signNodes[name].disabled === true);
   drawn.onPage = [shellChildren.length, sidebar.querySelector("[aria-current]") ? 1 : 0];
   drawn.historyEntries = historyEntries;
@@ -2905,6 +2908,8 @@ def test_no_second_token_is_sent_or_left_in_the_field(tmp_path: Path, ending: st
     assert (result["typed"], result["disabled"]) == ("", [False, False])
     expected = {"success": (None, "My phone"), "Sign out": ("", None), 401: (WRONG, None)}[ending]
     assert (result["signIn"], result["signedIn"]) == expected
+    if ending != "success":
+        assert result["keyboard"]
 
 
 @pytest.mark.integration

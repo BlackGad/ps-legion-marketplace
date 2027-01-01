@@ -53,6 +53,8 @@ function showSignIn(error = "") {
   $("#sign-warning").hidden = window.isSecureContext;
   signError.textContent = error;
   signin.hidden = false;
+  // A disabled field loses the keyboard, so give it back.
+  tokenField.focus();
 }
 
 function signIn() {
