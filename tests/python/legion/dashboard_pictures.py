@@ -1,5 +1,3 @@
-"""Capture the dashboard states in Chrome and compare PNGs with an earlier run."""
-
 import argparse
 import os
 import shutil
@@ -10,12 +8,28 @@ from datetime import UTC, datetime
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from dashboard_home import GOAL, MILESTONE, DashboardHome, drawn_home
+from dashboard_home import (
+    GOAL,
+    MILESTONE,
+    DashboardHome,
+    drawn_home,
+)
 from legion.core._home import repo_key
 from legion.core._launch_writer import publish_launch
 from legion.host._dashboard_door import PAGE
-from strategy_fixtures import SMALL_GOAL, item, seed_small_request, write_json, write_tasks
-from test_dashboard import artifact, browser_read, commit_document, document_git
+from strategy_fixtures import (
+    SMALL_GOAL,
+    item,
+    seed_small_request,
+    write_json,
+    write_tasks,
+)
+from test_dashboard import (
+    artifact,
+    browser_read,
+    commit_document,
+    document_git,
+)
 
 
 def read_pages(home: DashboardHome, project: str) -> dict[str, dict]:
@@ -122,7 +136,7 @@ def fixture(root: Path) -> dict:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description="Capture dashboard states in Chrome and compare PNGs with an earlier run.")
     parser.add_argument("output", type=Path)
     parser.add_argument("--page", type=Path, help="Read a saved PAGE template, such as the branch's starting page.")
     parser.add_argument("--compare", type=Path, help="Compare PNGs and reuse this run's fixture.")
