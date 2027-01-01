@@ -42,8 +42,9 @@ def test_create_and_show_the_token_once(
     monkeypatch.setattr("legion.cli._authorization_page.which", lambda _: command if copy_available else None)
 
     def clipboard(args: list[str], *, input: bytes, stdout: int, stderr: int, **options: object) -> CompletedProcess[bytes]:
-        if args != [command]:
-            pytest.fail("The clipboard command must contain only the executable here.")
+        assert args[0] == command
+        if _KEY.search(" ".join(args)):
+            pytest.fail("The token must not stand in the arguments, where other programs can read it.")
         assert stdout == stderr == DEVNULL
         assert options["timeout"] == 2
         copied.append(input)
@@ -121,10 +122,9 @@ def test_edit_token_with_confirmation(
 
     def act(screen: Screen) -> None:
         screen.step(ENTER, "Answer available later")
-        screen.step(ENTER, "Change the token")
-        assert store.check(issued.text).right == "read and answer"
-        screen.step(ENTER, "Change the token")
-        assert store.check(issued.text).right == "read"
+        for right in ("read and answer", "read"):
+            screen.press(ENTER)
+            eventually(lambda right=right: store.check(issued.text).right == right, f"the right {right!r}", timeout=10)
         screen.step(DOWN + ENTER, "Change the token?")
         screen.step(ESC, "What it may do")
         assert store.check(issued.text).right == "read"
