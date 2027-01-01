@@ -585,7 +585,7 @@ window.addEventListener("resize", () => {
     const focusClose = scrollBeforeLarge && (active === document.body || active.dataset.id === "large-view");
     setLarge(false);
     if (focusClose) find("close-preview")?.focus({preventScroll:true});
-  } else updateLargeStatus();
+  }
   if (data && narrow() !== folded) draw();
 });
 sizeNavigation();
@@ -1599,13 +1599,6 @@ function markLargeButton(node) {
   node.replaceChildren($(scrollBeforeLarge ? "#kind-smaller" : "#kind-larger").content.cloneNode(true));
 }
 
-function updateLargeStatus() {
-  if (!scrollBeforeLarge) return;
-  const status = $("#page-status");
-  const bottom = status.offsetHeight ? status.getBoundingClientRect().bottom : 0;
-  document.body.style.setProperty("--large-status-bottom", bottom + "px");
-}
-
 function setLarge(open) {
   if (open === Boolean(scrollBeforeLarge)) return;
   const preview = view.querySelector(".list-preview");
@@ -1621,7 +1614,6 @@ function setLarge(open) {
   if (open) scrollBeforeLarge = {preview:preview.scrollTop, main:main.scrollTop};
   document.body.classList.toggle("large-view", open);
   if (open) {
-    updateLargeStatus();
     // Reflow can change the height of the content above the visible target or text.
     if (reading) preview.scrollTop += reading.getBoundingClientRect().top - heading.getBoundingClientRect().bottom - before;
   } else {
@@ -2346,7 +2338,6 @@ function navigate() {
 function updatePanelStatus() {
   const text = [$("#status").textContent, $("#notice").textContent].filter(Boolean).join(" ");
   if ($("#panel-status").textContent !== text) $("#panel-status").textContent = text;
-  updateLargeStatus();
 }
 
 function setStatus(text) {
