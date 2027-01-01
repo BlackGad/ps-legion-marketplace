@@ -1675,8 +1675,8 @@ def test_phone_request_uses_the_existing_answer_and_keeps_the_inline_result(tmp_
         answerAfter=updated,
         answerStatus=status,
     )
-    fields = urlencode({"need": identifier, "answer": "1", "confirmed": need["confirmed"]})
-    assert result["answerRequest"] == [f"/dashboard/answer?{fields}", "POST", "same-origin", None]
+    body = json.dumps({"need": identifier, "answer": 1, "confirmed": need["confirmed"]}, separators=(",", ":"))
+    assert result["answerRequest"] == ["/dashboard/answer", "POST", "same-origin", body]
     assert result["detailTitle"] is None
     assert "✓ Done" in result["texts"]
     if status == 409:
