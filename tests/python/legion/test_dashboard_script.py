@@ -230,6 +230,7 @@ const pinRequests = [];
 const fileScroller = () => activeFile?.scroller || dialog;
 const pinScrolls = [];
 const navScrolls = [];
+const refusalHeaders = {get: name => name === "Legion-Token-Store" ? scenario.storeHeader ?? null : "1"};
 globalThis.fetch = async (path, options) => {
   requests.push([path, options.headers.Authorization]);
   if (scenario.service === "gone") throw new TypeError("gone");
@@ -257,7 +258,7 @@ globalThis.fetch = async (path, options) => {
     return {ok: true, status: 200, json: async () => ({parts: [["p", null, refresh ? "Updated fixture" : path.endsWith("next.txt") ? "Next fixture" : "Opened fixture"]]})};
   }
   const refused = scenario.refused?.[options.headers.Authorization];
-  if (refused) return {ok: false, status: refused, headers: {get: () => "1"}};
+  if (refused) return {ok: false, status: refused, headers: refusalHeaders};
   const answer = scenario.answer;
   if (answer && path.startsWith("/dashboard/view")) {
     if (scenario.reopen && options.headers.Authorization === "Bearer new-key" && !releaseView) {
@@ -265,7 +266,7 @@ globalThis.fetch = async (path, options) => {
     }
     return {ok: true, status: 200, headers: {get: () => "1"}, json: async () => answer};
   }
-  return {ok: false, status: scenario.service, headers: {get: () => "1"}};
+  return {ok: false, status: scenario.service, headers: refusalHeaders};
 };
 const projects = () => made.filter(node => node.className === "project").map(node => node.textContent);
 const strings = name => made.map(node => node[name]).filter(value => typeof value === "string");
@@ -296,7 +297,8 @@ process.once("beforeExit", async () => {
     }
   }
   for (const [action, value] of scenario.signSteps || []) {
-    if (action === "sign-out") signNodes["#sign-out"].onclick();
+    if (action === "repair") delete scenario.refused;
+    else if (action === "sign-out") signNodes["#sign-out"].onclick();
     else {
       signNodes["#token"].value = value;
       if (action === "enter") signNodes["#token"].onkeydown({key:"Enter"});
@@ -2836,12 +2838,37 @@ def test_a_refused_read_clears_the_open_preview_and_drops_a_late_reply(tmp_path:
     reading = token_read(place, address)
     stored = json.dumps(json.loads(steps["stored"]) | {"key": TOKEN})
 
-    result = opened(tmp_path, outside=True, answer=reading, stored=stored, click=steps["click"], holdFile=True, thenStatus=status)
+    result = opened(tmp_path, outside=True, answer=reading, stored=stored, click=steps["click"], holdFile=True, thenStatus=status, storeHeader="unavailable")
 
     assert any(path.startswith("/dashboard/file") for path, _ in result["requests"])
     assert (result["signIn"], result["signedIn"], result["preview"], result["opened"], result["onPage"]) == (error, None, None, None, [2, 0])
     assert "Opened fixture" not in result["texts"]
     assert (TAB in result["stored"]) is (status == 503)
+
+
+@pytest.mark.integration
+def test_the_token_kept_through_an_unreadable_store_signs_in_again(tmp_path: Path) -> None:
+    reading = token_read(drawn_home(tmp_path))
+    down = {"answer": reading, "refused": {f"Bearer {TOKEN}": 503}, "storeHeader": "unavailable"}
+    refused = opened(tmp_path, outside=True, stored=SIGNED, **down)
+    assert (refused["signIn"], refused["signedIn"]) == (UNREADABLE, None)
+
+    again = opened(tmp_path, outside=True, stored=SIGNED, signSteps=[("repair", ""), ("type", "")], **down)
+    assert (again["signIn"], again["signedIn"]) == (None, "My phone")
+    reloaded = opened(tmp_path, outside=True, stored=refused["stored"][TAB], answer=reading)
+    assert (reloaded["signIn"], reloaded["signedIn"]) == (None, "My phone")
+
+
+@pytest.mark.integration
+def test_a_503_from_another_server_keeps_the_page_and_the_token(tmp_path: Path) -> None:
+    place, _, address, _, steps = artifact_page(tmp_path)
+    stored = json.dumps(json.loads(steps["stored"]) | {"key": TOKEN})
+
+    result = opened(tmp_path, outside=True, answer=token_read(place, address), stored=stored, click=steps["click"], thenStatus=503)
+
+    assert (result["signIn"], result["signedIn"], result["preview"]) == (None, "My phone", "Evidence")
+    assert result["status"].startswith("Read failed.")
+    assert json.loads(result["stored"][TAB])["key"] == TOKEN
 
 
 @pytest.mark.integration

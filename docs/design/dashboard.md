@@ -367,10 +367,10 @@ sequenceDiagram
 Under any address but the service's own, the page shows the sign-in in place of the dashboard: the mark, LEGION, one field that hides what is pasted, Sign in, the error line and a hint. It uses no opening code and ignores the part of the address after `#`.
 
 - A valid token opens the same dashboard, with "Signed in with <name>" and Sign out at the top. It has no stars: pinning stays on the owner's computer. The `read and answer` right adds nothing to the page.
-- An empty field says "Paste a token first."
+- An empty field says "Paste a token first." While the tab still keeps a token, Sign in with an empty field tries that one.
 - A 401 from any read forgets the token, clears what the page shows and holds, drops replies still on their way and shows "This token does not work. Check it or make a new one in Legion." Sign out does the same without a message.
-- A 503 clears the page too and shows "Cannot read or save tokens. Check service folder permissions." The tab keeps the token, so a reload tries it again.
-- A lost connection is not a sign-out. The page keeps its view and says the read failed.
+- A 503 with the header `Legion-Token-Store: unavailable` clears the page too and shows "Cannot read or save tokens. Check service folder permissions." The tab keeps the token, so a reload or Sign in with an empty field tries it again.
+- A lost connection is not a sign-out, and neither is a 503 without that header, such as one from a tunnel. The page keeps its view and says the read failed.
 - The tab keeps the token in `sessionStorage`, in place of the view key. That is the narrowest browser storage that lasts through a reload: one tab, gone when the tab closes. A duplicated tab gets its own copy. The token goes only into the `Authorization` header.
 - Where the browser does not count the connection as secure, the sign-in warns "This page uses HTTP. Open the HTTPS address before pasting a token." and still works. HTTPS and `localhost` get no warning.
 

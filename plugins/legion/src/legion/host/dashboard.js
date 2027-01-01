@@ -49,7 +49,8 @@ function showSignIn(error = "") {
 }
 
 function signIn() {
-  const token = tokenField.value.trim();
+  // An empty field tries the token that the tab kept while Legion could not read its tokens.
+  const token = tokenField.value.trim() || recall()?.key;
   tokenField.value = "";
   if (!token) return showSignIn("Paste a token first.");
   // A header cannot carry every character, and no token has other ones.
@@ -1933,7 +1934,8 @@ async function request(path, bearer, options = {}) {
   const reply = await fetch(path, {headers:{Authorization:"Bearer " + bearer}, mode:"same-origin", credentials:"omit", redirect:"error", signal:AbortSignal.timeout(15000), ...options});
   if (outside && opening === attempt) {
     if (reply.status === 401) endSignIn(wrongToken);
-    if (reply.status === 503) endSignIn(unreadableTokens, true);
+    // A tunnel or proxy answers 503 too. Only Legion's own carries this header.
+    if (reply.status === 503 && reply.headers.get("Legion-Token-Store") === "unavailable") endSignIn(unreadableTokens, true);
   }
   return reply;
 }
