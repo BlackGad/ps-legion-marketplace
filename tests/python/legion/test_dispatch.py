@@ -756,7 +756,7 @@ def test_mcp_cancelled_admission_can_be_retried_with_the_same_id(dispatch: Dispa
         "(temp / 'planner-started').touch()\n"
         "while (temp / 'hold-plan').exists():\n"
         "    time.sleep(0.01)\n"
-        "print(json.dumps(dict(args=[], stdin='brief', fallback='report')))\n",
+        "print(json.dumps(dict(args=[], stdin='brief', fallback='stdout')))\n",
         encoding="utf-8",
     )
     barrier = dispatch.temp / "hold-plan"
@@ -1131,7 +1131,7 @@ def test_planner_receives_only_the_explicit_environment_and_utf8(dispatch: Dispa
         'if "FIXTURE_PARENT_ONLY" in os.environ: raise SystemExit("planner inherited the caller environment")\n'
         'if not Path(".legion/temp/brief-é.md").is_file(): raise SystemExit("planner ran outside the host worktree")\n'
         'assert Path(request["run"]).is_absolute()\n'
-        f'sys.stdout.buffer.write(json.dumps(dict(args=["modèle"], stdin="none", fallback="report", session={SESSION!r}), ensure_ascii=False).encode("utf-8"))\n',
+        f'sys.stdout.buffer.write(json.dumps(dict(args=["modèle"], stdin="none", fallback="stdout", session={SESSION!r}), ensure_ascii=False).encode("utf-8"))\n',
         encoding="utf-8",
     )
     monkeypatch.setenv("FIXTURE_PARENT_ONLY", "private")
