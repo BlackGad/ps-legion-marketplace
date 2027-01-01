@@ -1,6 +1,5 @@
 import asyncio
 import json
-import re
 from collections.abc import Callable
 from concurrent.futures import CancelledError, Executor, ThreadPoolExecutor
 from contextlib import suppress
@@ -20,7 +19,6 @@ from pydantic import JsonValue
 from starlette.responses import HTMLResponse, JSONResponse, Response
 
 from legion.console._style import DASHBOARD_COLORS
-from legion.core._text import decode_text
 from legion.host._text_parts import file_parts, markdown_parts
 from legion.reports._answer import Answer
 from legion.reports._dashboard import DashboardReport
@@ -129,22 +127,6 @@ BOX_HEADERS = FILE_HEADERS | {
     "X-DNS-Prefetch-Control": "off",
 }
 HTML_BOX_HEADERS = BOX_HEADERS | {"Content-Security-Policy": BOX_POLICY + "; script-src 'unsafe-inline'; sandbox allow-scripts"}
-HTML_BOX_SCRIPT = b"""<script>
-for (const name of ["RTCPeerConnection", "webkitRTCPeerConnection", "mozRTCPeerConnection"]) delete window[name];
-addEventListener("keydown", event => {
-  if (event.key === "Escape") setTimeout(() => {
-    if (!event.defaultPrevented) parent.postMessage("legion:escape", "*");
-  }, 0);
-});
-</script>"""
-# Keep the doctype and explicit head before the first script. Stop at any other markup.
-_HTML_SPACE = rb"[ \t\r\n\f]*+"
-_HTML_GAP = _HTML_SPACE + rb"(?:<!--(?!>|->)(?:(?!<!--|--!?>)[\s\S])*--!?>" + _HTML_SPACE + rb")*"
-_HTML_ATTRIBUTES = rb"""(?:[ \t\r\n\f]+[^ \t\r\n\f"'<>/=]+(?:[ \t\r\n\f]*=[ \t\r\n\f]*(?:"[^"]*"|'[^']*'|[^ \t\r\n\f"'<>=]+))?)*[ \t\r\n\f]*>"""
-_HTML_OPENING = re.compile(
-    _HTML_GAP + rb"(?:<!doctype[ \t\r\n\f]+[^>]*>" + _HTML_GAP + rb")?(?:<html" + _HTML_ATTRIBUTES + _HTML_GAP + rb")?(?:<head" + _HTML_ATTRIBUTES + rb")?",
-    re.IGNORECASE,
-)
 
 
 class OneUse[T]:
@@ -323,12 +305,7 @@ class DashboardDoor:
         if isinstance(reading, Response):
             return reading
         content, media = reading
-        headers = BOX_HEADERS
-        if media == "text/html":
-            opening = _HTML_OPENING.match(content)
-            start = opening.end() if opening else 0
-            content = content[:start] + HTML_BOX_SCRIPT + content[start:]
-            headers = HTML_BOX_HEADERS
+        headers = HTML_BOX_HEADERS if media == "text/html" else BOX_HEADERS
         page = Response(content, media_type=media, headers=headers)
         outside = getattr(request.state, "dashboard_outside", False)
         ticket = self.outside_boxes.issue((request.state.dashboard_revision, page)) if outside else self.boxes.issue(page)
@@ -423,8 +400,7 @@ class DashboardDoor:
             if kind == "svg":
                 return data, "image/svg+xml"
             if kind == "page":
-                value, _ = decode_text(data)
-                return value.encode(), "text/html"
+                return data, "text/html"
             text, problem = file_text(data)
         except (UnknownDashboardPageError, FileNotFoundError):
             return Response(status_code=404, headers=NO_STORE)

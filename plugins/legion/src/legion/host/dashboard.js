@@ -2077,12 +2077,6 @@ function draw() {
   }
 }
 
-window.addEventListener("message", event => {
-  if (!scrollBeforeLarge || event.data !== "legion:escape") return;
-  const frame = activeFile?.body.querySelector("iframe");
-  if (frame && frame.contentWindow === event.source) setLarge(false);
-});
-
 document.addEventListener("keydown", event => {
   if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.isComposing || !data) return;
   const key = event.key;

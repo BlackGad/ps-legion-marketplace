@@ -103,7 +103,7 @@ Enter on a Limits subscription box opens it over the board, covering the full he
 | --- | --- |
 | Arrows | Up and Down move through the list or widgets. From a widget row they move through its rows and continue into the next widget. Right enters the widgets or rows. From a row, Left and Right move along the Goal timeline or to the neighbouring column when there is one |
 | Enter | On a list entry or a project card, show that project or Guardian. On All work in the list, move into its widgets. On a widget or a row, open its details. In the details of a line with a link, open the link |
-| Esc | Close the details, then go back from Goals or Backlog to the project, then to All work, then leave the page. In the browser, Esc first leaves the large view, including from inside an HTML page if the page lets the key through |
+| Esc | Close the details, then go back from Goals or Backlog to the project, then to All work, then leave the page. In the browser, Esc first leaves the large view when focus is on the dashboard |
 | Page Up, Page Down | Scroll what is longer than the window |
 | P | On an artifact row or its preview, switch its pin |
 | / | On Documents or Artifacts, start the search |
@@ -415,7 +415,7 @@ The Artifacts page for a project or Guardian shows a single list with All and, w
 - Files ending in `.md` or `.markdown` are shown as Markdown.
 - For other text, Pygments uses the file name to choose the language. The limits above decide whether it gets colours. A damaged JSON file still shows. Logs and CSV stay plain.
 - Any other file, or one that is too large, shows its name, size and the reason. In the terminal, the reason for a picture, sound, video or page shows in the browser.
-- A file must be text in UTF-8, or in UTF-16 or UTF-32 with its mark at the start. Up to 256 KiB is shown, never a part of a larger file.
+- Text previews read UTF-8, or UTF-16 or UTF-32 with its mark at the start. Up to 256 KiB is shown, never a part of a larger file.
 
 The browser fetches a file when the owner opens it. A file link opens the artifact preview with that file selected. The tab keeps the open file address on reload. The file worker reads files separately from the dashboard worker. A polling refresh keeps the open file and scroll position, and replaces the contents when a new version is ready. An artifact file's version depends on its size and modification time. A replacement by hand that keeps both is noticed when the file is reopened. A project document's version is its Git object ID. Git LFS pointers display as plain text. If a refresh request fails, the browser keeps what it shows and tries again on the next page reading. The service formats each opened Markdown file without putting it in the cache for dashboard words and reasons. A late reply is dropped if the owner has moved on. A removed artifact closes its preview. A removed file leaves the artifact preview open or returns the document viewer to its folder.
 
@@ -431,9 +431,9 @@ HTML and SVG can each be up to 5 MiB. An authenticated file request gets an addr
 | Blocks fetches, external scripts, pictures, styles, fonts, media and nested pages from other addresses | The box policy allows inline scripts and styles and inline data for pictures, fonts and media |
 | A link in the frame stays on the dashboard's origin | The local policy also limits the path to the box. Under another host name every protected route still checks its credential. A used, late or revoked box address shows "Open the file again." in the frame |
 
-The service adds a script before the HTML's own scripts. It removes the WebRTC connection constructors from the page's window and sends a fixed message if the page lets Esc through. The dashboard only accepts that message from the open frame while in large view. A polling refresh keeps a running page in place until its file version changes.
+The box serves the stored HTML bytes as they are. The browser decodes the page. A polling refresh keeps a running page in place until its file version changes.
 
-A hostile page could still send out its own content and the browser's internet address through browser features such as connection hints or WebRTC. A child frame made with `srcdoc` can still have a WebRTC constructor of its own. The HTML cannot read the dashboard, its keys or tokens, or other files. A script can use processor time. The owner can still open a link in a new tab with the browser's controls. That tab is an ordinary page of that site.
+A page can send out its own content and the browser's internet address, and it has no access to the dashboard, the disk, cookies or other artifacts. The owner can still open a link in a new tab with the browser's controls. That tab is an ordinary page of that site.
 
 `legion dashboard --json`, `--text` and `--html` do not list artifacts.
 
