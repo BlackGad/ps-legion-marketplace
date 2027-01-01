@@ -205,7 +205,7 @@ async function drawDiagram(source) {
   let saved = diagrams.get(text);
   if (!saved) {
     const bearer = key;
-    saved = {id, sources:new Set()};
+    saved = {id, showSource:false};
     diagrams.set(text, saved);
     saved.pending = diagramQueue = diagramQueue.then(async () => {
       if (diagrams.get(text) !== saved) return;
@@ -229,12 +229,11 @@ async function drawDiagram(source) {
     image.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg);
     if (!cached) await image.decode();
     const toggle = button(box, `diagram-source:${saved.id}:${occurrence}`, "Source", () => {
-      if (saved.sources.has(occurrence)) saved.sources.delete(occurrence);
-      else saved.sources.add(occurrence);
+      saved.showSource = source.hidden;
       show();
     }, "diagram-switch");
     const show = () => {
-      picture.hidden = saved.sources.has(occurrence);
+      picture.hidden = saved.showSource;
       source.hidden = !picture.hidden;
       toggle.textContent = source.hidden ? "Source" : "Diagram";
     };

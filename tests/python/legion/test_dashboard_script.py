@@ -683,6 +683,10 @@ const reply = (source, data, origin="null") => window.dispatchEvent(Object.assig
   assert.equal(fresh.box.children[0].id,toggle.id);
   assert.equal(fresh.box.children[0].textContent,"Diagram");
   assert.equal(fresh.hidden,false);
+  const copy=node("pre","first");
+  await drawDiagram(copy);
+  assert.equal(copy.hidden,false);
+  assert.notEqual(copy.box.children[0].id,toggle.id);
   fresh.box.children[0].onclick();
   assert.equal(fresh.box.children[0].textContent,"Source");
   assert.equal(fresh.hidden,true);
