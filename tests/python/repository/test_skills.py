@@ -858,7 +858,6 @@ def test_owner_messages_follow_the_guardians_profile() -> None:
         "Follow the profile in the console, in replies to Inbox letters and in news for topics.",
         "Never show the profile path to the owner.",
         "In an ordinary chat, use the notes.",
-        "exactly one question per message",
         "answer the talk topic that brought the letter",
         "letter and order rules",
     ):

@@ -177,7 +177,7 @@ On a project, Now starts with one box per Guardian window. Its heading names the
 
 The printed forms include each window’s whole story and reasons after the widgets.
 
-Every Guardian window gets the story tool and guidance on when to use it. The story stays on the window’s launch receipt until the next story replaces it or the window closes.
+Every Guardian reads five short rules about keeping the owner informed, under Keep the owner with you in its base context. Every Guardian window also gets the story tool and, in the same section, guidance on when to use it. An open chat gets the rules only. The story stays on the window’s launch receipt until the next story replaces it or the window closes.
 
 ## Under work
 
