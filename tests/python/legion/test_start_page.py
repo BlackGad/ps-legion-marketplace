@@ -36,6 +36,7 @@ from legion.core._launch_record import (
 from legion.core._launch_writer import publish_launch
 from legion.core._settings_models import Agent
 from legion.services import limits, status
+from legion.services.dashboard._tokens import TokenStore
 from legion.services.guardians._guardian import Guardian
 from legion.services.guardians._guardian_caller import GuardianCaller
 from legion.services.guardians._guardian_store import GuardianStore
@@ -52,6 +53,19 @@ from waiting import eventually
 
 
 CHANNELS_REMOVED = "Legion removed the old channel settings and kept a copy. To connect Telegram again, open Channels."
+
+
+def test_authorization_follows_inbox_with_a_token_count(tmp_path: Path) -> None:
+    store = TokenStore(tmp_path)
+    store.create("Phone", "read")
+    page = start_page(Stores(tmp_path), "legion", no_color=True, launch=lambda *_: 0)
+    names = [entry.name for entry in page.entries]
+    entry = page.entries[names.index("Inbox") + 1]
+    assert entry.name == "Authorization"
+    assert entry.preview is not None
+    assert entry.preview().text == "1 token"
+    store.create("Tablet", "read and answer")
+    assert entry.preview().text == "2 tokens"
 
 
 @pytest.mark.parametrize("retired", [[{"kind": "example"}], [], "wrong type"])
@@ -615,7 +629,7 @@ def test_back_leaves_limits_while_its_read_is_blocked(monkeypatch: pytest.Monkey
 
     monkeypatch.setattr(limits, "configured_accounts", accounts)
     try:
-        with terminal(monkeypatch, "\x1b[B\x1b[B\x1b[B\r\x1b" + "\x1b[B" * 5 + "\r") as screen:
+        with terminal(monkeypatch, "\x1b[B\x1b[B\x1b[B\r\x1b" + "\x1b[A" * 4 + "\r") as screen:
             assert run(["--home", str(tmp_path)]) == 0
         eventually(started.is_set, "limits read started")
         assert not finished.is_set()

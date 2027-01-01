@@ -161,8 +161,8 @@ class TokenStore:
             if (
                 db is None
                 or not db.execute(
-                    "UPDATE tokens SET made = ?, fingerprint = ?, last_used = NULL WHERE id = ? AND fingerprint = ?",
-                    (self._clock(), revision, view.id, view.revision),
+                    "UPDATE tokens SET made = ?, fingerprint = ?, last_used = NULL WHERE id = ? AND fingerprint = ? AND right = ?",
+                    (self._clock(), revision, view.id, view.revision, view.right),
                 ).rowcount
             ):
                 raise StaleTokenError()
@@ -170,5 +170,16 @@ class TokenStore:
 
     def revoke(self, view: TokenView) -> None:
         with self._transaction() as db:
-            if db is None or not db.execute("DELETE FROM tokens WHERE id = ? AND fingerprint = ?", (view.id, view.revision)).rowcount:
+            if db is None or not db.execute("DELETE FROM tokens WHERE id = ? AND fingerprint = ? AND right = ?", (view.id, view.revision, view.right)).rowcount:
+                raise StaleTokenError()
+
+    def set_right(self, view: TokenView, right: TokenRight) -> None:
+        with self._transaction() as db:
+            if (
+                db is None
+                or not db.execute(
+                    "UPDATE tokens SET right = ? WHERE id = ? AND fingerprint = ? AND right = ?",
+                    (right, view.id, view.revision, view.right),
+                ).rowcount
+            ):
                 raise StaleTokenError()

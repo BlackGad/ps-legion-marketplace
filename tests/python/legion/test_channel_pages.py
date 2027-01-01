@@ -169,8 +169,15 @@ def show(home: Path, screen: io.StringIO) -> None:
         raise AssertionError("Still on a page:\n" + hidden(screen.getvalue()[-2500:])) from None
 
 
-def drive(monkeypatch: pytest.MonkeyPatch, home: Path, act: Callable[["Screen"], None], *, size: list[int] | None = None) -> str:
-    # Open Channels and let `act` press keys as the screen changes.
+def drive(
+    monkeypatch: pytest.MonkeyPatch,
+    home: Path,
+    act: Callable[["Screen"], None],
+    *,
+    size: list[int] | None = None,
+    open_page: Callable[[], None] | None = None,
+) -> str:
+    # Open a page and let `act` press keys as the screen changes.
     with terminal(monkeypatch, None, columns=100, rows=60, size=size) as output, ThreadPoolExecutor(max_workers=1) as driver:
         screen = Screen(output, cast(PipeInput, get_app_session().input))
 
@@ -184,11 +191,14 @@ def drive(monkeypatch: pytest.MonkeyPatch, home: Path, act: Callable[["Screen"],
                 raise
             if not left.wait(10):  # wait-ok: keys that leave a page open must not hang the test
                 screen.press("\x03")
-                raise AssertionError("The last keys did not leave Channels")
+                raise AssertionError("The last keys did not leave the page")
 
         driving = driver.submit(drive_pages)
         try:
-            show(home, output)
+            if open_page is None:
+                show(home, output)
+            else:
+                open_page()
         finally:
             left.set()
             driving.result()

@@ -158,6 +158,7 @@ Legion views ──────────────────────�
   Status      1 problem
   Dashboard
   Inbox       2 letters need you
+  Authorization  2 tokens
   Options
 ───────────────────────────────────────────────────────────────────────
   Exit

@@ -506,8 +506,9 @@ class Page[T]:
         return run_page(layout, keys, color=self.color, after_render=after_render, start=start)
 
 
-def confirm_danger(box: DangerBox, *, color: bool, note: str = "") -> bool:
-    return Page(View([box], note=note), color=color).read(prompt=f"Type yes to {box.confirmation}:", scroll=True) == "yes"
+def confirm_danger(box: DangerBox, *, color: bool, note: str = "", title: str = "") -> bool:
+    pieces = [Section(title), Lines([""]), box] if title else [box]
+    return Page(View(pieces, note=note), color=color).read(prompt=f"Type yes to {box.confirmation}:", scroll=True) == "yes"
 
 
 def discard_terminal_input() -> None:
