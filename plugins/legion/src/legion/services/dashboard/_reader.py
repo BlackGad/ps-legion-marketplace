@@ -438,13 +438,10 @@ class DashboardReader:
             running = [item for run, item in activity if run.state in UNDER_WORK]
             work = self._goals_in_work(reading.goals, running)
             lead, milestone = work[0] if work else (None, None)
-            opened = [*(item for parent in reading.goals if parent.status not in ("done", "dropped") for item in parent.milestones or []), *standalone]
+            opened = [*(item for parent in reading.goals if parent.status not in ("done", "dropped", "paused") for item in parent.milestones or []), *standalone]
             in_progress = [item for item in opened if item.status in ("active", "waiting")]
-            paused_goals = {parent.id for parent in reading.goals if parent.status == "paused"}
-            # All work still shows one milestone and prefers its leading goal when there is no linked run.
-            candidates = [item for item in in_progress if item.goal_id not in paused_goals]
-            # Preserve the All work fallback for standalone work.
-            candidates.sort(key=lambda item: item.goal_id != NO_GOAL)
+            # All work still shows one milestone. Without a linked run it prefers its leading goal, then work without a goal.
+            candidates = sorted(in_progress, key=lambda item: item.goal_id != NO_GOAL)
             current = next((item for run, item in activity if run.state in UNDER_WORK or item in candidates), None)
             current = current or (milestone if milestone in candidates else in_work(candidates))
             goal = next((parent for parent in reading.goals if parent.id == current.goal_id), None) if current else lead
@@ -453,7 +450,7 @@ class DashboardReader:
             if key == selected and roadmap is not None:
                 milestones: dict[tuple[str, str], tuple[Milestone, bool]] = {}
                 for run, item in activity:
-                    if item.status in ("active", "waiting"):
+                    if run.state in UNDER_WORK or item in in_progress:
                         milestones.setdefault((item.goal_id, item.id), (item, run.state in UNDER_WORK))
                 for item in in_progress:
                     milestones.setdefault((item.goal_id, item.id), (item, False))

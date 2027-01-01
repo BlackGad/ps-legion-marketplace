@@ -1781,11 +1781,13 @@ def test_current_work_agrees_across_dashboard_forms(place: DashboardHome, newest
     assert (card["goal"], card["milestone"]) == expected
     shown_goal = next(goal for goal in browser["data"]["project"]["roadmap"]["goals"] if f"goal:{goal['id']}" == shown["top"][0]["id"])
     assert shown_goal["title"] == expected[0]
-    assert shown["milestone"]["intro"][0]["text"] == "Payment"
     if newest == "planned":
+        assert [row["label"]["text"] for row in shown["milestone"]["rows"]] == ["Self repair", "Payment"]
         assert list(shown["goals"]) == [run_goal, fallback_goal, GOAL]
         assert shown["goals"][run_goal]["steps"][0]["label"]["text"] == "Earlier repair"
         assert shown["goals"][run_goal]["steps"][1]["value"]["text"].startswith("now")
+    else:
+        assert shown["milestone"]["intro"][0]["text"] == "Payment"
 
     command = ["--home", str(place.home), "dashboard", "--project", str(shop)]
     assert run([*command, "--text"]) == 0
@@ -1957,7 +1959,7 @@ def test_current_milestone_uses_only_the_newest_hundred_closed_runs(place: Dashb
 
 @pytest.mark.parametrize("other_milestone", [False, True])
 @pytest.mark.parametrize("running", [False, True])
-def test_project_lists_active_milestones_even_under_a_paused_goal(place: DashboardHome, other_milestone: bool, running: bool) -> None:
+def test_milestone_under_a_paused_goal_requires_a_running_task(place: DashboardHome, other_milestone: bool, running: bool) -> None:
     shop = place.project("shop", "Spring shop", "Payment")
     goals = shop / ".legion/state/goals"
     write_json(goals / GOAL / "goal.json", item(GOAL, "Spring shop", "paused", pauseNote="Return to rollout."))
@@ -1973,12 +1975,12 @@ def test_project_lists_active_milestones_even_under_a_paused_goal(place: Dashboa
 
     browser = browser_read(place, repo_key(shop))
     box = browser["display"]["project"]["milestone"]
-    if other_milestone:
-        assert [row["label"]["text"] for row in box["rows"]] == ["Payment", "Packaging"]
-        assert box["rows"][0]["mark"]["text"].strip() == ("●" if running else "○")
-    else:
-        assert box["intro"][0]["text"] == "Payment"
     title = "Payment" if running else "Packaging" if other_milestone else None
+    if running and other_milestone:
+        assert [row["label"]["text"] for row in box["rows"]] == ["Payment", "Packaging"]
+        assert box["rows"][0]["mark"]["text"].strip() == "●"
+    else:
+        assert (box["intro"][0]["text"] if box.get("intro") else None) == title
     goal = "Spring shop" if running else "Release goal" if other_milestone else None
     overview = project(read(place), "shop")
     assert (overview.goal, overview.milestone) == (goal, title)
