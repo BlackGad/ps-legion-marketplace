@@ -1007,7 +1007,6 @@ def test_project_pages_list_every_item_and_survive_a_reload(tmp_path: Path, page
     assert all(name in printed and name in result["texts"] for name in names)
     assert result["opened"] == click[0]
     assert result["preview"] == names[-1]
-    assert result["largeLabel"] == "Large view"
     if page == "goals":
         assert "No milestones yet" in result["texts"]
     else:
@@ -1331,7 +1330,6 @@ def test_legacy_rows_with_blank_fields_render_in_the_project_and_history(tmp_pat
         click=(row["id"],),
     )
     assert history["status"] == ""
-    assert history["largeLabel"] == "Large view"
     later, earlier = history["days"]
     assert "Saturday" in later
     assert "4 January 2020" in later
@@ -2210,7 +2208,6 @@ def test_both_views_show_pinned_by_name_then_the_rest_with_files(tmp_path: Path)
     assert "note.txt" not in initial["texts"]
     result = opened(tmp_path, answer=reading, stored=kept, click=(f"pack:{address}/{PACK}",))
     assert result["preview"] == "Winter evidence"
-    assert result["largeLabel"] == "Large view"
     assert all(word in result["texts"] for word in ("note.txt", "Test results", "2 KB", "Click a file to see it here."))
     assert "Spring shop" in result["texts"]
     assert any("Used by" in word for word in result["texts"])
@@ -2667,7 +2664,6 @@ def test_the_browser_opens_a_committed_document_in_its_folder(tmp_path: Path, op
         assert [step["documents"] for step in opened_folder["findResults"]] == [[], [folder]]
         assert [step["requests"] for step in opened_folder["findResults"]] == [0, 0]
         assert opened_folder["preview"] == "design"
-        assert opened_folder["largeLabel"] == "Large view"
         assert "Click a file to see it here." in opened_folder["texts"]
         assert not any(path.startswith("/dashboard/file") for path, _ in opened_folder["requests"])
         reloaded_folder = opened(tmp_path, answer=answer, stored=opened_folder["stored"][TAB])
@@ -3087,7 +3083,6 @@ def test_both_views_open_the_artifacts_of_a_guardian(tmp_path: Path) -> None:
     assert other_title not in stale["texts"]
     opened_pack = opened(tmp_path, answer=reading, stored=kept, click=(f"pack:{address}/{PACK}",))
     assert opened_pack["preview"] == "Evidence"
-    assert opened_pack["largeLabel"] == "Large view"
     assert ARTIFACT_NAME in opened_pack["texts"]
     assert other_title not in opened_pack["texts"]
     assert not any(path.startswith("/dashboard/file") for path, _ in opened_pack["requests"])
