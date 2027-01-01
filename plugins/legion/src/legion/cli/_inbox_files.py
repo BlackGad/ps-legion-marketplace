@@ -35,7 +35,7 @@ class InboxFiles:
         self.client.inbox_save(letter_id, part.part_id, target)
         for path in previous:
             with suppress(FileNotFoundError, PermissionError):
-                path.unlink()
+                path.unlink()  # file-ok: a sweep tries once; the next opening sweeps again
         return "The file could not be opened." if self.launch(str(target)) else "Opened the file."
 
     def save(self, letter_id: str, part: Part) -> str:

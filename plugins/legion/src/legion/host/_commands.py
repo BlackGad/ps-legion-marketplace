@@ -69,8 +69,8 @@ class HostCommands:
                 if status in (ServiceStatus.REGISTERED, ServiceStatus.NOT_REGISTERED):
                     health = self.client.health()
                     restart = isinstance(health, Health) and installed_service_outdated(health.version, version("legion"))
-                if not restart and status is ServiceStatus.REGISTERED:
-                    return Result(code=0, message="skip: Legion service login entry (already registered)")
+                    if not restart and status is ServiceStatus.REGISTERED and isinstance(health, Health):
+                        return Result(code=0, message="skip: Legion service login entry (already registered)")
                 if not restart and status is ServiceStatus.NOT_REGISTERED:
                     return Result(code=_service_contract.COMMAND_FAILED, message="Stop the running Legion service before registering login start")
             if restart:

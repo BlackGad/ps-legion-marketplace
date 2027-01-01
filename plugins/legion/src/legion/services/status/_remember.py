@@ -11,7 +11,7 @@ from typing import Literal
 
 from pydantic import BaseModel
 
-from legion.core._atomic_write import FileChangedError, atomic_write_bytes, retry_busy
+from legion.core import _files
 from legion.core._home import (
     is_under,
     link_refusal,
@@ -133,7 +133,7 @@ def _read_destination(path: Path, root: Path, *, may_create: bool) -> bytes | No
     try:
         if not stat.S_ISREG(path.stat().st_mode):
             raise RepositoryError(f"{path} must be a regular file.")
-        return path.read_bytes()
+        return path.read_bytes()  # file-ok: the caller waits for this read and its checks together
     except FileNotFoundError:
         if may_create:
             return None
@@ -212,7 +212,7 @@ def remember(
             previous = overseer_pack(stores, receipt, note_place) if scope != "knowledge" else None
 
             def read_note() -> bytes | None:
-                return _read_destination(path, root, may_create=destination.may_create)
+                return _files.when_free(lambda: _read_destination(path, root, may_create=destination.may_create))
 
             def unchanged(original: bytes | None) -> bool:
                 return authorized() and read_note() == original
@@ -220,7 +220,7 @@ def remember(
             last_source: str | None = None
             last_updated: str | None = None
             while authorized():
-                original = retry_busy(read_note)
+                original = read_note()
                 source = (original or b"").decode("utf-8-sig")
                 updated = _with_memory(source, heading, text.strip())
                 if updated is None:
@@ -231,8 +231,8 @@ def remember(
                 encoding = "utf-8-sig" if original and original.startswith(b"\xef\xbb\xbf") else "utf-8"
                 saved = updated.encode(encoding)
                 try:
-                    retry_busy(partial(atomic_write_bytes, path, saved, verify=partial(unchanged, original)))
-                except FileChangedError:
+                    _files.write_bytes(path, saved, verify=partial(unchanged, original))
+                except _files.FileChangedError:
                     continue
                 last_source = source if original is not None else None
                 last_updated = updated

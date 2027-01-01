@@ -20,6 +20,11 @@ REPO = Path(__file__).resolve().parents[2]
 CLEARED_ENVIRONMENT = ("LEGION_ROLE", "LEGION_TASK", "LEGION_HOME", "LEGION_LAUNCH_ID", "PYTHONSTARTUP", "PYTHONUSERBASE", "CODEX_THREAD_ID", "LEGION_TEST_SERVICE_LOOPBACK")
 
 
+@pytest.fixture
+def no_file_retry_delay(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("legion.core._files.sleep", lambda _seconds: None)
+
+
 # The real user PATH is read only here: value and value type, or None when missing.
 def user_path_snapshot() -> Optional[tuple[str, int]]:
     if sys.platform != "win32":
@@ -134,6 +139,8 @@ def fence(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPa
         folder = fence.home / name
         folder.mkdir()
         monkeypatch.setenv(name, str(folder))
+    # Use PowerShell's default cache under the fenced app data folder.
+    monkeypatch.delenv("PSModuleAnalysisCachePath", raising=False)
     fence_sockets(monkeypatch)
     # Children cannot inherit Python mocks. Standard proxy settings reject requests locally,
     # including on hosts with a proxy bypass list or lowercase proxy variables.

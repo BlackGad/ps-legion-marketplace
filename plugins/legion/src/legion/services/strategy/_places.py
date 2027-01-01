@@ -11,6 +11,7 @@ from typing import Any, Optional
 
 from pydantic import TypeAdapter, ValidationError
 
+from legion.core import _files
 from legion.core._home import tree_has_reparse
 from legion.core._strategy_models import (
     NO_GOAL,
@@ -94,7 +95,7 @@ class Places:
         if not place.file.is_file():
             raise StrategyError(missing) if isinstance(missing, str) else missing
         try:
-            return MODELS[place.kind].model_validate_json(place.file.read_text(encoding="utf-8"), context="stored")
+            return MODELS[place.kind].model_validate_json(_files.read_text(place.file), context="stored")
         except ValidationError as error:
             raise StrategyError(f"{place.file.name}: {invalid_text(error)}") from None
         except (OSError, ValueError) as error:
@@ -105,7 +106,7 @@ class Places:
         if not path.is_file():
             return []
         try:
-            value = json.loads(path.read_text(encoding="utf-8"))
+            value = json.loads(_files.read_text(path))
         except (OSError, ValueError):
             value = None
         if not is_order(value):
@@ -171,7 +172,7 @@ class Places:
             return None
         name = path.relative_to(self.state).as_posix()
         try:
-            data = path.read_bytes()
+            data = _files.read_bytes(path)
             data.decode("utf-8")
         except OSError as error:
             raise StrategyError(f"could not read {name}: {error.strerror}") from None

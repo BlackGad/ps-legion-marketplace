@@ -9,6 +9,7 @@ from pydantic import (
 )
 from pydantic_core import ErrorDetails
 
+from legion.core import _files
 from legion.core._skill_limits import load_limits
 from legion.core._exchange_tools import EXCHANGE_TOOLS
 from legion.core._plugin import (
@@ -74,7 +75,7 @@ def newer_settings(problems: list[Problem]) -> bool:
 
 
 def read_text(path: Path) -> str:
-    return decode_text(path.read_bytes())[0]
+    return decode_text(_files.read_bytes(path))[0]
 
 
 # JSON allows a key twice and keeps the last value; legion settings reject it.
@@ -174,7 +175,7 @@ def load_tool_descriptor(tool_id: str) -> ToolDescriptor | None:
     folder = packaged_skills(PLUGIN_ROOT).get(tool_id)
     if folder is None:
         return None
-    tool = ToolDescriptor.model_validate_json(skill_file(folder, "tool.json").read_bytes())
+    tool = ToolDescriptor.model_validate_json(skill_file(folder, "tool.json").read_bytes())  # file-ok: Legion's own package
     if tool.id != tool_id:
         raise PackagedToolsError(UPDATE_PLUGIN)
     return tool

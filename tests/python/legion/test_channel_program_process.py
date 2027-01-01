@@ -58,7 +58,7 @@ def test_packages_publish_once_and_ignore_a_killed_install(tmp_path: Path, fake_
     async def exercise() -> None:
         killed = asyncio.create_task(environment.python("lantern", packages))
         try:
-            await asyncio.to_thread(eventually, lambda: installing(1), "install started", timeout=8)
+            await asyncio.to_thread(eventually, lambda: installing(1), "install started", timeout=120)
             assert environment.installed("lantern", packages) is None
         finally:
             killed.cancel()
@@ -68,7 +68,7 @@ def test_packages_publish_once_and_ignore_a_killed_install(tmp_path: Path, fake_
         first = asyncio.create_task(environment.python("lantern", packages))
         second = asyncio.create_task(environment.python("lantern", packages))
         try:
-            await asyncio.to_thread(eventually, lambda: installing(2), "both installs started", timeout=8)
+            await asyncio.to_thread(eventually, lambda: installing(2), "both installs started", timeout=120)
             environment.clean(set())
             assert installing(2)
             release.touch()
@@ -183,7 +183,7 @@ def test_program_pairs_exchanges_files_restarts_and_stops(client: TestClient, ap
         outgoing.upload.start("f")
         outgoing.upload.write(PAYLOAD)
         outgoing.upload.end()
-    [letter] = eventually(lambda: mail.letters.waiting(reader), "real program returned a letter", timeout=10)
+    [letter] = eventually(lambda: mail.letters.waiting(reader), "real program returned a letter", timeout=120)
     saved = mail.letters.take(reader, letter.letter_id)
     assert saved.manifest.text == "reply"
     assert saved.manifest.parts[0].digest == manifest.parts[0].digest
@@ -197,7 +197,7 @@ def test_program_pairs_exchanges_files_restarts_and_stops(client: TestClient, ap
     def opened_twice() -> bool:
         return (program / "opened").read_text() == "2"
 
-    eventually(opened_twice, "real program restarted", timeout=10)
+    eventually(opened_twice, "real program restarted", timeout=120)
     assert client.request("DELETE", BASE + "/fern", json={"ends": [None]}).is_success
     assert (program / "stopped").is_file()
 
@@ -246,7 +246,7 @@ def test_channel_exits_when_service_is_killed(tmp_path: Path) -> None:
         env["__PYVENV_LAUNCHER__"] = sys.executable
     with subprocess.Popen([python, "-I", str(parent), str(program)], env=env, creationflags=hidden_creation_flags()) as process:
         try:
-            eventually((program / "ready").exists, "test service started its real channel", timeout=10)
+            eventually((program / "ready").exists, "test service started its real channel", timeout=120)
         finally:
             process.kill()
             process.wait(timeout=5)

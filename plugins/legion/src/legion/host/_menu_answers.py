@@ -2,6 +2,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from textwrap import wrap
 
+from legion.core._settings_io import load_or_empty
 from legion.reports._inbox import InboxReport
 from legion.reports._inbox_view import (
     address,
@@ -44,6 +45,11 @@ class MenuAnswers:
             return self.status()
         if action == "limits":
             return self.limits()
+        if action == "dashboard":
+            address = load_or_empty(self.stores.home, references=False).dashboard_address
+            if address:
+                return f"Open the dashboard:\n{address}/dashboard"
+            return "Set the address first: Legion, Options, Service, Address for other devices."
         return self.inbox()
 
     def status(self) -> str:

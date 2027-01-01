@@ -2,17 +2,23 @@
 const $ = selector => document.querySelector(selector);
 const nav = $("nav"), main = $("main"), view = $("#view"), panel = $("dialog"), details = $("#details");
 const reopen = "Run legion dashboard again.";
+// Under another address than this computer's own, a pasted token takes the place of the view key.
+const outside = "{outside}" === "true";
+const wrongToken = "This token does not work. Check it or make a new one in Legion.";
+const unreadableTokens = "Cannot read or save tokens. Check service folder permissions.";
+const signin = $("#signin"), tokenField = $("#token"), signError = $("#sign-error"), signed = $("#signed");
 const stale = "The dashboard is not up to date.";
 const restarted = "Legion was probably restarted. Open Dashboard in Legion or run legion dashboard.";
-const silent = "If Legion was restarted, open Dashboard in Legion or run legion dashboard.";
+const silent = outside ? "Legion tries again by itself. If this stays, reload the page." : "If Legion was restarted, open Dashboard in Legion or run legion dashboard.";
 // The browser gives each tab its own store, so a reload finds the view key and the choice again.
 const tabKey = "legion-dashboard-tab";
 let key, timer, reading = false, changed = false, attempt = 0;
-let by, selection, data, work, known, display, projectView, historyPage, artifacts, documentsPage, activeFile, roles, guardianRepairs, quietIds, overviewNeeds, overview, workById, previous;
+let by, selection, data, work, known, display, projectView, historyPage, artifacts, documentsPage, activeFile, roles, guardianRepairs, quietIds, sentAnswers, overview, workById, previous;
 const addresses = [];
 let packEmpty, packRows = [];
 let pinFocus;
 let listFilter = "all", previewScroll = 0;
+let scrollBeforeLarge;
 let rangeDates = [];
 const limitsInterval = "{limitsInterval}";
 const resetCountdown = "{resetCountdown}";
@@ -34,6 +40,70 @@ function recall() {
 function forget() {
   try { sessionStorage.removeItem(tabKey); } catch {}
 }
+
+// Every change of the sign-in empties the field. While a token is checked, nobody can give another one.
+function emptyForm(checking = false) {
+  tokenField.value = "";
+  tokenField.disabled = $("#sign-in").disabled = checking;
+}
+
+function showSignIn(error = "") {
+  emptyForm();
+  signed.hidden = true;
+  $("#signed-name").textContent = "";
+  $("#sign-warning").hidden = location.protocol === "https:";
+  signError.textContent = error;
+  signin.hidden = false;
+  // A disabled field loses the keyboard, so give it back.
+  tokenField.focus();
+}
+
+function signIn() {
+  // An empty field tries the token that the tab kept while Legion could not read its tokens.
+  const token = tokenField.value.trim() || recall()?.key;
+  if (!token) return showSignIn("Paste a token first.");
+  // A header cannot carry every character, and no token has other ones.
+  if (!/^[!-~]+$/.test(token)) return showSignIn(wrongToken);
+  showSignIn();
+  emptyForm(true);
+  attempt++;
+  [key, by, selection, previous] = [token, "project", "all", null];
+  remember();
+  setStatus("Loading…");
+  navigate();
+  readLimits();
+}
+
+// Clears all the page shows and holds. A new attempt drops the replies still on their way.
+function endSignIn(error, keepToken = false) {
+  if (!keepToken) forget();
+  key = null;
+  diagrams.clear();
+  attempt++;
+  clearTimeout(timer);
+  clearTimeout(quotaTimer);
+  closePanel(false, false);
+  data = display = projectView = historyPage = artifacts = documentsPage = roles = guardianRepairs = quietIds = sentAnswers = overview = previous = quota = undefined;
+  work = [];
+  workById = new Map();
+  for (const child of [...view.children]) if (child !== packSearch && child !== rangeEditor) view.removeChild(child);
+  nav.replaceChildren();
+  [selection, listFilter, rangeDates, packRows, packEmpty, pinFocus] = ["all", "all", [], [], null, null];
+  packSearch.value = "";
+  packSearch.hidden = rangeEditor.hidden = true;
+  [openQuota, quotaDue, quotaFailed] = [null, 0, false];
+  answerNotice = canAnswer = undefined;
+  sendingAnswers.clear();
+  changedAnswers.clear();
+  replacedAnswers.clear();
+  setStatus("");
+  setNotice("");
+  showSignIn(error);
+}
+
+$("#sign-in").onclick = signIn;
+tokenField.onkeydown = event => { if (event.key === "Enter") signIn(); };
+$("#sign-out").onclick = () => endSignIn("");
 
 function element(tag, parent, text, style) {
   const node = document.createElement(tag);
@@ -68,6 +138,113 @@ function appendParts(parent, parts) {
     if (tag === "span" && syntaxColors.has(extra)) node.className = "syntax-" + extra;
     if (tag === "ol" && Number.isInteger(extra)) node.start = extra;
     appendParts(node, children);
+    if (tag === "pre" && extra === "mermaid") drawDiagram(node);
+  }
+}
+
+const diagrams = new Map();
+const diagramSources = () => [...document.querySelectorAll(".diagram > pre")];
+let diagramFrame, diagramQueue = Promise.resolve(), diagramCount = 0;
+
+async function renderDiagram(id, source, bearer) {
+  let deadline;
+  const {promise, resolve} = Promise.withResolvers();
+  const receive = event => {
+    if (event.source !== diagramFrame.contentWindow || event.origin !== "null") return;
+    if (event.data?.id !== id) return;
+    const {svg, width} = event.data;
+    if (typeof svg === "string" && svg.length < 1024 * 1024 && Number.isSafeInteger(width) && width > 0) resolve({svg, width});
+    else resolve(null);
+  };
+  try {
+    if (key !== bearer) return;
+    if (!diagramFrame) {
+      const reply = await request("/dashboard/diagram", bearer);
+      const {box} = await reply.json();
+      if (!reply.ok || !/^dt-[0-9a-f]{64}$/.test(box) || key !== bearer) return;
+      const frame = document.createElement("iframe");
+      frame.className = "diagram-bench";
+      frame.setAttribute("sandbox", "allow-scripts");
+      frame.src = "/dashboard/box?" + new URLSearchParams({page:box});
+      await new Promise(loaded => {
+        frame.onload = loaded;
+        document.body.append(frame);
+      });
+      diagramFrame = frame;
+    }
+    window.addEventListener("message", receive);
+    deadline = setTimeout(() => {
+      diagramFrame.remove();
+      diagramFrame = null;
+      resolve(null);
+    }, 5000);
+    diagramFrame.contentWindow.postMessage({id, source}, "*");
+    return await promise;
+  } catch {
+    return undefined;
+  } finally {
+    clearTimeout(deadline);
+    window.removeEventListener("message", receive);
+  }
+}
+
+async function drawDiagram(source) {
+  const id = ++diagramCount, text = source.textContent;
+  const occurrence = diagramSources().filter(pre => pre.textContent === text).length;
+  const box = document.createElement("div");
+  box.className = "diagram";
+  source.replaceWith(box);
+  const waiting = element("p", box, "Loading…", "muted");
+  source.hidden = true;
+  box.append(source);
+  queueMicrotask(() => {
+    if (id !== diagramCount) return;
+    const visible = new Set(diagramSources().map(pre => pre.textContent));
+    for (const saved of diagrams.keys()) if (!visible.has(saved)) diagrams.delete(saved);
+  });
+  let saved = diagrams.get(text);
+  if (!saved) {
+    const bearer = key;
+    saved = {id, showSource:false};
+    diagrams.set(text, saved);
+    saved.pending = diagramQueue = diagramQueue.then(async () => {
+      if (diagrams.get(text) !== saved) return;
+      if (diagramSources().some(pre => pre.textContent === text)) saved.result = await renderDiagram(id, text, bearer);
+      if (saved.result === undefined && diagrams.get(text) === saved) diagrams.delete(text);
+      return saved.result;
+    });
+  }
+  try {
+    const cached = saved.result;
+    const result = cached === undefined ? await saved.pending : cached;
+    if (result === undefined) {
+      box.retryDiagram = () => { box.replaceWith(source); drawDiagram(source); };
+      return;
+    }
+    const {svg, width} = result;
+    box.style.setProperty("--diagram-width", width + "px");
+    const picture = document.createElement("div"), image = element("img", picture);
+    picture.className = "diagram-picture";
+    image.alt = "Diagram";
+    image.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg);
+    if (!cached) await image.decode();
+    const toggle = button(box, `diagram-source:${saved.id}:${occurrence}`, "Source", () => {
+      saved.showSource = source.hidden;
+      show();
+    }, "diagram-switch");
+    const show = () => {
+      picture.hidden = saved.showSource;
+      source.hidden = !picture.hidden;
+      toggle.textContent = source.hidden ? "Source" : "Diagram";
+    };
+    show();
+    waiting.remove();
+    box.prepend(toggle, picture);
+  } catch {
+    saved.result = null;
+    source.hidden = false;
+    waiting.textContent = "This diagram could not be drawn.";
+    box.append(waiting);
   }
 }
 
@@ -172,7 +349,7 @@ function groupId(group) {
 
 const narrow = () => document.body.clientWidth <= 700;
 const foldsKey = "legion-dashboard-folds";
-const countNouns = {"needs-you":"request", windows:"window", inbox:"letter", goals:"goal", backlog:"backlog item", artifacts:"artifact", history:"closed item"};
+const countNouns = {"needs-you":"request", windows:"window", inbox:"letter", milestone:"milestone", goals:"goal", backlog:"backlog item", artifacts:"artifact", history:"closed item"};
 const spokenCount = (value, noun) => /^\d+$/.test(value) ? count(Number(value), noun || "item") : value === "?" ? "Count not known" : value;
 let folds = {};
 try { folds = JSON.parse(localStorage.getItem(foldsKey)) || {}; } catch {}
@@ -182,7 +359,7 @@ function folding(parent, id, name, value, role, first = false) {
   if (!folded) return parent;
   const key = selection + "|" + id;
   const box = element("details", parent, null, id === "needs-you" ? "fold need" : "fold");
-  box.open = folds[key] ?? (id === "needs-you" || id === "windows" || first && !firstShown);
+  box.open = folds[key] ?? (id === "needs-you" || id === "windows" || id === "milestone" || first && !firstShown);
   if (id !== "now" || known) folds[key] ??= box.open;
   firstShown ||= first;
   const summary = element("summary", box);
@@ -272,6 +449,7 @@ function syncDetailHistory() {
 
 function closePanel(refresh = true, returnFocus = true) {
   const before = readPlace();
+  setLarge(false);
   if (panel.open) panel.close();
   const focus = find(addresses[0]?.source);
   releaseFileCopy(activeFile);
@@ -401,6 +579,12 @@ navEdge.onkeydown = event => {
 };
 window.addEventListener("resize", () => {
   sizeNavigation();
+  if (narrow()) {
+    const active = document.activeElement;
+    const focusClose = scrollBeforeLarge && (active === document.body || active.dataset.id === "large-view");
+    setLarge(false);
+    if (focusClose) find("close-preview")?.focus({preventScroll:true});
+  }
   if (data && narrow() !== folded) draw();
 });
 sizeNavigation();
@@ -552,44 +736,26 @@ function nowGroups(parent, groups, compact, focused = false) {
 }
 
 function timeline(parent, label, value, stage, color = stage === "past" ? "done" : stage === "current" ? "running" : "muted") {
-  const row = element("li", parent, null, stage);
+  const row = element("li", parent, null, stage === "current" && color === "low" ? "current low" : stage);
   split(row, label, value, color);
   return row;
 }
 
 function workPanel(item) {
-  title(item.session ? "Conversation" : runKindLabel(display[item.uid].runKind), itemTitle(item));
+  if (!item.session) return runPanel(item);
+
+  title("Conversation", itemTitle(item));
   if (item.intent) element("div", details, item.intent, "reason");
-  if (item.session) {
-    const {label, color, storyAge, reasons = []} = display[item.uid];
-    element("div", details, label, color);
-    if (item.story) {
-      element("div", details, "Story · " + (storyAge || ""), "label");
-      storyParagraphs(element("div", details, null, "conversation-story"), item.story);
-    }
-    for (const reason of reasons) {
-      const group = element("div", details, null, "conversation-reason");
-      element("div", group, reason.title, reason.color);
-      for (const text of reason.items || []) element("div", group, text, "reason");
-    }
+  const {label, color, storyAge, reasons = []} = display[item.uid];
+  element("div", details, label, color);
+  if (item.story) {
+    element("div", details, "Story · " + (storyAge || ""), "label");
+    storyParagraphs(element("div", details, null, "conversation-story"), item.story);
   }
-  if (!item.session) {
-    const began = item.started || item.requested;
-    const timed = active(item) || item.ended;
-    if (timed) {
-      const elapsed = display[item.uid].elapsed;
-      const late = item.state === "overdue" || (item.expected_minutes && elapsed > item.expected_minutes);
-      const role = late ? "low" : "running";
-      const total = element("div", details, null, "total");
-      element("b", total, elapsed + " min" + (late ? " !" : ""), "big " + role);
-      element("span", total, item.expected_minutes ? "of " + item.expected_minutes + " expected" : "No estimate", "muted");
-      progress(details, elapsed, item.expected_minutes, role);
-    }
-    const line = element("ol", details);
-    timeline(line, "Given to " + item.account, date(item.requested), "past");
-    timeline(line, item.ended ? "Started" : display[item.uid].state, item.started ? date(item.started) : "Not started", item.ended ? "past" : "current");
-    if (item.ended) timeline(line, display[item.uid].state, date(item.ended), "past");
-    if (timed && item.expected_minutes) timeline(line, "Expected end", date(Date.parse(began) + item.expected_minutes * 60000), "");
+  for (const reason of reasons) {
+    const group = element("div", details, null, "conversation-reason");
+    element("div", group, reason.title, reason.color);
+    for (const text of reason.items || []) element("div", group, text, "reason");
   }
   const facts = element("div", details, null, "facts");
   const who = element("div", facts);
@@ -598,41 +764,178 @@ function workPanel(item) {
   const account = element("div", facts);
   element("small", account, "Account", "muted");
   account.append(item.account);
-  if (item.session) {
-    element("div", details, "Last activity · " + date(item.last_activity), "label");
-    element("div", details, item.projects.map(path => project(path)?.name || path).join(", ") || "No project", "project");
+  element("div", details, "Last activity · " + date(item.last_activity), "label");
+  element("div", details, item.projects.map(path => project(path)?.name || path).join(", ") || "No project", "project");
+}
+
+function runPanel(item) {
+  const {runKind, badge, badgeColor, model, effort, elapsed, belongsTo, taskLabel, taskMilestone} = display[item.uid];
+  const name = itemTitle(item);
+  addresses.at(-1).title = name;
+  const panel = element("div", details, null, "new");
+  const head = element("div", panel, null, "task-head");
+  const kind = element("span", head);
+  if (runKind) kind.append(runSign(runKind));
+  kind.append(runKindLabel(runKind));
+  element("span", head, item.account, "model");
+  const modelLabel = element("span", head, model, "model");
+  if (effort) {
+    modelLabel.append(", ");
+    element("span", modelLabel, effort, "level");
   }
-  const {taskLabel, taskMilestone} = display[item.uid];
-  if (!taskLabel) return;
-  element("div", details, taskLabel, "label");
+  element("span", head, badge, "pill " + badgeColor);
+  element("h3", panel, name).id = "title";
+  if (item.intent) element("p", panel, item.intent, "purpose");
+
+  const life = element("div", panel, null, "part");
+  const summary = split(life, "Progress");
+  const running = active(item);
+  const expected = item.expected_minutes;
+  const role = item.state === "overdue" ? "low" : "running";
+  const estimate = expected ? expected + " expected" : "No estimate";
+  if (item.ended) element("span", summary, "Took " + elapsed + " min · " + estimate, "muted");
+  else if (running) {
+    const total = element("span", summary, null, "muted");
+    element("b", total, elapsed + " min" + (role === "low" ? " !" : ""), role);
+    total.append((expected ? " of " : " · ") + estimate);
+    progress(life, elapsed, expected, role);
+  }
+  const line = element("ol", life);
+  timeline(line, "Given to " + item.account, date(item.requested), "past");
+  if (item.started || item.ended || running) {
+    timeline(line, running ? (item.started ? "Running since" : "Starting") : "Started",
+      item.started ? date(item.started) : "Not started", running ? "current" : item.started ? "past" : "", running ? role : item.started ? "done" : "muted");
+  }
+  const guardianName = guardian(item.guardian);
+  if (item.ended) {
+    timeline(line, badge, date(item.ended), "past", badgeColor).className = "past " + badgeColor;
+    if (item.started) timeline(line, guardianName + " reads the result", "next", "");
+  } else if (running && expected) {
+    timeline(line, "Expected end", date(Date.parse(item.started || item.requested) + expected * 60000), "");
+  }
+
+  const facts = element("div", panel, null, "facts");
+  const who = element("div", facts);
+  element("small", who, "Guardian", "muted");
+  element("span", who, guardianName, "guardian");
+  const belongs = element("div", facts);
+  element("small", belongs, "Belongs to", "muted");
+  belongs.append(belongsTo);
   if (taskMilestone) {
+    const part = element("div", panel, null, "part");
+    element("div", part, taskLabel, "label");
     const roadmap = data.project.roadmap;
     const [goalId] = taskMilestone.slice("milestone:".length).split("/");
     const goal = roadmap.goals.find(item => item.id === goalId);
     const milestone = (goal ? goal.milestones : roadmap.milestones)?.find(item => milestoneKey(item) === taskMilestone);
-    description(details, milestone?.description);
-    for (const task of milestone?.tasks || []) taskRow(details, task, item.task_key.split("/")[1]);
+    description(part, milestone?.description);
+    for (const task of milestone?.tasks || []) taskRow(part, task, item.task_key.split("/")[1]);
   }
+  if (!item.task_key) return;
   const others = work.filter(other => other !== item && other.project === item.project && other.task_key === item.task_key);
-  if (others.length) element("div", details, "Other runs for this task", "label");
-  for (const other of others) workCard(element("div", details, null, "tile"), other);
+  if (others.length) element("div", panel, "Other runs for this task", "label");
+  for (const other of others) workCard(element("div", panel, null, "tile"), other);
 }
 
-function needWhere(need, showProject, showGuardian, closed = true) {
-  return [showProject && projectById(need.project)?.name, showGuardian && guardian(need.guardian), closed && need.chat_closed && "chat closed"].filter(Boolean).join(" · ");
+const sendingAnswers = new Set(), replacedAnswers = new Map(), changedAnswers = new Set();
+let answerNotice, canAnswer;
+const questionChanged = "The question has changed. Nothing was sent.";
+
+function needAnswers(parent, need, inPanel = false) {
+  const row = element("div", parent, null, "answers");
+  if (canAnswer && changedAnswers.has(need.id)) {
+    element("span", row, questionChanged, "changed").setAttribute("role", "status");
+  }
+  const reply = sentAnswers?.[need.id];
+  if (!need.answers?.length) {
+    element("span", row, "Answer in your Guardian's chat or in a channel that takes orders.", "note");
+  } else if (reply) {
+    const name = guardian(need.guardian);
+    row.setAttribute("role", "status");
+    element("span", row, "✓ " + reply.answer, "said");
+    element("span", row, reply.state !== "new" ? name + " has read it and goes on." : need.chat_closed
+      ? "Sent. " + name + " reads it when its window is open again." : "Sent to " + name, "note");
+  } else if (!canAnswer) {
+    element("span", row, "This token may only read. Answer in your Guardian's chat or in a channel that takes orders.", "note");
+  } else if (!sentAnswers) {
+    element("span", row, "Legion cannot read your answers right now.", "note");
+  } else {
+    row.setAttribute("role", "group");
+    row.setAttribute("aria-label", need.text);
+    need.answers.forEach((answer, number) => {
+      const id = (inPanel ? "detail:" : "") + "answer:" + need.id + "/" + number;
+      button(row, id, answer, () => sendAnswer(need, number), number ? undefined : "first").disabled = sendingAnswers.has(need.id);
+    });
+  }
+}
+
+async function sendAnswer(need, number) {
+  if (sendingAnswers.has(need.id)) return;
+  const opening = attempt;
+  const seen = new Set(data.needs.map(question => question.id));
+  sendingAnswers.add(need.id);
+  changedAnswers.delete(need.id);
+  if (answerNotice?.need.id === need.id) answerNotice = null;
+  setNotice("");
+  draw();
+  let reply;
+  try {
+    const fields = new URLSearchParams({need:need.id, answer:String(number), confirmed:need.confirmed});
+    reply = await request("/dashboard/answer?" + fields, key, {method:"POST", referrerPolicy:"same-origin"});
+    if (opening !== attempt) return;
+    if (reply.status === 404) replacedAnswers.set(need, seen);
+    else if (reply.status === 409) {
+      const first = await reply.json();
+      if (opening !== attempt) return;
+      answerNotice = {need, refused:true, text:"Another answer was sent first. Nothing more was sent. ✓ " + first.answer};
+    } else if (reply.status !== 204) throw new Error();
+  } catch {
+    const unknown = !reply || (outside && reply.status >= 500 && reply.status < 600);
+    const text = unknown ? "Legion does not know yet whether the answer was sent." : "The answer could not be sent. Try again.";
+    if (opening === attempt) answerNotice = {need, text, postStopped:!unknown && reply?.status === 503};
+  } finally {
+    if (opening === attempt) {
+      sendingAnswers.delete(need.id);
+      setNotice();
+      previous = undefined;
+      navigate();
+    }
+  }
+}
+
+function redrawChangedAnswers(needs) {
+  for (const id of changedAnswers) if (!needs.some(need => need.id === id)) changedAnswers.delete(id);
+  for (const [old, seen] of replacedAnswers) {
+    const changes = needs.filter(need => need.session === old.session && (!seen.has(need.id) || need.id === old.id));
+    const replacement = changes.find(need => need.id === old.id) ?? (changes.length === 1 ? changes[0] : null);
+    const opened = addresses.find(address => address.id === "need:" + old.id);
+    if (replacement) {
+      changedAnswers.add(replacement.id);
+      if (opened) opened.id = opened.source = "need:" + replacement.id;
+    } else {
+      if (opened) closePanel(false);
+      setNotice(changes.length ? questionChanged : "This question is no longer there. Nothing was sent.");
+    }
+  }
+  replacedAnswers.clear();
 }
 
 function needTile(parent, need) {
-  element("div", parent, need.text, "need-text");
-  element("div", parent, needWhere(need, true, true), "meta");
-  element("div", parent, "Last confirmed " + date(need.confirmed), "meta");
-  if (need.details) element("div", parent, need.details, "need-details");
+  if (need.details) element("p", parent, need.details, "why");
   if (need.link) {
-    const link = element("a", element("div", parent), need.link);
+    const link = element("a", element("p", parent), need.link);
     link.href = need.link;
     link.target = "_blank";
     link.rel = "noopener noreferrer";
   }
+  needAnswers(parent, need, true);
+  const facts = element("div", parent, null, "facts");
+  const who = element("div", facts);
+  element("small", who, "Guardian", "muted");
+  element("span", who, guardian(need.guardian), "guardian");
+  const asked = element("div", facts);
+  element("small", asked, "Last confirmed", "muted");
+  element("span", asked, display["need:" + need.id]?.age || date(need.confirmed));
 }
 
 function letterCount(n) {
@@ -666,16 +969,13 @@ function inboxWidget(parent, group = null) {
 
 function needsPanel(heading, needs) {
   title("Needs you", heading);
-  for (const need of needs) needTile(element("div", details, null, "tile"), need);
-}
-
-function needRow(card, id, label, summary, who, detail) {
-  const row = opener(card, id, null, detail, "q");
-  const text = element("span", row);
-  element("b", text, label);
-  if (summary) element("small", text, summary);
-  element("span", row, who, "gu");
-  element("span", row, "›", "ch").setAttribute("aria-hidden", "true");
+  for (const need of needs) {
+    const tile = element("div", details, null, "tile");
+    element("h4", tile, need.text);
+    const project = projectById(need.project);
+    if (project) element("div", tile, project.name, "meta");
+    needTile(tile, need);
+  }
 }
 
 function overviewNeedsWidget(parent, group) {
@@ -694,13 +994,23 @@ function overviewNeedsWidget(parent, group) {
     else heading.textContent = "Needs you";
     element("span", heading, amount);
     for (const need of needs) {
-      const summary = overviewNeeds?.[need.id]?.[own || !group ? "all" : "summary"];
+      const project = (own || !group) && projectById(need.project);
       const id = "need:" + need.id;
-      needRow(card, id, need.text, summary, own ? display[id].age : guardian(need.guardian));
+      const row = element("div", card, null, "q ans row");
+      const open = opener(row, id);
+      element("b", open, need.text);
+      if (project) element("small", open, project.name);
+      element("span", row, own ? display[id].age : guardian(need.guardian), "gu");
+      needAnswers(row, need);
     }
     for (const letter of own ? letters || [] : []) {
       const id = "letter:" + letter.id;
-      needRow(card, id, "Letter from " + (letter.sender || "Unknown sender"), "Inbox · " + letter.reason, display[id].age);
+      const row = opener(card, id, null, id, "q");
+      const text = element("span", row);
+      element("b", text, "Letter from " + (letter.sender || "Unknown sender"));
+      element("small", text, "Inbox · " + letter.reason);
+      element("span", row, display[id].age, "gu");
+      element("span", row, "›", "ch").setAttribute("aria-hidden", "true");
     }
   }
   if (own && !letters) inboxWidget(parent, group);
@@ -793,7 +1103,13 @@ function detailFor(address) {
   }
   if (["need", "needs-you", "older"].includes(kind)) {
     const needs = itemsOf(data.needs, group).filter(need => kind === "need" ? need.id === key : Boolean(need.older) === (kind === "older"));
-    if (needs.length) return () => needsPanel(kind === "need" ? needs[0].text : kind === "older" ? count(needs.length, "older line") : needsText(needs.length), needs);
+    if (kind === "need" && needs.length) return () => {
+      const [need] = needs;
+      const project = projectById(need.project);
+      title("Needs you" + (project ? " · " + project.name : ""), need.text);
+      needTile(details, need);
+    };
+    if (needs.length) return () => needsPanel(kind === "older" ? count(needs.length, "older line") : needsText(needs.length), needs);
     return data.problems.some(problem => problem.about === "sessions") ? undefined : null;
   }
   if (kind === "account") {
@@ -948,6 +1264,8 @@ function artifactsView() {
   for (const problem of problems) element("div", view, problem.message, "low");
   listView(artifacts, "artifacts", (list, pack) => {
     const row = element("div", list, null, "pack-row");
+    // Pinning stays on the owner's computer.
+    if (outside) return row;
     const star = button(row, "pin:" + pack.address, null, event => {
       if (event.detail < 2) return pinPack(pack, event.detail === 0);
     }, "pack-pin");
@@ -981,8 +1299,13 @@ function fileListPreview(preview, row) {
     button(meta, "artifact-user:" + user.place, user.title, () => choose("project:" + shelf, {id, place:user.place, source:id}), "artifact-user");
   });
   if (row.subtitle) element("p", preview, row.subtitle);
-  const chosen = addresses[1], file = row.files?.find(file => "file:" + file.address === chosen?.id);
-  if (chosen && !file) {
+  const chosen = addresses[1];
+  let file = row.files?.find(file => "file:" + file.address === chosen?.id);
+  if (chosen?.restored && file?.kind === "page") {
+    addresses.length = 1;
+    file = undefined;
+    remember();
+  } else if (chosen && !file) {
     addresses.length = 1;
     remember();
     setNotice(missingItemNotice(chosen));
@@ -1082,7 +1405,7 @@ async function readFile(file) {
         };
       } else {
         node.title = file.name;
-        node.setAttribute("sandbox", "");
+        node.setAttribute("sandbox", "allow-scripts");
       }
       node.src = "/dashboard/box?" + new URLSearchParams({page:answer.box});
       replaceFile(file, {}, node);
@@ -1268,9 +1591,42 @@ function fileOpening(page, address) {
   return {row, opened:row, waiting, unavailable:true};
 }
 
+function markLargeButton(node) {
+  const name = scrollBeforeLarge ? "Back to the list" : "Large view";
+  node.title = name;
+  node.setAttribute("aria-label", name);
+  node.replaceChildren($(scrollBeforeLarge ? "#kind-smaller" : "#kind-larger").content.cloneNode(true));
+}
+
+function setLarge(open) {
+  if (open === Boolean(scrollBeforeLarge)) return;
+  const preview = view.querySelector(".list-preview");
+  if (open && (!preview || narrow())) return;
+  const blocks = open && preview.scrollTop > 0 ? [...preview.querySelectorAll(".file-content > .formatted-text > *")] : [];
+  const heading = blocks.length ? preview.querySelector("h2") : null;
+  const line = heading?.getBoundingClientRect().bottom;
+  const reading = blocks.find(block => block.getBoundingClientRect().bottom > line);
+  const before = reading && reading.getBoundingClientRect().top - line;
+  if (open) scrollBeforeLarge = {preview:preview.scrollTop, main:main.scrollTop};
+  document.body.classList.toggle("large-view", open);
+  if (open) {
+    // Reflow can change the height of the content above the visible text.
+    if (reading) preview.scrollTop += reading.getBoundingClientRect().top - heading.getBoundingClientRect().bottom - before;
+  } else {
+    if (preview) preview.scrollTop = scrollBeforeLarge.preview;
+    main.scrollTop = scrollBeforeLarge.main;
+    scrollBeforeLarge = undefined;
+  }
+  const control = preview?.querySelector(".list-larger");
+  if (control) markLargeButton(control);
+}
+
 function drawListPreview(page, render, previousPreview = view.querySelector(".list-preview"), resolve = listOpening) {
   const address = addresses[0], list = view.querySelector(".list-view");
-  if (!address || !list || !page) return true;
+  if (!address || !list || !page) {
+    setLarge(false);
+    return true;
+  }
   const opening = resolve(page, address);
   const {row, opened, waiting, unavailable, problem, style, target} = opening;
   const old = list.querySelector(".list-preview");
@@ -1306,15 +1662,23 @@ function drawListPreview(page, render, previousPreview = view.querySelector(".li
   if (row?.id === address.id) address.title = title;
   preview.dataset.row = address.id;
   preview.setAttribute("aria-label", title);
-  button(preview, "close-preview", "×", () => closePanel(), "list-close").setAttribute("aria-label", "Close preview");
-  element("h2", preview, title);
+  const actions = element("div", preview, null, "list-actions");
+  button(actions, "close-preview", "×", () => closePanel(), "list-close").setAttribute("aria-label", "Close preview");
+  const larger = button(actions, "large-view", null, () => {
+    setLarge(!scrollBeforeLarge);
+    larger.focus({preventScroll:true});
+  }, "list-larger");
+  markLargeButton(larger);
+  const heading = element("h2", preview, title);
+  heading.onmousedown = event => { if (event.detail > 1) event.preventDefault(); };
+  heading.ondblclick = () => setLarge(!scrollBeforeLarge);
   if (opened) render(preview, opened, address.id);
   else element("p", preview, "Loading…", "muted");
   if (body?.parentElement === preview) body.before(...[...preview.children].filter(child => child !== body));
   preview.scrollTop = previewScroll;
   if (target && previousPreview?.dataset.target !== target) {
     const anchor = find(target);
-    if (anchor) preview.scrollTop = anchor.offsetTop;
+    if (anchor) preview.scrollTop = anchor.offsetTop - (narrow() ? 0 : heading.offsetHeight);
   }
   if (target) preview.dataset.target = target;
   return true;
@@ -1408,12 +1772,28 @@ function accountWorkPanel(account, items) {
 
 function roadmapOverview(parent, box, goal = false) {
   const fold = folding(parent, goal ? box.id : "milestone", box.title.text, box.badge?.text, "muted");
+  if (box.id === "milestones") {
+    const card = element("section", fold, null, "in-work");
+    element("span", element("h2", card, box.title.text), box.badge.text);
+    for (const row of box.rows) {
+      const slot = element("div", card, null, "row");
+      const item = opener(slot, row.id, null, row.id, row.mark.role === "running" ? "ms on" : "ms", row.context);
+      element("i", item).setAttribute("aria-hidden", "true");
+      element("b", item, row.label.text);
+      for (const note of row.notes || []) element("small", item, note.text.trimStart(), note.role === "low" ? "wait" : "");
+    }
+    if (box.footer) button(card, "milestones:more", box.footer.label.text, () => choose(box.footer.target), "more");
+    return;
+  }
   const card = element("section", fold, null, goal ? "goal" : "current-milestone");
   const render = workDetail(box.id);
-  const heading = element("h2", card, render ? null : box.title.text);
-  if (render) opener(heading, box.id, box.title.text, box.id, undefined, box.context);
-  for (const intro of box.intro || []) element(intro.role === "strong" ? "h3" : "small", card, intro.text);
-  if (box.badge?.text) element(goal ? "span" : "small", goal ? heading : card, box.badge.text);
+  const heading = element("h2", card, goal && render ? null : box.title.text);
+  if (goal && render) opener(heading, box.id, box.title.text, box.id, undefined, box.context);
+  for (const intro of box.intro || []) {
+    if (!goal && render && intro.role === "strong") opener(element("h3", card), box.id, intro.text, box.id, undefined, box.context);
+    else element(intro.role === "strong" ? "h3" : "small", card, intro.text, intro.role === "low" ? "low" : "");
+  }
+  if (box.badge?.text && (goal || !folded)) element(goal ? "span" : "small", goal ? heading : card, box.badge.text);
   const line = box.timeline ? element("div", card, null, "line") : element("ul", card);
   if (box.timeline) line.style.gridTemplateColumns = "repeat(" + box.rows.length + ",minmax(0,1fr))";
   for (const row of box.rows) {
@@ -1422,7 +1802,7 @@ function roadmapOverview(parent, box, goal = false) {
     const slot = element(box.timeline ? "div" : "li", line, null, style);
     const summary = style === "milestone-note" && row.value?.text ? row.label.text + " · " + row.value.text : row.label.text;
     const label = detail ? opener(slot, box.id + ":" + row.id, row.label.text, row.id, undefined, row.context)
-      : row.id === "more" && render ? opener(slot, box.id + ":more", row.label.text, box.id, undefined, box.context)
+      : (row.id === "more" || row.id === "more-done") && render ? opener(slot, box.id + ":" + row.id, row.label.text, box.id, undefined, box.context)
       : element("span", slot, summary);
     if (row.mark?.fallback || (box.timeline && row.value?.text)) label.setAttribute("aria-label", row.label.text + " · " + (row.mark?.fallback || row.value.text));
     if (!box.timeline) {
@@ -1456,7 +1836,7 @@ function focusView(group) {
       for (const box of projectDetails.top) roadmapOverview(view, box, true);
     } else {
       const status = roadmapStatus(group.id);
-      for (const [parent, id, name] of [[right, "milestone", "Current milestone"], [view, "goal", "Goal"]]) {
+      for (const [parent, id, name] of [[right, "milestone", "Milestone in work"], [view, "goal", "Goal"]]) {
         const card = element("section", folding(parent, id, name, status, "muted"));
         element("h2", card, name);
         element("small", card, status);
@@ -1724,6 +2104,7 @@ function restoreFocus(node) {
 function draw() {
   let focus = document.activeElement.dataset.id;
   const top = main.scrollTop, offset = nav.scrollTop;
+  const beforeLarge = scrollBeforeLarge;
   const previousPreview = view.querySelector(".list-preview");
   const accountsScroll = view.querySelector(".limits-place")?.querySelector(".pop .accs")?.scrollTop ?? 0;
   const fileLayout = previousPreview && activeFile?.scroller === previousPreview ? previousPreview.parentElement : null;
@@ -1781,8 +2162,16 @@ function draw() {
   } else if (group) focusView(group);
   else allWork(accountsScroll);
   if (!drawPanel(previousPreview)) focus = selection;
-  if (focus && !dateInputs.includes(document.activeElement) && (focus !== "pack-search" || packSearch.hidden)) restoreFocus(find(focus === "pack-search" ? selection : focus));
-  main.scrollTop = top;
+  if (focus && !dateInputs.includes(document.activeElement) && (focus !== "pack-search" || packSearch.hidden)) {
+    let node = find(focus === "pack-search" ? selection : focus);
+    if (!node || node.disabled) {
+      if (focus.startsWith("answer:")) node = find("need:" + focus.slice("answer:".length).split("/")[0]);
+      if (focus.startsWith("detail:answer:")) node = $("#close");
+    }
+    if (!node && focus.startsWith("milestone:")) node = find(focus.split(":task:")[0]);
+    restoreFocus(node);
+  }
+  main.scrollTop = beforeLarge && !scrollBeforeLarge ? beforeLarge.main : top;
   nav.scrollTop = offset;
   if (current && current.dataset.id !== markedPage) {
     markedPage = current.dataset.id;
@@ -1794,6 +2183,13 @@ document.addEventListener("keydown", event => {
   if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.isComposing || !data) return;
   const key = event.key;
   const preview = view.querySelector(".list-preview");
+  if (scrollBeforeLarge) {
+    if (key === "Escape") setLarge(false);
+    else if (key === "ArrowUp" || key === "ArrowDown") preview.scrollBy(0, key === "ArrowDown" ? 65 : -65);
+    else return;
+    event.preventDefault();
+    return;
+  }
   if (openQuota && key === "Escape" && !panel.open && view.querySelector(".limits-place")) {
     event.preventDefault();
     toggleQuota(null);
@@ -1810,7 +2206,7 @@ document.addEventListener("keydown", event => {
     backPanel();
     return;
   }
-  if (preview && (document.activeElement === document.body || document.activeElement.dataset.id === "close-preview") && (key === "ArrowUp" || key === "ArrowDown")) {
+  if (preview && (document.activeElement === document.body || ["close-preview", "large-view"].includes(document.activeElement.dataset.id)) && (key === "ArrowUp" || key === "ArrowDown")) {
     event.preventDefault();
     const row = find(addresses[0]?.source), down = key === "ArrowDown";
     if (row && getComputedStyle(row).visibility === "visible") {
@@ -1858,8 +2254,8 @@ document.addEventListener("keydown", event => {
   if (!key.startsWith("Arrow") || document.activeElement.type === "date") return;
   event.preventDefault();
   const active = document.activeElement;
-  const current = active.closest(".pack-row")?.querySelector(".pack-open") || active;
-  const openButton = `button:not(.pack-pin, .pack-tag, [hidden], [hidden] *, ${closedContent})`;
+  const current = active.closest(".pack-row")?.querySelector(".pack-open") || active.closest(".q.ans")?.querySelector("button") || active;
+  const openButton = `button:not(.pack-pin, .pack-tag, .answers *, [hidden], [hidden] *, ${closedContent})`;
   const buttons = [...document.querySelectorAll(`nav summary, nav ${openButton}, main summary, main ${openButton}`)];
   const index = buttons.indexOf(current);
   const column = current.closest(".cols > div");
@@ -1872,8 +2268,15 @@ document.addEventListener("keydown", event => {
   next?.focus();
 });
 
-function request(path, bearer, options = {}) {
-  return fetch(path, {headers:{Authorization:"Bearer " + bearer}, mode:"same-origin", credentials:"omit", redirect:"error", signal:AbortSignal.timeout(15000), ...options});
+async function request(path, bearer, options = {}) {
+  const opening = attempt;
+  const reply = await fetch(path, {headers:{Authorization:"Bearer " + bearer}, mode:"same-origin", credentials:"omit", redirect:"error", signal:AbortSignal.timeout(15000), ...options});
+  if (outside && opening === attempt) {
+    if (reply.status === 401) endSignIn(wrongToken);
+    // A failed answer reads again to resolve its result and check the token store.
+    if (options.method !== "POST" && reply.status === 503 && reply.headers.get("Legion-Token-Store") === "unavailable") endSignIn(unreadableTokens, true);
+  }
+  return reply;
 }
 
 async function readLimits() {
@@ -1938,7 +2341,10 @@ function setStatus(text) {
   updatePanelStatus();
 }
 
-function setNotice(text) {
+let pageNotice = "";
+function setNotice(message = pageNotice) {
+  pageNotice = message;
+  const text = [pageNotice, answerNotice?.text].filter(Boolean).join(" ");
   if ($("#notice").textContent !== text) $("#notice").textContent = text;
   updatePanelStatus();
 }
@@ -1960,7 +2366,7 @@ async function read() {
       retry = 300;
       return;
     }
-    if (reply.status === 403) {
+    if (reply.status === 403 && !outside) {
       key = null;
       forget();
       setStatus(restarted);
@@ -1977,15 +2383,32 @@ async function read() {
     }
     if (!reply.ok) throw new Error();
     const answer = await reply.json();
-    if (!current()) return;
+    if (!current() || sendingAnswers.size) return;
     setStatus("");
-    const snapshot = JSON.stringify({...answer.data, read_at:answer.data.read_at.slice(0, 16), display:answer.display});
+    canAnswer = !outside || answer.token?.right === "read and answer";
+    if (answerNotice) {
+      const {need, postStopped, refused} = answerNotice;
+      const latest = answer.data.needs.find(question => question.id === need.id);
+      if (!canAnswer || latest?.confirmed !== need.confirmed || (answer.display.answers?.[need.id] && !refused) || (postStopped && answer.display.answers)) {
+        answerNotice = null;
+        setNotice();
+      }
+    }
+    if (outside) {
+      emptyForm();
+      signin.hidden = true;
+      signed.hidden = false;
+      $("#signed-name").textContent = answer.token.name;
+    }
+    for (const diagram of document.querySelectorAll(".diagram")) diagram.retryDiagram?.();
+    const snapshot = JSON.stringify({...answer.data, read_at:answer.data.read_at.slice(0, 16), display:answer.display, canAnswer});
     if (previous === snapshot && !pinFocus) {
       if (activeFile?.retry) drawPanel();
       return;
     }
     data = answer.data;
-    ({known, work:display = {}, project:projectView, history:historyPage, artifacts, documents:documentsPage, roles, guardian_repairs:guardianRepairs, quiet:quietIds = [], needs:overviewNeeds, overview} = answer.display);
+    redrawChangedAnswers(data.needs);
+    ({known, work:display = {}, project:projectView, history:historyPage, artifacts, documents:documentsPage, roles, guardian_repairs:guardianRepairs, quiet:quietIds = [], answers:sentAnswers, overview} = answer.display);
     work = (data.runs || []).map(run => ({...run, uid:"run:" + run.id, projects:run.project ? [run.project] : []}));
     for (const g of data.guardians) {
       for (const chat of g.conversations) if (chat.window) work.push({...chat, uid:"chat:" + chat.session + ":" + chat.id, guardian:g.id});
@@ -1997,7 +2420,11 @@ async function read() {
     pinFocus = null;
     previous = snapshot;
   } catch {
-    if (current()) setStatus("Read failed. " + stale + " " + silent);
+    if (current()) {
+      // A lost connection is not a sign-out. Before the first view, the sign-in comes back and the token stays.
+      if (outside && signed.hidden) endSignIn("Read failed. Try again.", true);
+      else setStatus("Read failed. " + stale + " " + silent);
+    }
   } finally {
     reading = false;
     const pause = Math.max(2000, 10 * Math.min(serviceMs, performance.now() - started));
@@ -2031,7 +2458,7 @@ function followDetail(place) {
 }
 
 async function openView() {
-  const opening = new URLSearchParams(location.hash.slice(1));
+  const opening = new URLSearchParams(outside ? "" : location.hash.slice(1));
   history.replaceState(history.state, "", location.pathname);
   const code = opening.get("code"), current = ++attempt;
   key = null;
@@ -2044,7 +2471,7 @@ async function openView() {
   quotaFailed = false;
   closePanel();
   setNotice("");
-  setStatus(reopen);
+  setStatus(outside ? "" : reopen);
   const asked = opening.has("code");
   // A new opening replaces what the tab kept, also when its code is refused.
   if (asked) forget();
@@ -2060,9 +2487,13 @@ async function openView() {
       return;
     }
   }
-  if (!tab) return;
+  if (!tab) {
+    if (outside) showSignIn();
+    return;
+  }
   ({key, by, selection} = tab);
   followDetail(opening.get("place") || tab.place);
+  if (!opening.has("place") && addresses[1]) addresses[1].restored = true;
   if (!opening.has("place") && tab.row && tab.row !== addresses[0]?.id) {
     addresses[0] = {id:tab.row, place:addresses[0]?.place, source:tab.row};
   }

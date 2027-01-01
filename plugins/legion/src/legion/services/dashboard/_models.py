@@ -60,6 +60,8 @@ class DashboardRun(BaseModel):
     kind: RunKind | None = Field(None, exclude=True)
     intent: str | None
     account: str
+    model: str | None = None
+    effort: str | None = None
     tool: str = Field(exclude=True)
     state: RunState
     requested: datetime
@@ -83,6 +85,9 @@ class DashboardLetter(BaseModel):
     sender: str
     saved_at: float
     reason: str
+    first_line: str
+    start: str | None = None  # The start of its text. None when it was not read.
+    more: bool = False  # The text goes on after the start.
 
 
 class DashboardNeed(BaseModel):
@@ -96,6 +101,7 @@ class DashboardNeed(BaseModel):
     confirmed: datetime  # When the session last saved its handoff.
     chat_closed: bool
     older: bool  # Not confirmed for so long that it leaves the count.
+    answers: list[str] = Field(default_factory=list)
 
 
 class DashboardBacklogItem(BaseModel):
@@ -108,8 +114,7 @@ class DashboardBacklogItem(BaseModel):
 class ProjectDetails(BaseModel):
     id: str
     roadmap: GoalList
-    milestone: Milestone | None = Field(exclude=True)
-    more_milestones: int = Field(exclude=True)
+    milestones_in_work: list[tuple[Milestone, bool]] = Field(exclude=True)
     letters: list[InboxRow] | None
     backlog: int
     backlog_items: list[DashboardBacklogItem]
@@ -138,7 +143,6 @@ class Dashboard(BaseModel):
     artifacts: dict[str, object] = Field(default_factory=dict, exclude=True)
     artifact_file: tuple[str, str | None, str | None] | None = Field(default=None, exclude=True)
     project_documents: ProjectDocuments | None = Field(default=None, exclude=True)
-    letter_previews: dict[str, str] = Field(default_factory=dict, exclude=True)
     # Only when one project was asked for.
     project: ProjectDetails | None = Field(default=None, exclude_if=lambda value: value is None)
 

@@ -214,19 +214,6 @@ def test_guardian_rename_rechecks_an_owner_title_before_replacing(tmp_path: Path
     assert saved.title_by_owner
 
 
-def test_rename_retries_a_busy_replace(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    session = SessionStore(tmp_path).create_session("river", "codex", "account-a", tmp_path)
-    replace = Path.replace
-
-    def busy_once(_source: Path, _target: Path) -> Path:
-        monkeypatch.setattr(Path, "replace", replace)
-        raise PermissionError("file is busy")
-
-    monkeypatch.setattr(Path, "replace", busy_once)
-    SessionStore(tmp_path).rename_session(session.id, "Owner title")
-    assert SessionStore(tmp_path).read(session.id).title == "Owner title"
-
-
 def test_two_conversations_can_call_and_refresh_activity_together(tmp_path: Path) -> None:
     store = SessionStore(tmp_path)
     session = store.create_session("river", "codex", "codex-a", tmp_path)
@@ -414,7 +401,12 @@ def test_session_handoff_uses_own_call_id_and_pages(tmp_path: Path, monkeypatch:
             needing = part + "## Needs you\n- Merge it\n"
             answered = await client.call_tool("overseer", {"session": launch.call_id, "handoff": needing, "tags": saved_tags})
             assert answer(answered).splitlines()[2] == "Needs you: 1 line on the dashboard."
-            back = await client.call_tool("overseer", {"session": launch.call_id, "handoff": part, "tags": json.loads(answer(answered).splitlines()[1])["tags"]})
+            choices = needing + "  Answers: Done | Not now\n- Rent a host\n  Answers: Yes | Yes\n"
+            prepared = await client.call_tool("overseer", {"session": launch.call_id, "handoff": choices, "tags": json.loads(answer(answered).splitlines()[1])["tags"]})
+            assert not prepared.isError
+            assert answer(prepared).splitlines()[2] == "Needs you: 2 lines on the dashboard, 1 with answer buttons."
+            assert answer(prepared).splitlines()[3] == "1 `Answers:` line gives no buttons."
+            back = await client.call_tool("overseer", {"session": launch.call_id, "handoff": part, "tags": json.loads(answer(prepared).splitlines()[1])["tags"]})
             assert json.loads(answer(back).splitlines()[1])["tags"] == saved_tags
             base = answer(await client.call_tool("context", {"max_tokens": 0}))
             assert "Checking receipts." in base
@@ -580,8 +572,8 @@ def test_handoff_limits_the_whole_part_in_utf8_bytes(tmp_path: Path) -> None:
     assert SessionStore(home).read_handoff(own.id).text == part
 
 
-@pytest.mark.parametrize("keeps_failing", [False, True])
-def test_handoff_retries_file_sharing_errors(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, keeps_failing: bool) -> None:
+@pytest.mark.usefixtures("no_file_retry_delay")
+def test_handoff_explains_a_persistent_file_sharing_error(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     home = tmp_path / "home"
     own = SessionStore(home).create_session("river", "codex", "account-a", tmp_path)
     store = SessionStore(home)
@@ -589,43 +581,27 @@ def test_handoff_retries_file_sharing_errors(tmp_path: Path, monkeypatch: pytest
     path = SessionStore(home).sessions_folder() / own.id / "handoff.md"
     original_open = Path.open
     original_replace = Path.replace
-    reads = saves = 0
 
     def busy_open(self: Path, mode: str = "r", buffering: int = -1, encoding: str | None = None, errors: str | None = None, newline: str | None = None) -> IO[Any]:
-        nonlocal reads
         if self == path:
-            reads += 1
-            if reads == 1 or keeps_failing:
-                raise PermissionError("File is in use.")
+            raise PermissionError("File is in use.")
         return original_open(self, mode, buffering, encoding, errors, newline)
 
     def busy_replace(self: Path, target: Path) -> Path:
-        nonlocal saves
         if target == path:
-            saves += 1
-            if saves == 1 or keeps_failing:
-                raise PermissionError("File is in use.")
+            raise PermissionError("File is in use.")
         return original_replace(self, target)
 
     monkeypatch.setattr(Path, "open", busy_open)
     monkeypatch.setattr(Path, "replace", busy_replace)
 
     before = SessionStore(home).read_handoff(own.id)
-    if keeps_failing:
-        assert before.state == "unreadable"
-        assert "Retry the read" in before.message
-        monkeypatch.setattr(Path, "open", original_open)
-        with pytest.raises(ValueError, match="Retry the save"):
-            store.save_handoff(own.id, "## Now\nSecond save.", tags=saved)
-        with original_open(path, "rb") as stream:
-            assert stream.read() == b"## Now\nFirst save."
-    else:
-        assert before.state == "ok"
-        assert before.text == "## Now\nFirst save."
-        assert reads == 2
+    assert before.state == "unreadable"
+    assert "Retry the read" in before.message
+    monkeypatch.setattr(Path, "open", original_open)
+    with pytest.raises(ValueError, match="Retry the save"):
         store.save_handoff(own.id, "## Now\nSecond save.", tags=saved)
-        assert saves == 2
-        assert SessionStore(home).read_handoff(own.id).text == "## Now\nSecond save."
+    assert path.read_bytes() == b"## Now\nFirst save."
     assert list(path.parent.glob(".handoff.md.*.tmp")) == []
 
 

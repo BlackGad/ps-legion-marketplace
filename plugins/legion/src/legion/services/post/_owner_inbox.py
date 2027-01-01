@@ -129,9 +129,13 @@ class OwnerInbox:
             outgoing_count=self._queue.waiting_count(read_at) if owner_list else 0,
         )
 
-    def current(self, letter_id: str) -> InboxRow | None:
+    def envelope(self, letter_id: str) -> Envelope | None:
         row = self._row(letter_id)
-        return next(self._rows([envelope(row)])) if row is not None else None
+        return envelope(row) if row is not None else None
+
+    def current(self, letter_id: str) -> InboxRow | None:
+        letter = self.envelope(letter_id)
+        return next(self._rows([letter])) if letter is not None else None
 
     def open(self, letter_id: str) -> InboxLetter:
         letter = self.letter(letter_id)

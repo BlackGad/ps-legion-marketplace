@@ -9,6 +9,7 @@ import tempfile
 from pathlib import Path
 from typing import TYPE_CHECKING, IO
 
+from legion.core import _files
 from legion.core._run import RunResult
 from legion.services.dispatch import _contained
 from legion.services.dispatch._security import SecurityError
@@ -105,7 +106,7 @@ class BaseEngine:
                         archive.addfile(item, io.BytesIO(entry.data))
             context.seek(0)
             result = self.run(*args, "--iidfile", str(iidfile), "-", timeout=_contained.BUILD_SECONDS, env=env, stdin=context, cwd=root)
-            return iidfile.read_text(encoding="ascii").strip() if result.exit_code == 0 else ""
+            return _files.read_text(iidfile).strip() if result.exit_code == 0 else ""
 
     def resolve(self, reference: str) -> str:
         result = self.run("pull", "--platform", self.platform, reference, timeout=_contained.BUILD_SECONDS)
@@ -118,7 +119,7 @@ class BaseEngine:
         return ""
 
     def check(self, image: str) -> tuple[str, ...]:
-        script = (_contained.DEFINITION / "check.sh").read_bytes().replace(b"\r\n", b"\n")
+        script = (_contained.DEFINITION / "check.sh").read_bytes().replace(b"\r\n", b"\n")  # file-ok: Legion's own package
         args = ["run", "--rm", "--interactive", "--pull=never", "--platform", self.platform, "--network=none", "--cap-drop=ALL", "--security-opt=no-new-privileges"]
         for proxy in _contained.PROXY_ARGS:
             args.extend(("--env", proxy))

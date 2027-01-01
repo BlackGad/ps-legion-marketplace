@@ -17,6 +17,7 @@ from click.testing import CliRunner, Result
 from dispatch_fakes import reserve
 from filelock import FileLock, Timeout
 from launcher_fakes import only_on_path
+from powershell_test import powershell_test_command, powershell_test_encoded_command
 from settings_fakes import save_settings
 
 from legion.cli import main
@@ -770,7 +771,7 @@ def test_windows_deploy_loader_checks_the_whole_frame(shell: str, home: Path, mo
             frame = frame.replace(b"legion-payload end\n", b"")
         elif code == "bad header":
             frame = frame.replace(b" verify ", b" injected; ")
-        result = run([executable, *arguments], input=frame, capture_output=True, check=False, timeout=30, env=env)
+        result = run([executable, *arguments[:-1], powershell_test_encoded_command(arguments[-1])], input=frame, capture_output=True, check=False, timeout=30, env=env)
         output.write(result.stdout)
         return result.returncode, result.stderr
 
@@ -787,7 +788,13 @@ def test_windows_deploy_loader_checks_the_whole_frame(shell: str, home: Path, mo
         assert cut.out == b""
     bootstrap = PLUGIN_ROOT / "bootstrap/install.ps1"
     inspect_login = "[Console]::WriteLine($HOME); . $env:LEGION_TEST_BOOTSTRAP -NoRun; [Console]::WriteLine((Test-InstallAdministrator))"
-    login = run([executable, "-NoProfile", "-NonInteractive", "-Command", inspect_login], capture_output=True, check=True, timeout=30, env={**env, "LEGION_TEST_BOOTSTRAP": str(bootstrap)})
+    login = run(
+        [executable, "-NoProfile", "-NonInteractive", "-Command", powershell_test_command(inspect_login)],
+        capture_output=True,
+        check=True,
+        timeout=30,
+        env={**env, "LEGION_TEST_BOOTSTRAP": str(bootstrap)},
+    )
     known_home, administrator = os.fsdecode(login.stdout).splitlines()
     assert Path(known_home) == home
     assert administrator in ("True", "False")

@@ -258,7 +258,7 @@ A channel from a skill gives the provider’s time. If it is ahead of Post, Post
 
 **Built.** How a tool is woken lives in its skill. Post asks the skill to signal the window. See [Something arrived](tool-roles.md#something-arrived).
 
-Post wakes sessions for letters from Guardians and topics. Inbox lists and context show the sender’s name.
+Post wakes sessions for letters from Guardians, topics and dashboard answers. Inbox lists and context show the sender’s name.
 
 **Built.** Post records the sending session with each Guardian letter.
 
@@ -266,12 +266,13 @@ Post wakes sessions for letters from Guardians and topics. Inbox lists and conte
 
 | Letter | Session to notify |
 | --- | --- |
+| A dashboard answer | Only the session that asked |
 | A reply from the owner or a Guardian | The one that sent the message it answers |
 | Another message in a talk topic | The one of this Guardian that wrote last in that topic |
 | Any other letter to a Guardian | Every open session of that Guardian |
 | A letter for a repository | Every open session that [works there](#who-takes-a-letter) |
 
-If there is no last writer, or the named session is closed, unknown or outside the current address, use the rule for that address. Post saves letters before trying to wake a session and skips the sender’s session. For each chosen session, Legion follows the [window wake rules](tool-roles.md#something-arrived). Letters stay available in Inbox and context when the window misses a signal.
+For topic letters and replies, if there is no last writer or the named session is closed, unknown or outside the current address, use the rule for that address. Post saves letters before trying to wake a session and skips the sender’s session. For each chosen session, Legion follows the [window wake rules](tool-roles.md#something-arrived). Letters stay available in Inbox and context when the window misses a signal.
 
 A message from outside for a named Guardian without an open session is saved, and its receipt says “River is not open. Your message waits.” The channel shows that line to the writer.
 
@@ -349,6 +350,7 @@ You:    Give the first one to Stone and delete the other
 
 - Any Guardian can list these letters, also those for others: sender, receiver, first line and reason. It opens the text when the owner asks for it.
 - It finds [finished letters](#looking-back) in the same way.
+- The [dashboard](dashboard.md#in-a-browser) shows these letters with the start of their text, and reads one whole text through `GET /dashboard/letter`. It opens a letter as Inbox does and takes, finishes or changes nothing.
 - It can give a new or taken letter to another Guardian, put a taken letter back, or delete a letter, including a finished one, when the owner asks. Inbox offers the same. The revision covers the state, time taken and receiver. If one changed, Post returns the current state and keeps the action unapplied.
 - Giving a letter to another Guardian makes it information. It keeps its original topic as a possible reply address. Only the Guardian of the same talk topic can reply there, and the topic's delivery settings must still match. A repeat of the first send still gets the [first answer](#looking-back).
 - Giving or putting back a letter restarts its waiting time. The owner's actions also try to wake a session at the receiving address.
@@ -481,7 +483,7 @@ Post refusals carry a JSON body with exactly `code` and `detail`. Legion uses th
 | `POST /post/letters/{letter_id}/take` | Take or reread a letter held by this session. Returns the envelope and manifest |
 | `POST /post/letters/{letter_id}/put-back` | Send JSON with the `taken_at` you saw. Returns the current envelope |
 | `POST /post/letters/{letter_id}/done` | Finish it. Accepts an empty body or JSON with a `note`. Returns the finished envelope |
-| `POST /post/letters/{letter_id}/order` | Send the repository that the action changes as an absolute path string or `null`. Returns `allowed` and, when it is false, `answer` |
+| `POST /post/letters/{letter_id}/order` | Send the repository that the action changes as an absolute path string or `null`. Returns `allowed` and may include an `answer` explaining the decision or its scope |
 | `POST /post/letters/{letter_id}/emoji` | Put the `emoji` of the JSON body on a letter from a channel. Returns no content |
 | `POST /post/filters` | Read the list for this Guardian and place. The JSON body is an absolute path string or `null` |
 | `POST /post/messages` | Send for topic routing. The multipart metadata includes `id` and `manifest`. An answer includes `reply_to`. News includes `version` and can include `repository` and `text_ids`. The receipt lists accepted and skipped topics with reasons, says nobody received it or there is no way back, or supplies the current list |
@@ -720,7 +722,7 @@ Each right has its own ID, and Post records it with each order that arrives. An 
 
 A stated time more than a minute ahead of Post gives no order. So a repeat that Post no longer recognises is never a second order. A message that misses any of this is the owner's word. So messages count from a minute after the switch. The page names the first whole minute after that. When Orders is off again by then, the page says so.
 
-**Directly before the protected action, the session asks Post again.** It names the letter and the repository that the action changes, or none. It does not guess the repository from the folder it works in. If it is not clear, it asks the owner. For the owner's word without a right, the answer asks the owner to write it again only when the topic it came from is unchanged, takes orders now and allows this Guardian and repository. Post allows the action when all of these are true:
+**Directly before the protected action, the session asks Post again.** It names the letter and the repository that the action changes, or none. It does not guess the repository from the folder it works in. If it is not clear, it asks the owner. For the owner's word without a right, the answer asks the owner to write it again only when the topic it came from is unchanged, takes orders now and allows this Guardian and repository. For topic letters, Post allows the action when all of these are true:
 
 - This session has [taken the letter](#the-life-of-a-letter) and it is not done.
 - The letter is still an order. Its original right is still alive and belongs to this session's Guardian.
@@ -733,6 +735,36 @@ The answer is allowed, or not allowed with one sentence that tells the session t
 If the topic does not allow the repository, the Guardian says so and asks in a topic that does, or in its session on the computer. If Post cannot check, the action is refused.
 
 The owner is told on the computer when a right changes. **Built** on the page of the topic. Elsewhere the mark ◆ goes away.
+
+### Dashboard answers
+
+Post can save a selected answer to a handoff question as an order addressed to the
+Guardian who asked. The letter starts with the answer and carries the question,
+details, link and choices. The envelope shows Dashboard as the sender.
+
+Post checks and saves the answer in one write transaction. A repeat returns the
+first answer and its state, and tries the wake again while the letter is new.
+The same question can receive a new answer if a later handoff save still asks
+it after the earlier letter is done. Deleting or expiring that finished letter
+also lets Post accept an answer without a later save. A computer clock change
+can make a handoff save look newer or older than the finish, so Post can accept
+an answer too soon or keep the first answer until a save has a later time.
+The status lookup returns the latest order's choice, state and finish time by
+question ID. Post stores the question ID and asking session in existing letter fields.
+
+The notice goes only to the asking session. The letter waits in the Guardian's
+mailbox if that session cannot be woken. Other sessions see which session the
+answer is for. Putting the letter back keeps the chosen answer and makes it
+new again. Giving the letter to another Guardian makes it information and lets
+the owner answer the question again.
+
+Any session of the same Guardian that takes the order may act on its full
+question, since sessions can work as one Guardian.
+
+The session holding the unfinished dashboard order gets the scope sentence
+“This approves only the answer to its question, never deleting, spending,
+installing or giving access.” This check uses the question's scope and needs no
+topic or repository match.
 
 ## Carrying messages out
 
@@ -853,7 +885,8 @@ A channel that can show a menu offers the owner a list to choose from, such as t
   "id": "e44", "kind": "command", "command": "menu_update",
   "items": [
     { "name": "status", "text": "What is running and what needs you" },
-    { "name": "limits", "text": "How much is left on each account" }
+    { "name": "limits", "text": "How much is left on each account" },
+    { "name": "dashboard", "text": "Open the dashboard" }
   ]
 }
 ```
@@ -862,17 +895,18 @@ The owner changes the menu on the page of the channel. It belongs to the channel
 
 | Action | What happens |
 | --- | --- |
-| Status, Limits, Inbox | Legion answers in the same topic at once. This needs no Guardian and uses no quota |
+| Status, Limits, Inbox, Dashboard | Legion answers in the same topic or main chat. This needs no Guardian and uses no quota |
 | Message | The text that the owner prepared goes to whoever reads the topic where the item is chosen: its Guardian or a mailbox |
 
-- `status`, `limits` and `inbox` are reserved words. They always mean their own action.
+- `status`, `limits`, `inbox` and `dashboard` are reserved words. They always mean their own action. Post includes `dashboard` in every channel menu.
 - A typed command alone in a message, such as `/status`, is the same as a choice, including when it arrives as an edit. A typed command that the menu lacks, and is not reserved, is an ordinary message. A choice of such a command is answered as for a changed topic, because its item is gone. What goes on as text needs `text` to Legion, like typed text.
 - A choice written before its item last got another command, action or text is answered as for a changed topic, also when the item changes while the message arrives. A new description changes nothing.
-- Only the owner's own choice is answered with Status, Limits or Inbox. From a named sender or as forwarded text it goes on as information, as does a Message item.
+- Only the owner's own choice gets a Legion answer. From a named sender or as forwarded text it goes on as information, as does a Message item.
 - The answer is an ordinary message entry without a letter. The receipt of the choice says `accepted` without a letter ID, and the answer follows. A repeat of the same choice is not answered again. A read that fails is answered with one sentence.
 - A choice written before its topic changed is refused. The answer goes out only while that topic is unchanged and the channel still has its menu. Otherwise it is dropped. A reply to an answer is an ordinary message.
 - Status, Limits and Inbox answer with short Markdown for chat. The answer leaves out paths, commands to type and technical errors.
-- The default descriptions are “How Legion is doing”, “What is left on each account” and “Letters that wait”. A Message description starts with its prepared text. A description that matches the default follows it when it changes.
+- Dashboard uses the current Address for other devices under Options → Service. It sends a bare link ending in `/dashboard`, or gives the settings location when the address is empty.
+- The default descriptions are “How Legion is doing”, “What is left on each account”, “Letters that wait” and “Open the dashboard”. A Message description starts with its prepared text. A description that matches the default follows it when it changes.
 - Legion reads the answers one after another. Those that still wait when the service stops are dropped.
 - A Message item without a prepared text sends the command itself. The prepared text is always text, also when it is a command such as `/status`.
 - For a Guardian, a message counts the same as text that the owner types in that topic, not more.
@@ -880,7 +914,7 @@ The owner changes the menu on the page of the channel. It belongs to the channel
 - A choice comes back as a message with the command, such as `"menu": "status"`. The program does not see the prepared text. A typed `/status` means the same.
 - Only a person in `legion` changes the menu, because the prepared text speaks for the owner.
 - A command has up to 32 small letters, digits or underscores.
-- The menu needs `menu` and `text` from Legion, because Legion answers in the channel. An empty list removes it. When a channel gets its menu back, it gets the present list, also an empty one.
+- The menu needs incoming `menu` and outgoing `text`, because Legion answers in the channel. Post queues the full menu at service start for paired channels that support it, and when a channel gets its menu back.
 
 #### Results and message IDs
 

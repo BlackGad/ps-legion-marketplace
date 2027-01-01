@@ -49,6 +49,16 @@ async def post_work[T](workers: Executor | None, operation: Callable[[], T]) -> 
         raise
 
 
+def available_inbox(post: post_letters.PostServices | None) -> post_letters.OwnerInbox:
+    if post is None or not post.index.available:
+        raise post_letters.PostError("Post storage is unavailable")
+    return post.inbox
+
+
+def letter_text(post: post_letters.PostServices | None, letter_id: str) -> str:
+    return available_inbox(post).letter(letter_id).manifest.text
+
+
 @contextlib.contextmanager
 def open_app(
     state: ServiceState,
@@ -78,14 +88,16 @@ def open_app(
         channel_door: ChannelDoor | None = None
 
         def letters() -> post_letters.InboxListing:
-            if post is None or not post.index.available:
-                raise post_letters.PostError("Post storage is unavailable")
-            return post.inbox.list(post_letters.InboxRequest(action="list"))
+            return available_inbox(post).list(post_letters.InboxRequest(action="list"))
 
         dashboard_worker = resources.enter_context(ThreadPoolExecutor(max_workers=1, thread_name_prefix="dashboard"))
         limits_worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="dashboard-limits")
         file_worker = resources.enter_context(ThreadPoolExecutor(max_workers=1, thread_name_prefix="dashboard-files"))
-        dashboard = DashboardDoor(stores, letters, dashboard_worker, clock, limits_worker=limits_worker, file_worker=file_worker)
+        workers = resources.enter_context(ThreadPoolExecutor(max_workers=4, thread_name_prefix="post")) if post is not None else None
+        answers = post.owner_answers if post else None
+        text = partial(letter_text, post)
+        dashboard = DashboardDoor(stores, letters, dashboard_worker, clock, limits_worker=limits_worker, file_worker=file_worker, post_worker=workers, letter_text=text, answers=answers)
+        resources.callback(dashboard.token_worker.shutdown)
         resources.callback(dashboard.stop_limits)
         dashboard.mount(app)
         app.add_api_route("/limits", dashboard.limits, methods=["GET"], response_class=JSONResponse)
@@ -123,13 +135,12 @@ def open_app(
 
         if post is None:
             unavailable = post_refusal(post_letters.PostError(startup_error or "Post storage is unavailable", code="unavailable"))
-            app.add_middleware(LocalGuard, state=state, programs=None, view_key=dashboard.key)
+            app.add_middleware(LocalGuard, state=state, programs=None, dashboard=dashboard)
             app.router.routes.append(Route("/channel", unavailable))
             app.mount("/channel", unavailable)
             app.mount("/post", unavailable)
         else:
             services = post
-            workers = resources.enter_context(ThreadPoolExecutor(max_workers=4, thread_name_prefix="post"))
             work = partial(post_work, workers)
             file_work = partial(post_work, None)
 
@@ -146,7 +157,7 @@ def open_app(
             skills = SkillChannels(services.channels, work, replies, library, storage, environment, start_runner, clock)
             maintenance = PostMaintenance(work, services.maintain, events, replies, skills)
             app.router.lifespan_context = maintenance.lifespan
-            app.add_middleware(LocalGuard, state=state, programs=programs, view_key=dashboard.key)
+            app.add_middleware(LocalGuard, state=state, programs=programs, dashboard=dashboard)
             app.add_exception_handler(post_letters.PostError, refused)
             letter_door.mount(app)
 

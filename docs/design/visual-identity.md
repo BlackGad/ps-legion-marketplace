@@ -158,6 +158,7 @@ Legion views ──────────────────────�
   Status      1 problem
   Dashboard
   Inbox       2 letters need you
+  Authorization  2 tokens
   Options
 ───────────────────────────────────────────────────────────────────────
   Exit
@@ -274,7 +275,7 @@ Workers ────────────────────────
 **Built.** The dashboard uses [the quiet style](#the-quiet-style-of-the-dashboard). The terminal page, printed text and saved HTML draw the same widgets. [The terminal drawings](dashboard.md#the-page-in-the-terminal) show rounded borders, right-aligned counts and a pointer on the chosen widget. The live browser uses the same work labels and colours. Details open on the right with dots for sequences and cards for separate items. The style module supplies CSS variables.
 
 - Under work is cyan. Quiet is muted. Runs use `■`, reviews use `⬡` and conversations use `•`.
-- The intention is ordinary text below its run. A run past its estimate is sand and marked with `!`. Did not start, No watcher, Stopped and "not closed" use the warning colour. Failed and Lost are red.
+- The intention is ordinary text below its run in Now. In browser details the run has a blue title, a larger white description and a state pill beside the account and model. Progress and the Guardian and milestone facts sit under separate rules. A run past its estimate is sand and marked with `!`. Did not start, No watcher and Stopped use the warning colour. Failed and Lost are red. Finished is green.
 - The number of letters that need the owner is amber.
 
 ### Guardians
@@ -1005,7 +1006,7 @@ Service ────────────────────────
 
 ## The quiet style of the dashboard
 
-**Built.** The live browser shares the terminal palette. Browser sections have quiet headings and row rules. Only current Needs you requests tint their section. The quiet line appears when the page has neither current requests nor letters that need the owner. The terminal draws the current requests in an amber frame and keeps the other frames grey. The page list counts running work and current requests.
+**Built.** The live browser shares the terminal palette. Browser sections have quiet headings and row rules. Only current Needs you requests tint their section. Under [another address](dashboard.md#from-another-address), the sign-in is one centred column 380 pixels wide on the page background: an amber `◆`, `LEGION` spaced out in cyan, the token field, a full-width Sign in button, the HTTP warning when it applies, the error in red and a muted hint. Once signed in, a muted line above the page says "Signed in with" and the token's name, with a framed Sign out button at the right. The quiet line appears when the page has neither current requests nor letters that need the owner. The terminal draws the current requests in an amber frame and keeps the other frames grey. The page list counts running work and current requests.
 
 The Project and All work overviews and the five project lists are built in the browser and terminal. The decisions on individual features still apply. What is undecided stands under [Open points](#open-points).
 
@@ -1023,7 +1024,7 @@ A page answers four questions in this order: do I need to act, what happens now,
 
 | Bright | Quiet |
 | --- | --- |
-| **Needs you**: the only area with a tinted background, a coloured frame and an amber title | Every other area: thin grey frame or none, grey heading |
+| **Needs you**: the only area with a tinted background, a coloured frame and an amber title. The first answer button has a gold fill and border | Every other area: thin grey frame or none, grey heading |
 | Titles of work, in Text | Second lines, times and counts, in Muted or Quiet |
 | Work that runs: a cyan mark, `Working`, the step that is now | Steps to come and steps that are done |
 | A run past its estimate: sand and `!`. A run with a failure: a red word | A run in time |
@@ -1051,7 +1052,7 @@ A mark has its meaning only in its place. Outside these places `●` is an accou
 
 | Place | Done | Now | To come |
 | --- | --- | --- | --- |
-| Overview: the tasks of Current milestone | One row with their number | `●` | `○` |
+| Overview: tasks of a single milestone | One row with their number | `●` | `○` |
 | Timeline: the milestones of a goal | `●` | `◉` | `○` |
 | Preview: tasks and closing steps | `✓` | `•` | `·` |
 | The list of goals | – | `◉` in work, `‖` paused | `○` planned |
@@ -1144,7 +1145,7 @@ The browser has no frames around the sections of All work, a project or a Guardi
 
 The page order under a project is Goals, Backlog, Documents, Artifacts, History. Beside a name, an amber count after `◆` says how much needs the owner, and a cyan one how much runs. `?` means the running count is unknown. The drawings leave this list out, and Inbox too.
 
-**Needs you** stands directly below the page title over the full width. When nothing waits, one Quiet line "Nothing needs you" stands at the same place, without a frame. The columns below start at the same height as each other in both cases. A row has its title, below it the project and what the Guardian says about it, at the right the Guardian and an amber `›` in the browser. A project's own page leaves the project out. A row opens its full text in the panel at the right, as today.
+**Needs you** stands directly below the page title over the full width. When nothing waits, one Quiet line "Nothing needs you" stands at the same place, without a frame. The columns below start at the same height as each other in both cases. A question opens its full text in the panel at the right. Browser answers go below the title and context in the row and below the question and link in the panel. Buttons wrap, and on a phone each takes the full row. A sent answer uses a green check and muted status text. A changed question has an amber notice above its choices.
 
 **Inbox** keeps a place of its own on both pages, as [today](dashboard.md#the-page-in-the-terminal): below Needs you on All work, below Now on a project.
 
@@ -1191,17 +1192,17 @@ Now  3 running
 ╰──────────────────────────────────────────────────────────────╯
 ```
 
-**Project**, from top to bottom: Needs you, two columns with Now at the left and Current milestone at the right, then Goal over the full width.
+**Project**, from top to bottom: Needs you, two columns with Now at the left and the milestone box at the right, then Goal over the full width.
 
 ```text
 ╭─ Needs you ────────────────────────────────────────────────────────────────────────────────────── 1 ─╮
 │ Merge the card form                                                                            River │
 │ It is checked and ready.                                                                             │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────────╯
-╭─ Now ──────────────────────────────────────────── 2 running ─╮  ╭─ Current milestone ─────── 1 of 6 ─╮
+╭─ Now ──────────────────────────────────────────── 2 running ─╮  ╭─ Milestone in work ────────────────╮
 │ River · Payment page                     Stand by  1 min ago │  │ Payment                            │
-│ The card form is ready to merge.                  ● claude-a │  ├────────────────────────────────────┤
-├──────────────────────────────────────────────────────────────┤  │ 1 task done                        │
+│ The card form is ready to merge.                  ● claude-a │  │ 1 of 6 done · 1 active             │
+├──────────────────────────────────────────────────────────────┤  │ ● Card form                        │
 │ ■ Build the receipts                            Build 18 min │  │ ● Receipts                         │
 │   Customers get a receipt by mail.                 ● codex-a │  │ ○ Refunds                          │
 ├──────────────────────────────────────────────────────────────┤  │ ○ Bank transfer                    │
@@ -1224,7 +1225,7 @@ Now  3 running
 - At ten running tasks, the browser rows get shorter and leave the reasons and the late explanation in the details. The late time keeps its sand colour and `!`.
 
 - **All work** groups Now by project. Below the name stands the goal and its milestone, as in `Open the spring shop › Payment`.
-- **Current milestone** shows its name and progress, with separate counts for active, waiting and paused tasks. Only active tasks get a filled cyan dot. Waiting and paused work keeps its notes. Planned tasks have empty dots. The list ends with any extra task count and the closing steps.
+- **Milestones in work** shows a filled cyan dot for a milestone with a run under work and an empty dot for the rest. A milestone's waiting note uses sand in both layouts. With one milestone, **Milestone in work** shows its tasks. Active tasks use cyan dots, the last three finished tasks use green dots, and planned tasks have empty dots. A count above the finished rows opens the full milestone when there are earlier finished tasks. Waiting and paused tasks keep their notes. The list ends with any extra planned task count and the closing steps.
 - **Goal** shows its name, its description and a horizontal line of milestones: green dots and line for what is done, a cyan dot for now, an empty dot and a grey line for what comes. A last Quiet line names the backlog, paused goals and further goals. Several goals in work stand as [today](dashboard.md#one-project).
 
 ### Boxes for limits
@@ -1275,6 +1276,7 @@ Today  29 December ────────                 │ Newsletter      
 **Built.** In a browser window up to 700 pixels wide:
 
 - The page list is one line with the current page and its counts. Long names shorten with an ellipsis and keep their full spoken name. Choosing a page closes the list. Keyboard Back and refreshes that remove the focused item return focus to that line.
+- A hover look shows only where a real pointer hovers. On a touch screen a press shows the same rounded background, which goes when the finger lifts and replaces the browser's own tap highlight; keyboard focus and the selected row stay.
 - A tap on a section heading folds or opens the section. Its contents line up with the heading text. The open or closed state stays through a refresh, even if sections move. A tap or an artifact search saves the new state across reloads.
 - Needs you starts open, and so does the first project or section with running work. A list page opens its first section. The rest starts closed and shows its number or the one thing that matters: Limits shows the lowest one.
 

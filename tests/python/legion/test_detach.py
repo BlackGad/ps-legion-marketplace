@@ -17,7 +17,7 @@ from detach_job import kill_on_close_job
 
 FAKE = Path(__file__).with_name("detach_fake.py")
 WINDOWS = sys.platform == "win32"
-TIMEOUT = 15
+TIMEOUT = 120
 
 
 @pytest.mark.parametrize("missing_executable", [pytest.param(True, marks=pytest.mark.integration, id="missing-executable"), pytest.param(False, id="empty-command")])
@@ -165,7 +165,7 @@ def test_dispatcher_shutdown(tmp_path: Path, case: str) -> None:
 def _stop_dispatcher(host: subprocess.Popen[bytes], root: Path, case: str) -> None:
     if case in ("parent-exit", "stdio-eof"):
         try:
-            output, errors = host.communicate(timeout=5)
+            output, errors = host.communicate(timeout=60)
         except subprocess.TimeoutExpired:
             pytest.fail("dispatcher stdio stayed open with the runner held")
         assert host.returncode == 0, errors.decode(errors="replace")

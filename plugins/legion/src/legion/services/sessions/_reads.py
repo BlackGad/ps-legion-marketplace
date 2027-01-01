@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 from uuid import uuid4
 
-from legion.core._atomic_write import FileChangedError, atomic_write_bytes, retry_busy
+from legion.core import _files
 from legion.core._home import owner_path_safe, run_folder
 from legion.core._launch_record import LAUNCH_ID_PATTERN, SHORT_ID, GuardianLaunch
 
@@ -41,7 +41,7 @@ class Reads:
         marker = self.path / "generation"
         self._check_path(marker)
         try:
-            generation = retry_busy(lambda: marker.read_text(encoding="utf-8"))
+            generation = _files.read_text(marker)
             if LAUNCH_ID_PATTERN.fullmatch(generation):
                 return generation
         except FileNotFoundError:
@@ -54,7 +54,7 @@ class Reads:
     def reset(self) -> None:
         marker = self.path / "generation"
         self._check_path(marker)
-        retry_busy(lambda: atomic_write_bytes(marker, uuid4().hex.encode(), keep_mode=False))
+        _files.write_bytes(marker, uuid4().hex.encode(), keep_mode=False)
         # A generation is published before its first entry can be written.
         folders = list(self.path.iterdir())
         current = self.generation
@@ -73,7 +73,7 @@ class Reads:
     def _read(self, path: Path) -> dict:
         self._check_path(path)
         try:
-            entry = json.loads(retry_busy(path.read_bytes))
+            entry = json.loads(_files.read_bytes(path))
             if isinstance(entry, dict):
                 return entry
         except (OSError, ValueError, RecursionError):
@@ -135,8 +135,8 @@ class Reads:
             self._check_path(marker)
             generation = uuid4().hex
             try:
-                retry_busy(lambda: atomic_write_bytes(marker, generation.encode(), keep_mode=False, verify=lambda: not self.generation))
-            except FileChangedError:
+                _files.write_bytes(marker, generation.encode(), keep_mode=False, verify=lambda: not self.generation)
+            except _files.FileChangedError:
                 return
         path = self._entry(generation, key)
         self._check_path(path)
@@ -146,8 +146,5 @@ class Reads:
         timestamp = previous.get("at") if previous is not None else time.time()
         data = (json.dumps({"key": key, "tag": tag, "at": timestamp, "repository": str(repository) if repository is not None else None}) + "\n").encode()
 
-        def save() -> None:
-            atomic_write_bytes(path, data, keep_mode=False, verify=None if previous is None else lambda: self._read(path) == previous)
-
-        with suppress(FileChangedError, FileNotFoundError):
-            retry_busy(save)
+        with suppress(_files.FileChangedError, FileNotFoundError):
+            _files.write_bytes(path, data, keep_mode=False, verify=None if previous is None else lambda: self._read(path) == previous)

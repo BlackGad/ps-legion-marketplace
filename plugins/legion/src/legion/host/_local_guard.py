@@ -12,24 +12,30 @@ from starlette.types import (
     Send,
 )
 
-from legion.host._post_refusal import post_refusal
+from legion.core._bearer_keys import parse_fingerprint
 from legion.host._dashboard_door import (
+    ANSWER_ROUTE,
     BOX_ROUTE,
     NO_STORE,
-    PIN_ROUTE,
+    READ_ROUTES,
     VIEW_ROUTES,
+    WRITE_ROUTES,
+    DashboardDoor,
 )
+from legion.host._post_refusal import post_refusal
 from legion.host._program_door import ProgramDoor, log_refusal
 from legion.host._service_state import ServiceState
+from legion.services.dashboard._tokens import TokenGrant
 from legion.services.post.letters import PostError
 
 
 class LocalGuard:
-    def __init__(self, app: ASGIApp, state: ServiceState, programs: ProgramDoor | None, view_key: str) -> None:
+    def __init__(self, app: ASGIApp, state: ServiceState, programs: ProgramDoor | None, dashboard: DashboardDoor) -> None:
         self.app = app
         self.state = state
         self.programs = programs
-        self.view_authorization = f"Bearer {view_key}".encode("ascii")
+        self.dashboard = dashboard
+        self.view_authorization = f"Bearer {dashboard.key}".encode("ascii")
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
@@ -41,8 +47,20 @@ class LocalGuard:
         program = path == "/channel" or path.startswith("/channel/")
         dashboard = path in VIEW_ROUTES or path in {"/dashboard", "/dashboard/code", "/dashboard/key", BOX_ROUTE}
         response_headers = NO_STORE if dashboard else None
-        origins = [f"http://{self.state.address}"] if path == PIN_ROUTE and scope["method"] == "POST" else []
-        if headers.getlist("origin") != origins or headers.getlist("host") != [self.state.address]:
+        origins = [f"http://{self.state.address}"] if path in WRITE_ROUTES and scope["method"] == "POST" else []
+        hosts = headers.getlist("host")
+        supplied_origins = headers.getlist("origin")
+        if hosts != [self.state.address] and len(hosts) == 1:
+            outside_read = scope["method"] == "GET" and not supplied_origins
+            outside_answer = path == ANSWER_ROUTE and scope["method"] == "POST" and supplied_origins in ([f"https://{hosts[0]}"], [f"http://{hosts[0]}"])
+            if outside_read and (path == "/dashboard" or (path == BOX_ROUTE and not supplied)):
+                scope.setdefault("state", {})["dashboard_outside"] = True
+                await self.app(scope, receive, send)
+                return
+            if (outside_read and path in READ_ROUTES) or outside_answer:
+                await self.token_call(scope, receive, send, supplied)
+                return
+        if supplied_origins != origins or hosts != [self.state.address]:
             if program:
                 log_refusal(403)
             await Response(status_code=403, headers=response_headers)(scope, receive, send)
@@ -77,6 +95,41 @@ class LocalGuard:
             await self.app(scope, receive, send)
         else:
             await self.program_call(self.programs, scope, receive, send, supplied)
+
+    async def check_token(self, text: str) -> TokenGrant | Response:
+        return await asyncio.get_running_loop().run_in_executor(self.dashboard.token_worker, self.dashboard.check_token, text)
+
+    async def token_call(self, scope: Scope, receive: Receive, send: Send, supplied: list[str]) -> None:
+        text = supplied[0].removeprefix("Bearer ") if len(supplied) == 1 and supplied[0].startswith("Bearer ") else ""
+        revision = parse_fingerprint(text, "lg-")
+        if revision is None:
+            await Response(status_code=401, headers=NO_STORE)(scope, receive, send)
+            return
+        grant = await self.check_token(text)
+        if isinstance(grant, Response):
+            await grant(scope, receive, send)
+            return
+
+        scope.setdefault("state", {}).update(dashboard_outside=True, dashboard_token=grant, dashboard_revision=revision)
+        if scope["method"] == "POST":
+            if grant.right != "read and answer":
+                await Response(status_code=403, headers=NO_STORE)(scope, receive, send)
+            else:
+                await self.app(scope, receive, send)
+            return
+        allowed = True
+
+        async def send_checked(message: Message) -> None:
+            nonlocal allowed
+            if message["type"] == "http.response.start":
+                checked = await self.check_token(text)
+                if isinstance(checked, Response):
+                    allowed = False
+                    await checked(scope, receive, send)
+            if allowed:
+                await send(message)
+
+        await self.app(scope, receive, send_checked)
 
     async def program_call(self, programs: ProgramDoor, scope: Scope, receive: Receive, send: Send, supplied: list[str]) -> None:
         started = False

@@ -18,7 +18,7 @@ from pydantic import (
     ValidationError,
 )
 
-from legion.core._atomic_write import FileChangedError, atomic_write, retry_busy
+from legion.core import _files
 from legion.core._attachment_inbox import windows_device_name
 from legion.core._clear_folder import FolderEntryBusyError, delete_entry
 from legion.core._home import (
@@ -88,11 +88,11 @@ def _busy(name: str) -> ValueError:
     return ValueError(f"{name} is open in another program. Close it and try again.")
 
 
-def _write(target: Path, write: Callable[[IO[bytes]], object], *, verify: Callable[[], bool] | None = None) -> None:
+def _write(target: Path, write: Callable[[IO[bytes]], object], *, verify: Callable[[], bool] | None = None, changed: str = _TAKEN) -> None:
     try:
-        retry_busy(lambda: atomic_write(target, write, verify=verify))
-    except FileChangedError:
-        raise ValueError(_TAKEN) from None
+        _files.write_stream(target, write, verify=verify)
+    except _files.FileChangedError:
+        raise ValueError(changed) from None
     except PermissionError:
         raise _busy(target.name) from None
 
@@ -215,7 +215,7 @@ class Packs:
             raise PackNotFoundError(_NO_PACK)
         return path
 
-    def _index(self, folder: Path, entries: dict[str, os.stat_result | None], *, changing: bool) -> _Index:
+    def _index(self, folder: Path, entries: dict[str, os.stat_result | None], *, changing: bool) -> tuple[_Index, bytes]:
         try:
             if _INDEX not in entries:
                 raise NotRegularFileError
@@ -229,7 +229,7 @@ class Packs:
             raise ValueError(f"The index of artifact {folder.name} is damaged.{note}") from None
         if changing and None in entries.values():
             raise _entry_problem(folder)
-        return index
+        return index, data
 
     @staticmethod
     def _pack(folder: Path, index: _Index, entries: dict[str, os.stat_result | None], *, versions: bool = False) -> dict[str, object]:
@@ -262,7 +262,7 @@ class Packs:
                     entries = _entries(folder)
                     if not _populated(entries):
                         break
-                    index = self._index(folder, entries, changing=False)
+                    index, _ = self._index(folder, entries, changing=False)
                     pack = self._pack(folder, index, entries, versions=versions)
                     if identifier is None or folder.name == identifier:
                         packs.append((not index.pinned, _key(index.title), folder.name, pack))
@@ -284,7 +284,7 @@ class Packs:
         try:
             folder = self._path(identifier)
             entries = _entries(folder)
-            return self._pack(folder, self._index(folder, entries, changing=False), entries)
+            return self._pack(folder, self._index(folder, entries, changing=False)[0], entries)
         except (OSError, ValueError):
             return None
 
@@ -334,9 +334,9 @@ class Packs:
         with self._changing():
             folder = self._path(identifier)
             entries = _entries(folder)
-            index = self._index(folder, entries, changing=True)
+            index, original = self._index(folder, entries, changing=True)
             updated = self._updated(index.model_dump(), fields)
-            return self._save(folder, updated, entries, fields, changed=updated != index)
+            return self._save(folder, updated, entries, fields, changed=updated != index, original=original)
 
     def _updated(self, values: dict[str, object], fields: dict[str, object]) -> _Index:
         for key, value in fields.items():
@@ -352,9 +352,11 @@ class Packs:
             field = str(error.errors()[0]["loc"][0])
             raise ValueError(_INVALID_FIELDS[field]) from None
 
-    def _save(self, folder: Path, index: _Index, entries: dict[str, os.stat_result | None], fields: dict[str, object], *, changed: bool = True) -> dict[str, object]:
+    def _save(self, folder: Path, index: _Index, entries: dict[str, os.stat_result | None], fields: dict[str, object], *, changed: bool = True, original: bytes | None = None) -> dict[str, object]:
         if changed:
-            _write(folder / _INDEX, lambda target: target.write(index.model_dump_json(exclude_none=True).encode()))
+            # Every caller without `original` creates the index.
+            path = folder / _INDEX
+            _write(path, lambda target: target.write(index.model_dump_json(exclude_none=True).encode()), verify=_files.unchanged(path, original), changed=BUSY)
         result: dict[str, object] = {"pack": self._pack(folder, index, entries)}
         if fields.get("tags") is not None:
             result["tagsInUse"] = self.list()["tagsInUse"]
@@ -369,10 +371,10 @@ class Packs:
                 if None in entries.values():
                     raise NotRegularFileError
                 if _populated(entries):
-                    index = self._index(folder, entries, changing=True)
+                    index, _ = self._index(folder, entries, changing=True)
                 for name in sorted(entries, key=lambda name: name == _INDEX):
                     delete_entry(folder, folder / name, plain=True)
-                retry_busy(folder.rmdir)
+                _files.delete_folder(folder)
             except FolderEntryBusyError as error:
                 raise _busy(error.entry) from None
             except NotRegularFileError:
@@ -391,7 +393,7 @@ class Packs:
         with self._changing():
             folder = self._path(identifier)
             entries = _entries(folder)
-            index = self._index(folder, entries, changing=True)
+            index, _ = self._index(folder, entries, changing=True)
             if adding:
                 if name is None:
                     raise ValueError("Give the file a name.")
@@ -427,7 +429,7 @@ class Packs:
     def rename_file(self, identifier: str, name: str, new_name: str) -> dict[str, object]:
         def rename(source: Path) -> None:
             try:
-                retry_busy(lambda: source.rename(_new_name(source.parent, new_name, source)))
+                _files.when_free(lambda: source.rename(_new_name(source.parent, new_name, source)))  # file-ok: the new name is checked before each try
             except FileExistsError:
                 raise ValueError(_TAKEN) from None
             except PermissionError:

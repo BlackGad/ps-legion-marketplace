@@ -16,6 +16,7 @@ from legion.services.post._letters import Letters
 from legion.services.post._mail_index import MailIndex
 from legion.services.post._mailbox import Mailbox
 from legion.services.post._order_rights import OrderRights
+from legion.services.post._owner_answers import OwnerAnswers
 from legion.services.post._owner_inbox import OwnerInbox
 from legion.services.post._pack_files import PackFiles
 from legion.services.post._program_keys import ProgramKeys
@@ -38,6 +39,7 @@ class PostServices:
     channels: Channels
     keys: ProgramKeys
     orders: OrderRights
+    owner_answers: OwnerAnswers
     queue: Queue
     delivery: Delivery
     history: History
@@ -57,6 +59,7 @@ def open_post(
     guardian_exists: Callable[[str], bool],
     repository_root: Callable[[Path], Path],
     letter_notice: LetterNotice,
+    answer_notice: Callable[[Mailbox, str], bool],
     entries_ready: Callable[[str], None],
     messages_per_minute: int,
     waiting_per_topic: int,
@@ -84,6 +87,7 @@ def open_post(
             channels=Channels(index, topics, clock, entries),
             keys=ProgramKeys(index, clock),
             orders=OrderRights(index, topics, clock),
+            owner_answers=OwnerAnswers(index, files, clock, answer_notice),
             queue=queue,
             delivery=Delivery(index, files, topics, queue, clock, entries),
             history=history,

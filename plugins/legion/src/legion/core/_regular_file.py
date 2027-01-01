@@ -2,10 +2,12 @@ import os
 import stat
 from collections.abc import Iterator
 from contextlib import ExitStack, contextmanager
+from functools import partial
 from pathlib import Path
 from typing import IO
 
 from legion.core._attachment_inbox import windows_device_name
+from legion.core import _files
 from legion.core._home import is_reparse, owner_path_safe
 
 
@@ -42,7 +44,8 @@ def open_regular(source: Path, *, stop_root: Path | None = None) -> Iterator[tup
             original = source.lstat()
             if not _regular(original):
                 raise NotRegularFileError
-            incoming = handles.enter_context(open(source, "rb", buffering=0, opener=_open_readonly))
+            read = partial(open, source, "rb", buffering=0, opener=_open_readonly)
+            incoming = handles.enter_context(_files.when_free(read) if stop_root is not None else read())
             opened = os.fstat(incoming.fileno())
             if not _regular(opened) or not os.path.samestat(original, opened):
                 raise NotRegularFileError

@@ -4,7 +4,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from legion.services.post._error import PostError
-from legion.services.post._mail_index import MailIndex
+from legion.services.post._mail_index import MailIndex, envelope
 from legion.services.post._reader import Reader
 from legion.services.post._topic_data import OrderAnswer, Topic, orders_count_note
 from legion.services.post._topics import Topics
@@ -13,6 +13,7 @@ _NOT_HELD = "This session does not hold this letter as unfinished work. Ask the 
 _NOT_AN_ORDER = "This letter is not an order. Ask the owner before you act."
 _NOT_COVERED = "The topic does not allow this order for that repository. Ask the owner in a topic that does, or in this session."
 _NO_REPOSITORY = "Post does not know this folder. Ask the owner which repository to use."
+_DASHBOARD_SCOPE = "This approves only the answer to its question, never deleting, spending, installing or giving access."
 
 
 class OrderRights:
@@ -40,13 +41,16 @@ class OrderRights:
 
     def check(self, reader: Reader, letter_id: str, repository: Path | None) -> OrderAnswer:
         # Whether the letter allows a protected action on `repository` right now. Nothing is kept.
+        with self.index.connection() as db:
+            row = self._order(db, letter_id)
+        held = row is not None and (row["state"], row["taken_guardian"], row["taken_session"]) == ("taken", reader.guardian, reader.session)
+        if row is not None and envelope(row).dashboard_order:
+            return OrderAnswer(allowed=held, answer=_DASHBOARD_SCOPE if held else _NOT_HELD)
         try:
             repository = self.topics.repository(repository)
         except PostError:
             return OrderAnswer(allowed=False, answer=_NO_REPOSITORY)
-        with self.index.connection() as db:
-            row = self._order(db, letter_id)
-        if row is None or (row["state"], row["taken_guardian"], row["taken_session"]) != ("taken", reader.guardian, reader.session):
+        if row is None or not held:
             return OrderAnswer(allowed=False, answer=_NOT_HELD)
         if row["topic"] is None:
             return OrderAnswer(allowed=False, answer=self._not_an_order(row, reader, repository))
@@ -69,7 +73,7 @@ class OrderRights:
         # The letter with the topic whose right it arrived under, while that right is alive,
         # and the topic it came from, while that is unchanged and takes orders.
         return db.execute(
-            """SELECT letters.state, letters.taken_guardian, letters.taken_session, letters.authority, topics.data AS topic, source.data AS source_data, source.orders_at AS allowed_at
+            """SELECT letters.*, topics.data AS topic, source.data AS source_data, source.orders_at AS allowed_at
                FROM letters LEFT JOIN topics ON topics.orders_id = letters.order_right
                LEFT JOIN topics AS source ON source.channel = letters.source_channel AND source.id = COALESCE(letters.source_topic, '')
                    AND source.epoch = letters.source_epoch AND source.orders_id IS NOT NULL

@@ -11,7 +11,7 @@ from pydantic import BaseModel
 from pydantic_core import from_json
 
 from legion.core import _schemas
-from legion.core._atomic_write import atomic_write_bytes
+from legion.core._files import write_bytes
 from legion.core._home import owner_path_safe
 from legion.core._plugin import skill_file
 from legion.core._settings_models import (
@@ -204,7 +204,7 @@ def main(check: bool) -> None:
             if data is None:
                 path.unlink()
             else:
-                atomic_write_bytes(path, data, keep_mode=False, add_mode=0o644)
+                write_bytes(path, data, new_mode=0o644)
             click.echo(f"{'removed' if data is None else 'updated'}: {label}")
     except (OSError, TypeError, ValueError) as error:
         raise click.ClickException(str(error)) from error

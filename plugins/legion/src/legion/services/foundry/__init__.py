@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import TypedDict
 from uuid import uuid4
 
-from legion.core._generated import write_generated
+from legion.core import _files
 from legion.core._home import home_path
 from legion.core._plugin import UPDATE_PLUGIN, PackagedToolsError
 from legion.core._settings_models import Agent, Provider, ToolDescriptor
@@ -45,16 +45,17 @@ def configure(agent: Agent, home: Path, foundry: FoundryRecipe) -> bool:
         raise PackagedToolsError(UPDATE_PLUGIN)
     assert agent.provider is not None
     path = home_path(agent.config_dir, home) / foundry["config_file"]
+    path = path.resolve()
+    original = _files.read_if_present(path)
     try:
-        original = path.read_bytes()
-    except FileNotFoundError:
-        original = b""
-    try:
-        text, format = decode_text(original)
+        text, format = decode_text(original or b"")
     except UnicodeError:
         raise ValueError(foundry["config_error"]) from None
     content = encode_text(render(agent.provider, text if original else None, _az.az, _az.RESOURCE), format, normalize_newlines=True)
-    return content != original and write_generated(path, content, executable=False)
+    if content == (original or b""):
+        return False
+    _files.write_bytes(path, content, verify=_files.unchanged(path, original))
+    return True
 
 
 def launch(agent: Agent, home: Path, tool: ToolDescriptor, token_check: Callable[[], _az.AzAccessToken]) -> tuple[dict[str, str], list[str], ProviderFile | None, str | None]:
@@ -77,7 +78,7 @@ def launch(agent: Agent, home: Path, tool: ToolDescriptor, token_check: Callable
         for path in folder.glob(f"{prefix}-*{suffix}"):
             match = pattern.fullmatch(path.name)
             if match and int(match[1]) <= now:
-                path.unlink(missing_ok=True)
+                path.unlink(missing_ok=True)  # file-ok: a sweep tries once; the next launch sweeps again
     expiry = token.expiry()
     path = folder / f"{prefix}-{int(expiry.timestamp())}-{uuid4()}{suffix}"
     variables[foundry["temporary_env"]] = str(path)
@@ -99,4 +100,4 @@ def provider_file(file: ProviderFile | None) -> Iterator[None]:
             stream.write(content)
         yield
     finally:
-        path.unlink(missing_ok=True)
+        _files.delete_file(path, missing_ok=True)

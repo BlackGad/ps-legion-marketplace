@@ -6,7 +6,7 @@ from mcp.server.fastmcp import Context, FastMCP
 from mcp.types import ToolAnnotations
 
 from legion.core import _launch_record
-from legion.core._atomic_write import FileChangedError
+from legion.core import _files
 from legion.core._home import find_repo_root
 from legion.core._launch_record import GuardianLaunch
 from legion.core._validate import load_descriptors
@@ -33,10 +33,15 @@ def _save_session_handoff(launch: GuardianLaunch, handoff: str, tags: dict[str, 
         written = sessions.save_handoff(launch.session_id, handoff, tags=tags)
     except HandoffTagRequiredError:
         raise ValueError(recovery) from None
-    except FileChangedError:
+    except _files.FileChangedError:
         raise ValueError(f"changed since you read it:\n{HANDOFF_FILE}\n{recovery}") from None
-    lines = len(needs_you_lines(handoff))
-    return f"Handoff saved.\n{json.dumps({'tags': written})}\nNeeds you: {lines} {'line' if lines == 1 else 'lines'} on the dashboard."
+    needs = needs_you_lines(handoff)
+    lines = len(needs)
+    prepared = sum(bool(need.answers) for need in needs)
+    suffix = f", {prepared} with answer buttons" if prepared else ""
+    unused = sum(need.unused_answers for need in needs)
+    warning = f"\n{unused} `Answers:` {'line gives' if unused == 1 else 'lines give'} no buttons." if unused else ""
+    return f"Handoff saved.\n{json.dumps({'tags': written})}\nNeeds you: {lines} {'line' if lines == 1 else 'lines'} on the dashboard{suffix}.{warning}"
 
 
 def _client_tool(ctx: Context) -> str:

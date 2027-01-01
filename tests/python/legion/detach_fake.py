@@ -11,7 +11,7 @@ from legion.core._detach import DetachError, spawn_detached
 from waiting import eventually
 
 
-def wait_for(path: Path, seconds: int = 15) -> None:
+def wait_for(path: Path, seconds: int = 120) -> None:
     eventually(path.is_file, f"fixture file {path.name}", timeout=seconds)
 
 

@@ -1,11 +1,13 @@
 import asyncio
 import hashlib
 import json
+import os
+import sqlite3
 import sys
 import tracemalloc
 from collections.abc import AsyncIterator, Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager
+from contextlib import closing, contextmanager, nullcontext
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -29,6 +31,7 @@ from legion.core._launch_record import GuardianLaunch, launch_path
 from legion.core._home import repo_key, settings_path
 from legion.core._launch_writer import publish_launch
 from legion.core._place import find_place
+from legion.core._service_directory import ServiceDirectory
 from legion.core._stop_event import registered_launcher
 from legion.host import _letter_door
 from legion.host._health import Health
@@ -36,6 +39,7 @@ from legion.host._host_client import HostClient, read_service
 from legion.host._post_client import PostClient
 from legion.host._post_notices import PostNotices
 from legion.host._post_summary import TOPICS_LATE
+from legion.host._program_events import ProgramEvents
 from legion.host._service_folder import ServiceFolder
 from legion.host._service_state import ServiceState
 from legion.host._skill_channels import SkillChannels
@@ -43,6 +47,7 @@ from legion.reports._limits_view import DashboardLimits, dashboard_limits_view
 from legion.services.guardians._guardian_store import GuardianStore
 from legion.services.artifacts import _packs
 from legion.services import limits
+from legion.services.dashboard._tokens import TokenStore
 from legion.services.limits.limit_probes import LimitRow, Measurement, ProbeError
 from legion.services.post.channels import (
     Capabilities,
@@ -54,6 +59,7 @@ from legion.services.post.channels import (
 from legion.services.post.letters import (
     InboxListing,
     InboxRequest,
+    Letter,
     Mailbox,
     Manifest,
     OwnerInbox,
@@ -84,8 +90,10 @@ from post_fixtures import (
 )
 from pydantic import SecretStr
 from starlette.types import Message, Receive
+from starlette.routing import Mount, Route
 from strategy_fixtures import write_json
 from test_dashboard import ARTIFACT_NAME, PACK, artifact
+from test_owner_answers import question
 from waiting import eventually
 
 
@@ -121,7 +129,7 @@ def app(tmp_path: Path, state: ServiceState, monkeypatch: pytest.MonkeyPatch, no
                 mail.delivery.record(channel, entry.id, Result(status="done", topic_id=topic_id))
 
     with (
-        open_test_post(tmp_path, session_exists=stores.sessions.session_exists, letter_notice=post_notices.start, entries_ready=program_ready) as mail,
+        open_test_post(tmp_path, session_exists=stores.sessions.session_exists, letter_notice=post_notices.start, answer_notice=post_notices.answer, entries_ready=program_ready) as mail,
         open_test_app(state, lambda: None, stores, mail, safe=MissingSafe(), notices=post_notices) as app,
     ):
         app.state.mail = mail
@@ -241,7 +249,6 @@ def test_browser_dashboard_has_its_own_view_key(tmp_path: Path, app: FastAPI, st
         assert browser.post("/post/owner/inbox", headers=view).status_code == 403
         for path, auth in (("/dashboard", {}), ("/dashboard/view", view), ("/dashboard/code", owner)):
             assert browser.get(path, headers=auth | {"Origin": f"http://{state.address}"}).status_code == 403
-            assert browser.get(path, headers=auth | {"Host": "elsewhere.invalid"}).status_code == 403
         overview = browser.get("/dashboard/view", headers=view)
         assert overview.status_code == 200
         letter = post.index.lookup(upload.letter_id)
@@ -264,14 +271,12 @@ def test_browser_dashboard_has_its_own_view_key(tmp_path: Path, app: FastAPI, st
         assert any(chat["title"] == "<b>Work</b>" for guardian in data["guardians"] for chat in guardian["conversations"])
         assert data["letters"][0]["guardian"] == "missing"
         assert data["letters"][0]["project"] == repo_key(project)
-        assert "Fixture private first line" not in overview.text
+        assert (data["letters"][0]["first_line"], data["letters"][0]["start"]) == ("Fixture private first line",) * 2
         details = browser.get("/dashboard/view", params={"place": repo_key(project)}, headers=view)
         assert details.status_code == 200
         assert details.json()["data"]["project"]["id"] == repo_key(project)
         assert "letters" not in details.json()["data"]["project"]
-        assert "first_line" not in details.text
         assert "is deleted" in details.text
-        assert "Fixture private first line" not in details.text
         for page in ("goals", "backlog", "artifacts"):
             child = browser.get("/dashboard/view", params={"place": f"{repo_key(project)}/{page}"}, headers=view)
             assert child.status_code == 200
@@ -323,6 +328,161 @@ def test_slow_dashboard_leaves_status_and_post_available(client: TestClient, mon
         response = reading.result(timeout=5)
         assert response.status_code == 200
         assert 0 <= int(response.headers["Dashboard-Read-Ms"]) <= 1000 * (monotonic() - started) + 1
+
+
+OUTSIDE = "device.example:8443"
+TOKEN_READS = {"/dashboard/view", "/dashboard/limits", "/dashboard/file", "/dashboard/diagram", "/dashboard/letter"}
+
+
+@pytest.mark.parametrize("has_post", [True, False])
+def test_every_route_by_host_and_credential(tmp_path: Path, state: ServiceState, has_post: bool) -> None:
+    stores = Stores(tmp_path)
+    tokens = TokenStore(tmp_path)
+    current = tokens.create("Tablet", "read and answer")
+    revoked = tokens.create("Phone", "read")
+    tokens.revoke(next(view for view in tokens.list() if view.id == revoked.id))
+    events = ProgramEvents()
+    with (
+        open_test_post(tmp_path, session_exists=lambda _: False) if has_post else nullcontext() as post,
+        open_test_app(state, lambda: None, stores, post, events, safe=MissingSafe()) as app,
+        TestClient(app, base_url=f"http://{state.address}", follow_redirects=False) as browser,
+    ):
+        assert browser.portal is not None
+        browser.portal.call(events.stop)
+        service = {"Authorization": state.authorization}
+        view = browser_view_key(browser, service)
+        caps = Capabilities(incoming=frozenset({"text"}), modes=frozenset({"simple"}))
+        program = post.keys.create("Quill", "simple", caps).value if post else "ps-fixture"
+        credentials = {
+            "none": {},
+            "service": service,
+            **{
+                kind: {"Authorization": f"Bearer {key}"}
+                for kind, key in {
+                    "view": view,
+                    "program": program,
+                    "token": current.text,
+                    "revoked": revoked.text,
+                }.items()
+            },
+        }
+        for route in app.routes:
+            assert isinstance(route, (Route, Mount))
+            methods = (route.methods or {"GET", "POST"}) if isinstance(route, Route) else {"GET", "POST"}
+            address = route.path
+            for parameter in route.param_convertors:
+                if isinstance(route, Mount):
+                    address += "/fixture"
+                    break
+                address = address.replace("{" + parameter + "}", "1")
+            for method in methods | {"HEAD"}:
+                for kind, auth in credentials.items():
+                    outside_origin = {"Origin": f"https://{OUTSIDE}"} if method == "POST" else {}
+                    outside = browser.request(method, address, headers=auth | {"Host": OUTSIDE} | outside_origin)
+                    if method == "GET" and address in TOKEN_READS:
+                        if kind == "token":
+                            assert outside.status_code in {200, 202, 404}
+                        else:
+                            assert (outside.status_code, outside.content) == (401, b"")
+                    elif method == "GET" and address == "/dashboard":
+                        assert outside.status_code == 200
+                    elif method == "POST" and address == "/dashboard/answer":
+                        assert (outside.status_code, outside.content) == (400 if kind == "token" else 401, b"")
+                    else:
+                        assert (outside.status_code, outside.content) == (403, b""), (method, address, kind)
+                    writes = {"/dashboard/pin", "/dashboard/answer"}
+                    origin = {"Origin": f"http://{state.address}"} if address in writes and method == "POST" else {}
+                    own = browser.request(method, address, headers=auth | origin)
+                    if address == "/channel" or address.startswith("/channel/"):
+                        if not has_post:
+                            assert own.status_code == 503
+                        elif kind != "program":
+                            assert own.status_code == 401
+                    elif address == "/dashboard" and method == "GET" and kind in {"none", "service"}:
+                        assert own.status_code == 200
+                    else:
+                        needed = "view" if address in TOKEN_READS | writes else "service"
+                        if kind != needed or address == "/dashboard/box" or (address == "/dashboard/key" and method == "GET"):
+                            assert (own.status_code, own.content) == (403, b""), (method, address, kind)
+
+
+@pytest.mark.parametrize("unavailable", [False, True])
+def test_outside_rechecks_token_even_when_view_is_busy(tmp_path: Path, client: TestClient, monkeypatch: pytest.MonkeyPatch, unavailable: bool) -> None:
+    entered, release = Event(), Event()
+    original = OwnerInbox.list
+
+    def slow(inbox: OwnerInbox, query: InboxRequest, *, owner: bool = True) -> InboxListing:
+        entered.set()
+        assert release.wait(5)
+        return original(inbox, query, owner=owner)
+
+    monkeypatch.setattr(OwnerInbox, "list", slow)
+    tokens = TokenStore(tmp_path)
+    first = tokens.create("Laptop", "read")
+    second = tokens.create("Tablet", "read and answer")
+    headers = {"Host": OUTSIDE}
+    with ThreadPoolExecutor(max_workers=1) as worker:
+        reading = worker.submit(client.get, "/dashboard/view", headers=headers | {"Authorization": f"Bearer {first.text}"})
+        try:
+            assert entered.wait(5)
+            busy = client.get("/dashboard/view", headers=headers | {"Authorization": f"Bearer {second.text}"})
+            assert busy.status_code == 202
+            assert all(view.state == "connected" for view in tokens.list())
+            if unavailable:
+                (ServiceDirectory(tmp_path).path / "dashboard.sqlite").write_bytes(b"not a database")
+            else:
+                tokens.revoke(next(view for view in tokens.list() if view.id == first.id))
+        finally:
+            release.set()
+        reply = reading.result(timeout=5)
+    if unavailable:
+        assert (reply.status_code, reply.content, reply.headers.get("Legion-Token-Store")) == (503, b"", "unavailable")
+    else:
+        assert (reply.status_code, reply.content, reply.headers.get("Legion-Token-Store")) == (401, b"", None)
+        view = client.get("/dashboard/view", headers=headers | {"Authorization": f"Bearer {second.text}"})
+        assert view.json()["token"] == {"name": "Tablet", "right": "read and answer"}
+
+
+def test_outside_authentication_and_forwarding_headers(tmp_path: Path, client: TestClient, state: ServiceState) -> None:
+    tokens = TokenStore(tmp_path)
+    current = tokens.create("Tablet", "read")
+    expired = TokenStore(tmp_path, lambda: time() - 600).create("Old phone", "read")
+    old = tokens.create("Phone", "read")
+    tokens.change(next(view for view in tokens.list() if view.id == old.id))
+    auth = ("Authorization", f"Bearer {current.text}")
+    forwarded = {"X-Forwarded-Host": state.address, "X-Forwarded-Proto": "https", "X-Forwarded-For": "127.0.0.1"}
+    extra = [("Host", OUTSIDE), *forwarded.items()]
+    for path in TOKEN_READS:
+        for headers in ([], [auth, auth], [("Authorization", "Bearer lg-short")], *([("Authorization", f"Bearer {token.text}")] for token in (expired, old))):
+            denied = client.get(path, headers=extra + headers)
+            assert (denied.status_code, denied.content, denied.headers["cache-control"]) == (401, b"", "no-store")
+        assert client.get(path, headers=[*extra, auth, ("Origin", f"https://{OUTSIDE}")]).status_code == 403
+    assert client.get("/status", headers=forwarded | {"Host": OUTSIDE}).status_code == 403
+    assert client.get("/status", headers=forwarded | {"Authorization": auth[1]}).status_code == 403
+    assert client.get("/status", headers=[("Host", state.address), ("Host", OUTSIDE), ("Authorization", state.authorization)]).status_code == 403
+    for scheme in ("http", "https"):
+        shell = client.get(f"{scheme}://{OUTSIDE}/dashboard", headers=forwarded | {"Host": OUTSIDE})
+        assert 'const outside = "true"' in shell.text
+        assert shell.headers["content-security-policy"].split("; ")[-1] == "frame-src 'self'"
+
+    (ServiceDirectory(tmp_path).path / "dashboard.sqlite").write_bytes(b"not a database")
+    for path in TOKEN_READS:
+        for supplied, expected in (([], 401), ([auth, auth], 401), ([("Authorization", "Bearer lg-short")], 401), ([auth], 503), ([("Authorization", f"Bearer {old.text}")], 503)):
+            denied = client.get(path, headers=extra + supplied)
+            assert (denied.status_code, denied.content, denied.headers["cache-control"]) == (expected, b"", "no-store")
+            assert denied.headers.get("Legion-Token-Store") == ("unavailable" if expected == 503 else None)
+    assert client.get("/status").status_code == 200
+    assert client.get("/dashboard/view", headers={"Authorization": f"Bearer {browser_view_key(client)}"}).status_code == 200
+
+
+def test_outside_can_sign_in_after_the_store_is_unlocked(tmp_path: Path, client: TestClient) -> None:
+    current = TokenStore(tmp_path).create("Tablet", "read")
+    headers = {"Host": OUTSIDE, "Authorization": f"Bearer {current.text}"}
+    with closing(sqlite3.connect(ServiceDirectory(tmp_path).path / "dashboard.sqlite")) as other:
+        other.execute("BEGIN IMMEDIATE")
+        busy = client.get("/dashboard/view", headers=headers)
+        assert (busy.status_code, busy.content, busy.headers.get("Legion-Token-Store")) == (503, b"", "unavailable")
+    assert client.get("/dashboard/view", headers=headers).status_code == 200
 
 
 def test_live_limits_share_a_read_and_keep_last_values_on_failure(tmp_path: Path, state: ServiceState, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1258,6 +1418,22 @@ def test_owner_put_back_wakes_the_recipient_and_give_explains_same_guardian(
     eventually(lambda: notices == [receiver, receiver], "wake after putting the letter back")
 
 
+def test_putting_back_a_dashboard_answer_wakes_the_asking_session(tmp_path: Path, client: TestClient, app: FastAPI, notices: list[GuardianLaunch]) -> None:
+    repo = mailbox(tmp_path, "shop", guardian="river")
+    asking = caller(tmp_path, repo, guardian="river")
+    caller(tmp_path, repo, guardian="river")
+    post: PostServices = app.state.mail
+    post.owner_answers.send(question(asking.session_id), "Done")
+    [letter] = post.letters.waiting(Reader("river", asking.session_id, asking.conversation_id))
+    eventually(lambda: notices == [asking], "wake for the answer")
+    client.post(f"{LETTERS}/{letter.letter_id}/take", headers=proof(asking)).raise_for_status()
+    route = "/post/owner/inbox"
+    row = client.post(route, json={"action": "open", "letter_id": letter.letter_id}).json()["row"]
+    selection = {"letter_id": letter.letter_id, "revision": row["revision"]}
+    assert client.post(route, json={"action": "put_back", "selection": selection}).json()["changed"]
+    eventually(lambda: notices == [asking, asking], "wake after putting back the answer")
+
+
 def test_topic_letters_show_sender_and_wake_the_session_that_asked(
     tmp_path: Path,
     client: TestClient,
@@ -1401,21 +1577,48 @@ def test_a_box_address_works_once_and_expires(artifact_browser: ArtifactBrowser,
         return answer["box"]
 
     page = fresh()
-    for params in ({}, {"page": "dt-short"}, {"page": "dt-" + "0" * 64}, [("page", page)] * 2, {"page": page, "extra": "one"}):
+    gone = b"Open the file again."
+    wrong = (({"page": "dt-short"}, gone), ({"page": "dt-" + "0" * 64}, gone))
+    for params, said in (({}, b""), *wrong, ([("page", page)] * 2, b""), ({"page": page, "extra": "one"}, b"")):
         refused = browser.get(route, params=params)
-        assert (refused.status_code, refused.content, refused.headers["cache-control"]) == (403, b"", "no-store")
+        assert (refused.status_code, refused.content, refused.headers["cache-control"]) == (403, said, "no-store")
     for headers in ({"Origin": "null"}, {"Host": "elsewhere.invalid"}, view):
         assert browser.get(route, params={"page": page}, headers=headers).status_code == 403
     with ThreadPoolExecutor(max_workers=2) as worker:
         first, second = sorted(worker.map(lambda _: browser.get(route, params={"page": page}), range(2)), key=lambda response: response.status_code)
     assert (first.status_code, first.text) == (200, "<p>Fixture</p>")
-    assert (second.status_code, second.content) == (403, b"")
+    assert (second.status_code, second.content) == (403, gone)
     expired = fresh()
     artifact_clock.return_value = 40.0
-    assert browser.get(route, params={"page": expired}).status_code == 403
+    assert browser.get(route, params={"page": expired}).content == gone
     addresses = [fresh() for _ in range(9)]
     assert browser.get(route, params={"page": addresses[0]}).status_code == 403
     assert browser.get(route, params={"page": addresses[1]}).status_code == 200
+
+
+def test_outside_box_is_single_use_and_follows_its_token(artifact_browser: ArtifactBrowser, artifact_clock: Mock) -> None:
+    place, shop, folder, browser, _ = artifact_browser
+    tokens = TokenStore(place.stores.home)
+    issued = tokens.create("Tablet", "read")
+    (folder / "sample.htm").write_text("<p>Fixture</p>", encoding="utf-8")
+    outside = {"Host": OUTSIDE}
+
+    def ticket() -> dict[str, str]:
+        reply = browser.get("/dashboard/file", params={"place": f"{repo_key(shop)}/artifacts/{PACK}/sample.htm"}, headers=outside | {"Authorization": f"Bearer {issued.text}"})
+        return {"page": reply.json()["box"]}
+
+    page = ticket()
+    assert browser.get("/dashboard/box", params=page).status_code == 403
+    assert browser.get("/dashboard/box", params=page, headers={"Host": "elsewhere.invalid"}).text == "<p>Fixture</p>"
+    used = browser.get("/dashboard/box", params=page, headers=outside)
+    assert (used.status_code, used.text, used.headers["content-type"]) == (403, "Open the file again.", "text/html; charset=utf-8")
+    page = ticket()
+    artifact_clock.return_value += 31
+    assert browser.get("/dashboard/box", params=page, headers=outside).text == "Open the file again."
+    page = ticket()
+    tokens.change(tokens.list()[0])
+    refused = browser.get("/dashboard/box", params=page, headers=outside)
+    assert (refused.status_code, refused.text) == (403, "Open the file again.")
 
 
 def test_the_box_and_page_policies_are_exact(artifact_browser: ArtifactBrowser, state: ServiceState) -> None:
@@ -1428,12 +1631,14 @@ def test_the_box_and_page_policies_are_exact(artifact_browser: ArtifactBrowser, 
         f"frame-src http://{state.address}/dashboard/box"
     )
     assert shell.headers["referrer-policy"] == "no-referrer"
-    html = "<style>p{color:red}</style><p>Café</p>"
-    (folder / "sample.html").write_bytes(html.encode("utf-16"))
+    html = "<!doctype html><script>document.title = 'Café'</script>\r\n"
+    (folder / "sample.html").write_bytes(html.encode())
     box = browser.get("/dashboard/box", params={"page": artifact_reply(artifact_browser, "sample.html").json()["box"]})
     assert box.content == html.encode()
+    assert box.headers["connection-allowlist"] == "()"
     assert box.headers["content-security-policy"] == (
-        "default-src 'none'; style-src 'unsafe-inline'; img-src data:; media-src data:; font-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'self'; sandbox"
+        "default-src 'none'; style-src 'unsafe-inline'; img-src data:; media-src data:; font-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'self'; "
+        "script-src 'unsafe-inline'; sandbox allow-scripts"
     )
     assert box.headers["referrer-policy"] == "no-referrer"
     assert box.headers["x-dns-prefetch-control"] == "off"
@@ -1442,14 +1647,51 @@ def test_the_box_and_page_policies_are_exact(artifact_browser: ArtifactBrowser, 
     assert box.headers["content-type"] == "text/html; charset=utf-8"
 
 
+def test_mermaid_preview_uses_a_one_use_script_only_box(artifact_browser: ArtifactBrowser) -> None:
+    _, _, folder, browser, view = artifact_browser
+    source = "flowchart LR\nA --> B\n"
+    for name, text in {"diagram.md": f"```mermaid\n{source}```\n", "diagram.mmd": source, "diagram.mermaid": source}.items():
+        (folder / name).write_bytes(text.encode("utf-8"))
+        assert artifact_reply(artifact_browser, name).json() == {"parts": [["pre", "mermaid", ["code", None, source]]]}
+    assert browser.get("/dashboard/diagram").status_code == 403
+    ticket = browser.get("/dashboard/diagram", headers=view).json()["box"]
+    box = browser.get("/dashboard/box", params={"page": ticket})
+    nonce = box.text.split('<script nonce="', 1)[1].split('"', 1)[0]
+    assert box.headers["content-security-policy"] == (
+        f"default-src 'none'; script-src 'nonce-{nonce}'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'; sandbox allow-scripts"
+    )
+    assert box.headers["connection-allowlist"] == "()"
+    assert box.headers["referrer-policy"] == "no-referrer"
+    assert browser.get("/dashboard/box", params={"page": ticket}).status_code == 403
+
+
+@pytest.mark.parametrize("encoding", ["utf-8-sig", "utf-16", "utf-16-be", "utf-32", "utf-32-be"])
+def test_html_box_decodes_marked_text_as_utf8(artifact_browser: ArtifactBrowser, encoding: str) -> None:
+    _, _, folder, browser, _ = artifact_browser
+    html = "<p>Café</p>\r\n"
+    text = "\ufeff" + html if encoding.endswith("-be") else html
+    (folder / "sample.htm").write_bytes(text.encode(encoding))
+    box = browser.get("/dashboard/box", params={"page": artifact_reply(artifact_browser, "sample.htm").json()["box"]})
+    assert box.content == html.encode()
+
+
+def test_an_unreadable_html_file_returns_a_problem_instead_of_a_box(artifact_browser: ArtifactBrowser) -> None:
+    _, _, folder, _, _ = artifact_browser
+    (folder / "sample.html").write_bytes(b"<p>\xff</p>")
+    assert artifact_reply(artifact_browser, "sample.html").json() == {"problem": "This file is not readable text."}
+
+
 def test_svg_is_only_a_picture_in_our_page(artifact_browser: ArtifactBrowser) -> None:
     _, _, folder, browser, _ = artifact_browser
     (folder / "image.svg").write_bytes(b"<svg/>")
     answer = artifact_reply(artifact_browser, "image.svg").json()
     box = browser.get("/dashboard/box", params={"page": answer["box"]})
     assert box.content == b"<svg/>"
+    assert "connection-allowlist" not in box.headers
     assert box.headers["content-type"] == "image/svg+xml"
-    assert box.headers["content-security-policy"].endswith("; sandbox")
+    assert box.headers["content-security-policy"] == (
+        "default-src 'none'; style-src 'unsafe-inline'; img-src data:; media-src data:; font-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'self'; sandbox"
+    )
     assert browser.get("/dashboard/box", params={"page": answer["box"]}).status_code == 403
 
 
@@ -1709,3 +1951,257 @@ def test_every_other_dashboard_route_stays_read_only(artifact_browser: ArtifactB
         route = "/dashboard" + path
         assert browser.post(route, headers=headers).status_code == (403 if path == "/box" else 405)
         assert browser.post(route, headers=headers | {"Origin": f"http://{state.address}"}).status_code == 403
+
+
+def save_question(store: SessionStore, session: str, text: str = "Merge the form") -> None:
+    question = f"- {text}\n  Tests passed.\n  Answers: Done | Not now\n" if text else ""
+    store.save_handoff(session, "## Now\nWorking.\n\n## Needs you\n" + question, tags=store.read_handoff(session).tags)
+
+
+def answer_view(browser: TestClient, view: dict[str, str]) -> dict:
+    response = browser.get("/dashboard/view", headers=view)
+    assert response.status_code == 200
+    return response.json()
+
+
+@pytest.mark.parametrize("scheme", ["", "http", "https"])
+def test_dashboard_answer_follows_the_question_and_first_reply(tmp_path: Path, client: TestClient, state: ServiceState, app: FastAPI, scheme: str) -> None:
+    launch = caller(tmp_path, mailbox(tmp_path, "shop", guardian="river"), guardian="river")
+    store = SessionStore(tmp_path)
+    save_question(store, launch.session_id)
+    earlier = time() - 60
+    os.utime(store.read_handoff(launch.session_id).path, (earlier, earlier))
+    tokens = TokenStore(tmp_path)
+    if scheme:
+        token = tokens.create("Phone", "read")
+        view = {"Authorization": f"Bearer {token.text}", "Host": OUTSIDE}
+    else:
+        view = {"Authorization": f"Bearer {browser_view_key(client)}"}
+    host = OUTSIDE if scheme else state.address
+    headers = view | {"Origin": f"{scheme or 'http'}://{host}"}
+    route = "/dashboard/answer"
+    reading = answer_view(client, view)
+    [need] = reading["data"]["needs"]
+    identifier = need["id"]
+    fields = {"need": identifier, "answer": "0", "confirmed": need["confirmed"]}
+    assert reading["display"]["answers"] == {}
+    post: PostServices = app.state.mail
+    reader = Reader("river", launch.session_id, launch.conversation_id)
+    if scheme:
+        assert client.post(route, params=fields, headers=headers).status_code == 403
+        assert post.letters.waiting(reader) == []
+        tokens.set_right(tokens.list()[0], "read and answer")
+        assert answer_view(client, view)["token"] == {"name": "Phone", "right": "read and answer"}
+
+    for bad in (
+        view,
+        headers | {"Origin": "null"},
+        headers | {"Origin": "https://foreign.example"},
+        headers | {"Origin": f"{scheme or 'http'}://{host.split(':')[0]}:8123"},
+        [("Authorization", headers["Authorization"]), ("Origin", headers["Origin"]), ("Host", host), ("Host", host)],
+        [*headers.items(), ("Origin", headers["Origin"])],
+    ):
+        response = client.post(route, params=fields, headers=bad)
+        assert (response.status_code, response.content) == (403, b"")
+    if not scheme:
+        assert client.post(route, params=fields, headers=headers | {"Host": OUTSIDE}).status_code == 403
+        assert client.post(route, params=fields, headers=headers | {"Authorization": state.authorization}).status_code == 403
+    for params in (
+        {"need": identifier, "answer": "0"},
+        fields | {"confirmed": "NaN"},
+        fields | {"confirmed": "2026-05-04"},
+        [*fields.items(), ("confirmed", fields["confirmed"])],
+        fields | {"answer": "-1"},
+        fields | {"answer": "2"},
+        fields | {"extra": "0"},
+        [*fields.items(), ("answer", "1")],
+    ):
+        response = client.post(route, params=params, headers=headers)
+        assert (response.status_code, response.content) == (400, b"")
+    assert client.post(route, params=fields, headers=headers, content=b" ").status_code == 400
+    assert client.post(route, params=fields | {"need": "../unknown:000000000000"}, headers=headers).status_code == 404
+
+    assert post.letters.waiting(reader) == []
+    save_question(store, launch.session_id)
+    [saved] = answer_view(client, view)["data"]["needs"]
+    assert saved["confirmed"] != fields["confirmed"]
+    for _ in range(2):
+        response = client.post(route, params=fields, headers=headers)
+        assert (response.status_code, response.content, response.headers["Cache-Control"]) == (204, b"", "no-store")
+    response = client.post(route, params=fields | {"answer": "1"}, headers=headers)
+    assert (response.status_code, response.json()) == (409, {"answer": "Done"})
+    [letter] = post.letters.waiting(reader)
+    assert letter.first_line == "Done"
+
+    def shown() -> dict:
+        return answer_view(client, view)["display"]["answers"]
+
+    assert shown() == {identifier: {"answer": "Done", "state": "new"}}
+    if scheme:
+        read_only = tokens.create("Reader", "read")
+        reading = answer_view(client, view | {"Authorization": f"Bearer {read_only.text}"})
+        assert reading["display"]["answers"] == {identifier: {"answer": "Done", "state": "new"}}
+    client.post(f"{LETTERS}/{letter.letter_id}/take", headers=proof(launch)).raise_for_status()
+    assert shown() == {identifier: {"answer": "Done", "state": "taken"}}
+    client.post(f"{LETTERS}/{letter.letter_id}/done", headers=proof(launch), json={"note": "Read"}).raise_for_status()
+    assert shown() == {identifier: {"answer": "Done", "state": "done"}}
+    assert client.post(route, params=fields, headers=headers).status_code == 204
+    assert client.post(route, params=fields | {"answer": "1"}, headers=headers).status_code == 409
+    save_question(store, launch.session_id, "")
+    save_question(store, launch.session_id)
+    assert shown() == {}
+    [reasked] = answer_view(client, view)["data"]["needs"]
+    assert reasked["id"] == identifier
+    assert client.post(route, params=fields, headers=headers).status_code == 404
+    assert post.letters.waiting(reader) == []
+    assert client.post(route, params=fields | {"confirmed": reasked["confirmed"], "answer": "1"}, headers=headers).status_code == 204
+    [second] = post.letters.waiting(reader)
+    assert second.first_line == "Not now"
+    assert second.letter_id != letter.letter_id
+    client.post(f"{LETTERS}/{second.letter_id}/take", headers=proof(launch)).raise_for_status()
+    client.post(f"{LETTERS}/{second.letter_id}/done", headers=proof(launch), json={"note": "Read"}).raise_for_status()
+    save_question(store, launch.session_id, "Merge the revised form")
+    assert client.post(route, params=fields, headers=headers).status_code == 404
+    [updated] = answer_view(client, view)["data"]["needs"]
+    assert updated["id"] != identifier
+    save_question(store, launch.session_id, "")
+    assert client.post(route, params=fields | {"need": updated["id"]}, headers=headers).status_code == 404
+    assert answer_view(client, view)["data"]["needs"] == []
+    assert post.letters.waiting(reader) == []
+
+
+@pytest.mark.parametrize(("revoke", "status_code"), [(False, 403), (True, 401)])
+def test_outside_answer_checks_the_token_again_after_the_body(tmp_path: Path, client: TestClient, app: FastAPI, revoke: bool, status_code: int) -> None:
+    launch = caller(tmp_path, mailbox(tmp_path, "shop", guardian="river"), guardian="river")
+    save_question(SessionStore(tmp_path), launch.session_id)
+    tokens = TokenStore(tmp_path)
+    token = tokens.create("Phone", "read and answer")
+    view = {"Authorization": f"Bearer {token.text}", "Host": OUTSIDE}
+    [need] = answer_view(client, view)["data"]["needs"]
+    fields = {"need": need["id"], "answer": "0", "confirmed": need["confirmed"]}
+    changed = False
+
+    async def request() -> httpx.Response:
+        async def chunks() -> AsyncIterator[bytes]:
+            nonlocal changed
+            yield b""
+            current = tokens.list()[0]
+            if revoke:
+                tokens.revoke(current)
+            else:
+                tokens.set_right(current, "read")
+            changed = True
+
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url=f"https://{OUTSIDE}") as transport:
+            return await transport.post("/dashboard/answer", params=fields, headers=view | {"Origin": f"https://{OUTSIDE}"}, content=chunks())
+
+    reply = asyncio.run(request())
+    assert changed
+    assert (reply.status_code, reply.content) == (status_code, b"")
+    post: PostServices = app.state.mail
+    assert post.letters.waiting(Reader("river", launch.session_id, launch.conversation_id)) == []
+
+
+def test_dashboard_answer_waits_for_a_closed_session_or_refuses_if_post_is_stopped(tmp_path: Path, state: ServiceState) -> None:
+    stores = Stores(tmp_path)
+    session = stores.sessions.create_session("river", "claude", "claude-a", tmp_path)
+    save_question(stores.sessions, session.id)
+    for available in (False, True):
+        opening = open_test_post(tmp_path, session_exists=stores.sessions.session_exists) if available else nullcontext(None)
+        with opening as post, open_test_app(state, lambda: None, stores, post, safe=MissingSafe()) as app, TestClient(app, base_url=f"http://{state.address}") as browser:
+            view = {"Authorization": f"Bearer {browser_view_key(browser, {'Authorization': state.authorization})}"}
+            [need] = answer_view(browser, view)["data"]["needs"]
+            assert need["chat_closed"]
+            response = browser.post("/dashboard/answer", params={"need": need["id"], "answer": "1", "confirmed": need["confirmed"]}, headers=view | {"Origin": f"http://{state.address}"})
+            assert response.status_code == (204 if available else 503)
+            if post is not None:
+                sent = {need["id"]: {"answer": "Not now", "state": "new"}}
+                assert answer_view(browser, view)["display"]["answers"] == sent
+                post.index.available = False
+                assert answer_view(browser, view)["display"]["answers"] is None
+                post.index.available = True
+                assert answer_view(browser, view)["display"]["answers"] == sent
+            else:
+                assert answer_view(browser, view)["display"]["answers"] is None
+
+
+def test_dashboard_reads_the_text_of_listed_letters_and_takes_nothing(tmp_path: Path, app: FastAPI, client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    project = mailbox(tmp_path, "shop")
+    post: PostServices = app.state.mail
+    sender = Reader("keeper", "fixture", "fixture")
+    listed = Mailbox(repository=project, guardian="missing")  # A deleted Guardian: the letter needs the owner.
+
+    def send(destination: Mailbox, name: str, text: str, data: bytes = b"") -> str:
+        parts = [{"part_id": "file", "display_name": "file.bin", "size": len(data), "digest": hashlib.sha256(data).hexdigest()}] if data else []
+        with post.letters.upload(sender, destination, name, Manifest.model_validate({"text": text, "parts": parts})) as upload:
+            if data:
+                upload.start("file")
+                upload.write(data)
+                upload.end()
+        assert upload.letter_id is not None
+        return upload.letter_id
+
+    long = "<b>Bold</b> & <script>x()</script>\r\n" + "w" * 100_000
+    page = send(listed, "html", long)
+    files = send(listed, "files", "", b"data")
+    short = send(listed, "short", "w" * 600)
+    taken = send(listed, "taken", "Taken one")
+    holder = caller(tmp_path, project, open_chat=True)
+    post.letters.take(Reader("missing", holder.session_id, holder.conversation_id), taken)
+    unlisted = send(Mailbox(repository=project), "fresh", "Fresh letter")
+    ids = (page, files, short, taken, unlisted)
+
+    def rows() -> list[tuple]:
+        return [tuple(post.index.lookup(letter_id) or ()) for letter_id in ids]
+
+    before = rows()
+    view = {"Authorization": f"Bearer {browser_view_key(client)}"}
+    outside = {"Host": OUTSIDE, "Authorization": f"Bearer {TokenStore(tmp_path).create('Phone', 'read').text}"}
+
+    def letters() -> dict[str, dict]:
+        return {row["id"]: row for row in client.get("/dashboard/view", headers=view).json()["data"]["letters"]}
+
+    def whole(letter_id: str, headers: dict[str, str] = view) -> tuple[int, dict | None]:
+        reply = client.get("/dashboard/letter", params={"id": letter_id}, headers=headers)
+        assert reply.headers["cache-control"] == "no-store"
+        return reply.status_code, reply.json() if reply.content else None
+
+    shown = letters()
+    plain = long.replace("\r\n", "\n")
+    assert shown[page] | {"saved_at": 0, "reason": ""} == {
+        "id": page,
+        "project": repo_key(project),
+        "guardian": "missing",
+        "sender": "keeper",
+        "saved_at": 0,
+        "reason": "",
+        "first_line": "<b>Bold</b> & <script>x()</script>",
+        "start": plain[:600],
+        "more": True,
+    }
+    assert (shown[files]["first_line"], shown[files]["start"], shown[files]["more"]) == ("(files only)", "", False)
+    assert (shown[short]["start"], shown[short]["more"]) == ("w" * 600, False)
+    assert unlisted not in shown
+    for headers in (view, outside):
+        assert whole(page, headers) == (200, {"text": plain})
+    assert whole(files) == (200, {"text": ""})
+    assert whole(taken) == (200, {"text": "Taken one"})
+    for missing in (unlisted, "0" * 32, "../x", ""):
+        assert whole(missing) == (404, None)
+    assert rows() == before
+
+    original = OwnerInbox.letter
+
+    def gone(inbox: OwnerInbox, letter_id: str) -> Letter:
+        # The letter disappears after the list is read.
+        return original(inbox, "0" * 32 if letter_id == page else letter_id)
+
+    monkeypatch.setattr(OwnerInbox, "letter", gone)
+    row = letters()[page]
+    assert "start" not in row
+    assert row["first_line"] == "<b>Bold</b> & <script>x()</script>"
+    assert whole(page) == (404, None)
+    monkeypatch.setattr(OwnerInbox, "letter", original)
+    next(tmp_path.rglob(f"pack-{page}/manifest.json")).write_bytes(b"damaged")
+    assert "start" not in letters()[page]
+    assert whole(page) == (200, {"problem": "Could not read this letter. Try again."})

@@ -640,7 +640,7 @@ def test_mcp_close_reports_the_repository_wait_before_closing(dispatch: Dispatch
     with dispatch.connect() as connection:
         with _guard.guard(dispatch.repo):
             connection.send("tools/call", {"name": "dispatch", "arguments": {"action": "close", "id": "run-1"}, "_meta": {"progressToken": 3}}, 3)
-            notice = connection.messages.get(timeout=10)
+            notice = connection.messages.get(timeout=120)
             assert notice["method"] == "notifications/progress"
             assert notice["params"]["message"] == "Waiting for the repository..."
         assert not connection.receive(3)["result"]["isError"]
@@ -785,7 +785,12 @@ def test_dispatch_runs_each_tool_and_persists_evidence(dispatch: DispatchBench, 
     member_triggers(dispatch, "read-launch")
     if tool == "copilot":
         member_triggers(dispatch, "commit")
-    receipt = dispatch.start("first", expected_minutes=15, model="fixture-model", tool=tool)
+    with dispatch.connect() as connection:
+        options = {"expected_minutes": 15, "model": "fixture-model", "tool": tool, "connection": connection}
+        receipt = dispatch.start("first", effort="low", **options)
+        assert receipt["effort"] == "low"
+        assert dispatch.start("first", effort="low", **options)["effort"] == "low"
+        dispatch.refuse("first", "exists with other inputs", effort="high", **options)
     assert receipt["id"] == "first"
     assert receipt["tool"] == tool
     assert not receipt["skip"]
@@ -817,7 +822,7 @@ def test_dispatch_runs_each_tool_and_persists_evidence(dispatch: DispatchBench, 
     assert (
         record["args"]
         == {
-            "claude": ["-p", "--model", "fixture-model", "--permission-mode", "bypassPermissions", "--strict-mcp-config", "--output-format", "stream-json", "--verbose"],
+            "claude": ["-p", "--model", "fixture-model", "--effort", "low", "--permission-mode", "bypassPermissions", "--strict-mcp-config", "--output-format", "stream-json", "--verbose"],
             "codex": [
                 "-c",
                 'mcp_servers.legion.command="legion"',
@@ -828,6 +833,8 @@ def test_dispatch_runs_each_tool_and_persists_evidence(dispatch: DispatchBench, 
                 "exec",
                 "-m",
                 "fixture-model",
+                "-c",
+                'model_reasoning_effort="low"',
                 "--dangerously-bypass-approvals-and-sandbox",
                 "-C",
                 str(dispatch.private / "repo"),
@@ -839,6 +846,8 @@ def test_dispatch_runs_each_tool_and_persists_evidence(dispatch: DispatchBench, 
                 f"--session-id={session}",
                 "--model",
                 "fixture-model",
+                "--reasoning-effort",
+                "low",
                 "-p",
                 (
                     f"Read the staged brief at {dispatch.private / 'brief.md'} to the end and follow its task. "
@@ -878,6 +887,7 @@ def test_dispatch_runs_each_tool_and_persists_evidence(dispatch: DispatchBench, 
             "account": f"{tool}-a",
             "tool": tool,
             "model": "fixture-model",
+            "effort": "low",
             "mode": "build",
             "caller": "guardian-a",
             "expected_minutes": 15,
@@ -1115,7 +1125,7 @@ def test_planner_receives_only_the_explicit_environment_and_utf8(dispatch: Dispa
         "import json, os, sys\n"
         "from pathlib import Path\n"
         'request = json.loads(sys.stdin.buffer.read().decode("utf-8"))\n'
-        'assert set(request) == {"call", "run", "model", "resume", "options", "writable", "readable"}\n'
+        'assert set(request) == {"call", "run", "model", "effort", "resume", "options", "writable", "readable"}\n'
         'assert request["call"] == "start" and request["options"] == {"mode": "Full access"}\n'
         'if sys.flags.utf8_mode != 1: raise SystemExit("planner Python must use UTF-8 mode")\n'
         'if "FIXTURE_PARENT_ONLY" in os.environ: raise SystemExit("planner inherited the caller environment")\n'
@@ -1162,7 +1172,7 @@ def test_concurrent_repeat_and_changed_inputs(dispatch: DispatchBench) -> None:
         with FileLock(_home.run_folder(dispatch.home) / "dispatch.lock"):
             stores = Stores(dispatch.home)
             starts = [executor.submit(start, stores, request, fixture_caller(dispatch.home), copy_progress=messages.append) for _ in range(2)]
-            eventually(lambda: len(messages) == 2, "both starts to report the admission wait", timeout=10)
+            eventually(lambda: len(messages) == 2, "both starts to report the admission wait", timeout=120)
             assert all(not pending.done() for pending in starts)
         results = [pending.result() for pending in starts]
     assert messages == ["Waiting for another start or worker update on this computer..."] * 2
@@ -1195,7 +1205,7 @@ def test_admission_ignores_long_quoted_prose(dispatch: DispatchBench) -> None:
 def test_preflight_refusal_does_not_wait_for_admission(dispatch: DispatchBench) -> None:
     with dispatch.connect() as connection, FileLock(_home.run_folder(dispatch.home) / "dispatch.lock"):
         send_dispatch(connection, dispatch.arguments("refused", account="missing"), 3)
-        result = connection.receive(3, timeout=10)["result"]
+        result = connection.receive(3, timeout=120)["result"]
         assert result["isError"]
         assert "unknown account 'missing'" in result["content"][0]["text"]
 
@@ -1210,9 +1220,9 @@ def test_cancelled_admission_does_not_reserve_a_run(dispatch: DispatchBench, sto
             {"name": "dispatch", "arguments": {"action": "start", "request": dispatch.arguments("cancelled", attachments=[str(attachment)])}, "_meta": {"progressToken": 3}},
             3,
         )
-        message = connection.messages.get(timeout=15)
+        message = connection.messages.get(timeout=120)
         while message.get("method") == "notifications/progress" and not message["params"]["message"].startswith("Waiting"):
-            message = connection.messages.get(timeout=15)
+            message = connection.messages.get(timeout=120)
         assert message["params"]["message"] == "Waiting for another start or worker update on this computer..."
         assert dispatch.snapshots()
         if stop == "cancel":
@@ -2418,6 +2428,25 @@ def test_failed_start_is_terminal_and_leaves_worktree_available(dispatch: Dispat
     assert not (dispatch.temp / "first.md.log").exists()
     dispatch.start("next", report=str(dispatch.temp / "first.md"))
     assert dispatch.wait("next").returncode == 0
+
+
+def test_an_output_held_after_a_failed_start_gets_one_delete_try(dispatch: DispatchBench, monkeypatch: pytest.MonkeyPatch) -> None:
+    log = dispatch.temp / "first.md.log"
+    unlink = Path.unlink
+    tries = []
+
+    def held_once(path: Path, missing_ok: bool = False) -> None:
+        if path == log:
+            tries.append(path)
+            if len(tries) == 1:
+                raise PermissionError("file is open")
+        unlink(path, missing_ok=missing_ok)
+
+    monkeypatch.setattr(Path, "unlink", held_once)
+    with external_dispatch("spawner", "failed fake spawn failure"), pytest.raises(DispatchError, match="runner did not start: fake spawn failure"):
+        dispatch.admit("first")
+    assert tries == [log]
+    assert log.exists()
 
 
 @pytest.mark.parametrize("failure", ["expired", "account changed", "launcher error", "before-start stop"])

@@ -52,7 +52,7 @@ class SkillLibrary:
         found = {}
         for folder in sorted((self.root / "skills").glob("legion-*")):
             try:
-                kind = Kind.model_validate_json(skill_file(folder, "channel.json").read_bytes())
+                kind = Kind.model_validate_json(skill_file(folder, "channel.json").read_bytes())  # file-ok: Legion's own package
                 caps = kind.capabilities
                 if folder.name != f"legion-{kind.id}" or not caps.modes or not (caps.incoming or caps.outgoing):
                     continue
@@ -60,7 +60,7 @@ class SkillLibrary:
                 program = self.program(kind)
                 try:
                     schema_path = skill_file(program, kind.options)
-                    schema = json.loads(schema_path.read_bytes())
+                    schema = json.loads(schema_path.read_bytes())  # file-ok: Legion's own package
                     fields = channel_fields(schema, schema_path)
                     kind = kind.model_copy(update={"fields": fields})
                 except (ValueError, OSError):

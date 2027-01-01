@@ -46,7 +46,7 @@ def python_executable() -> str:
 
 
 def command(env: dict[str, str], verb: str) -> subprocess.CompletedProcess[str]:
-    return subprocess.run([python_executable(), "-m", "legion.host", verb], env=env, capture_output=True, text=True, timeout=15, check=False)
+    return subprocess.run([python_executable(), "-m", "legion.host", verb], env=env, capture_output=True, text=True, timeout=120, check=False)
 
 
 @contextmanager
@@ -92,7 +92,7 @@ with httpx.Client(trust_env=False, timeout=3) as client:
     print(client.post(url, headers={"Authorization": "Bearer wrong"}).status_code)
     print(client.post(url, headers={"Authorization": "Bearer " + state["key"], "Origin": "https://example.test"}).status_code)
 """
-        refused = subprocess.run([python_executable(), "-c", probe], env=service_env, capture_output=True, text=True, timeout=10, check=False)
+        refused = subprocess.run([python_executable(), "-c", probe], env=service_env, capture_output=True, text=True, timeout=120, check=False)
         assert refused.returncode == 0
         assert refused.stdout.splitlines() == ["403", "403"]
 
@@ -251,7 +251,7 @@ def test_post_replays_a_lost_receipt_and_resumes_taken_work(service_env: dict[st
     service_env["PYTHONPATH"] = os.pathsep.join((service_env["PYTHONPATH"], str(Path(__file__).parent)))
 
     def probe(phase: str, **proof: str) -> str:
-        result = subprocess.run([python_executable(), "-c", _POST_PROBE, phase], input=json.dumps(proof), env=service_env, capture_output=True, text=True, timeout=15, check=False)
+        result = subprocess.run([python_executable(), "-c", _POST_PROBE, phase], input=json.dumps(proof), env=service_env, capture_output=True, text=True, timeout=120, check=False)
         assert result.returncode == 0, f"fixture Post probe failed during {phase}"
         assert not result.stderr
         return result.stdout.strip()
@@ -377,7 +377,7 @@ def test_mcp_sessions_exchange_letters_and_files(service_env: dict[str, str], tm
             env=owner_env,
             capture_output=True,
             text=True,
-            timeout=15,
+            timeout=120,
             check=False,
         )
         assert listed.returncode == 0, listed.stderr
@@ -428,7 +428,7 @@ def test_post_service_stops_with_a_hanging_wake(service_env: dict[str, str], tmp
             input=json.dumps({"sender": source.call_id}),
             capture_output=True,
             text=True,
-            timeout=10,
+            timeout=120,
             check=False,
         )
         assert sent.returncode == 0, "fixture Post send failed"

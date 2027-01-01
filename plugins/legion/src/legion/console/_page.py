@@ -71,7 +71,7 @@ class Page[T]:
         selected: str = "",
         previews: Mapping[str, Cell] | None = None,
         load_previews: Callable[[Callable[[], None]], None] | None = None,
-        reload: Callable[[], Page[T]] | None = None,
+        reload: Callable[[], Page[T] | None] | None = None,
         manual_refresh: bool = True,
         # Read again after this many seconds. Without it, the owner asks for a refresh.
         every: float | None = None,
@@ -89,8 +89,11 @@ class Page[T]:
         last = back or ("Exit" if first else "Back")
         back_action: Action[T | None] = Action("", Cell(last, role="side"), close, enter=leave)
 
-        def publish(updated: Page[T]) -> None:
+        def publish(updated: Page[T] | None) -> None:
             nonlocal first_read, at
+            if updated is None:
+                get_app().exit()
+                return
             self.view, self.groups = updated.view, updated.groups
             previous_order = order
             update_rows()
@@ -102,7 +105,7 @@ class Page[T]:
             first_read = False
 
         reading = PageReload(reload, publish, every, initial=first_read)
-        refresh_action: Action[T | None] = Action("refresh", Cell("Refresh", role="muted"), reading.request, enter="Refresh")
+        refresh_action: Action[T | None] = Action("refresh", Cell("Refresh", role="muted"), lambda: None, enter="Refresh", stay=True)
         closing = [refresh_action, back_action] if manual else [back_action]
         closing_group = ActionGroup(closing, rule=True, separate_rows=True)
         groups: list[ActionGroup[T | None]]
@@ -125,11 +128,7 @@ class Page[T]:
             at = order[(order.index(at) + (1 if event.key_sequence[0].key == "down" else -1)) % len(order)]
 
         def select(event: KeyPressEvent) -> None:
-            action = actions[at]
-            if action is refresh_action:
-                reading.request()
-            elif action.enter:
-                event.app.exit(result=action.run)
+            self._select(actions[at], event, reading.request)
 
         keys = PageKeys()
         keys.bind(["up", "down"], "Move", move)
@@ -164,6 +163,14 @@ class Page[T]:
             result: Callable[[], T | None] | None = self._run(layout, keys, after_render=after_render)
             if result is not None or not first or self._confirm_leave():
                 return None if result is close else result
+
+    @staticmethod
+    def _select(action: Action[T | None], event: KeyPressEvent, refresh: Callable[[], None]) -> None:
+        if action.stay and action.run is not None:
+            action.run()
+            refresh()
+        elif action.enter:
+            event.app.exit(result=action.run)
 
     def _bind_shortcuts(self, keys: PageKeys, selected: Callable[[], Action[T | None]]) -> None:
         keys.hints.append(lambda: self._action_hints(selected()))
@@ -360,14 +367,28 @@ class Page[T]:
         folders: bool = False,
         scroll: bool = False,
         secret: bool = False,
+        max_length: int | None = None,
+        accept: Callable[[str], bool] | None = None,
     ) -> str | None:
-        buffer = Buffer(document=Document(default, cursor_position=len(default)) if prefill else None, completer=PathCompleter(only_directories=True) if folders else None)
+        def limit(buffer: Buffer) -> None:
+            if max_length is not None and len(buffer.text) > max_length:
+                buffer.document = Document(buffer.text[:max_length], cursor_position=min(buffer.cursor_position, max_length))
+
+        initial = default[:max_length] if prefill else ""
+        buffer = Buffer(
+            document=Document(initial, cursor_position=len(initial)),
+            completer=PathCompleter(only_directories=True) if folders else None,
+            on_text_changed=limit if max_length is not None else None,
+        )
         keys = PageKeys()
         if folders:
             keys.bind("tab", "Complete folder", generate_completions)
 
         def enter(event: KeyPressEvent) -> None:
             value = buffer.text if prefill or prompt else (buffer.text.strip() if buffer.text else default)
+            if accept is not None and not accept(value):
+                buffer.reset()
+                return
             try:
                 if validate is not None:
                     validate(value)
@@ -506,8 +527,16 @@ class Page[T]:
         return run_page(layout, keys, color=self.color, after_render=after_render, start=start)
 
 
-def confirm_danger(box: DangerBox, *, color: bool, note: str = "") -> bool:
-    return Page(View([box], note=note), color=color).read(prompt=f"Type yes to {box.confirmation}:", scroll=True) == "yes"
+def confirm_danger(box: DangerBox, *, color: bool, note: str = "", title: str = "") -> bool:
+    pieces = [Section(title), Lines([""]), box] if title else [box]
+    return (
+        Page(View(pieces, note=note), color=color).read(
+            prompt=f"Type yes to {box.confirmation}:",
+            scroll=True,
+            accept=lambda value: value.strip().lower() == "yes",
+        )
+        is not None
+    )
 
 
 def discard_terminal_input() -> None:

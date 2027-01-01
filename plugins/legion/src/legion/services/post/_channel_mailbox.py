@@ -331,7 +331,7 @@ class ChannelMailbox:
             reply_session=(answer["session"] if answer is not None else item.last_session) if talk else None,
             source_name=first_line_preview(message.sender or "") or first_line_preview(item.channel.name) or channel,
             source_topic=item,
-            owner_word=owner_word,
+            authority="order" if order_right else "owner_word" if owner_word else "information",
             order_right=order_right,
             answer_missing=answer_missing,
         )

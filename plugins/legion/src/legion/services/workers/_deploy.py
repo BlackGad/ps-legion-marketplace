@@ -162,7 +162,7 @@ class Target:
         # Apply inside the dispatch lock. A lost reply leaves admission disabled.
         alias, record = self.alias, self.record
         system = self.probe.system
-        script = (PLUGIN_ROOT / "bootstrap" / ("install.ps1" if system == "windows" else "install.sh")).read_text(encoding="utf-8")
+        script = (PLUGIN_ROOT / "bootstrap" / ("install.ps1" if system == "windows" else "install.sh")).read_text(encoding="utf-8")  # file-ok: Legion's own package
         pending = Worker.model_validate({"id": alias, "identity": record.identity if record is not None else uuid4().hex})
         _record(home, self, record, pending)
         say(f"Preparing {alias} (this can take several minutes)...")

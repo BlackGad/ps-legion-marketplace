@@ -10,6 +10,7 @@ import sys
 from pathlib import Path
 from typing import Optional
 
+from legion.core import _files
 from legion.services.repository import _footprints
 from legion.core._home import path_contains
 
@@ -34,7 +35,7 @@ def _registry_path(machine: bool) -> str:
 def user_path() -> str:
     test_file = os.environ.get("LEGION_TEST_USER_PATH_FILE")
     if test_file:
-        return Path(test_file).read_text(encoding="utf-8") if Path(test_file).exists() else ""
+        return _files.read_text(Path(test_file)) if Path(test_file).exists() else ""
     return _registry_path(machine=False)
 
 
@@ -43,7 +44,7 @@ def user_path() -> str:
 def set_user_path(value: str) -> None:
     test_file = os.environ.get("LEGION_TEST_USER_PATH_FILE")
     if test_file:
-        Path(test_file).write_text(value, encoding="utf-8")
+        _files.write_text(Path(test_file), value)
         return
     assert sys.platform == "win32"
     with winreg.CreateKey(winreg.HKEY_CURRENT_USER, USER_ENVIRONMENT) as key:

@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Literal
 
 from legion.core import _home
-from legion.core._atomic_write import atomic_write_bytes
+from legion.core import _files
 from legion.core._plugin import UPDATE_PLUGIN, PackagedToolsError
 from legion.core._settings_models import ToolDescriptor
 from legion.core._skill_limits import load_skill
@@ -36,7 +36,7 @@ class Profile:
             raise SecurityError(f"{self.path} is linked. Replace the link with a regular file.")
         if not regular:
             raise SecurityError(f"{self.path} must be a regular file.")
-        return self.path.read_bytes()
+        return _files.read_bytes(self.path)
 
     def changes(self, mode: Literal["preview", "check", "apply"]) -> tuple[list[str], list[str]]:
         try:
@@ -46,7 +46,7 @@ class Profile:
                 text = contents.decode(self.encoding) if self.encoding else decode_text(contents)[0]
             replacement, actions, notices = self.describe(self.path, text, self.tool)
             if mode == "apply" and replacement is not None and replacement != contents:
-                atomic_write_bytes(self.path, replacement, verify=lambda: self._read() == contents)
+                _files.write_bytes(self.path, replacement, verify=lambda: self._read() == contents)
         except (SecurityError, OSError, ValueError) as error:
             if mode != "preview":
                 raise SecurityError(self.read_error if isinstance(error, (OSError, UnicodeError)) else str(error)) from None

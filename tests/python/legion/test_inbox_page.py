@@ -235,7 +235,7 @@ def test_open_warns_for_each_file_and_clears_the_previous_copy(monkeypatch: pyte
     attachment = part(payload).model_copy(update={"display_name": f"invoice.pdf{hidden}.exe"})
     send(post, manifest=Manifest(text="Work", parts=[attachment]), chunks=[payload])
     open_file = "\r" + DOWN + "\r" + DOWN + "\r"
-    with terminal(monkeypatch, open_file + "no\r" + ESC * 2, rows=25) as screen:
+    with terminal(monkeypatch, open_file + ESC * 3, rows=25) as screen:
         inbox.show()
     assert ".exe" in screen.getvalue().partition("Open this file?")[2]
     assert "Opening a file can run a program" in screen.getvalue()
@@ -280,7 +280,7 @@ def test_stopped_inbox_explains_login_registration_before_starting(monkeypatch: 
     client = PostClient(Mock(), tmp_path)
     start = Mock()
     page = InboxPage(client, GuardianStore(tmp_path), Mock(spec=InboxFiles), start, color=False)
-    with terminal(monkeypatch, "\rno\r" + ESC, rows=24) as screen:
+    with terminal(monkeypatch, "\r" + ESC * 2, rows=24) as screen:
         page.show()
     assert "Register this copy of Legion to start now and at login?" in screen.getvalue()
     start.assert_not_called()
@@ -305,6 +305,15 @@ def test_start_loads_attention_count(monkeypatch: pytest.MonkeyPatch, app: FastA
         checking = driver.submit(exit_after_preview)
         assert start_page(Stores(owner.home), "legion", no_color=True, launch=lambda *_: 0).show() == 0
         checking.result()
+
+
+def test_dashboard_json_reads_letter_text_through_the_inbox(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], app: FastAPI, owner: PostClient) -> None:
+    post: PostServices = app.state.mail
+    send(post, manifest=Manifest(text="First line\r\n" + "w" * 700))  # Its Guardian is gone, so it needs the owner.
+    monkeypatch.setattr("legion.host._post_client.post_http", lambda _timeout: TestClient(app))
+    assert run(["--home", str(owner.home), "dashboard", "--json"]) == 0
+    [letter] = json.loads(capsys.readouterr().out)["data"]["letters"]
+    assert (letter["first_line"], letter["start"], letter["more"]) == ("First line", "First line\n" + "w" * 589, True)
 
 
 @pytest.mark.parametrize("outside", [False, True])

@@ -1,5 +1,64 @@
 # Changelog
 
+## [0.59.0](https://github.com/BlackGad/ps-legion-marketplace/compare/v0.58.0...v0.59.0) (2027-01-01)
+
+
+### Features
+
+* **console:** manage dashboard tokens under Authorization ([#696](https://github.com/BlackGad/ps-legion-marketplace/issues/696)) ([ac90950](https://github.com/BlackGad/ps-legion-marketplace/commit/ac9095010a8151bdbf0e2606c2b6b3e780f6295a))
+* **dashboard:** answer a Guardian from another device ([#706](https://github.com/BlackGad/ps-legion-marketplace/issues/706)) ([19b104b](https://github.com/BlackGad/ps-legion-marketplace/commit/19b104b0a751bac06552146d75ad258e1a9f3acf))
+* **dashboard:** answer a Guardian with a prepared button ([#705](https://github.com/BlackGad/ps-legion-marketplace/issues/705)) ([80a1bd6](https://github.com/BlackGad/ps-legion-marketplace/commit/80a1bd63c9810d040d859190c7ae34aab8bf98f5))
+* **dashboard:** keep tokens for the sign-in ([#693](https://github.com/BlackGad/ps-legion-marketplace/issues/693)) ([e93efb1](https://github.com/BlackGad/ps-legion-marketplace/commit/e93efb15446521b1c36e47996a2bc0a1f35501b0))
+* **dashboard:** open from outside only with a token ([#694](https://github.com/BlackGad/ps-legion-marketplace/issues/694)) ([7bec40d](https://github.com/BlackGad/ps-legion-marketplace/commit/7bec40d2cbb1febc84d9dcba70f38a4ad3d98154))
+* **dashboard:** read prepared answers of a question ([#703](https://github.com/BlackGad/ps-legion-marketplace/issues/703)) ([a6a7ee1](https://github.com/BlackGad/ps-legion-marketplace/commit/a6a7ee1024df687559a351fd8098da0c0bd1a97a))
+* **dashboard:** say first what a task is about ([#700](https://github.com/BlackGad/ps-legion-marketplace/issues/700)) ([dcba2d1](https://github.com/BlackGad/ps-legion-marketplace/commit/dcba2d18fe2ad64256535988aaea6b2cce75892d))
+* **dashboard:** show every milestone in work ([#702](https://github.com/BlackGad/ps-legion-marketplace/issues/702)) ([bcd3f70](https://github.com/BlackGad/ps-legion-marketplace/commit/bcd3f70f1e57cd117d66c5ccf25090a99eec16a3))
+* **dashboard:** show how hard the model thinks beside its name ([#707](https://github.com/BlackGad/ps-legion-marketplace/issues/707)) ([2f9da4d](https://github.com/BlackGad/ps-legion-marketplace/commit/2f9da4dc19eb2935fc9d1d66f24fb6a687f137a7))
+* **dashboard:** sign in with a token from another device ([#697](https://github.com/BlackGad/ps-legion-marketplace/issues/697)) ([59a3c23](https://github.com/BlackGad/ps-legion-marketplace/commit/59a3c2363230e507db54efdda643ebd97aab4109))
+* **dispatch:** choose member reasoning effort per dispatch ([#688](https://github.com/BlackGad/ps-legion-marketplace/issues/688)) ([e45a86d](https://github.com/BlackGad/ps-legion-marketplace/commit/e45a86dc01c8cb2fea44cd0b530e92e7f538b931))
+* **post:** carry the owner's answer from the dashboard ([#704](https://github.com/BlackGad/ps-legion-marketplace/issues/704)) ([08825ca](https://github.com/BlackGad/ps-legion-marketplace/commit/08825ca6044f8a42513370667c690e006eda4b22))
+
+
+### Fixes
+
+* **dashboard:** say what helps on another device ([#701](https://github.com/BlackGad/ps-legion-marketplace/issues/701)) ([6aa245f](https://github.com/BlackGad/ps-legion-marketplace/commit/6aa245fc01377c8b6bf5c87392eb9b71014138d8))
+* **hooks:** remind also after a collected result ([#699](https://github.com/BlackGad/ps-legion-marketplace/issues/699)) ([0976a25](https://github.com/BlackGad/ps-legion-marketplace/commit/0976a2519cf392d99abeba720ae58f297d365596))
+
+
+### Documentation
+
+* say where the Codex app and Copilot ask for approval ([#698](https://github.com/BlackGad/ps-legion-marketplace/issues/698)) ([3903d79](https://github.com/BlackGad/ps-legion-marketplace/commit/3903d79d51ed46a62d93c63b06b1b3479f22db4d))
+
+
+### Tests
+
+* **dashboard:** wait for terminal pages with the shared time ([#708](https://github.com/BlackGad/ps-legion-marketplace/issues/708)) ([fcbb65c](https://github.com/BlackGad/ps-legion-marketplace/commit/fcbb65c20e26fccf808d78e37f8bb1ff1d511178))
+
+## [0.58.0](https://github.com/BlackGad/ps-legion-marketplace/compare/v0.57.0...v0.58.0) (2027-01-01)
+
+
+### Features
+
+* **dashboard:** let Back close the open item first ([#680](https://github.com/BlackGad/ps-legion-marketplace/issues/680)) ([5143f4c](https://github.com/BlackGad/ps-legion-marketplace/commit/5143f4c2b9123a381f370e9069b97151d52834c4))
+* **dashboard:** show each subscription in one clear box ([#689](https://github.com/BlackGad/ps-legion-marketplace/issues/689)) ([0f1657a](https://github.com/BlackGad/ps-legion-marketplace/commit/0f1657a1c5fc001687ffbbe118bef802a4400b11))
+* help Guardians keep you informed ([#692](https://github.com/BlackGad/ps-legion-marketplace/issues/692)) ([53ed47f](https://github.com/BlackGad/ps-legion-marketplace/commit/53ed47f7f35a6ccd5121001025ba48f6f6231f95))
+* **teams:** run Teams through Post with a channel for each topic ([#600](https://github.com/BlackGad/ps-legion-marketplace/issues/600)) ([9835746](https://github.com/BlackGad/ps-legion-marketplace/commit/98357463952620d51303ba433750162aa4ff1c35))
+
+
+### Fixes
+
+* **dashboard:** show a question on its project's page ([#682](https://github.com/BlackGad/ps-legion-marketplace/issues/682)) ([9a86316](https://github.com/BlackGad/ps-legion-marketplace/commit/9a86316b25e596108d3bfb73db0d70248e892a0e))
+* **dispatch:** keep a finished member's result when the journal is busy ([#690](https://github.com/BlackGad/ps-legion-marketplace/issues/690)) ([9ae9a05](https://github.com/BlackGad/ps-legion-marketplace/commit/9ae9a054b77978bbcb1b47c381b9eebd9f714c18))
+* **dispatch:** start a member although a file or the journal is busy for a moment ([#684](https://github.com/BlackGad/ps-legion-marketplace/issues/684)) ([0b51a7a](https://github.com/BlackGad/ps-legion-marketplace/commit/0b51a7a10f1887799a24d4f3314caa06f1979536))
+* wait for a file that another program holds ([#691](https://github.com/BlackGad/ps-legion-marketplace/issues/691)) ([504b4ef](https://github.com/BlackGad/ps-legion-marketplace/commit/504b4ef99479e21cbce27163d44024adb5a154e4))
+
+
+### Tests
+
+* let a slow start not fail the limits and topic tests ([#683](https://github.com/BlackGad/ps-legion-marketplace/issues/683)) ([e4c2600](https://github.com/BlackGad/ps-legion-marketplace/commit/e4c2600321449eecfc3f4231783828c03b31944e))
+* let slow starts and deep folders not fail the setup tests ([#686](https://github.com/BlackGad/ps-legion-marketplace/issues/686)) ([007d6b0](https://github.com/BlackGad/ps-legion-marketplace/commit/007d6b0cf0376674bf20afb5a72329ddcb18622c))
+* let the fence and container tests wait for the event ([#685](https://github.com/BlackGad/ps-legion-marketplace/issues/685)) ([0f33def](https://github.com/BlackGad/ps-legion-marketplace/commit/0f33def63e194be31f482f99cc96ad3d042e3f47))
+
 ## [0.57.0](https://github.com/BlackGad/ps-legion-marketplace/compare/v0.56.0...v0.57.0) (2026-12-31)
 
 

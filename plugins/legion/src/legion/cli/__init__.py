@@ -38,7 +38,7 @@ def _show_version(context: click.Context, _parameter: click.Parameter, value: bo
         return
     from legion.core._settings_models import PluginManifest
 
-    manifest = PluginManifest.model_validate_json((_plugin.PLUGIN_ROOT / "plugin.json").read_text(encoding="utf-8"))
+    manifest = PluginManifest.model_validate_json((_plugin.PLUGIN_ROOT / "plugin.json").read_text(encoding="utf-8"))  # file-ok: Legion's own package
     click.echo(f"{context.find_root().info_name} {manifest.version}")
     context.exit()
 

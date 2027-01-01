@@ -293,6 +293,7 @@ def test_failed_relock_preserves_approval(owner_lock: OwnerLock, monkeypatch: py
 
 
 @pytest.mark.parametrize("unreadable", [False, True], ids=["malformed", "read-error"])
+@pytest.mark.usefixtures("no_file_retry_delay")
 def test_relock_only_replaces_malformed_approval(owner_lock: OwnerLock, monkeypatch: pytest.MonkeyPatch, unreadable: bool) -> None:
     checkout, home, docker, lock = owner_lock
     assert lock()[0] == 0
@@ -476,6 +477,7 @@ def test_repo_aliases_share_locks_and_clones_do_not(repo: Path, tmp_path: Path, 
     assert (path.read_bytes(), path.stat().st_mtime_ns) == original
 
 
+@pytest.mark.usefixtures("no_file_retry_delay")
 def test_failed_replace_preserves_the_lock(repo: Path, tmp_path: Path, record: LockRecord, monkeypatch: pytest.MonkeyPatch) -> None:
     home = tmp_path / "owner"
     save_lock(home, repo, NAME, record)

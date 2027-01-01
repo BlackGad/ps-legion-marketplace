@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from hashlib import sha256
 from pathlib import Path
 
-from legion.core._atomic_write import retry_busy
+from legion.core import _files
 from legion.core._home import (
     check_guardian_id,
     owner_path_safe,
@@ -59,7 +59,7 @@ def is_member(environment: Mapping[str, str]) -> bool:
 
 
 def tool_hooks(tool: str) -> dict:
-    return json.loads(tool_file(tool, "tool.json").read_bytes())["hooks"]
+    return json.loads(tool_file(tool, "tool.json").read_bytes())["hooks"]  # file-ok: Legion's own package
 
 
 # A hook rule from the tool's descriptor, such as "turnEnd" or "threadEvidence"; empty when the tool declares none.
@@ -75,7 +75,7 @@ def _read_launch(home: Path, launch_id: str, *, strict_io: bool = False) -> dict
     if not LAUNCH_ID_PATTERN.fullmatch(launch_id) or not owner_path_safe(launch_path(home, launch_id), home):
         return {}
     try:
-        data = json.loads(retry_busy(lambda: launch_path(home, launch_id).read_text(encoding="utf-8")))
+        data = json.loads(_files.read_text(launch_path(home, launch_id)))
         if isinstance(data, dict) and data.get("launchId") == launch_id:
             return data
     except (FileNotFoundError, ValueError, RecursionError):

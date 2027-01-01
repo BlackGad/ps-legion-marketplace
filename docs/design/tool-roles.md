@@ -113,13 +113,14 @@ The answer holds arguments for the tool's own program. Legion chooses the progra
 ### A member starts
 
 ```json
-{"call": "start", "run": "/abs/run", "model": null, "resume": null, "options": {}, "writable": ["/abs/run/repo", "/abs/run/out", "/abs/run/tmp"], "readable": []}
+{"call": "start", "run": "/abs/run", "model": null, "effort": null, "resume": null, "options": {}, "writable": ["/abs/run/repo", "/abs/run/out", "/abs/run/tmp"], "readable": []}
 ```
 
 | Field | Means |
 | --- | --- |
 | `run` | The folder of this run, resolved for local starts |
 | `model` | The chosen model, or `null` for the tool's own default |
+| `effort` | The reasoning effort for this dispatch. With `null`, pass no flag so a new session uses the account default and a resumed session keeps its own setting. |
 | `resume` | The tool's own ID of the session to continue, or `null` |
 | `options` | The [owner's choices](#options) for members of this tool |
 | `writable` | The [writable places](safety.md#the-places-a-member-writes) for local limits. A container or worker gets `null` |

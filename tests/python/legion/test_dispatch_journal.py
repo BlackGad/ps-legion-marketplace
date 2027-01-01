@@ -256,6 +256,7 @@ def test_the_request_record_carries_the_fields_a_dashboard_shows(tmp_path: Path)
         "account": "claude-a",
         "tool": "claude",
         "model": None,
+        "effort": None,
         "mode": "build",
         "caller": "guardian-a",
         "expected_minutes": 30,

@@ -6,6 +6,7 @@ from contextlib import suppress
 from pathlib import Path
 from typing import Self
 
+from legion.core import _files
 from legion.core import _home
 
 # A wait touches its file every second. The margin covers a slow journal read on a busy computer.
@@ -46,4 +47,4 @@ class WaitMark:
     def remove(self) -> None:
         with suppress(OSError):
             if _home.owner_path_safe(self._path, self._home):
-                self._path.unlink()
+                _files.delete_file(self._path)

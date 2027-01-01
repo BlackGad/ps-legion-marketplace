@@ -95,6 +95,7 @@ def test_collect_removes_a_local_run_with_read_only_hardlinks(tmp_path: Path, mo
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows marker replacement can briefly deny reads")
 @pytest.mark.parametrize("blocked_marker", ["heartbeat", "supervisor"])
+@pytest.mark.usefixtures("no_file_retry_delay")
 def test_local_state_with_a_blocked_marker(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, blocked_marker: str) -> None:
     token = "a" * 32
     run = _exchange.local_run_base(tmp_path) / token
@@ -104,12 +105,10 @@ def test_local_state_with_a_blocked_marker(tmp_path: Path, monkeypatch: pytest.M
     (run / "heartbeat").write_bytes(b"3\n")
     blocked_path = run / blocked_marker
     original_open = Path.open
-    denied = False
+    held = True
 
     def open_marker(path: Path, *args: Any, **kwargs: Any) -> IO[Any]:
-        nonlocal denied
-        if path == blocked_path and (not denied or blocked_marker == "supervisor"):
-            denied = True
+        if path == blocked_path and held:
             raise PermissionError(errno.EACCES, "Permission denied", str(path))
         return original_open(path, *args, **kwargs)
 
@@ -121,6 +120,7 @@ def test_local_state_with_a_blocked_marker(tmp_path: Path, monkeypatch: pytest.M
         assert str(blocked_path) in str(failure.value)
     else:
         assert local.state() == "running 0"
+        held = False
         assert local.state() == "running 3"
 
 

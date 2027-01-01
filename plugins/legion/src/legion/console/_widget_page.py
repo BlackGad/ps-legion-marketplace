@@ -397,6 +397,8 @@ class WidgetPage:
         previous_row = self._row() if self.opener is None else None
         self.unfiltered_view = book.view(self.entry)
         self._apply_search()
+        if self.opener is None and self.focus != "list" and self._box() is None:
+            self._locate_panel(self.row or self.box)
         box = self._box()
         self.popup = self.popup and bool(box and box.popup_accounts)
         if self.opener and not (self.view.read_failed or self.opener.id in self.view.failed_openers or (box and box.read_failed)):

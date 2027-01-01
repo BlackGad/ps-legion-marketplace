@@ -40,6 +40,7 @@ class FakeRunner:
         return nullcontext()
 
 
+@pytest.mark.usefixtures("no_file_retry_delay")
 def test_unreadable_launch_note_leaves_healthy_call_alone(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     stores = Stores(tmp_path)
     repo = mailbox(tmp_path, "target")

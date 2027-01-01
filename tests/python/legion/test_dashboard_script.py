@@ -1,6 +1,7 @@
 # The browser script of the dashboard, run in Node with a stand-in page and service.
 import json
 import os
+import re
 import shutil
 import subprocess
 import time
@@ -65,6 +66,10 @@ const shell = anything();
 const sidebar = anything(), mainNode = {scrollTop:0};
 const edge = {attributes: {}, setAttribute(name, value) { this.attributes[name] = Number(value); }, setPointerCapture() {}, focus() { page.activeElement = this; }};
 const body = {clientWidth: scenario.viewport ?? 1600, style: anything(), dataset: {}, closest: () => null};
+const bodyClasses = new Set();
+body.classList = {
+  toggle: (name, on) => on ? bodyClasses.add(name) : bodyClasses.delete(name),
+};
 page.body = body;
 shell.querySelector = selector => {
   if (selector === ".limits-place") return made.findLast(node => node.className === "limits-place" && within(node, shell));
@@ -91,9 +96,14 @@ dialog.open = false;
 dialog.showModal = () => { dialog.open = true; };
 dialog.close = () => { dialog.open = false; };
 dialog.getBoundingClientRect = () => ({left:10, top:10, right:100, bottom:100});
+let signedBack;
+const signNodes = Object.fromEntries(["#signin", "#token", "#sign-in", "#sign-error", "#sign-warning", "#signed", "#signed-name", "#sign-out"]
+  .map(name => [name, {hidden:true, value:"", textContent:""}]));
+// As in a browser, only a visible, enabled field takes the keyboard, and disabling it takes the keyboard away.
+signNodes["#token"].focus = function () { this.focused = !this.disabled && !signNodes["#signin"].hidden; };
 const findPageNode = page.querySelector;
 page.querySelector = selector => selector.startsWith("#kind-") ? {content:{cloneNode: () => "[" + selector.slice(6) + " icon]"}}
-  : ({nav:sidebar, main:mainNode, dialog, "#details": detailsNode, "#close": closeButton, "#panel-status": panelStatus, "#nav-edge": edge}[selector] || findPageNode(selector));
+  : ({nav:sidebar, main:mainNode, dialog, "#details": detailsNode, "#close": closeButton, "#panel-status": panelStatus, "#nav-edge": edge, ...signNodes}[selector] || findPageNode(selector));
 let keydown;
 page.addEventListener = (name, handler) => { if (name === "keydown") keydown = handler; };
 // Only what was made since the page was last emptied is on it.
@@ -112,7 +122,8 @@ const searchInput = () => shellChildren.find(node => node.tag === "input" && !no
 page.querySelectorAll = selector => {
   if (selector === "[data-id]") return [...made.slice(navStart), ...shellChildren, ...made.filter(node => node.type === "date" && within(node, shell))];
   if (selector.startsWith("nav summary, nav button")) {
-    return made.slice(shown).filter(node => node.tag === "button" && !["pack-pin", "pack-tag"].includes(node.className) && node.parentElement.hidden !== true);
+    return made.slice(shown).filter(node => node.tag === "button" && !["pack-pin", "pack-tag"].includes(node.className) &&
+      node.parentElement.className !== "answers" && node.parentElement.hidden !== true);
   }
   return [];
 };
@@ -156,7 +167,8 @@ page.createElement = tag => {
   node.removeChild = child => { child.parentElement = null; };
   node.remove = () => { node.parentElement = null; };
   node.replaceChildren = () => { for (const child of node.childNodes) child.remove(); };
-  node.querySelector = selector => node.className === "list-preview" ? made.findLast(child => within(child, node) && String(child.className).split(" ").includes(selector.slice(1)))
+  node.querySelector = selector => node.className === "q ans row" && selector === "button" ? node.childNodes.find(child => child.tag === "button")
+    : node.className === "list-preview" ? made.findLast(child => within(child, node) && String(child.className).split(" ").includes(selector.slice(1)))
     : node.className === "list-view" ? made.findLast(child => child.parentElement === node && child.className === selector.slice(1))
     || (selector.includes("aria-expanded") && made.slice(shown).find(child => within(child, node) && child.attributes["aria-expanded"] === "true")) || null : anything();
   for (const [name, step] of [["nextElementSibling", 1], ["previousElementSibling", -1]]) {
@@ -172,6 +184,7 @@ page.createElement = tag => {
   Object.defineProperty(node, "children", {get: () => node.childNodes});
   node.closest = selector => {
     if (selector === ".pack-row" && node.parentElement?.className === "pack-row") return node.parentElement;
+    if (selector === ".q.ans" && node.parentElement?.parentElement?.className === "q ans row") return node.parentElement.parentElement;
     if (selector.startsWith("details:not") && node.tag !== "summary") {
       return made.find(parent => parent.tag === "details" && parent.open === false && within(node, parent));
     }
@@ -196,7 +209,7 @@ window.addEventListener = (name, handler) => {
 const local = new Map(Object.entries(scenario.local ?? {}));
 globalThis.localStorage = {getItem: key => local.get(key) ?? null, setItem: (key, value) => local.set(key, value), removeItem: key => local.delete(key)};
 globalThis.sessionStorage = {getItem: key => stored.get(key) ?? null, setItem: (key, value) => stored.set(key, value), removeItem: key => stored.delete(key)};
-globalThis.location = {hash: scenario.hash, pathname: "/dashboard"};
+globalThis.location = {hash: scenario.hash, pathname: "/dashboard", protocol: scenario.plainHttp ? "http:" : "https:"};
 const historyEntries = scenario.historyEntries ?? [[null, "/previous"], [null, location.pathname + location.hash]];
 let historyIndex = historyEntries.length - 1;
 const traversals = [];
@@ -227,11 +240,21 @@ const pinRequests = [];
 const fileScroller = () => activeFile?.scroller || dialog;
 const pinScrolls = [];
 const navScrolls = [];
+const refusalHeaders = {get: name => name === "Legion-Token-Store" ? scenario.storeHeader ?? null : "1"};
+const held = [];
+let releaseAnswer, answerRequest, disabledAnswers, answerNoticeBeforeRead;
 globalThis.fetch = async (path, options) => {
   requests.push([path, options.headers.Authorization]);
   if (scenario.service === "gone") throw new TypeError("gone");
   if (path === "/dashboard/key" && options.headers.Authorization === "Bearer fresh") return {ok: true, status: 200, json: async () => ({key: "new-key"})};
   if (path === "/dashboard/limits" && scenario.quota) return {ok: true, status: 200, json: async () => scenario.quota};
+  if (path.startsWith("/dashboard/answer?")) {
+    answerRequest = [path, options.method, options.referrerPolicy, options.body ?? null];
+    await new Promise(resolve => { releaseAnswer = resolve; });
+    if (scenario.answerAfter) scenario.answer = scenario.answerAfter;
+    if (scenario.answerStatus === "lost") throw new TypeError("Connection lost");
+    return {status:scenario.answerStatus, headers:refusalHeaders, json:async () => ({answer:"Done"})};
+  }
   if (path.startsWith("/dashboard/pin")) {
     pinRequests.push([path, options.method, options.referrerPolicy, options.body ?? null]);
     if (scenario.pinAnswer) {
@@ -253,6 +276,9 @@ globalThis.fetch = async (path, options) => {
     if (scenario.media) return {ok:true, status:200, headers:{get:() => scenario.media}, blob:async () => new Blob(["fixture"], {type:scenario.media})};
     return {ok: true, status: 200, json: async () => ({parts: [["p", null, refresh ? "Updated fixture" : path.endsWith("next.txt") ? "Next fixture" : "Opened fixture"]]})};
   }
+  if (scenario.holdReads) await new Promise(resolve => held.push(resolve));
+  const refused = scenario.refused?.[options.headers.Authorization];
+  if (refused) return {ok: false, status: refused, headers: refusalHeaders};
   const answer = scenario.answer;
   if (answer && path.startsWith("/dashboard/view")) {
     if (scenario.reopen && options.headers.Authorization === "Bearer new-key" && !releaseView) {
@@ -260,7 +286,7 @@ globalThis.fetch = async (path, options) => {
     }
     return {ok: true, status: 200, headers: {get: () => "1"}, json: async () => answer};
   }
-  return {ok: false, status: scenario.service, headers: {get: () => "1"}};
+  return {ok: false, status: scenario.service, headers: refusalHeaders};
 };
 const projects = () => made.filter(node => node.className === "project").map(node => node.textContent);
 const strings = name => made.map(node => node[name]).filter(value => typeof value === "string");
@@ -290,7 +316,41 @@ process.once("beforeExit", async () => {
       else keydown({key:"ArrowDown", preventDefault:() => {}});
     }
   }
+  for (const [action, value] of scenario.signSteps || []) {
+    // A browser passes no click or key to a disabled control. A script or password manager can still fill it.
+    if (action === "fill") signNodes["#token"].value = value;
+    else if (action === "answer") {
+      scenario.holdReads = false;
+      held.splice(0).forEach(resolve => resolve());
+    }
+    else if (action === "repair") delete scenario.refused;
+    else if (action === "sign-out") signNodes["#sign-out"].onclick();
+    else if (!signNodes["#token"].disabled) {
+      signNodes["#token"].value = value;
+      if (action === "enter") signNodes["#token"].onkeydown({key:"Enter"});
+      else signNodes["#sign-in"].onclick();
+    }
+    await new Promise(resolve => setImmediate(resolve));
+  }
   for (const id of scenario.click) made.findLast(node => node.dataset.id === id).onclick({preventDefault() {}});
+  if (scenario.pressAnswer) {
+    const sending = find(scenario.pressAnswer).onclick();
+    if (scenario.signBack) {
+      signNodes["#sign-out"].onclick();
+      signNodes["#token"].value = scenario.signBack;
+      signNodes["#sign-in"].onclick();
+      for (let turn = 0; turn < 5; turn++) await new Promise(resolve => setImmediate(resolve));
+      signedBack = signNodes["#signin"].hidden && !signNodes["#signed"].hidden;
+    }
+    disabledAnswers = made.slice(shown).filter(node => node.tag === "button" && node.parentElement.className === "answers").map(node => node.disabled);
+    scenario.holdReads = true;
+    releaseAnswer();
+    await sending;
+    answerNoticeBeforeRead = notice.textContent;
+    scenario.holdReads = false;
+    held.splice(0).forEach(resolve => resolve());
+    await new Promise(resolve => setImmediate(resolve));
+  }
   for (const [action, value] of scenario.findSteps || []) {
     const input = searchInput();
     const before = requests.length;
@@ -334,6 +394,17 @@ process.once("beforeExit", async () => {
       await settleHistory();
     } else if (action === "scroll-main") {
       mainNode.scrollTop = value;
+    } else if (action === "scroll-preview") {
+      shell.querySelector(".list-preview").scrollTop = value;
+    } else if (action === "double-heading") {
+      shell.querySelector(".list-preview").childNodes.find(node => node.tag === "h2").ondblclick();
+    } else if (action === "resize") {
+      body.clientWidth = value;
+      // A browser can blur the toggle when the phone layout hides it, before resize runs.
+      if (value <= 700 && page.activeElement.dataset.id === "large-view") page.activeElement = body;
+      resize();
+    } else if (action === "sign-out") {
+      signNodes["#sign-out"].onclick();
     } else if (action === "refresh") {
       await new Promise(resolve => setImmediate(resolve));
       scenario.answer = value;
@@ -362,6 +433,9 @@ process.once("beforeExit", async () => {
       dateEditing: [...dateEditors].map(([id, node]) => [find(id) === node, page.activeElement === node]),
       selection, listFilter, opened: addresses[0]?.source ?? null, focus: focused.at(-1) ?? null,
       historyIndex, mainScroll: mainNode.scrollTop, file: activeFile?.address ?? null,
+      previewScroll: shell.querySelector(".list-preview")?.scrollTop ?? null,
+      active: document.activeElement.dataset.id ?? null,
+      large: bodyClasses.has("large-view"), largeLabel: find("large-view")?.getAttribute("aria-label") ?? null,
       notice: notice.textContent,
       preview: shell.querySelector(".list-preview")?.childNodes.find(node => node.tag === "h2")?.textContent ?? null,
     });
@@ -420,6 +494,7 @@ process.once("beforeExit", async () => {
     await read();
   }
   releaseFile?.();
+  await new Promise(resolve => setImmediate(resolve));
   if (scenario.flush) setImmediate(() => read());
   if (scenario.reopen) {
     await new Promise(resolve => setImmediate(resolve));
@@ -489,6 +564,13 @@ process.on("exit", () => {
   drawn.overseers = made.filter(node => node.className === "at-own").map(row => inDay(row).filter(text => typeof text === "string"));
   drawn.days = made.filter(node => typeof node.dataset.day === "string").map(day => inDay(day).filter(text => typeof text === "string"));
   drawn.released = released;
+  drawn.signIn = signNodes["#signin"].hidden ? null : signNodes["#sign-error"].textContent;
+  drawn.signedIn = signNodes["#signed"].hidden ? null : signNodes["#signed-name"].textContent;
+  drawn.httpWarning = !signNodes["#sign-warning"].hidden;
+  drawn.typed = signNodes["#token"].value;
+  drawn.keyboard = signNodes["#token"].focused === true && !signNodes["#token"].disabled;
+  drawn.disabled = ["#token", "#sign-in"].map(name => signNodes[name].disabled === true);
+  drawn.onPage = [shellChildren.length, sidebar.querySelector("[aria-current]") ? 1 : 0];
   drawn.historyEntries = historyEntries;
   drawn.historyIndex = historyIndex;
   drawn.pinRequests = pinRequests;
@@ -504,6 +586,7 @@ process.on("exit", () => {
   drawn.textNodes = textNodes;
   const preview = shell.querySelector(".list-preview");
   drawn.preview = preview ? made.find(node => node.parentElement === preview && node.tag === "h2")?.textContent : null;
+  drawn.largeLabel = made.findLast(node => node.dataset.id === "large-view" && within(node, shell))?.attributes["aria-label"] ?? null;
   drawn.goalParts = preview ? made.filter(node => node.parentElement === preview && String(node.className).startsWith("goal-part"))
     .map(node => [node.dataset.id ? String(node.dataset.id) : "", node.className, made.find(child => child.parentElement === node && child.tag === "span")?.textContent]) : [];
   drawn.listRows = made.slice(shown).filter(node => String(node.dataset.id).startsWith("backlog:") && node.tag === "button").map(node => [node.dataset.id, node.attributes["aria-expanded"]]);
@@ -514,14 +597,16 @@ process.on("exit", () => {
   const titles = made.filter(node => node.id === "title" || (node.tag === "h2" && node.parentElement?.className === "list-preview")).map(node => node.textContent);
   const left = {opened: addresses[0]?.source ?? null, panelTitle: titles.at(-1), panelTitles: titles,
     detailTitle: drawn.preview ?? made.slice(detailsStart).findLast(node => node.id === "title")?.textContent ?? null,
+    detailNodes: made.slice(detailsStart).map(node => [node.tag, typeof node.className === "string" ? node.className : "", node.textContent]),
     historyMessage: preview?.querySelector(".history-loading")?.textContent ?? null,
     notice: notice.textContent, panelStatus: panelStatus.textContent, detailsKept: scenario.detailsKept, loadingAgain: scenario.loadingAgain,
     scroll: fileScroller().scrollTop, fileTextAfterFailure: scenario.fileTextAfterFailure, scrollAfterFailure: scenario.scrollAfterFailure,
     selectedFile: preview?.childNodes.find(node => node.className === "file-buttons")?.childNodes.find(node => node.attributes["aria-pressed"] === "true")?.dataset.id ?? null,
     fileProblem: activeFile?.body.textContent,
     fileRows: made.filter(node => String(node.dataset.id).startsWith("detail:file:")).map(node => node.className), clicked, actions, focused: focused.at(-1) ?? null,
-    reopened: scenario.reopened};
-  console.log(JSON.stringify({...drawn, ...left, status: status.textContent, stored: Object.fromEntries(stored), requests}));
+    reopened: scenario.reopened, answerRequest, disabledAnswers, answerNoticeBeforeRead,
+    answerGroups: made.slice(shown).filter(node => node.className === "answers" && node.attributes.role === "group").map(node => node.attributes["aria-label"])};
+  console.log(JSON.stringify({...drawn, ...left, status: status.textContent, stored: Object.fromEntries(stored), requests, signedBack}));
 });
 """
 NODE = shutil.which("node")  # Found before a test hides the PATH.
@@ -534,7 +619,8 @@ def opened(tmp_path: Path, *, hash: str = "", stored: str | None = None, service
     if NODE is None:
         pytest.skip("Node is not installed")
     script = tmp_path / "page.js"
-    script.write_text(STAND_IN + PAGE.split('<script nonce="{nonce}">', 1)[1].split("</script>", 1)[0], "utf-8")
+    source = PAGE.split('<script nonce="{nonce}">', 1)[1].split("</script>", 1)[0]
+    script.write_text(STAND_IN + source.replace("{outside}", "true" if steps.get("outside") else "false"), "utf-8")
     scenario = {"hash": hash, "stored": {TAB: stored} if stored else {}, "service": service, "answer": answer, "click": click, **steps}
     input_path = tmp_path / "scenario.json"
     input_path.write_text(json.dumps(scenario), encoding="utf-8")
@@ -543,8 +629,142 @@ def opened(tmp_path: Path, *, hash: str = "", stored: str | None = None, service
     return json.loads(found.stdout)
 
 
+@pytest.mark.integration
+def test_diagram_switch_refresh_untrusted_reply_and_timeout(tmp_path: Path) -> None:
+    if NODE is None:
+        pytest.skip("Node is not installed")
+    doubles = r"""
+const assert = require("node:assert/strict");
+const sent = [], frames = [], sources = [];
+const window = new EventTarget();
+let alarm, key = "fixture", routeReady = true;
+const setTimeout = (run, ms) => (alarm = {run,ms});
+const clearTimeout = () => {};
+const node = (tag, textContent) => ({
+  tag, textContent, children:[], style:{setProperty(){}}, append(child){this.children.push(child);},
+  prepend(...children){this.children.unshift(...children);}, replaceWith(box){this.box=box; sources.push(this);},
+  setAttribute(name,value){this[name]=value;}, remove(){this.removed=true;}, async decode(){},
+  contentWindow:{postMessage(data){sent.push(data);}},
+});
+const document = {createElement:node, querySelectorAll:()=>sources,
+  body:{append(frame){ frames.push(frame); }}};
+const element = (tag, parent, text) => { const n=node(tag,text); parent.append(n); return n; };
+const button = (parent,id,text,onclick) => Object.assign(element("button",parent,text),{id,onclick});
+const request = async () => ({ok:routeReady, json:async()=>({box:"dt-"+"a".repeat(64)})});
+const tick = () => new Promise(resolve=>setImmediate(resolve));
+const reply = (source, data, origin="null") => window.dispatchEvent(Object.assign(new Event("message"),{source,origin,data}));
+"""
+    checks = r"""
+(async () => {
+  const source=node("pre","first"), drawing=drawDiagram(source);
+  await tick();
+  const [frame]=frames;
+  assert.equal(alarm,undefined);
+  assert.equal(sent.length,0);
+  frame.onload();
+  await tick();
+  const [first]=sent;
+  assert.equal(frame.sandbox,"allow-scripts");
+  const picture = {id:first.id,svg:"<svg/>",width:50};
+  reply({},picture);
+  reply(frame.contentWindow,picture,"https://outside.invalid");
+  reply(frame.contentWindow,{...picture,id:0});
+  await tick();
+  assert.equal(source.box.children[0].textContent,"Loading…");
+  reply(frame.contentWindow,picture);
+  await drawing;
+  const [toggle,shown]=source.box.children;
+  assert.equal(shown.children[0].src,"data:image/svg+xml;charset=utf-8,%3Csvg%2F%3E");
+  toggle.onclick();
+  assert.deepEqual([toggle.textContent,shown.hidden,source.hidden],["Diagram",true,false]);
+  sources.shift();
+  const fresh=node("pre","first"), redraw=drawDiagram(fresh);
+  assert.equal(fresh.box.children[0].id,toggle.id);
+  assert.equal(fresh.box.children[0].textContent,"Diagram");
+  assert.equal(fresh.hidden,false);
+  const copy=node("pre","first");
+  await drawDiagram(copy);
+  assert.equal(copy.hidden,false);
+  assert.notEqual(copy.box.children[0].id,toggle.id);
+  fresh.box.children[0].onclick();
+  assert.equal(fresh.box.children[0].textContent,"Source");
+  assert.equal(fresh.hidden,true);
+  await redraw;
+  assert.equal(sent.length,1);
+
+  const broken=node("pre","broken"), failed=drawDiagram(broken);
+  await tick();
+  reply(frame.contentWindow,{id:sent.at(-1).id,svg:"x".repeat(1024*1024),width:50});
+  await failed;
+  const hanging=node("pre","hanging"), timedOut=drawDiagram(hanging);
+  await tick();
+  const left=node("pre","left behind"), skipped=drawDiagram(left);
+  sources.splice(sources.indexOf(left),1);
+  assert.equal(alarm.ms,5000);
+  alarm.run();
+  await Promise.all([timedOut,skipped]);
+  assert.equal(sent.some(item=>item.source==="left behind"),false);
+  for (const source of [broken,hanging]) {
+    assert.equal(source.hidden,false);
+    assert.equal(source.box.children.at(-1).textContent,"This diagram could not be drawn.");
+    const reopened=node("pre",source.textContent);
+    await drawDiagram(reopened);
+    assert.equal(reopened.box.children.at(-1).textContent,"This diagram could not be drawn.");
+  }
+  assert.equal(frame.removed,true);
+  routeReady=false;
+  const waiting=node("pre","next");
+  await drawDiagram(waiting);
+  assert.equal(waiting.box.children[0].textContent,"Loading…");
+  sources.splice(sources.indexOf(waiting),1);
+  routeReady=true;
+  const next=node("pre","next"), recovered=drawDiagram(next);
+  await tick();
+  frames[1].onload();
+  await tick();
+  reply(frames[1].contentWindow,{...picture,id:sent.at(-1).id});
+  await recovered;
+  assert.equal(next.box.children[0].textContent,"Source");
+
+  const fs=require("node:fs"), vm=require("node:vm");
+  const sandbox=vm.createContext({structuredClone,window:{addEventListener(){}},
+    DIAGRAM_COLORS:{text:"#ddd",background:"#080C16",hover:"#0F1C2B",quiet:"#6E7F93",frame:"#24364B"}});
+  for (const path of process.argv.slice(2)) vm.runInContext(fs.readFileSync(path,"utf8"),sandbox);
+  const directive={htmlLabels:true,dompurifyConfig:{},altFontFamily:"serif",wrap:true};
+  await sandbox.mermaid.parse("%%{init: "+JSON.stringify(directive)+"}%%\nflowchart LR\nA-->B");
+  const {getConfig,getSiteConfig}=sandbox.mermaid.mermaidAPI;
+  for (const option of Object.keys(directive)) assert.deepEqual(getConfig()[option],getSiteConfig()[option],option);
+  console.log("passed");
+})().catch(error => {console.error(error); process.exitCode=1;});
+"""
+    script = tmp_path / "diagrams.js"
+    source = PAGE[PAGE.index("const diagrams =") : PAGE.index("function formattedText")]
+    script.write_text(doubles + source + checks, encoding="utf-8")
+    host = Path("plugins/legion/src/legion/host")
+    result = subprocess.run([NODE, str(script), str(host / "mermaid.min.js"), str(host / "mermaid-frame.js")], capture_output=True, text=True, encoding="utf-8", timeout=30, check=False)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "passed"
+
+
 def test_browser_uses_the_terminal_warning_colour() -> None:
     assert f"--low:{COLORS['low']};" in PAGE
+
+
+def test_hover_looks_stand_only_where_a_pointer_hovers() -> None:
+    # A phone keeps :hover on the row after a tap, so every hover look belongs in the hover rule.
+    style = re.sub(r"/\*.*?\*/", "", PAGE.split("<style", 1)[1].split("</style>", 1)[0], flags=re.DOTALL)
+    opened_blocks: list[str] = []
+    outside, inside = [], []
+    for text, brace in re.findall(r"([^{}]*)([{}])", style):
+        if brace == "}":
+            opened_blocks.pop()
+            continue
+        selector = text.rsplit(";", 1)[-1].strip()
+        if ":hover" in selector and not selector.startswith("@"):
+            (inside if "@media (hover:hover)" in opened_blocks else outside).append(selector)
+        opened_blocks.append(selector)
+    assert inside
+    assert outside == []
 
 
 @pytest.mark.integration
@@ -682,7 +902,7 @@ def test_an_open_goal_follows_its_place_on_the_browser_page(tmp_path: Path, nest
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize("change", ["task done", "new current task", "new current milestone"])
+@pytest.mark.parametrize("change", ["task done", "new milestone while task open", "new milestone while milestone open", "new milestone while task focused"])
 def test_an_open_preview_keeps_its_own_details(tmp_path: Path, change: str) -> None:
     place = DashboardHome(tmp_path)
     shop = place.project("shop", "Spring shop", "Payment")
@@ -698,18 +918,24 @@ def test_an_open_preview_keeps_its_own_details(tmp_path: Path, change: str) -> N
         write_json(folder / "milestone.json", item(MILESTONE, "Payment", "waiting", goalId=GOAL, waitingOn="Review"))
     milestone = f"milestone:{GOAL}/{MILESTONE}"
     task = f"task:{GOAL}/{MILESTONE}/1"
-    opener, title = (milestone, "Payment") if change == "new current milestone" else (f"{milestone}:{task}", "Refund form")
+    stored = json.dumps({"key": "k", "by": "project", "selection": f"project:{key}"})
+    after = browser_read(place, key)
+    if change == "new milestone while task focused":
+        result = opened(tmp_path, stored=stored, answer=before, findSteps=[("focus", f"{milestone}:{task}"), ("refresh", after)])
+        assert result["findResults"][-1]["focus"] == milestone
+        return
+    opener, title = (milestone, "Payment") if change == "new milestone while milestone open" else (f"{milestone}:{task}", "Refund form")
     result = opened(
         tmp_path,
-        stored=json.dumps({"key": "k", "by": "project", "selection": f"project:{key}"}),
+        stored=stored,
         answer=before,
-        then=browser_read(place, key),
+        then=after,
         click=(opener,),
     )
     assert result["detailTitle"] == title
     assert result["panelTitles"] == [title, title]
     assert result["notice"] == ""
-    assert ("Shipping" if change != "task done" else "1 of 1 done") in result["texts"]
+    assert ("Shipping" if change != "task done" else "1 of 1 tasks") in result["texts"]
 
 
 @pytest.mark.integration
@@ -979,7 +1205,8 @@ const changed = check => new Promise(resolve => {
         capture_output=True,
         text=True,
         encoding="utf-8",
-        timeout=30,
+        # This test took 10 to 21 s on the hosted Windows runner, 3 s on Linux, and once ran into a limit of 30 s.
+        timeout=120,
         check=False,
     )
     assert "data-result=" in found.stdout, found.stderr[-1000:]
@@ -1106,6 +1333,7 @@ def test_legacy_rows_with_blank_fields_render_in_the_project_and_history(tmp_pat
     project = opened(tmp_path, stored=json.dumps({"key": "k", "by": "project", "selection": f"project:{key}"}), answer=browser_read(place, key), click=(f"goal:{GOAL}",))
     assert project["status"] == ""
     assert project["panelTitle"] == "Spring shop"
+    assert project["largeLabel"] is None
     assert "1 of 1 milestones done" in project["texts"]
 
     address = f"{key}/history"
@@ -1457,6 +1685,50 @@ def test_a_project_run_panel_reads_its_milestone_while_open(tmp_path: Path, clos
         assert late["display"]["work"]["run:form"]["taskMilestone"] == f"milestone:{GOAL}/{MILESTONE}"
         assert description in result["texts"]
         assert result["detailTitle"] == "Build the form"
+        nodes = result["detailNodes"]
+        assert nodes.index(["p", "purpose", "Customers need it."]) < nodes.index(["span", "", "Progress"])
+        assert nodes.index(["span", "", "Progress"]) < nodes.index(["small", "muted", "Belongs to"])
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    ("state", "options", "badge", "color", "active", "ended", "started"),
+    [
+        ("running", {}, "Running", "running", True, False, True),
+        ("running", {"minutes": 6, "effort": "medium"}, "Overdue !", "low", True, False, True),
+        ("starting", {"minutes": 6}, "Did not start", "low", False, False, False),
+        ("running", {"watched": False}, "No watcher", "low", False, False, True),
+        ("done", {"model": "fixture-5.6", "effort": "high"}, "Finished", "done", False, True, True),
+        ("failed", {}, "Failed", "danger", False, True, False),
+        ("stopped", {}, "Stopped", "low", False, True, True),
+        ("lost", {}, "Lost", "danger", False, True, True),
+    ],
+)
+def test_run_detail_shows_model_and_the_lifecycle_for_its_state(tmp_path: Path, state: str, options: dict, badge: str, color: str, active: bool, ended: bool, started: bool) -> None:
+    place = DashboardHome(tmp_path)
+    place.guardian("River")
+    shop = place.project("shop")
+    place.run("form", "river", shop, "Build the form", state=state, expected=5, **options)
+    if ended and not started:
+        place.change("UPDATE dispatches SET started_at = NULL WHERE id = 'form'")
+    key = repo_key(shop)
+    result = opened(
+        tmp_path,
+        stored=json.dumps({"key": "k", "by": "project", "selection": "all"}),
+        answer=browser_read(place),
+        click=(f"project:{key}/run:form",),
+    )
+    nodes = result["detailNodes"]
+    assert ["span", "model", options.get("model", "Default of the account")] in nodes
+    effort = options.get("effort")
+    assert [text for _, style, text in nodes if style == "level"] == ([effort] if effort else [])
+    assert (["span", ", "] in result["textNodes"]) is bool(effort)
+    assert ["span", f"pill {color}", badge] in nodes
+    assert any(style == f"bar {color}" for _, style, _ in nodes) is active
+    assert (["span", "", "Expected end"] in nodes) is active
+    assert (["span", "", "River reads the result"] in nodes) is (ended and started)
+    if ended and state != "done":
+        assert ["li", f"past {color}", None] in nodes
 
 
 @pytest.mark.integration
@@ -1710,12 +1982,14 @@ def test_the_browser_and_the_terminal_show_the_same_awkward_lines(tmp_path: Path
         "- shop: <img src=x onerror=alert(1)> **merge** it <https://example.com/pull/1>",
         "  Red \x1b[31m text \u202e and <script>alert(2)</script>.",
         "  Signed: https://example.com/a?sig=secret",
+        "  Answers: Done | Not now",
         "- Rent a host [here](javascript:alert(3)) <https://user:secret@example.com/>",
         "- Open other:<ftp://example.org>//example.org",
     )
     old = place.chat("river", "Old", shop, minutes=20000)
     place.handoff(old.id, "- shop: An old question <https://example.com/old>", days=8)
     reading = browser_read(place)
+    reading["display"]["answers"] = {}
     needs = reading["data"]["needs"]
     stored = json.dumps({"key": "k", "by": "project", "selection": "all"})
     result = opened(Path(place.root), stored=stored, answer=reading, click=("needs-you", f"need:{needs[0]['id']}"))
@@ -1728,12 +2002,13 @@ def test_the_browser_and_the_terminal_show_the_same_awkward_lines(tmp_path: Path
         assert need["text"] in printed
     assert needs[0]["details"] == "Red \\x1b[31m text \\u202e and <script>alert(2)</script>.\nSigned: [link removed]"
     assert needs[0]["details"] in result["texts"]
+    assert ["button", "first", "Done"] in result["detailNodes"]
     assert result["links"] == ["https://example.com/pull/1", "https://example.com/pull/1"]
     assert "3 need you" in result["texts"]
     assert "4 need you" not in result["texts"]
     assert "Letter in shop" in result["texts"]
     assert "Waiting 2 days" not in result["texts"]
-    assert "Which card brands do we accept?" not in json.dumps(reading)
+    assert reading["data"]["letters"][0]["first_line"] == "Which card brands do we accept?"
     assert result["status"] == ""
     inbox = opened(Path(place.root), stored=stored, answer=reading, click=("inbox",))
     assert "1 letter needs you" in inbox["texts"]
@@ -1959,6 +2234,19 @@ def test_both_views_show_pinned_by_name_then_the_rest_with_files(tmp_path: Path)
     assert "Used by" in drawn_view(pack_detail)
     assert "2 KB" in drawn_view(pack_detail)
     assert not any(path.startswith("/dashboard/file") for path, _ in result["requests"])
+
+    goal = f"{repo_key(shop)}/goals/goal:{GOAL}"
+    linked = opened(
+        tmp_path,
+        answer=reading,
+        stored=kept,
+        click=(f"pack:{address}/{PACK}",),
+        detailAnswer=browser_read(place, goal),
+        findSteps=[("open", "large-view"), ("open", f"artifact-user:{goal}"), ("settle-history", "")],
+    )
+    assert linked["findResults"][0]["large"]
+    assert linked["findResults"][-1]["large"] is False
+    assert linked["preview"] == "Spring shop"
 
 
 @pytest.mark.integration
@@ -2333,7 +2621,12 @@ def test_nothing_is_fetched_before_a_file_is_opened(tmp_path: Path, name: str, t
     assert node["tag"] == tag
     if tag == "iframe":
         assert node["src"] == "/dashboard/box?page=" + box
-        assert node["attributes"]["sandbox"] == ""
+        assert node["attributes"]["sandbox"] == "allow-scripts"
+        reloaded = opened(tmp_path, stored=result["stored"][TAB], answer=answer, box=box)
+        assert reloaded["preview"] == "Evidence"
+        assert reloaded["selectedFile"] is None
+        assert reloaded["fileRows"] == ["file-button"]
+        assert not any(path.startswith("/dashboard/file") for path, _ in reloaded["requests"])
     elif name.endswith(".svg"):
         assert node["src"] == "/dashboard/box?page=" + box
     else:
@@ -2490,7 +2783,8 @@ def test_a_removed_artifact_closes_its_inline_preview(tmp_path: Path) -> None:
     place, source, address, _, steps = artifact_page(tmp_path)
     before = browser_read(place, address)
     shutil.rmtree(source.parent)
-    result = opened(tmp_path, answer=before, then=browser_read(place, address), **steps)
+    result = opened(tmp_path, answer=before, findSteps=[("open", "large-view"), ("refresh", browser_read(place, address))], **steps)
+    assert [step["large"] for step in result["findResults"]] == [True, False]
     assert result["preview"] is None
     assert json.loads(result["stored"][TAB]).get("place") is None
 
@@ -2547,6 +2841,114 @@ def test_a_task_link_stays_in_its_goal_after_the_milestone_finishes(tmp_path: Pa
     assert result["opened"] == f"goal:{GOAL}"
     assert [name for key, _, name in result["goalParts"] if key == f"goal-preview:{task}"] == ["Card form"]
     assert result["notice"] == ""
+
+
+@pytest.mark.integration
+def test_html_frame_is_only_reloaded_when_the_file_changes(tmp_path: Path) -> None:
+    place, source, address, _, steps = artifact_page(tmp_path)
+    html = source.rename(source.with_suffix(".html"))
+    file = f"{address}/{PACK}/{html.name}"
+    before = browser_read(place, address)
+    html.write_text("<p>A new version</p>", encoding="utf-8")
+    after = browser_read(place, address)
+    result = opened(
+        tmp_path,
+        answer=before,
+        stored=steps["stored"],
+        box="dt-" + "a" * 64,
+        click=(steps["click"][0], f"detail:file:{file}"),
+        findSteps=[
+            ("open", "large-view"),
+            ("refresh", before),
+            ("open", "large-view"),
+            ("refresh", before),
+            ("refresh", after),
+        ],
+    )
+    assert [step["large"] for step in result["findResults"]] == [True, True, False, False, False]
+    assert all(step["preview"] == "Evidence" and step["file"] == file for step in result["findResults"])
+    route = "/dashboard/file?" + urlencode({"place": file})
+    assert [path for path, _ in result["requests"] if path == route] == [route, route]
+    assert [step["requests"] for step in result["findResults"]] == [0, 1, 0, 1, 2]
+
+
+@pytest.mark.integration
+def test_large_view_returns_to_the_same_list_and_then_closes(tmp_path: Path) -> None:
+    place = DashboardHome(tmp_path)
+    shop = place.project("shop")
+    address = f"{repo_key(shop)}/backlog"
+    identifier = "20260501-100200-a001"
+    row = f"backlog:{identifier}"
+    selected = f"{address}/{identifier}"
+    path = shop / ".legion/state/backlog" / f"{identifier}.json"
+    write_json(path, item(identifier, "Original idea", "open", origin="owner", reason="Fixture idea"))
+    before = browser_read(place, selected)
+    write_json(path, item(identifier, "Updated idea", "open", origin="owner", reason="Fixture idea"))
+    result = opened(
+        tmp_path,
+        hash="#" + urlencode({"code": "fresh", "place": selected}),
+        answer=before,
+        findSteps=[
+            ("open", "filter:older"),
+            ("scroll-main", 240),
+            ("scroll-preview", 135),
+            ("open", "large-view"),
+            ("refresh", browser_read(place, selected)),
+            ("scroll-preview", 360),
+            ("open", "large-view"),
+            ("double-heading", ""),
+            ("double-heading", ""),
+            ("double-heading", ""),
+            ("key", "Escape"),
+            ("key", "Escape"),
+        ],
+    )
+    _, _, _, enter, refresh, _, leave, double_enter, double_leave, enter_again, escape, close = result["findResults"]
+    assert [step["large"] for step in (enter, refresh, leave, double_enter, double_leave, enter_again, escape, close)] == [
+        True,
+        True,
+        False,
+        True,
+        False,
+        True,
+        False,
+        False,
+    ]
+    assert enter["largeLabel"] == "Back to the list"
+    assert leave["largeLabel"] == "Large view"
+    assert all(step["active"] == "large-view" for step in (enter, refresh, leave))
+    for step in (leave, double_leave, escape):
+        assert (step["opened"], step["listFilter"], step["mainScroll"], step["preview"]) == (row, "older", 240, "Updated idea")
+        assert step["previewScroll"] == 135
+    assert close["preview"] is None
+    assert close["mainScroll"] == 240
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    ("action", "value", "preview"),
+    [
+        ("back", "", None),
+        ("open", "all", None),
+        ("sign-out", "", None),
+        ("resize", 390, "Evidence"),
+    ],
+)
+def test_leaving_large_view_restores_the_page(tmp_path: Path, action: str, value: str | int, preview: str | None) -> None:
+    place, _, address, _, steps = artifact_page(tmp_path)
+    reading = browser_read(place, address)
+    steps_to_run = [("scroll-main", 240), ("open", "large-view"), ("scroll-main", 0), ("settle-history", ""), (action, value)]
+    if action == "resize":
+        steps_to_run.append(("double-heading", ""))
+    result = opened(tmp_path, answer=reading, findSteps=steps_to_run, **steps)
+    assert result["findResults"][1]["large"]
+    last = result["findResults"][-1]
+    assert last["large"] is False
+    assert last["preview"] == preview
+    if action == "resize":
+        assert last["active"] == "close-preview"
+    if value != "all":
+        assert last["mainScroll"] == 240
 
 
 @pytest.mark.integration
@@ -2758,3 +3160,303 @@ def test_artifacts_distinguish_an_empty_and_unreadable_folder(tmp_path: Path, li
     message = "The artifacts folder is a link. Use a real folder." if linked else "No artifacts yet."
     assert message in drawn_view(book.view(selection))
     assert message in result["texts"]
+
+
+TOKEN = "lg-" + "a" * 43
+WRONG = "This token does not work. Check it or make a new one in Legion."
+UNREADABLE = "Cannot read or save tokens. Check service folder permissions."
+SIGNED = json.dumps({"key": TOKEN, "by": "project", "selection": "all"})
+
+
+def token_read(place: DashboardHome, address: str = "") -> dict:
+    return browser_read(place, address) | {"token": {"name": "My phone", "right": "read"}}
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("action", ["type", "enter"])
+def test_another_address_signs_in_with_a_token(tmp_path: Path, action: str) -> None:
+    reading = token_read(drawn_home(tmp_path))
+    before = opened(tmp_path, outside=True, hash="#code=fresh")
+    assert (before["signIn"], before["signedIn"], before["requests"], before["httpWarning"]) == ("", None, [], False)
+
+    result = opened(tmp_path, outside=True, answer=reading, signSteps=[(action, f" {TOKEN} ")])
+
+    assert (result["signIn"], result["signedIn"], result["typed"], result["status"]) == (None, "My phone", "", "")
+    assert {bearer for _, bearer in result["requests"]} == {f"Bearer {TOKEN}"}
+    assert all(TOKEN not in str(part) for part in (result["historyEntries"], result["local"], result["texts"]))
+    assert all(TOKEN not in path for path, _ in result["requests"])
+    reloaded = opened(tmp_path, outside=True, answer=reading, stored=result["stored"][TAB])
+    assert (reloaded["signIn"], reloaded["signedIn"]) == (None, "My phone")
+    # Another tab has its own store, also after this one signed in.
+    assert opened(tmp_path, outside=True, local=result["local"])["signIn"] == ""
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    ("text", "error", "asked"),
+    [("  ", "Paste a token first.", False), ("lg-wrong", WRONG, True), ("lg-caf\u00e9", WRONG, False)],
+)
+def test_a_sign_in_without_a_working_token_says_why(tmp_path: Path, text: str, error: str, asked: bool) -> None:
+    result = opened(tmp_path, outside=True, refused={"Bearer lg-wrong": 401}, signSteps=[("type", text)])
+    assert (result["signIn"], result["signedIn"], result["stored"], bool(result["requests"])) == (error, None, {}, asked)
+
+
+@pytest.mark.integration
+def test_sign_out_forgets_the_token_in_this_tab_only(tmp_path: Path) -> None:
+    reading = token_read(drawn_home(tmp_path))
+    result = opened(tmp_path, outside=True, answer=reading, stored=SIGNED, signSteps=[("sign-out", "")])
+    assert (result["signIn"], result["signedIn"], result["stored"], result["onPage"]) == ("", None, {}, [2, 0])
+    assert opened(tmp_path, outside=True, answer=reading, stored=SIGNED)["signedIn"] == "My phone"
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(("status", "error"), [(401, WRONG), (503, UNREADABLE)])
+def test_a_refused_read_clears_the_open_preview_and_drops_a_late_reply(tmp_path: Path, status: int, error: str) -> None:
+    place, _, address, _, steps = artifact_page(tmp_path)
+    reading = token_read(place, address)
+    stored = json.dumps(json.loads(steps["stored"]) | {"key": TOKEN})
+
+    result = opened(tmp_path, outside=True, answer=reading, stored=stored, click=steps["click"], holdFile=True, thenStatus=status, storeHeader="unavailable")
+
+    assert any(path.startswith("/dashboard/file") for path, _ in result["requests"])
+    assert (result["signIn"], result["signedIn"], result["preview"], result["opened"], result["onPage"]) == (error, None, None, None, [2, 0])
+    assert "Opened fixture" not in result["texts"]
+    assert (TAB in result["stored"]) is (status == 503)
+
+
+@pytest.mark.integration
+def test_the_token_kept_through_an_unreadable_store_signs_in_again(tmp_path: Path) -> None:
+    reading = token_read(drawn_home(tmp_path))
+    down = {"answer": reading, "refused": {f"Bearer {TOKEN}": 503}, "storeHeader": "unavailable"}
+    refused = opened(tmp_path, outside=True, stored=SIGNED, **down)
+    assert (refused["signIn"], refused["signedIn"]) == (UNREADABLE, None)
+
+    again = opened(tmp_path, outside=True, stored=SIGNED, signSteps=[("repair", ""), ("type", "")], **down)
+    assert (again["signIn"], again["signedIn"]) == (None, "My phone")
+    reloaded = opened(tmp_path, outside=True, stored=refused["stored"][TAB], answer=reading)
+    assert (reloaded["signIn"], reloaded["signedIn"]) == (None, "My phone")
+
+
+@pytest.mark.integration
+def test_a_503_from_another_server_keeps_the_page_and_the_token(tmp_path: Path) -> None:
+    place, _, address, _, steps = artifact_page(tmp_path)
+    stored = json.dumps(json.loads(steps["stored"]) | {"key": TOKEN})
+
+    result = opened(tmp_path, outside=True, answer=token_read(place, address), stored=stored, click=steps["click"], thenStatus=503)
+
+    assert (result["signIn"], result["signedIn"], result["preview"]) == (None, "My phone", "Evidence")
+    assert result["status"] == "Read failed. The dashboard is not up to date. Legion tries again by itself. If this stays, reload the page."
+    assert json.loads(result["stored"][TAB])["key"] == TOKEN
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("failure", [{"service": "gone"}, {"service": 503}], ids=["no network", "proxy 503"])
+def test_a_failed_first_view_keeps_the_sign_in_and_the_token(tmp_path: Path, failure: dict) -> None:
+    result = opened(tmp_path, outside=True, signSteps=[("type", TOKEN)], **failure)
+    assert result["signIn"] == "Read failed. Try again."
+    assert (result["signedIn"], result["typed"], result["disabled"]) == (None, "", [False, False])
+    assert json.loads(result["stored"][TAB])["key"] == TOKEN
+    assert [path for path, _ in result["requests"]].count("/dashboard/view") == 1
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("ending", ["success", "Sign out", 401])
+def test_no_second_token_is_sent_or_left_in_the_field(tmp_path: Path, ending: str | int) -> None:
+    other = "lg-" + "b" * 43
+    steps = [("type", TOKEN), ("type", other), ("enter", "broken ü"), ("fill", other), ("answer", "")]
+    if ending == "Sign out":
+        steps += [("fill", other), ("sign-out", "")]
+    refused = {f"Bearer {TOKEN}": ending} if ending == 401 else {}
+
+    result = opened(tmp_path, outside=True, answer=token_read(drawn_home(tmp_path)), refused=refused, holdReads=True, signSteps=steps)
+
+    assert {bearer for _, bearer in result["requests"]} == {f"Bearer {TOKEN}"}
+    assert (result["typed"], result["disabled"]) == ("", [False, False])
+    expected = {"success": (None, "My phone"), "Sign out": ("", None), 401: (WRONG, None)}[ending]
+    assert (result["signIn"], result["signedIn"]) == expected
+    if ending != "success":
+        assert result["keyboard"]
+
+
+@pytest.mark.integration
+def test_the_sign_in_warns_without_https(tmp_path: Path) -> None:
+    result = opened(tmp_path, outside=True, plainHttp=True)
+    assert (result["signIn"], result["httpWarning"]) == ("", True)
+    assert opened(tmp_path, outside=True)["httpWarning"] is False
+
+
+@pytest.mark.integration
+def test_this_computer_opens_as_before_and_only_it_offers_stars(tmp_path: Path) -> None:
+    place, _, address, _, steps = artifact_page(tmp_path)
+    local = opened(tmp_path, answer=browser_read(place, address), stored=steps["stored"])
+    assert (local["signIn"], local["signedIn"], len(local["stars"])) == (None, None, 1)
+    stored = json.dumps(json.loads(steps["stored"]) | {"key": TOKEN})
+    away = opened(tmp_path, outside=True, answer=token_read(place, address), stored=stored, click=steps["click"])
+    assert (away["signedIn"], away["stars"], away["preview"]) == ("My phone", [], "Evidence")
+
+
+@pytest.mark.integration
+def test_dashboard_offers_answers_in_the_row_and_details_without_signing_in_again(tmp_path: Path) -> None:
+    home = DashboardHome(tmp_path)
+    home.guardian("River")
+    launch = home.launch("river", "Requests")
+    home.handoff(launch.session_id, "- Merge the form\n  All tests passed.\n  Answers: Done | Not now", "- Read the drawing")
+    reading = browser_read(home)
+    reading["display"]["answers"] = {}
+    question = next(need for need in reading["data"]["needs"] if need["answers"])
+    tab = json.dumps({"key": "k", "selection": "all"})
+    local = opened(tmp_path, stored=tab, answer=reading, click=("need:" + question["id"],))
+    assert [node for node in local["detailNodes"] if node[0] == "button" and node[1] in {"first", ""}] == [["button", "first", "Done"], ["button", "", "Not now"]]
+    assert local["texts"].count("Done") == 2
+    assert local["answerGroups"] == ["Merge the form", "Merge the form"]
+    assert "Answer in your Guardian's chat or in a channel that takes orders." in local["texts"]
+    read_only = reading | {"token": {"name": "My phone", "right": "read"}}
+    can_answer = reading | {"token": {"name": "My phone", "right": "read and answer"}}
+    answered = read_only | {"display": reading["display"] | {"answers": {question["id"]: {"answer": "Done", "state": "taken"}}}}
+    click = ("need:" + question["id"],)
+    away = opened(tmp_path, stored=SIGNED, answer=answered, outside=True, click=click)
+    assert away["texts"].count("✓ Done") == away["texts"].count("River has read it and goes on.") == 2
+    assert not any(text.startswith("This token may only read.") for text in away["texts"])
+    away = opened(tmp_path, stored=SIGNED, answer=read_only, then=can_answer, outside=True, click=click)
+    assert away["answerGroups"] == local["answerGroups"]
+    away = opened(tmp_path, stored=SIGNED, answer=can_answer, then=read_only, outside=True, click=click)
+    assert away["answerGroups"] == []
+    assert away["texts"].count("This token may only read. Answer in your Guardian's chat or in a channel that takes orders.") == 2
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("outside", [False, True])
+@pytest.mark.parametrize(
+    ("status", "after", "message"),
+    [
+        (204, "new", "Sent to River"),
+        (204, "closed", "Sent. River reads it when its window is open again."),
+        (204, "taken", "River has read it and goes on."),
+        (204, "done", "River has read it and goes on."),
+        (404, "changed", "The question has changed. Nothing was sent."),
+        (404, "reasked", "The question has changed. Nothing was sent."),
+        (404, "gone", "This question is no longer there. Nothing was sent."),
+        (409, "new", "Another answer was sent first. Nothing more was sent. ✓ Done"),
+        (409, "removed", "Another answer was sent first. Nothing more was sent. ✓ Done"),
+        ("lost", "new", "Legion does not know yet whether the answer was sent."),
+        ("lost", "", "Legion does not know yet whether the answer was sent."),
+        ("lost", "reasked", "Legion does not know yet whether the answer was sent."),
+        (503, "new", "The answer could not be sent. Try again."),
+        (503, "", "The answer could not be sent. Try again."),
+        (503, "back", "The answer could not be sent. Try again."),
+        (504, "new", "The answer could not be sent. Try again."),
+    ],
+)
+def test_dashboard_shows_the_answer_result(tmp_path: Path, status: int | str, after: str, message: str, outside: bool) -> None:
+    home = DashboardHome(tmp_path)
+    home.guardian("River")
+    launch = home.launch("river", "Requests")
+    question = "- Merge the form\n  Answers: Done | Not now"
+    home.handoff(launch.session_id, question, days=1 if after == "reasked" else 0)
+    reading = browser_read(home)
+    reading["display"]["answers"] = {}
+    [need] = reading["data"]["needs"]
+    identifier = need["id"]
+    if after in {"changed", "gone", "removed"}:
+        revised = ("- Merge the revised form\n  Answers: Done | Not now",) if after == "changed" else ()
+        home.handoff(launch.session_id, *revised)
+    elif after == "reasked":
+        home.handoff(launch.session_id, question)
+    if outside and isinstance(status, int) and 500 <= status < 600:
+        message = "Legion does not know yet whether the answer was sent."
+    updated = browser_read(home)
+    if status != 503 or after == "back":
+        updated["display"]["answers"] = {}
+    if after in {"new", "closed", "taken", "done"}:
+        updated["display"]["answers"] = {identifier: {"answer": "Done", "state": "new" if after == "closed" else after}}
+        updated["data"]["needs"][0]["chat_closed"] = after == "closed"
+
+    if outside:
+        reading["token"] = updated["token"] = {"name": "My phone", "right": "read and answer"}
+    result = opened(
+        tmp_path,
+        stored=SIGNED if outside else json.dumps({"key": "k", "selection": "all"}),
+        outside=outside,
+        answer=reading,
+        click=("need:" + identifier,),
+        pressAnswer=f"detail:answer:{identifier}/1",
+        answerAfter=updated,
+        answerStatus=status,
+        storeHeader="unavailable" if status == 503 and after == "new" else None,
+    )
+    fields = urlencode({"need": identifier, "answer": "1", "confirmed": need["confirmed"]})
+    assert result["answerRequest"] == [f"/dashboard/answer?{fields}", "POST", "same-origin", None]
+    assert result["disabledAnswers"] == [True] * 4
+    assert [path for path, _ in result["requests"]].count("/dashboard/view") == 2
+    if status in {409, 503, 504, "lost"} and after == "new":
+        assert result["answerNoticeBeforeRead"] == message
+        assert result["notice"] == (message if status == 409 else "")
+        assert ["span", "said", "✓ Done"] in result["detailNodes"]
+    elif status == 404 and after == "reasked":
+        assert result["detailTitle"] == "Merge the form"
+        assert ["span", "changed", message] in result["detailNodes"]
+    elif after in {"reasked", "removed"} or (after == "back" and not outside):
+        assert result["answerNoticeBeforeRead"] == message
+        assert message not in result["notice"]
+    elif after in {"gone", "", "back"}:
+        assert result["notice"] == message
+    else:
+        assert any(text == message for _, _, text in result["detailNodes"])
+    if after == "changed":
+        assert result["detailTitle"] == "Merge the revised form"
+    if status == 204:
+        assert ["span", "said", "✓ Done"] in result["detailNodes"]
+
+
+@pytest.mark.integration
+def test_signing_in_again_does_not_wait_for_an_answer_still_on_its_way(tmp_path: Path) -> None:
+    home = DashboardHome(tmp_path)
+    home.guardian("River")
+    launch = home.launch("river", "Requests")
+    home.handoff(launch.session_id, "- Merge the form\n  Answers: Done | Not now")
+    reading = browser_read(home)
+    reading["token"] = {"name": "My phone", "right": "read and answer"}
+    reading["display"]["answers"] = {}
+    answer = f"answer:{reading['data']['needs'][0]['id']}/0"
+    assert opened(tmp_path, stored=SIGNED, outside=True, answer=reading, pressAnswer=answer, signBack=TOKEN)["signedBack"]
+
+
+@pytest.mark.integration
+def test_answer_focus_survives_a_refresh_and_arrows_move_between_questions(tmp_path: Path) -> None:
+    home = DashboardHome(tmp_path)
+    home.guardian("River")
+    launch = home.launch("river", "Requests")
+    home.handoff(launch.session_id, "- First\n  Answers: Done | Not now", "- Second\n  Answers: Yes | No")
+    reading = browser_read(home)
+    reading["display"]["answers"] = {}
+    first, second = [need["id"] for need in reading["data"]["needs"]]
+    answer = f"answer:{first}/0"
+    updated = browser_read(home)
+    updated["display"]["answers"] = {second: {"answer": "Yes", "state": "new"}}
+    result = opened(
+        tmp_path,
+        stored=json.dumps({"key": "k", "selection": "all"}),
+        answer=reading,
+        findSteps=[("focus", answer), ("refresh", updated), ("key", "ArrowDown")],
+    )
+    assert [step["focus"] for step in result["findResults"]] == [answer, answer, f"need:{second}"]
+
+
+@pytest.mark.integration
+def test_post_unavailable_hides_answer_buttons_in_the_row_and_details(tmp_path: Path) -> None:
+    home = DashboardHome(tmp_path)
+    home.guardian("River")
+    launch = home.launch("river", "Requests")
+    home.handoff(launch.session_id, "- Merge the form\n  Answers: Done | Not now")
+    reading = browser_read(home)
+    [need] = reading["data"]["needs"]
+    tab = json.dumps({"key": "k", "selection": "all"})
+    click = ("need:" + need["id"],)
+    drawn = opened(tmp_path, stored=tab, answer=reading, click=click)
+    assert drawn["texts"].count("Legion cannot read your answers right now.") == 2
+    assert "Done" not in drawn["texts"]
+    assert drawn["answerGroups"] == []
+    resumed = browser_read(home)
+    resumed["display"]["answers"] = {need["id"]: {"answer": "Done", "state": "new"}}
+    restored = opened(tmp_path, stored=tab, answer=reading, click=click, then=resumed)
+    assert ["span", "said", "✓ Done"] in restored["detailNodes"]

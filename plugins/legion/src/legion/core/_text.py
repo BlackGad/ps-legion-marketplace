@@ -6,6 +6,8 @@ from hashlib import sha256
 from pathlib import Path
 from unicodedata import category
 
+from legion.core import _files
+
 
 def text_tag(text: str) -> str:
     return sha256(text.encode("utf-8")).hexdigest()
@@ -54,7 +56,7 @@ def encode_text(text: str, format: TextFormat, *, normalize_newlines: bool = Fal
 
 def read_json(path: Path) -> dict[str, object]:
     try:
-        data = json.loads(path.read_text(encoding="utf-8-sig"))
+        data = json.loads(_files.read_text(path))
     except FileNotFoundError:
         return {}
     if not isinstance(data, dict):

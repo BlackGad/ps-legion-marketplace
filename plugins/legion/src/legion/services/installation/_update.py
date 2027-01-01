@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Optional
 
 from legion.core import _home
-from legion.core._atomic_write import atomic_write_bytes
+from legion.core import _files
 from legion.core._plugin import PLUGIN_ROOT
 from legion.core._service_contract import installed_command
 from legion.core._skill_limits import load_skill
@@ -119,8 +119,8 @@ def stale_skills(tool: str, environment: Mapping[str, str]) -> tuple[str, str] |
             manifest = root / fallback
         if not _home.owner_path_safe(manifest, root):
             return None
-        loaded = _manifest_version(manifest.read_text(encoding="utf-8-sig"))
-        installed = _manifest_version((PLUGIN_ROOT / "plugin.json").read_text(encoding="utf-8-sig"))
+        loaded = _manifest_version(_files.read_text(manifest))
+        installed = _manifest_version((PLUGIN_ROOT / "plugin.json").read_text(encoding="utf-8-sig"))  # file-ok: Legion's own package
         return (loaded, installed) if compare_versions(loaded, installed) < 0 else None
     except (OSError, ValueError):
         return None
@@ -151,12 +151,12 @@ def _download(deadline: float) -> str:
 def get_update(plugin_root: Path, home: Optional[Path] = None, *, force: bool = False) -> Optional[Update]:
     deadline = time.monotonic() + CHECK_SECONDS
     try:
-        installed = _manifest_version((plugin_root / "plugin.json").read_text(encoding="utf-8-sig"))
+        installed = _manifest_version((plugin_root / "plugin.json").read_text(encoding="utf-8-sig"))  # file-ok: Legion's own package
         path = _home.update_cache_path(_home.legion_home(home))
         cached = None
         if not force:
             try:
-                saved = UpdateCache.from_json(path.read_text(encoding="utf-8-sig"))
+                saved = UpdateCache.from_json(_files.read_text(path))
                 age = (datetime.now(UTC) - saved.checked_at).total_seconds()
                 if saved.source == SOURCE and 0 <= age < 86400:
                     cached = saved
@@ -179,4 +179,4 @@ def get_update(plugin_root: Path, home: Optional[Path] = None, *, force: bool = 
 # Publish the whole record at once. A failed cache write does not change the check result.
 def _save_cache(path: Path, cached: UpdateCache) -> None:
     with contextlib.suppress(OSError):
-        atomic_write_bytes(path, cached.to_json().replace("\n", os.linesep).encode("utf-8"), keep_mode=False)
+        _files.write_bytes(path, cached.to_json().replace("\n", os.linesep).encode("utf-8"), keep_mode=False)

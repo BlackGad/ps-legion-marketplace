@@ -29,6 +29,8 @@ class HandoffLine:
     text: str
     details: str = ""
     link: str | None = None
+    answers: tuple[str, ...] = ()
+    unused_answers: int = 0
 
 
 def _safe_link(url: str) -> bool:
@@ -81,13 +83,23 @@ def _need(block: list[str]) -> HandoffLine | None:
     title = shown_text(block[0]).strip()
     if title.rstrip(".").casefold() in ("", "none"):
         return None
-    details = "\n".join(shown_text(line) for line in dedent("\n".join(block[1:]).expandtabs()).split("\n")).strip("\n")
+    body = "\n".join(block[1:])
+    lines = body.rstrip("\n \t").split("\n")
+    last_line = lines[-1].lstrip(" \t")
+    answers: tuple[str, ...] = ()
+    if last_line.startswith("Answers:") and len(lines) - 1 in outside_fences(lines):
+        choices = tuple(choice.strip() for choice in last_line.removeprefix("Answers:").split("|", 4))
+        if len(choices) <= 4 and len(set(choices)) == len(choices) and all(1 <= len(choice) <= 40 and "`" not in choice and shown_text(choice) == choice for choice in choices):
+            answers = choices
+            body = "\n".join(lines[:-1])
+    details = "\n".join(shown_text(line) for line in dedent(body.expandtabs()).split("\n")).strip("\n")
     head, _, last = title.rstrip(" .").rpartition(" ")
     link = _checked(last) if "://" in last else None
     # The title loses a link that stands by itself.
     if link and last in (link, f"<{link}>", f"({link})"):
         title = head.rstrip(" :,-") or link
-    return HandoffLine(title, details, link)
+    unused = sum(bool(re.search(r"\bAnswers:", line)) for line in block) - bool(answers)
+    return HandoffLine(title, details, link, answers, unused)
 
 
 # The top bullets under `## Needs you`. Their indented lines are the full question.

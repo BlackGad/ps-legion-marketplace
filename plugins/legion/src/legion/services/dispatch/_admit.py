@@ -38,6 +38,7 @@ from pydantic import (
     model_validator,
 )
 
+from legion.core import _files
 from legion.core import (
     _exchange_archive,
     _home,
@@ -124,6 +125,11 @@ class Request(BaseModel, extra="forbid"):
     worktree: Path | None = None
     intent: Intent
     model: str | None = None
+    effort: str | None = Field(
+        default=None,
+        pattern=r"^[a-z]{1,20}$",
+        description="Reasoning effort, such as low, medium or high. Omit it for the account's default.",
+    )
     commit: Annotated[str, Field(min_length=1, description="Commit to review. Omit for a build.")] | None = None
     resume: DispatchId | None = None
     expected_minutes: ExpectedMinutes | None = None
@@ -172,6 +178,7 @@ class Receipt(BaseModel):
     account: str
     tool: str
     model: str | None
+    effort: str | None = None
     report: str
     fallback: str
     stdout: str
@@ -220,7 +227,7 @@ def dispatch_lock(home: Path, *, progress: Callable[[str], None] | None = None, 
         finally:
             if remove_on_exit:
                 # Unlink while held so another operation cannot acquire this inode first.
-                path.unlink(missing_ok=True)
+                _files.delete_file(path, missing_ok=True)
 
 
 def selected_account(home: Path, id: str) -> Agent | None:
@@ -286,6 +293,7 @@ def _plan(tool: ToolDescriptor, settings: PersonalisationSettings, request: Requ
         "call": "start",
         "run": str(directory),
         "model": request.model,
+        "effort": request.effort,
         "resume": session,
         "options": options,
         "writable": writable_places(directory, caches) if local else None,
@@ -562,6 +570,7 @@ def _repeat(home: Path, request: Request, row: _journal.Row) -> Receipt:
     return Receipt.model_validate(
         {
             **metadata,
+            "effort": previous.get("effort"),
             "id": row["id"],
             "state": row["state"],
             "runner_pid": row["runner_pid"],
@@ -600,7 +609,7 @@ def _spawn(home: Path, request: Request, *, stdout: Path | None, log: Path, cwd:
             with suppress(OSError):
                 current = path.stat(follow_symlinks=False)
                 if stat.S_ISREG(current.st_mode) and current.st_size == 0 and os.path.samestat(original, current):
-                    path.unlink()
+                    path.unlink()  # file-ok: one try; after a wait the path may hold another file
         with suppress(DispatchError, OSError, ValueError):
             _journal.fail_unclaimed(home, request.id, reason)
         raise _RefusalError(reason) from None
@@ -650,7 +659,7 @@ def _resume_record(home: Path, request: Request, worker: ResolvedWorker, bound_a
 
 
 def _check_brief(request: Request, target: _target_git.Target, *, root: Path) -> None:
-    brief = request.brief.read_text(encoding="utf-8", errors="surrogateescape")
+    brief = _files.read_text(request.brief, errors="surrogateescape")
     if name := _brief_paths.unseen_path(brief, root, request.repo or root, partial(_target_git.commit_paths, target)):
         raise DispatchError(f"The member cannot see {name}. Add it to attachments and refer to it by inbox basename.")
 
@@ -792,6 +801,7 @@ def _reserve_and_spawn(
             account=request.account,
             tool=agent.tool,
             model=request.model,
+            effort=request.effort,
             mode=request.mode,
             caller=guardian.guardian,
             launch_id=guardian.launch_id,
@@ -807,6 +817,7 @@ def _reserve_and_spawn(
         account=agent.id,
         tool=agent.tool,
         model=request.model,
+        effort=request.effort,
         report=str(report),
         fallback=str(fallback),
         stdout=str(stdout),

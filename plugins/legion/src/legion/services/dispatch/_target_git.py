@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import NoReturn
 
 from legion.core import _home
-from legion.core._atomic_write import atomic_write_bytes
+from legion.core import _files
 from legion.core._exchange_archive import MAX_BUNDLE_BYTES, RESULT_BUNDLE, RESULT_REF
 from legion.core._run import hidden_creation_flags
 from legion.services.dispatch._journal import DispatchError
@@ -91,7 +91,7 @@ def configure_limited_checkout(worktree: Path, checkout: Path) -> None:
         # The repository's patterns take precedence over the user's patterns.
         for ignore_file in filter(None, (global_exclude, info_exclude)):
             with suppress(FileNotFoundError, NotADirectoryError, PermissionError):
-                output.write((worktree / ignore_file).read_bytes().removeprefix(b"\xef\xbb\xbf") + b"\n")
+                output.write(_files.read_bytes(worktree / ignore_file).removeprefix(b"\xef\xbb\xbf") + b"\n")
     _checked(checkout, "config", "--local", "core.excludesFile", os.devnull, failure=failure, isolated=True)
     if autocrlf.returncode == 0:
         _checked(checkout, "config", "--local", "core.autocrlf", autocrlf.stdout.removesuffix("\0"), failure=failure, isolated=True)
@@ -218,7 +218,7 @@ def _copy_bundle(exchange: Exchange, destination: Path) -> None:
     try:
         if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or not 0 < info.st_size <= MAX_BUNDLE_BYTES:
             raise DispatchError(refusal)
-        with source.open("rb") as incoming, destination.open("xb") as bundle:
+        with _files.open_read(source) as incoming, destination.open("xb") as bundle:
             opened = os.fstat(incoming.fileno())
             if not os.path.samestat(info, opened) or info.st_size != opened.st_size:
                 raise DispatchError(refusal)
@@ -291,14 +291,14 @@ def _restore_checkout(target: Target, index: Path, original_index: bytes, added:
         _checked(target.worktree, "read-tree", "--reset", "-u", target.commit, failure=failure)
         for path in added:
             if path.is_file():
-                path.unlink()
+                _files.delete_file(path)
         for folder in sorted(directories, key=lambda path: len(path.parts), reverse=True):
             if directories[folder]:
                 folder.mkdir(parents=True, exist_ok=True)
             elif folder.is_dir():
-                folder.rmdir()
-        if index.read_bytes() != original_index:
-            atomic_write_bytes(index, original_index)
+                _files.delete_folder(folder)
+        if _files.read_bytes(index) != original_index:
+            _files.write_bytes(index, original_index)
     except OSError as error:
         raise DispatchError(f"{failure}: {error}") from None
 
@@ -333,7 +333,7 @@ def _advance(target: Target, ref: str, staging: Path, bundle: Path, tip: str, st
             added = _check_result_paths(worktree, staging, target.commit, tip)
             directories = {parent: parent.is_dir() for path in added for parent in path.parents if _home.is_under(parent, worktree)}
             index = Path(_checked(worktree, "rev-parse", "--path-format=absolute", "--git-path", "index", failure=failure).rstrip("\r\n"))
-            original_index = index.read_bytes()
+            original_index = _files.read_bytes(index)
             if stop_requested is not None and stop_requested():
                 return False
             try:

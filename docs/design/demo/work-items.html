@@ -102,7 +102,7 @@ h4 { margin:0 0 8px; font-size:15px } .why { color:var(--detail); margin:0 0 12p
       <button class="row rule" data-screen="item"><span class="split"><b>Compare three hosts</b><span class="running">12 min</span></span><span class="meta">The shop needs a host with backups. · <span class="guardian">River</span></span></button></section>
     <section><h2><span>Inbox</span><span>1</span></h2><div class="row split"><span>Letter in shop</span><span class="owner">needs you</span></div></section>
   </div><div>
-    <section><h2><span>Current milestone</span><span>5 of 10</span></h2><b>Payment</b><div class="meta">Customers can pay by card.</div><div class="row split"><span>6 Card form</span><span class="low">stopped here</span></div><div class="row split"><span>7 Refunds</span><span class="meta">next</span></div><div class="row split"><span>8 Receipts</span><span class="meta">planned</span></div><div class="row split"><span class="meta">Closing steps</span><span class="meta">after the tasks</span></div></section>
+    <section><h2><span>Milestone in work</span><span>5 of 10</span></h2><b>Payment</b><div class="meta">Customers can pay by card.</div><div class="row split"><span>6 Card form</span><span class="low">stopped here</span></div><div class="row split"><span>7 Refunds</span><span class="meta">next</span></div><div class="row split"><span>8 Receipts</span><span class="meta">planned</span></div><div class="row split"><span class="meta">Closing steps</span><span class="meta">after the tasks</span></div></section>
   </div></div>
 </div>
 <div id="artifacts" hidden>
@@ -199,7 +199,7 @@ h4 { margin:0 0 8px; font-size:15px } .why { color:var(--detail); margin:0 0 12p
                    │ │ 3 backlog items · Also paused: Old shop · Without a goal · 1 open                           │
                    │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
                    │
-                   │ ╭─ Needs you ──────────────────────────────────── 1 ─╮  ╭─ Current milestone ──────── 1 of 3 ─╮
+                   │ ╭─ Needs you ──────────────────────────────────── 1 ─╮  ╭─ Milestone in work ──────── 1 of 3 ─╮
                    │ │ • Check the payment terms.                just now │  │ Payment                             │
                    │ │   River                                            │  │ Goal · Open the spring shop         │
                    │ ╰────────────────────────────────────────────────────╯  │ ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ │
@@ -472,7 +472,7 @@ function view(name) {
   const box = el("div", "view"), kind = name.split(".").pop();
   if (kind === "md") box.innerHTML = "<h3>Take the second host.</h3><p>It costs a third less than today and makes a backup every night.</p><p>The first one has no backups. The third one is good, but twice the price.</p><b>What I could not check</b><ul><li>How fast the support answers at the weekend.</li></ul>";
   else if (kind === "json") box.append(el("pre", "", '{\n  "first host":  { "price": 19, "backup": false },\n  "second host": { "price": 21, "backup": true },\n  "third host":  { "price": 44, "backup": true }\n}'));
-  else if (kind === "html") { const f = el("iframe"); f.setAttribute("sandbox", ""); f.title = name; f.srcdoc = "<body style='font:16px sans-serif;padding:16px'><h2>Speed test</h2><p>First host <b>1.9 s</b><br>Second host <b>0.8 s</b><br>Third host <b>0.7 s</b></p></body>"; box.append(f, el("p", "meta", "Shown in a closed box. It cannot reach Legion or the network.")); }
+  else if (kind === "html") { const f = el("iframe"); f.setAttribute("sandbox", ""); f.title = name; f.srcdoc = "<body style='font:16px sans-serif;padding:16px'><h2>Speed test</h2><p>First host <b>1.9 s</b><br>Second host <b>0.8 s</b><br>Third host <b>0.7 s</b></p></body>"; box.append(f, el("p", "meta", "Shown in a closed box. The page cannot read Legion.")); }
   else if (kind === "ogg") { const a = el("audio"); a.controls = true; box.append(a, el("p", "meta", "Plays here.")); }
   else if (kind === "mp4") { const v = el("video"); v.controls = true; box.append(v, el("p", "meta", "Plays here.")); }
   else box.innerHTML = "<svg viewBox='0 0 420 170' role='img' aria-label='Sketch'><g fill='none' stroke='#6FA8DC' stroke-width='2'><rect x='10' y='50' width='110' height='60' rx='8'/><rect x='155' y='50' width='110' height='60' rx='8'/><rect x='300' y='50' width='110' height='60' rx='8'/><path d='M120 80h35M265 80h35'/></g><g fill='#E8EEF6' font-size='15' text-anchor='middle'><text x='65' y='85'>Cart</text><text x='210' y='85'>Card form</text><text x='355' y='85'>Receipt</text></g></svg>";

@@ -36,6 +36,7 @@ from pydantic import (
     ValidationError,
 )
 
+from legion.core import _files
 from legion.core._home import owner_path_safe
 from legion.core._strategy_models import (
     NO_GOAL,
@@ -208,13 +209,13 @@ class _Reader:
             return []
 
     def _text(self, path: Path) -> str:
-        return self.data[self._key(path)].decode("utf-8") if self.snapshot else path.read_text(encoding="utf-8")
+        return self.data[self._key(path)].decode("utf-8") if self.snapshot else _files.read_text(path)
 
     def _bytes(self, path: Path) -> bytes:
         if path not in self.read:
             if not self.snapshot:
                 self.check_history_file(path)
-            self.read[path] = self.data[self._key(path)] if self.snapshot else path.read_bytes()
+            self.read[path] = self.data[self._key(path)] if self.snapshot else _files.read_bytes(path)
         return self.read[path]
 
     def check_history_file(self, path: Path) -> None:

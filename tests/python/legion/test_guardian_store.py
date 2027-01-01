@@ -4,7 +4,7 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
-from legion.core._atomic_write import FileChangedError
+from legion.core._files import FileChangedError
 from legion.services.guardians._guardian import Guardian
 from legion.services.guardians._guardian_delete import delete_guardian
 from legion.services.guardians._guardian_store import GuardianStore

@@ -485,7 +485,9 @@ def test_through_service(tmp_path: Path, bot: Telegram, state: ServiceState, cap
             hidden(bot, caplog.text + str(page) + str(confirm) + client.get(BASE).text)
         assert bot.closed == 2
         bot.pause_download = False
+        bot.menu.clear()  # The bot still has the menu from before this Legion version.
         with TestClient(app, base_url=f"http://{state.address}", headers={"Authorization": state.authorization}) as resumed:
+            eventually(lambda: bot.menu == [{"command": "dashboard", "description": "Open the dashboard"}], "the refreshed bot menu", timeout=5)
             eventually(lambda: bot.offset == 108, "confirmed both updates", timeout=5)
             assert len(mail.inbox.envelopes()) == 2
             assert bot.calls.count("report") == 2

@@ -7,6 +7,7 @@ from pathlib import Path
 
 from pydantic import BaseModel
 
+from legion.core import _files
 from legion.core._home import (
     owner_path_safe,
     same_path,
@@ -100,7 +101,7 @@ def _read_file(path: Path, root: Path) -> BriefFile:
     try:
         if not owner_path_safe(path, root) or not stat.S_ISREG(path.stat().st_mode):
             return BriefFile(path=str(path), state="unreadable")
-        with path.open("rb") as stream:
+        with _files.open_read(path) as stream:
             data = stream.read(FILE_BYTES + 1)
         truncated = len(data) > FILE_BYTES
         # An incomplete code point at the preview boundary belongs to the omitted text.

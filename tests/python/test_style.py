@@ -114,15 +114,25 @@ def test_long_imports_are_parenthesized() -> None:
                     assert "(" in (ast.get_source_segment(source, node) or ""), f"{path.relative_to(REPO)}:{node.lineno}"
 
 
-# Path.replace takes one argument (str.replace takes two).
-def test_no_handwritten_temp_replace() -> None:
-    exempt = {"_atomic_write.py"}
+# Path.replace takes one argument (str.replace takes two). A call on a module such as `_files` or `_validate` is not a path's.
+def test_files_are_read_and_changed_through_the_file_component() -> None:
+    # The handover also runs as a script without Legion installed.
+    exempt = {"_files.py", "_handover.py"}
+    direct = {"read_text", "read_bytes", "write_text", "write_bytes", "unlink", "rmdir", "rename", "replace"}
     for path in SOURCE.rglob("*.py"):
         if path.name in exempt:
             continue
-        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8-sig"), filename=str(path))):
-            if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
-                name = node.func.attr
-                one_argument_replace = name == "replace" and len(node.args) == 1 and not node.keywords
-                if one_argument_replace or name in ("mkstemp", "NamedTemporaryFile") or (name == "replace" and ast.unparse(node.func.value) == "os"):
-                    pytest.fail(f"{path.relative_to(REPO).as_posix()}:{node.lineno}: write through core/_atomic_write.py instead of a temporary file and replace")
+        source = path.read_text(encoding="utf-8-sig")
+        lines = source.splitlines()
+        for node in ast.walk(ast.parse(source, filename=str(path))):
+            if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)):
+                continue
+            name, receiver = node.func.attr, node.func.value
+            if isinstance(receiver, ast.Name) and receiver.id.startswith("_"):
+                continue
+            if name == "replace" and ast.unparse(receiver) != "os" and (len(node.args) != 1 or node.keywords):
+                continue
+            temporary = name in ("mkstemp", "NamedTemporaryFile")
+            reason = any("# file-ok: " in line for line in lines[node.lineno - 1 : node.end_lineno])
+            if temporary or (name in direct and not reason):
+                pytest.fail(f"{path.relative_to(REPO).as_posix()}:{node.lineno}: use core/_files.py, or give the reason in a `# file-ok:` comment")

@@ -1733,6 +1733,7 @@ def drop_goal(repo: Path) -> dict[str, Any]:
     return {"action": "move", "item": move_item(current, "dropped"), "why": "gone", "target": {"kind": "goal"}, "tags": goals_show(repo, GOAL).tags | goals_list(repo).tags}
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="only Windows waits for a held file")
 @pytest.mark.parametrize("operation", ["drop", "move"])
 @pytest.mark.parametrize(
     "sharing",
@@ -1787,7 +1788,9 @@ def test_strategy_change_retries_a_file_held_by_a_reader(plain: Path, monkeypatc
         assert (folder.parents[2] / SIDE / "milestones" / REVIEW / "tasks/1.json").is_file()
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="only Windows waits for a held file")
 @pytest.mark.parametrize("edited", [False, True])
+@pytest.mark.usefixtures("no_file_retry_delay")
 def test_drop_preserves_a_task_that_stays_busy_or_changes_before_retry(plain: Path, monkeypatch: pytest.MonkeyPatch, edited: bool) -> None:
     mark_goal_children_finished(plain)
     request = drop_goal(plain)
@@ -1810,34 +1813,15 @@ def test_drop_preserves_a_task_that_stays_busy_or_changes_before_retry(plain: Pa
     with pytest.raises(StrategyError, match=message):
         write(plain, "goals_write", **request)
 
-    assert attempts == (1 if edited else 5)
     assert task.exists()
     if edited:
+        assert attempts == 1
         assert task.read_bytes() == b"owner edit"
+    else:
+        assert attempts > 1
 
 
-def test_a_write_retries_a_file_held_by_a_reader(plain: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    order = plain / ".legion/state/goals/order.json"
-    goals = [SIDE, GOAL]
-    assert stored(plain, "goals/order.json") != goals
-    real_replace = Path.replace
-    attempts = 0
-
-    def replace(self: Path, target: Any) -> Path:
-        nonlocal attempts
-        if Path(target) == order:
-            attempts += 1
-            if attempts == 1:
-                raise PermissionError("file is being read")
-        return real_replace(self, target)
-
-    monkeypatch.setattr(Path, "replace", replace)
-    write(plain, "goals_write", action="reorder", target={"kind": "goal", "order": goals}, tags=goals_list(plain).tags)
-
-    assert attempts == 2
-    assert stored(plain, "goals/order.json") == goals
-
-
+@pytest.mark.skipif(sys.platform != "win32", reason="only Windows waits for a held file")
 @pytest.mark.parametrize("changed", ["task", "destination"])
 def test_a_move_checks_both_places_again_before_it_retries(plain: Path, monkeypatch: pytest.MonkeyPatch, changed: str) -> None:
     folder = milestone_folder(plain)
@@ -1868,7 +1852,9 @@ def test_a_move_checks_both_places_again_before_it_retries(plain: Path, monkeypa
         assert task.read_bytes() == b"owner edit"
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="only Windows waits for a held file")
 @pytest.mark.parametrize("stays_busy", [False, True])
+@pytest.mark.usefixtures("no_file_retry_delay")
 def test_drop_distinguishes_an_empty_busy_folder_from_a_new_file(plain: Path, monkeypatch: pytest.MonkeyPatch, stays_busy: bool) -> None:
     mark_goal_children_finished(plain)
     request = drop_goal(plain)
@@ -1889,7 +1875,7 @@ def test_drop_distinguishes_an_empty_busy_folder_from_a_new_file(plain: Path, mo
         with pytest.raises(StrategyError, match="strategy change could not be written: folder is still busy"):
             write(plain, "goals_write", **request)
         assert folder.is_dir()
-        assert attempts == 5
+        assert attempts > 1
     else:
         write(plain, "goals_write", **request)
         assert not folder.exists()

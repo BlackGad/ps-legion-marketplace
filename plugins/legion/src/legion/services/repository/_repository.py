@@ -6,7 +6,7 @@ from typing import Literal, Optional
 from pydantic import BaseModel, Field
 
 from legion.core import _validate
-from legion.core._atomic_write import atomic_write_bytes
+from legion.core import _files
 from legion.core._home import (
     REQUIRED_FILES,
 )
@@ -101,13 +101,18 @@ def reference(name: str) -> str:
     return text.replace("\r\n", "\n").replace("\r", "\n")
 
 
+# `original` is what the caller read, or None for an absent file; a file that changed since is refused.
 # An existing owner file keeps its BOM, encoding and newlines and is replaced whole; a new file is created with the umask's permissions.
-def write_text(path: Path, text: str) -> None:
+def write_text(path: Path, text: str, original: bytes | None) -> bytes:
     path.parent.mkdir(parents=True, exist_ok=True)
-    if path.exists():
-        atomic_write_bytes(path, encode_text(text, decode_text(path.read_bytes())[1], normalize_newlines=True))
+    if original is None:
+        data = text.encode("utf-8")
+        with path.open("xb") as stream:
+            stream.write(data)
     else:
-        path.write_bytes(text.encode("utf-8"))
+        data = encode_text(text, decode_text(original)[1], normalize_newlines=True)
+        _files.write_bytes(path, data, verify=_files.unchanged(path, original))
+    return data
 
 
 def refuse_links(root: Path, path: Path) -> None:
@@ -162,19 +167,23 @@ def _missing_ignore(path: Path, lines: tuple[str, ...]) -> list[str]:
     return [line for line in lines if line not in read_optional(path).splitlines()]
 
 
-def _append(path: Path, content: str, suffix: str) -> ExternalEdit:
-    created = not path.exists()
+def _append(path: Path, original: bytes | None, suffix: str) -> ExternalEdit:
+    content = _content(original)
     if content and not content.endswith("\n"):
         suffix = "\n" + suffix
-    write_text(path, content + suffix)
-    return ExternalEdit(appended=suffix.replace("\r\n", "\n"), created=created)
+    write_text(path, content + suffix, original)
+    return ExternalEdit(appended=suffix.replace("\r\n", "\n"), created=original is None)
+
+
+def _content(original: bytes | None) -> str:
+    return "" if original is None else decode_text(original)[0]
 
 
 def _add_ignore(path: Path, lines: tuple[str, ...]) -> ExternalEdit | None:
-    missing = _missing_ignore(path, lines)
-    if not missing:
-        return None
-    return _append(path, read_optional(path), "\n".join(missing) + "\n")
+    original = _files.read_if_present(path)
+    present = _content(original).splitlines()
+    missing = [line for line in lines if line not in present]
+    return _append(path, original, "\n".join(missing) + "\n") if missing else None
 
 
 def require_launch(launch: GuardianLaunch | None, place: Path | None = None) -> GuardianLaunch:
@@ -216,10 +225,11 @@ def _has_rules(path: Path) -> bool:
 
 
 def _update_rules(path: Path) -> ExternalEdit | None:
-    if _has_rules(path):
+    original = _files.read_if_present(path)
+    content = _content(original)
+    if RULES_HEADING in content.splitlines():
         return None
-    content = read_optional(path)
-    return _append(path, content, ("\n" if content else "") + reference("rules-file-lines.md").rstrip() + "\n")
+    return _append(path, original, ("\n" if content else "") + reference("rules-file-lines.md").rstrip() + "\n")
 
 
 def _no_edits(repo: Path, path: Path) -> None:
@@ -281,7 +291,7 @@ def _scaffold(legion: Path, mode: str, rules: Optional[str], gate: Optional[str]
         if path.exists():
             kept.append(name)
         else:
-            write_text(path, text)
+            write_text(path, text, None)
             changed.append(path)
             lines.append(f"created .legion/{name}{note}")
 
@@ -412,11 +422,13 @@ def _setup(repo: Path, mode: Literal["private", "shared"], gate: Optional[str], 
     if shared or inner.exists():
         _check_pending(owner, generated, ignore, ignore_lines, rules_path if shared else None)
     changed: list[Path] = []
+    recorded = _files.read_if_present(receipt)
     edits = repository_edits(repo)
 
     def record(history: list[ExternalEdit], edit: ExternalEdit) -> None:
+        nonlocal recorded
         history.append(edit)
-        write_text(receipt, edits.model_dump_json(indent=2) + "\n")
+        recorded = write_text(receipt, edits.model_dump_json(indent=2) + "\n", recorded)
         changed.append(receipt)
 
     lines = _scaffold(legion, mode, rules, gate, changed)

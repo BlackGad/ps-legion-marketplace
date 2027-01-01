@@ -23,7 +23,7 @@ def read_tool_options(settings: PersonalisationSettings, tool: ToolDescriptor, r
     if section is None:
         return None
     try:
-        schema = json.loads(tool_file(tool.id, section.options).read_bytes())
+        schema = json.loads(tool_file(tool.id, section.options).read_bytes())  # file-ok: Legion's own package
     except (OSError, ValueError):
         return []
     properties = schema.get("properties") if isinstance(schema, dict) else None

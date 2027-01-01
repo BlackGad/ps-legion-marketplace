@@ -3,7 +3,9 @@ import sqlite3
 from collections.abc import Callable, Iterator
 from contextlib import closing, contextmanager, suppress
 from pathlib import Path
+from typing import Literal
 
+from legion.core import _files
 from legion.services.post._channel_overview import ChannelHealth
 from legion.services.post._envelope import Envelope, MailView, inbox_revision
 from legion.services.post._error import PostError, storage_error
@@ -115,7 +117,7 @@ def insert_letter(
     quoted_message_id: str | None = None,
     source_name: str | None = None,
     source_topic: SavedTopic | None = None,
-    owner_word: bool = False,
+    authority: Literal["information", "owner_word", "order"] = "information",
     order_right: str | None = None,
     answer_missing: bool = False,
 ) -> None:
@@ -144,7 +146,7 @@ def insert_letter(
             source_topic.topic.id if source_topic else None,
             source_topic.epoch if source_topic else None,
             source_topic.topic.what_comes_in if source_topic else None,
-            "order" if order_right else "owner_word" if owner_word else "information",
+            authority,
             order_right,
             answer_missing,
         ],
@@ -194,7 +196,7 @@ def envelope(row: sqlite3.Row) -> Envelope:
     # Keep the reason for an order check while showing the older letter as information.
     if data["authority"] == "edited":
         data["authority"] = "information"
-    data["source"] = Mailbox(guardian=row["source"]) if row["source_channel"] is None else None
+    data["source"] = Mailbox(guardian=row["source"]) if row["source_channel"] is None and row["source"] else None
     if row["source_channel"] is not None:
         data["edits"] = row["reply_to"]
         data["reply_to"] = row["quoted_message_id"]
@@ -242,7 +244,7 @@ class MailIndex:
             if packs:
                 raise store_recovery(path.parent)
             for file in (path, *(path.with_name(path.name + suffix) for suffix in ("-journal", "-wal", "-shm"))):
-                file.unlink(missing_ok=True)
+                _files.delete_file(file, missing_ok=True)
             self.available = True
         with self.connection(create=True) as db:
             db.execute("BEGIN")

@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import IO
 from uuid import uuid4
 
+from legion.core import _files
 from legion.core import _home
 from legion.core._attachment_inbox import DELIVERY_FAILED, INBOX, portable_name
 from legion.core._regular_file import NotRegularFileError, open_regular, plain_local_path
@@ -132,9 +133,9 @@ def remove(home: Path, name: object) -> None:
             for entry in entries:
                 if os.name == "nt":
                     entry.chmod(stat.S_IWRITE)
-                entry.unlink()
-            inbox.rmdir()
-        root.rmdir()
+                _files.delete_file(entry)
+            _files.delete_folder(inbox)
+        _files.delete_folder(root)
     except OSError:
         raise AttachmentError(_CLEANUP_FAILED) from None
 

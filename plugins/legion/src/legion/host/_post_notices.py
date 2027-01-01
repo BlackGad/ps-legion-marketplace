@@ -23,10 +23,17 @@ class PostNotices:
         self.wake = wake
         self.is_open = is_open
 
-    def start(self, destination: Mailbox, sender: str, reply_session: str | None) -> bool:
+    def answer(self, destination: Mailbox, session: str) -> bool:
+        try:
+            return self.start(destination, "", session, only_session=True)
+        except (OSError, ValueError):
+            logging.getLogger("legion.host").warning("Letter saved; wake failed.")
+            return False
+
+    def start(self, destination: Mailbox, sender: str, reply_session: str | None, *, only_session: bool = False) -> bool:
         targets: dict[str, list[GuardianLaunch]] = {}
         for launch in session_launches(self.sessions.home):
-            if launch.session_id == sender or not launch.conversation_id:
+            if launch.session_id == sender or not launch.conversation_id or (only_session and launch.session_id != reply_session):
                 continue
             with suppress(OSError, ValueError):
                 if not self.is_open(launch):

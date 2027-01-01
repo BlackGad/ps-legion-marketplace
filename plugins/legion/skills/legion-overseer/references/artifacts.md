@@ -16,6 +16,10 @@ Use `artifacts` in the project's chat for project work. For reports, designs and
 
 Use `create` with a short title and a description, then `add_file` with an absolute local path or with a descriptive name and text. Put links in a Markdown file with words that say what each link opens. Use `list` for the artifact ID and exact file names. Reuse a tag from `tagsInUse` when it fits. Set `pinned` when the owner asks.
 
+When the owner opens an HTML file in the dashboard, its inline scripts run in a closed frame.
+
+In the browser, fenced Mermaid blocks in Markdown and `.mmd` and `.mermaid` text files open as diagrams with a **Source** switch. The terminal shows the source.
+
 ## Cleanup
 
 Legion keeps no copy of a deleted artifact or file, so delete only what the owner chooses and keep the rest. Ask before removing a file.

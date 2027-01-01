@@ -5,7 +5,7 @@ from datetime import UTC, datetime
 from os import fstat
 from pathlib import Path
 
-from legion.core._atomic_write import atomic_write_bytes, retry_busy
+from legion.core import _files
 from legion.core._launch_record import LAUNCH_ID_PATTERN
 
 
@@ -23,7 +23,7 @@ class Conversation:
     @staticmethod
     def read(path: Path) -> "Conversation":
         conversation_id = path.stem
-        with retry_busy(lambda: path.open("rb")) as record:
+        with _files.open_read(path) as record:
             used_at = datetime.fromtimestamp(fstat(record.fileno()).st_mtime, UTC)
             data = json.load(record)
         match data:
@@ -49,4 +49,4 @@ class Conversation:
     def write(self, path: Path, *, verify: Callable[[], bool]) -> None:
         data = asdict(self) | {"folder": str(self.folder), "created": self.created.isoformat()}
         del data["last_activity"]
-        retry_busy(lambda: atomic_write_bytes(path, (json.dumps(data, indent=2) + "\n").encode(), keep_mode=False, verify=verify))
+        _files.write_bytes(path, (json.dumps(data, indent=2) + "\n").encode(), keep_mode=False, verify=verify)

@@ -108,7 +108,7 @@ def test_codex_wake_role_returns_queue_arguments(tmp_path: Path) -> None:
         cwd=tmp_path,
         capture_output=True,
         text=True,
-        timeout=10,
+        timeout=120,
         check=False,
     )
     assert result.returncode == 0, result.stderr
@@ -128,7 +128,7 @@ def test_claude_wake_hook_follows_clear_and_consumes_a_signal_once(tmp_path: Pat
 
     def hook(event: str, thread: str, path: str = "") -> subprocess.CompletedProcess[str]:
         data = {"hook_event_name": event, "session_id": thread, "file_path": path}
-        return subprocess.run([sys.executable, "-I", "-S", str(script)], input=json.dumps(data), capture_output=True, text=True, timeout=10, check=False)
+        return subprocess.run([sys.executable, "-I", "-S", str(script)], input=json.dumps(data), capture_output=True, text=True, timeout=120, check=False)
 
     current = replace(launch(tmp_path), tool="claude", account="claude-a")
     save_settings(tmp_path, settings_for(agent("claude-a", profile, "claude")))

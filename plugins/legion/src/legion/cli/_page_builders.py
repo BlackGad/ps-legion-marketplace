@@ -6,6 +6,7 @@ from pathlib import Path
 
 import click
 
+from legion.cli._authorization_page import AuthorizationPage
 from legion.cli._guardian_page import GuardianPage
 from legion.cli._guardians_page import GuardiansPage
 from legion.cli._new_session_page import NewSessionPage
@@ -19,6 +20,7 @@ from legion.reports._sessions import SessionsReport
 from legion.reports._status import StatusReport
 from legion.console import Cell
 from legion.core._settings_models import Agent
+from legion.services.dashboard._tokens import TokenStore
 from legion.services.stores import Stores
 
 
@@ -26,6 +28,7 @@ def start_page(stores: Stores, command: str, *, no_color: bool, launch: Callable
     color = color_enabled(sys.stdout, no_color=no_color)
     guardians = GuardiansReport(stores, command)
     status = StatusReport(stores, command)
+    authorization = AuthorizationPage(TokenStore(stores.home), color=color)
     entries = [
         StartEntry("Guardians", partial(_open_guardians, stores, guardians, color), partial(_guardian_names, guardians)),
         StartEntry("Channels", partial(open_channels, stores, color), partial(_channels_preview, stores.home)),
@@ -33,6 +36,7 @@ def start_page(stores: Stores, command: str, *, no_color: bool, launch: Callable
         StartEntry("Status", partial(_open_status, stores.home, status, color)),
         StartEntry("Dashboard", partial(_open_dashboard, stores, color)),
         StartEntry("Inbox", partial(_open_inbox, stores, color), partial(_inbox_count, stores.home)),
+        StartEntry("Authorization", authorization.show, authorization.count),
         StartEntry("Options", partial(_open_options, stores.home, color)),
     ]
     return StartPage(SessionsReport(stores, command), SessionActions(stores, command, color=color), entries, launch, partial(_run_install, stores.home, color), status, command=command, color=color)

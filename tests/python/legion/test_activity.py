@@ -1,5 +1,6 @@
 import json
 import os
+import sys
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -179,6 +180,7 @@ def test_note_returns_warning_when_git_trailer_lookup_fails(local: Path, monkeyp
     assert add_note(local) == "activity log not updated: could not read strategy tags from Git"
 
 
+@pytest.mark.usefixtures("no_file_retry_delay")
 def test_note_returns_warning_when_log_replace_is_busy(local: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     scan(local)
     before = (local / LOG).read_bytes()
@@ -264,6 +266,7 @@ def test_log_keeps_last_1000_entries(local: Path) -> None:
     assert entries(local)[-1]["tag"] > old["tag"]
 
 
+@pytest.mark.usefixtures("no_file_retry_delay")
 def test_busy_activity_read_fails_with_try_again(local: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     scan(local)
     original = Path.read_bytes
@@ -279,6 +282,7 @@ def test_busy_activity_read_fails_with_try_again(local: Path, monkeypatch: pytes
     assert not (local / (LOG + ".bad")).exists()
 
 
+@pytest.mark.usefixtures("no_file_retry_delay")
 def test_busy_activity_replace_fails_with_try_again(local: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     scan(local)
     before = (local / LOG).read_bytes()
@@ -431,7 +435,9 @@ def test_readable_head_behind_log_still_allows_a_new_tag(local: Path, monkeypatc
     assert entries(local)[-1]["tag"] > tag
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="only Windows waits for a held file")
 @pytest.mark.parametrize("releases", [False, True])
+@pytest.mark.usefixtures("no_file_retry_delay")
 def test_busy_head_reads_are_retried(local: Path, monkeypatch: pytest.MonkeyPatch, releases: bool) -> None:
     scan(local)
     original = Path.read_bytes

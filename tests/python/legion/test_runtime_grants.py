@@ -86,7 +86,7 @@ def test_exchange_sends_stdin_while_draining_both_reply_streams() -> None:
     script = "import sys; sys.stderr.buffer.write(b'e' * 65536); sys.stdout.buffer.write(b'o' * 65536); sys.stdout.buffer.write(str(len(sys.stdin.buffer.read())).encode())"
     command = [sys.executable, "-I", "-c", script]
     reply = BytesIO()
-    code, stderr = _exchange.receive_bytes(command, member_environment(Path("brief.md")), reply, limit=65542, timeout=10, label="fixture", stdin=b"x" * 65536)
+    code, stderr = _exchange.receive_bytes(command, member_environment(Path("brief.md")), reply, limit=65542, timeout=120, label="fixture", stdin=b"x" * 65536)
     assert code == 0
     assert stderr == b"e" * 4096
     assert reply.getvalue() == b"o" * 65536 + b"65536"

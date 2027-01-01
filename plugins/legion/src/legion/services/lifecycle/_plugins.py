@@ -11,6 +11,7 @@ from contextlib import ExitStack, suppress
 from dataclasses import dataclass
 from pathlib import Path
 
+from legion.core import _files
 from legion.core._apply import Say
 from legion.core._home import (
     is_reparse,
@@ -350,7 +351,7 @@ def _hook_files(entry: CatalogTool, copy: PluginCopy) -> dict[Path, bytes]:
             for relative in (Path(hooks), Path("hooks/session_start.py")):
                 path = copy.root / relative
                 if owner_path_safe(path, copy.root) and path.is_file():
-                    files[relative] = path.read_bytes()
+                    files[relative] = _files.read_bytes(path)
     return files
 
 

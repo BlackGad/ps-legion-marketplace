@@ -186,13 +186,14 @@ class Letters:
                    ORDER BY entries.rowid""",
                 [item.source_channel, item.source_topic or "", reader.guardian],
             ).fetchall()
-            notices = []
-            for row in rows:
-                with suppress(PostError):
-                    preview = self._files.manifest(row["pack"], row["digest"]).first_line
-                    notices.append(EmojiNotice(emoji=row["emoji"], message=preview))
             db.executemany("UPDATE entries SET emoji = NULL WHERE id = ?", ([row["id"]] for row in rows))
-            return notices
+        # The previews are files: read them after the write lock is released.
+        notices = []
+        for row in rows:
+            with suppress(PostError):
+                preview = self._files.manifest(row["pack"], row["digest"]).first_line
+                notices.append(EmojiNotice(emoji=row["emoji"], message=preview))
+        return notices
 
     def attachment(self, reader: Reader, letter_id: str, part_id: str) -> Attachment:
         row = self._addressed(reader, letter_id, self._index.finished_cutoff())

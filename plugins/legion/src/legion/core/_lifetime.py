@@ -13,6 +13,7 @@ from typing import IO
 
 import psutil
 
+from legion.core import _files
 from legion.core import _run
 
 _POLL_SECONDS = 0.02
@@ -201,7 +202,7 @@ def _end_linux(process: subprocess.Popen[bytes], deadline: float) -> bool:
             children: set[str] = set()
             for task_children in tasks.glob("*/children"):
                 with suppress(FileNotFoundError, ProcessLookupError):
-                    children.update(task_children.read_text(encoding="ascii").split())
+                    children.update(_files.read_text(task_children).split())
             for child in children:
                 with suppress(ProcessLookupError):
                     os.kill(int(child), signal.SIGKILL)

@@ -53,12 +53,12 @@ from legion.services.strategy._read import (
     goals_list,
     headings,
     history_outline,
-    in_work,
 )
 
 _CONFIRMED_FOR = timedelta(days=7)
 
 
+LETTER_START = 600  # How much of a letter's text comes with its row.
 PROJECT_PAGES = ("goals", "backlog", "documents", "artifacts", "history")
 
 
@@ -68,9 +68,10 @@ class UnknownDashboardPageError(ValueError):
 
 class DashboardReader:
     # Reads the facts once without repairing them, allowing a short wait for a busy journal.
-    def __init__(self, stores: Stores, letters: Callable[[], InboxListing]) -> None:
+    def __init__(self, stores: Stores, letters: Callable[[], InboxListing], text: Callable[[str], str] | None = None) -> None:
         self.stores = stores
         self.letters = letters  # The letters that need the owner.
+        self.text = text  # The text of one letter, as the Inbox opens it.
         self.now = datetime.now(UTC)
         self.problems: list[DashboardProblem] = []
         self.paths: dict[str, Path] = {}  # The main checkout of each project by its ID.
@@ -102,13 +103,24 @@ class DashboardReader:
                 reason = row.reason
                 if row.attention and row.attention.kind == "taken" and row.taken_guardian:
                     reason = row.attention.text(names.get(row.taken_guardian, row.taken_guardian))
-                summaries.append(DashboardLetter(id=row.letter_id, project=project, guardian=row.destination.guardian or row.taken_guardian, sender=sender, saved_at=row.saved_at, reason=reason))
+                start, more = self._start(row.letter_id)
+                summary = DashboardLetter(
+                    id=row.letter_id,
+                    first_line=row.first_line,
+                    start=start,
+                    more=more,
+                    project=project,
+                    guardian=row.destination.guardian or row.taken_guardian,
+                    sender=sender,
+                    saved_at=row.saved_at,
+                    reason=reason,
+                )
+                summaries.append(summary)
         projects, details = self._projects(guardians, runs or [], letters, key, known=known, place=place if selected is None else "")
         if details and len(parts := place.split("/", 2)) == 3 and parts[:2] == [details.id, "goals"]:
             details.opened_work = parts[2]
             details.opened_words = opened_words(self.paths[details.id], details.roadmap, parts[2])
         self._name_projects(needs, projects, conversations)
-        previews = {row.letter_id: row.first_line for row in inbox.letters if row.first_line} if inbox is not None else {}
         artifacts: dict[str, object] = {}
         opened = None
         documents = None
@@ -141,7 +153,6 @@ class DashboardReader:
             problems=self.problems,
             known=known,
             project=details,
-            letter_previews=previews,
             artifact_owner=owner if packs is not None else "",
             artifacts=artifacts,
             artifact_file=opened,
@@ -164,6 +175,7 @@ class DashboardReader:
 
     def _places(self) -> tuple[list[DashboardRun] | None, dict[str, list[DashboardConversation]], bool]:
         self.launched: dict[str, str] = {}  # The launch IDs stay private.
+        self.closed_activity: list[DashboardRun] = []
         runs = self._runs()
         conversations = self._conversations()
         known = not self.problems
@@ -223,7 +235,7 @@ class DashboardReader:
     def _runs(self) -> list[DashboardRun] | None:
         damaged: list[str] = []
         try:
-            dispatches = read_dispatches(self.stores.home, include_finished=True, busy_seconds=1, damaged=damaged)
+            dispatches = read_dispatches(self.stores.home, include_finished=True, include_closed=True, busy_seconds=1, damaged=damaged)
         except (DispatchError, OSError, ValueError) as error:
             self._error("runs", str(error))
             return None
@@ -232,10 +244,16 @@ class DashboardReader:
         runs = []
         for run in dispatches:
             self.launched[run.id] = run.launch_id
+            closed = run.closed_at is not None
+            if closed and run.state in ("starting", "running"):
+                damaged.append(run.id)
+                continue
             try:
-                if run.closed_at is not None or (run.repo is not None and not run.repo.is_absolute()):
-                    raise ValueError("a run that is open and closed, or a project without its full path")
-                runs.append(
+                if run.repo is not None and not run.repo.is_absolute():
+                    raise ValueError("a project without its full path")
+                if closed and (not run.task_key or run.repo is None):
+                    continue
+                (self.closed_activity if closed else runs).append(
                     DashboardRun(
                         id=run.id,
                         guardian=run.caller,
@@ -245,6 +263,8 @@ class DashboardReader:
                         kind=run.kind,
                         intent=run.intent,
                         account=run.account,
+                        model=run.model,
+                        effort=run.effort,
                         tool=run.tool,
                         state=run_state(run, self.now.timestamp()),
                         requested=datetime.fromtimestamp(run.requested_at, UTC),
@@ -254,7 +274,8 @@ class DashboardReader:
                     )
                 )
             except (OSError, OverflowError, TypeError, ValueError):
-                damaged.append(run.id)
+                if not closed or run.ended_at is None:
+                    damaged.append(run.id)
         for identifier in damaged:
             self._problem("runs", f"The record of run {identifier} is damaged")
         return runs
@@ -323,6 +344,13 @@ class DashboardReader:
                     self._error("sessions", str(error))
         return sorted(needs, key=lambda need: need.confirmed, reverse=True)
 
+    def question(self, identifier: str) -> DashboardNeed | None:
+        session = identifier.partition(":")[0]
+        if session in self.stores.sessions.session_ids():
+            with suppress(FileNotFoundError):
+                return next((need for need in self._handoff(session, [], None) if need.id == identifier), None)
+        return None
+
     def _handoff(self, session: str, chats: list[DashboardConversation], guardian: str | None) -> list[DashboardNeed]:
         store = self.stores.sessions
         handoff = store.read_handoff(session)
@@ -341,6 +369,8 @@ class DashboardReader:
         found = []
         for line in lines:
             content = f"{line.text}\n{line.details}\n{line.link}"
+            if line.answers:
+                content += f"\n{line.answers!r}"
             seen[content] += 1
             need = DashboardNeed(
                 id=f"{session}:{text_tag(f'{content}\n{seen[content]}')[:12]}",
@@ -350,6 +380,7 @@ class DashboardReader:
                 text=line.text,
                 details=line.details,
                 link=line.link,
+                answers=list(line.answers),
                 confirmed=confirmed,
                 chat_closed=not chats,
                 older=self.now - confirmed > _CONFIRMED_FOR,
@@ -394,6 +425,25 @@ class DashboardReader:
         order = sorted(identifiers, key=lambda identifier: (-newest.get(identifier, 0), names.get(identifier, identifier).casefold()))
         return [DashboardGuardian(id=identifier, name=names.get(identifier, identifier or "Unassigned"), conversations=conversations.get(identifier, [])) for identifier in order]
 
+    def letter_text(self, letter_id: str) -> str | None:
+        # The whole text of a letter that the dashboard lists, None for any other. Reading takes nothing.
+        if all(row.letter_id != letter_id for row in self.letters().letters):
+            return None
+        return self._plain_text(letter_id)
+
+    def _plain_text(self, letter_id: str) -> str:
+        assert self.text is not None
+        return self.text(letter_id).replace("\r\n", "\n")
+
+    def _start(self, letter_id: str) -> tuple[str | None, bool]:
+        if self.text is None:
+            return None, False
+        try:
+            text = self._plain_text(letter_id)
+        except PostError:  # Gone since the list, or damaged: the row stays without its text.
+            return None, False
+        return text[:LETTER_START], len(text) > LETTER_START
+
     def _letters(self) -> InboxListing | None:
         try:
             return self.letters()
@@ -411,8 +461,8 @@ class DashboardReader:
         active = [(path, item.last_activity) for guardian in guardians for item in guardian.conversations if item.window and self.now - item.last_activity < RECENT for path in item.projects]
         active += [(run.project, run.started or run.requested) for run in runs if run.project and run.state in UNDER_WORK]
         task_runs: dict[Path, list[DashboardRun]] = defaultdict(list)
-        for run in runs:
-            if run.project is not None and run.task_key and run.state in UNDER_WORK:
+        for run in [*runs, *self.closed_activity]:
+            if run.project is not None and run.task_key and (run.state in UNDER_WORK or run.ended is not None):
                 task_runs[run.project].append(run)
         for path, at in active:
             busy[path] = max(busy.get(path, at), at)
@@ -424,18 +474,25 @@ class DashboardReader:
             roadmap = goals_list(path) if key == selected or linked else None
             reading = roadmap or headings(path)
             standalone = reading.milestones
-            running = self._running_milestones(reading.goals, standalone, linked)
+            activity = self._milestone_activity(reading.goals, standalone, linked)
+            running = [item for run, item in activity if run.state in UNDER_WORK]
             work = self._goals_in_work(reading.goals, running)
-            lead, milestone = work[0] if work else (None, None)
-            opened = [*standalone, *(item for parent in reading.goals if parent.status not in ("done", "dropped", "paused") for item in parent.milestones or [])]
-            candidates = [item for item in opened if item.status in ("active", "waiting")]
-            current = next(iter(running), None) or (milestone if milestone in candidates else in_work(candidates))
+            lead = work[0][0] if work else None
+            opened = [*(item for parent in reading.goals if parent.status not in ("done", "dropped", "paused") for item in parent.milestones or []), *standalone]
+            in_progress = [item for item in opened if item.status in ("active", "waiting")]
+            milestones: dict[tuple[str, str], tuple[Milestone, bool]] = {}
+            for run, item in activity:
+                if run.state in UNDER_WORK or item in in_progress:
+                    milestones.setdefault((item.goal_id, item.id), (item, run.state in UNDER_WORK))
+            for item in in_progress:
+                milestones.setdefault((item.goal_id, item.id), (item, False))
+            ordered = list(milestones.values())
+            current = ordered[0][0] if ordered else None
             goal = next((parent for parent in reading.goals if parent.id == current.goal_id), None) if current else lead
             for problem in reading.problems:
                 self._problem("project", problem, key, roadmap=True)
             if key == selected and roadmap is not None:
-                more = len({(item.goal_id, item.id) for item in [*candidates, *running]}) - bool(current)
-                details = self._details(key, roadmap, current, more, work, letters, place)
+                details = self._details(key, roadmap, ordered, work, letters, place)
             projects.append(
                 DashboardProject(
                     id=key,
@@ -449,7 +506,7 @@ class DashboardReader:
             )
         return sorted(projects, key=lambda project: (-busy[project.path].timestamp() if project.path in busy else 0, project.name.casefold())), details
 
-    def _running_milestones(self, goals: list[Goal], standalone: list[Milestone], runs: list[DashboardRun]) -> list[Milestone]:
+    def _milestone_activity(self, goals: list[Goal], standalone: list[Milestone], runs: list[DashboardRun]) -> list[tuple[DashboardRun, Milestone]]:
         if not runs:
             return []
         # A dispatch only holds milestone/task. Repeated milestone IDs cannot identify a parent.
@@ -459,7 +516,8 @@ class DashboardReader:
         linked = {
             f"{item.id}/{task.id}": item for item in milestones if item.goal_id not in closed and item.status not in ("done", "dropped") and occurrences[item.id] == 1 for task in item.tasks or []
         }
-        return [linked[run.task_key] for run in sorted(runs, key=lambda item: item.started or item.requested, reverse=True) if run.task_key is not None and run.task_key in linked]
+        recent = sorted(runs, key=lambda item: (item.state in UNDER_WORK, item.ended or item.started or item.requested), reverse=True)
+        return [(run, linked[run.task_key]) for run in recent if run.task_key is not None and run.task_key in linked]
 
     def _goals_in_work(self, goals: list[Goal], running: list[Milestone]) -> list[tuple[Goal, Milestone | None]]:
         work: dict[str, tuple[Goal, Milestone | None]] = {}
@@ -513,7 +571,7 @@ class DashboardReader:
         return key
 
     def _details(
-        self, key: str, roadmap: GoalList, milestone: Milestone | None, more: int, work: list[tuple[Goal, Milestone | None]], letters: dict[str, list[InboxRow]] | None, place: str
+        self, key: str, roadmap: GoalList, milestones: list[tuple[Milestone, bool]], work: list[tuple[Goal, Milestone | None]], letters: dict[str, list[InboxRow]] | None, place: str
     ) -> ProjectDetails:
         path = self.paths[key]
         backlog = backlog_list(path)
@@ -536,8 +594,7 @@ class DashboardReader:
         return ProjectDetails(
             id=key,
             roadmap=roadmap,
-            milestone=milestone,
-            more_milestones=more,
+            milestones_in_work=milestones,
             letters=letters[key] if letters is not None else None,
             backlog=len(backlog.items),
             backlog_items=[DashboardBacklogItem(id=item.id, title=item.title, reason=item.reason, status=item.status) for item in backlog.items],

@@ -68,7 +68,7 @@ You and the overseer agree on the goal and the plan; then it breaks the plan int
 
 ### See where everything stands
 
-![The dashboard page of the project shop: a menu with its goals, backlog and history, two goals, two requests that need you, the Guardian's story with the conversation and the running tasks, the current milestone and the Inbox.](docs/images/dashboard.png)
+![The dashboard page of the project shop: a menu with its goals, backlog and history, two goals, two requests that need you, the Guardian's story with the conversation and the running tasks, the milestone in work and the Inbox.](docs/images/dashboard.png)
 
 When several members work at once, you want one place that says what is going on. The dashboard shows where each project stands: its goal, the milestone you are in, who works on what and why, and what waits for you. Look at everything, at one project or at one Guardian, and open any part for the details. Each project also has pages for its goals, its backlog and its finished work.
 
@@ -79,6 +79,8 @@ legion dashboard
 ```
 
 It follows the work as it changes and also shows how much room each subscription has left and when it resets. To stay in the terminal, run `legion` and choose **Dashboard**.
+
+Use **Authorization** to make and revoke dashboard sign-in tokens for your devices. With the answer right, you can reply to your Guardians’ prepared questions from another device.
 
 ### Steer from your phone
 

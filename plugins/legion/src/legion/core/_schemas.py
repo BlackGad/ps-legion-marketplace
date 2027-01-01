@@ -19,6 +19,8 @@ from ._strategy_models import (
     Task,
 )
 
+from legion.core import _files
+
 
 class _Draft7Schema(GenerateJsonSchema):
     def field_title_should_be_set(self, schema: object) -> bool:
@@ -63,10 +65,10 @@ def generated_schemas() -> dict[str, str]:
 def main(schema_dir: Path = Path(__file__).resolve().parents[3] / "schemas") -> None:
     for name, content in generated_schemas().items():
         path = schema_dir / name
-        if path.exists() and path.read_text(encoding="utf-8") == content:
+        if path.exists() and _files.read_text(path) == content:
             print(f"skip: {name} (already done)")
         else:
-            path.write_text(content, encoding="utf-8", newline="\n")
+            _files.write_bytes(path, content.encode("utf-8"), new_mode=0o644)
             print(f"updated: {name}")
 
 

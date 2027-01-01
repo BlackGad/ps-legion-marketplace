@@ -107,7 +107,7 @@ def test_owner_changes_and_deletes_an_item(monkeypatch: pytest.MonkeyPatch, tmp_
         screen.step(ENTER, "Command")
         screen.step("er" + ENTER, "/reviewer")
         screen.step(DOWN * 2 + ENTER, "Message")
-        screen.step(UP * 2 + ENTER, "Limits")
+        screen.step(UP * 3 + ENTER, "Limits")
         screen.see("Delete this menu item")
         # A report has no text, so Delete is the next row.
         screen.step(DOWN + ENTER, "Delete this menu item?")
