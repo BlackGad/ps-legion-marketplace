@@ -3,9 +3,9 @@ body {
   --panel-width:clamp(320px,var(--preferred-panel-width,34vw),85vw);
   margin:0; background:var(--background); color:var(--text); font:14px/1.45 "Segoe UI",system-ui,sans-serif;
   display:grid; grid-template-columns:var(--nav-width,210px) 6px minmax(300px,1fr); grid-template-rows:minmax(0,1fr) auto; height:100dvh;
-  overflow-wrap:anywhere; color-scheme:dark;
+  overflow-wrap:anywhere; color-scheme:dark; -webkit-tap-highlight-color:transparent;
 }
-button { background:none; border:0; color:inherit; font:inherit; text-align:left; cursor:pointer; padding:0; width:100%; border-radius:8px; -webkit-tap-highlight-color:transparent }
+button { background:none; border:0; color:inherit; font:inherit; text-align:left; cursor:pointer; padding:0; width:100%; border-radius:8px }
 /* A pointer hovers, a finger presses: every :hover stands in this media rule, beside what a press and the keyboard show. */
 button:active { background:var(--hover) }
 @media (hover:hover) { button:hover { background:var(--hover) } }
@@ -106,7 +106,6 @@ section + section { margin-top:24px }
   position:relative; border-radius:8px; margin:0 -12px; padding:10px 12px; width:calc(100% + 24px);
   &[data-selected] { --row-highlight:#142A3E }
   &[aria-expanded="true"] { --row-highlight:var(--selected) }
-  -webkit-tap-highlight-color:transparent;
   &:is([data-selected], [aria-expanded="true"], :active, :focus-visible, :has(:focus-visible)) {
     background:var(--row-highlight,var(--hover));
     &:not(.off) :is(b,.split > :first-child) { color:var(--hint) }
@@ -432,7 +431,7 @@ main .list-preview .goal-pack { display:grid; grid-template-columns:16px minmax(
   summary::-webkit-details-marker { display:none }
   /* A finger's press on a fold lights it like a row, with the text where it was. */
   @media (hover:none) {
-    summary { border-radius:8px; -webkit-tap-highlight-color:transparent }
+    summary { border-radius:8px }
     summary:active { background:var(--hover) }
     .fold > summary { margin:-4px -8px; padding:4px 8px }
   }
