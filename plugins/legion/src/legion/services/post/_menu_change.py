@@ -3,6 +3,7 @@ from pydantic import ValidationError
 from legion.services.post._clean_text import one_line
 from legion.services.post._error import PostError
 from legion.services.post._topic_data import (
+    DASHBOARD_MENU_TEXT,
     REPORT_ACTIONS,
     MenuAction,
     MenuItem,
@@ -13,6 +14,7 @@ _DESCRIPTIONS = {
     "status": "How Legion is doing",
     "limits": "What is left on each account",
     "inbox": "Letters that wait",
+    "dashboard": DASHBOARD_MENU_TEXT,
 }
 _MEANING = {"command", "action", "text"}
 

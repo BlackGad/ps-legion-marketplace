@@ -247,6 +247,10 @@
       "maximum": 65535,
       "minimum": 1024,
       "type": "integer"
+    },
+    "dashboard_address": {
+      "description": "HTTP or HTTPS address for other devices, with a host and optional port. Omit to leave it unset.",
+      "type": "string"
     }
   },
   "required": [

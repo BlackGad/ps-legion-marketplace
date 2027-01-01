@@ -22,6 +22,7 @@ SHIPPED_SETTINGS = {
     "agents[].tool",
     "agents[].worker",
     "channels",
+    "dashboard_address",
     "finished_letter_days",
     "guardian_story",
     "knowledgeEnabled",

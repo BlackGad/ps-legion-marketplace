@@ -39,6 +39,7 @@ door = test_program_door.door
 
 _WITH_MENU = {**_SETTINGS, "capabilities": {"toLegion": ["text", "files", "menu"], "fromLegion": ["text", "files"], "modes": ["simple", "topics"]}}
 _ENTRIES = "/channel/entries"
+_DASHBOARD_MENU = {"name": "dashboard", "text": "Open the dashboard"}
 
 Door = tuple[TestClient, FastAPI, PostServices]
 
@@ -129,19 +130,41 @@ def test_a_repeat_is_answered_once(door: Door) -> None:
     assert entry["text"] == "**No letters need you**"
 
 
+@pytest.mark.parametrize("topic", [None, "follow"])
+def test_dashboard_answers_in_place_and_reads_the_saved_address(door: Door, tmp_path: Path, topic: str | None) -> None:
+    owner, _, store = door
+    access = connect(owner)
+    assert save_topic(owner, "follow", "Follow", purpose="follow") == 204
+    settle(owner, access)
+
+    path = settings_path(tmp_path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    for identifier, settings, reply in (
+        ("missing", {}, "Set the address first: Legion, Options, Service, Address for other devices."),
+        ("saved", {"dashboard_address": "https://pc.example.net"}, "Open the dashboard:\nhttps://pc.example.net/dashboard"),
+    ):
+        path.write_text(json.dumps({"schemaVersion": 1, "agents": [], **settings}), encoding="utf-8")
+        extra = {"menu": "dashboard"} if topic else {"text": "/dashboard"}
+        assert send(owner, access, identifier, topic=topic, **extra) == {"status": "accepted", "letter_id": None, "answer": None}
+        [entry] = answers(owner, access)
+        assert (entry["kind"], entry.get("topic"), entry["text"]) == ("message", topic, reply)
+    assert letters(store) == []
+
+
 @pytest.mark.parametrize("who", [{"sender": "Alex"}, {"sender": None}, {"sender": ""}, {"sender": " "}, {"forwarded": True}])
-def test_only_the_owners_own_choice_shows_accounts_and_letters(door: Door, tmp_path: Path, who: dict[str, Any]) -> None:
+@pytest.mark.parametrize("action", ["status", "dashboard"])
+def test_only_the_owners_own_choice_gets_a_legion_answer(door: Door, tmp_path: Path, who: dict[str, Any], action: str) -> None:
     owner, _, store = door
     access = connect(owner)
     places(owner, tmp_path, access)
     assert change_menu(owner, "review", add=True, description="Review", text="Check the pull requests.") == 204
     settle(owner, access)
 
-    send(owner, access, "report", topic="talk", menu="status", **who)
+    send(owner, access, "report", topic="talk", menu=action, **who)
     send(owner, access, "message", topic="leave", menu="review", **who)
 
     assert owner.get(_ENTRIES, headers=access).json() == []
-    assert sorted((letter.authority, text) for letter, text in letters(store)) == [("information", "/status"), ("information", "Check the pull requests.")]
+    assert sorted((letter.authority, text) for letter, text in letters(store)) == [("information", f"/{action}"), ("information", "Check the pull requests.")]
 
 
 @pytest.mark.parametrize(("topic", "guardian", "repository", "authority"), [("talk", "keeper", None, "owner_word"), ("follow", None, "blog", "information"), ("leave", None, "blog", "information")])
@@ -207,9 +230,9 @@ def test_a_channel_without_a_menu_takes_no_choice_and_shows_none(door: Door, tmp
     assert owner.post("/channel/letters", files={"metadata": (None, json.dumps(fields))}, headers=access).status_code == 403
     places(owner, tmp_path, access)
 
-    send(owner, access, "two", topic="talk", text="/status")
+    send(owner, access, "two", topic="talk", text="/dashboard")
 
-    assert [text for _, text in letters(store)] == ["/status"]
+    assert [text for _, text in letters(store)] == ["/dashboard"]
     assert owner.get(_ENTRIES, headers=access).json() == []
 
 
@@ -249,13 +272,13 @@ def test_a_failing_read_is_one_sentence(door: Door, monkeypatch: pytest.MonkeyPa
 def test_the_whole_menu_reaches_the_program_and_can_be_sent_again(door: Door) -> None:
     owner, _, _ = door
     access = connect(owner)
-    assert owner.get("/channel", headers=access).json()["menu"] == []
+    assert owner.get("/channel", headers=access).json()["menu"] == [_DASHBOARD_MENU]
     assert change_menu(owner, "status", add=True) == 204
     assert change_menu(owner, "review", add=True) == 204
     assert change_menu(owner, "review", text="  Check the pull requests.\nThen close the old ones.  ") == 204
 
     [waiting] = owner.get(_ENTRIES, headers=access).json()
-    items = [{"name": "status", "text": "How Legion is doing"}, {"name": "review", "text": "Check the pull requests. Then close the old ones."}]
+    items = [{"name": "status", "text": "How Legion is doing"}, {"name": "review", "text": "Check the pull requests. Then close the old ones."}, _DASHBOARD_MENU]
     assert (waiting["command"], waiting["items"]) == ("menu_update", items)
     assert owner.get("/channel", headers=access).json()["menu"] == items
     # A description that equals the default follows the prepared text.
@@ -280,8 +303,8 @@ def test_the_whole_menu_reaches_the_program_and_can_be_sent_again(door: Door) ->
 
     assert change_menu(owner, "status", remove=True) == 204
     assert change_menu(owner, "review", remove=True) == 204
-    [empty] = owner.get(_ENTRIES, headers=access).json()
-    assert empty["items"] == []
+    [defaults] = owner.get(_ENTRIES, headers=access).json()
+    assert defaults["items"] == [_DASHBOARD_MENU]
 
 
 def test_a_menu_command_and_a_mode_command_do_not_replace_each_other(door: Door) -> None:
@@ -593,7 +616,7 @@ def items_sent(owner: TestClient, access: dict[str, str]) -> list[object]:
 
 
 @pytest.mark.parametrize("edit", ["before", "while off"])
-def test_a_menu_that_comes_back_is_sent_whole_also_when_empty(door: Door, edit: str) -> None:
+def test_a_menu_that_comes_back_is_sent_whole_after_all_custom_items_are_removed(door: Door, edit: str) -> None:
     owner, _, _ = door
     access = connect(owner)
     review(owner, access)
@@ -610,7 +633,7 @@ def test_a_menu_that_comes_back_is_sent_whole_also_when_empty(door: Door, edit: 
 
     assert switch(owner, "incoming", "menu", on=True) == 204
 
-    assert items_sent(owner, access) == [[]]
+    assert items_sent(owner, access) == [[_DASHBOARD_MENU]]
 
 
 def test_a_failed_menu_sent_again_is_the_present_one(door: Door) -> None:
@@ -619,11 +642,11 @@ def test_a_failed_menu_sent_again_is_the_present_one(door: Door) -> None:
     assert change_menu(owner, "review", add=True, description="Review") == 204
     [update] = owner.get(_ENTRIES, headers=access).json()
     assert owner.post(f"{_ENTRIES}/{update['id']}/result", headers=access, json={"status": "failed", "reason": "rejected"}).status_code == 204
-    # The program moves to a new place, where an empty menu queues nothing.
+    # The program moves to a new place with only the built-in menu item.
     moved: Channel = store.channels.configuration("bridge").model_copy(update={"menu": [], "place": "elsewhere"})
     set_test_channel(store, moved)
     [failed] = [entry for entry in store.history.settled("bridge") if entry.command is not None and entry.command.kind == "menu_update"]
 
     store.history.resend("bridge", failed.id)
 
-    assert items_sent(owner, access) == [[]]
+    assert items_sent(owner, access) == [[_DASHBOARD_MENU]]

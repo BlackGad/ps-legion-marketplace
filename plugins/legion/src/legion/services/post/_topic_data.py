@@ -25,9 +25,10 @@ ToLegion = Literal["text", "files", "menu", "emojis"]
 FromLegion = Literal["text", "files", "emojis"]
 Purpose = Literal["talk", "follow", "leave"]
 CommandKind = Literal["mode_update", "topic_add", "topic_update", "topic_delete", "menu_update"]
-ReportAction = Literal["status", "limits", "inbox"]
+ReportAction = Literal["status", "limits", "inbox", "dashboard"]
 MenuAction = ReportAction | Literal["message"]
-REPORT_ACTIONS: tuple[ReportAction, ...] = ("status", "limits", "inbox")
+REPORT_ACTIONS: tuple[ReportAction, ...] = ("status", "limits", "inbox", "dashboard")
+DASHBOARD_MENU_TEXT = "Open the dashboard"
 CLOCK_SECONDS = 60  # How far the clock of a program may differ from Legion's.
 COMMAND_PATTERN = r"[a-z0-9_]{1,32}"
 CHANNEL_ID_LIMIT = 128
@@ -111,7 +112,12 @@ class Channel(PostData):
 
     @property
     def shown_menu(self) -> list[ProgramMenuItem]:
-        return [ProgramMenuItem(name=item.command, text=item.description) for item in self.menu] if self.has_menu else []
+        if not self.has_menu:
+            return []
+        items = [ProgramMenuItem(name=item.command, text=item.description) for item in self.menu]
+        if not any(item.name == "dashboard" for item in items):
+            items.append(ProgramMenuItem(name="dashboard", text=DASHBOARD_MENU_TEXT))
+        return items
 
     def validate_configuration(self) -> None:
         if not self.capabilities.modes or not (self.capabilities.incoming or self.capabilities.outgoing):

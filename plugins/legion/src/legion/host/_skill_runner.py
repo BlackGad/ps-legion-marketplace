@@ -213,7 +213,8 @@ class SkillRunner:
         if any(secret in value for value in [*result.message_ids, result.topic_id or "", result.reason or ""] for secret in secrets.values()):
             raise ConnectionError
         await self.work(partial(sender.record, self.channel, entry.id, result))
-        if result.status != "retry":
+        # A menu refresh can succeed while the channel still cannot read messages.
+        if result.status != "retry" and not (entry.command and entry.command.kind == "menu_update"):
             self.healthy()
 
     def prepare(self, entry: Entry, files: ExitStack) -> EntryCall:
