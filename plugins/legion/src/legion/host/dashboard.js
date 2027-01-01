@@ -1604,17 +1604,14 @@ function setLarge(open) {
   const preview = view.querySelector(".list-preview");
   if (open && (!preview || narrow())) return;
   const blocks = open && preview.scrollTop > 0 ? [...preview.querySelectorAll(".file-content > .formatted-text > *")] : [];
-  const target = open && preview.dataset.target ? find(preview.dataset.target) : null;
-  const heading = target || blocks.length ? preview.querySelector("h2") : null;
+  const heading = blocks.length ? preview.querySelector("h2") : null;
   const line = heading?.getBoundingClientRect().bottom;
-  const bounds = target?.getBoundingClientRect();
-  const reading = bounds && bounds.top >= line - 1 && bounds.bottom <= preview.getBoundingClientRect().bottom
-    ? target : blocks.find(block => block.getBoundingClientRect().bottom > line);
+  const reading = blocks.find(block => block.getBoundingClientRect().bottom > line);
   const before = reading && reading.getBoundingClientRect().top - line;
   if (open) scrollBeforeLarge = {preview:preview.scrollTop, main:main.scrollTop};
   document.body.classList.toggle("large-view", open);
   if (open) {
-    // Reflow can change the height of the content above the visible target or text.
+    // Reflow can change the height of the content above the visible text.
     if (reading) preview.scrollTop += reading.getBoundingClientRect().top - heading.getBoundingClientRect().bottom - before;
   } else {
     if (preview) preview.scrollTop = scrollBeforeLarge.preview;
