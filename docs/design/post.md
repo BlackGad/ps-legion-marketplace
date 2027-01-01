@@ -350,6 +350,7 @@ You:    Give the first one to Stone and delete the other
 
 - Any Guardian can list these letters, also those for others: sender, receiver, first line and reason. It opens the text when the owner asks for it.
 - It finds [finished letters](#looking-back) in the same way.
+- The [dashboard](dashboard.md#in-a-browser) shows these letters with the start of their text, and reads one whole text through `GET /dashboard/letter`. It opens a letter as Inbox does and takes, finishes or changes nothing.
 - It can give a new or taken letter to another Guardian, put a taken letter back, or delete a letter, including a finished one, when the owner asks. Inbox offers the same. The revision covers the state, time taken and receiver. If one changed, Post returns the current state and keeps the action unapplied.
 - Giving a letter to another Guardian makes it information. It keeps its original topic as a possible reply address. Only the Guardian of the same talk topic can reply there, and the topic's delivery settings must still match. A repeat of the first send still gets the [first answer](#looking-back).
 - Giving or putting back a letter restarts its waiting time. The owner's actions also try to wake a session at the receiving address.

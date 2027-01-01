@@ -307,6 +307,15 @@ def test_start_loads_attention_count(monkeypatch: pytest.MonkeyPatch, app: FastA
         checking.result()
 
 
+def test_dashboard_json_reads_letter_text_through_the_inbox(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], app: FastAPI, owner: PostClient) -> None:
+    post: PostServices = app.state.mail
+    send(post, manifest=Manifest(text="First line\r\n" + "w" * 700))  # Its Guardian is gone, so it needs the owner.
+    monkeypatch.setattr("legion.host._post_client.post_http", lambda _timeout: TestClient(app))
+    assert run(["--home", str(owner.home), "dashboard", "--json"]) == 0
+    [letter] = json.loads(capsys.readouterr().out)["data"]["letters"]
+    assert (letter["first_line"], letter["start"], letter["more"]) == ("First line", "First line\n" + "w" * 589, True)
+
+
 @pytest.mark.parametrize("outside", [False, True])
 def test_topic_letter_is_visible_on_pages_and_in_json(
     monkeypatch: pytest.MonkeyPatch,
