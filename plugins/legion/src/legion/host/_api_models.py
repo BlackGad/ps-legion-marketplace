@@ -103,7 +103,7 @@ class ErrorBody(Described):
 
 
 class Ticket(Described):
-    box: str = Field(description="One-use ticket. Open /dashboard/box?page=<ticket> within 30 seconds.", examples=["dt-<64 hex characters>"])
+    box: str = Field(description="One-use ticket. Open `/dashboard/box?page=<ticket>` within 30 seconds.", examples=["dt-<64 hex characters>"])
 
 
 class LetterText(Described):

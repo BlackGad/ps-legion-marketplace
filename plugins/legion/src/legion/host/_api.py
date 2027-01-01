@@ -41,13 +41,13 @@ An **entry** is one piece of work that Legion hands your program to carry out, s
 
 Set up first, in Legion on its computer:
 
-* Open Channels, choose `Connect a channel`, then `Own program`, type a name and connect. Keep what is preset: simple mode and text in both directions.
+* Open Channels, choose `Connect a channel`, then `Own program`, type a name and connect. Keep what is preset: simple mode, text and files to Legion, and text back.
   Legion shows the key and waits for your program.
 * Make the call of step 1. Legion then shows `Connected` and asks `What is it for?`. Choose `Talk with a Guardian` and pick the Guardian.
   If you left that for later: open the channel, then `all messages` under `Used for`, then `Purpose`.
   Until a Guardian is chosen, nobody reads the channel and a letter is answered with `unread`.
 
-The commands are for a Unix-like shell. The address is an example; use the one Legion showed with the key.
+The commands are for a Unix-like shell; on Windows run them in Git Bash, as PowerShell quotes differently. The address is an example; use the one Legion showed with the key.
 
 1. Check the key and see the channel:
 
@@ -65,6 +65,20 @@ The commands are for a Unix-like shell. The address is an example; use the one L
 
    Read `status` in the answer: `accepted` means the Guardian has the letter. With `changed` or `unread` nothing was delivered.
    To repeat a letter that got no answer, send the same `id` and the same `written_at` again.
+
+   A file goes with its size in bytes and its SHA-256, in a form part named like its `part_id`. On macOS write `shasum -a 256` for `sha256sum`.
+
+       printf 'Hello from a file\\n' > notes.txt
+       NOW=$(date +%s)
+       SIZE=$(wc -c < notes.txt | tr -d ' ')
+       DIGEST=$(sha256sum notes.txt | cut -d ' ' -f 1)
+       LETTER="{\\"id\\":\\"notes-$NOW\\",\\"written_at\\":$NOW,
+         \\"manifest\\":{\\"text\\":\\"My notes\\",\\"parts\\":[{\\"part_id\\":\\"f1\\",
+         \\"display_name\\":\\"notes.txt\\",\\"size\\":$SIZE,\\"digest\\":\\"$DIGEST\\"}]}}"
+       curl -H "Authorization: Bearer $KEY" \\
+         -F "metadata=$LETTER;type=application/json" \\
+         -F "f1=@notes.txt" \\
+         http://127.0.0.1:9090/channel/letters
 
 3. A reply is a separate message from the Guardian. It arrives as an entry and may never come.
    To try a delivery without waiting for one, choose `Send a test message` on the channel's page.
@@ -92,6 +106,24 @@ The commands are for a Unix-like shell. The address is an example; use the one L
          http://127.0.0.1:9090/channel/entries/$ENTRY/result
 
    For a `command` or a `reaction` that you carried out, send `{"status":"done"}`.
+
+## A first look at the dashboard
+
+Make a token with the right to read and answer, and set `TOKEN` to it. The commands are for the same shell as above.
+
+1. Read the overview:
+
+       curl -H "Authorization: Bearer $TOKEN" \\
+         http://127.0.0.1:9090/dashboard/view
+
+2. Answer a question. Each entry of `data.needs` that has `answers` has an `id` and a `confirmed` time: set `NEED` and `CONFIRMED` to them. `answer` counts the answers from 0.
+   **The answer is sent in your name.** An answer is a write, so it names its `Origin`: the address you call.
+
+       curl -H "Authorization: Bearer $TOKEN" \\
+         -H "Origin: http://127.0.0.1:9090" \\
+         -H "Content-Type: application/json" \\
+         -d '{"need":"'$NEED'","answer":0,"confirmed":"'$CONFIRMED'"}' \\
+         http://127.0.0.1:9090/dashboard/answer
 
 ## Errors
 
@@ -122,7 +154,7 @@ PartId = Annotated[str, Path(description="ID of the file within the message.", e
 Place = Annotated[
     str,
     Query(
-        description="What to read: nothing for the overview; a project ID; or <project ID>/artifacts, /documents, /goals, /backlog or /history.",
+        description="What to read: nothing for the overview; a project ID; or `<project ID>/artifacts`, `/documents`, `/goals`, `/backlog` or `/history`.",
         examples=[f"{models.SAMPLE_PROJECT}/artifacts"],
     ),
 ]
@@ -384,11 +416,15 @@ BOX = _dashboard(
     },
     token=False,
 )
+_TOO_LONG = {413: "`too_large`: The body is over 64 KiB. Send only the fields that this address describes."}
 PIN = _dashboard(
     "Put a star on an artifact",
     "Sets or removes the star. **For the page only:** the page on the Legion computer sends its own private key. "
     "A dashboard token cannot call this, so Swagger has no Try it out here." + _NEEDS_ORIGIN,
-    {204: _empty("Saved. Repeating it is fine."), **_errors({400: ("invalid",), 403: ("forbidden",), 404: ("missing",), 409: ("conflict",)})},
+    {
+        204: _empty("Saved. Repeating it is fine."),
+        **_errors({400: ("invalid",), 403: ("forbidden",), 404: ("missing",), 409: ("conflict",), 413: ("too_large",)}, _TOO_LONG, {"too_large": "The body is too long."}),
+    },
     token=False,
     requestBody={"description": "Which artifact, and whether it has the star, as JSON."},
     **{"x-legion-page-only": True},
@@ -399,13 +435,14 @@ ANSWER = _dashboard(
     {
         204: _empty("Sent, or the same answer was already sent."),
         **_errors(
-            _TOKEN_ERRORS | {400: ("invalid",), 404: ("missing",), 409: ("conflict",)},
-            {
+            _TOKEN_ERRORS | {400: ("invalid",), 404: ("missing",), 409: ("conflict",), 413: ("too_large",)},
+            _TOO_LONG
+            | {
                 404: "`missing`: The question is gone or changed. Read the view again.",
                 409: "`conflict`: Another answer was sent first. `detail` names it. Nothing more was sent.",
                 503: "`unavailable`: Letters are stopped, the answer could not be saved or the saved tokens cannot be read. Check Legion's status.",
             },
-            {"conflict": "Another answer was sent first. Nothing more was sent. ✓ Done"},
+            {"conflict": "Another answer was sent first. Nothing more was sent. ✓ Done", "too_large": "The body is too long."},
         ),
     },
     requestBody={"description": "Which question, which button and what you saw, as JSON."},
@@ -496,8 +533,8 @@ _RANGE = {
     "in": "header",
     "required": False,
     "schema": {"type": "string"},
-    "description": "One byte range, to continue a broken download.",
-    "examples": {"rest": {"value": "bytes=1024-"}},
+    # No example: Swagger would fill the field with it, and a file shorter than the range answers 416.
+    "description": "One byte range, such as `bytes=1024-`, to continue a broken download. Leave it empty for the whole file.",
 }
 PROGRAM_FILE = _program(
     "Fetch one file of a message",

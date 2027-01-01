@@ -22,6 +22,8 @@ PAGES = {
     "/openapi.json": ("swagger", "redoc"),
 }
 _MEDIA = {".css": "text/css", ".js": "text/javascript"}
+# Another site cannot load these, not even to learn that Legion runs here.
+_HEADERS = NO_STORE | {"Cross-Origin-Resource-Policy": "same-origin"}
 _BACKGROUND = DASHBOARD_COLORS["background"]
 _TEXT = DASHBOARD_COLORS["text"]
 _SURFACE = DASHBOARD_COLORS["selected"]
@@ -30,8 +32,8 @@ _ACCENT = DASHBOARD_COLORS["id"]
 
 # What both policies share. data: holds the empty tab icon and the libraries' own small pictures.
 _POLICY = "default-src 'none'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
-# Swagger also shows a picture, sound or video that "Try it out" fetched, from a blob: address.
-_SWAGGER_POLICY = "{policy}; script-src 'nonce-{nonce}'; style-src 'self' 'nonce-{nonce}'; img-src data: blob:; media-src blob:"
+# Swagger also shows a picture that "Try it out" fetched, from a blob: address.
+_SWAGGER_POLICY = "{policy}; script-src 'nonce-{nonce}'; style-src 'self' 'nonce-{nonce}'; img-src data: blob:"
 # ReDoc writes its styles while it runs and gives them no nonce, so inline styles are open. Its search runs in a
 # worker that it makes from its own text, so workers may start from blob:.
 _REDOC_POLICY = "{policy}; script-src 'nonce-{nonce}'; style-src 'unsafe-inline'; img-src data:; worker-src blob:"
@@ -83,8 +85,9 @@ fetch("/openapi.json").then((answer) => answer.json()).then((description) => {
 _FONT = '"Segoe UI", system-ui, sans-serif'
 _REDOC_OPTIONS = {
     "nativeScrollbars": True,
-    # Samples come open.
+    # Samples come open, and so do nested fields, down to the files of a letter.
     "jsonSamplesExpandLevel": "all",
+    "schemaExpansionLevel": 3,
     "theme": {
         "colors": {
             "primary": {"main": _ACCENT},
@@ -125,7 +128,7 @@ def _page(title: str, style: str, library: str, script: str, policy: str, *, hea
         f'<body><div id="page"></div><script nonce="{nonce}" src="{library}"></script><script nonce="{nonce}">{script}</script>'
     )
     # same-origin, not no-referrer: with no-referrer the browser would send "Origin: null" with a POST from the page.
-    headers = NO_STORE | {"Content-Security-Policy": policy.format(policy=_POLICY, nonce=nonce), "Referrer-Policy": "same-origin"}
+    headers = _HEADERS | {"Content-Security-Policy": policy.format(policy=_POLICY, nonce=nonce), "Referrer-Policy": "same-origin"}
     return HTMLResponse(body, headers=headers)
 
 
@@ -161,10 +164,10 @@ class DocsDoor:
 
     def description(self, request: Request) -> JSONResponse:
         self.require(request)
-        return JSONResponse(request.app.openapi(), headers=NO_STORE)
+        return JSONResponse(request.app.openapi(), headers=_HEADERS)
 
     def library(self, request: Request) -> Response:
         self.require(request)
         name = request.url.path.rsplit("/", 1)[1]
         data = ASSETS.joinpath(name).read_bytes()  # file-ok: Legion's own package
-        return Response(data, media_type=_MEDIA[Path(name).suffix], headers=NO_STORE | {"X-Content-Type-Options": "nosniff"})
+        return Response(data, media_type=_MEDIA[Path(name).suffix], headers=_HEADERS | {"X-Content-Type-Options": "nosniff"})

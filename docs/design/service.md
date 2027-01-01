@@ -7,7 +7,7 @@ The Legion service is a small background program per user and Legion home. It ho
 | Command | Result |
 | --- | --- |
 | `python -m legion.host run` | Runs the host in this terminal until it is stopped. A second copy for the same home refuses with a plain message and exit code 1. A taken or blocked port reports the error in the terminal and service log, then exits 0 so login managers leave the service stopped |
-| `legion swagger`, `legion redoc` | Opens [the API page](#the-api-pages) in the browser. With the service stopped it says what `legion dashboard` says and starts nothing |
+| `legion swagger`, `legion redoc` | Opens [the API page](#the-api-pages) in the browser. With the service stopped it says that the page needs the service, with the command that starts it, and starts nothing |
 | `legion service status` | Reports the running host, start time, version, process and Post availability, or the saved port error when it is stopped. Exit code 0 when it answers, 1 when it is stopped, 2 when status cannot be confirmed |
 | `legion service register` | Configures start at login and starts the service. Exit code 11 when login start is unavailable and 2 for registration failures |
 | `legion service stop` | Asks it to stop, cancels any pending login restart and confirms shutdown. If the host was already down, it prints `skip: Legion service (already stopped, any pending restart is cancelled)` with a login entry or `skip: Legion service (already stopped)` without one. Exit code 2 if it cannot confirm the stop |
@@ -60,7 +60,7 @@ If you unregister the service, the next install or update registers it again. Fo
 
 The `/dashboard` and `/channel` addresses are described: `app.openapi()` is the one home of their fields, answers and errors, and `/openapi.json` publishes it to this computer while [a page](#the-api-pages) is on. [`_api.py`](../../plugins/legion/src/legion/host/_api.py) holds its words. Every other route is left out with `include_in_schema=False`, and a test fails when a route is neither shown nor hidden, or a shown field, answer or error lacks a text or an example. Errors on the described addresses have one form, `{"code", "detail"}`, the form Post uses. The guide in the description is a newcomer's path from set-up to a delivery, and a test follows it. The view's answer is described by fields only where a developer needs them (questions, letters, projects, artifact and document rows); the rest is for the page's drawing. The pin operation carries `x-legion-page-only`. Two answers keep their own: a used box ticket is a short HTML page, and an unservable file range is an empty 416. Legion's own routes refuse a wrong key or origin with an empty 403.
 
-Requests with another `Host` can reach the routes below. They need a single `Host`. GET requests need no `Origin`. Tunnels and proxies preserve the browser's `Host`. Legion ignores forwarding headers.
+Requests with another `Host` can reach the routes below. They need a single `Host`. GET requests need no `Origin`. A tunnel or proxy must pass the original `Host` on, because a rewritten `Host` makes other devices look like this computer. Legion ignores forwarding headers.
 
 | Path | What it needs |
 | --- | --- |
@@ -70,7 +70,7 @@ Requests with another `Host` can reach the routes below. They need a single `Hos
 | `/dashboard/box` | One valid ticket with the issuing token still valid |
 | `POST /dashboard/answer` | A valid bearer token with `read and answer`, and one `Origin` equal to `http://` or `https://` plus `Host` |
 
-Both token rights give the same read access. The first authorized read connects the token, including a busy 202. The service checks reads again at response time. For an answer it checks the token again after reading the body, just before sending to Post. A read-only token gets 403. Missing, malformed or rejected tokens get 401. A store failure while checking a well-formed token gives 503 with `Legion-Token-Store: unavailable`. A box that cannot be authorized gives the same 403 page as a used address. On the service's own address a dashboard token opens the same addresses with the same rights and the same `Origin` rule, so Swagger can use it. The view key keeps working there. A box ticket that a token got there opens there, while a ticket issued for another address does not. Every other route stays closed to tokens.
+Both token rights give the same read access. The first authorized read connects the token, including a busy 202. The service checks reads again at response time. For an answer it checks the token again after reading the body, just before sending to Post. A read-only token gets 403. Missing, malformed or rejected tokens get 401. A store failure while checking a well-formed token gives 503 with `Legion-Token-Store: unavailable`. `POST /dashboard/answer` and `POST /dashboard/pin` refuse a body over 64 KiB with 413 while it arrives; no other dashboard address reads a body. A box that cannot be authorized gives the same 403 page as a used address. On the service's own address a dashboard token opens the same addresses with the same rights and the same `Origin` rule, so Swagger can use it. The view key keeps working there. A box ticket that a token got there opens there, while a ticket issued for another address does not. Every other route stays closed to tokens.
 
 ## The API pages
 
@@ -84,7 +84,7 @@ Both pages start from `default-src 'none'; connect-src 'self'; base-uri 'none'; 
 | --- | --- | --- |
 | Both | `img-src data:` | The empty tab icon and the libraries' own small pictures |
 | Swagger | `style-src 'self'` | Its stylesheet is a file of the service |
-| Swagger | `img-src blob:`, `media-src blob:` | Showing a picture, sound or video that Try it out fetched |
+| Swagger | `img-src blob:` | Showing a picture that Try it out fetched |
 | ReDoc | `style-src 'unsafe-inline'` | It writes styles while it runs and offers no way to give them a nonce |
 | ReDoc | `worker-src blob:` | Its search runs in a worker made from its own text |
 

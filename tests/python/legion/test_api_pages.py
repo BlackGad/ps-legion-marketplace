@@ -1,4 +1,5 @@
 # Swagger, ReDoc and the description: who reads them, what their switches do, and what the keys open on the service's own address.
+import asyncio
 import json
 import re
 from collections.abc import Iterator
@@ -24,7 +25,8 @@ from legion.services.stores import Stores
 from missing_safe import MissingSafe
 from post_fixtures import open_test_app, open_test_post
 from pydantic import SecretStr
-from test_post_door import answer_view, save_question
+from starlette.types import ASGIApp, Message, Scope
+from test_post_door import answer_view, browser_view_key, save_question
 
 SWAGGER = ("/swagger", "/swagger/swagger-ui.css", "/swagger/swagger-ui-bundle.js")
 REDOC = ("/redoc", "/redoc/redoc.standalone.js")
@@ -180,13 +182,13 @@ def test_a_command_opens_the_page_of_the_running_service(tmp_path: Path, monkeyp
 
 
 @pytest.mark.parametrize("command", ["swagger", "redoc"])
-def test_a_command_says_what_dashboard_says_when_the_service_is_stopped(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, opened: Mock, capsys: pytest.CaptureFixture[str], command: str) -> None:
+def test_a_command_says_how_to_start_the_service_when_it_is_stopped(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, opened: Mock, capsys: pytest.CaptureFixture[str], command: str) -> None:
     register = Mock()
     monkeypatch.setattr(HostCommands, "register", register)
     assert run(["--home", str(tmp_path), "dashboard"]) == 1
     said = capsys.readouterr().err.splitlines()[0]
     assert run(["--home", str(tmp_path), command]) == 1
-    assert capsys.readouterr().err.splitlines() == [said]
+    assert capsys.readouterr().err.splitlines() == [said.replace("The dashboard needs", "This page needs")]
     register.assert_not_called()
     opened.assert_not_called()
 
@@ -202,3 +204,40 @@ def test_a_command_for_a_switched_off_page_says_where_to_turn_it_on(
     assert f"Options → Service → {title}" in capsys.readouterr().err
     page_url.assert_not_called()
     opened.assert_not_called()
+
+
+def send_without_end(app: ASGIApp, path: str, headers: dict[str, str]) -> tuple[int, dict]:
+    # A chunked body that never finishes. The test client would read it to its end first, so the app is called directly.
+    sent: list[Message] = []
+    chunks = 0
+
+    async def receive() -> Message:
+        nonlocal chunks
+        chunks += 1
+        assert chunks < 100, "the service still reads"
+        return {"type": "http.request", "body": b"x" * 16384, "more_body": True}
+
+    async def send(message: Message) -> None:
+        sent.append(message)
+
+    scope: Scope = {"type": "http", "asgi": {"version": "3.0"}, "http_version": "1.1", "method": "POST", "scheme": "http", "path": path, "query_string": b"", "root_path": ""}
+    scope["headers"] = [(name.lower().encode(), value.encode()) for name, value in headers.items()]
+
+    async def call() -> None:
+        await app(scope, receive, send)
+
+    asyncio.run(call())
+    return sent[0]["status"], json.loads(b"".join(message.get("body", b"") for message in sent[1:]))
+
+
+@pytest.mark.parametrize(("path", "key"), [("/dashboard/answer", "token"), ("/dashboard/answer", "view"), ("/dashboard/pin", "view")])
+def test_a_body_that_does_not_end_is_refused_while_it_arrives(tmp_path: Path, browser: TestClient, state: ServiceState, own: dict[str, str], path: str, key: str) -> None:
+    text = TokenStore(tmp_path).create("Tablet", "read and answer").text if key == "token" else browser_view_key(browser, {"Authorization": state.authorization})
+    status, body = send_without_end(browser.app, path, bearer(text) | own | {"Host": state.address, "Content-Type": "application/json"})
+    assert (status, body["code"]) == (413, "too_large")
+
+
+def test_the_pages_are_not_handed_to_another_site(browser: TestClient) -> None:
+    for address in ADDRESSES:
+        assert browser.get(address).headers["cross-origin-resource-policy"] == "same-origin", address
+    assert "media-src" not in browser.get("/swagger").headers["content-security-policy"]
