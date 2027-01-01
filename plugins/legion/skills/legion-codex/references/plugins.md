@@ -11,6 +11,6 @@ codex plugin marketplace add BlackGad/ps-legion-marketplace --ref stable
 codex plugin add legion@ps-legion-marketplace
 ```
 
-Plugin hooks run only after trust. Start `legion run --account <id> --` and run `/hooks`. After an update, use `/hooks` if Codex asks you to review the Legion hooks again.
+Plugin hooks run only after trust. Start `legion run --account <id> --` and run `/hooks`. After an update, use `/hooks` if Codex asks you to review the Legion hooks again. In the Codex app, hooks are approved under **Settings → Hooks**. The app skips hooks that wait for review and shows no message in the chat, so check there after an update.
 
 Codex loads `hooks/codex-hooks.json` from its plugin manifest.
