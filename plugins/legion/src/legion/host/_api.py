@@ -1,8 +1,8 @@
 # The words of the service description. Each constant below is passed to one route, so app.openapi() holds
 # every address, field, answer and error. The service publishes none of it.
-from typing import Any
+from typing import Annotated, Any
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Path, Query
 from fastapi.openapi.utils import get_openapi
 from pydantic.json_schema import models_json_schema
 
@@ -36,34 +36,60 @@ On `/channel` only the service's own origin is accepted besides, for the Swagger
 
 ## A first program
 
-The address is the one Legion showed with the key, for example `127.0.0.1:9090`.
+A **Guardian** is an AI assistant that Legion runs for you; it is who receives your program's letters.
+An **entry** is one piece of work that Legion hands your program to carry out, such as a message to deliver.
+
+Set up first, in Legion on its computer:
+
+* Open Channels, choose `Connect a channel`, then `Own program`, type a name and connect. Keep what is preset: simple mode and text in both directions.
+  Legion shows the key and waits for your program.
+* Make the call of step 1. Legion then shows `Connected` and asks `What is it for?`. Choose `Talk with a Guardian` and pick the Guardian.
+  If you left that for later: open the channel, then `all messages` under `Used for`, then `Purpose`.
+  Until a Guardian is chosen, nobody reads the channel and a letter is answered with `unread`.
+
+The commands are for a Unix-like shell. The address is an example; use the one Legion showed with the key.
 
 1. Check the key and see the channel:
 
        curl -H "Authorization: Bearer $KEY" http://127.0.0.1:9090/channel
 
-2. Bring a letter. `written_at` is the time now in seconds since 1970. Leave `topic` out when the channel's mode is `simple`.
+2. Bring a letter. Each new letter needs a new `id` and `written_at`, the time now in seconds since 1970. Leave `topic` out when the channel's mode is `simple`.
 
+       NOW=$(date +%s)
        curl -H "Authorization: Bearer $KEY" http://127.0.0.1:9090/channel/letters \\
-         -F 'metadata={"id":"hello-1","written_at":1777000000,"manifest":{"text":"Hello"}};type=application/json'
+         -F "metadata={\\"id\\":\\"hello-$NOW\\",\\"written_at\\":$NOW,\\"manifest\\":{\\"text\\":\\"Hello\\"}};type=application/json"
 
-3. Follow events. Each one is the ID of a new entry. This call never ends, so read it line by line, or ask `/channel/entries` from time to time instead.
+   Read `status` in the answer: `accepted` means the Guardian has the letter. With `changed` or `unread` nothing was delivered.
+   To repeat a letter that got no answer, send the same `id` and the same `written_at` again.
+
+3. A reply is a separate message from the Guardian. It arrives as an entry and may never come.
+   To try a delivery without waiting for one, choose `Send a test message` on the channel's page.
+
+4. Find what waits for delivery. Take the `id` of an entry and set `ENTRY` to it:
+
+       curl -H "Authorization: Bearer $KEY" http://127.0.0.1:9090/channel/entries
+
+   To hear of new entries at once, follow events instead. Each line `data: "..."` holds an entry ID. This call never ends.
 
        curl -N -H "Authorization: Bearer $KEY" http://127.0.0.1:9090/channel/events
 
-4. Fetch an entry:
+5. Fetch the entry and look at its `kind`:
 
-       curl -H "Authorization: Bearer $KEY" http://127.0.0.1:9090/channel/entries/e43
+       curl -H "Authorization: Bearer $KEY" http://127.0.0.1:9090/channel/entries/$ENTRY
 
-5. Deliver it your way, then report the result:
+6. Deliver it your way, then report the result. For a `message` set `SENT` to the ID that your provider gave to the message you sent:
 
        curl -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" \\
-         -d '{"status":"arrived","message_ids":["m812"]}' http://127.0.0.1:9090/channel/entries/e43/result
+         -d '{"status":"arrived","message_ids":["'$SENT'"]}' http://127.0.0.1:9090/channel/entries/$ENTRY/result
+
+   For a `command` or a `reaction` that you carried out, send `{"status":"done"}`.
 
 ## Errors
 
-Every error is `{"code": "...", "detail": "..."}` with a fitting status. Decide by the status and `code`. `detail` is for a person.
+Every error answer described here is `{"code": "...", "detail": "..."}` with a fitting status. Decide by the status and `code`. `detail` is for a person.
 Two answers differ: a used or late ticket on `/dashboard/box` is a short HTML page, and a file range that cannot be served is an empty 416.
+
+Repeat the same call later after 429, 500, 503, 507 or a lost connection. After 400, 401, 403, 404, 409, 413 or 415 the same call fails again: change what the error names first.
 """
 
 _TAGS = [
@@ -80,6 +106,18 @@ _SECURITY_SCHEMES = {
     "Your program": {"type": "http", "scheme": "bearer", "description": "The key of your program's channel, ps-..., from Channels in Legion."},
 }
 
+_LETTER_ID = "hello-1"
+_LETTER = {"id": _LETTER_ID, "written_at": 1777000000, "manifest": {"text": "Hello"}}
+EntryId = Annotated[str, Path(description="ID of the entry.", examples=[models.SAMPLE_ENTRY])]
+PartId = Annotated[str, Path(description="ID of the file within the message.", examples=[models.SAMPLE_PART])]
+Place = Annotated[
+    str,
+    Query(
+        description="What to read: nothing for the overview; a project ID; or <project ID>/artifacts, /documents, /goals, /backlog or /history.",
+        examples=[f"{models.SAMPLE_PROJECT}/artifacts"],
+    ),
+]
+
 _DIGEST = "3a6eb0790f39ac87c94f3856b2dd2c5d110e6811602261a9a923d3bb23adc8b7"
 
 # Meanings and examples of fields in models that other parts of Legion own.
@@ -90,23 +128,23 @@ _FIELDS: dict[str, dict[str, tuple[str, object]]] = {
         "answer": ("Text to show to whoever wrote the message, when there is something to say.", "River is not open. Your message waits."),
     },
     "ProgramMessage": {
-        "id": ("Your own ID of the message. The same ID and content again is recognised and not delivered twice.", "hello-1"),
+        "id": ("Your own ID of the message. The same ID and content again is recognised and not delivered twice.", _LETTER_ID),
         "topic": ("Topic ID from GET /channel. Leave it out in simple mode and for the part outside the topics.", "t7"),
         "sender": ("Who wrote it, when not the owner. Leave it out only for the owner. null means you do not know.", "Alex"),
         "forwarded": ("true for text passed on from somebody else.", False),
         "written_at": ("When it was written, in seconds since 1970. Not more than a minute ahead of now.", 1777000000),
-        "answers": ("Your ID of the message that this one replies to.", "m812"),
-        "edits": ("For a new version of a message: your ID of the original.", "hello-1"),
+        "answers": ("Your ID of the message that this one replies to.", models.SAMPLE_SENT),
+        "edits": ("For a new version of a message: your ID of the original.", _LETTER_ID),
         "informational": ("true for a message that only informs, such as a sticker written as text.", False),
         "menu": ("The menu command that the user chose.", "status"),
         "manifest": ("The text and the list of files.", {"text": "Hello", "parts": []}),
     },
     "Manifest": {
         "text": ("Text of the message. May be empty when there are files.", "Hello"),
-        "parts": ("The files that follow in the same form.", [{"part_id": "f1", "display_name": "page.png", "size": 4, "digest": _DIGEST}]),
+        "parts": ("The files that follow in the same form.", [{"part_id": models.SAMPLE_PART, "display_name": "page.png", "size": 4, "digest": _DIGEST}]),
     },
     "Part": {
-        "part_id": ("Your name for the file. The form field that carries its bytes has the same name.", "f1"),
+        "part_id": ("Your name for the file. The form field that carries its bytes has the same name.", models.SAMPLE_PART),
         "display_name": ("File name to show.", "page.png"),
         "size": ("Size in bytes.", 4),
         "type": ("Media type.", "image/png"),
@@ -114,7 +152,7 @@ _FIELDS: dict[str, dict[str, tuple[str, object]]] = {
         "digest": ("SHA-256 of the bytes, in lower-case hex.", _DIGEST),
     },
     "OwnerEmoji": {
-        "message": ("Your ID of the delivered message.", "m812"),
+        "message": ("Your ID of the delivered message.", models.SAMPLE_SENT),
         "topic": ("Topic of that message, when its ID alone is not clear. null is the part outside the topics.", "t7"),
         "emoji": ("The emoji, or null to take it off.", "👍"),
         "writer": ("For a program of your own: leave it out.", None),
@@ -125,7 +163,7 @@ _FIELDS: dict[str, dict[str, tuple[str, object]]] = {
             "What happened. For a message: arrived, retry, unconfirmed (may have arrived) or failed. For a command or emoji: done, retry or failed.",
             "arrived",
         ),
-        "message_ids": ("Your IDs of the messages you sent for it. Only for a message that arrived, may have arrived or failed.", ["m812"]),
+        "message_ids": ("Your IDs of the messages you sent for it. Only for a message that arrived, may have arrived or failed.", [models.SAMPLE_SENT]),
         "retry_at": ("With retry: when to offer it again, in seconds since 1970. Without it Legion chooses.", 1777000060),
         "topic_id": ("With done on a topic_add command: your ID of the new topic.", "thread-12"),
         "reason": ("With failed: why.", "unsupported"),
@@ -175,7 +213,10 @@ _FAILURES = {
     # code: (cause and what to do, example words)
     "invalid": ("A field is missing or wrong. Send what this address describes.", "Send the fields that this address describes."),
     "unauthorized": ("The key or token is missing, unknown, replaced or withdrawn. Use a current one.", "Use a dashboard token that is still valid."),
-    "forbidden": ("This key may not do this, or the Host or Origin header is not accepted. Check the address, the headers and what the key may do.", "This call is not accepted from here."),
+    "forbidden": (
+        "This key may not do this, or the Host or Origin header is not accepted. Check the address, the headers and what the key may do.",
+        "This call is not accepted from here or with this key.",
+    ),
     "missing": ("Nothing is at this address any more. Read the list again.", "Nothing is at this address."),
     "conflict": ("Something else happened first. Read again before you repeat.", "The pin could not be saved."),
     "too_large": ("The file is too large to show. Open it on the computer.", "This text is too large to show here."),
@@ -188,11 +229,11 @@ _FAILURES = {
 }
 
 
-def _errors(statuses: dict[int, tuple[str, ...]], causes: dict[int, str] | None = None) -> dict[int | str, Spec]:
+def _errors(statuses: dict[int, tuple[str, ...]], causes: dict[int, str] | None = None, details: dict[str, str] | None = None) -> dict[int | str, Spec]:
     answers: dict[int | str, Spec] = {}
     for status, codes in sorted(statuses.items()):
         cause = (causes or {}).get(status) or " ".join(f"`{code}`: {_FAILURES[code][0]}" for code in codes)
-        examples = {code: {"value": {"code": code, "detail": _FAILURES[code][1]}} for code in codes}
+        examples = {code: {"value": {"code": code, "detail": (details or {}).get(code, _FAILURES[code][1])}} for code in codes}
         answers[status] = {"model": models.ErrorBody, "description": cause, "content": {"application/json": {"examples": examples}}}
     return answers
 
@@ -217,9 +258,19 @@ def _dashboard(summary: str, description: str, responses: dict[int | str, Any], 
     return _route("Dashboard", [{"Dashboard": []}] if token else [], summary, description, responses, **extra)
 
 
-def _program(summary: str, description: str, responses: dict[int | str, Any], *, codes: dict[int, tuple[str, ...]] | None = None, **extra: Any) -> Spec:
+def _program(
+    summary: str,
+    description: str,
+    responses: dict[int | str, Any],
+    *,
+    codes: dict[int, tuple[str, ...]] | None = None,
+    causes: dict[int, str] | None = None,
+    details: dict[str, str] | None = None,
+    **extra: Any,
+) -> Spec:
     statuses = {401: ("unauthorized",), 403: ("forbidden",), 503: ("unavailable",)} | (codes or {})
-    responses = responses | _errors(statuses)
+    causes = {401: "`unauthorized`: The program key is missing, unknown or replaced. Use the current key of the channel."} | (causes or {})
+    responses = responses | _errors(statuses, causes, {"unauthorized": "Use the current program key"} | (details or {}))
     return _route("Your program", [{"Your program": []}], summary, description, responses, **extra)
 
 
@@ -245,9 +296,15 @@ PAGE = _dashboard(
 )
 VIEW = _dashboard(
     "Read what the dashboard shows",
-    "Everything the page shows for one place. Call it again every few seconds to stay current; the header `Dashboard-Read-Ms` says how long the reading took.",
+    (
+        "Everything the page shows for one place. Call it again every few seconds to stay current; the header `Dashboard-Read-Ms` says how long the reading took. "
+        "Without `place` it gives the overview: `data.projects` with their `id`, `data.needs` and `data.letters`. "
+        "The `id` of a letter gives its whole text at `/dashboard/letter`. "
+        "With `place=<project id>/artifacts` it adds `display.artifacts`, with `place=<project id>/documents` it adds `display.documents`. "
+        "Each file in their rows has an `address`: give it to `/dashboard/file`."
+    ),
     {
-        200: _json("What Legion knows now.", {"ok": True, "data": {"needs": []}, "display": {"answers": {}}}, models.View),
+        200: _json("What Legion knows now.", {"ok": True, "data": models.SAMPLE_DATA, "display": models.SAMPLE_DISPLAY}, models.View),
         202: _empty("An earlier reading still runs. Ask again shortly."),
         **_errors(_TOKEN_ERRORS | {400: ("invalid",), 404: ("missing",), 500: ("failed",)}),
     },
@@ -270,13 +327,26 @@ FILE = _dashboard(
             "content": {
                 "application/json": {
                     "schema": {"anyOf": [_ref("FileText"), _ref("Ticket")]},
-                    "examples": {"text": {"value": {"parts": [{"kind": "text", "text": "Release notes"}]}}, "page": {"value": _TICKET}},
+                    "examples": {"text": {"value": {"parts": models.SAMPLE_PARTS}}, "page": {"value": _TICKET}},
                 },
                 **_bytes("", "image/*", "audio/*", "video/*")["content"],
             },
         },
         **_errors(
             _TOKEN_ERRORS | {400: ("invalid",), 404: ("missing",), 413: ("too_large",), 415: ("not_text",)}, {503: "`unavailable`: The file, or the saved tokens, could not be read. Try again."}
+        ),
+    },
+)
+LETTER_FAILED = "Could not read this letter. Try again."
+LETTER = _dashboard(
+    "Read one letter whole",
+    "The whole text of one letter that the view lists. Reading takes, finishes and changes nothing.",
+    {
+        200: _json("The text.", {"text": models.SAMPLE_LETTER_TEXT}, models.LetterText),
+        **_errors(
+            _TOKEN_ERRORS | {400: ("invalid",), 404: ("missing",)},
+            {404: "`missing`: The letter is not listed or is gone. Read the view again.", 503: "`unavailable`: The letter, or the saved tokens, could not be read. Try again."},
+            {"unavailable": LETTER_FAILED},
         ),
     },
 )
@@ -307,10 +377,11 @@ BOX = _dashboard(
 )
 PIN = _dashboard(
     "Put a star on an artifact",
-    "Sets or removes the star. Only the dashboard page on the Legion computer can call it; a dashboard token cannot." + _NEEDS_ORIGIN,
+    "Sets or removes the star. **For the page only:** the page on the Legion computer sends its own private key. A dashboard token cannot call this." + _NEEDS_ORIGIN,
     {204: _empty("Saved. Repeating it is fine."), **_errors({400: ("invalid",), 403: ("forbidden",), 404: ("missing",), 409: ("conflict",)})},
     token=False,
     requestBody={"description": "Which artifact, and whether it has the star, as JSON."},
+    **{"x-legion-page-only": True},
 )
 ANSWER = _dashboard(
     "Answer a question",
@@ -324,6 +395,7 @@ ANSWER = _dashboard(
                 409: "`conflict`: Another answer was sent first. `detail` names it. Nothing more was sent.",
                 503: "`unavailable`: Letters are stopped, the answer could not be saved or the saved tokens cannot be read. Check Legion's status.",
             },
+            {"conflict": "Another answer was sent first. Nothing more was sent. ✓ Done"},
         ),
     },
     requestBody={"description": "Which question, which button and what you saw, as JSON."},
@@ -335,13 +407,13 @@ def _sent(example: dict[str, object]) -> Spec:
     return {"openapi_examples": {"one": {"value": example}}}
 
 
-PIN_BODY = _sent({"place": "my-project/artifacts/release-notes", "pinned": True})
-ANSWER_BODY = _sent({"need": "river:0123456789ab", "answer": 0, "confirmed": "2026-05-04T10:15:00+00:00"})
+PIN_BODY = _sent({"place": models.SAMPLE_ARTIFACT, "pinned": True})
+ANSWER_BODY = _sent({"need": models.SAMPLE_NEED["id"], "answer": 0, "confirmed": models.SAMPLE_TIME})
 
 # Your program.
 
-_ENTRY = {"id": "e43", "kind": "message", "topic": "t7"}
-_FULL_ENTRY = _ENTRY | {"text": "The new page", "files": [{"id": "f1", "name": "page.png", "type": "image/png", "size": 48211}]}
+_ENTRY = {"id": models.SAMPLE_ENTRY, "kind": "message", "topic": "t7"}
+_FULL_ENTRY = _ENTRY | {"text": "The new page", "files": [models.SAMPLE_ENTRY_FILE]}
 
 STATE = _program(
     "Check the key and see the channel",
@@ -349,20 +421,24 @@ STATE = _program(
     {
         200: _json(
             "The channel.",
-            {"id": "quill", "mode": "simple", "capabilities": {"toLegion": ["text"], "fromLegion": ["text"], "modes": ["simple"]}, "topics": [{"id": "t7", "name": "releases"}]},
+            {"id": "quill", "mode": "topics", "capabilities": {"toLegion": ["text"], "fromLegion": ["text"], "modes": ["simple", "topics"]}, "topics": [{"id": "t7", "name": "releases"}]},
             models.ChannelState,
         )
     },
     codes={404: ("missing",)},
+    causes={404: "`missing`: The channel is gone."},
 )
 BRING = _program(
     "Bring a letter",
     (
         "Hands one message with all its files to Legion, as one multipart form. Call it for each message that your user writes. It reaches a Guardian. "
-        "On a failure send the whole form again with the same `id`."
+        "Read `status` in the answer: only `accepted` means delivered. "
+        "After 429, 503, 507 or a lost connection send the same form again, with the same `id` and `written_at`. Other errors stay until you change the letter or the channel."
     ),
     {200: _json("What Legion did with it.", {"status": "accepted", "letter_id": "letter-1"})},
     codes={400: ("invalid",), 404: ("missing",), 409: ("conflict",), 429: ("rate", "backlog"), 507: ("full",)},
+    causes={404: "`missing`: The channel is gone.", 409: "`conflict`: This `id` already names a different letter. Give a new letter a new `id`."},
+    details={"conflict": "This message ID already names a different letter"},
     requestBody=_body(
         "The first part is `metadata`, without a file name. After it comes one part for each file, named by its `part_id`, with a file name.",
         "multipart/form-data",
@@ -373,12 +449,12 @@ BRING = _program(
                 "metadata": {
                     "$ref": "#/components/schemas/ProgramMessage",
                     "description": "The message as JSON.",
-                    "examples": [{"id": "hello-1", "written_at": 1777000000, "manifest": {"text": "Hello"}}],
+                    "examples": [_LETTER],
                 }
             },
             "additionalProperties": {"type": "string", "format": "binary"},
         },
-        {"metadata": {"id": "hello-1", "written_at": 1777000000, "manifest": {"text": "Hello"}}},
+        {"metadata": _LETTER},
         encoding={"metadata": {"contentType": "application/json"}},
     ),
 )
@@ -387,7 +463,7 @@ EMOJI = _program(
     "Your user put an emoji on a message of a Guardian, or took it off. It wakes nobody and approves nothing. The channel needs `emojis` under `toLegion`; a message Legion does not know is ignored.",
     {204: _empty("Noted or ignored.")},
     codes={400: ("invalid",), 404: ("missing",), 507: ("full",)},
-    requestBody=_body("The emoji, as JSON.", "application/json", _ref("OwnerEmoji"), {"message": "m812", "emoji": "👍"}),
+    requestBody=_body("The emoji, as JSON.", "application/json", _ref("OwnerEmoji"), {"message": models.SAMPLE_SENT, "emoji": "👍"}),
 )
 READY = _program(
     "List what waits for delivery",
@@ -435,7 +511,7 @@ ZIP = _program(
             "required": False,
             "schema": {"type": "array", "items": {"type": "string"}},
             "description": "ID of a file to include. Repeat it for several; leave it out for all.",
-            "examples": {"two": {"value": ["f1", "f2"]}},
+            "examples": {"two": {"value": [models.SAMPLE_PART, "f2"]}},
         }
     ],
 )
@@ -444,7 +520,7 @@ RESULT = _program(
     "Call it after you tried to deliver an entry. It settles the entry: a Guardian sees a failed or unconfirmed one. Without a result the entry is offered again.",
     {204: _empty("Noted. A repeat is fine.")},
     codes={400: ("invalid",), 507: ("full",)},
-    requestBody=_body("The result, as JSON.", "application/json", _ref("Result"), {"status": "arrived", "message_ids": ["m812"]}),
+    requestBody=_body("The result, as JSON.", "application/json", _ref("Result"), {"status": "arrived", "message_ids": [models.SAMPLE_SENT]}),
 )
 EVENTS = _program(
     "Follow new entries",
@@ -455,16 +531,10 @@ EVENTS = _program(
     {
         200: {
             "description": "A server-sent event stream. Each `data` line is one entry ID as a JSON string. The stream ends only when the service stops or the key is replaced.",
-            "content": {"text/event-stream": {"schema": {"type": "string"}, "example": 'data: "e43"\n\n'}},
+            "content": {"text/event-stream": {"schema": {"type": "string"}, "example": f'data: "{models.SAMPLE_ENTRY}"\n\n'}},
         }
     },
 )
-
-# Path fields, by name.
-_PATH_FIELDS = {
-    "entry": ("ID of the entry.", "e43"),
-    "part": ("ID of the file within the message.", "f1"),
-}
 
 
 def describe(app: FastAPI, version: str) -> None:
@@ -487,10 +557,6 @@ def describe(app: FastAPI, version: str) -> None:
             for operation in path.values():
                 # A wrong field is a 400 in the one error form, which each route declares itself.
                 operation["responses"].pop("422", None)
-                for parameter in operation.get("parameters", []):
-                    if parameter["in"] == "path":
-                        parameter["description"], example = _PATH_FIELDS[parameter["name"]]
-                        parameter["examples"] = {"one": {"value": example}}
         for name in ("HTTPValidationError", "ValidationError"):
             schemas.pop(name, None)
         return schema

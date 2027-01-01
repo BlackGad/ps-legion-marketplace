@@ -32,6 +32,14 @@ def open_browser(url: str) -> bool:
         return False
 
 
+def dashboard_letter_text(home: Path, letter_id: str) -> str:
+    from legion.host._post_client import PostClient, post_http
+    from legion.services.post.letters import InboxLetter, InboxRequest
+
+    with post_http(2) as http:
+        return PostClient(http, home).inbox(InboxRequest(action="open", letter_id=letter_id), InboxLetter).manifest.text
+
+
 @click.command("dashboard", help="Open the live dashboard in your default browser.")
 @click.option("--by", type=click.Choice(["guardian", "project"]), default="project", help="Group the work by project or by Guardian.")
 @click.option("--project", type=click.Path(path_type=Path), help="Show one project, given by its folder.")
@@ -72,4 +80,5 @@ def dashboard(context: click.Context, by: "DashboardGroup", project: Path | None
             raise click.ClickException(f"{BROWSER_FAILED} {fallback}")
         return
     letters = partial(dashboard_letters, stores.home)
-    show_report(context, DashboardReport(stores, letters, by=by, project=project), as_json, no_color, width, as_html=as_html)
+    text = partial(dashboard_letter_text, stores.home) if as_json else None
+    show_report(context, DashboardReport(stores, letters, by=by, project=project, text=text), as_json, no_color, width, as_html=as_html)

@@ -108,7 +108,7 @@ class ProgramDoor:
         entries = await self.work(partial(self.queue.ready, self.grant(request).channel))
         return [entry_view(item) for item in entries]
 
-    async def fetch(self, request: Request, entry: str) -> dict[str, object]:
+    async def fetch(self, request: Request, entry: _api.EntryId) -> dict[str, object]:
         channel = self.grant(request).channel
 
         def data() -> dict[str, object]:
@@ -119,10 +119,10 @@ class ProgramDoor:
 
         return await self.work(data)
 
-    async def file(self, request: Request, entry: str, part: str) -> PostFile:
+    async def file(self, request: Request, entry: _api.EntryId, part: _api.PartId) -> PostFile:
         return await stream_file(request, self.work, lambda: self.delivery.attachment(self.grant(request).channel, entry, part), use_part_type=True)
 
-    async def zip(self, request: Request, entry: str) -> StreamingResponse:
+    async def zip(self, request: Request, entry: _api.EntryId) -> StreamingResponse:
         channel = self.grant(request).channel
         pack = await self.work(partial(self.delivery.pack, channel, entry))
         selected = set(request.query_params.getlist("file"))
@@ -131,7 +131,7 @@ class ProgramDoor:
         parts = {index: part for index, part in enumerate(pack.manifest.parts) if not selected or part.part_id in selected}
         return PostZip(parts, pack.open_part, self.work)
 
-    async def result(self, request: Request, entry: str) -> Response:
+    async def result(self, request: Request, entry: _api.EntryId) -> Response:
         grant = self.grant(request)
         result = await read_post_data(request, Result)
         await self.work(partial(self.delivery.record, grant.channel, entry, result, grant=grant))

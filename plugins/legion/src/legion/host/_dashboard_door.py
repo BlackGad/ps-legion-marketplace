@@ -16,7 +16,9 @@ from typing import Annotated, cast
 
 from fastapi import (
     Body,
+    Depends,
     FastAPI,
+    HTTPException,
     Query,
     Request,
 )
@@ -30,6 +32,7 @@ from legion.host._api_models import (
     AnswerBody,
     BoxQuery,
     FileQuery,
+    LetterQuery,
     PinBody,
 )
 from legion.host._post_refusal import refusal
@@ -137,7 +140,7 @@ DIAGRAM_ROUTE = "/dashboard/diagram"
 KEY_ROUTE = "/dashboard/key"
 # What the page sends with POST. A browser then names its origin.
 BROWSER_POSTS = WRITE_ROUTES | {DIAGRAM_ROUTE, KEY_ROUTE}
-READ_ROUTES = frozenset({"/dashboard/view", "/dashboard/limits", "/dashboard/file"})
+READ_ROUTES = frozenset({"/dashboard/view", "/dashboard/limits", "/dashboard/file", "/dashboard/letter"})
 VIEW_ROUTES = READ_ROUTES | WRITE_ROUTES | {DIAGRAM_ROUTE}
 BOX_ROUTE = "/dashboard/box"
 OPENING_LIMIT = 8
@@ -160,6 +163,11 @@ window.addEventListener("keydown", event => {
 });
 document.currentScript.remove();
 </script>"""
+
+
+def _one_value(request: Request) -> None:
+    if len(request.query_params) != len(request.query_params.multi_items()):
+        raise HTTPException(400)
 
 
 def _gone() -> Response:
@@ -210,10 +218,12 @@ class DashboardDoor:
         limits_worker: ThreadPoolExecutor,
         file_worker: Executor,
         post_worker: Executor | None = None,
+        letter_text: Callable[[str], str] | None = None,
         answers: OwnerAnswers | None = None,
     ) -> None:
         self.stores = stores
         self.letters = letters
+        self.letter_text = letter_text
         self.worker = worker
         self.file_worker = file_worker
         self.post_worker = post_worker
@@ -242,9 +252,10 @@ class DashboardDoor:
         app.add_api_route(KEY_ROUTE, self.exchange, methods=["POST"], include_in_schema=False)
         app.add_api_route("/dashboard/view", self.view, methods=["GET"], response_class=Response, **_api.VIEW)
         app.add_api_route("/dashboard/limits", self.limits, methods=["GET"], response_class=Response, **_api.LIMITS)
-        app.add_api_route("/dashboard/file", self.file, methods=["GET"], response_class=Response, **_api.FILE)
+        app.add_api_route("/dashboard/file", self.file, methods=["GET"], response_class=Response, dependencies=[Depends(_one_value)], **_api.FILE)
+        app.add_api_route("/dashboard/letter", self.letter, methods=["GET"], response_class=Response, dependencies=[Depends(_one_value)], **_api.LETTER)
         app.add_api_route(DIAGRAM_ROUTE, self.diagram, methods=["POST"], response_class=Response, **_api.DIAGRAM)
-        app.add_api_route(BOX_ROUTE, self.box, methods=["GET"], response_class=Response, **_api.BOX)
+        app.add_api_route(BOX_ROUTE, self.box, methods=["GET"], response_class=Response, dependencies=[Depends(_one_value)], **_api.BOX)
         app.add_api_route(PIN_ROUTE, self.pin, methods=["POST"], status_code=204, response_class=Response, **_api.PIN)
         app.add_api_route(ANSWER_ROUTE, self.answer, methods=["POST"], status_code=204, response_class=Response, **_api.ANSWER)
 
@@ -342,7 +353,7 @@ class DashboardDoor:
         # The frame shows this for a used or late address. A plain text answer would be white on white there.
         return Response("Open the file again.", status_code=403, media_type="text/html", headers=FILE_HEADERS)
 
-    async def view(self, request: Request) -> Response:
+    async def view(self, request: Request, place: _api.Place = "") -> Response:
         self.boxes.drop_expired()
         self.outside_boxes.drop_expired()
         self.token_boxes.drop_expired()
@@ -351,7 +362,7 @@ class DashboardDoor:
             return Response(status_code=202, headers=NO_STORE)
         started = self.clock()
         token = getattr(request.state, "dashboard_token", None)
-        self.pending = asyncio.get_running_loop().run_in_executor(self.worker, self.render, request.query_params.get("place", ""), token)
+        self.pending = asyncio.get_running_loop().run_in_executor(self.worker, self.render, place, token)
         response = await asyncio.shield(self.pending)
         response.headers["Dashboard-Read-Ms"] = str(round((self.clock() - started) * 1000))
         return response
@@ -371,6 +382,20 @@ class DashboardDoor:
         headers = HTML_BOX_HEADERS if media == "text/html" else BOX_HEADERS
         page = Response(content, media_type=media, headers=headers)
         return JSONResponse({"box": self.issue_box(request, page)}, headers=FILE_HEADERS)
+
+    async def letter(self, query: Annotated[LetterQuery, Query()]) -> Response:
+        return await asyncio.get_running_loop().run_in_executor(self.file_worker, self.render_letter, query.id)
+
+    def render_letter(self, letter_id: str) -> Response:
+        try:
+            text = DashboardReader(self.stores, self.letters, self.letter_text).letter_text(letter_id)
+        except PostError as error:
+            if error.code == "missing":
+                return _gone()
+            return refusal(503, "unavailable", _api.LETTER_FAILED, FILE_HEADERS)
+        if text is None:
+            return _gone()
+        return JSONResponse({"text": text}, headers=FILE_HEADERS)
 
     async def pin(self, body: Annotated[PinBody, Body(**_api.PIN_BODY)]) -> Response:
         address = artifact_address(body.place)
@@ -461,7 +486,7 @@ class DashboardDoor:
             place = f"{address[0]}/artifacts"
         elif document := document_address(place):
             place = f"{document[0]}/documents"
-        report = DashboardReport(self.stores, self.letters)
+        report = DashboardReport(self.stores, self.letters, text=self.letter_text)
         try:
             reading = report.read(place=place)
         except ReportError as error:

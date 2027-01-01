@@ -85,6 +85,9 @@ class DashboardLetter(BaseModel):
     sender: str
     saved_at: float
     reason: str
+    first_line: str
+    start: str | None = None  # The start of its text. None when it was not read.
+    more: bool = False  # The text goes on after the start.
 
 
 class DashboardNeed(BaseModel):
@@ -140,7 +143,6 @@ class Dashboard(BaseModel):
     artifacts: dict[str, object] = Field(default_factory=dict, exclude=True)
     artifact_file: tuple[str, str | None, str | None] | None = Field(default=None, exclude=True)
     project_documents: ProjectDocuments | None = Field(default=None, exclude=True)
-    letter_previews: dict[str, str] = Field(default_factory=dict, exclude=True)
     # Only when one project was asked for.
     project: ProjectDetails | None = Field(default=None, exclude_if=lambda value: value is None)
 
