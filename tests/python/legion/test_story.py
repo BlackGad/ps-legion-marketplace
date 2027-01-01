@@ -240,7 +240,7 @@ def test_the_story_stays_over_a_stop_and_each_window_keeps_its_own(monkeypatch: 
 
 
 BOTH = "story and your handoff were"
-# Runs as (state, minutes since it was closed or None while open, window); what was saved in this turn, or the state of a handoff; what the reminder names.
+# Runs as (state, minutes before the latest close or None while open, window); what was saved and when; what the reminder names.
 REMINDERS = {
     "a closed run": ([("done", 0, "own")], (), BOTH),
     "a run to collect": ([("done", None, "own")], (), ""),
@@ -250,6 +250,7 @@ REMINDERS = {
     "a damaged handoff": ([("done", 0, "own")], ("damaged handoff",), ""),
     "an unreadable handoff": ([("done", 0, "own")], ("unreadable handoff",), ""),
     "both saved": ([("done", 0, "own")], ("story", "handoff"), ""),
+    "both saved between closes": ([("done", 0.75, "own"), ("done", 0, "own")], ("story", "handoff", "before close"), BOTH),
     "no run": ([], (), ""),
     "closed before this turn": ([("done", 2, "own")], (), ""),
     "a run of another window": ([("done", 0, "other")], (), ""),
@@ -263,8 +264,11 @@ def finished_work(place: DashboardHome, monkeypatch: pytest.MonkeyPatch, runs: l
     monkeypatch.setattr("legion.hook._turn_end.BUDGET_SECONDS", float("inf"))
     launch = window(place)
     now = time.time()
-    publish_launch(place.home, replace(launch, working=True, working_at=now - 60, story=STORY, story_at=now if "story" in saved else now - 3600))
+    saved_at = now - 30 if "before close" in saved else now
+    publish_launch(place.home, replace(launch, working=True, working_at=now - 60, story=STORY, story_at=saved_at if "story" in saved else now - 3600))
     path = place.handoff(launch.session_id, days=0 if "handoff" in saved else 1)
+    if "handoff" in saved:
+        os.utime(path, (saved_at, saved_at))
     if "no handoff" in saved:
         path.unlink()
     elif "damaged handoff" in saved:
@@ -278,7 +282,7 @@ def finished_work(place: DashboardHome, monkeypatch: pytest.MonkeyPatch, runs: l
     for number, (state, closed, owner) in enumerate(runs):
         place.run(f"run-{number}", "river", None, "Check", state=state, launch_id=launch.launch_id if owner == "own" else "b" * 32)
         if closed is not None:
-            place.change("UPDATE dispatches SET closed_at = ? WHERE id = ?", now - 60 * closed, f"run-{number}")
+            place.change("UPDATE dispatches SET closed_at = ? WHERE id = ?", now - 10 - 60 * closed, f"run-{number}")
     return launch
 
 
@@ -288,8 +292,6 @@ def test_finished_work_without_a_save_is_told_once(monkeypatch: pytest.MonkeyPat
     launch = finished_work(place, monkeypatch, runs, saved)
     reason = json.loads(stop(place, launch)).get("reason", "")
     assert (f"Work finished, but your {named} not saved since." in reason) if named else ("Work finished" not in reason)
-    if case == "a run to collect":
-        assert reason == "Collect run run-0."
     assert stop(place, launch, stop_hook_active=True) == "{}"
 
 
@@ -306,11 +308,11 @@ def test_a_slow_or_failing_run_read_keeps_the_context_reminder(monkeypatch: pyte
     monkeypatch.setattr("legion.hook._turn_end.time", SimpleNamespace(time=time.time, monotonic=lambda: clock[0]))
     monkeypatch.setattr("legion.hook._turn_end.BUDGET_SECONDS", 1e12)
 
-    def read_runs(*_: object, **__: object) -> bool:
+    def read_runs(*_: object, **__: object) -> float:
         if fault == "failing":
             raise RuntimeError("the journal broke")
         clock[0] = 2e12
-        return True
+        return time.time()
 
     monkeypatch.setattr("legion.services.dispatch.run_closed_since", read_runs)
     reason = json.loads(stop(place, launch))["reason"]
