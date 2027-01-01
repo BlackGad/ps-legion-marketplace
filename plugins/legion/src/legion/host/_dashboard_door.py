@@ -2,6 +2,7 @@ import asyncio
 import json
 from collections.abc import Callable
 from concurrent.futures import CancelledError, Executor, ThreadPoolExecutor
+from contextlib import suppress
 from dataclasses import (
     MISSING,
     asdict,
@@ -32,7 +33,6 @@ from legion.reports._dashboard_history import (
     history_rows,
 )
 from legion.reports._dashboard_lists import backlog_page, backlog_preview
-from legion.reports._dashboard_needs import need_summary
 from legion.reports._dashboard_roadmap import ROLES, list_badge, project_display
 from legion.reports._dashboard_view import (
     GUARDIAN_REPAIR_DETAIL,
@@ -63,7 +63,12 @@ from legion.services.artifacts._packs import PackNotFoundError
 from legion.services.artifacts._project_docs import LFS_POINTER, list_documents
 from legion.services.dashboard._reader import DashboardReader, UnknownDashboardPageError
 from legion.services.dashboard._tokens import TokenGrant, TokenStore, TokenStoreError
-from legion.services.post.letters import InboxListing
+from legion.services.post.letters import (
+    InboxListing,
+    OwnerAnswers,
+    PostError,
+    SentAnswer,
+)
 from legion.services.stores import Stores
 
 ASSETS = files("legion.host")
@@ -108,8 +113,10 @@ PAGE = (
 NO_STORE = {"Cache-Control": "no-store"}
 FILE_HEADERS = NO_STORE | {"X-Content-Type-Options": "nosniff"}
 PIN_ROUTE = "/dashboard/pin"
+ANSWER_ROUTE = "/dashboard/answer"
+WRITE_ROUTES = frozenset({PIN_ROUTE, ANSWER_ROUTE})
 READ_ROUTES = frozenset({"/dashboard/view", "/dashboard/limits", "/dashboard/file"})
-VIEW_ROUTES = READ_ROUTES | {PIN_ROUTE}
+VIEW_ROUTES = READ_ROUTES | WRITE_ROUTES
 BOX_ROUTE = "/dashboard/box"
 OPENING_LIMIT = 8
 OPENING_TTL = 30
@@ -145,11 +152,24 @@ class OneUse[T]:
 
 
 class DashboardDoor:
-    def __init__(self, stores: Stores, letters: Callable[[], InboxListing], worker: Executor, clock: Callable[[], float], *, limits_worker: ThreadPoolExecutor, file_worker: Executor) -> None:
+    def __init__(
+        self,
+        stores: Stores,
+        letters: Callable[[], InboxListing],
+        worker: Executor,
+        clock: Callable[[], float],
+        *,
+        limits_worker: ThreadPoolExecutor,
+        file_worker: Executor,
+        post_worker: Executor | None = None,
+        answers: OwnerAnswers | None = None,
+    ) -> None:
         self.stores = stores
         self.letters = letters
         self.worker = worker
         self.file_worker = file_worker
+        self.post_worker = post_worker
+        self.answers = answers
         self.clock = clock
         self.key = f"dv-{token_hex(32)}"
         self.codes = OneUse[str]("dc-", clock)
@@ -175,6 +195,7 @@ class DashboardDoor:
         app.add_api_route("/dashboard/file", self.file, methods=["GET"], response_class=JSONResponse)
         app.add_api_route(BOX_ROUTE, self.box, methods=["GET"], response_class=HTMLResponse)
         app.add_api_route(PIN_ROUTE, self.pin, methods=["POST"])
+        app.add_api_route(ANSWER_ROUTE, self.answer, methods=["POST"])
 
     async def limits(self) -> Response:
         if not self.limits_stopping and not self.limits_pending and self.clock() >= self.limits_expires:
@@ -309,6 +330,34 @@ class DashboardDoor:
             return Response(status_code=409, headers=NO_STORE)
         return Response(status_code=204, headers=NO_STORE)
 
+    async def answer(self, request: Request) -> Response:
+        fields = request.query_params
+        if len(fields.multi_items()) != 2 or fields.keys() != {"need", "answer"} or fields["answer"] not in {"0", "1", "2", "3"} or not fields["need"]:
+            return Response(status_code=400, headers=NO_STORE)
+        async for chunk in request.stream():
+            if chunk:
+                return Response(status_code=400, headers=NO_STORE)
+        if self.post_worker is None:
+            return Response(status_code=503, headers=NO_STORE)
+        return await asyncio.get_running_loop().run_in_executor(self.post_worker, self.send_answer, fields["need"], int(fields["answer"]))
+
+    def send_answer(self, identifier: str, number: int) -> Response:
+        if self.answers is None or not self.answers.index.available:
+            return Response(status_code=503, headers=NO_STORE)
+        try:
+            need = DashboardReader(self.stores, self.letters).question(identifier)
+            if need is None:
+                return Response(status_code=404, headers=NO_STORE)
+            if number >= len(need.answers):
+                return Response(status_code=400, headers=NO_STORE)
+            answer = need.answers[number]
+            sent = self.answers.send(need, answer)
+        except (PostError, OSError, OverflowError, ValueError):
+            return Response(status_code=503, headers=NO_STORE)
+        if sent.answer != answer:
+            return JSONResponse({"answer": sent.answer}, status_code=409, headers=NO_STORE)
+        return Response(status_code=204, headers=NO_STORE)
+
     def render_file(self, owner: str, pack: str | None, name: str) -> Response | tuple[bytes, str]:
         kind, mime = file_kind(name), media_type(name)
         try:
@@ -356,8 +405,15 @@ class DashboardDoor:
         repairs = {"ids": sorted(guardian_repair_ids(reading.data)), "mark": GUARDIAN_REPAIR_MARK, "detail": GUARDIAN_REPAIR_DETAIL}
         display = {"known": reading.data.known, "work": browser_work(reading.data), "roles": ROLES, "guardian_repairs": repairs, "quiet": sorted(quiet_ids(reading.data))}
         display["overview"] = browser_overview(WorkCells(reading.data))
-        names = {project.id: project.name for project in reading.data.projects}
-        display["needs"] = {need.id: {"summary": need_summary(need), "all": need_summary(need, names.get(need.project or "", ""))} for need in reading.data.needs}
+        sent: dict[str, SentAnswer] | None = None
+        if token is None and self.answers is not None:
+            with suppress(PostError):  # Needs you is still available when Post is stopped.
+                sent = self.answers.sent(need.id for need in reading.data.needs if need.answers)
+        if token is None and sent is None:
+            display["answers_unavailable"] = True
+        display["needs"] = {
+            need.id: {"sent": {"answer": reply.answer, "state": reply.state}} for need in reading.data.needs if sent and (reply := sent.get(need.id)) and reply.current(need.confirmed.timestamp())
+        }
         artifacts = artifact_rows(reading.data)
         if reading.data.artifact_owner:
             display["artifacts"] = {

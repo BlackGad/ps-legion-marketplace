@@ -85,7 +85,8 @@ def open_app(
         dashboard_worker = resources.enter_context(ThreadPoolExecutor(max_workers=1, thread_name_prefix="dashboard"))
         limits_worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="dashboard-limits")
         file_worker = resources.enter_context(ThreadPoolExecutor(max_workers=1, thread_name_prefix="dashboard-files"))
-        dashboard = DashboardDoor(stores, letters, dashboard_worker, clock, limits_worker=limits_worker, file_worker=file_worker)
+        workers = resources.enter_context(ThreadPoolExecutor(max_workers=4, thread_name_prefix="post")) if post is not None else None
+        dashboard = DashboardDoor(stores, letters, dashboard_worker, clock, limits_worker=limits_worker, file_worker=file_worker, post_worker=workers, answers=post.owner_answers if post else None)
         resources.callback(dashboard.token_worker.shutdown)
         resources.callback(dashboard.stop_limits)
         dashboard.mount(app)
@@ -130,7 +131,6 @@ def open_app(
             app.mount("/post", unavailable)
         else:
             services = post
-            workers = resources.enter_context(ThreadPoolExecutor(max_workers=4, thread_name_prefix="post"))
             work = partial(post_work, workers)
             file_work = partial(post_work, None)
 

@@ -713,22 +713,95 @@ function runPanel(item) {
   for (const other of others) workCard(element("div", panel, null, "tile"), other);
 }
 
-function needWhere(need, showProject, showGuardian, closed = true) {
-  return [showProject && projectById(need.project)?.name, showGuardian && guardian(need.guardian), closed && need.chat_closed && "chat closed"].filter(Boolean).join(" · ");
+const sendingAnswers = new Set(), replacedAnswers = new Map(), changedAnswers = new Set();
+let answerNotice, answersUnavailable;
+const questionChanged = "The question has changed. Nothing was sent.";
+
+function needAnswers(parent, need, inPanel = false) {
+  const row = element("div", parent, null, "answers");
+  if (changedAnswers.has(need.id)) element("span", row, questionChanged, "changed").setAttribute("role", "status");
+  const reply = overviewNeeds?.[need.id]?.sent;
+  if (outside || !need.answers?.length) {
+    element("span", row, "Answer in your Guardian's chat or in a channel that takes orders.", "note");
+  } else if (answersUnavailable) {
+    element("span", row, "Legion cannot read your answers right now.", "note");
+  } else if (reply) {
+    const name = guardian(need.guardian);
+    row.setAttribute("role", "status");
+    element("span", row, "✓ " + reply.answer, "said");
+    element("span", row, reply.state !== "new" ? name + " has read it and goes on." : need.chat_closed
+      ? "Sent. " + name + " reads it when its window is open again." : "Sent to " + name, "note");
+  } else {
+    row.setAttribute("role", "group");
+    row.setAttribute("aria-label", need.text);
+    need.answers.forEach((answer, number) => {
+      const id = (inPanel ? "detail:" : "") + "answer:" + need.id + "/" + number;
+      button(row, id, answer, () => sendAnswer(need, number), number ? undefined : "first").disabled = sendingAnswers.has(need.id);
+    });
+  }
+}
+
+async function sendAnswer(need, number) {
+  if (sendingAnswers.has(need.id)) return;
+  const seen = new Set(data.needs.map(question => question.id));
+  sendingAnswers.add(need.id);
+  changedAnswers.delete(need.id);
+  if (answerNotice?.need.id === need.id) answerNotice = null;
+  setNotice("");
+  draw();
+  let reply;
+  try {
+    const fields = new URLSearchParams({need:need.id, answer:String(number)});
+    reply = await request("/dashboard/answer?" + fields, key, {method:"POST", referrerPolicy:"same-origin"});
+    if (reply.status === 404) replacedAnswers.set(need, seen);
+    else if (reply.status === 409) {
+      const first = await reply.json();
+      answerNotice = {need, text:"Another answer was sent first. Nothing more was sent. ✓ " + first.answer};
+    } else if (reply.status !== 204) throw new Error();
+  } catch {
+    const text = reply ? "The answer could not be sent. Try again." : "Legion does not know yet whether the answer was sent.";
+    answerNotice = {need, text, postStopped:reply?.status === 503};
+  } finally {
+    sendingAnswers.delete(need.id);
+    setNotice();
+    previous = undefined;
+    navigate();
+  }
+}
+
+function redrawChangedAnswers(needs) {
+  for (const id of changedAnswers) if (!needs.some(need => need.id === id)) changedAnswers.delete(id);
+  for (const [old, seen] of replacedAnswers) {
+    const changes = needs.filter(need => need.session === old.session && (!seen.has(need.id) || need.id === old.id));
+    const replacement = changes.length === 1 ? changes[0] : null;
+    const opened = addresses.find(address => address.id === "need:" + old.id);
+    if (replacement) {
+      changedAnswers.add(replacement.id);
+      if (opened) opened.id = opened.source = "need:" + replacement.id;
+    } else {
+      if (opened) closePanel(false);
+      setNotice(changes.length ? questionChanged : "This question is no longer there. Nothing was sent.");
+    }
+  }
+  replacedAnswers.clear();
 }
 
 function needTile(parent, need) {
-  element("div", parent, need.text, "need-text");
-  element("div", parent, needWhere(need, true, true), "meta");
-  element("div", parent, "Last confirmed " + date(need.confirmed), "meta");
-  if (need.details) element("div", parent, need.details, "need-details");
-  if (need.answers?.length) element("div", parent, "Answers: " + need.answers.join(" | "), "need-details");
+  if (need.details) element("p", parent, need.details, "why");
   if (need.link) {
-    const link = element("a", element("div", parent), need.link);
+    const link = element("a", element("p", parent), need.link);
     link.href = need.link;
     link.target = "_blank";
     link.rel = "noopener noreferrer";
   }
+  needAnswers(parent, need, true);
+  const facts = element("div", parent, null, "facts");
+  const who = element("div", facts);
+  element("small", who, "Guardian", "muted");
+  element("span", who, guardian(need.guardian), "guardian");
+  const asked = element("div", facts);
+  element("small", asked, "Last confirmed", "muted");
+  element("span", asked, display["need:" + need.id]?.age || date(need.confirmed));
 }
 
 function letterCount(n) {
@@ -762,7 +835,13 @@ function inboxWidget(parent, group = null) {
 
 function needsPanel(heading, needs) {
   title("Needs you", heading);
-  for (const need of needs) needTile(element("div", details, null, "tile"), need);
+  for (const need of needs) {
+    const tile = element("div", details, null, "tile");
+    element("h4", tile, need.text);
+    const project = projectById(need.project);
+    if (project) element("div", tile, project.name, "meta");
+    needTile(tile, need);
+  }
 }
 
 function needRow(card, id, label, summary, who, detail) {
@@ -790,9 +869,14 @@ function overviewNeedsWidget(parent, group) {
     else heading.textContent = "Needs you";
     element("span", heading, amount);
     for (const need of needs) {
-      const summary = overviewNeeds?.[need.id]?.[own || !group ? "all" : "summary"];
+      const project = (own || !group) && projectById(need.project);
       const id = "need:" + need.id;
-      needRow(card, id, need.text, summary, own ? display[id].age : guardian(need.guardian));
+      const row = element("div", card, null, "q ans row");
+      const open = opener(row, id);
+      element("b", open, need.text);
+      if (project) element("small", open, project.name);
+      element("span", row, own ? display[id].age : guardian(need.guardian), "gu");
+      needAnswers(row, need);
     }
     for (const letter of own ? letters || [] : []) {
       const id = "letter:" + letter.id;
@@ -889,7 +973,13 @@ function detailFor(address) {
   }
   if (["need", "needs-you", "older"].includes(kind)) {
     const needs = itemsOf(data.needs, group).filter(need => kind === "need" ? need.id === key : Boolean(need.older) === (kind === "older"));
-    if (needs.length) return () => needsPanel(kind === "need" ? needs[0].text : kind === "older" ? count(needs.length, "older line") : needsText(needs.length), needs);
+    if (kind === "need" && needs.length) return () => {
+      const [need] = needs;
+      const project = projectById(need.project);
+      title("Needs you" + (project ? " · " + project.name : ""), need.text);
+      needTile(details, need);
+    };
+    if (needs.length) return () => needsPanel(kind === "older" ? count(needs.length, "older line") : needsText(needs.length), needs);
     return data.problems.some(problem => problem.about === "sessions") ? undefined : null;
   }
   if (kind === "account") {
@@ -1897,6 +1987,10 @@ function draw() {
   if (!drawPanel(previousPreview)) focus = selection;
   if (focus && !dateInputs.includes(document.activeElement) && (focus !== "pack-search" || packSearch.hidden)) {
     let node = find(focus === "pack-search" ? selection : focus);
+    if (!node || node.disabled) {
+      if (focus.startsWith("answer:")) node = find("need:" + focus.slice("answer:".length).split("/")[0]);
+      if (focus.startsWith("detail:answer:")) node = $("#close");
+    }
     if (!node && focus.startsWith("milestone:")) node = find(focus.split(":task:")[0]);
     restoreFocus(node);
   }
@@ -1976,8 +2070,8 @@ document.addEventListener("keydown", event => {
   if (!key.startsWith("Arrow") || document.activeElement.type === "date") return;
   event.preventDefault();
   const active = document.activeElement;
-  const current = active.closest(".pack-row")?.querySelector(".pack-open") || active;
-  const openButton = `button:not(.pack-pin, .pack-tag, [hidden], [hidden] *, ${closedContent})`;
+  const current = active.closest(".pack-row")?.querySelector(".pack-open") || active.closest(".q.ans")?.querySelector("button") || active;
+  const openButton = `button:not(.pack-pin, .pack-tag, .answers *, [hidden], [hidden] *, ${closedContent})`;
   const buttons = [...document.querySelectorAll(`nav summary, nav ${openButton}, main summary, main ${openButton}`)];
   const index = buttons.indexOf(current);
   const column = current.closest(".cols > div");
@@ -2063,7 +2157,10 @@ function setStatus(text) {
   updatePanelStatus();
 }
 
-function setNotice(text) {
+let pageNotice = "";
+function setNotice(message = pageNotice) {
+  pageNotice = message;
+  const text = [pageNotice, answerNotice?.text].filter(Boolean).join(" ");
   if ($("#notice").textContent !== text) $("#notice").textContent = text;
   updatePanelStatus();
 }
@@ -2102,8 +2199,17 @@ async function read() {
     }
     if (!reply.ok) throw new Error();
     const answer = await reply.json();
-    if (!current()) return;
+    if (!current() || sendingAnswers.size) return;
     setStatus("");
+    answersUnavailable = answer.display.answers_unavailable;
+    if (answerNotice) {
+      const {need, postStopped} = answerNotice;
+      const latest = answer.data.needs.find(question => question.id === need.id);
+      if (latest?.confirmed !== need.confirmed || answer.display.needs?.[need.id]?.sent || (postStopped && !answersUnavailable)) {
+        answerNotice = null;
+        setNotice();
+      }
+    }
     if (outside) {
       emptyForm();
       signin.hidden = true;
@@ -2116,6 +2222,7 @@ async function read() {
       return;
     }
     data = answer.data;
+    redrawChangedAnswers(data.needs);
     ({known, work:display = {}, project:projectView, history:historyPage, artifacts, documents:documentsPage, roles, guardian_repairs:guardianRepairs, quiet:quietIds = [], needs:overviewNeeds, overview} = answer.display);
     work = (data.runs || []).map(run => ({...run, uid:"run:" + run.id, projects:run.project ? [run.project] : []}));
     for (const g of data.guardians) {

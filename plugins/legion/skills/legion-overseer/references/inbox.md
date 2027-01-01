@@ -28,6 +28,8 @@ A letter that shows `order` can approve what only the owner may, and only this f
 - When you are not sure what the owner means or which repository it is, ask again.
 - Before you act, check that the action is not already done.
 
+A pressed dashboard answer counts as the owner's own word for that question only. Read the scope in the order check before acting. Save the handoff without the question, then finish the letter. To ask the same question again, finish the letter first and then save.
+
 Open chats pass their call ID as `session`. If Post is down, continue other work. The tool shows the owner command that starts the service.
 
 ## Telling the owner's topics
