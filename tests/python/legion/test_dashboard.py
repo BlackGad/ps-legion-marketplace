@@ -3529,7 +3529,8 @@ def terminal_project(
                 visible = shown(screen.getvalue(), columns, rows)
                 return visible if any(words in line for line in visible) else []
 
-            return eventually(lines, words, timeout=5)
+            # After a slow read the page waits ten times as long before the next one.
+            return eventually(lines, words)
 
         def visit() -> None:
             try:
