@@ -52,6 +52,19 @@ def test_invalid_answers_stay_in_the_details(choices: str) -> None:
     assert line == HandoffLine("Merge it", f"Tests are green.\nAnswers: {choices}")
 
 
+@pytest.mark.parametrize(
+    ("choice", "shown"),
+    [
+        ("Use https://example.com/page?mode=read", "Use [link removed]"),
+        ("\u200c" * 40, r"\u200c" * 40),
+        ("می\u200cروم", r"می\u200cروم"),
+    ],
+)
+def test_choices_changed_by_display_cleaning_stay_in_the_details(choice: str, shown: str) -> None:
+    (line,) = needs_you_lines(f"## Needs you\n- Pick a choice\n  Answers: Okay | {choice}\n")
+    assert line == HandoffLine("Pick a choice", f"Answers: Okay | {shown}")
+
+
 @pytest.mark.parametrize("details", ["Answers: Done | Not now\nTests are green.", "```text\nAnswers: Done | Not now"])
 def test_answers_come_only_from_a_final_line_outside_a_code_fence(details: str) -> None:
     indented = "\n".join(f"  {line}" for line in details.splitlines())

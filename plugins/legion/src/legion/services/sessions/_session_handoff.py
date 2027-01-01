@@ -88,11 +88,9 @@ def _need(block: list[str]) -> HandoffLine | None:
     answers: tuple[str, ...] = ()
     if last_line.startswith("Answers:") and len(lines) - 1 in outside_fences(lines):
         choices = tuple(choice.strip() for choice in last_line.removeprefix("Answers:").split("|", 4))
-        if len(choices) <= 4 and all(1 <= len(choice) <= 40 for choice in choices):
-            shown = tuple(shown_text(choice) for choice in choices)
-            if len(set(shown)) == len(shown):
-                answers = shown
-                body = "\n".join(lines[:-1])
+        if len(choices) <= 4 and len(set(choices)) == len(choices) and all(1 <= len(choice) <= 40 and shown_text(choice) == choice for choice in choices):
+            answers = choices
+            body = "\n".join(lines[:-1])
     details = "\n".join(shown_text(line) for line in dedent(body.expandtabs()).split("\n")).strip("\n")
     head, _, last = title.rstrip(" .").rpartition(" ")
     link = _checked(last) if "://" in last else None

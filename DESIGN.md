@@ -136,6 +136,11 @@ Inbox, its Start preview, the list command, the context summary and the Guardian
 
 Taking a talk letter and queuing its 👀 reaction share a Post transaction. Edits use a distinct letter ID for each version and preserve the original provider message ID for replies and reactions. [Post](docs/design/post.md#who-takes-a-letter)
 
+Post saves a selected handoff answer as an order in the existing letter store.
+One write transaction keeps the first answer for a question until its letter is
+done and a later handoff save still asks it. The notice targets only the asking
+session. [Dashboard answers](docs/design/post.md#dashboard-answers)
+
 Letter envelopes and topic filters show the kind of a connected skill channel. The Guardian uses that kind to find the skill before replying. The bundled channels are [Microsoft Teams](docs/design/teams.md) and [Telegram](docs/design/telegram.md). [Post](docs/design/post.md#capabilities)
 
 Post reads the owner's `finished_letter_days` each time it needs it. Only maintenance deletes letters whose time is over. The fixed three days for repeats, sending and receipts are separate. [Looking back](docs/design/post.md#looking-back)
