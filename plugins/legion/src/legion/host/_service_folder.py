@@ -1,7 +1,4 @@
 import json
-import os
-import stat
-import sys
 from contextlib import suppress
 
 from legion.core import _files
@@ -12,11 +9,7 @@ from legion.host._service_state import ServiceState
 class ServiceFolder(ServiceDirectory):
     def prepare(self) -> bool:
         self.check()
-        self.path.mkdir(mode=0o700, parents=True, exist_ok=True)
-        if sys.platform == "win32":
-            return True
-        folder = self.path.stat()
-        return folder.st_uid == os.geteuid() and not folder.st_mode & (stat.S_IWGRP | stat.S_IWOTH)
+        return self.prepare_folder()
 
     def read(self) -> ServiceState:
         return ServiceState.model_validate_json(_files.read_bytes(self.state))

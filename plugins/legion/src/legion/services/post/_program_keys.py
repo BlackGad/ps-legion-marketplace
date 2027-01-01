@@ -1,19 +1,21 @@
 import logging
-import re
 import sqlite3
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from hashlib import sha256
-from secrets import compare_digest, token_urlsafe
 from typing import Literal
 
+from legion.core._bearer_keys import (
+    KEY_LIFETIME,
+    fingerprint,
+    fingerprints_match,
+    make_key,
+    parse_fingerprint,
+)
 from legion.services.post._channels import new_channel_id
 from legion.services.post._error import PostError
 from legion.services.post._mail_index import MailIndex, drop_orders, read_channel
 from legion.services.post._topic_data import Capabilities, Channel, Mode
 
-KEY_LIFETIME = 600
-_KEY = re.compile(r"Bearer (ps-[A-Za-z0-9_-]{43})")
 _LOG = logging.getLogger("legion.post")
 
 
@@ -62,21 +64,21 @@ class ProgramKeys:
         return issued
 
     def _issue(self, db: sqlite3.Connection, channel: str) -> IssuedKey:
-        key = "ps-" + token_urlsafe(32)
-        fingerprint = sha256(key.encode("ascii")).hexdigest()
+        key = make_key("ps-")
+        key_hash = fingerprint(key)
         previous = db.execute("SELECT program_key_hash FROM channels WHERE id = ?", [channel]).fetchone()[0]
         issued = self.clock()
         db.execute(
             "UPDATE channels SET program_key_hash = ?, key_issued = ?, key_connected = 0 WHERE id = ?",
-            [fingerprint, issued, channel],
+            [key_hash, issued, channel],
         )
         drop_orders(db, channel)  # Somebody else may have sent them with the old key.
         return IssuedKey(channel, key, issued, ProgramGrant(channel, previous) if previous else None)
 
     def authenticate(self, authorization: str) -> ProgramGrant:
-        match = _KEY.fullmatch(authorization)
-        if match is not None:
-            fingerprint = sha256(match[1].encode("ascii")).hexdigest()
+        scheme, _, key = authorization.partition(" ")
+        key_hash = parse_fingerprint(key, "ps-") if scheme == "Bearer" else None
+        if key_hash is not None:
             with self.index.connection() as db:
                 rows = db.execute(
                     """SELECT id, program_key_hash, key_connected
@@ -85,10 +87,10 @@ class ProgramKeys:
                 ).fetchall()
             current = None
             for row in rows:
-                if compare_digest(row["program_key_hash"], fingerprint):
+                if fingerprints_match(row["program_key_hash"], key_hash):
                     current = row
             if current is not None:
-                grant = ProgramGrant(current["id"], fingerprint)
+                grant = ProgramGrant(current["id"], key_hash)
                 if current["key_connected"]:
                     return grant
                 with self.index.transaction() as db:
@@ -112,7 +114,7 @@ class ProgramKeys:
                WHERE id = ? AND removed = 0 AND json_extract(data, '$.own_program') = 1""",
             [grant.channel],
         ).fetchone()
-        if row is None or not compare_digest(row["program_key_hash"] or "", grant.fingerprint):
+        if row is None or not fingerprints_match(row["program_key_hash"] or "", grant.fingerprint):
             raise PostError("Use the current program key", code="unauthorized")
 
     def verify(self, grant: ProgramGrant) -> None:
