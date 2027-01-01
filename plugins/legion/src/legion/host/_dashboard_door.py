@@ -16,7 +16,9 @@ from typing import Annotated, cast
 
 from fastapi import (
     Body,
+    Depends,
     FastAPI,
+    HTTPException,
     Query,
     Request,
 )
@@ -162,6 +164,11 @@ document.currentScript.remove();
 </script>"""
 
 
+def _one_value(request: Request) -> None:
+    if len(request.query_params) != len(request.query_params.multi_items()):
+        raise HTTPException(400)
+
+
 def _gone() -> Response:
     return refusal(404, "missing", "Nothing is at this address.", NO_STORE)
 
@@ -240,9 +247,9 @@ class DashboardDoor:
         app.add_api_route(KEY_ROUTE, self.exchange, methods=["POST"], include_in_schema=False)
         app.add_api_route("/dashboard/view", self.view, methods=["GET"], response_class=Response, **_api.VIEW)
         app.add_api_route("/dashboard/limits", self.limits, methods=["GET"], response_class=Response, **_api.LIMITS)
-        app.add_api_route("/dashboard/file", self.file, methods=["GET"], response_class=Response, **_api.FILE)
+        app.add_api_route("/dashboard/file", self.file, methods=["GET"], response_class=Response, dependencies=[Depends(_one_value)], **_api.FILE)
         app.add_api_route(DIAGRAM_ROUTE, self.diagram, methods=["POST"], response_class=Response, **_api.DIAGRAM)
-        app.add_api_route(BOX_ROUTE, self.box, methods=["GET"], response_class=Response, **_api.BOX)
+        app.add_api_route(BOX_ROUTE, self.box, methods=["GET"], response_class=Response, dependencies=[Depends(_one_value)], **_api.BOX)
         app.add_api_route(PIN_ROUTE, self.pin, methods=["POST"], status_code=204, response_class=Response, **_api.PIN)
         app.add_api_route(ANSWER_ROUTE, self.answer, methods=["POST"], status_code=204, response_class=Response, **_api.ANSWER)
 
@@ -339,7 +346,7 @@ class DashboardDoor:
         # The frame shows this for a used or late address. A plain text answer would be white on white there.
         return Response("Open the file again.", status_code=403, media_type="text/html", headers=FILE_HEADERS)
 
-    async def view(self, request: Request) -> Response:
+    async def view(self, request: Request, place: _api.Place = "") -> Response:
         self.boxes.drop_expired()
         self.outside_boxes.drop_expired()
         if self.pending is not None and not self.pending.done():
@@ -347,7 +354,7 @@ class DashboardDoor:
             return Response(status_code=202, headers=NO_STORE)
         started = self.clock()
         token = getattr(request.state, "dashboard_token", None)
-        self.pending = asyncio.get_running_loop().run_in_executor(self.worker, self.render, request.query_params.get("place", ""), token)
+        self.pending = asyncio.get_running_loop().run_in_executor(self.worker, self.render, place, token)
         response = await asyncio.shield(self.pending)
         response.headers["Dashboard-Read-Ms"] = str(round((self.clock() - started) * 1000))
         return response
