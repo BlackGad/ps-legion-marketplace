@@ -129,11 +129,13 @@ def read_dispatches(
     return _query_dispatches(home, repo, query + " ORDER BY requested_at, id", parameters, busy_seconds=busy_seconds, damaged=damaged)
 
 
-# A run of this window was closed since `since`, and no run of the Guardian, in any window, is open or waits to be collected.
-def run_closed_since(home: Path, *, guardian: str, launch_id: str, since: float, busy_seconds: float) -> bool:
+# The latest close in this window since the cutoff, once every run of the Guardian is closed.
+def run_closed_since(home: Path, *, guardian: str, launch_id: str, since: float, busy_seconds: float) -> float | None:
     query = "SELECT * FROM dispatches WHERE caller = ? AND (closed_at IS NULL OR closed_at > ?)"
     rows = _query_dispatches(home, None, query, (guardian, since), busy_seconds=busy_seconds)
-    return all(row.closed_at is not None for row in rows) and any(row.launch_id == launch_id for row in rows)
+    if any(row.closed_at is None for row in rows):
+        return None
+    return max((row.closed_at for row in rows if row.launch_id == launch_id and row.closed_at is not None), default=None)
 
 
 def read_recent_dispatches(home: Path, repo: Path) -> list[Dispatch]:

@@ -45,6 +45,7 @@ SHARED = json.loads((PLUGIN / "hooks" / "hooks.json").read_text(encoding="utf-8"
 COPILOT = json.loads((PLUGIN / "hooks" / "copilot-hooks.json").read_text(encoding="utf-8"))["hooks"]["agentStop"][0]
 COMMANDS = {"command": SHARED["command"], "commandWindows": SHARED["commandWindows"], "bash": COPILOT["bash"], "powershell": COPILOT["powershell"]}
 STOP = {"hook_event_name": "Stop", "stop_hook_active": False}
+COLLECT_AND_SAVE = "Wait on run build-a and collect run build-b. Then update your story and `## Needs you` if they are out of date."
 # The shape Copilot 0.45.0 sends to agentStop: camelCase session id, no event name.
 AGENT_STOP = {"sessionId": "3bfd5829-9b10-466f-bc3d-70f44674f987", "timestamp": 1797150511950, "transcriptPath": "/session/events.jsonl", "stopReason": "end_turn", "stop_hook_active": False}
 # Each manifest command, the tool it serves and that tool's turn-end event.
@@ -120,7 +121,8 @@ def test_stop_of_another_chat_changes_nothing(tmp_path: Path, monkeypatch: pytes
     # The budget counts from the start of the process, which here is the test run.
     monkeypatch.setattr("legion.hook._turn_end.BUDGET_SECONDS", float("inf"))
     home, repo = make_repo(tmp_path)
-    open_runs(home, repo)
+    assert reserve(home, "build-a", repo=repo)
+    read_current(home)
     found = read_guardian_launch(home, LAUNCH)
     assert found is not None
     publish_launch(home, replace(found, thread="thread-own", working=True))
@@ -134,7 +136,7 @@ def test_stop_of_another_chat_changes_nothing(tmp_path: Path, monkeypatch: pytes
     assert record.stat().st_mtime == before
     assert read_guardian_launch(home, LAUNCH) == bound
     own = json.loads(turn_end(json.dumps(event | {"session_id": "thread-own"}), home, {LAUNCH_ID: LAUNCH}))
-    assert own["decision"] == "block"
+    assert own == {"decision": "block", "reason": "Wait on run build-a."}
 
 
 def test_main_turn_updates_the_session_file(tmp_path: Path) -> None:
@@ -191,7 +193,7 @@ def test_stop_blocks_with_every_run_that_needs_the_overseer(tmp_path: Path, key:
     home, repo = make_repo(tmp_path, (tool, f"{tool}-a"))
     read_current(home)
     open_runs(home, repo)
-    assert decision(run_command(hook_startup, key, home, repo, event)) == {"decision": "block", "reason": "Wait on run build-a and collect run build-b."}
+    assert decision(run_command(hook_startup, key, home, repo, event)) == {"decision": "block", "reason": COLLECT_AND_SAVE}
 
 
 @pytest.mark.integration
@@ -207,7 +209,7 @@ def test_stop_allows_when_nothing_needs_the_overseer(tmp_path: Path, key: str, h
 def test_stop_allows_for_members_a_second_stop_and_other_events(tmp_path: Path, hook_startup: Path) -> None:
     home, repo = make_repo(tmp_path)
     open_runs(home, repo)
-    blocked = {"decision": "block", "reason": f"Wait on run build-a and collect run build-b.\n{initial_prompt(repo)}"}
+    blocked = {"decision": "block", "reason": f"{COLLECT_AND_SAVE}\n{initial_prompt(repo)}"}
     assert decision(run_command(hook_startup, "command", home, repo, STOP)) == blocked
     assert decision(run_command(hook_startup, "command", home, repo, STOP, {"LEGION_ROLE": "member"})) == {}
     assert decision(run_command(hook_startup, "command", home, repo, STOP, {"LEGION_TASK": "task.md"})) == {}
@@ -255,7 +257,7 @@ def test_stop_reminds_a_guardian_of_its_own_runs_in_a_place_it_has_not_read(tmp_
 
     assert decision(run_command(hook_startup, "command", home, plain, STOP)) == {
         "decision": "block",
-        "reason": "Wait on run build-a and collect run build-b.",
+        "reason": COLLECT_AND_SAVE,
     }
 
 
@@ -270,11 +272,10 @@ def test_stop_allows_with_a_zero_budget(tmp_path: Path, hook_startup: Path) -> N
 def test_stop_needs_no_thread_or_holder(tmp_path: Path, hook_startup: Path) -> None:
     home, repo = make_repo(tmp_path, ("codex", "codex-a"))
     open_runs(home, repo)
-    waits = "Wait on run build-a and collect run build-b."
-    assert decision(run_command(hook_startup, "command", home, repo, STOP)) == {"decision": "block", "reason": f"{waits}\n{initial_prompt(repo)}"}
+    assert decision(run_command(hook_startup, "command", home, repo, STOP)) == {"decision": "block", "reason": f"{COLLECT_AND_SAVE}\n{initial_prompt(repo)}"}
     read_current(home)
-    assert decision(run_command(hook_startup, "command", home, repo, {**STOP, "session_id": "thread-1"})) == {"decision": "block", "reason": waits}
-    assert decision(run_command(hook_startup, "command", home, repo, {**STOP, "session_id": "thread-2"})) == {"decision": "block", "reason": waits}
+    assert decision(run_command(hook_startup, "command", home, repo, {**STOP, "session_id": "thread-1"})) == {"decision": "block", "reason": COLLECT_AND_SAVE}
+    assert decision(run_command(hook_startup, "command", home, repo, {**STOP, "session_id": "thread-2"})) == {"decision": "block", "reason": COLLECT_AND_SAVE}
     assert decision(run_command(hook_startup, "command", home, repo, STOP, {"LEGION_LAUNCH_ID": ""})) == {}
 
 
@@ -306,7 +307,7 @@ def test_copilot_agent_stop_needs_the_end_turn_reason(tmp_path: Path, with_runs:
     reason = initial_prompt(repo)
     if with_runs:
         open_runs(home, repo)
-        reason = f"Wait on run build-a and collect run build-b.\n{reason}"
+        reason = f"{COLLECT_AND_SAVE}\n{reason}"
     assert decision(run_command(hook_startup, "bash", home, repo, AGENT_STOP)) == {"decision": "block", "reason": reason}
     assert decision(run_command(hook_startup, "bash", home, repo, {**AGENT_STOP, "stopReason": "tool_use"})) == {}
 
