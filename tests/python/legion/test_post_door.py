@@ -59,6 +59,7 @@ from legion.services.post.channels import (
 from legion.services.post.letters import (
     InboxListing,
     InboxRequest,
+    Letter,
     Mailbox,
     Manifest,
     OwnerInbox,
@@ -278,14 +279,12 @@ def test_browser_dashboard_has_its_own_view_key(tmp_path: Path, app: FastAPI, st
         assert any(chat["title"] == "<b>Work</b>" for guardian in data["guardians"] for chat in guardian["conversations"])
         assert data["letters"][0]["guardian"] == "missing"
         assert data["letters"][0]["project"] == repo_key(project)
-        assert "Fixture private first line" not in overview.text
+        assert (data["letters"][0]["first_line"], data["letters"][0]["start"]) == ("Fixture private first line",) * 2
         details = browser.get("/dashboard/view", params={"place": repo_key(project)}, headers=view)
         assert details.status_code == 200
         assert details.json()["data"]["project"]["id"] == repo_key(project)
         assert "letters" not in details.json()["data"]["project"]
-        assert "first_line" not in details.text
         assert "is deleted" in details.text
-        assert "Fixture private first line" not in details.text
         for page in ("goals", "backlog", "artifacts"):
             child = browser.get("/dashboard/view", params={"place": f"{repo_key(project)}/{page}"}, headers=view)
             assert child.status_code == 200
@@ -340,7 +339,7 @@ def test_slow_dashboard_leaves_status_and_post_available(client: TestClient, mon
 
 
 OUTSIDE = "device.example:8443"
-TOKEN_READS = {"/dashboard/view", "/dashboard/limits", "/dashboard/file"}
+TOKEN_READS = {"/dashboard/view", "/dashboard/limits", "/dashboard/file", "/dashboard/letter"}
 WRITES = {"/dashboard/pin", "/dashboard/answer"}
 BROWSER_POSTS = WRITES | {"/dashboard/diagram", "/dashboard/key"}
 
@@ -2175,3 +2174,85 @@ def test_dashboard_answer_waits_for_a_closed_session_or_refuses_if_post_is_stopp
                 assert answer_view(browser, view)["display"]["answers"] == sent
             else:
                 assert answer_view(browser, view)["display"]["answers"] is None
+
+
+def test_dashboard_reads_the_text_of_listed_letters_and_takes_nothing(tmp_path: Path, app: FastAPI, client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    project = mailbox(tmp_path, "shop")
+    post: PostServices = app.state.mail
+    sender = Reader("keeper", "fixture", "fixture")
+    listed = Mailbox(repository=project, guardian="missing")  # A deleted Guardian: the letter needs the owner.
+
+    def send(destination: Mailbox, name: str, text: str, data: bytes = b"") -> str:
+        parts = [{"part_id": "file", "display_name": "file.bin", "size": len(data), "digest": hashlib.sha256(data).hexdigest()}] if data else []
+        with post.letters.upload(sender, destination, name, Manifest.model_validate({"text": text, "parts": parts})) as upload:
+            if data:
+                upload.start("file")
+                upload.write(data)
+                upload.end()
+        assert upload.letter_id is not None
+        return upload.letter_id
+
+    long = "<b>Bold</b> & <script>x()</script>\r\n" + "w" * 100_000
+    page = send(listed, "html", long)
+    files = send(listed, "files", "", b"data")
+    short = send(listed, "short", "w" * 600)
+    taken = send(listed, "taken", "Taken one")
+    holder = caller(tmp_path, project, open_chat=True)
+    post.letters.take(Reader("missing", holder.session_id, holder.conversation_id), taken)
+    unlisted = send(Mailbox(repository=project), "fresh", "Fresh letter")
+    ids = (page, files, short, taken, unlisted)
+
+    def rows() -> list[tuple]:
+        return [tuple(post.index.lookup(letter_id) or ()) for letter_id in ids]
+
+    before = rows()
+    view = {"Authorization": f"Bearer {browser_view_key(client)}"}
+    outside = {"Host": OUTSIDE, "Authorization": f"Bearer {TokenStore(tmp_path).create('Phone', 'read').text}"}
+
+    def letters() -> dict[str, dict]:
+        return {row["id"]: row for row in client.get("/dashboard/view", headers=view).json()["data"]["letters"]}
+
+    def whole(letter_id: str, headers: dict[str, str] = view) -> tuple[int, dict | None]:
+        reply = client.get("/dashboard/letter", params={"id": letter_id}, headers=headers)
+        assert reply.headers["cache-control"] == "no-store"
+        return reply.status_code, reply.json() if reply.content else None
+
+    shown = letters()
+    plain = long.replace("\r\n", "\n")
+    assert shown[page] | {"saved_at": 0, "reason": ""} == {
+        "id": page,
+        "project": repo_key(project),
+        "guardian": "missing",
+        "sender": "keeper",
+        "saved_at": 0,
+        "reason": "",
+        "first_line": "<b>Bold</b> & <script>x()</script>",
+        "start": plain[:600],
+        "more": True,
+    }
+    assert (shown[files]["first_line"], shown[files]["start"], shown[files]["more"]) == ("(files only)", "", False)
+    assert (shown[short]["start"], shown[short]["more"]) == ("w" * 600, False)
+    assert unlisted not in shown
+    for headers in (view, outside):
+        assert whole(page, headers) == (200, {"text": plain})
+    assert whole(files) == (200, {"text": ""})
+    assert whole(taken) == (200, {"text": "Taken one"})
+    for missing in (unlisted, "0" * 32, "../x", ""):
+        assert whole(missing) == (404, None)
+    assert rows() == before
+
+    original = OwnerInbox.letter
+
+    def gone(inbox: OwnerInbox, letter_id: str) -> Letter:
+        # The letter disappears after the list is read.
+        return original(inbox, "0" * 32 if letter_id == page else letter_id)
+
+    monkeypatch.setattr(OwnerInbox, "letter", gone)
+    row = letters()[page]
+    assert "start" not in row
+    assert row["first_line"] == "<b>Bold</b> & <script>x()</script>"
+    assert whole(page) == (404, None)
+    monkeypatch.setattr(OwnerInbox, "letter", original)
+    next(tmp_path.rglob(f"pack-{page}/manifest.json")).write_bytes(b"damaged")
+    assert "start" not in letters()[page]
+    assert whole(page) == (200, {"problem": "Could not read this letter. Try again."})

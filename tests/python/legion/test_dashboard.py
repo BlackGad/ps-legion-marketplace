@@ -2641,7 +2641,7 @@ def test_json_has_the_fields_of_the_design_and_is_the_same_for_both_views(tmp_pa
     block = re.search(r"```json\n(.*?)```", DESIGN.read_text(encoding="utf-8"), re.DOTALL)
     assert block is not None
     expected = json.loads(block[1])
-    data = read(place).model_dump(mode="json")
+    data = dashboard_reader.DashboardReader(place.stores, place.inbox, lambda _: place.letters[0].first_line).read().model_dump(mode="json")
     assert keys({**data, "problems": []}) == keys(expected)
     assert data["runs"][0]["state"] == "running"
     assert (data["runs"][2]["project"], data["runs"][2]["title"]) == (None, "Compare three hosts")
