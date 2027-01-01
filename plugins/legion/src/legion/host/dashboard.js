@@ -9,7 +9,7 @@ const unreadableTokens = "Cannot read or save tokens. Check service folder permi
 const signin = $("#signin"), tokenField = $("#token"), signError = $("#sign-error"), signed = $("#signed");
 const stale = "The dashboard is not up to date.";
 const restarted = "Legion was probably restarted. Open Dashboard in Legion or run legion dashboard.";
-const silent = "If Legion was restarted, open Dashboard in Legion or run legion dashboard.";
+const silent = outside ? "Legion tries again by itself. If this stays, reload the page." : "If Legion was restarted, open Dashboard in Legion or run legion dashboard.";
 // The browser gives each tab its own store, so a reload finds the view key and the choice again.
 const tabKey = "legion-dashboard-tab";
 let key, timer, reading = false, changed = false, attempt = 0;
@@ -50,7 +50,7 @@ function showSignIn(error = "") {
   emptyForm();
   signed.hidden = true;
   $("#signed-name").textContent = "";
-  $("#sign-warning").hidden = window.isSecureContext;
+  $("#sign-warning").hidden = location.protocol === "https:";
   signError.textContent = error;
   signin.hidden = false;
   // A disabled field loses the keyboard, so give it back.
