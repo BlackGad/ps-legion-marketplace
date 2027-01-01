@@ -627,6 +627,112 @@ def opened(tmp_path: Path, *, hash: str = "", stored: str | None = None, service
     return json.loads(found.stdout)
 
 
+@pytest.mark.integration
+def test_diagram_switch_refresh_untrusted_reply_and_timeout(tmp_path: Path) -> None:
+    if NODE is None:
+        pytest.skip("Node is not installed")
+    doubles = r"""
+const assert = require("node:assert/strict");
+const sent = [], frames = [], sources = [];
+const window = new EventTarget();
+let alarm, key = "fixture", routeReady = true;
+const setTimeout = (run, ms) => (alarm = {run,ms});
+const clearTimeout = () => {};
+const node = (tag, textContent) => ({
+  tag, textContent, children:[], style:{setProperty(){}}, append(child){this.children.push(child);},
+  prepend(...children){this.children.unshift(...children);}, replaceWith(box){this.box=box; sources.push(this);},
+  setAttribute(name,value){this[name]=value;}, remove(){this.removed=true;}, async decode(){},
+  contentWindow:{postMessage(data){sent.push(data);}},
+});
+const document = {createElement:node, querySelectorAll:()=>sources,
+  body:{append(frame){ frames.push(frame); queueMicrotask(() => reply(frame.contentWindow,{ready:true})); }}};
+const element = (tag, parent, text) => { const n=node(tag,text); parent.append(n); return n; };
+const button = (parent,id,text,onclick) => Object.assign(element("button",parent,text),{id,onclick});
+const request = async () => ({ok:routeReady, json:async()=>({box:"dt-"+"a".repeat(64)})});
+const tick = () => new Promise(resolve=>setImmediate(resolve));
+const reply = (source, data, origin="null") => window.dispatchEvent(Object.assign(new Event("message"),{source,origin,data}));
+"""
+    checks = r"""
+(async () => {
+  const source=node("pre","first"), drawing=drawDiagram(source);
+  await tick();
+  const [frame]=frames, [first]=sent;
+  assert.equal(frame.sandbox,"allow-scripts");
+  const picture = {id:first.id,svg:"<svg/>",width:50};
+  reply({},picture);
+  reply(frame.contentWindow,picture,"https://outside.invalid");
+  reply(frame.contentWindow,{...picture,id:0});
+  await tick();
+  assert.equal(source.box.children[0].textContent,"Loading…");
+  reply(frame.contentWindow,picture);
+  await drawing;
+  const [toggle,shown]=source.box.children;
+  assert.equal(shown.children[0].src,"data:image/svg+xml;charset=utf-8,%3Csvg%2F%3E");
+  toggle.onclick();
+  assert.deepEqual([toggle.textContent,shown.hidden,source.hidden],["Diagram",true,false]);
+  sources.shift();
+  const fresh=node("pre","first"), redraw=drawDiagram(fresh);
+  assert.equal(fresh.box.children[0].id,toggle.id);
+  assert.equal(fresh.box.children[0].textContent,"Diagram");
+  assert.equal(fresh.hidden,false);
+  fresh.box.children[0].onclick();
+  assert.equal(fresh.box.children[0].textContent,"Source");
+  assert.equal(fresh.hidden,true);
+  await redraw;
+  assert.equal(sent.length,1);
+
+  const broken=node("pre","broken"), failed=drawDiagram(broken);
+  await tick();
+  reply(frame.contentWindow,{id:sent.at(-1).id,svg:"x".repeat(1024*1024),width:50});
+  await failed;
+  const hanging=node("pre","hanging"), timedOut=drawDiagram(hanging);
+  await tick();
+  const left=node("pre","left behind"), skipped=drawDiagram(left);
+  sources.splice(sources.indexOf(left),1);
+  assert.equal(alarm.ms,5000);
+  alarm.run();
+  await Promise.all([timedOut,skipped]);
+  assert.equal(sent.some(item=>item.source==="left behind"),false);
+  for (const source of [broken,hanging]) {
+    assert.equal(source.hidden,false);
+    assert.equal(source.box.children.at(-1).textContent,"This diagram could not be drawn.");
+    const reopened=node("pre",source.textContent);
+    await drawDiagram(reopened);
+    assert.equal(reopened.box.children.at(-1).textContent,"This diagram could not be drawn.");
+  }
+  assert.equal(frame.removed,true);
+  routeReady=false;
+  const waiting=node("pre","next");
+  await drawDiagram(waiting);
+  assert.equal(waiting.box.children[0].textContent,"Loading…");
+  sources.splice(sources.indexOf(waiting),1);
+  routeReady=true;
+  const next=node("pre","next"), recovered=drawDiagram(next);
+  await tick();
+  reply(frames[1].contentWindow,{...picture,id:sent.at(-1).id});
+  await recovered;
+  assert.equal(next.box.children[0].textContent,"Source");
+
+  const fs=require("node:fs"), vm=require("node:vm");
+  const sandbox=vm.createContext({structuredClone,window:{addEventListener(){}},parent:{postMessage(){}},
+    DIAGRAM_COLORS:{text:"#ddd",background:"#080C16",hover:"#0F1C2B",quiet:"#6E7F93",frame:"#24364B"}});
+  for (const path of process.argv.slice(2)) vm.runInContext(fs.readFileSync(path,"utf8"),sandbox);
+  const directive={htmlLabels:true,dompurifyConfig:{},altFontFamily:"serif",wrap:true};
+  await sandbox.mermaid.parse("%%{init: "+JSON.stringify(directive)+"}%%\nflowchart LR\nA-->B");
+  const {getConfig,getSiteConfig}=sandbox.mermaid.mermaidAPI;
+  for (const option of Object.keys(directive)) assert.deepEqual(getConfig()[option],getSiteConfig()[option],option);
+  console.log("passed");
+})().catch(error => {console.error(error); process.exitCode=1;});
+"""
+    script = tmp_path / "diagrams.js"
+    source = PAGE[PAGE.index("const diagrams =") : PAGE.index("function formattedText")]
+    script.write_text(doubles + source + checks, encoding="utf-8")
+    host = Path("plugins/legion/src/legion/host")
+    result = subprocess.run([NODE, str(script), str(host / "mermaid.min.js"), str(host / "mermaid-frame.js")], capture_output=True, text=True, encoding="utf-8", timeout=30, check=False)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "passed"
+
+
 def test_browser_uses_the_terminal_warning_colour() -> None:
     assert f"--low:{COLORS['low']};" in PAGE
 

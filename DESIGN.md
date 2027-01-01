@@ -79,6 +79,8 @@ The CLI passes one selected home to commands that use home data. It takes the ex
 
 The dashboard door exposes the console's dashboard palette as CSS properties. The browser owns the page list’s width and the phone bar and menu. The phone frame pins the scroll areas between the bar and the viewport edge. The terminal owns its shortcuts and key hints. The web page uses native controls and listens for the details dialog to close.
 
+The dashboard marks Mermaid blocks in its text parts. An authenticated request opens a one-use renderer box, which returns an SVG string for the browser to show as an image. [Formatted text](docs/design/dashboard.md#formatted-text)
+
 Why: one tested place for each deterministic job, and entry points that stay thin. Keep the app small: before adding code, ask whether a skill or a note would do.
 
 What must stay true: scripts are safe to run again and report `skip: <what> (already done)`; installs wait for the owner's yes; no secrets in records or output; paths are resolved and compared through `resolve_directory` and `same_path` so aliases and Windows case variants mean one folder, while checks that refuse links stay lexical so resolving cannot hide a junction before a write.
