@@ -252,6 +252,7 @@ class DashboardReader:
                         intent=run.intent,
                         account=run.account,
                         model=run.model,
+                        effort=run.effort,
                         tool=run.tool,
                         state=run_state(run, self.now.timestamp()),
                         requested=datetime.fromtimestamp(run.requested_at, UTC),

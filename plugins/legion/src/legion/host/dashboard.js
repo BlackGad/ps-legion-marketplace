@@ -649,7 +649,7 @@ function workPanel(item) {
 }
 
 function runPanel(item) {
-  const {runKind, badge, badgeColor, model, elapsed, belongsTo, taskLabel, taskMilestone} = display[item.uid];
+  const {runKind, badge, badgeColor, model, effort, elapsed, belongsTo, taskLabel, taskMilestone} = display[item.uid];
   const name = itemTitle(item);
   addresses.at(-1).title = name;
   const panel = element("div", details, null, "new");
@@ -658,7 +658,11 @@ function runPanel(item) {
   if (runKind) kind.append(runSign(runKind));
   kind.append(runKindLabel(runKind));
   element("span", head, item.account, "model");
-  element("span", head, model, "model");
+  const modelLabel = element("span", head, model, "model");
+  if (effort) {
+    modelLabel.append(", ");
+    element("span", modelLabel, effort, "level");
+  }
   element("span", head, badge, "pill " + badgeColor);
   element("h3", panel, name).id = "title";
   if (item.intent) element("p", panel, item.intent, "purpose");

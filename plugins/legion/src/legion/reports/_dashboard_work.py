@@ -166,6 +166,7 @@ def browser_work(data: Dashboard) -> dict[str, JsonValue]:
             "badge": badge.text,
             "badgeColor": badge.role,
             "model": run.model or DEFAULT_MODEL,
+            "effort": run.effort,
             "active": run.state in UNDER_WORK,
             "elapsed": duration(run, data.read_at),
             "time": plain_label(cells.now_time(run, show_kind=False)),
@@ -441,6 +442,8 @@ class WorkCells:
             }
             return View([Lines(conversation), Facts(facts)])
         model = item.model or DEFAULT_MODEL
+        if item.effort:
+            model += f", {item.effort}"
         badge = _run_badge(item)
         lines: list[str | Cell] = [Cell(parts=[_KINDS[item.kind], Cell(" · "), account, Cell(f" · {model} · "), badge]), Cell(title, role="hint")]
         if item.intent:

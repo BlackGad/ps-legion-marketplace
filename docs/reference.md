@@ -398,7 +398,7 @@ To prepare an SSH login, enroll the worker and sign in, see [Remote workers](#re
 
 Choose at most one of `--text`, `--html` and `--json`. Use `--width` and `--no-color` with `--text` or `--html`.
 
-Open a run in the live dashboard to see its description, progress, Guardian and milestone. The header shows the requested model or Default of the account. An ended run shows its elapsed time. If it started, the last step names the Guardian who reads its result next.
+Open a run in the live dashboard to see its description, progress, Guardian and milestone. The header shows the requested model or Default of the account, followed by the chosen reasoning level when present. An ended run shows its elapsed time. If it started, the last step names the Guardian who reads its result next.
 
 On Start or All sessions, select a session and press `R` to edit its title, `P` to pin or unpin it, or `X` to delete it. Pinning leaves its last activity as it was. Type `yes` to empty the session folder and reserve the short ID. Its tool keeps running. If a file stays open, Legion names the file to close before trying the deletion again.
 
