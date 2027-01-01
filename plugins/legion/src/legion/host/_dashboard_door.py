@@ -19,6 +19,7 @@ from pydantic import JsonValue
 from starlette.responses import HTMLResponse, JSONResponse, Response
 
 from legion.console._style import DASHBOARD_COLORS
+from legion.core._text import decode_text
 from legion.host._text_parts import file_parts, markdown_parts
 from legion.reports._answer import Answer
 from legion.reports._dashboard import DashboardReport
@@ -127,7 +128,10 @@ BOX_HEADERS = FILE_HEADERS | {
     "Referrer-Policy": "no-referrer",
     "X-DNS-Prefetch-Control": "off",
 }
-HTML_BOX_HEADERS = BOX_HEADERS | {"Content-Security-Policy": BOX_POLICY + "; script-src 'unsafe-inline'; sandbox allow-scripts"}
+HTML_BOX_HEADERS = BOX_HEADERS | {
+    "Content-Security-Policy": BOX_POLICY + "; script-src 'unsafe-inline'; sandbox allow-scripts",
+    "Connection-Allowlist": "()",
+}
 
 
 class OneUse[T]:
@@ -272,7 +276,7 @@ class DashboardDoor:
         )
         page = HTMLResponse(
             f'<!doctype html><meta charset="utf-8"><style>{style}</style><body><script nonce="{nonce}">{library}\n{script}</script>',
-            headers=BOX_HEADERS | {"Content-Security-Policy": policy},
+            headers=BOX_HEADERS | {"Content-Security-Policy": policy, "Connection-Allowlist": "()"},
         )
         ticket = self.issue_box(request, page)
         return JSONResponse({"box": ticket}, headers=FILE_HEADERS)
@@ -422,7 +426,8 @@ class DashboardDoor:
             if kind == "svg":
                 return data, "image/svg+xml"
             if kind == "page":
-                return data, "text/html"
+                value, _ = decode_text(data)
+                return value.encode(), "text/html"
             text, problem = file_text(data)
         except (UnknownDashboardPageError, FileNotFoundError):
             return Response(status_code=404, headers=NO_STORE)

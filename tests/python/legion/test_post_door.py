@@ -1632,10 +1632,11 @@ def test_the_box_and_page_policies_are_exact(artifact_browser: ArtifactBrowser, 
         f"frame-src http://{state.address}/dashboard/box"
     )
     assert shell.headers["referrer-policy"] == "no-referrer"
-    html = "<!doctype html><script>document.title = 'Café'</script>\r\n".encode("utf-16")
-    (folder / "sample.html").write_bytes(html)
+    html = "<!doctype html><script>document.title = 'Café'</script>\r\n"
+    (folder / "sample.html").write_bytes(html.encode())
     box = browser.get("/dashboard/box", params={"page": artifact_reply(artifact_browser, "sample.html").json()["box"]})
-    assert box.content == html
+    assert box.content == html.encode()
+    assert box.headers["connection-allowlist"] == "()"
     assert box.headers["content-security-policy"] == (
         "default-src 'none'; style-src 'unsafe-inline'; img-src data:; media-src data:; font-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'self'; "
         "script-src 'unsafe-inline'; sandbox allow-scripts"
@@ -1660,9 +1661,26 @@ def test_mermaid_preview_uses_a_one_use_script_only_box(artifact_browser: Artifa
     assert box.headers["content-security-policy"] == (
         f"default-src 'none'; script-src 'nonce-{nonce}'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'; sandbox allow-scripts"
     )
+    assert box.headers["connection-allowlist"] == "()"
     assert box.headers["referrer-policy"] == "no-referrer"
     assert "11.17.0" in box.text
     assert browser.get("/dashboard/box", params={"page": ticket}).status_code == 403
+
+
+@pytest.mark.parametrize("encoding", ["utf-8-sig", "utf-16", "utf-16-be", "utf-32", "utf-32-be"])
+def test_html_box_decodes_marked_text_as_utf8(artifact_browser: ArtifactBrowser, encoding: str) -> None:
+    _, _, folder, browser, _ = artifact_browser
+    html = "<p>Café</p>\r\n"
+    text = "\ufeff" + html if encoding.endswith("-be") else html
+    (folder / "sample.htm").write_bytes(text.encode(encoding))
+    box = browser.get("/dashboard/box", params={"page": artifact_reply(artifact_browser, "sample.htm").json()["box"]})
+    assert box.content == html.encode()
+
+
+def test_an_unreadable_html_file_returns_a_problem_instead_of_a_box(artifact_browser: ArtifactBrowser) -> None:
+    _, _, folder, _, _ = artifact_browser
+    (folder / "sample.html").write_bytes(b"<p>\xff</p>")
+    assert artifact_reply(artifact_browser, "sample.html").json() == {"problem": "This file is not readable text."}
 
 
 def test_svg_is_only_a_picture_in_our_page(artifact_browser: ArtifactBrowser) -> None:
@@ -1671,6 +1689,7 @@ def test_svg_is_only_a_picture_in_our_page(artifact_browser: ArtifactBrowser) ->
     answer = artifact_reply(artifact_browser, "image.svg").json()
     box = browser.get("/dashboard/box", params={"page": answer["box"]})
     assert box.content == b"<svg/>"
+    assert "connection-allowlist" not in box.headers
     assert box.headers["content-type"] == "image/svg+xml"
     assert box.headers["content-security-policy"] == (
         "default-src 'none'; style-src 'unsafe-inline'; img-src data:; media-src data:; font-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'self'; sandbox"

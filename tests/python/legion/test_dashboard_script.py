@@ -2570,6 +2570,11 @@ def test_nothing_is_fetched_before_a_file_is_opened(tmp_path: Path, name: str, t
     if tag == "iframe":
         assert node["src"] == "/dashboard/box?page=" + box
         assert node["attributes"]["sandbox"] == "allow-scripts"
+        reloaded = opened(tmp_path, stored=result["stored"][TAB], answer=answer, box=box)
+        assert reloaded["preview"] == "Evidence"
+        assert reloaded["selectedFile"] is None
+        assert reloaded["fileRows"] == ["file-button"]
+        assert not any(path.startswith("/dashboard/file") for path, _ in reloaded["requests"])
     elif name.endswith(".svg"):
         assert node["src"] == "/dashboard/box?page=" + box
     else:
