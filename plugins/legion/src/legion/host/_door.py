@@ -123,7 +123,7 @@ def open_app(
 
         if post is None:
             unavailable = post_refusal(post_letters.PostError(startup_error or "Post storage is unavailable", code="unavailable"))
-            app.add_middleware(LocalGuard, state=state, programs=None, view_key=dashboard.key)
+            app.add_middleware(LocalGuard, state=state, programs=None, dashboard=dashboard)
             app.router.routes.append(Route("/channel", unavailable))
             app.mount("/channel", unavailable)
             app.mount("/post", unavailable)
@@ -146,7 +146,7 @@ def open_app(
             skills = SkillChannels(services.channels, work, replies, library, storage, environment, start_runner, clock)
             maintenance = PostMaintenance(work, services.maintain, events, replies, skills)
             app.router.lifespan_context = maintenance.lifespan
-            app.add_middleware(LocalGuard, state=state, programs=programs, view_key=dashboard.key)
+            app.add_middleware(LocalGuard, state=state, programs=programs, dashboard=dashboard)
             app.add_exception_handler(post_letters.PostError, refused)
             letter_door.mount(app)
 

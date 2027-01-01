@@ -12,24 +12,36 @@ from starlette.types import (
     Send,
 )
 
-from legion.host._post_refusal import post_refusal
+from legion.core._bearer_keys import fingerprint
 from legion.host._dashboard_door import (
     BOX_ROUTE,
     NO_STORE,
     PIN_ROUTE,
     VIEW_ROUTES,
+    DashboardDoor,
 )
+from legion.host._post_refusal import post_refusal
 from legion.host._program_door import ProgramDoor, log_refusal
 from legion.host._service_state import ServiceState
+from legion.services.dashboard._tokens import TokenGrant, TokenRejectedError, TokenStoreError
 from legion.services.post.letters import PostError
+
+OUTSIDE_GET = {
+    "/dashboard": "page",
+    "/dashboard/view": "token",
+    "/dashboard/limits": "token",
+    "/dashboard/file": "token",
+    BOX_ROUTE: "ticket",
+}
 
 
 class LocalGuard:
-    def __init__(self, app: ASGIApp, state: ServiceState, programs: ProgramDoor | None, view_key: str) -> None:
+    def __init__(self, app: ASGIApp, state: ServiceState, programs: ProgramDoor | None, dashboard: DashboardDoor) -> None:
         self.app = app
         self.state = state
         self.programs = programs
-        self.view_authorization = f"Bearer {view_key}".encode("ascii")
+        self.tokens = dashboard.tokens
+        self.view_authorization = f"Bearer {dashboard.key}".encode("ascii")
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
@@ -42,7 +54,17 @@ class LocalGuard:
         dashboard = path in VIEW_ROUTES or path in {"/dashboard", "/dashboard/code", "/dashboard/key", BOX_ROUTE}
         response_headers = NO_STORE if dashboard else None
         origins = [f"http://{self.state.address}"] if path == PIN_ROUTE and scope["method"] == "POST" else []
-        if headers.getlist("origin") != origins or headers.getlist("host") != [self.state.address]:
+        hosts = headers.getlist("host")
+        if hosts != [self.state.address] and len(hosts) == 1 and not headers.getlist("origin") and scope["method"] == "GET":
+            access = OUTSIDE_GET.get(path)
+            if access == "page" or (access == "ticket" and not supplied):
+                scope.setdefault("state", {})["dashboard_host"] = hosts[0]
+                await self.app(scope, receive, send)
+                return
+            if access == "token":
+                await self.token_call(scope, receive, send, hosts[0], supplied)
+                return
+        if headers.getlist("origin") != origins or hosts != [self.state.address]:
             if program:
                 log_refusal(403)
             await Response(status_code=403, headers=response_headers)(scope, receive, send)
@@ -77,6 +99,34 @@ class LocalGuard:
             await self.app(scope, receive, send)
         else:
             await self.program_call(self.programs, scope, receive, send, supplied)
+
+    async def check_token(self, text: str) -> TokenGrant | None:
+        try:
+            return await asyncio.to_thread(self.tokens.check, text)
+        except (TokenRejectedError, TokenStoreError):
+            return None
+
+    async def token_call(self, scope: Scope, receive: Receive, send: Send, host: str, supplied: list[str]) -> None:
+        refused = Response(status_code=401, headers=NO_STORE)
+        text = supplied[0][7:] if len(supplied) == 1 and supplied[0].startswith("Bearer lg-") else ""
+        grant = await self.check_token(text) if text else None
+        if grant is None:
+            await refused(scope, receive, send)
+            return
+
+        scope.setdefault("state", {}).update(dashboard_host=host, dashboard_token=grant, dashboard_revision=fingerprint(text))
+        allowed = True
+
+        async def send_checked(message: Message) -> None:
+            nonlocal allowed
+            if message["type"] == "http.response.start":
+                allowed = await self.check_token(text) is not None
+                if not allowed:
+                    await refused(scope, receive, send)
+            if allowed:
+                await send(message)
+
+        await self.app(scope, receive, send_checked)
 
     async def program_call(self, programs: ProgramDoor, scope: Scope, receive: Receive, send: Send, supplied: list[str]) -> None:
         started = False
