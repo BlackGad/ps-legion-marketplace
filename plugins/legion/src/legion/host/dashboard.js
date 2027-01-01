@@ -147,33 +147,17 @@ const diagramSources = () => [...document.querySelectorAll(".diagram > pre")];
 let diagramFrame, diagramQueue = Promise.resolve(), diagramCount = 0;
 
 async function renderDiagram(id, source, bearer) {
-  let deadline, ready = Boolean(diagramFrame);
+  let deadline;
   const {promise, resolve} = Promise.withResolvers();
   const receive = event => {
-    if (!diagramFrame || event.source !== diagramFrame.contentWindow || event.origin !== "null") return;
-    if (!ready) {
-      if (event.data?.ready === true) send();
-      return;
-    }
+    if (event.source !== diagramFrame.contentWindow || event.origin !== "null") return;
     if (event.data?.id !== id) return;
     const {svg, width} = event.data;
     if (typeof svg === "string" && svg.length < 1024 * 1024 && Number.isSafeInteger(width) && width > 0) resolve({svg, width});
     else resolve(null);
   };
-  const timeout = () => {
-    diagramFrame?.remove();
-    diagramFrame = null;
-    resolve(ready ? null : undefined);
-  };
-  const send = () => {
-    ready = true;
-    clearTimeout(deadline);
-    deadline = setTimeout(timeout, 5000);
-    diagramFrame.contentWindow.postMessage({id, source}, "*");
-  };
   try {
     if (key !== bearer) return;
-    window.addEventListener("message", receive);
     if (!diagramFrame) {
       const reply = await request("/dashboard/diagram", bearer);
       const {box} = await reply.json();
@@ -182,9 +166,19 @@ async function renderDiagram(id, source, bearer) {
       frame.className = "diagram-bench";
       frame.setAttribute("sandbox", "allow-scripts");
       frame.src = "/dashboard/box?" + new URLSearchParams({page:box});
-      deadline = setTimeout(timeout, 15000);
-      document.body.append(diagramFrame = frame);
-    } else send();
+      await new Promise(loaded => {
+        frame.onload = loaded;
+        document.body.append(frame);
+      });
+      diagramFrame = frame;
+    }
+    window.addEventListener("message", receive);
+    deadline = setTimeout(() => {
+      diagramFrame.remove();
+      diagramFrame = null;
+      resolve(null);
+    }, 5000);
+    diagramFrame.contentWindow.postMessage({id, source}, "*");
     return await promise;
   } catch {
     return undefined;
@@ -211,7 +205,7 @@ async function drawDiagram(source) {
   let saved = diagrams.get(text);
   if (!saved) {
     const bearer = key;
-    saved = {id, sources:new Set()};
+    saved = {id, showSource:false};
     diagrams.set(text, saved);
     saved.pending = diagramQueue = diagramQueue.then(async () => {
       if (diagrams.get(text) !== saved) return;
@@ -235,12 +229,11 @@ async function drawDiagram(source) {
     image.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg);
     if (!cached) await image.decode();
     const toggle = button(box, `diagram-source:${saved.id}:${occurrence}`, "Source", () => {
-      if (saved.sources.has(occurrence)) saved.sources.delete(occurrence);
-      else saved.sources.add(occurrence);
+      saved.showSource = source.hidden;
       show();
     }, "diagram-switch");
     const show = () => {
-      picture.hidden = saved.sources.has(occurrence);
+      picture.hidden = saved.showSource;
       source.hidden = !picture.hidden;
       toggle.textContent = source.hidden ? "Source" : "Diagram";
     };
@@ -591,7 +584,7 @@ window.addEventListener("resize", () => {
     const focusClose = scrollBeforeLarge && (active === document.body || active.dataset.id === "large-view");
     setLarge(false);
     if (focusClose) find("close-preview")?.focus({preventScroll:true});
-  } else updateLargeStatus();
+  }
   if (data && narrow() !== folded) draw();
 });
 sizeNavigation();
@@ -1605,30 +1598,19 @@ function markLargeButton(node) {
   node.replaceChildren($(scrollBeforeLarge ? "#kind-smaller" : "#kind-larger").content.cloneNode(true));
 }
 
-function updateLargeStatus() {
-  if (!scrollBeforeLarge) return;
-  const status = $("#page-status");
-  const bottom = status.offsetHeight ? status.getBoundingClientRect().bottom : 0;
-  document.body.style.setProperty("--large-status-bottom", bottom + "px");
-}
-
 function setLarge(open) {
   if (open === Boolean(scrollBeforeLarge)) return;
   const preview = view.querySelector(".list-preview");
   if (open && (!preview || narrow())) return;
   const blocks = open && preview.scrollTop > 0 ? [...preview.querySelectorAll(".file-content > .formatted-text > *")] : [];
-  const target = open && preview.dataset.target ? find(preview.dataset.target) : null;
-  const heading = target || blocks.length ? preview.querySelector("h2") : null;
+  const heading = blocks.length ? preview.querySelector("h2") : null;
   const line = heading?.getBoundingClientRect().bottom;
-  const bounds = target?.getBoundingClientRect();
-  const reading = bounds && bounds.top >= line - 1 && bounds.bottom <= preview.getBoundingClientRect().bottom
-    ? target : blocks.find(block => block.getBoundingClientRect().bottom > line);
+  const reading = blocks.find(block => block.getBoundingClientRect().bottom > line);
   const before = reading && reading.getBoundingClientRect().top - line;
   if (open) scrollBeforeLarge = {preview:preview.scrollTop, main:main.scrollTop};
   document.body.classList.toggle("large-view", open);
   if (open) {
-    updateLargeStatus();
-    // Reflow can change the height of the content above the visible target or text.
+    // Reflow can change the height of the content above the visible text.
     if (reading) preview.scrollTop += reading.getBoundingClientRect().top - heading.getBoundingClientRect().bottom - before;
   } else {
     if (preview) preview.scrollTop = scrollBeforeLarge.preview;
@@ -2352,7 +2334,6 @@ function navigate() {
 function updatePanelStatus() {
   const text = [$("#status").textContent, $("#notice").textContent].filter(Boolean).join(" ");
   if ($("#panel-status").textContent !== text) $("#panel-status").textContent = text;
-  updateLargeStatus();
 }
 
 function setStatus(text) {

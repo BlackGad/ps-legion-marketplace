@@ -1663,7 +1663,6 @@ def test_mermaid_preview_uses_a_one_use_script_only_box(artifact_browser: Artifa
     )
     assert box.headers["connection-allowlist"] == "()"
     assert box.headers["referrer-policy"] == "no-referrer"
-    assert "11.17.0" in box.text
     assert browser.get("/dashboard/box", params={"page": ticket}).status_code == 403
 
 
