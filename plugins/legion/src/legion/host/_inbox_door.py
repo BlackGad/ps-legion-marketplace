@@ -69,7 +69,10 @@ class InboxDoor:
                 changed = inbox.change(query.selection, action, destination.guardian if destination else None)
                 current = inbox.current(query.selection.letter_id) if action != "delete" or not changed else None
                 if changed and current is not None:
-                    self.notices.start(current.destination, "", None)
+                    if current.answer_session:
+                        self.notices.answer(current.destination, current.answer_session)
+                    else:
+                        self.notices.start(current.destination, "", None)
                 reason = None
                 if not changed and destination and current and current.revision == query.selection.revision and current.destination.guardian == destination.guardian:
                     reason = "This Guardian already has the letter."

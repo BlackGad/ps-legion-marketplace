@@ -53,6 +53,10 @@ class Envelope(LetterSummary):
     taken_conversation: str | None
 
     @property
+    def from_dashboard(self) -> bool:
+        return self.source is None and self.source_channel is None
+
+    @property
     def revision(self) -> str:
         return inbox_revision(self.state, self.taken_at, self.destination.key)
 

@@ -91,6 +91,7 @@ from starlette.types import Message, Receive
 from starlette.routing import Mount, Route
 from strategy_fixtures import write_json
 from test_dashboard import ARTIFACT_NAME, PACK, artifact
+from test_owner_answers import question
 from waiting import eventually
 
 
@@ -126,7 +127,7 @@ def app(tmp_path: Path, state: ServiceState, monkeypatch: pytest.MonkeyPatch, no
                 mail.delivery.record(channel, entry.id, Result(status="done", topic_id=topic_id))
 
     with (
-        open_test_post(tmp_path, session_exists=stores.sessions.session_exists, letter_notice=post_notices.start, entries_ready=program_ready) as mail,
+        open_test_post(tmp_path, session_exists=stores.sessions.session_exists, letter_notice=post_notices.start, answer_notice=post_notices.answer, entries_ready=program_ready) as mail,
         open_test_app(state, lambda: None, stores, mail, safe=MissingSafe(), notices=post_notices) as app,
     ):
         app.state.mail = mail
@@ -1411,6 +1412,22 @@ def test_owner_put_back_wakes_the_recipient_and_give_explains_same_guardian(
     assert same == {"changed": False, "current": row, "reason": "This Guardian already has the letter."}
     assert client.post(route, json={"action": "put_back", "selection": selection}).json()["changed"]
     eventually(lambda: notices == [receiver, receiver], "wake after putting the letter back")
+
+
+def test_putting_back_a_dashboard_answer_wakes_the_asking_session(tmp_path: Path, client: TestClient, app: FastAPI, notices: list[GuardianLaunch]) -> None:
+    repo = mailbox(tmp_path, "shop", guardian="river")
+    asking = caller(tmp_path, repo, guardian="river")
+    caller(tmp_path, repo, guardian="river")
+    post: PostServices = app.state.mail
+    post.owner_answers.send(question(asking.session_id), "Done")
+    [letter] = post.letters.waiting(Reader("river", asking.session_id, asking.conversation_id))
+    eventually(lambda: notices == [asking], "wake for the answer")
+    client.post(f"{LETTERS}/{letter.letter_id}/take", headers=proof(asking)).raise_for_status()
+    route = "/post/owner/inbox"
+    row = client.post(route, json={"action": "open", "letter_id": letter.letter_id}).json()["row"]
+    selection = {"letter_id": letter.letter_id, "revision": row["revision"]}
+    assert client.post(route, json={"action": "put_back", "selection": selection}).json()["changed"]
+    eventually(lambda: notices == [asking, asking], "wake after putting back the answer")
 
 
 def test_topic_letters_show_sender_and_wake_the_session_that_asked(

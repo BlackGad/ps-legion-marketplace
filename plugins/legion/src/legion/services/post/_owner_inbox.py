@@ -98,7 +98,8 @@ class OwnerInbox:
                     detail = activity_text(datetime.fromtimestamp(waiting_since, UTC), now).removeprefix("active ")
                     attention = InboxReason(kind="waiting", detail=detail)
             reason = attention.text(str(letter.taken_guardian) if attention.kind == "taken" else "") if attention else ""
-            yield InboxRow.model_validate(letter.model_dump() | {"reason": reason, "attention": attention, "revision": letter.revision})
+            answer_session = letter.reply_session if letter.from_dashboard else None
+            yield InboxRow.model_validate(letter.model_dump() | {"reason": reason, "attention": attention, "revision": letter.revision, "answer_session": answer_session})
 
     def list(self, query: InboxRequest, *, owner: bool = True) -> InboxListing:
         read_at = self._clock()
