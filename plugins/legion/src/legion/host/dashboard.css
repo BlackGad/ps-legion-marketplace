@@ -231,6 +231,21 @@ dialog::backdrop { background:transparent }
 #close:focus:not(:focus-visible) { outline:none }
 #close { float:right; width:26px; text-align:center; color:var(--muted); font-size:18px }
 h3 { margin:2px 0; font-size:18px; font-weight:600; color:var(--text) }
+body:has(dialog[open] .new) { --preferred-panel-width:38vw }
+.task-head { display:flex; align-items:center; gap:10px; padding-right:34px; font-size:13px; font-weight:600; color:var(--muted) }
+.task-head .pill { margin-left:auto }
+.new h3 { font-size:22px; line-height:1.25; margin:12px 0 0; color:var(--hint) }
+.task-head .model { color:var(--text); font-weight:400 }
+.task-head .model::before { content:"·"; color:var(--quiet); margin-right:10px }
+.new .purpose { font-size:16px; line-height:1.55; color:var(--text); margin:16px 0 0; max-width:62ch; white-space:pre-wrap }
+.new .part { margin-top:28px; padding-top:16px; border-top:1px solid var(--row-line) }
+.new .part > .split { margin-bottom:12px }
+.new .part > .split > :first-child { font-size:13px; font-weight:600; color:var(--heading) }
+.new .bar { margin-bottom:14px }
+.new .facts { grid-template-columns:repeat(auto-fit,minmax(130px,1fr)); margin-top:28px; border-top:1px solid var(--row-line); padding-top:14px }
+.new .facts div { border:0; margin:0; padding:0 }
+.new .facts small { font-size:13px; margin-bottom:2px }
+.new .part > .label { margin-top:0 }
 .tile, .facts div { border-top:1px solid var(--row-line); padding:10px 0; margin-top:10px }
 .tile .reason { font-size:13.5px }
 .label { color:var(--muted); font-size:13px; font-weight:600; margin-top:16px }
@@ -244,6 +259,7 @@ li:last-child { border-color:transparent; padding-bottom:0 }
 li::before { content:""; position:absolute; left:-7px; top:4px; width:12px; height:12px; border-radius:50%; background:var(--background); border:2px solid var(--step-next); box-sizing:border-box }
 li.past::before { background:var(--step-done); border-color:var(--step-done) }
 li.current::before { background:var(--running); border-color:var(--running); box-shadow:0 0 0 4px color-mix(in srgb,var(--running) 20%,transparent) }
+li.current.low::before { background:var(--low); border-color:var(--low); box-shadow:0 0 0 4px color-mix(in srgb,var(--low) 20%,transparent) }
 :is(main,dialog) li .row { padding-block:3px; font-size:13.5px }
 .it { display:grid; min-height:66px; grid-template-columns:18px minmax(0,1fr) 128px; gap:14px; align-items:center }
 .it > span { min-width:0 }

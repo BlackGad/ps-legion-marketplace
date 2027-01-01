@@ -616,44 +616,26 @@ function nowGroups(parent, groups, compact, focused = false) {
 }
 
 function timeline(parent, label, value, stage, color = stage === "past" ? "done" : stage === "current" ? "running" : "muted") {
-  const row = element("li", parent, null, stage);
+  const row = element("li", parent, null, stage === "current" && color === "low" ? "current low" : stage);
   split(row, label, value, color);
   return row;
 }
 
 function workPanel(item) {
-  title(item.session ? "Conversation" : runKindLabel(display[item.uid].runKind), itemTitle(item));
+  if (!item.session) return runPanel(item);
+
+  title("Conversation", itemTitle(item));
   if (item.intent) element("div", details, item.intent, "reason");
-  if (item.session) {
-    const {label, color, storyAge, reasons = []} = display[item.uid];
-    element("div", details, label, color);
-    if (item.story) {
-      element("div", details, "Story · " + (storyAge || ""), "label");
-      storyParagraphs(element("div", details, null, "conversation-story"), item.story);
-    }
-    for (const reason of reasons) {
-      const group = element("div", details, null, "conversation-reason");
-      element("div", group, reason.title, reason.color);
-      for (const text of reason.items || []) element("div", group, text, "reason");
-    }
+  const {label, color, storyAge, reasons = []} = display[item.uid];
+  element("div", details, label, color);
+  if (item.story) {
+    element("div", details, "Story · " + (storyAge || ""), "label");
+    storyParagraphs(element("div", details, null, "conversation-story"), item.story);
   }
-  if (!item.session) {
-    const began = item.started || item.requested;
-    const timed = active(item) || item.ended;
-    if (timed) {
-      const elapsed = display[item.uid].elapsed;
-      const late = item.state === "overdue" || (item.expected_minutes && elapsed > item.expected_minutes);
-      const role = late ? "low" : "running";
-      const total = element("div", details, null, "total");
-      element("b", total, elapsed + " min" + (late ? " !" : ""), "big " + role);
-      element("span", total, item.expected_minutes ? "of " + item.expected_minutes + " expected" : "No estimate", "muted");
-      progress(details, elapsed, item.expected_minutes, role);
-    }
-    const line = element("ol", details);
-    timeline(line, "Given to " + item.account, date(item.requested), "past");
-    timeline(line, item.ended ? "Started" : display[item.uid].state, item.started ? date(item.started) : "Not started", item.ended ? "past" : "current");
-    if (item.ended) timeline(line, display[item.uid].state, date(item.ended), "past");
-    if (timed && item.expected_minutes) timeline(line, "Expected end", date(Date.parse(began) + item.expected_minutes * 60000), "");
+  for (const reason of reasons) {
+    const group = element("div", details, null, "conversation-reason");
+    element("div", group, reason.title, reason.color);
+    for (const text of reason.items || []) element("div", group, text, "reason");
   }
   const facts = element("div", details, null, "facts");
   const who = element("div", facts);
@@ -662,24 +644,73 @@ function workPanel(item) {
   const account = element("div", facts);
   element("small", account, "Account", "muted");
   account.append(item.account);
-  if (item.session) {
-    element("div", details, "Last activity · " + date(item.last_activity), "label");
-    element("div", details, item.projects.map(path => project(path)?.name || path).join(", ") || "No project", "project");
+  element("div", details, "Last activity · " + date(item.last_activity), "label");
+  element("div", details, item.projects.map(path => project(path)?.name || path).join(", ") || "No project", "project");
+}
+
+function runPanel(item) {
+  const {runKind, badge, badgeColor, model, elapsed, belongsTo, taskLabel, taskMilestone} = display[item.uid];
+  const name = itemTitle(item);
+  addresses.at(-1).title = name;
+  const panel = element("div", details, null, "new");
+  const head = element("div", panel, null, "task-head");
+  const kind = element("span", head);
+  if (runKind) kind.append(runSign(runKind));
+  kind.append(runKindLabel(runKind));
+  element("span", head, item.account, "model");
+  element("span", head, model, "model");
+  element("span", head, badge, "pill " + badgeColor);
+  element("h3", panel, name).id = "title";
+  if (item.intent) element("p", panel, item.intent, "purpose");
+
+  const life = element("div", panel, null, "part");
+  const summary = split(life, "Progress");
+  const running = active(item);
+  const expected = item.expected_minutes;
+  const role = item.state === "overdue" ? "low" : "running";
+  const estimate = expected ? expected + " expected" : "No estimate";
+  if (item.ended) element("span", summary, "Took " + elapsed + " min · " + estimate, "muted");
+  else if (running) {
+    const total = element("span", summary, null, "muted");
+    element("b", total, elapsed + " min" + (role === "low" ? " !" : ""), role);
+    total.append((expected ? " of " : " · ") + estimate);
+    progress(life, elapsed, expected, role);
   }
-  const {taskLabel, taskMilestone} = display[item.uid];
-  if (!taskLabel) return;
-  element("div", details, taskLabel, "label");
+  const line = element("ol", life);
+  timeline(line, "Given to " + item.account, date(item.requested), "past");
+  if (item.started || item.ended || running) {
+    timeline(line, running ? (item.started ? "Running since" : "Starting") : "Started",
+      item.started ? date(item.started) : "Not started", running ? "current" : item.started ? "past" : "", running ? role : item.started ? "done" : "muted");
+  }
+  const guardianName = guardian(item.guardian);
+  if (item.ended) {
+    timeline(line, badge, date(item.ended), "past", badgeColor);
+    timeline(line, guardianName + " reads the result", "next", "");
+  } else if (running && expected) {
+    timeline(line, "Expected end", date(Date.parse(item.started || item.requested) + expected * 60000), "");
+  }
+
+  const facts = element("div", panel, null, "facts");
+  const who = element("div", facts);
+  element("small", who, "Guardian", "muted");
+  element("span", who, guardianName, "guardian");
+  const belongs = element("div", facts);
+  element("small", belongs, "Belongs to", "muted");
+  belongs.append(belongsTo);
   if (taskMilestone) {
+    const part = element("div", panel, null, "part");
+    element("div", part, taskLabel, "label");
     const roadmap = data.project.roadmap;
     const [goalId] = taskMilestone.slice("milestone:".length).split("/");
     const goal = roadmap.goals.find(item => item.id === goalId);
     const milestone = (goal ? goal.milestones : roadmap.milestones)?.find(item => milestoneKey(item) === taskMilestone);
-    description(details, milestone?.description);
-    for (const task of milestone?.tasks || []) taskRow(details, task, item.task_key.split("/")[1]);
+    description(part, milestone?.description);
+    for (const task of milestone?.tasks || []) taskRow(part, task, item.task_key.split("/")[1]);
   }
+  if (!item.task_key) return;
   const others = work.filter(other => other !== item && other.project === item.project && other.task_key === item.task_key);
-  if (others.length) element("div", details, "Other runs for this task", "label");
-  for (const other of others) workCard(element("div", details, null, "tile"), other);
+  if (others.length) element("div", panel, "Other runs for this task", "label");
+  for (const other of others) workCard(element("div", panel, null, "tile"), other);
 }
 
 function needWhere(need, showProject, showGuardian, closed = true) {

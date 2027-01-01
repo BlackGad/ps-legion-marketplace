@@ -274,7 +274,7 @@ Workers ────────────────────────
 **Built.** The dashboard uses [the quiet style](#the-quiet-style-of-the-dashboard). The terminal page, printed text and saved HTML draw the same widgets. [The terminal drawings](dashboard.md#the-page-in-the-terminal) show rounded borders, right-aligned counts and a pointer on the chosen widget. The live browser uses the same work labels and colours. Details open on the right with dots for sequences and cards for separate items. The style module supplies CSS variables.
 
 - Under work is cyan. Quiet is muted. Runs use `■`, reviews use `⬡` and conversations use `•`.
-- The intention is ordinary text below its run. A run past its estimate is sand and marked with `!`. Did not start, No watcher, Stopped and "not closed" use the warning colour. Failed and Lost are red.
+- The intention is ordinary text below its run in Now. In browser details the run has a blue title, a larger white description and a state pill beside the account and model. Progress and the Guardian and milestone facts sit under separate rules. A run past its estimate is sand and marked with `!`. Did not start, No watcher and Stopped use the warning colour. Failed and Lost are red. Finished is green.
 - The number of letters that need the owner is amber.
 
 ### Guardians

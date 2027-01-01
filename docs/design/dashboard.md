@@ -127,13 +127,13 @@ In terminal Backlog, Up and Down choose a row, Enter shows its preview, Esc clos
 ### Rules of the content
 
 - Every run that is not closed is shown. Build has a `■` and Check has a `⬡` in the terminal. Research and Plan use their names in the ID colour. The browser uses [labelled signs](visual-identity.md#kinds-and-icons) for all four. `•` is an open conversation, a line or a letter. On All work and a project, every window that `legion` opened and that is still running makes a row. A work row uses up to three lines; a window in a project's Now is [shorter](#each-window). Its title and right-aligned state share a line, followed by the reason and the Guardian and account. Narrow cards shorten the state. Long titles and reasons end with an ellipsis, and the details show their full text. A run with no recorded kind shows Work in a neutral colour. A run with no usable title shows Untitled run.
-- All work cards show `failed`, `lost`, `stopped` or `not closed` for ended runs. The project and Guardian names use their usual blue and pink.
+- All work cards show `Finished`, `failed`, `lost` or `stopped` for ended runs. The project and Guardian names use their usual blue and pink.
 - A window stands in each project it has read, or in No project. Without a title it is called "Untitled conversation".
 - In the list, projects under work stand first, the one with the newest activity on top. Then come the others by name. Guardians follow the same order. Quiet names are grey. The page list shows an amber count for current Needs you lines and a cyan count for running work.
 - A project has the name of its folder. When two are the same, the folder above is added, as in `work/shop`.
 - Goals with a member working on a task come first, newest run first by start or request time. The first such run for a goal supplies its current milestone.
 - Without a linked run, the takeover brief's choice leads. It prefers the first active goal with an active milestone, then the first active or waiting goal. The other active goals follow, then waiting goals, both in the owner's order. Within each goal the display looks for an active, waiting or paused milestone, in that order.
-- Current milestone can come from a goal or be without a goal. It prefers the milestone with the newest linked run under work, then the active or waiting milestone of the leading goal, then another active or waiting milestone. A milestone under a paused goal can be current or count toward the others in work only while one of its tasks has a run under work. The box links to the milestone's details and shows the same closing steps as the goal and milestone details. On Goals, paused goals come newest pause first, followed by planned goals in the owner's order.
+- Current milestone can come from a goal or be without a goal. It prefers the milestone with the latest linked run activity, using the finish, start or request time. Closed runs from the last 24 hours can still inform this choice. After a run ends, that milestone remains eligible while it is active or waiting. With no eligible linked run, the active or waiting milestone of the leading goal comes first, followed by other active or waiting milestones. A milestone under a paused goal can be current or count toward the others in work only while one of its tasks has a run under work. The box links to the milestone's details and shows the same closing steps as the goal and milestone details. On Goals, paused goals come newest pause first, followed by planned goals in the owner's order.
 - Project headings use the current milestone and its parent goal, if it has one. When there is no current milestone, the heading uses the first goal in work, if any.
 
 ### Printed once
@@ -175,6 +175,8 @@ A window's row shows its title and **Working** or **Stand by**, as the [hooks](.
 
 On a project, Now starts with one box per Guardian window. Its heading names the Guardian and window, and the box shows its state, account and the first line of its story. Read the whole story opens the story with its age and the decisions and runs the window is waiting for. Without a story, the box shows what the window is waiting for when known. The runs follow with their sign, title, reason, Guardian, account and time. When ten or more runs are under work, their reasons move into the details. Windows and ended runs do not count toward that threshold.
 
+Run details start with the kind, account, requested model and state, followed by the title and full description. Without a requested model they show Default of the account. Progress lists the lifecycle. An ended run shows how long it took and that its Guardian reads the result next. Only runs under work show a progress bar and an expected end when there is an estimate. Guardian and Belongs to come below Progress, then the linked milestone and its tasks. A run leaves Now when its Guardian closes it.
+
 The printed forms include each window’s whole story and reasons after the widgets.
 
 Every Guardian reads five short rules about keeping the owner informed, under Keep the owner with you in its base context. Every Guardian window also gets the story tool and, in the same section, guidance on when to use it. An open chat gets the rules only. The story stays on the window’s launch receipt until the next story replaces it or the window closes.
@@ -199,7 +201,7 @@ On its Guardian's page, each open window has one card with its full story and al
 | Build 31 min, planned 25 !, in sand. A run still waiting to start says Starting | It takes longer than the minutes that the Guardian expected, if any were given. The state is `overdue`. Narrow cards wrap the state and timing below the title when needed. The minutes are at least one more than planned | Yes |
 | Did not start | The time to claim it is over | No |
 | No watcher | The watching process is gone. The member may still work or may have finished | No |
-| Done, Failed, Stopped, Lost, with "not closed" | It ended, and its Guardian still has to look at it | No |
+| Finished, Failed, Stopped, Lost | It ended, and its Guardian still has to look at it | No |
 
 The page repairs no run. The next wait or collect records what happened.
 

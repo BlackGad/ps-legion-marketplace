@@ -164,6 +164,7 @@ class DashboardReader:
 
     def _places(self) -> tuple[list[DashboardRun] | None, dict[str, list[DashboardConversation]], bool]:
         self.launched: dict[str, str] = {}  # The launch IDs stay private.
+        self.closed_activity: list[DashboardRun] = []
         runs = self._runs()
         conversations = self._conversations()
         known = not self.problems
@@ -223,7 +224,7 @@ class DashboardReader:
     def _runs(self) -> list[DashboardRun] | None:
         damaged: list[str] = []
         try:
-            dispatches = read_dispatches(self.stores.home, include_finished=True, busy_seconds=1, damaged=damaged)
+            dispatches = read_dispatches(self.stores.home, include_finished=True, include_recently_closed=True, busy_seconds=1, damaged=damaged)
         except (DispatchError, OSError, ValueError) as error:
             self._error("runs", str(error))
             return None
@@ -233,9 +234,12 @@ class DashboardReader:
         for run in dispatches:
             self.launched[run.id] = run.launch_id
             try:
-                if run.closed_at is not None or (run.repo is not None and not run.repo.is_absolute()):
+                closed = run.closed_at is not None
+                if (closed and run.state in ("starting", "running")) or (run.repo is not None and not run.repo.is_absolute()):
                     raise ValueError("a run that is open and closed, or a project without its full path")
-                runs.append(
+                if closed and (not run.task_key or run.repo is None):
+                    continue
+                (self.closed_activity if closed else runs).append(
                     DashboardRun(
                         id=run.id,
                         guardian=run.caller,
@@ -245,6 +249,7 @@ class DashboardReader:
                         kind=run.kind,
                         intent=run.intent,
                         account=run.account,
+                        model=run.model,
                         tool=run.tool,
                         state=run_state(run, self.now.timestamp()),
                         requested=datetime.fromtimestamp(run.requested_at, UTC),
@@ -411,8 +416,8 @@ class DashboardReader:
         active = [(path, item.last_activity) for guardian in guardians for item in guardian.conversations if item.window and self.now - item.last_activity < RECENT for path in item.projects]
         active += [(run.project, run.started or run.requested) for run in runs if run.project and run.state in UNDER_WORK]
         task_runs: dict[Path, list[DashboardRun]] = defaultdict(list)
-        for run in runs:
-            if run.project is not None and run.task_key and run.state in UNDER_WORK:
+        for run in [*runs, *self.closed_activity]:
+            if run.project is not None and run.task_key and (run.state in UNDER_WORK or run.ended is not None):
                 task_runs[run.project].append(run)
         for path, at in active:
             busy[path] = max(busy.get(path, at), at)
@@ -424,12 +429,14 @@ class DashboardReader:
             roadmap = goals_list(path) if key == selected or linked else None
             reading = roadmap or headings(path)
             standalone = reading.milestones
-            running = self._running_milestones(reading.goals, standalone, linked)
+            activity = self._milestone_activity(reading.goals, standalone, linked)
+            running = [item for run, item in activity if run.state in UNDER_WORK]
             work = self._goals_in_work(reading.goals, running)
             lead, milestone = work[0] if work else (None, None)
             opened = [*standalone, *(item for parent in reading.goals if parent.status not in ("done", "dropped", "paused") for item in parent.milestones or [])]
             candidates = [item for item in opened if item.status in ("active", "waiting")]
-            current = next(iter(running), None) or (milestone if milestone in candidates else in_work(candidates))
+            current = next((item for run, item in activity if run.state in UNDER_WORK or item in candidates), None)
+            current = current or (milestone if milestone in candidates else in_work(candidates))
             goal = next((parent for parent in reading.goals if parent.id == current.goal_id), None) if current else lead
             for problem in reading.problems:
                 self._problem("project", problem, key, roadmap=True)
@@ -449,7 +456,7 @@ class DashboardReader:
             )
         return sorted(projects, key=lambda project: (-busy[project.path].timestamp() if project.path in busy else 0, project.name.casefold())), details
 
-    def _running_milestones(self, goals: list[Goal], standalone: list[Milestone], runs: list[DashboardRun]) -> list[Milestone]:
+    def _milestone_activity(self, goals: list[Goal], standalone: list[Milestone], runs: list[DashboardRun]) -> list[tuple[DashboardRun, Milestone]]:
         if not runs:
             return []
         # A dispatch only holds milestone/task. Repeated milestone IDs cannot identify a parent.
@@ -459,7 +466,8 @@ class DashboardReader:
         linked = {
             f"{item.id}/{task.id}": item for item in milestones if item.goal_id not in closed and item.status not in ("done", "dropped") and occurrences[item.id] == 1 for task in item.tasks or []
         }
-        return [linked[run.task_key] for run in sorted(runs, key=lambda item: item.started or item.requested, reverse=True) if run.task_key is not None and run.task_key in linked]
+        recent = sorted(runs, key=lambda item: item.ended or item.started or item.requested, reverse=True)
+        return [(run, linked[run.task_key]) for run in recent if run.task_key is not None and run.task_key in linked]
 
     def _goals_in_work(self, goals: list[Goal], running: list[Milestone]) -> list[tuple[Goal, Milestone | None]]:
         work: dict[str, tuple[Goal, Milestone | None]] = {}

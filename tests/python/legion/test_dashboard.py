@@ -605,7 +605,7 @@ def test_the_page_of_one_project_shows_its_parts_in_order(tmp_path: Path, monkey
     write_json(shop / ".legion/state/backlog/order.json", ["20260501-100200-c002", "20260501-100200-c001"])
     text = drawn(source, 72)
 
-    for title in ("Needs you", "Now", "Payment", "Failed, not closed", "Card form", "Receipts"):
+    for title in ("Needs you", "Now", "Payment", "Failed", "Card form", "Receipts"):
         assert title in text
     assert text.index("Needs you") < text.index("Now")
     assert text.index("Now") < text.index("Backlog")
@@ -1528,10 +1528,10 @@ def test_plan_can_review_a_commit(place: DashboardHome) -> None:
         ("Starting 12 min, planned 10", True, {"state": "starting", "minutes": 12, "expected": 10, "claim_seconds": 3600}),
         ("Did not start", False, {"state": "starting", "minutes": 12}),
         ("No watcher", False, {"watched": False}),
-        ("Done, not closed", False, {"state": "done"}),
-        ("Failed, not closed", False, {"state": "failed"}),
-        ("Stopped, not closed", False, {"state": "stopped"}),
-        ("Lost, not closed", False, {"state": "lost"}),
+        ("Finished", False, {"state": "done"}),
+        ("Failed", False, {"state": "failed"}),
+        ("Stopped", False, {"state": "stopped"}),
+        ("Lost", False, {"state": "lost"}),
     ],
 )
 def test_the_words_of_a_run_and_whether_it_counts(place: DashboardHome, words: str, under_work: bool, options: dict) -> None:
@@ -1542,12 +1542,15 @@ def test_the_words_of_a_run_and_whether_it_counts(place: DashboardHome, words: s
 
     assert project(read(place), "shop").under_work is under_work
     ended = options.get("state")
-    card_state = "not closed" if ended == "done" else ended if ended in ("failed", "stopped", "lost") else words
+    card_state = ended if ended in ("failed", "stopped", "lost") else words
     for by in VIEWS:
         text = drawn(report(place, by=by))
         assert "Build the card form" in text
         assert card_state in text
-    assert words in drawn(report(place, project=shop))
+        assert "not closed" not in text
+    project_text = drawn(report(place, project=shop))
+    assert words in project_text
+    assert "not closed" not in project_text
     assert dispatch_journal(place.home).read_bytes() == before
 
 
@@ -1566,6 +1569,29 @@ def test_a_long_run_shows_its_plan_on_narrow_cards_and_in_the_browser(place: Das
     lines = drawn(report(place), 28).splitlines()
     assert "Build 15001 min, planned 15000" in " ".join(line.strip("│ ") for line in lines)
     assert any("■ Receipts" in line for line in lines)
+
+
+@pytest.mark.parametrize(("run_state", "badge", "model"), [("running", "Running", None), ("done", "Finished", "fixture-5.6")])
+def test_terminal_run_detail_puts_description_first_and_shows_lifecycle(place: DashboardHome, run_state: str, badge: str, model: str | None) -> None:
+    place.guardian("River")
+    shop = place.project("shop")
+    place.run("form", "river", shop, "Build the form", state=run_state, model=model, expected=5)
+    source = report(place, project=shop)
+    view = source.view(source.read())
+    row = next(row for piece in view.pieces if isinstance(piece, BoxGrid) for column in piece.columns for box in column for row in box.rows if row.id == "run:form")
+    assert row.detail is not None
+    panel = drawn_view(row.detail)
+    words = [model or "Default of the account", badge, "Build the form", "Customers need it.", "Progress", "Given to codex-a", "Guardian", "Belongs to"]
+    positions = [panel.index(word) for word in words]
+    assert positions == sorted(positions)
+    if run_state == "done":
+        assert "Took " in panel
+        assert " · 5 expected" in panel
+        assert "River reads the result · next" in panel
+        assert "Expected end" not in panel
+    else:
+        assert "Running since" in panel
+        assert "Expected end" in panel
 
 
 def test_a_conversation_that_read_two_projects_marks_both(place: DashboardHome) -> None:
@@ -1796,9 +1822,9 @@ def test_dashboard_shows_small_requests(place: DashboardHome, has_goal: bool) ->
     assert all(row["title"] != "Fix the links" for row in small["rows"])
 
 
-@pytest.mark.parametrize("running", [False, True])
+@pytest.mark.parametrize("state", [None, "running", "done", "closed"])
 @pytest.mark.parametrize("active_goal", [False, True])
-def test_current_milestone_prefers_a_running_task_then_the_leading_goal(place: DashboardHome, running: bool, active_goal: bool) -> None:
+def test_current_milestone_prefers_latest_linked_activity_then_the_leading_goal(place: DashboardHome, state: str | None, active_goal: bool) -> None:
     shop = place.project("shop", "Shop goal", "Payment" if active_goal else "")
     if not active_goal:
         goals = shop / ".legion/state/goals"
@@ -1806,24 +1832,35 @@ def test_current_milestone_prefers_a_running_task_then_the_leading_goal(place: D
         planned = "20260501-110000-a004"
         write_json(goals / planned / "goal.json", item(planned, "Later goal", "planned"))
     separate = "20260501-110000-a003"
-    state = seed_small_request(shop, status="planned")
-    folder = (state / SMALL_FOLDER).parent / separate
+    roadmap = seed_small_request(shop, status="planned")
+    folder = (roadmap / SMALL_FOLDER).parent / separate
     write_json(folder / "milestone.json", item(separate, "Publish the guide", "active", goalId=SMALL_GOAL))
     write_tasks(folder, SMALL_GOAL, separate, [("1", "Check the guide", "active", None)])
     place.guardian("River")
-    if running:
-        place.run("guide", "river", shop, "Check the guide", task_key=f"{separate}/1")
+    if state:
+        if active_goal:
+            write_tasks(shop / f".legion/state/goals/{GOAL}/milestones/{MILESTONE}", GOAL, MILESTONE, [("1", "Payment form", "active", None)])
+            place.run("payment", "river", shop, "Payment form", minutes=5, state="done", task_key=f"{MILESTONE}/1")
+        place.run("guide", "river", shop, "Check the guide", minutes=10 if state != "running" else 0, task_key=f"{separate}/1", state="done" if state == "closed" else state)
+        if state in ("done", "closed"):
+            place.change("UPDATE dispatches SET ended_at = started_at + 600 WHERE id = ?", "guide")
+        if state == "closed":
+            place.change("UPDATE dispatches SET closed_at = ended_at WHERE id = ?", "guide")
     else:
         place.launch("river", "Check progress", shop)
 
-    title = "Payment" if active_goal and not running else "Publish the guide"
+    title = "Payment" if active_goal and state is None else "Publish the guide"
     goal = "Shop goal" if title == "Payment" else None
     overview = browser_read(place)["data"]["projects"][0]
     selected = browser_read(place, repo_key(shop))
+    assert ("run:guide" in selected["display"].get("work", {})) is (state in ("running", "done"))
     card = selected["data"]["projects"][0]
     assert (overview.get("goal"), overview.get("milestone")) == (card.get("goal"), card.get("milestone")) == (goal, title)
     all_work = drawn(report(place))
-    assert title in all_work
+    if state == "closed" and not active_goal:
+        assert "Quiet  shop" in all_work
+    else:
+        assert title in all_work
     assert ("Shop goal" in all_work) == (goal is not None)
     display = selected["display"]["project"]
     assert display["milestone"]["intro"][0]["text"] == title
