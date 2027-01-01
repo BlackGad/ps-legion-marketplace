@@ -191,7 +191,6 @@ page.createElement = tag => {
 globalThis.document = page;
 page.createElementNS = (_namespace, tag) => page.createElement(tag);
 globalThis.window = anything();
-window.isSecureContext = !scenario.plainHttp;
 let hashchange, resize, popstate;
 window.addEventListener = (name, handler) => {
   if (name === "hashchange") hashchange = handler;
@@ -201,7 +200,7 @@ window.addEventListener = (name, handler) => {
 const local = new Map(Object.entries(scenario.local ?? {}));
 globalThis.localStorage = {getItem: key => local.get(key) ?? null, setItem: (key, value) => local.set(key, value), removeItem: key => local.delete(key)};
 globalThis.sessionStorage = {getItem: key => stored.get(key) ?? null, setItem: (key, value) => stored.set(key, value), removeItem: key => stored.delete(key)};
-globalThis.location = {hash: scenario.hash, pathname: "/dashboard"};
+globalThis.location = {hash: scenario.hash, pathname: "/dashboard", protocol: scenario.plainHttp ? "http:" : "https:"};
 const historyEntries = scenario.historyEntries ?? [[null, "/previous"], [null, location.pathname + location.hash]];
 let historyIndex = historyEntries.length - 1;
 const traversals = [];
@@ -2927,7 +2926,7 @@ def test_a_503_from_another_server_keeps_the_page_and_the_token(tmp_path: Path) 
     result = opened(tmp_path, outside=True, answer=token_read(place, address), stored=stored, click=steps["click"], thenStatus=503)
 
     assert (result["signIn"], result["signedIn"], result["preview"]) == (None, "My phone", "Evidence")
-    assert result["status"].startswith("Read failed.")
+    assert result["status"] == "Read failed. The dashboard is not up to date. Legion tries again by itself. If this stays, reload the page."
     assert json.loads(result["stored"][TAB])["key"] == TOKEN
 
 
@@ -2964,6 +2963,7 @@ def test_no_second_token_is_sent_or_left_in_the_field(tmp_path: Path, ending: st
 def test_the_sign_in_warns_without_https(tmp_path: Path) -> None:
     result = opened(tmp_path, outside=True, plainHttp=True)
     assert (result["signIn"], result["httpWarning"]) == ("", True)
+    assert opened(tmp_path, outside=True)["httpWarning"] is False
 
 
 @pytest.mark.integration

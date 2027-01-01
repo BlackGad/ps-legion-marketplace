@@ -17,6 +17,7 @@ from legion.host._dashboard_door import (
     BOX_ROUTE,
     NO_STORE,
     PIN_ROUTE,
+    READ_ROUTES,
     VIEW_ROUTES,
     DashboardDoor,
 )
@@ -26,13 +27,6 @@ from legion.host._service_state import ServiceState
 from legion.services.dashboard._tokens import TokenGrant, TokenRejectedError, TokenStoreError
 from legion.services.post.letters import PostError
 
-OUTSIDE_GET = {
-    "/dashboard": "page",
-    "/dashboard/view": "token",
-    "/dashboard/limits": "token",
-    "/dashboard/file": "token",
-    BOX_ROUTE: "ticket",
-}
 TOKEN_UNAVAILABLE = {"Legion-Token-Store": "unavailable"}
 
 
@@ -57,12 +51,11 @@ class LocalGuard:
         origins = [f"http://{self.state.address}"] if path == PIN_ROUTE and scope["method"] == "POST" else []
         hosts = headers.getlist("host")
         if hosts != [self.state.address] and len(hosts) == 1 and not headers.getlist("origin") and scope["method"] == "GET":
-            access = OUTSIDE_GET.get(path)
-            if access == "page" or (access == "ticket" and not supplied):
+            if path == "/dashboard" or (path == BOX_ROUTE and not supplied):
                 scope.setdefault("state", {})["dashboard_outside"] = True
                 await self.app(scope, receive, send)
                 return
-            if access == "token":
+            if path in READ_ROUTES:
                 await self.token_call(scope, receive, send, supplied)
                 return
         if headers.getlist("origin") != origins or hosts != [self.state.address]:
