@@ -231,7 +231,6 @@ dialog::backdrop { background:transparent }
 #close:focus:not(:focus-visible) { outline:none }
 #close { float:right; width:26px; text-align:center; color:var(--muted); font-size:18px }
 h3 { margin:2px 0; font-size:18px; font-weight:600; color:var(--text) }
-body:has(dialog[open] .new) { --preferred-panel-width:38vw }
 .task-head { display:flex; align-items:center; gap:10px; padding-right:34px; font-size:13px; font-weight:600; color:var(--muted) }
 .task-head .pill { margin-left:auto }
 .new h3 { font-size:22px; line-height:1.25; margin:12px 0 0; color:var(--hint) }
