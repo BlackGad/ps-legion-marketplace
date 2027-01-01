@@ -2884,7 +2884,7 @@ def test_a_503_from_another_server_keeps_the_page_and_the_token(tmp_path: Path) 
 @pytest.mark.parametrize("failure", [{"service": "gone"}, {"service": 503}], ids=["no network", "proxy 503"])
 def test_a_failed_first_view_keeps_the_sign_in_and_the_token(tmp_path: Path, failure: dict) -> None:
     result = opened(tmp_path, outside=True, signSteps=[("type", TOKEN)], **failure)
-    assert result["signIn"].startswith("Read failed.")
+    assert result["signIn"] == "Read failed. Try again."
     assert (result["signedIn"], result["typed"], result["disabled"]) == (None, "", [False, False])
     assert json.loads(result["stored"][TAB])["key"] == TOKEN
     assert [path for path, _ in result["requests"]].count("/dashboard/view") == 1

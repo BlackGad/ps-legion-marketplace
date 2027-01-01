@@ -2075,10 +2075,9 @@ async function read() {
     previous = snapshot;
   } catch {
     if (current()) {
-      const failed = "Read failed. " + stale + " " + silent;
       // A lost connection is not a sign-out. Before the first view, the sign-in comes back and the token stays.
-      if (outside && signed.hidden) endSignIn(failed, true);
-      else setStatus(failed);
+      if (outside && signed.hidden) endSignIn("Read failed. Try again.", true);
+      else setStatus("Read failed. " + stale + " " + silent);
     }
   } finally {
     reading = false;
