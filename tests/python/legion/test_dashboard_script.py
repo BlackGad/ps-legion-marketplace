@@ -91,9 +91,11 @@ dialog.open = false;
 dialog.showModal = () => { dialog.open = true; };
 dialog.close = () => { dialog.open = false; };
 dialog.getBoundingClientRect = () => ({left:10, top:10, right:100, bottom:100});
+const signNodes = Object.fromEntries(["#signin", "#token", "#sign-in", "#sign-error", "#sign-warning", "#signed", "#signed-name", "#sign-out"]
+  .map(name => [name, {hidden:true, value:"", textContent:""}]));
 const findPageNode = page.querySelector;
 page.querySelector = selector => selector.startsWith("#kind-") ? {content:{cloneNode: () => "[" + selector.slice(6) + " icon]"}}
-  : ({nav:sidebar, main:mainNode, dialog, "#details": detailsNode, "#close": closeButton, "#panel-status": panelStatus, "#nav-edge": edge}[selector] || findPageNode(selector));
+  : ({nav:sidebar, main:mainNode, dialog, "#details": detailsNode, "#close": closeButton, "#panel-status": panelStatus, "#nav-edge": edge, ...signNodes}[selector] || findPageNode(selector));
 let keydown;
 page.addEventListener = (name, handler) => { if (name === "keydown") keydown = handler; };
 // Only what was made since the page was last emptied is on it.
@@ -187,6 +189,7 @@ page.createElement = tag => {
 globalThis.document = page;
 page.createElementNS = (_namespace, tag) => page.createElement(tag);
 globalThis.window = anything();
+window.isSecureContext = !scenario.plainHttp;
 let hashchange, resize, popstate;
 window.addEventListener = (name, handler) => {
   if (name === "hashchange") hashchange = handler;
@@ -253,6 +256,8 @@ globalThis.fetch = async (path, options) => {
     if (scenario.media) return {ok:true, status:200, headers:{get:() => scenario.media}, blob:async () => new Blob(["fixture"], {type:scenario.media})};
     return {ok: true, status: 200, json: async () => ({parts: [["p", null, refresh ? "Updated fixture" : path.endsWith("next.txt") ? "Next fixture" : "Opened fixture"]]})};
   }
+  const refused = scenario.refused?.[options.headers.Authorization];
+  if (refused) return {ok: false, status: refused, headers: {get: () => "1"}};
   const answer = scenario.answer;
   if (answer && path.startsWith("/dashboard/view")) {
     if (scenario.reopen && options.headers.Authorization === "Bearer new-key" && !releaseView) {
@@ -289,6 +294,15 @@ process.once("beforeExit", async () => {
       }
       else keydown({key:"ArrowDown", preventDefault:() => {}});
     }
+  }
+  for (const [action, value] of scenario.signSteps || []) {
+    if (action === "sign-out") signNodes["#sign-out"].onclick();
+    else {
+      signNodes["#token"].value = value;
+      if (action === "enter") signNodes["#token"].onkeydown({key:"Enter"});
+      else signNodes["#sign-in"].onclick();
+    }
+    await new Promise(resolve => setImmediate(resolve));
   }
   for (const id of scenario.click) made.findLast(node => node.dataset.id === id).onclick({preventDefault() {}});
   for (const [action, value] of scenario.findSteps || []) {
@@ -420,6 +434,7 @@ process.once("beforeExit", async () => {
     await read();
   }
   releaseFile?.();
+  await new Promise(resolve => setImmediate(resolve));
   if (scenario.flush) setImmediate(() => read());
   if (scenario.reopen) {
     await new Promise(resolve => setImmediate(resolve));
@@ -489,6 +504,11 @@ process.on("exit", () => {
   drawn.overseers = made.filter(node => node.className === "at-own").map(row => inDay(row).filter(text => typeof text === "string"));
   drawn.days = made.filter(node => typeof node.dataset.day === "string").map(day => inDay(day).filter(text => typeof text === "string"));
   drawn.released = released;
+  drawn.signIn = signNodes["#signin"].hidden ? null : signNodes["#sign-error"].textContent;
+  drawn.signedIn = signNodes["#signed"].hidden ? null : signNodes["#signed-name"].textContent;
+  drawn.httpWarning = !signNodes["#sign-warning"].hidden;
+  drawn.typed = signNodes["#token"].value;
+  drawn.onPage = [shellChildren.length, sidebar.querySelector("[aria-current]") ? 1 : 0];
   drawn.historyEntries = historyEntries;
   drawn.historyIndex = historyIndex;
   drawn.pinRequests = pinRequests;
@@ -534,7 +554,8 @@ def opened(tmp_path: Path, *, hash: str = "", stored: str | None = None, service
     if NODE is None:
         pytest.skip("Node is not installed")
     script = tmp_path / "page.js"
-    script.write_text(STAND_IN + PAGE.split('<script nonce="{nonce}">', 1)[1].split("</script>", 1)[0], "utf-8")
+    source = PAGE.split('<script nonce="{nonce}">', 1)[1].split("</script>", 1)[0]
+    script.write_text(STAND_IN + source.replace("{outside}", "true" if steps.get("outside") else "false"), "utf-8")
     scenario = {"hash": hash, "stored": {TAB: stored} if stored else {}, "service": service, "answer": answer, "click": click, **steps}
     input_path = tmp_path / "scenario.json"
     input_path.write_text(json.dumps(scenario), encoding="utf-8")
@@ -2759,3 +2780,88 @@ def test_artifacts_distinguish_an_empty_and_unreadable_folder(tmp_path: Path, li
     message = "The artifacts folder is a link. Use a real folder." if linked else "No artifacts yet."
     assert message in drawn_view(book.view(selection))
     assert message in result["texts"]
+
+
+TOKEN = "lg-" + "a" * 43
+WRONG = "This token does not work. Check it or make a new one in Legion."
+UNREADABLE = "Cannot read or save tokens. Check service folder permissions."
+SIGNED = json.dumps({"key": TOKEN, "by": "project", "selection": "all"})
+
+
+def token_read(place: DashboardHome, address: str = "") -> dict:
+    return browser_read(place, address) | {"token": {"name": "My phone", "right": "read"}}
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("action", ["type", "enter"])
+def test_another_address_signs_in_with_a_token(tmp_path: Path, action: str) -> None:
+    reading = token_read(drawn_home(tmp_path))
+    before = opened(tmp_path, outside=True, hash="#code=fresh")
+    assert (before["signIn"], before["signedIn"], before["requests"], before["httpWarning"]) == ("", None, [], False)
+
+    result = opened(tmp_path, outside=True, answer=reading, signSteps=[(action, f" {TOKEN} ")])
+
+    assert (result["signIn"], result["signedIn"], result["typed"], result["status"]) == (None, "My phone", "", "")
+    assert {bearer for _, bearer in result["requests"]} == {f"Bearer {TOKEN}"}
+    assert all(TOKEN not in str(part) for part in (result["historyEntries"], result["local"], result["texts"]))
+    assert all(TOKEN not in path for path, _ in result["requests"])
+    reloaded = opened(tmp_path, outside=True, answer=reading, stored=result["stored"][TAB])
+    assert (reloaded["signIn"], reloaded["signedIn"]) == (None, "My phone")
+    # Another tab has its own store, also after this one signed in.
+    assert opened(tmp_path, outside=True, local=result["local"])["signIn"] == ""
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    ("text", "error", "asked"),
+    [("  ", "Paste a token first.", False), ("lg-wrong", WRONG, True), ("lg-caf\u00e9", WRONG, False)],
+)
+def test_a_sign_in_without_a_working_token_says_why(tmp_path: Path, text: str, error: str, asked: bool) -> None:
+    result = opened(tmp_path, outside=True, refused={"Bearer lg-wrong": 401}, signSteps=[("type", text)])
+    assert (result["signIn"], result["signedIn"], result["stored"], bool(result["requests"])) == (error, None, {}, asked)
+
+
+@pytest.mark.integration
+def test_sign_out_forgets_the_token_in_this_tab_only(tmp_path: Path) -> None:
+    reading = token_read(drawn_home(tmp_path))
+    result = opened(tmp_path, outside=True, answer=reading, stored=SIGNED, signSteps=[("sign-out", "")])
+    assert (result["signIn"], result["signedIn"], result["stored"], result["onPage"]) == ("", None, {}, [2, 0])
+    assert opened(tmp_path, outside=True, answer=reading, stored=SIGNED)["signedIn"] == "My phone"
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(("status", "error"), [(401, WRONG), (503, UNREADABLE)])
+def test_a_refused_read_clears_the_open_preview_and_drops_a_late_reply(tmp_path: Path, status: int, error: str) -> None:
+    place, _, address, _, steps = artifact_page(tmp_path)
+    reading = token_read(place, address)
+    stored = json.dumps(json.loads(steps["stored"]) | {"key": TOKEN})
+
+    result = opened(tmp_path, outside=True, answer=reading, stored=stored, click=steps["click"], holdFile=True, thenStatus=status)
+
+    assert any(path.startswith("/dashboard/file") for path, _ in result["requests"])
+    assert (result["signIn"], result["signedIn"], result["preview"], result["opened"], result["onPage"]) == (error, None, None, None, [2, 0])
+    assert "Opened fixture" not in result["texts"]
+    assert (TAB in result["stored"]) is (status == 503)
+
+
+@pytest.mark.integration
+def test_a_lost_connection_is_not_a_sign_out(tmp_path: Path) -> None:
+    result = opened(tmp_path, outside=True, stored=SIGNED, service="gone")
+    assert (result["signIn"], TAB in result["stored"]) == (None, True)
+    assert result["status"].startswith("Read failed.")
+
+
+@pytest.mark.integration
+def test_the_sign_in_warns_without_https(tmp_path: Path) -> None:
+    result = opened(tmp_path, outside=True, plainHttp=True)
+    assert (result["signIn"], result["httpWarning"]) == ("", True)
+
+
+@pytest.mark.integration
+def test_this_computer_opens_as_before_and_only_it_offers_stars(tmp_path: Path) -> None:
+    place, _, address, _, steps = artifact_page(tmp_path)
+    local = opened(tmp_path, answer=browser_read(place, address), stored=steps["stored"])
+    assert (local["signIn"], local["signedIn"], len(local["stars"])) == (None, None, 1)
+    stored = json.dumps(json.loads(steps["stored"]) | {"key": TOKEN})
+    away = opened(tmp_path, outside=True, answer=token_read(place, address), stored=stored, click=steps["click"])
+    assert (away["signedIn"], away["stars"], away["preview"]) == ("My phone", [], "Evidence")

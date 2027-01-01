@@ -300,7 +300,7 @@ In the terminal, browser and printed dashboard, roadmap problems give one line p
 
 ## In a browser
 
-The dashboard is meant for this computer, not for the internet. A fixed port opened through a tunnel or a proxy can expose it, and whoever then has the view key can read project names, tasks and open questions.
+The dashboard listens on this computer only. Another device reaches it through the owner's own tunnel or proxy and [signs in with a token](#from-another-address). A tunnel or proxy that rewrites the address to the service's own exposes the local dashboard instead, and whoever then has the view key can read project names, tasks and open questions.
 
 The [local door](service.md#the-local-door) serves the dashboard on this computer using the service's current port. Saving a port under Options → Service → Port restarts the service through its login entry. Open the dashboard again after a restart. A new tab needs an opening code. The command opens the default browser and ends.
 
@@ -360,7 +360,19 @@ sequenceDiagram
 - An unchanged reading leaves the page alone until the minute changes. Refresh keeps selection, panel, focus and scroll while the entry remains available. A task preview opens that task's own details. The panel stays on the same task when the preview row goes away, and on the same milestone or task when Current milestone changes. A missing item with its own panel closes that panel with an explanation. A missing project, page or Guardian returns to All work.
 - A tab pauses while hidden and waits for its answer before starting the next pause. It uses the smaller of the service's read time and its own elapsed time. The service keeps one dashboard read in a separate worker. Other tabs get 202 and try again after 300 milliseconds. Each tab gets its own reading.
 - Partial readings count the work found and flag problems above the widgets when they belong on the work page. Empty counts for uncertain work say Not known.
-- A tab with no opening code and no kept view key, or with a refused opening code, asks the owner to run the command again. A refused view key most likely means that the service started again: the page says "Legion was probably restarted. Open Dashboard in Legion or run legion dashboard." and keeps the view it has. These messages stay in sight while the page is scrolled and inside an open panel. Each request has a 15-second limit. When a read fails, the page marks the last view out of date and says what to do if Legion was restarted. Only Automatic takes a new port at each start. An old tab at the previous port usually gets no answer, and reloading it shows the browser's connection error.
+- On the service's own address, a tab with no opening code and no kept view key, or with a refused opening code, asks the owner to run the command again. A refused view key most likely means that the service started again: the page says "Legion was probably restarted. Open Dashboard in Legion or run legion dashboard." and keeps the view it has. These messages stay in sight while the page is scrolled and inside an open panel. Each request has a 15-second limit. When a read fails, the page marks the last view out of date and says what to do if Legion was restarted. Only Automatic takes a new port at each start. An old tab at the previous port usually gets no answer, and reloading it shows the browser's connection error.
+
+### From another address
+
+Under any address but the service's own, the page shows the sign-in in place of the dashboard: the mark, LEGION, one field that hides what is pasted, Sign in, the error line and a hint. It uses no opening code and ignores the part of the address after `#`.
+
+- A valid token opens the same dashboard, with "Signed in with <name>" and Sign out at the top. It has no stars: pinning stays on the owner's computer. The `read and answer` right adds nothing to the page.
+- An empty field says "Paste a token first."
+- A 401 from any read forgets the token, clears what the page shows and holds, drops replies still on their way and shows "This token does not work. Check it or make a new one in Legion." Sign out does the same without a message.
+- A 503 clears the page too and shows "Cannot read or save tokens. Check service folder permissions." The tab keeps the token, so a reload tries it again.
+- A lost connection is not a sign-out. The page keeps its view and says the read failed.
+- The tab keeps the token in `sessionStorage`, in place of the view key. That is the narrowest browser storage that lasts through a reload: one tab, gone when the tab closes. A duplicated tab gets its own copy. The token goes only into the `Authorization` header.
+- Where the browser does not count the connection as secure, the sign-in warns "This page uses HTTP. Open the HTTPS address before pasting a token." and still works. HTTPS and `localhost` get no warning.
 
 ## Formatted text
 

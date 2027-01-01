@@ -233,7 +233,8 @@ class DashboardDoor:
         if outside:
             # Both policies apply. The browser supplies its own origin and the second policy narrows the path.
             policy += f", img-src data: blob: *:*{BOX_ROUTE}; frame-src *:*{BOX_ROUTE}"
-        return HTMLResponse(PAGE.replace("{nonce}", nonce), headers=NO_STORE | {"Content-Security-Policy": policy, "Referrer-Policy": "no-referrer"})
+        page = PAGE.replace("{nonce}", nonce).replace("{outside}", "true" if outside else "false")
+        return HTMLResponse(page, headers=NO_STORE | {"Content-Security-Policy": policy, "Referrer-Policy": "no-referrer"})
 
     async def box(self, request: Request) -> Response:
         fields = request.query_params.multi_items()

@@ -448,6 +448,7 @@ def test_outside_authentication_and_forwarding_headers(tmp_path: Path, client: T
     assert client.get("/status", headers=[("Host", state.address), ("Host", OUTSIDE), ("Authorization", state.authorization)]).status_code == 403
     for scheme in ("http", "https"):
         shell = client.get(f"{scheme}://{OUTSIDE}/dashboard", headers=forwarded | {"Host": OUTSIDE})
+        assert 'const outside = "true"' in shell.text
         assert "frame-src 'self', img-src data: blob: *:*/dashboard/box; frame-src *:*/dashboard/box" in shell.headers["content-security-policy"]
 
     (tmp_path / ".legion" / "service" / "dashboard.sqlite").write_bytes(b"not a database")

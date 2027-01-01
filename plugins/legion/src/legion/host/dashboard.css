@@ -198,6 +198,19 @@ section:has(h2 button) { cursor:pointer }
 .limits .lb.out b { color:#F06474; font-weight:600 }
 .limits span.quota-value { grid-column:2/4; text-align:right }
 #details .limits .ab + .ab { margin-top:10px }
+/* The sign-in of another address covers the whole page. */
+body:has(#signin:not([hidden])) > :is(nav,#nav-edge,main,footer) { display:none }
+#signin:not([hidden]) { grid-column:1/-1; grid-row:1/-1; overflow:auto; padding:26px; line-height:1.5 }
+.login { max-width:380px; margin:50px auto; text-align:center }
+.login .mk { color:#F2B84B; font-size:26px }
+.login b { letter-spacing:6px; color:#22D3DD }
+.login input { width:100%; font:14px Consolas,monospace; background:#0B1422; color:var(--text); border:1px solid var(--frame); border-radius:8px; padding:10px 12px; margin:18px 0 10px }
+#sign-in { background:#143049; border:1px solid var(--hint); color:var(--hint); text-align:center; padding:10px }
+#sign-error { min-height:21px }
+.login .small { color:var(--muted); font-size:13px }
+#signed:not([hidden]) { display:flex; justify-content:space-between; align-items:center; gap:12px; color:var(--muted); margin-bottom:18px; line-height:1.5 }
+#signed button { flex:none; width:auto; margin:0; padding:7px 16px; color:var(--text); border:1px solid var(--frame); text-align:center }
+#signed button:hover { background:none; border-color:var(--hint) }
 footer { padding:9px 28px; border-top:1px solid var(--frame); color:var(--muted); font-size:13px }
 kbd { color:var(--text); border:1px solid var(--line); border-radius:5px; padding:0 7px; font:inherit; font-weight:600 }
 kbd + kbd { margin-left:16px }
