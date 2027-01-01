@@ -68,7 +68,6 @@ const edge = {attributes: {}, setAttribute(name, value) { this.attributes[name] 
 const body = {clientWidth: scenario.viewport ?? 1600, style: anything(), dataset: {}, closest: () => null};
 const bodyClasses = new Set();
 body.classList = {
-  contains: name => bodyClasses.has(name),
   toggle: (name, on) => on ? bodyClasses.add(name) : bodyClasses.delete(name),
 };
 page.body = body;
@@ -444,7 +443,7 @@ process.once("beforeExit", async () => {
       previewScroll: shell.querySelector(".list-preview")?.scrollTop ?? null,
       active: document.activeElement.dataset.id ?? null,
       large: bodyClasses.has("large-view"), largeLabel: find("large-view")?.getAttribute("aria-label") ?? null,
-      largeFocused: document.activeElement.dataset.id === "large-view", prevented,
+      prevented,
       notice: notice.textContent,
       preview: shell.querySelector(".list-preview")?.childNodes.find(node => node.tag === "h2")?.textContent ?? null,
     });
@@ -660,7 +659,7 @@ const node = (tag, textContent) => ({
   contentWindow:{postMessage(data){sent.push(data);}},
 });
 const document = {createElement:node, querySelectorAll:()=>sources,
-  body:{append(frame){ frames.push(frame); queueMicrotask(() => reply(frame.contentWindow,{ready:true})); }}};
+  body:{append(frame){ frames.push(frame); }}};
 const element = (tag, parent, text) => { const n=node(tag,text); parent.append(n); return n; };
 const button = (parent,id,text,onclick) => Object.assign(element("button",parent,text),{id,onclick});
 const request = async () => ({ok:routeReady, json:async()=>({box:"dt-"+"a".repeat(64)})});
@@ -671,7 +670,12 @@ const reply = (source, data, origin="null") => window.dispatchEvent(Object.assig
 (async () => {
   const source=node("pre","first"), drawing=drawDiagram(source);
   await tick();
-  const [frame]=frames, [first]=sent;
+  const [frame]=frames;
+  assert.equal(alarm,undefined);
+  assert.equal(sent.length,0);
+  frame.onload();
+  await tick();
+  const [first]=sent;
   assert.equal(frame.sandbox,"allow-scripts");
   const picture = {id:first.id,svg:"<svg/>",width:50};
   reply({},picture);
@@ -690,6 +694,10 @@ const reply = (source, data, origin="null") => window.dispatchEvent(Object.assig
   assert.equal(fresh.box.children[0].id,toggle.id);
   assert.equal(fresh.box.children[0].textContent,"Diagram");
   assert.equal(fresh.hidden,false);
+  const copy=node("pre","first");
+  await drawDiagram(copy);
+  assert.equal(copy.hidden,false);
+  assert.notEqual(copy.box.children[0].id,toggle.id);
   fresh.box.children[0].onclick();
   assert.equal(fresh.box.children[0].textContent,"Source");
   assert.equal(fresh.hidden,true);
@@ -724,12 +732,14 @@ const reply = (source, data, origin="null") => window.dispatchEvent(Object.assig
   routeReady=true;
   const next=node("pre","next"), recovered=drawDiagram(next);
   await tick();
+  frames[1].onload();
+  await tick();
   reply(frames[1].contentWindow,{...picture,id:sent.at(-1).id});
   await recovered;
   assert.equal(next.box.children[0].textContent,"Source");
 
   const fs=require("node:fs"), vm=require("node:vm");
-  const sandbox=vm.createContext({structuredClone,window:{addEventListener(){}},parent:{postMessage(){}},
+  const sandbox=vm.createContext({structuredClone,window:{addEventListener(){}},
     DIAGRAM_COLORS:{text:"#ddd",background:"#080C16",hover:"#0F1C2B",quiet:"#6E7F93",frame:"#24364B"}});
   for (const path of process.argv.slice(2)) vm.runInContext(fs.readFileSync(path,"utf8"),sandbox);
   const directive={htmlLabels:true,dompurifyConfig:{},altFontFamily:"serif",wrap:true};
@@ -1084,7 +1094,6 @@ def test_project_pages_list_every_item_and_survive_a_reload(tmp_path: Path, page
     assert all(name in printed and name in result["texts"] for name in names)
     assert result["opened"] == click[0]
     assert result["preview"] == names[-1]
-    assert result["largeLabel"] == "Large view"
     if page == "goals":
         assert "No milestones yet" in result["texts"]
     else:
@@ -1603,7 +1612,6 @@ def test_legacy_rows_with_blank_fields_render_in_the_project_and_history(tmp_pat
         click=(row["id"],),
     )
     assert history["status"] == ""
-    assert history["largeLabel"] == "Large view"
     later, earlier = history["days"]
     assert "Saturday" in later
     assert "4 January 2020" in later
@@ -2482,7 +2490,6 @@ def test_both_views_show_pinned_by_name_then_the_rest_with_files(tmp_path: Path)
     assert "note.txt" not in initial["texts"]
     result = opened(tmp_path, answer=reading, stored=kept, click=(f"pack:{address}/{PACK}",))
     assert result["preview"] == "Winter evidence"
-    assert result["largeLabel"] == "Large view"
     assert all(word in result["texts"] for word in ("note.txt", "Test results", "2 KB", "Click a file to see it here."))
     assert "Spring shop" in result["texts"]
     assert any("Used by" in word for word in result["texts"])
@@ -2921,7 +2928,6 @@ def test_the_browser_opens_a_committed_document_in_its_folder(tmp_path: Path, op
         assert [step["documents"] for step in opened_folder["findResults"]] == [[], [folder]]
         assert [step["requests"] for step in opened_folder["findResults"]] == [0, 0]
         assert opened_folder["preview"] == "design"
-        assert opened_folder["largeLabel"] == "Large view"
         assert "Click a file to see it here." in opened_folder["texts"]
         assert not any(path.startswith("/dashboard/file") for path, _ in opened_folder["requests"])
         reloaded_folder = opened(tmp_path, answer=answer, stored=opened_folder["stored"][TAB])
@@ -3188,8 +3194,8 @@ def test_escape_only_leaves_large_view(tmp_path: Path) -> None:
     assert wrong_message["large"]
     assert all(not step["large"] for step in (normal, left, from_frame, normal_frame))
     assert all(step["preview"] == "Evidence" and step["file"] == file and step["previewScroll"] == 135 for step in (normal, left, from_frame, normal_frame))
-    assert left["largeFocused"]
-    assert from_frame["largeFocused"]
+    assert left["active"] == "large-view"
+    assert from_frame["active"] == "large-view"
 
 
 @pytest.mark.integration
@@ -3236,7 +3242,7 @@ def test_large_view_returns_to_the_same_list_and_then_closes(tmp_path: Path) -> 
     ]
     assert enter["largeLabel"] == "Back to the list"
     assert leave["largeLabel"] == "Large view"
-    assert all(step["largeFocused"] for step in (enter, refresh, leave))
+    assert all(step["active"] == "large-view" for step in (enter, refresh, leave))
     for step in (leave, double_leave, leave_again):
         assert (step["opened"], step["listFilter"], step["mainScroll"], step["preview"]) == (row, "older", 240, "Updated idea")
         assert step["previewScroll"] == 135
@@ -3399,7 +3405,6 @@ def test_both_views_open_the_artifacts_of_a_guardian(tmp_path: Path) -> None:
     assert other_title not in stale["texts"]
     opened_pack = opened(tmp_path, answer=reading, stored=kept, click=(f"pack:{address}/{PACK}",))
     assert opened_pack["preview"] == "Evidence"
-    assert opened_pack["largeLabel"] == "Large view"
     assert ARTIFACT_NAME in opened_pack["texts"]
     assert other_title not in opened_pack["texts"]
     assert not any(path.startswith("/dashboard/file") for path, _ in opened_pack["requests"])

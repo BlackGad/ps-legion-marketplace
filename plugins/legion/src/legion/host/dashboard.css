@@ -324,8 +324,8 @@ main .list-larger:active { color:var(--hint) }
 @media (hover:hover) { main .list-larger:hover { color:var(--hint) } }
 .list-larger svg { width:16px; height:16px; fill:none; stroke:currentColor; stroke-width:1.3; stroke-linecap:round; stroke-linejoin:round }
 .large-view :is(nav, #nav-edge, #signed, #view > :not(.list-view), .list-rows) { visibility:hidden }
-.large-view #page-status { top:0; z-index:6 }
-.large-view .list-preview { position:fixed; inset:var(--large-status-bottom,0px) 0 0; z-index:5; max-height:none; border:0; padding:0 28px 24px; background:var(--background) }
+.large-view #page-status { position:fixed; inset:auto 0 0; padding-inline:28px; z-index:6 }
+.large-view .list-preview { position:fixed; inset:0; z-index:5; max-height:none; border:0; padding:0 28px 24px; background:var(--background) }
 .large-view .list-actions { margin-right:-28px }
 .large-view .list-preview h2 { margin:0 -28px; padding:16px 104px 12px 28px }
 .large-view .list-preview :is(.list-close, .list-larger) { top:12px }
