@@ -115,26 +115,22 @@ class AuthorizationPage:
 
     def show(self) -> None:
         note: TokenNotice | None = None
-        problem = ""
         while True:
-            action = self._list(note, problem).choose(first=False, reload=partial(self._list, note), every=CHANNEL_REFRESH, scroll_view=True)
+            action = self._list(note).choose(first=False, reload=partial(self._list, note), every=CHANNEL_REFRESH, scroll_view=True)
             if action is None:
                 return
-            problem = ""
             try:
                 note = action()
-            except StaleTokenError as error:
+            except (StaleTokenError, TokenStoreError) as error:
                 note = TokenNotice(str(error))
-            except TokenStoreError as error:
-                note, problem = None, str(error)
 
-    def _list(self, note: TokenNotice | None, problem: str = "") -> Page[TokenNotice | None]:
+    def _list(self, note: TokenNotice | None) -> Page[TokenNotice | None]:
         title = Section(_TITLE)
         try:
             tokens = self.store.list()
         except TokenStoreError as error:
             return Page(View([title, Lines(["", Cell(f"  {error}", role="low")])]), color=self.color)
-        message = problem or (note.text if note and note.visible(tokens) else "")
+        message = note.text if note and note.visible(tokens) else ""
         intro = ["", Cell(f"  {message}", role="low")] if message else []
         rows = [
             Action(
@@ -251,7 +247,6 @@ class AuthorizationPage:
 
     def _issued(self, issued: IssuedToken) -> TokenNotice | None:
         note: TokenNotice | None = None
-        problem: TokenStoreError | None = None
         command = _clipboard_command()
         copy_label = "Copy the token"
 
@@ -260,14 +255,11 @@ class AuthorizationPage:
             copy_label = "Copied" if _copy_token(command, issued.text) else "Could not copy the token"
 
         def load() -> Page[None] | None:
-            nonlocal note, problem
+            nonlocal note
             try:
                 token = self._current(issued.id, issued.revision)
-            except StaleTokenError as error:
+            except (StaleTokenError, TokenStoreError) as error:
                 note = TokenNotice(str(error))
-                return None
-            except TokenStoreError as error:
-                problem = error
                 return None
             if token.state == "expired":
                 note = TokenNotice(_EXPIRED, token)
@@ -301,6 +293,4 @@ class AuthorizationPage:
 
         if page := load():
             page.choose(first=False, reload=load, every=CHANNEL_REFRESH, scroll_view=True)
-        if problem is not None:
-            raise problem
         return note
