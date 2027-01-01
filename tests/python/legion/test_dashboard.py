@@ -1965,13 +1965,14 @@ def test_terminal_keeps_the_selected_milestone_as_the_count_changes(place: Dashb
             return "\n".join(shown(screen.getvalue(), 116, 35))
 
         def see(word: str) -> None:
-            eventually(lambda: word in current(), word, timeout=5)
+            eventually(lambda: word in current(), word)
 
         def visit() -> None:
             try:
                 see("Quiet  shop")
                 pipe.send_text("\x1b[B\r")
                 see("❯ Now")
+                see("● Work")
                 pipe.send_text("\x1b[B\x1b[C")
                 see("❯● Work")
                 write_json(folders / beta / "milestone.json", item(beta, "Beta", "active", goalId=GOAL))
