@@ -1,6 +1,7 @@
 # The browser script of the dashboard, run in Node with a stand-in page and service.
 import json
 import os
+import re
 import shutil
 import subprocess
 import time
@@ -738,6 +739,23 @@ const reply = (source, data, origin="null") => window.dispatchEvent(Object.assig
 
 def test_browser_uses_the_terminal_warning_colour() -> None:
     assert f"--low:{COLORS['low']};" in PAGE
+
+
+def test_hover_looks_stand_only_where_a_pointer_hovers() -> None:
+    # A phone keeps :hover on the row after a tap, so every hover look belongs in the hover rule.
+    style = re.sub(r"/\*.*?\*/", "", PAGE.split("<style", 1)[1].split("</style>", 1)[0], flags=re.DOTALL)
+    opened_blocks: list[str] = []
+    outside, inside = [], []
+    for text, brace in re.findall(r"([^{}]*)([{}])", style):
+        if brace == "}":
+            opened_blocks.pop()
+            continue
+        selector = text.rsplit(";", 1)[-1].strip()
+        if ":hover" in selector and not selector.startswith("@"):
+            (inside if "@media (hover:hover)" in opened_blocks else outside).append(selector)
+        opened_blocks.append(selector)
+    assert inside
+    assert outside == []
 
 
 @pytest.mark.integration
