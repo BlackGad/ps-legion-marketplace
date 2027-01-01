@@ -7,7 +7,6 @@ mermaid.initialize({
     secondaryColor:hover, tertiaryColor:background, edgeLabelBackground:background, clusterBkg:background, clusterBorder:frame},
   flowchart:{useMaxWidth:false, nodeSpacing:28, rankSpacing:36, padding:12, wrappingWidth:150},
 });
-parent.postMessage({ready:true}, "*");
 window.addEventListener("message", async ({source, origin, data}) => {
   if (source !== parent || origin === "null" || typeof data?.source !== "string") return;
   const bench = document.body.appendChild(document.createElement("div"));

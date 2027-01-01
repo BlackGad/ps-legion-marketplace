@@ -48,8 +48,6 @@ Each command in the first table writes one answer to stdout in JSON mode. Progre
 
 **Authorization** is an owner page in the interactive menu. Dashboard tokens can read the dashboard. The `read and answer` right also sends prepared answers in the owner’s name. The token text appears only on the page that creates or replaces it. [Opening the dashboard on another device](docs/reference.md#check-that-legion-works) needs your own tunnel or proxy.
 
-The live browser dashboard draws fenced Mermaid blocks and `.mmd` and `.mermaid` text files. The terminal shows their source. [Formatted text](docs/design/dashboard.md#formatted-text)
-
 Foreground `legion install` streams uv progress to stderr with private details hidden. Legion provides its own PATH guidance.
 
 ```json

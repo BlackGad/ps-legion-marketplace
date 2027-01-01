@@ -278,11 +278,7 @@ class DashboardDoor:
         script = ASSETS.joinpath("mermaid-frame.js").read_text("utf-8")  # file-ok: Legion's own package
         script = script.replace("DIAGRAM_COLORS", json.dumps(DASHBOARD_COLORS))
         policy = f"default-src 'none'; script-src 'nonce-{nonce}'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'; sandbox allow-scripts"
-        # The approved preview's row and label styles keep text measurements the same before SVG export.
-        style = (
-            '*{box-sizing:border-box}body{margin:0;font:14px/1.45 "Segoe UI",system-ui,sans-serif;overflow-wrap:anywhere;color-scheme:dark}'
-            "body>div{position:fixed;visibility:hidden;width:100%}.row{display:block;font-size:15px}.label{font-size:13px;font-weight:600}"
-        )
+        style = '*{box-sizing:border-box}body{margin:0;font:14px/1.45 "Segoe UI",system-ui,sans-serif;overflow-wrap:anywhere;color-scheme:dark}body>div{position:fixed;visibility:hidden;width:100%}'
         page = HTMLResponse(
             f'<!doctype html><meta charset="utf-8"><style>{style}</style><body><script nonce="{nonce}">{library}\n{script}</script>',
             headers=BOX_HEADERS | {"Content-Security-Policy": policy, "Connection-Allowlist": "()"},

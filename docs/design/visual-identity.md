@@ -1460,8 +1460,6 @@ There is no choice of themes and no second engine. When a part gets the new look
 
 ## Diagrams and pictures
 
-Dashboard Mermaid previews use the dashboard palette and font. A wide diagram shrinks to 86% of its original width before scrolling sideways.
-
 A picture shows one idea with as few shapes as possible. It uses the shapes and colours above, so a diamond is the owner there too.
 
 - **A technical diagram** names its real parts and connections. It is clear without colour.
