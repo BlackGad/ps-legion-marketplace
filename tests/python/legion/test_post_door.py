@@ -219,8 +219,7 @@ def test_browser_dashboard_has_its_own_view_key(tmp_path: Path, app: FastAPI, st
     project = mailbox(tmp_path, "shop")
     launch = caller(tmp_path, project, open_chat=True)
     sessions = SessionStore(tmp_path)
-    reads = Reads(sessions, launch)
-    reads.record(str(project), "tag", reads.generation, repository=project)
+    sessions.add_conversation_project(launch, project)
     sessions.rename_session(launch.session_id, "<b>Work</b>")
     with TestClient(app, base_url=f"http://{state.address}") as browser:
         owner = {"Authorization": state.authorization}

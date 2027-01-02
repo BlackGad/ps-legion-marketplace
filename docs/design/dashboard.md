@@ -55,7 +55,7 @@ Each goal opens its own panel with its description, milestones and their tasks. 
 
 - Every run that is not closed is shown. The dashboard uses [labelled signs](visual-identity.md#kinds-and-icons) for Research, Plan, Build and Check. `•` is an open conversation, a line or a letter. On All work and a project, every window that `legion` opened and that is still running makes a row. A work row uses up to three lines; a window in a project's Now is [shorter](#each-window). Its title and right-aligned state share a line, followed by the reason and the Guardian and account. Narrow cards shorten the state. Long titles and reasons end with an ellipsis, and the details show their full text. A run with no recorded kind shows Work in a neutral colour. A run with no usable title shows Untitled run.
 - All work cards show `Finished`, `failed`, `lost` or `stopped` for ended runs. The project and Guardian names use their usual blue and pink.
-- A window stands in each project it has read, or in No project. Without a title it is called "Untitled conversation".
+- A window stands in each of its saved projects, or in No project. Without a title it is called "Untitled conversation".
 - In the list, projects under work stand first, the one with the newest activity on top. Then come the others by name. Guardians follow the same order. Quiet names are grey. The page list shows an amber count for current Needs you lines and a cyan count for running work.
 - A project has the name of its folder. When two are the same, the folder above is added, as in `work/shop`.
 - Goals with a member working on a task come first, newest run first by start or request time. The first such run for a goal supplies its current milestone.
@@ -119,11 +119,13 @@ Every Guardian reads five short rules about keeping the owner informed, under Ke
 A project is **Under work** when at least one of these is true at the moment of reading. Nothing stores this mark.
 
 1. It has a run that counts as starting or running in the table below.
-2. An open Guardian window was active less than an hour ago and has read the context of this project since it was last started, resumed or shortened.
+2. An open Guardian window was active less than an hour ago and has this project in its saved list.
 
-A conversation is open while the `legion` that started it still runs. A conversation in an open chat has no such process, so it is open while its last activity is less than an hour old. Each window counts with its own account, activity and projects. A chat without a window can still leave requests in Needs you. A new conversation of a session does not take over the projects of the one before.
+A conversation is open while the `legion` that started it still runs. A conversation in an open chat has no such process, so it is open while its last activity is less than an hour old. Each window counts with its own account, activity and projects. A chat without a window can still leave requests in Needs you.
 
-A window that read two projects marks both, because Legion does not know in which one it works. Activity is its start, its last call to Legion or its last end of a turn. So one long turn without such a call can look quiet.
+Each completed project context read saves a project path in the session's `projects` folder for that conversation. A Legion window uses the tool's chat ID within the conversation, or the launch ID until the tool provides a chat ID. An open chat uses its own saved launch ID. Reopening the same chat keeps its projects. When the tool reports shortening the chat, the first completed project context read replaces its saved projects. The previous set stays visible until that read finishes, and later reads add to the new set. If the compaction event reports a changed chat ID, Legion copies the saved paths to the new ID. A fresh chat starts with none, including when Legion reuses a conversation record for a new chat ID. These paths are used for the dashboard only. Rereading and write checks still use the separate proof of reading.
+
+A window with two saved projects marks both, because Legion does not know in which one it works. Activity is its start, its last call to Legion or its last end of a turn. So one long turn without such a call can look quiet.
 
 On its Guardian's page, each open window shows its story and project names. On a phone, tap the story to read it in place. In the browser those names open their projects. Accounts at work starts with the distinct window accounts marked overseer. A short rule divides them from the active worker accounts and their run counts.
 
@@ -140,11 +142,13 @@ The page repairs no run. The next wait or collect records what happened.
 
 ### Quiet or Not known
 
-The page makes one decision for all its idle words: could it read every run, every session that could be open and what each open conversation has read? If not, the missing part may be work of any Guardian or project. Then the page does not say "Nothing is running." or Quiet. It says Not known, and the problem stands on the page. What it did read is still shown.
+The page makes one decision for all its idle words. If a run, a session that could be open or an open conversation's project record is unreadable, the missing part may be work of any Guardian or project. The page says Not known where it would say Quiet or "Nothing is running." It shows the problem and the work it could read.
 
 The dashboard skips a session when no live launch names it and none of its conversation files changed in the last hour. If it cannot check, it reads the session. Start and `legion session list` still check all sessions.
 
 A run counts only when its record can be read. Otherwise the page names it as damaged, and it counts nowhere. The page trusts the values that Legion wrote itself. A record that somebody changed by hand can still give a wrong word. A damaged roadmap, Guardian record or entry in the list of projects hides no work, so it changes none of these words.
+
+When a saved conversation project path becomes a link, the dashboard leaves that path out of the conversation. Other work counts still use the readable records.
 
 A Guardian that needs repair stays in the list by name or ID. Its page points to Status in Legion. The command's JSON keeps the full problem and repair text.
 
@@ -154,7 +158,7 @@ A Guardian that needs repair stays in the list by name or ID. Its page points to
 | --- | --- |
 | Run: Guardian, title, intention, account, state, start, end | The dispatch journal in the Legion home |
 | Project and roadmap task of a run | The same record. A [run without a project](members.md#a-task-without-a-repository) stands under No project |
-| Conversation: title, account, last activity, projects read | The session records, the running launches and the reads of each conversation |
+| Conversation: title, account, last activity, projects read | The session records, the running launches and the saved project paths for each chat |
 | Names of all Guardians | The list of Guardians |
 | Goals, milestones, tasks, backlog | The files in `.legion/state` of the project. The read takes no [repository guard](coordination.md#the-repository-guard), follows no links and reports problems |
 | Letters that need the owner | The owner's Inbox list of the service, grouped by the repository of the letter |
@@ -412,7 +416,7 @@ Run `tests/python/legion/readme_pictures.py` in the same environment, with the `
 | One run is damaged | The problem stands on top with the ID of the run. Nothing is called Quiet |
 | Roadmap files are damaged | One line at the project gives the count. The rest is shown |
 | A Guardian record needs repair | The Guardian stays in the list with a repair mark. Open its page for the Status guidance |
-| A record of a session that could be open, or what an open conversation has read, is damaged | The overview names the Guardian when known. The relevant project and Guardian pages show the problem too. Nothing is called Quiet |
+| A record of a session that could be open, or an open conversation's project path, is damaged | The overview names the Guardian when known. The relevant project and Guardian pages show the problem too. Nothing is called Quiet |
 | The Guardian of a run is deleted | Its ID stands in place of the name |
 
 ## What stays out
