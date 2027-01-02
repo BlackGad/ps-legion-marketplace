@@ -2812,7 +2812,7 @@ def test_dashboard_closing_steps(place: DashboardHome, standalone: bool, status:
         return
     screen = drawn_view(goal_panel(place, shop))
     names = ["Closing steps"] if expected == ["after the tasks"] else CLOSING_STEPS
-    for name, state in zip(names, expected):
+    for name, state in zip(names, expected, strict=False):
         assert re.search(re.escape(name) + " +" + state, screen)
     if "now" in expected:
         assert f"{status} · closing · Simplify" in screen
