@@ -133,6 +133,8 @@ from test_channel_pages import (
     Screen,
     drive,
 )
+from vt_screen import shown
+from waiting import eventually
 
 generator = test_tools_index.generator
 code_repo_template = test_repository.code_repo_template
@@ -1148,7 +1150,7 @@ def test_status_add_account(menu_tool: Path, tmp_path: Path, monkeypatch: pytest
 
     def press(screen: Screen) -> None:
         screen.see("+ Add an account")
-        screen.step(ENTER, "Choose a tool.")
+        screen.step(DOWN + ENTER, "Choose a tool.")
         if switching or answer in ("keep", "another"):
             screen.see("Already added as quill-home")
             screen.step(ENTER, "Keep quill-home as it is")
@@ -1195,6 +1197,10 @@ def test_status_add_account(menu_tool: Path, tmp_path: Path, monkeypatch: pytest
         assert ("Nothing changed. You are still signed in." in output) == (answer == "switch-no")
 
 
+def _see_wrapped_menu_text(screen: Screen, message: str) -> None:
+    eventually(lambda: message in " ".join(" ".join(shown(screen.output.getvalue(), 48, 25)).split()), message, timeout=10)
+
+
 @pytest.mark.usefixtures("menu_tool")
 def test_account_menu_rejects_taken_names_before_the_plan(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     write_settings(tmp_path, Agent.model_validate({"id": "taken", "tool": "fixture", "configDir": str(tmp_path / "profile")}))
@@ -1204,11 +1210,12 @@ def test_account_menu_rejects_taken_names_before_the_plan(tmp_path: Path, monkey
 
     def press(screen: Screen) -> None:
         screen.see("+ Add an account")
-        screen.step(ENTER, "Choose a tool.")
+        screen.step(DOWN + ENTER, "Choose a tool.")
         screen.step(ENTER, "quill1")
         screen.step("\x15taken" + ENTER, "'taken' already exists")
         screen.step("\x15legion" + ENTER, "reserved for an owner command")
-        screen.step("\x15quill-home" + ENTER, "already has data")
+        screen.press("\x15quill-home" + ENTER)
+        _see_wrapped_menu_text(screen, "already has data")
         screen.step(ESC, "Choose a tool.")
         screen.step(ESC, "+ Add an account")
         screen.press(ESC)
@@ -1238,7 +1245,7 @@ def test_account_menu_interrupt_returns_to_status(menu_tool: Path, tmp_path: Pat
 
     def press(screen: Screen) -> None:
         screen.see("+ Add an account")
-        screen.step(ENTER, "Choose a tool.")
+        screen.step(DOWN + ENTER, "Choose a tool.")
         screen.step(ENTER, "Name of the account.")
         screen.step(ENTER, "+ Add an account")
         screen.press(ESC)
@@ -1259,10 +1266,11 @@ def test_account_menu_returns_to_the_same_choice(menu_status: Path, tmp_path: Pa
 
     def press(screen: Screen) -> None:
         screen.see("+ Add an account")
-        screen.step(ENTER, "Already added as quill-home")
+        screen.step(DOWN + ENTER, "Already added as quill-home")
         screen.step(ENTER, "You need to do nothing.")
         screen.see("Both work at the same time.")
-        screen.step(DOWN * 2 + ENTER, "--container default")
+        screen.press(DOWN * 2 + ENTER)
+        _see_wrapped_menu_text(screen, "--container default")
         screen.step(ESC, "❯ Add a second account in a container")
         screen.step(ESC, "Already added as quill-home")
         screen.step(ESC, "+ Add an account")
@@ -1307,7 +1315,7 @@ def test_account_menu_signs_in_using_the_installer_path(menu_tool: Path, tmp_pat
 
     def press(screen: Screen) -> None:
         screen.see("+ Add an account")
-        screen.step(ENTER, "Legion can install it")
+        screen.step(DOWN + ENTER, "Legion can install it")
         screen.step(ENTER, "Name of the account.")
         screen.step(ENTER, "+ Add an account")
         screen.press(ESC)
