@@ -144,8 +144,6 @@ def test_host_publishes_private_state_only_when_ready_and_removes_it(tmp_path: P
             assert response.json()["pid"] == 42
             assert "key" not in response.json()
             assert client.get("/docs", headers=headers).status_code == 404
-            assert client.get("/redoc", headers=headers).status_code == 404
-            assert client.get("/openapi.json", headers=headers).status_code == 404
             assert client.head("/status", headers=headers).status_code == 405
             assert client.post("/stop", headers=headers).status_code == 204
             assert shutdowns == [True]

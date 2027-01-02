@@ -233,6 +233,19 @@ def test_options_sets_and_clears_the_dashboard_address(monkeypatch: pytest.Monke
     restart.assert_not_called()
 
 
+@pytest.mark.parametrize(("name", "title"), [("swagger", "Swagger"), ("redoc", "ReDoc")])
+def test_options_turns_an_api_page_off_and_on(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, name: str, title: str) -> None:
+    page = options(PostClient(Mock(), tmp_path))
+    page.selected = name
+    for value, shown in ((False, "Off"), (True, "On")):
+        with terminal(monkeypatch, "\r" + ESC, rows=40) as screen:
+            page.show()
+        assert json.loads(settings_path(tmp_path).read_bytes())[name] is value
+        [row] = [action for group in page.groups() for action in group.actions if action.id == name]
+        assert [cell.text for cell in row.cells] == [shown]
+        assert title in screen.getvalue()
+
+
 @pytest.mark.parametrize(
     "typed",
     [

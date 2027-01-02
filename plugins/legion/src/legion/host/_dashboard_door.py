@@ -24,6 +24,13 @@ from fastapi import (
 )
 from pydantic import JsonValue
 from starlette.responses import HTMLResponse, JSONResponse, Response
+from starlette.types import (
+    ASGIApp,
+    Message,
+    Receive,
+    Scope,
+    Send,
+)
 
 from legion.console._style import DASHBOARD_COLORS
 from legion.core._text import decode_text
@@ -145,6 +152,8 @@ ANSWER_ROUTE = "/dashboard/answer"
 WRITE_ROUTES = frozenset({PIN_ROUTE, ANSWER_ROUTE})
 DIAGRAM_ROUTE = "/dashboard/diagram"
 KEY_ROUTE = "/dashboard/key"
+# The writes carry a few short fields. No other dashboard address reads a body.
+BODY_LIMIT = 64 * 1024
 # What the page sends with POST. A browser then names its origin.
 BROWSER_POSTS = WRITE_ROUTES | {DIAGRAM_ROUTE, KEY_ROUTE}
 READ_ROUTES = frozenset({"/dashboard/view", "/dashboard/limits", "/dashboard/file", "/dashboard/letter"})
@@ -188,6 +197,34 @@ def _unsent() -> Response:
 def _unshown(problem: str | None) -> Response:
     assert problem is not None
     return refusal(*FILE_PROBLEMS[problem], problem, FILE_HEADERS)
+
+
+class BodyLimit:
+    # Runs behind the key check. FastAPI keeps a whole body in memory before it looks at it, so a long one is refused while it arrives.
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http" or scope["path"] not in WRITE_ROUTES:
+            await self.app(scope, receive, send)
+            return
+        body = bytearray()
+        more = True
+        while more:
+            message = await receive()
+            if message["type"] == "http.disconnect":
+                return
+            body += message.get("body", b"")
+            more = message.get("more_body", False)
+            if len(body) > BODY_LIMIT:
+                await refusal(413, "too_large", "The body is too long.", NO_STORE)(scope, receive, send)
+                return
+        unread: list[Message] = [{"type": "http.request", "body": bytes(body), "more_body": False}]
+
+        async def read_again() -> Message:
+            return unread.pop() if unread else await receive()
+
+        await self.app(scope, read_again, send)
 
 
 class OneUse[T]:
@@ -240,6 +277,8 @@ class DashboardDoor:
         self.codes = OneUse[str]("dc-", clock)
         self.boxes = OneUse[Response]("dt-", clock)
         self.outside_boxes = OneUse[tuple[str, Response]]("dt-", clock)
+        # Tickets of token calls on the service's own address. Those of another address do not open here.
+        self.token_boxes = OneUse[tuple[str, Response]]("dt-", clock)
         self.tokens = TokenStore(stores.home)
         self.token_worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="dashboard-tokens")
         self.pending: asyncio.Future[Response] | None = None
@@ -339,15 +378,16 @@ class DashboardDoor:
 
     def issue_box(self, request: Request, page: Response) -> str:
         if getattr(request.state, "dashboard_outside", False):
-            return self.outside_boxes.issue((request.state.dashboard_revision, page))
+            boxes = self.token_boxes if request.state.dashboard_own else self.outside_boxes
+            return boxes.issue((request.state.dashboard_revision, page))
         return self.boxes.issue(page)
 
     async def box(self, request: Request, query: Annotated[BoxQuery, Query()]) -> Response:
-        if not getattr(request.state, "dashboard_outside", False):
-            if (page := self.boxes.take(query.page)) is not None:
-                return page
-        elif (outside := self.outside_boxes.take(query.page)) is not None:
-            revision, page = outside
+        outside = getattr(request.state, "dashboard_outside", False)
+        if not outside and (page := self.boxes.take(query.page)) is not None:
+            return page
+        if (issued := (self.outside_boxes if outside else self.token_boxes).take(query.page)) is not None:
+            revision, page = issued
             try:
                 views = await asyncio.get_running_loop().run_in_executor(self.token_worker, self.tokens.list)
                 if any(view.revision == revision for view in views):
@@ -360,6 +400,7 @@ class DashboardDoor:
     async def view(self, request: Request, place: _api.Place = "") -> Response:
         self.boxes.drop_expired()
         self.outside_boxes.drop_expired()
+        self.token_boxes.drop_expired()
         if self.pending is not None and not self.pending.done():
             # The tab tries on its next tick. No second read waits in the worker.
             return Response(status_code=202, headers=NO_STORE)
@@ -373,6 +414,7 @@ class DashboardDoor:
     async def file(self, request: Request, query: Annotated[FileQuery, Query()]) -> Response:
         self.boxes.drop_expired()
         self.outside_boxes.drop_expired()
+        self.token_boxes.drop_expired()
         document = document_address(query.place)
         address = (document[0], None, document[1]) if document else artifact_address(query.place)
         if not address or not address[2]:

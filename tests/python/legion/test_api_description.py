@@ -20,6 +20,7 @@ from legion.host._service_state import ServiceState
 from legion.reports._channel_view import PURPOSES
 from legion.services.artifacts._address import artifact_address
 from legion.services.dashboard._models import DashboardLetter, DashboardNeed
+from legion.services.dashboard._tokens import TokenStore
 from legion.services.post.channels import (
     Message as PostMessage,
 )
@@ -77,11 +78,10 @@ def test_every_route_is_shown_or_deliberately_hidden(door: Service) -> None:
     assert shown == DASHBOARD | PROGRAM
 
 
-def test_the_service_publishes_nothing(door: Service) -> None:
+def test_fastapi_publishes_no_pages_of_its_own(door: Service) -> None:
     owner, app, _ = door
     assert (app.openapi_url, app.docs_url, app.redoc_url) == (None, None, None)
-    for address in ("/openapi.json", "/docs", "/redoc"):
-        assert owner.get(address, headers={"Authorization": f"Bearer {'a' * 64}"}).status_code == 404
+    assert owner.get("/docs", headers={"Authorization": f"Bearer {'a' * 64}"}).status_code == 404
 
 
 def operations(schema: dict[str, Any]) -> Iterator[tuple[str, str, dict[str, Any]]]:
@@ -116,7 +116,8 @@ def missing(schema: dict[str, Any]) -> list[str]:
         for parameter in operation.get("parameters", []):
             if not parameter.get("description"):
                 found.append(f"{where} {parameter['name']}: no description")
-            if not parameter.get("examples") and "examples" not in parameter.get("schema", {}):
+            # Swagger fills a field with its example. A filled Range refuses small files, so its text holds the example.
+            if parameter["name"] != "Range" and not parameter.get("examples") and "examples" not in parameter.get("schema", {}):
                 found.append(f"{where} {parameter['name']}: no example")
         answers = dict(operation["responses"])
         if "requestBody" in operation:
@@ -139,12 +140,12 @@ def test_everything_shown_has_a_text_and_an_example(schema: dict[str, Any]) -> N
 
 def test_groups_and_keys(schema: dict[str, Any]) -> None:
     assert [tag["name"] for tag in schema["tags"]] == ["Dashboard", "Your program"]
-    assert set(schema["components"]["securitySchemes"]) == {"dashboardToken", "programKey"}
+    assert set(schema["components"]["securitySchemes"]) == {"Dashboard", "Your program"}
     for method, path, operation in operations(schema):
         program = (method, path) in PROGRAM
         assert operation["tags"] == ["Your program" if program else "Dashboard"], path
         assert "422" not in operation["responses"], path
-        assert operation["security"] in ([[{"programKey": []}]] if program else [[], [{"dashboardToken": []}]]), path
+        assert operation["security"] in ([[{"Your program": []}]] if program else [[], [{"Dashboard": []}]]), path
     assert "/channel/events" in schema["info"]["description"]
 
 
@@ -181,8 +182,7 @@ def test_the_guide_works_as_written(door: Service, schema: dict[str, Any]) -> No
     program = connect(owner, mode="simple", capabilities={"toLegion": ["text", "files"], "fromLegion": ["text"], "modes": ["simple"]})
     assert owner.get("/channel", headers=program).status_code == 200  # Step 1.
     assert f"`{PURPOSES['talk']}`" in guide
-    [form] = [line for line in guide.splitlines() if "metadata=" in line]
-    quoted = form.split('"metadata=', 1)[1].split(";type=", 1)[0].replace('\\"', '"')
+    quoted, filed = (letter.replace('\\"', '"') for letter in re.findall(r'LETTER="(\{.*?\})"\n', guide, re.DOTALL))
 
     def bring() -> dict[str, Any]:
         letter = quoted.replace("$NOW", str(int(time())))
@@ -194,16 +194,47 @@ def test_the_guide_works_as_written(door: Service, schema: dict[str, Any]) -> No
     set_test_topic(store, "quill", Topic(name="General", purpose="talk", guardians=frozenset({"river"})))
     # A new letter has a new ID and time, so the next second gives the next one.
     eventually(lambda: bring()["status"] == "accepted", "a fresh letter", timeout=5)
+    # The letter with a file, with the size and digest that its commands compute.
+    [content] = re.findall(r"printf '([^']*)\\n' > notes\.txt", guide)
+    data = f"{content}\n".encode()
+    letter = filed.replace("$NOW", str(int(time()))).replace("$SIZE", str(len(data))).replace("$DIGEST", sha256(data).hexdigest())
+    [part] = re.findall(r'-F "(\w+)=@notes\.txt"', guide)
+    answer = owner.post("/channel/letters", headers=program, files={"metadata": (None, letter, "application/json"), part: ("notes.txt", data)})
+    assert answer.json()["status"] == "accepted", answer.text
     # "Send a test message" on the channel's page.
     assert "`Send a test message`" in guide
     assert owner.post(f"{_CHANNELS}/quill/test", headers=_OWNER, json={"topic": None, "mode": "simple"}).status_code == 204
     [listed] = owner.get("/channel/entries", headers=program).json()
     entry = owner.get(f"/channel/entries/{listed['id']}", headers=program).json()
     assert entry["kind"] == "message"
-    [report] = re.findall(r"-d '(\{\"status\":\"arrived\".*?)' http", guide)
+    [report] = re.findall(r"-d '(\{\"status\":\"arrived\".*?)' \\", guide)
     result = owner.post(f"/channel/entries/{entry['id']}/result", headers=program | {"Content-Type": "application/json"}, content=report.replace("'$SENT'", "provider-7"))
     assert result.status_code == 204, result.text
     assert owner.get("/channel/entries", headers=program).json() == []
+
+
+def test_the_dashboard_commands_of_the_guide_work_as_written(tmp_path: Path) -> None:
+    place = DashboardHome(tmp_path / "fixture")
+    place.guardian("River")
+    project = place.project("my-project")
+    session = place.chat("river", "Merge the form", project)
+    place.handoff(session.id, "- my-project: Merge the form\n  The tests pass.\n  Answers: Done | Not now")
+    token = TokenStore(place.home).create("Phone", "read and answer").text
+    state = ServiceState(port=9090, health=Health(pid=42, started_at=datetime.now(UTC), version="1.2.3"), key=SecretStr("a" * 64))
+    with (
+        open_test_post(place.home, session_exists=lambda _: True) as post,
+        open_test_app(state, lambda: None, place.stores, post, safe=MissingSafe()) as app,
+        TestClient(app, base_url=f"http://{state.address}") as program,
+    ):
+        guide = app.openapi()["info"]["description"]
+        key = {"Authorization": f"Bearer {token}"}
+        assert "http://127.0.0.1:9090/dashboard/view" in guide
+        [need] = program.get("/dashboard/view", headers=key).json()["data"]["needs"]
+        [body] = re.findall(r"-d '(\{\"need\".*?)' \\", guide)
+        [origin] = re.findall(r'-H "Origin: ([^"]*)"', guide)
+        content = body.replace("'$NEED'", need["id"]).replace("'$CONFIRMED'", need["confirmed"])
+        answer = program.post("/dashboard/answer", headers=key | {"Origin": origin, "Content-Type": "application/json"}, content=content)
+        assert answer.status_code == 204, answer.text
 
 
 def declared(schema: dict[str, Any], path: str) -> set[str]:
@@ -361,3 +392,32 @@ def test_described_examples_are_consistent(schema: dict[str, Any]) -> None:
 
 def test_the_written_description_is_json(schema: dict[str, Any]) -> None:
     assert json.loads(json.dumps(schema, allow_nan=False))["openapi"].startswith("3.1")
+
+
+def test_types_are_written_so_that_the_page_can_draw_them(schema: dict[str, Any]) -> None:
+    # A choice with null, a generated title or "any further field" would show as noise beside the fields.
+    written = json.dumps(schema["components"]["schemas"])
+    assert '{"type": "null"}' not in written
+    assert '"additionalProperties": true' not in written
+    assert "title" not in schema["components"]["schemas"]["OwnerEmoji"]["properties"]["topic"]
+    assert schema["components"]["schemas"]["OwnerEmoji"]["properties"]["topic"]["type"] == ["string", "null"]
+    assert "title" in schema["components"]["schemas"]["ArtifactRow"]["properties"]
+
+
+def written_texts(node: object) -> Iterator[str]:
+    if isinstance(node, dict):
+        for key, value in node.items():
+            if key == "description" and isinstance(value, str):
+                yield value
+            elif key not in {"example", "examples"}:
+                yield from written_texts(value)
+    elif isinstance(node, list):
+        for value in node:
+            yield from written_texts(value)
+
+
+def test_no_text_loses_words_to_the_page(schema: dict[str, Any]) -> None:
+    # ReDoc takes <words> outside code for an HTML tag and drops them.
+    for text in written_texts(schema):
+        prose = re.sub(r"`[^`\n]*`|^ {7}.*$", "", text, flags=re.MULTILINE)
+        assert not re.search(r"<[A-Za-z]", prose), text

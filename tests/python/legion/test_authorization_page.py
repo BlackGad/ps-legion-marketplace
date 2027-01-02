@@ -4,6 +4,7 @@ from subprocess import DEVNULL, CompletedProcess
 
 import pytest
 from legion.cli._authorization_page import AuthorizationPage
+from legion.core._files import delete_file
 from legion.services.dashboard._tokens import TokenRejectedError, TokenStore
 from test_channel_pages import (
     DOWN,
@@ -165,7 +166,7 @@ def test_an_unreadable_token_store_has_a_way_back(monkeypatch: pytest.MonkeyPatc
 
     def act(screen: Screen) -> None:
         screen.see(UNAVAILABLE)
-        database.unlink()
+        delete_file(database)
         screen.see("No tokens yet.")
         assert UNAVAILABLE not in "\n".join(shown(screen.output.getvalue(), 100, 60))
         screen.press(ESC)

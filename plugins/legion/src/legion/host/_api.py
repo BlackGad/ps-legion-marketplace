@@ -17,8 +17,8 @@ type Spec = dict[str, Any]
 _GUIDE = """
 Legion runs a service on your computer. This describes the two parts of it that you may call.
 
-* **Dashboard**: what the dashboard page reads and sends.
 * **Your program**: the addresses under `/channel`, for a program of your own that brings letters to your Guardians and delivers what they send back.
+* **Dashboard**: what the dashboard page reads and sends.
 
 **Calls are real.** A letter you bring reaches a Guardian, a result you report settles an answer, and an answer to a question is sent in the owner's name. Try with a test channel first.
 
@@ -29,9 +29,10 @@ Send a key as `Authorization: Bearer <key>`. Each key works only on its own grou
 * **Program key** (`ps-...`): in Legion open Channels, choose Connect a channel, then your own program. Legion shows the key and the address once.
   A key that is not used within ten minutes stops working.
 * **Dashboard token** (`lg-...`): in Legion open Authorization below Inbox and choose New token. Use it first within ten minutes.
-  It works when you reach the service through another address, such as your own tunnel or proxy. On the Legion computer itself only the dashboard page that Legion opens can call these addresses.
+  It works on the Legion computer's own address and through another address, such as your own tunnel or proxy.
 
-The `Host` header must name the address you call. A program sends no `Origin` header. Where a dashboard address says so, it needs `Origin`, as a browser sends it.
+The `Host` header must name the address you call. A program sends no `Origin` header.
+On `/channel` only the service's own origin is accepted besides, for the Swagger page. Where a dashboard address says so, it needs `Origin`, as a browser sends it.
 
 ## A first program
 
@@ -40,48 +41,89 @@ An **entry** is one piece of work that Legion hands your program to carry out, s
 
 Set up first, in Legion on its computer:
 
-* Open Channels, choose `Connect a channel`, then `Own program`, type a name and connect. Keep what is preset: simple mode and text in both directions.
+* Open Channels, choose `Connect a channel`, then `Own program`, type a name and connect. Keep what is preset: simple mode, text and files to Legion, and text back.
   Legion shows the key and waits for your program.
 * Make the call of step 1. Legion then shows `Connected` and asks `What is it for?`. Choose `Talk with a Guardian` and pick the Guardian.
   If you left that for later: open the channel, then `all messages` under `Used for`, then `Purpose`.
   Until a Guardian is chosen, nobody reads the channel and a letter is answered with `unread`.
 
-The commands are for a Unix-like shell. The address is an example; use the one Legion showed with the key.
+The commands are for a Unix-like shell; on Windows run them in Git Bash, as PowerShell quotes differently. The address is an example; use the one Legion showed with the key.
 
 1. Check the key and see the channel:
 
-       curl -H "Authorization: Bearer $KEY" http://127.0.0.1:9090/channel
+       curl -H "Authorization: Bearer $KEY" \\
+         http://127.0.0.1:9090/channel
 
 2. Bring a letter. Each new letter needs a new `id` and `written_at`, the time now in seconds since 1970. Leave `topic` out when the channel's mode is `simple`.
 
        NOW=$(date +%s)
-       curl -H "Authorization: Bearer $KEY" http://127.0.0.1:9090/channel/letters \\
-         -F "metadata={\\"id\\":\\"hello-$NOW\\",\\"written_at\\":$NOW,\\"manifest\\":{\\"text\\":\\"Hello\\"}};type=application/json"
+       LETTER="{\\"id\\":\\"hello-$NOW\\",\\"written_at\\":$NOW,
+         \\"manifest\\":{\\"text\\":\\"Hello\\"}}"
+       curl -H "Authorization: Bearer $KEY" \\
+         -F "metadata=$LETTER;type=application/json" \\
+         http://127.0.0.1:9090/channel/letters
 
    Read `status` in the answer: `accepted` means the Guardian has the letter. With `changed` or `unread` nothing was delivered.
    To repeat a letter that got no answer, send the same `id` and the same `written_at` again.
+
+   A file goes with its size in bytes and its SHA-256, in a form part named like its `part_id`. On macOS write `shasum -a 256` for `sha256sum`.
+
+       printf 'Hello from a file\\n' > notes.txt
+       NOW=$(date +%s)
+       SIZE=$(wc -c < notes.txt | tr -d ' ')
+       DIGEST=$(sha256sum notes.txt | cut -d ' ' -f 1)
+       LETTER="{\\"id\\":\\"notes-$NOW\\",\\"written_at\\":$NOW,
+         \\"manifest\\":{\\"text\\":\\"My notes\\",\\"parts\\":[{\\"part_id\\":\\"f1\\",
+         \\"display_name\\":\\"notes.txt\\",\\"size\\":$SIZE,\\"digest\\":\\"$DIGEST\\"}]}}"
+       curl -H "Authorization: Bearer $KEY" \\
+         -F "metadata=$LETTER;type=application/json" \\
+         -F "f1=@notes.txt" \\
+         http://127.0.0.1:9090/channel/letters
 
 3. A reply is a separate message from the Guardian. It arrives as an entry and may never come.
    To try a delivery without waiting for one, choose `Send a test message` on the channel's page.
 
 4. Find what waits for delivery. Take the `id` of an entry and set `ENTRY` to it:
 
-       curl -H "Authorization: Bearer $KEY" http://127.0.0.1:9090/channel/entries
+       curl -H "Authorization: Bearer $KEY" \\
+         http://127.0.0.1:9090/channel/entries
 
    To hear of new entries at once, follow events instead. Each line `data: "..."` holds an entry ID. This call never ends.
 
-       curl -N -H "Authorization: Bearer $KEY" http://127.0.0.1:9090/channel/events
+       curl -N -H "Authorization: Bearer $KEY" \\
+         http://127.0.0.1:9090/channel/events
 
 5. Fetch the entry and look at its `kind`:
 
-       curl -H "Authorization: Bearer $KEY" http://127.0.0.1:9090/channel/entries/$ENTRY
+       curl -H "Authorization: Bearer $KEY" \\
+         http://127.0.0.1:9090/channel/entries/$ENTRY
 
 6. Deliver it your way, then report the result. For a `message` set `SENT` to the ID that your provider gave to the message you sent:
 
-       curl -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" \\
-         -d '{"status":"arrived","message_ids":["'$SENT'"]}' http://127.0.0.1:9090/channel/entries/$ENTRY/result
+       curl -H "Authorization: Bearer $KEY" \\
+         -H "Content-Type: application/json" \\
+         -d '{"status":"arrived","message_ids":["'$SENT'"]}' \\
+         http://127.0.0.1:9090/channel/entries/$ENTRY/result
 
    For a `command` or a `reaction` that you carried out, send `{"status":"done"}`.
+
+## A first look at the dashboard
+
+Make a token with the right to read and answer, and set `TOKEN` to it. The commands are for the same shell as above.
+
+1. Read the overview:
+
+       curl -H "Authorization: Bearer $TOKEN" \\
+         http://127.0.0.1:9090/dashboard/view
+
+2. Answer a question. Each entry of `data.needs` that has `answers` has an `id` and a `confirmed` time: set `NEED` and `CONFIRMED` to them. `answer` counts the answers from 0.
+   **The answer is sent in your name.** An answer is a write, so it names its `Origin`: the address you call.
+
+       curl -H "Authorization: Bearer $TOKEN" \\
+         -H "Origin: http://127.0.0.1:9090" \\
+         -H "Content-Type: application/json" \\
+         -d '{"need":"'$NEED'","answer":0,"confirmed":"'$CONFIRMED'"}' \\
+         http://127.0.0.1:9090/dashboard/answer
 
 ## Errors
 
@@ -93,16 +135,16 @@ Repeat the same call later after 429, 500, 503, 507 or a lost connection. After 
 
 _TAGS = [
     {"name": "Dashboard", "description": "Reads what Legion knows and sends answers. Key: a dashboard token."},
-    {"name": "Your program", "description": "Letters in and messages out for a program of your own. Key: the program key. Calls are real: use a test channel while you try."},
+    {"name": "Your program", "description": "Letters in and messages out for a program of your own. Key: the program key. Calls are real: connect a separate test channel to try them."},
 ]
 
 _SECURITY_SCHEMES = {
-    "dashboardToken": {
+    "Dashboard": {
         "type": "http",
         "scheme": "bearer",
-        "description": "A dashboard token, lg-..., from Authorization in Legion. It works only through another address than the Legion computer's own.",
+        "description": "A dashboard token, lg-..., from Authorization in Legion.",
     },
-    "programKey": {"type": "http", "scheme": "bearer", "description": "The key of your program's channel, ps-..., from Channels in Legion."},
+    "Your program": {"type": "http", "scheme": "bearer", "description": "The key of your program's channel, ps-..., from Channels in Legion."},
 }
 
 _LETTER_ID = "hello-1"
@@ -112,7 +154,7 @@ PartId = Annotated[str, Path(description="ID of the file within the message.", e
 Place = Annotated[
     str,
     Query(
-        description="What to read: nothing for the overview; a project ID; or <project ID>/artifacts, /documents, /goals, /backlog or /history.",
+        description="What to read: nothing for the overview; a project ID; or `<project ID>/artifacts`, `/documents`, `/goals`, `/backlog` or `/history`.",
         examples=[f"{models.SAMPLE_PROJECT}/artifacts"],
     ),
 ]
@@ -211,7 +253,7 @@ _FIELDS: dict[str, dict[str, tuple[str, object]]] = {
 _FAILURES = {
     # code: (cause and what to do, example words)
     "invalid": ("A field is missing or wrong. Send what this address describes.", "Send the fields that this address describes."),
-    "unauthorized": ("The key or token is missing, unknown, replaced or withdrawn. Use a current one.", "Use a dashboard token that is still valid."),
+    "unauthorized": ("The dashboard token is missing, unknown, expired or withdrawn. Use a current one.", "Use a dashboard token that is still valid."),
     "forbidden": (
         "This key may not do this, or the Host or Origin header is not accepted. Check the address, the headers and what the key may do.",
         "This call is not accepted from here or with this key.",
@@ -254,7 +296,7 @@ def _route(tag: str, key: list[dict[str, list[str]]], summary: str, description:
 
 
 def _dashboard(summary: str, description: str, responses: dict[int | str, Any], *, token: bool = True, **extra: Any) -> Spec:
-    return _route("Dashboard", [{"dashboardToken": []}] if token else [], summary, description, responses, **extra)
+    return _route("Dashboard", [{"Dashboard": []}] if token else [], summary, description, responses, **extra)
 
 
 def _program(
@@ -270,7 +312,7 @@ def _program(
     statuses = {401: ("unauthorized",), 403: ("forbidden",), 503: ("unavailable",)} | (codes or {})
     causes = {401: "`unauthorized`: The program key is missing, unknown or replaced. Use the current key of the channel."} | (causes or {})
     responses = responses | _errors(statuses, causes, {"unauthorized": "Use the current program key"} | (details or {}))
-    return _route("Your program", [{"programKey": []}], summary, description, responses, **extra)
+    return _route("Your program", [{"Your program": []}], summary, description, responses, **extra)
 
 
 def _body(description: str, media: str, schema: Spec, example: object, **content: Any) -> Spec:
@@ -356,7 +398,8 @@ DIAGRAM = _dashboard(
 )
 BOX = _dashboard(
     "Open a closed box",
-    "Shows an HTML file, an SVG picture or the diagram drawer apart from the dashboard, for use as a frame or picture address. The ticket is the key: send no `Authorization`.",
+    "Shows an HTML file, an SVG picture or the diagram drawer apart from the dashboard, for use as a frame or picture address. The ticket is the key: send no `Authorization`. "
+    "It works once, for the page that asked, so Swagger has no Try it out here.",
     {
         200: _bytes("What the ticket names.", "text/html", "image/svg+xml", example="<!doctype html>..."),
         **_errors({400: ("invalid",)}),
@@ -373,10 +416,15 @@ BOX = _dashboard(
     },
     token=False,
 )
+_TOO_LONG = {413: "`too_large`: The body is over 64 KiB. Send only the fields that this address describes."}
 PIN = _dashboard(
     "Put a star on an artifact",
-    "Sets or removes the star. **For the page only:** the page on the Legion computer sends its own private key. A dashboard token cannot call this." + _NEEDS_ORIGIN,
-    {204: _empty("Saved. Repeating it is fine."), **_errors({400: ("invalid",), 403: ("forbidden",), 404: ("missing",), 409: ("conflict",)})},
+    "Sets or removes the star. **For the page only:** the page on the Legion computer sends its own private key. "
+    "A dashboard token cannot call this, so Swagger has no Try it out here." + _NEEDS_ORIGIN,
+    {
+        204: _empty("Saved. Repeating it is fine."),
+        **_errors({400: ("invalid",), 403: ("forbidden",), 404: ("missing",), 409: ("conflict",), 413: ("too_large",)}, _TOO_LONG, {"too_large": "The body is too long."}),
+    },
     token=False,
     requestBody={"description": "Which artifact, and whether it has the star, as JSON."},
     **{"x-legion-page-only": True},
@@ -387,13 +435,14 @@ ANSWER = _dashboard(
     {
         204: _empty("Sent, or the same answer was already sent."),
         **_errors(
-            _TOKEN_ERRORS | {400: ("invalid",), 404: ("missing",), 409: ("conflict",)},
-            {
+            _TOKEN_ERRORS | {400: ("invalid",), 404: ("missing",), 409: ("conflict",), 413: ("too_large",)},
+            _TOO_LONG
+            | {
                 404: "`missing`: The question is gone or changed. Read the view again.",
                 409: "`conflict`: Another answer was sent first. `detail` names it. Nothing more was sent.",
                 503: "`unavailable`: Letters are stopped, the answer could not be saved or the saved tokens cannot be read. Check Legion's status.",
             },
-            {"conflict": "Another answer was sent first. Nothing more was sent. ✓ Done"},
+            {"conflict": "Another answer was sent first. Nothing more was sent. ✓ Done", "too_large": "The body is too long."},
         ),
     },
     requestBody={"description": "Which question, which button and what you saw, as JSON."},
@@ -431,6 +480,7 @@ BRING = _program(
     (
         "Hands one message with all its files to Legion, as one multipart form. Call it for each message that your user writes. It reaches a Guardian. "
         "Read `status` in the answer: only `accepted` means delivered. "
+        "Give `written_at` the time now, also when you try the call: a letter written before its topic was last set up is answered with `changed`, as the example's old time is. "
         "After 429, 503, 507 or a lost connection send the same form again, with the same `id` and `written_at`. Other errors stay until you change the letter or the channel."
     ),
     {200: _json("What Legion did with it.", {"status": "accepted", "letter_id": "letter-1"})},
@@ -483,8 +533,8 @@ _RANGE = {
     "in": "header",
     "required": False,
     "schema": {"type": "string"},
-    "description": "One byte range, to continue a broken download.",
-    "examples": {"rest": {"value": "bytes=1024-"}},
+    # No example: Swagger would fill the field with it, and a file shorter than the range answers 416.
+    "description": "One byte range, such as `bytes=1024-`, to continue a broken download. Leave it empty for the whole file.",
 }
 PROGRAM_FILE = _program(
     "Fetch one file of a message",
@@ -524,7 +574,7 @@ EVENTS = _program(
     "Follow new entries",
     (
         "Optional: keep the connection open and get the ID of each new entry at once. "
-        "**This call never ends**, so do not run it from a page that waits for the answer. After a break, call it again and read `/channel/entries`."
+        "**This call never ends**, so do not run it from a page that waits for the answer: Swagger has no Try it out here. After a break, call it again and read `/channel/entries`."
     ),
     {
         200: {
@@ -533,6 +583,25 @@ EVENTS = _program(
         }
     },
 )
+
+
+def _plain(schema: Spec) -> None:
+    # ReDoc draws "X or null" as a choice and repeats each field's generated title beside its type. Both only hide the type.
+    options = schema.get("anyOf", [])
+    if len(options) == 2 and {"type": "null"} in options:
+        [other] = [option for option in options if option != {"type": "null"}]
+        del schema["anyOf"]
+        schema.update(other)
+        # A named part or a fixed list of words stays as it is: such a field is left out rather than sent as null.
+        if "type" in other and "enum" not in other:
+            schema["type"] = [other["type"], "null"]
+    schema.pop("title", None)
+    # Allowed anyway. Written out, ReDoc adds a nameless field of "any" type. The page's drawing keys are named in words.
+    if schema.get("additionalProperties") is True:
+        del schema["additionalProperties"]
+    for child in (*schema.get("properties", {}).values(), *schema.get("anyOf", []), schema.get("items"), schema.get("additionalProperties")):
+        if isinstance(child, dict):
+            _plain(child)
 
 
 def describe(app: FastAPI, version: str) -> None:
@@ -555,8 +624,12 @@ def describe(app: FastAPI, version: str) -> None:
             for operation in path.values():
                 # A wrong field is a 400 in the one error form, which each route declares itself.
                 operation["responses"].pop("422", None)
+                for parameter in operation.get("parameters", []):
+                    _plain(parameter["schema"])
         for name in ("HTTPValidationError", "ValidationError"):
             schemas.pop(name, None)
+        for model in schemas.values():
+            _plain(model)
         return schema
 
     app.openapi = openapi

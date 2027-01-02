@@ -59,8 +59,11 @@ class HostClient:
         except (OSError, ValueError, httpx.HTTPError):
             return unavailable
 
+    def _needs_service(self, what: str) -> Result:
+        return Result(code=1, message=f"{what} needs the Legion service. Run `{register_hint(self.folder.home)}` to start it.")
+
     def dashboard_url(self) -> str | Result:
-        stopped = Result(code=1, message=f"The dashboard needs the Legion service. Run `{register_hint(self.folder.home)}` to start it.")
+        stopped = self._needs_service("The dashboard")
         state = self._published_state(stopped)
         if isinstance(state, Result):
             return state
@@ -76,6 +79,10 @@ class HostClient:
         except (OSError, ValueError, httpx.HTTPError):
             pass
         return self._unanswered(stopped)
+
+    def page_url(self, path: str) -> str | Result:
+        state = self._published_state(self._needs_service("This page"))
+        return state if isinstance(state, Result) else f"http://{state.address}{path}"
 
     def status(self) -> Result:
         health = self.health()

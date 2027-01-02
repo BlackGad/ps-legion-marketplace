@@ -34,6 +34,7 @@ from legion.core._place import find_place
 from legion.core._service_directory import ServiceDirectory
 from legion.core._stop_event import registered_launcher
 from legion.host import _letter_door
+from legion.host._docs_door import PAGES
 from legion.host._health import Health
 from legion.host._host_client import HostClient, read_service
 from legion.host._post_client import PostClient
@@ -376,6 +377,36 @@ def check_outside(response: httpx.Response, method: str, address: str, kind: str
         assert (response.status_code, response.content) == (403, b""), (method, address, kind)
 
 
+def check_own(own: httpx.Response, method: str, address: str, kind: str, has_post: bool) -> None:
+    token_route = (address in TOKEN_READS and method == "GET") or (address in {"/dashboard/answer", "/dashboard/diagram"} and method == "POST")
+    if address in PAGES and method == "GET":
+        assert own.status_code == 200
+    elif kind == "token" and token_route:
+        assert own.status_code in {200, 202, 400, 404}
+    elif kind == "revoked" and token_route:
+        refused(own, method, 401, "unauthorized")
+    elif address == "/channel" or address.startswith("/channel/"):
+        if not has_post:
+            assert own.status_code == 503
+        elif kind != "program":
+            assert own.status_code == 401
+    elif address == "/dashboard" and method == "GET" and kind in {"none", "service"}:
+        assert own.status_code == 200
+    elif address == "/dashboard/box" and method == "GET" and kind == "none":
+        refused(own, method, 400, "invalid")
+    else:
+        needed = "view" if address in TOKEN_READS | WRITES | {"/dashboard/diagram"} else "service"
+        # The opening code alone opens the key, so no key here does.
+        if address == "/dashboard/key" and kind == "service" and method == "POST":
+            # The guard lets an own origin through and the code store knows no such code.
+            assert own.status_code == 403
+        elif kind != needed or address == "/dashboard/box":
+            if address in TOKEN_READS | BROWSER_POSTS | {"/dashboard", "/dashboard/code", "/dashboard/box"}:
+                refused(own, method, 403, "forbidden")
+            else:
+                assert (own.status_code, own.content) == (403, b""), (method, address, kind)
+
+
 @pytest.mark.parametrize("has_post", [True, False])
 def test_every_route_by_host_and_credential(tmp_path: Path, state: ServiceState, has_post: bool) -> None:
     stores = Stores(tmp_path)
@@ -424,26 +455,7 @@ def test_every_route_by_host_and_credential(tmp_path: Path, state: ServiceState,
                     check_outside(outside, method, address, kind)
                     origin = {"Origin": f"http://{state.address}"} if address in BROWSER_POSTS and method == "POST" else {}
                     own = browser.request(method, address, headers=auth | origin)
-                    if address == "/channel" or address.startswith("/channel/"):
-                        if not has_post:
-                            assert own.status_code == 503
-                        elif kind != "program":
-                            assert own.status_code == 401
-                    elif address == "/dashboard" and method == "GET" and kind in {"none", "service"}:
-                        assert own.status_code == 200
-                    elif address == "/dashboard/box" and method == "GET" and kind == "none":
-                        refused(own, method, 400, "invalid")
-                    else:
-                        needed = "view" if address in TOKEN_READS | WRITES | {"/dashboard/diagram"} else "service"
-                        # The opening code alone opens the key, so no key here does.
-                        if address == "/dashboard/key" and kind == "service" and method == "POST":
-                            # The guard lets an own origin through and the code store knows no such code.
-                            assert own.status_code == 403
-                        elif kind != needed or address == "/dashboard/box":
-                            if address in TOKEN_READS | BROWSER_POSTS | {"/dashboard", "/dashboard/code", "/dashboard/box"}:
-                                refused(own, method, 403, "forbidden")
-                            else:
-                                assert (own.status_code, own.content) == (403, b""), (method, address, kind)
+                    check_own(own, method, address, kind, has_post)
 
 
 @pytest.mark.parametrize("unavailable", [False, True])

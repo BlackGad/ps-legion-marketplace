@@ -22,6 +22,16 @@ def dashboard_letters(home: Path) -> "InboxListing":
         return PostClient(http, home).inbox(InboxRequest(action="list"), InboxListing)
 
 
+BROWSER_FAILED = "Could not open the default browser. Check your default browser settings and try again."
+
+
+def open_browser(url: str) -> bool:
+    try:
+        return webbrowser.open(url)
+    except (OSError, webbrowser.Error):
+        return False
+
+
 def dashboard_letter_text(home: Path, letter_id: str) -> str:
     from legion.host._post_client import PostClient, post_http
     from legion.services.post.letters import InboxLetter, InboxRequest
@@ -66,12 +76,8 @@ def dashboard(context: click.Context, by: "DashboardGroup", project: Path | None
         if isinstance(url, Result):
             click.echo(f"{url.message}\n{fallback}", err=True)
             context.exit(url.code)
-        try:
-            opened = webbrowser.open(f"{url}&{urlencode(opening)}")
-        except (OSError, webbrowser.Error):
-            opened = False
-        if not opened:
-            raise click.ClickException(f"Could not open the default browser. Check your default browser settings and try again. {fallback}")
+        if not open_browser(f"{url}&{urlencode(opening)}"):
+            raise click.ClickException(f"{BROWSER_FAILED} {fallback}")
         return
     letters = partial(dashboard_letters, stores.home)
     text = partial(dashboard_letter_text, stores.home) if as_json else None

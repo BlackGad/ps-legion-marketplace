@@ -15,7 +15,8 @@ from starlette.routing import Route
 
 from legion.host._api import describe
 from legion.host._channel_door import ChannelDoor
-from legion.host._dashboard_door import NO_STORE, DashboardDoor
+from legion.host._dashboard_door import NO_STORE, BodyLimit, DashboardDoor
+from legion.host._docs_door import DocsDoor
 from legion.host._health import Health
 from legion.host._inbox_door import InboxDoor
 from legion.host._letter_door import LetterDoor
@@ -113,6 +114,7 @@ def open_app(
         app.add_exception_handler(RequestValidationError, invalid)
         app.add_exception_handler(HTTPException, invalid)
         dashboard.mount(app)
+        DocsDoor(stores.home).mount(app)
         app.add_api_route("/limits", dashboard.limits, methods=["GET"], response_class=JSONResponse, include_in_schema=False)
 
         def stop_events() -> None:
@@ -146,6 +148,8 @@ def open_app(
             stop()
             return Response(status_code=204)
 
+        # Added first, so it stands behind LocalGuard and reads only accepted calls.
+        app.add_middleware(BodyLimit)
         if post is None:
             unavailable = post_refusal(post_letters.PostError(startup_error or "Post storage is unavailable", code="unavailable"))
             app.add_middleware(LocalGuard, state=state, programs=None, dashboard=dashboard)

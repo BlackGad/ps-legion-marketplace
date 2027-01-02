@@ -129,7 +129,16 @@ class OptionsPage:
         address = settings.dashboard_address or "None"
         cells = [Cell(address if readable else "unknown", role="side")]
         address_row = Action("dashboard-address", Cell(_ADDRESS_LABEL.ljust(width), role="hint"), partial(self.run_row, "dashboard-address", self.change_dashboard_address), cells, enter="Change")
-        groups.extend([ActionGroup([row], "Letters"), ActionGroup([port_row, address_row], "Service")])
+        pages: list[Action[str]] = []
+        switches: list[tuple[Literal["swagger", "redoc"], str, str]] = [
+            ("swagger", "Swagger", "Try the API in your browser, on this computer only."),
+            ("redoc", "ReDoc", "Read the API as one page, on this computer only."),
+        ]
+        for name, title, hint in switches:
+            value = ("On" if getattr(settings, name) else "Off") if readable else "unknown"
+            run = partial(self.run_row, name, partial(self.change_switch, name))
+            pages.append(Action(name, Cell(title.ljust(width), role="hint"), run, [Cell(value, role="side")], enter="Change", help=hint))
+        groups.extend([ActionGroup([row], "Letters"), ActionGroup([port_row, address_row, *pages], "Service")])
         return [replace(group, actions=[replace(action, help=f"    {action.help.lstrip()}") if action.help else action for action in group.actions]) for group in groups]
 
     def change_port(self) -> str:
@@ -189,6 +198,15 @@ class OptionsPage:
         except _settings_io.SettingsError as error:
             return str(error)
         return "Address saved." if address else "Address cleared."
+
+    def change_switch(self, name: Literal["swagger", "redoc"]) -> str:
+        try:
+            with _settings_io.writer(self.home, require_existing=False):
+                settings = _settings_io.load_or_empty(self.home)
+                _settings_io.save_locked(self.home, settings.model_copy(update={name: not getattr(settings, name)}))
+        except _settings_io.SettingsError as error:
+            return str(error)
+        return ""
 
     def change_access(self, access: str) -> str:
         try:

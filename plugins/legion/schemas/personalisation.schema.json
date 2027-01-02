@@ -251,6 +251,16 @@
     "dashboard_address": {
       "description": "HTTP or HTTPS address for other devices, with a host and optional port. Omit to leave it unset.",
       "type": "string"
+    },
+    "swagger": {
+      "default": true,
+      "description": "Whether the service shows Swagger on this computer, to try the API. On when omitted.",
+      "type": "boolean"
+    },
+    "redoc": {
+      "default": true,
+      "description": "Whether the service shows ReDoc on this computer, to read the API. On when omitted.",
+      "type": "boolean"
     }
   },
   "required": [
