@@ -9,10 +9,16 @@ import click
 from legion.core import _generated, _settings_io
 from legion.core._apply import Plan
 from legion.core._output import error_line, sign_in_lines
-from legion.core._settings_models import NAME_PATTERN, container_name, parse_worker
-from legion.core._validate import placement_refusal
+from legion.core._settings_models import (
+    NAME_PATTERN,
+    container_name,
+    parse_worker,
+    resolve_worker,
+)
+from legion.core._validate import placement_refusal, shared_signin_account
 from legion.services.accounts import _accounts
 from legion.services.dispatch import DispatchError
+from legion.services.lifecycle._account_guidance import shared_signin_guidance
 from legion.services.lifecycle._account_profile import AccountProfilePlanner
 from legion.services.lifecycle._approval import Approval
 from legion.services.lifecycle._errors import INSTALL_ERRORS, LifecycleError
@@ -52,6 +58,11 @@ def add_account(home: Path, tool_id: str, account: str | None, worker: str, *, y
             if alias is None and (reason := placement_refusal(tool, destination)):
                 raise LifecycleError(reason)
             settings = _settings_io.load_or_empty(home)
+            if alias is None or any(row.id == alias for row in settings.workers or []):
+                placed = resolve_worker(settings, worker)
+                if occupied := shared_signin_account(settings, tool, placed, excluding=account):
+                    click.echo("\n".join(shared_signin_guidance(tool, occupied.id, legion, alias=alias).lines()))
+                    return 1
             if alias is not None:
                 if source is not None:
                     raise WorkerError("SSH workers install Legion from the release or main archive.")

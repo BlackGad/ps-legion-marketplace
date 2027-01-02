@@ -15,6 +15,7 @@ from filelock import FileLock, Timeout
 from legion.core import _validate
 from legion.core import _files
 from legion.core._backup import backup_folder, backup_path
+from legion.core._generated import legion_hint
 from legion.core._home import owner_path_safe, settings_path
 from legion.core._member_mode import MemberMode
 from legion.core._settings_models import PersonalisationSettings
@@ -81,7 +82,7 @@ def _load(home: Path, *, references: bool) -> PersonalisationSettings:
         raise SettingsError("personalisation.json has an unreadable text encoding.") from None
     except (OSError, ValueError) as error:
         raise SettingsError(" ".join(str(error).split())) from None
-    settings, problems = _validate.check_text(PersonalisationSettings, text, references=references)
+    settings, problems = _validate.check_text(PersonalisationSettings, text, references=references, legion=legion_hint(home))
     if problems or settings is None:
         if settings is None and repairable(home, problems):
             raise SettingsError(DAMAGE_HINT)

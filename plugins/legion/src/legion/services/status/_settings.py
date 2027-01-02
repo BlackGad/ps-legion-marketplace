@@ -60,7 +60,7 @@ def settings_status(home: Path, checks: Checks | None = None) -> SettingsStatus:
     tools = validation_descriptors()
     settings = reading.settings
     if settings is not None:
-        reading.problems.extend(settings_reference_problems(settings, tools))
+        reading.problems.extend(settings_reference_problems(settings, tools, legion=checks.command if checks else "legion"))
     if checks is not None:
         if reading.has_retired_settings and not newer_settings(reading.problems):
             checks.issues.append(Issue(code=IssueCode.SETTINGS_RETIRED, item="Settings", message="An old setting is still in the file"))

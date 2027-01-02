@@ -21,11 +21,13 @@ from legion.core._plugin import (
     skill_file,
 )
 from legion.core._settings_models import (
+    Agent,
     Foundry,
     PersonalisationSettings,
     Placement,
     ProjectSettings,
     Provider,
+    ResolvedWorker,
     SettingsModel,
     ToolDescriptor,
     UnknownWorkerError,
@@ -223,7 +225,33 @@ def _first_use[Key](seen: dict[Key, int], key: Key, index: int) -> int | None:
     return first if first != index else None
 
 
-def _account_problems(settings: PersonalisationSettings, tools: dict[str, ToolDescriptor] | None) -> list[Problem]:
+def _signin_place(tool: ToolDescriptor | None, worker: ResolvedWorker) -> str | None:
+    if tool and tool.shared_signin and worker.kind != "container":
+        return worker.identity if worker.kind == "ssh" else "local"
+    return None
+
+
+def shared_signin_account(settings: PersonalisationSettings, tool: ToolDescriptor, worker: ResolvedWorker, *, excluding: str | None = None) -> Agent | None:
+    place = _signin_place(tool, worker)
+    if place is not None:
+        for agent in settings.agents:
+            if agent.tool == tool.id and agent.id != excluding and _signin_place(tool, resolve_worker(settings, agent.worker)) == place:
+                return agent
+    return None
+
+
+def _shared_signin_problem(tool: ToolDescriptor, worker: ResolvedWorker, first: str, second: str, legion: str) -> Problem:
+    place = f"SSH worker {worker.alias}" if worker.alias else "this computer"
+    return finding(
+        f"Legion cannot start: your settings have two {tool.title} accounts for {place}, {first} and {second}.",
+        f"Only one can work here. Choose the one to keep.\nWhat you can do:\n"
+        f"  Keep {first}\n    {legion} account remove {second}\n"
+        f"  Keep {second}\n    {legion} account remove {first}\n"
+        "The other one keeps its folder. Your sign-in does not change.",
+    )
+
+
+def _account_problems(settings: PersonalisationSettings, tools: dict[str, ToolDescriptor] | None, legion: str) -> list[Problem]:
     problems: list[Problem] = []
     workers: dict[str, int] = {}
     for index, worker in enumerate(settings.workers or []):
@@ -235,14 +263,12 @@ def _account_problems(settings: PersonalisationSettings, tools: dict[str, ToolDe
                 )
             )
     accounts: dict[str, int] = {}
-    fixed: dict[str, int] = {}
+    shared: dict[str, dict[str, str]] = {}
     for index, agent in enumerate(settings.agents):
         label = f"Account {agent.id} (agents[{index}])"
         if (first := _first_use(accounts, agent.id, index)) is not None:
             problems.append(finding(f"{label} duplicates account {agent.id} (agents[{first}])", "Remove the duplicate account row or give it a unique ID"))
         tool = tools.get(agent.tool) if tools is not None else None
-        if tool and not tool.config_env and _first_use(fixed, tool.id, index) is not None:
-            problems.append(finding(f"{tool.title} supports only one account on this computer.", "Remove the extra account"))
         if tools is not None and tool is None:
             problems.append(finding(f"{label} uses an unknown tool", f"Set tool to one of: {', '.join(sorted(tools))}"))
         try:
@@ -255,6 +281,10 @@ def _account_problems(settings: PersonalisationSettings, tools: dict[str, ToolDe
                 )
             )
             continue
+        if tool is not None and (place := _signin_place(tool, worker)) is not None:
+            earlier = shared.setdefault(tool.id, {}).setdefault(place, agent.id)
+            if earlier != agent.id:
+                problems.append(_shared_signin_problem(tool, worker, earlier, agent.id, legion))
         if tool is not None and (reason := placement_refusal(tool, worker.kind, worker.system, show_system=False)):
             target = f"worker {worker.alias} (workers[{workers[worker.alias]}])" if worker.alias is not None else "its configured placement"
             problems.append(
@@ -327,20 +357,20 @@ def validation_descriptors() -> list[ToolDescriptor] | None:
         return None
 
 
-def settings_reference_problems(settings: PersonalisationSettings, tools: list[ToolDescriptor] | None) -> list[Problem]:
+def settings_reference_problems(settings: PersonalisationSettings, tools: list[ToolDescriptor] | None, *, legion: str = "legion") -> list[Problem]:
     descriptors = {tool.id: tool for tool in tools} if tools is not None else None
-    return _account_problems(settings, descriptors) + _provider_problems(settings, descriptors)
+    return _account_problems(settings, descriptors, legion) + _provider_problems(settings, descriptors)
 
 
-def _semantic_problems(settings: PersonalisationSettings) -> list[Problem]:
+def _semantic_problems(settings: PersonalisationSettings, legion: str = "legion") -> list[Problem]:
     tools = validation_descriptors()
     if tools is None:
         return [DESCRIPTOR_PROBLEM]
-    return settings_reference_problems(settings, tools)
+    return settings_reference_problems(settings, tools, legion=legion)
 
 
 def check_text[Settings: SettingsModel](
-    model: type[Settings], text: str, *, references: bool = True, name_unknown: bool = False, unknown: list[list[str | int]] | None = None
+    model: type[Settings], text: str, *, references: bool = True, name_unknown: bool = False, unknown: list[list[str | int]] | None = None, legion: str = "legion"
 ) -> tuple[Settings | None, list[Problem]]:
     file = "personalisation.json" if model is PersonalisationSettings else "project.json"
     try:
@@ -366,7 +396,7 @@ def check_text[Settings: SettingsModel](
         return None, [_schema_problem(file, issue, data, name_unknown=name_unknown) for issue in issues]
     problems = []
     if references and isinstance(settings, PersonalisationSettings):
-        for problem in _semantic_problems(settings):
+        for problem in _semantic_problems(settings, legion):
             problems.append(problem if problem == DESCRIPTOR_PROBLEM else {**problem, "problem": f"{file}: {problem['problem']}"})
     return settings, problems
 
