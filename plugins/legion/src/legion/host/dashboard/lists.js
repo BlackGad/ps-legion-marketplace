@@ -230,7 +230,7 @@ function detailBox(parent, id, title, preview = element("aside", parent, null, "
   preview.dataset.row = id;
   preview.setAttribute("aria-label", title);
   const actions = element("div", preview, null, "list-actions");
-  button(actions, "close-preview", "×", () => selection === "letters" ? backDetail() : closeDetail(), "list-close").setAttribute("aria-label", "Close preview");
+  button(actions, "close-preview", "×", () => selection === "letters" || addresses[0]?.from?.selection === "letters" ? backDetail() : closeDetail(), "list-close").setAttribute("aria-label", "Close preview");
   const heading = element("h2", preview, title);
   return {preview, heading};
 }
