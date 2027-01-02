@@ -726,6 +726,8 @@ sequenceDiagram
 
 Legion assigns a new session ID to each fresh local Copilot dispatch. To resume, use the earlier dispatch ID on the same account and worktree. For a generated build, omit the worktree again to reuse its folder. Give the resumed run a new ID, brief and report. Legion checks the account's session folder before starting the member and reopens that exact session. If the folder is missing, start a fresh dispatch.
 
+To link a project dispatch to an open task or small request, run `legion mcp dispatch -p action link -p id <id> -p task_key <milestone-id>/<n>` from a Guardian session with current base and project context. You can link a run after it finishes or fails. The dashboard shows the task link after the next refresh.
+
 #### Collection and import
 
 Local results come from files on the host. For Contained, Legion confirms the container stopped, then copies the sealed result to a private spool. SSH downloads the size-limited archive sealed by the worker after confirmed shutdown. Goals and backlog writes can run during result transfer and cleanup. They share the repository guard with result publication, import and the activity entry.
