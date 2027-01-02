@@ -23,7 +23,7 @@ const [, , , input, output] = browser.stdio;
 input.on("error", () => {});
 const exited = once(browser, "exit").catch(error => { console.error(error.message); });
 const replies = messages(output);
-let id = 0, body, timedOut = false;
+let id = 0, body, pointer, timedOut = false;
 
 async function receive(match) {
   for (;;) {
@@ -31,6 +31,9 @@ async function receive(match) {
     if (done) throw Error(timedOut ? "Chrome did not finish the dashboard check" : "Chrome closed the DevTools pipe");
     if (message.method === "Runtime.bindingCalled" && message.params.name === "reportDashboardResult") {
       body = message.params.payload;
+    }
+    if (message.method === "Runtime.bindingCalled" && message.params.name === "pressDashboardRow") {
+      pointer = JSON.parse(message.params.payload);
     }
     if (message.method === "Runtime.exceptionThrown") {
       const {exception, text} = message.params.exceptionDetails;
@@ -57,6 +60,7 @@ try {
   await send("Page.enable", {}, sessionId);
   await send("Runtime.enable", {}, sessionId);
   await send("Runtime.addBinding", {name:"reportDashboardResult"}, sessionId);
+  await send("Runtime.addBinding", {name:"pressDashboardRow"}, sessionId);
   // Observe the fixture result before navigation so even a synchronous failure is reported.
   await send("Page.addScriptToEvaluateOnNewDocument", {source:`
     (() => {
@@ -70,6 +74,11 @@ try {
   `}, sessionId);
   const {errorText} = await send("Page.navigate", {url:page}, sessionId);
   if (errorText) throw Error(errorText);
+  if (body === undefined && !pointer) await receive(() => body !== undefined || pointer);
+  if (pointer) {
+    await send("Input.dispatchMouseEvent", {...pointer, type:"mouseMoved"}, sessionId);
+    await send("Input.dispatchMouseEvent", {...pointer, type:"mousePressed", button:"left", buttons:1, clickCount:1}, sessionId);
+  }
   if (body === undefined) await receive(() => body !== undefined);
   console.log(body);
 } finally {
