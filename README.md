@@ -93,90 +93,15 @@ legion dashboard
 
 <img src="docs/images/dashboard-needs-you.png" alt="The All work page. 1: the questions that need you, one of them open with two answer buttons. 2: the Inbox with a letter that waits for you. 3: the running work, grouped by project." width="846">
 
-#### See what waits for you
-
 1. Questions from your Guardians. Open one for advice, and pick a prepared answer when offered.
 2. Letters that need your attention.
 3. Running work, grouped by project.
 
-<img src="docs/images/dashboard-guardian.png" alt="The page of one project. 1: what the Guardian says about the work now. 2: three running tasks with their accounts and times. 3: the milestone in work with its tasks." width="846">
-
-#### Follow your Guardian at work
-
-1. The Guardian's own words about the work.
-2. What is being built and checked now, and for how long.
-3. The milestone in work and its tasks.
-
-<img src="docs/images/dashboard-goals.png" alt="The Goals page. 1: four goals, one in work, one paused and two planned. 2: the milestone in work with its tasks. 3: the two milestones that come next." width="846">
-
-#### Keep a plan you can read
-
-Your Guardian turns what you want into goals, milestones and tasks.
-
-1. Goals in work, paused and planned.
-2. The milestone in work with its tasks.
-3. What comes next.
-
-<img src="docs/images/dashboard-artifacts.png" alt="The Artifacts page. 1: the list of artifacts, the pinned one first. 2: a drawing of a card payment, opened beside the list. 3: a link to the milestone that uses it." width="846">
-
-#### Find the drawings and reports
-
-1. The project's saved artifacts, pinned first.
-2. A drawing, opened beside the list.
-3. The work it belongs to.
-
-<img src="docs/images/dashboard-limits.png" alt="The limits of three subscriptions. 1: a five-hour window that is running low, marked with an exclamation mark. 2: a weekly window with the time it resets. 3: a monthly allowance." width="846">
-
-#### Know how much room you have
-
-1. A window that is running low is marked.
-2. A window says when it resets, if known.
-3. A monthly allowance shows in the same way.
-
-For a tour of every page, see the [dashboard guide](docs/dashboard.md).
+It also shows each Guardian at work, your goals, saved artifacts and subscription limits. For a tour of every page, see the [dashboard guide](docs/dashboard.md).
 
 ### Steer from your phone
 
-Optional: open the dashboard in your phone's browser, chat with a Guardian, or both. Your computer stays on with Legion running.
-
-<img src="docs/images/dashboard-phone.png" alt="The dashboard on two phones. 1: the questions that need you, on top of All work. 2: the milestones and goals in work on the project page." width="846">
-
-1. What needs you stays on top.
-2. The plan in work reads without side scrolling.
-
-#### Open the dashboard on your phone
-
-Legion listens on your computer only, so you bring a private HTTPS way in; Tailscale is one example. At `/dashboard`, anyone who can reach your address sees only the sign-in page; anyone who holds a token can read everything on the dashboard, your letters included.
-
-<details>
-<summary><b>Five steps to your dashboard on your phone, and what to do if you lose it</b></summary>
-
-1. **Fix the port.** In `legion`, open **Options** → **Service** → **Port** and enter a free one, such as `8765`. The service restarts on it; one you started by hand needs your restart.
-2. **Open the way in.** Your computer's full name will appear in public certificate logs. Install Tailscale on both devices, sign in, and enable MagicDNS and HTTPS Certificates on the **DNS** page of its admin console. Check `tailscale serve status` first. Then run `tailscale serve --bg 8765`; if port 443 is busy, add `--https=8443` and use 8443 in the address and to turn it off. It prints your address, `https://<your-computer>.<your-network>.ts.net`, open to your Tailscale network and to people you share this computer with. It stays on after a restart; `tailscale serve --https=443 off` ends it. [Tailscale Serve](https://tailscale.com/kb/1312/serve)
-3. **Make a token.** On `legion`'s start page, open **Authorization** → **New token** and name it after the phone. It can read; switch on **answer** to also send prepared answers in your name. Copy it while it is shown and keep it in your password manager.
-4. **Sign in** within ten minutes. On the phone, open your address with `/dashboard`, paste the token and select **Sign in**. Too late? Open the token in **Authorization** and choose **Change the token**. The sign-in lasts until you close the tab; after that, paste the token again.
-5. **Save the address** under **Options** → **Service** → **Address for other devices**, and `/dashboard` in Telegram sends you the link.
-
-**Lost the phone?** Open its token under **Authorization**, choose **Revoke** and type `yes`. An open page loses access at its next refresh; an offline one still shows what it had loaded. Use one token for each device.
-
-Using another tunnel or your own proxy? First read [Open the dashboard on another device](docs/reference.md#open-the-dashboard-on-another-device).
-
-</details>
-
-#### Ask in the chat
-
-In **Channels**, connect a [Telegram](docs/reference.md#pairing-telegram) or [Microsoft Teams](docs/reference.md#pairing-microsoft-teams) bot and choose a topic for your Guardian. Send it questions and read its reports. Approvals from a chat, such as a merge, need [Orders](docs/design/post.md#orders), which you switch on for that topic; whoever controls the channel can then give orders in your name. With [voice set up](plugins/legion/skills/legion-voice/SKILL.md), a Guardian can transcribe your Telegram voice messages and send spoken replies on request.
-
-Telegram also takes commands, each sent on its own. Legion answers these four itself, with no Guardian and no subscription use:
-
-| Command | What you get |
-| --- | --- |
-| `/status` | Whether Legion is running and what has a problem |
-| `/limits` | The quota readings Legion has, and reported problems |
-| `/inbox` | The letters that need you, or **No letters need you** |
-| `/dashboard` | Your saved dashboard link, or where to set it |
-
-`/dashboard` is in the bot's menu from the start; on the channel's page, add the others or your own that send prepared text to the topic.
+Optional: open the dashboard in your phone's browser over a private HTTPS way in that you bring, or chat with a Guardian. Your computer stays on with Legion running, and anyone who holds a token can read everything on the dashboard, your letters included. In **Channels**, connect a [Telegram](docs/reference.md#pairing-telegram) or [Microsoft Teams](docs/reference.md#pairing-microsoft-teams) bot for chat, and see [On your phone](docs/dashboard.md#on-your-phone) and [Ask in the chat](docs/dashboard.md#ask-in-the-chat) in the dashboard guide for setup steps and commands.
 
 ### Lessons that carry over
 

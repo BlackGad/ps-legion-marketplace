@@ -59,7 +59,7 @@ The project overview focuses on what is happening in one project right now. **Ne
 
 ### Goals
 
-Goals shows the project's plan as goals, milestones and tasks, along with any milestones **Without a goal**. Filter the list by **All**, **In work**, **Paused**, or **Planned**.
+Your Guardian turns what you want into goals, milestones and tasks. Goals shows the project's plan, along with any milestones **Without a goal**. Filter the list by **All**, **In work**, **Paused**, or **Planned**.
 
 <img src="images/dashboard-goals.png" alt="The Goals page. 1: four goals, one in work, one paused and two planned. 2: the milestone in work with its tasks. 3: the two milestones that come next." width="846">
 
@@ -132,4 +132,31 @@ The dashboard adapts to a phone screen without losing any page. The left menu fo
 1. On **All work**, **Needs you** and **Now** open first while Inbox, Accounts at work and Limits fold into rows you tap to open.
 2. On a project page, **Needs you**, **Milestones in work** and **Goals in work** open first while **Now** and **Inbox** fold (on a Guardian page, **Needs you**, **Windows** and **Now** open first). Opening a list item fills the screen with a back button to return to the list.
 
-To reach the dashboard from a phone or another device over HTTPS, see [Open the dashboard on another device](reference.md#open-the-dashboard-on-another-device).
+### Open the dashboard on your phone
+
+Legion listens on your computer only, so you bring a private HTTPS way in; Tailscale is one example. At `/dashboard`, anyone who can reach your address sees only the sign-in page; anyone who holds a token can read everything on the dashboard, your letters included.
+
+1. **Fix the port.** In `legion`, open **Options** → **Service** → **Port** and enter a free one, such as `8765`. The service restarts on it; one you started by hand needs your restart.
+2. **Open the way in.** Your computer's full name will appear in public certificate logs. Install Tailscale on both devices, sign in, and enable MagicDNS and HTTPS Certificates on the **DNS** page of its admin console. Check `tailscale serve status` first. Then run `tailscale serve --bg 8765`; if port 443 is busy, add `--https=8443` and use 8443 in the address and to turn it off. It prints your address, `https://<your-computer>.<your-network>.ts.net`, open to your Tailscale network and to people you share this computer with. It stays on after a restart; `tailscale serve --https=443 off` ends it. [Tailscale Serve](https://tailscale.com/kb/1312/serve)
+3. **Make a token.** On `legion`'s start page, open **Authorization** → **New token** and name it after the phone. It can read; switch on **answer** to also send prepared answers in your name. Copy it while it is shown and keep it in your password manager.
+4. **Sign in** within ten minutes. On the phone, open your address with `/dashboard`, paste the token and select **Sign in**. Too late? Open the token in **Authorization** and choose **Change the token**. The sign-in lasts until you close the tab; after that, paste the token again.
+5. **Save the address** under **Options** → **Service** → **Address for other devices**, and `/dashboard` in Telegram sends you the link.
+
+**Lost the phone?** Open its token under **Authorization**, choose **Revoke** and type `yes`. An open page loses access at its next refresh; an offline one still shows what it had loaded. Use one token for each device.
+
+Using another tunnel or your own proxy? First read [Open the dashboard on another device](reference.md#open-the-dashboard-on-another-device).
+
+## Ask in the chat
+
+In **Channels**, connect a [Telegram](reference.md#pairing-telegram) or [Microsoft Teams](reference.md#pairing-microsoft-teams) bot and choose a topic for your Guardian. Send it questions and read its reports. Approvals from a chat, such as a merge, need [Orders](design/post.md#orders), which you switch on for that topic; whoever controls the channel can then give orders in your name. With [voice set up](../plugins/legion/skills/legion-voice/SKILL.md), a Guardian can transcribe your Telegram voice messages and send spoken replies on request.
+
+Telegram also takes commands, each sent on its own. Legion answers these four itself, with no Guardian and no subscription use:
+
+| Command | What you get |
+| --- | --- |
+| `/status` | Whether Legion is running and what has a problem |
+| `/limits` | The quota readings Legion has, and reported problems |
+| `/inbox` | The letters that need you, or **No letters need you** |
+| `/dashboard` | Your saved dashboard link, or where to set it |
+
+`/dashboard` is in the bot's menu from the start; on the channel's page, add the others or your own that send prepared text to the topic.
