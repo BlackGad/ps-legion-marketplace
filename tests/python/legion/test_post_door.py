@@ -44,7 +44,7 @@ from legion.host._service_folder import ServiceFolder
 from legion.host._service_state import ServiceState
 from legion.host._skill_channels import SkillChannels
 from legion.services.guardians._guardian_store import GuardianStore
-from legion.services.artifacts import _packs
+from legion.services.artifacts import _file_kinds, _packs
 from legion.services import limits
 from legion.services.dashboard._tokens import TokenStore
 from legion.services.limits.limit_probes import LimitRow, Measurement, ProbeError
@@ -58,7 +58,7 @@ from legion.services.post.channels import (
 from legion.services.post.letters import (
     InboxListing,
     InboxRequest,
-    Letter,
+    InboxSelection,
     Mailbox,
     Manifest,
     OwnerInbox,
@@ -278,7 +278,8 @@ def test_browser_dashboard_has_its_own_view_key(tmp_path: Path, app: FastAPI, st
         assert any(chat["title"] == "<b>Work</b>" for guardian in data["guardians"] for chat in guardian["conversations"])
         assert data["letters"][0]["guardian"] == "missing"
         assert data["letters"][0]["project"] == repo_key(project)
-        assert (data["letters"][0]["first_line"], data["letters"][0]["start"]) == ("Fixture private first line",) * 2
+        assert data["letters"][0]["first_line"] == "Fixture private first line"
+        assert "start" not in data["letters"][0]
         details = browser.get("/dashboard/view", params={"place": repo_key(project)}, headers=view)
         assert details.status_code == 200
         assert details.json()["data"]["project"]["id"] == repo_key(project)
@@ -1578,6 +1579,23 @@ def artifact_reply(fixture: ArtifactBrowser, name: str) -> httpx.Response:
     return browser.get("/dashboard/file", params={"place": f"{repo_key(shop)}/artifacts/{PACK}/{name}"}, headers=view)
 
 
+def test_dashboard_downloads_binary_as_an_attachment(artifact_browser: ArtifactBrowser, monkeypatch: pytest.MonkeyPatch) -> None:
+    _, shop, folder, browser, view = artifact_browser
+    content = b"%PDF-1.7\0binary"
+    (folder / "shop.pdf").write_bytes(content)
+    assert artifact_reply(artifact_browser, "shop.pdf").status_code == 415
+    params = {"place": f"{repo_key(shop)}/artifacts/{PACK}/shop.pdf", "download": "true"}
+    reply = browser.get("/dashboard/file", params=params, headers=view)
+    assert reply.status_code == 200
+    assert reply.content == content
+    assert reply.headers["content-type"] == "application/octet-stream"
+    assert reply.headers["content-disposition"] == "attachment; filename*=UTF-8''shop.pdf"
+    monkeypatch.setattr(_file_kinds, "FILE_LIMIT", len(content) - 1)
+    refused = browser.get("/dashboard/file", params=params, headers=view)
+    assert refused.status_code == 413
+    assert refused.json()["detail"] == "This file is too large to download here. Get it from the artifact's folder on the Legion computer."
+
+
 def test_media_comes_with_its_fixed_type(artifact_browser: ArtifactBrowser) -> None:
     _, _, folder, _, _ = artifact_browser
     for names, mime in (
@@ -2177,87 +2195,130 @@ def test_dashboard_answer_waits_for_a_closed_session_or_refuses_if_post_is_stopp
                 assert answer_view(browser, view)["display"]["answers"] is None
 
 
-def test_dashboard_reads_the_text_of_listed_letters_and_takes_nothing(tmp_path: Path, app: FastAPI, client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_dashboard_token_reads_waiting_and_finished_letters_and_files(tmp_path: Path, app: FastAPI, client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
     project = mailbox(tmp_path, "shop")
     post: PostServices = app.state.mail
-    sender = Reader("keeper", "fixture", "fixture")
-    listed = Mailbox(repository=project, guardian="missing")  # A deleted Guardian: the letter needs the owner.
-
-    def send(destination: Mailbox, name: str, text: str, data: bytes = b"") -> str:
-        parts = [{"part_id": "file", "display_name": "file.bin", "size": len(data), "digest": hashlib.sha256(data).hexdigest()}] if data else []
-        with post.letters.upload(sender, destination, name, Manifest.model_validate({"text": text, "parts": parts})) as upload:
-            if data:
-                upload.start("file")
-                upload.write(data)
-                upload.end()
-        assert upload.letter_id is not None
-        return upload.letter_id
-
-    long = "<b>Bold</b> & <script>x()</script>\r\n" + "w" * 100_000
-    page = send(listed, "html", long)
-    files = send(listed, "files", "", b"data")
-    short = send(listed, "short", "w" * 600)
-    taken = send(listed, "taken", "Taken one")
     holder = caller(tmp_path, project, open_chat=True)
-    post.letters.take(Reader("missing", holder.session_id, holder.conversation_id), taken)
-    unlisted = send(Mailbox(repository=project), "fresh", "Fresh letter")
-    ids = (page, files, short, taken, unlisted)
+    reader = Reader("keeper", holder.session_id, holder.conversation_id)
+    content = b"<p>Saved page</p>"
+    monkeypatch.setattr(_file_kinds, "TEXT_LIMIT", 24)
+    monkeypatch.setattr(_file_kinds, "FILE_LIMIT", 48)
+    big = b"x" * 25
+    huge = b"y" * 49
 
-    def rows() -> list[tuple]:
-        return [tuple(post.index.lookup(letter_id) or ()) for letter_id in ids]
+    def part(identifier: str, name: str, data: bytes) -> dict:
+        return {"part_id": identifier, "display_name": name, "size": len(data), "digest": hashlib.sha256(data).hexdigest(), "type": "image/png"}
 
-    before = rows()
-    view = {"Authorization": f"Bearer {browser_view_key(client)}"}
+    manifest = Manifest.model_validate({"text": "Fixture letter\r\n\r\nDetails", "parts": [part("10", "shop.html", content), part("2", "big.txt", big), part("11", "huge.txt", huge)]})
+    destination = Mailbox(guardian="keeper")
+    with post.letters.upload(reader, destination, "waiting", manifest) as upload:
+        for identifier, data in (("10", content), ("2", big), ("11", huge)):
+            upload.start(identifier)
+            upload.write(data)
+            upload.end()
+    waiting = upload.letter_id
+    with post.letters.upload(reader, destination, "newer", Manifest(text="Newer letter")) as newer_upload:
+        pass
+    with post.letters.upload(reader, destination, "finished", Manifest(text="Finished one")) as finished_upload:
+        pass
+    finished = finished_upload.letter_id
+    assert waiting
+    assert finished
+    post.letters.take(reader, finished)
+    post.letters.finish(reader, finished)
+    attention_manifest = Manifest.model_validate({"text": "Needs you", "parts": [part("0", "notice.txt", b"notice")]})
+    with post.letters.upload(reader, Mailbox(guardian="missing", repository=project), "needs", attention_manifest) as attention:
+        attention.start("0")
+        attention.write(b"notice")
+        attention.end()
+
     outside = {"Host": OUTSIDE, "Authorization": f"Bearer {TokenStore(tmp_path).create('Phone', 'read').text}"}
-
-    def letters() -> dict[str, dict]:
-        return {row["id"]: row for row in client.get("/dashboard/view", headers=view).json()["data"]["letters"]}
-
-    def whole(letter_id: str, headers: dict[str, str] = view) -> tuple[int, dict]:
-        reply = client.get("/dashboard/letter", params={"id": letter_id}, headers=headers)
-        assert reply.headers["cache-control"] == "no-store"
-        return reply.status_code, reply.json()
-
-    def refusal(letter_id: str) -> tuple[int, str]:
-        status, answer = whole(letter_id)
-        return status, answer["code"]
-
-    shown = letters()
-    plain = long.replace("\r\n", "\n")
-    assert shown[page] | {"saved_at": 0, "reason": ""} == {
-        "id": page,
-        "project": repo_key(project),
-        "guardian": "missing",
-        "sender": "keeper",
-        "saved_at": 0,
-        "reason": "",
-        "first_line": "<b>Bold</b> & <script>x()</script>",
-        "start": plain[:600],
-        "more": True,
+    assert client.get("/dashboard/file", params={"place": f"letters/{waiting}/10"}, headers={"Host": OUTSIDE}).status_code == 401
+    overview = client.get("/dashboard/view", headers=outside).json()
+    assert [row["id"] for row in overview["data"]["letters"]] == [attention.letter_id]
+    assert overview["display"]["letter_count"] == 4
+    assert overview["display"]["work"][f"letter:{attention.letter_id}"]["file_count"] == 1
+    shelf = client.get("/dashboard/view", params={"place": "letters"}, headers=outside).json()["display"]["letters"]
+    assert [row["id"] for row in shelf["rows"]] == [f"letter:{attention.letter_id}", f"letter:{newer_upload.letter_id}", f"letter:{waiting}", f"letter:{finished}"]
+    assert [(item["id"], item["count"]) for item in shelf["filters"]] == [("all", 4), ("needs", 1), ("work", 2), ("done", 1)]
+    assert shelf["rows"][0]["subtitle"] == "keeper → missing · shop"
+    assert shelf["rows"][2] == {
+        "id": f"letter:{waiting}",
+        "title": "Fixture letter",
+        "subtitle": "keeper → keeper",
+        "mark": "letter",
+        "tags": ["all", "work"],
+        "value": "Waiting",
+        "tally": "3 files",
+        "received": shelf["rows"][2]["received"],
     }
-    assert (shown[files]["first_line"], shown[files]["start"], shown[files]["more"]) == ("(files only)", "", False)
-    assert (shown[short]["start"], shown[short]["more"]) == ("w" * 600, False)
-    assert unlisted not in shown
-    for headers in (view, outside):
-        assert whole(page, headers) == (200, {"text": plain})
-    assert whole(files) == (200, {"text": ""})
-    assert whole(taken) == (200, {"text": "Taken one"})
-    for missing in (unlisted, "0" * 32, "../x", ""):
-        assert refusal(missing) == (404, "missing")
-    assert rows() == before
+    received = datetime.fromtimestamp(post.inbox.letter(waiting).envelope.saved_at, UTC).astimezone()
+    assert shelf["rows"][2]["received"] == f"{received:%a} {received.day} {received:%b}, {received:%H:%M}"
 
-    original = OwnerInbox.letter
+    whole = client.get("/dashboard/letter", params={"id": waiting}, headers=outside).json()
+    assert whole["text"] == "Fixture letter\n\nDetails"
+    large, page, oversized = whole["files"]
+    assert (page["name"], page["sizeText"], page["kind"]) == ("shop.html", "17 B", "page")
 
-    def gone(inbox: OwnerInbox, letter_id: str) -> Letter:
-        # The letter disappears after the list is read.
-        return original(inbox, "0" * 32 if letter_id == page else letter_id)
+    def read_file(place: str, **params: str) -> httpx.Response:
+        return client.get("/dashboard/file", params={"place": place, **params}, headers=outside)
 
-    monkeypatch.setattr(OwnerInbox, "letter", gone)
-    row = letters()[page]
-    assert "start" not in row
-    assert row["first_line"] == "<b>Bold</b> & <script>x()</script>"
-    assert refusal(page) == (404, "missing")
-    monkeypatch.setattr(OwnerInbox, "letter", original)
-    next(tmp_path.rglob(f"pack-{page}/manifest.json")).write_bytes(b"damaged")
-    assert "start" not in letters()[page]
-    assert whole(page) == (503, {"code": "unavailable", "detail": "Could not read this letter. Try again."})
+    opened = read_file(page["address"]).json()
+    box = TestClient(app).get("/dashboard/box", params={"page": opened["box"]}, headers={"Host": OUTSIDE})
+    assert "sandbox allow-scripts" in box.headers["content-security-policy"]
+    assert box.content.startswith(content)
+    assert read_file(large["address"], download="true").content == big
+    large_part = post.inbox.attachment(waiting, "2")
+    large_part.stream.close()
+    large_part.path.write_bytes(b"z" * len(big))
+    assert read_file(large["address"]).status_code == 413
+    owner_copy = client.post("/post/owner/inbox", json={"action": "file", "letter_id": waiting, "part_id": "11"})
+    assert owner_copy.content == huge
+    oversized_part = post.inbox.attachment(waiting, "11")
+    oversized_part.stream.close()
+    oversized_part.path.write_bytes(b"z" * len(huge))
+    refused = read_file(oversized["address"], download="true")
+    assert refused.status_code == 413
+    assert refused.json()["detail"] == "This file is too large to download here. Save it from Inbox in the Legion menu."
+    page_part = post.inbox.attachment(waiting, "10")
+    page_part.stream.close()
+    page_part.path.write_bytes(b"X" + content[1:])
+    assert read_file(page["address"], download="true").status_code == 503
+    assert read_file(f"letters/{waiting}/missing").status_code == 404
+    assert read_file(f"letters/{waiting}/../page").status_code == 404
+
+    row = post.inbox.current(waiting)
+    assert row is not None
+    assert row.state == "new"
+    assert post.inbox.change(InboxSelection(letter_id=waiting, revision=row.revision), "delete")
+    assert read_file(page["address"], download="true").status_code == 404
+    assert client.get("/dashboard/letter", params={"id": waiting}, headers=outside).status_code == 404
+
+
+def test_dashboard_boxes_channel_html_without_scripts(tmp_path: Path, app: FastAPI, client: TestClient, state: ServiceState) -> None:
+    post: PostServices = app.state.mail
+    project = mailbox(tmp_path, "shop")
+    caller(tmp_path, project)
+    caps = Capabilities(incoming=frozenset({"text", "files"}), outgoing=frozenset({"text"}), modes=frozenset({"simple"}))
+    set_test_channel(post, Channel(id="fern", name="Fern", mode="simple", writer="owner", capabilities=caps, binding=TEST_BINDING))
+    set_test_topic(post, "fern", Topic(name="Talk", purpose="talk", guardians=frozenset({"keeper"})))
+    html = b"<script>document.body.textContent='changed'</script><p>Hello</p>"
+    manifest = Manifest.model_validate({"text": "A page", "parts": [{"part_id": "page", "display_name": 'café "shop".html', "size": len(html), "digest": hashlib.sha256(html).hexdigest()}]})
+    with post.channel.bring(skill_source(post, "fern"), OutsideMessage(id="page", writer="owner", written_at=time()), manifest) as brought:
+        brought.upload.start("page")
+        brought.upload.write(html)
+        brought.upload.end()
+    assert brought.receipt
+    assert brought.receipt.letter_id
+    view = {"Authorization": f"Bearer {browser_view_key(client)}"}
+    params = {"place": f"letters/{brought.receipt.letter_id}/page"}
+    opening = client.get("/dashboard/file", params=params, headers=view).json()
+    assert opening["scripts"] is False
+    box = TestClient(app, base_url=f"http://{state.address}").get("/dashboard/box", params={"page": opening["box"]})
+    assert box.headers["content-security-policy"].endswith("; sandbox")
+    assert "script-src" not in box.headers["content-security-policy"]
+    assert box.content == html
+    download = client.get("/dashboard/file", params=params | {"download": "true"}, headers=view)
+    assert download.content == html
+    assert download.headers["content-type"] == "application/octet-stream"
+    assert download.headers["content-disposition"] == "attachment; filename*=UTF-8''caf%C3%A9%20%22shop%22.html"

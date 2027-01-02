@@ -14,6 +14,8 @@ All work starts with Needs you. Now groups work by project and Accounts at work 
 
 A Guardian window keeps its dashboard projects when the same chat is shortened or reopened. After a compaction event, your first complete project context read starts its new dashboard project list. Follow the usual reread instructions after shortening or reopening.
 
+Letters in the dashboard shows retained letters, including waiting, taken and finished letters. An Inbox row opens its letter there with the shared file preview. Both dashboard token rights can read these files, including files in letters between Guardians. Use **Download** to save a file from Letters, Documents or Artifacts.
+
 Under a project, Documents sits between Backlog and Artifacts. It shows the files under `docs/` from the last commit in the main checkout and reads them only while the page is open. On a wide screen, folders open as a tree and a link to a document opens the folders leading to it. Use `<project>/documents/<path below docs>` as the dashboard place.
 
 ## Shell answers
