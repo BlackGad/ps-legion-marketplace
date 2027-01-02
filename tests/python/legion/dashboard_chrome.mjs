@@ -16,6 +16,8 @@ const [chrome, profile, size, page] = process.argv.slice(2);
 const browser = spawn(chrome, [
   "--headless", "--disable-gpu", "--disable-extensions", "--no-first-run", "--no-default-browser-check",
   "--disable-background-networking", "--remote-debugging-pipe", "--user-data-dir=" + profile,
+  // Act as a computer with a mouse, also where the machine has none.
+  "--blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4",
   "--window-size=" + size, "about:blank",
 ], {stdio:["ignore", "ignore", "inherit", "pipe", "pipe"], windowsHide:true});
 const [, , , input, output] = browser.stdio;
