@@ -1,6 +1,5 @@
 import re
 from collections.abc import Mapping
-from dataclasses import replace
 from io import StringIO
 from math import ceil
 from typing import Literal, TextIO
@@ -9,14 +8,11 @@ from unicodedata import category
 from rich.cells import cell_len, set_cell_size
 from rich.color import Color, ColorSystem
 from rich.console import Console
-from rich.markdown import Markdown as RichMarkdown
 from rich.style import Style
 from rich.text import Text
 from rich.theme import Theme
 
 from legion.console import _style
-from legion.console._box_drawing import draw_grid, fitted, frame_lines
-from legion.console._box_grid import BoxGrid
 from legion.console._cell import Cell
 from legion.console._danger_box import DangerBox
 from legion.console._facts import Facts
@@ -25,7 +21,7 @@ from legion.console._list_piece import ListPiece
 from legion.console._problem import Problem
 from legion.console._section import Section
 from legion.console._table import Table
-from legion.console._view import Gutter, Markdown, View
+from legion.console._view import View
 
 _TEXT_BREAKS = str.maketrans(dict.fromkeys("\t\n\r\v\f\x1c\x1d\x1e\x85\u2028\u2029", " "))
 _THEME = Theme(_style.COLORS)
@@ -48,10 +44,10 @@ ScreenColors = Literal["truecolor", "256", "standard"]
 
 def _separate(piece: object, previous: object, *, screen: bool) -> bool:
     return (
-        isinstance(piece, (Section, Facts, BoxGrid))
+        isinstance(piece, (Section, Facts))
         or (screen and isinstance(previous, Section) and isinstance(piece, (ListPiece, Table)))
         or (isinstance(piece, Problem) and isinstance(previous, Problem))
-        or (isinstance(piece, Lines) and not piece.compact and isinstance(previous, (ListPiece, BoxGrid)))
+        or (isinstance(piece, Lines) and not piece.compact and isinstance(previous, ListPiece))
     )
 
 
@@ -207,27 +203,17 @@ def _stacked(headers: list[Text], blocks: list[list[list[Cell]]], width: int, co
 
 
 class Renderer:
-    def __init__(self, *, width: int | None = None, color: bool = False, screen_colors: ScreenColors = "truecolor", selected: str = "", layout_width: int | None = None) -> None:
+    def __init__(self, *, width: int | None = None, color: bool = False, screen_colors: ScreenColors = "truecolor") -> None:
         # Two columns can hold one wide glyph.
         self.width = max(2, width) if width is not None else None
         self.color = color
         self.screen_colors: ScreenColors = screen_colors
-        self.selected = selected
-        self.layout_width = layout_width
 
     def write(self, view: View, output: TextIO, *, screen: bool = False) -> None:
         console = self._console(output, screen=screen)
-        lines = self._draw_view(view, console, screen=screen)
+        lines = self._draw_pieces(view, console, screen=screen)
         if lines:
             console.print(Text("\n").join(lines), soft_wrap=True)
-
-    def html(self, view: View) -> str:
-        # The same drawing as in a terminal, as one page that loads nothing. Rich escapes each value.
-        console = self._console(StringIO(), screen=True)
-        console.record = True
-        text = Text("\n").join(self._draw_view(view, console, screen=True))
-        console.print(text if self.color else Text(text.plain), soft_wrap=True)
-        return console.export_html(code_format=_style.HTML_PAGE)
 
     def inline(self, cells: list[Cell]) -> str:
         output = StringIO()
@@ -235,9 +221,6 @@ class Renderer:
         text = Text().join(_cell_text(cell, console) for cell in cells)
         console.print(Text("\n").join(self._wrap(text, console)), soft_wrap=True)
         return output.getvalue().removesuffix("\n")
-
-    def screen_lines(self, view: View) -> list[Text]:
-        return self._draw_view(view, self._console(StringIO(), screen=True), screen=True)
 
     def screen_cell(self, cell: Cell) -> Text:
         return _cell_text(cell, self._console(StringIO(), screen=True))
@@ -331,31 +314,6 @@ class Renderer:
             console.push_theme(_PALETTE_THEME)
         return console
 
-    def _draw_frame(self, view: View, console: Console, outer_width: int, *, screen: bool) -> list[Text]:
-        width = outer_width - 4
-        inner = Renderer(width=width, selected=self.selected)
-        full_title = _text(view.frame_title, "box_title")
-        title = fitted(full_title, width - 7)
-        stop = len(view.pieces) - view.frame_tail
-        body = inner._draw_view(replace(view, frame_title="", inline_detail=None, pieces=view.pieces[:stop]), console, screen=screen)
-        if view.repeat_cut_title and title.plain != full_title.plain:
-            body = [*inner._wrap(_text(view.frame_title), console), Text(), *body]
-        inline = None
-        if view.inline_detail:
-            label, opened = view.inline_detail
-            inline = _cell_text(label, console), inner._draw_view(opened, console, screen=screen)
-        tail = [Text(), *self._draw_view(View(view.pieces[stop:]), console, screen=screen)] if view.frame_tail else []
-        return [*frame_lines(title, body, outer_width, inline), *tail]
-
-    def _draw_view(self, view: View, console: Console, *, screen: bool) -> list[Text]:
-        if view.frame_title and self.width and self.width >= 14:
-            return self._draw_frame(view, console, self.width, screen=screen)
-        lines = self._draw_pieces(view, console, screen=screen)
-        if view.inline_detail:
-            label, opened = view.inline_detail
-            lines.extend([_cell_text(label, console), *self._draw_view(opened, console, screen=screen)])
-        return lines
-
     def _draw_pieces(self, view: View, console: Console, *, screen: bool) -> list[Text]:
         lines: list[Text] = []
         headings: list[Text] = []
@@ -374,13 +332,6 @@ class Renderer:
                 lines.extend(self._draw_list(piece, console))
             elif isinstance(piece, Lines):
                 lines.extend(self._draw_lines(piece, console))
-            elif isinstance(piece, Markdown):
-                text = "\n".join(_text(line).plain for line in piece.text.expandtabs(4).splitlines())
-                options = console.options.update(width=self.width or console.width)
-                rendered = console.render_lines(RichMarkdown(text, hyperlinks=False), options, pad=False)
-                lines.extend(Text.assemble(*((segment.text, segment.style or "") for segment in line if not segment.control)) for line in rendered)
-            elif isinstance(piece, Gutter):
-                lines.extend(self._draw_gutter(piece, console, screen=screen))
             elif isinstance(piece, Facts):
                 lines.extend(self._draw_facts(piece.values, self.width, console, indent=piece.indent))
             elif isinstance(piece, DangerBox):
@@ -388,8 +339,6 @@ class Renderer:
             elif isinstance(piece, Problem):
                 lines.extend(self._wrap(_text(piece.message, "danger"), console))
                 lines.extend(self._wrap(_text("Fix: ", _style.NOTE).append(_text(piece.fix, "running")), console))
-            elif isinstance(piece, BoxGrid):
-                lines.extend(draw_grid(piece, self.width or 100, self.layout_width or self.width or 100, self.selected, lambda cell, width: _cell_text(cell, console, width=width), console))
             else:
                 lines.extend(self._draw_table(piece, console))
             previous = piece
@@ -474,18 +423,7 @@ class Renderer:
             return [line for value in piece.lines for line in self._wrap(_cell_text(value, console, width=self.width) if isinstance(value, Cell) else _text(value), console)]
         return self._wrap(_text(piece.empty, _style.NOTE), console) if piece.empty else []
 
-    def _draw_gutter(self, piece: Gutter, console: Console, *, screen: bool) -> list[Text]:
-        first, rest = (_cell_text(cell, console) for cell in (piece.first, piece.rest))
-        gutter = max(first.cell_len, rest.cell_len)
-        if self.width is not None and self.width < gutter + 2:
-            return self._draw_view(piece.view, console, screen=screen)
-        inner = Renderer(width=self.width - gutter if self.width is not None else None, selected=self.selected)
-        return [Text().append(rest if index else first).append(line) for index, line in enumerate(inner._draw_view(piece.view, console, screen=screen))]
-
     def _draw_list(self, piece: ListPiece, console: Console) -> list[Text]:
-        if piece.opener and piece.opener.id == self.selected and self.width and self.width > 2:
-            inner = Renderer(width=self.width - 1)
-            return [Text(" ").append(line) if index else Text().append("❯", _style.POINTER_ROLE).append(line) for index, line in enumerate(inner._draw_list(piece, console))]
         if not piece.rows:
             return self._wrap(_text(piece.empty, _style.NOTE), console) if piece.empty else []
         if (aligned := self._aligned_rows(piece, console)) is not None:

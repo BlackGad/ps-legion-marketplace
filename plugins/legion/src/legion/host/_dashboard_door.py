@@ -560,10 +560,10 @@ class DashboardDoor:
                 "filters": [asdict(entry) for entry in artifacts.filters],
             }
         if reading.data.project_documents is not None:
-            display["documents"] = document_rows(reading.data, browser=True)
+            display["documents"] = document_rows(reading.data)
         if (details := reading.data.project) is not None:
             packs = packs_by_item(artifacts)
-            project = project_display(details, packs, terminal=False)
+            project = project_display(details)
             words: dict[str, str | MarkdownText] = dict(details.opened_words)
             if (text := details.opened_words.get("text")) is not None:
                 words["text"] = MarkdownText(text)
@@ -581,7 +581,7 @@ class DashboardDoor:
             display["project"] = {
                 "goals_page": {
                     **vars(goals),
-                    "preview": goal_preview(details, project, today, browser=True),
+                    "preview": goal_preview(details, project, today),
                     "milestone": milestone_preview(details, today),
                     "requested": details.opened_work,
                     "problems": details.roadmap.problems if place.startswith(details.id + "/goals") else [],
@@ -593,8 +593,8 @@ class DashboardDoor:
             }
             if details.history is not None:
                 opened = details.history.opened
-                content = history_lines(opened.text, browser=True) if opened and opened.text is not None else []
-                rows = history_rows(details, today, artifacts.links, content, browser=True)
+                content = history_lines(opened.text) if opened and opened.text is not None else []
+                rows = history_rows(details, today, artifacts.links, content)
                 display["history"] = {
                     "rows": rows,
                     "filters": history_filters(rows),

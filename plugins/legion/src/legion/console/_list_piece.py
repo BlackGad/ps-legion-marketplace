@@ -1,6 +1,5 @@
 from dataclasses import dataclass
 
-from legion.console._box_row import BoxRow
 from legion.console._cell import Cell
 
 
@@ -11,4 +10,3 @@ class ListPiece:
     empty: str = ""
     separate_rows: bool = False
     right_state: bool = False
-    opener: BoxRow | None = None

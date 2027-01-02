@@ -134,7 +134,7 @@ A file saved by hand under the same name during an add stays in place when the l
 
 ## On the dashboard
 
-The selected project opens its Goals, Backlog, Artifacts and History pages in the terminal and browser. Goal, milestone and task details show the owner's words and any saved pause note.
+The selected project opens its Goals, Backlog, Artifacts and History pages in the browser. Goal, milestone and task details show the owner's words and any saved pause note.
 
 - Artifacts stands between Backlog and History below the selected project and shows its artifact count. It also stands below the selected Guardian when the Guardian has a profile.
 - Small requests and milestones without a goal stand in the open, beside the goals.
@@ -241,7 +241,7 @@ The list starts with the folders directly in `docs/`, followed by the files ther
 
 ### Artifacts
 
-[Dashboard](dashboard.md#files) says how artifacts open, preview, search and pin. See the [terminal layout](visual-identity.md#artifacts-and-documents).
+[Dashboard](dashboard.md#files) says how artifacts open, preview, search and pin. See the [browser layout](visual-identity.md#artifacts-and-documents).
 
 ### History
 

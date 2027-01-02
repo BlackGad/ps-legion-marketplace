@@ -20,9 +20,6 @@ from legion.console import (
     Table,
     View,
 )
-from legion.console._box import Box
-from legion.console._box_grid import BoxGrid
-from legion.console._box_row import BoxRow
 from legion.console._style import SEPARATOR
 from legion.core._plugin import PackagedToolsError, tool_file
 from legion.core._skill_limits import load_limits
@@ -66,7 +63,7 @@ def _blocked_reset(at: datetime, now: datetime) -> BlockedReset:
     return BlockedReset(reset_at=at, until=f" until {when}{SEPARATOR.rstrip()}")
 
 
-def _reset(at: datetime, now: datetime, *, clock_only: bool = False, blocked: bool = False, dashboard: bool = False) -> Cell:
+def _reset(at: datetime, now: datetime, *, clock_only: bool = False, blocked: bool = False) -> Cell:
     seconds = max(0, (at - now).total_seconds())
     unit = next((unit for unit in RESET_UNITS if seconds >= unit.seconds), RESET_UNITS[-1])
     count = ceil(seconds / unit.seconds)
@@ -79,8 +76,6 @@ def _reset(at: datetime, now: datetime, *, clock_only: bool = False, blocked: bo
             group_message=True,
         )
     when = _reset_clock(at, now, clock_only=clock_only)
-    if dashboard:
-        return Cell(RESET_COUNTDOWN.format(count=count, unit=word) + SEPARATOR + when, role="muted")
     return Cell(parts=[countdown, Cell(f" {when}", role="muted", hide_when_tight=True)])
 
 
@@ -203,11 +198,6 @@ def _tool_heading(title: str, descriptor: ToolDescriptor | None) -> Cell:
     if not sign or not sign.strip() or not sign.isprintable() or cell_len(sign) != 1:
         sign = title[0].upper()
     return Cell(f"{sign} {title}", role="tool", tool_color=descriptor.account_color if descriptor else None, tool_color_16=descriptor.account_color_16 if descriptor else None)
-
-
-def _account_sign(kind: AccountKind, text: str = "") -> Cell:
-    sign, color, color_16 = _KINDS[kind]
-    return Cell(text or sign, tool_color=color, tool_color_16=color_16)
 
 
 def _block(report: AccountLimits, now: datetime, session: str, tools: dict[str, ToolDescriptor | None]) -> list[list[Cell]]:
@@ -363,48 +353,6 @@ def browser_limits(reports: list[AccountLimits], now: datetime, *, grouped: bool
     return sorted(subscriptions, key=lambda item: (item.tool, item.name.casefold(), item.name))
 
 
-def dashboard_limits_view(reading: DashboardLimits, now: datetime) -> list[Lines | BoxGrid]:
-    subscriptions = reading.subscriptions or []
-    if not subscriptions and not reading.failed:
-        return []
-    heading = "Limits"
-    if reading.read_at:
-        minutes = max(0, int((now - reading.read_at).total_seconds() // 60))
-        heading += f" · read {minutes} min ago" if minutes else " · read just now"
-    if reading.failed:
-        heading += " · Limits read failed."
-    tools = account_tools(item.tool for item in subscriptions)
-    boxes = []
-    details: list[Cell] = []
-    for item in subscriptions:
-        title = _tool_heading(item.heading, tools.get(item.tool))
-        first, *others = item.accounts
-        more = f" and {len(others)} more" if others else ""
-        preview = Cell("  ", parts=[_account_sign(first.kind), Cell(f" {first.name}"), Cell(more, role="muted")])
-        rows = [BoxRow(title), BoxRow(preview)]
-        details.append(title)
-        if item.blocked:
-            rows.append(BoxRow(_reset(item.blocked.reset_at, now, blocked=True)))
-        if item.status:
-            notes = [Cell(item.reason, role="muted")] if item.reason else []
-            rows.append(BoxRow(Cell(item.status, role="muted"), notes=notes))
-        for fact in [*item.windows, *([item.paid] if item.paid else [])]:
-            value = _percentage(f"{fact.percent}%", bar=True) if fact.percent is not None else Cell(fact.text)
-            note = _reset(fact.reset_at, now, clock_only=fact.label == "5 hours", dashboard=True) if fact.reset_at else Cell(fact.reset_note or "", role="muted")
-            notes = [note] if fact.reset_at or fact.reset_note else []
-            rows.append(BoxRow(Cell(fact.label, role="muted"), value, notes))
-        details.extend(Cell(f"↳ {account.name} · {account.kind}", role="muted") for account in item.accounts)
-        for row in rows[2:]:
-            details.extend([Cell(parts=[row.label, Cell(" "), row.value]), *row.notes])
-        accounts = [BoxRow(Cell("  ", parts=[_account_sign(account.kind), Cell(f" {account.name}")]), _account_sign(account.kind, account.kind)) for account in item.accounts]
-        boxes.append(Box(f"limit:{item.key}", Cell(), rows, popup_accounts=accounts))
-    label = Cell(heading, role="muted")
-    if not boxes:
-        return [Lines([label])]
-    limits = Box("limits", Cell(), [BoxRow(label)], detail=View([Lines(details)]), framed=False)
-    return [BoxGrid([[limits]]), BoxGrid([boxes], box_width=36)]
-
-
 _DETAIL_HEADERS = ["Account", "Tool", "Plan", "Window", "Left", "Resets at", "Status"]
 
 
@@ -474,3 +422,8 @@ def limits_details_view(reports: list[AccountLimits]) -> View:
     tools = account_tools(item.tool for item in reports)
     cells = [[account_cell(row[0], row[1], tools.get(row[1]), tool_in_columns=True), *(Cell(value) for value in row[1:])] for row in rows]
     return View([Section("Limits"), ListPiece(_DETAIL_HEADERS, cells)])
+
+
+def _account_sign(kind: AccountKind, text: str = "") -> Cell:
+    sign, color, color_16 = _KINDS[kind]
+    return Cell(text or sign, tool_color=color, tool_color_16=color_16)

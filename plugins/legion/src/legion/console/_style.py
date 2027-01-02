@@ -65,9 +65,7 @@ COLORS = {
     "danger": "#F06474",
     "tool": "",
     "strong": "bold #E8EEF6",
-    "box_title": f"bold {HEADING}",
     "selected": f"bold on {SURFACE}",
-    "needs_frame": "#B07A1E",
     "goal": "#E8EEF6",
     "milestone": "#B79CF2",
     "task": "#6FB7E8",
@@ -99,7 +97,6 @@ COLORS_16 = {
     "danger": "bright_red",
     "tool": "",
     "strong": "bold bright_white",
-    "box_title": "bold white",
     "selected": "bold reverse",
     "goal": "bright_white",
     "milestone": "bright_magenta",
@@ -107,9 +104,6 @@ COLORS_16 = {
     "backlog": "yellow",
 }
 
-HTML_WIDTH = 100
-_HTML_BODY = "body { background: #080D18; color: #E4EAF2; }"
-_HTML_PRE = 'pre { font: 14px/1.4 "Cascadia Mono", Consolas, Menlo, monospace; }'
 DASHBOARD_COLORS = {
     **{role: COLORS[role] for role in ("running", "review", "muted", "line", "guardian", "id", "hint", "owner", "done", "low", "empty", "danger", "goal", "milestone", "task", "backlog")},
     "background": "#080C16",
@@ -126,27 +120,6 @@ DASHBOARD_COLORS = {
     "step-next": "#4E5F73",
     "needs": "#1F1A10",
 }
-HTML_PAGE = (
-    """<!DOCTYPE html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width">
-<title>Legion</title>
-<style>
-"""
-    + (_HTML_BODY + "\n" + _HTML_PRE).replace("{", "{{").replace("}", "}}")
-    + """
-{stylesheet}
-</style>
-</head>
-<body>
-<pre>{code}</pre>
-</body>
-</html>
-"""
-)
-
 SURFACE_256 = "#1c1c30"
 COMPACT_TITLE_WIDTH = 24
 TEXT_BOX_STYLE = f"fg:{COLORS[BORDER]}"

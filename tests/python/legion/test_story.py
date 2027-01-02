@@ -4,22 +4,14 @@ import io
 import json
 import os
 import time
-from concurrent.futures import ThreadPoolExecutor
-from contextlib import suppress
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from typing import cast
 
 import pytest
-from cli_runner import terminal
 from dashboard_home import DashboardHome
 from launch_fakes import read_contexts
-from legion.cli._dashboard_page import DashboardPage
-from legion.console._box import Box
-from legion.console._box_grid import BoxGrid
-from legion.console._renderer import Renderer
-from legion.console._view import View
 from legion.core._home import dispatch_journal, settings_path
 from legion.core._launch_record import (
     LAUNCH_ID,
@@ -31,17 +23,11 @@ from legion.core._launch_writer import mark_turn, publish_launch
 from legion.hook._hook import main, mode_text, record_thread
 from legion.hook._turn_end import turn_end
 from legion.mcp.server import build
-from legion.reports._dashboard import DashboardReport
-from legion.reports._dashboard_view import dashboard_book, dashboard_view
 from legion.reports._dashboard_work import browser_work
 from legion.services.context._context import overseer_pack
 from legion.services.dashboard._models import Dashboard
 from legion.services.dashboard._reader import DashboardReader
 from mcp.shared.memory import create_connected_server_and_client_session
-from prompt_toolkit.application import get_app_session
-from prompt_toolkit.input import PipeInput
-from vt_screen import shown
-from waiting import eventually
 
 STORY = "We are making Legion easier to follow.\nThat part is being tested."
 
@@ -110,12 +96,6 @@ def tell(place: DashboardHome, monkeypatch: pytest.MonkeyPatch, launch: Guardian
 
 def read(place: DashboardHome) -> Dashboard:
     return DashboardReader(place.stores, place.inbox).read()
-
-
-def printed(data: Dashboard, selected: str = "all") -> str:
-    out = io.StringIO()
-    Renderer(width=100).write(dashboard_book(data).view(selected), out)
-    return out.getvalue()
 
 
 @pytest.mark.parametrize("old_value", [None, False, True])
@@ -344,66 +324,6 @@ def test_a_story_loses_unsafe_links(monkeypatch: pytest.MonkeyPatch, place: Dash
     assert stored(place, launch).story == "See [link removed] now."
 
 
-def test_the_list_and_details_show_the_story_or_what_legion_knows(monkeypatch: pytest.MonkeyPatch, place: DashboardHome) -> None:
-    shop = place.project("shop")
-    launch = window(place)
-    place.read_places(launch, shop)
-    free = window(place, "Receipts", os.getppid())
-    for one in (launch, free):
-        stop(place, one)
-    place.handoff(launch.session_id, "- Use the name Requests?")
-    place.run("cards-1", "river", shop, "Test cards", launch_id=launch.launch_id)
-    place.run("review-1", "river", shop, "Review checkout", launch_id=launch.launch_id, mode="review")
-
-    shown = printed(read(place))
-    assert "Stand by" in shown
-    assert "Your decision · +2" in shown
-    assert "Free" not in shown
-
-    tell(place, monkeypatch, launch, STORY)
-    data = read(place)
-    shown = printed(data)
-    assert "We are making Legion easier to follow." in shown
-    assert "That part is being tested." not in shown
-    assert "claude-a · just now" in shown
-    chat = next(chat for chat in data.guardians[0].conversations if chat.title == "Requests")
-    grids = [piece for piece in dashboard_book(data).view("guardian:river").pieces if isinstance(piece, BoxGrid)]
-    view = next(row.detail for grid in grids for column in grid.columns for box in column for row in box.rows if row.id == f"chat:{chat.session}:{chat.id}")
-    assert view is not None
-    out = io.StringIO()
-    Renderer(width=100).write(view, out)
-    for text in ("Stand by", "Story · just now", "That part is being tested.", "Your decision · session", "Use the name Requests?", "2 members", "Test cards", "Review checkout"):
-        assert text in out.getvalue()
-    for by, project_id in (("project", None), ("guardian", None), ("project", data.projects[0].id)):
-        out = io.StringIO()
-        Renderer(width=100).write(dashboard_view(DashboardReader(place.stores, place.inbox).read(place=project_id or ""), by=by), out)
-        for text in ("Story · just now", "We are making Legion easier to follow.", "That part is being tested.", "Your decision · session", "2 members"):
-            assert out.getvalue().count(text) == 1, (by, project_id, text)
-        assert "claude-a · just now" in out.getvalue()
-    web = cast(dict, browser_work(data)[f"chat:{chat.session}:{chat.id}"])
-    assert web["label"] == "Stand by"
-    assert '"launch"' not in data.model_dump_json()
-
-
-def now_box(data: Dashboard) -> Box:
-    pieces = dashboard_book(data).view(f"project:{data.projects[0].id}").pieces
-    return next(box for piece in pieces if isinstance(piece, BoxGrid) for column in piece.columns for box in column if box.id == "now")
-
-
-def drawn_box(box: Box, width: int = 80) -> list[str]:
-    out = io.StringIO()
-    Renderer(width=width).write(View([BoxGrid([[box]])]), out)
-    return out.getvalue().splitlines()
-
-
-def rules(lines: list[str]) -> list[int]:
-    return [index for index, line in enumerate(lines) if line.startswith("│ ─") and line.endswith("─ │") and not line.strip("│ ─")]
-
-
-def at(lines: list[str], text: str) -> int:
-    return next(index for index, line in enumerate(lines) if text in line)
-
-
 def two_windows(monkeypatch: pytest.MonkeyPatch, place: DashboardHome) -> tuple[Path, GuardianLaunch, GuardianLaunch]:
     shop = place.project("shop")
     first = window(place)
@@ -415,63 +335,6 @@ def two_windows(monkeypatch: pytest.MonkeyPatch, place: DashboardHome) -> tuple[
     assert not tell(place, monkeypatch, second, STORY)[0]
     publish_launch(place.home, replace(stored(place, first), story_at=time.time() - 3600))
     return shop, first, second
-
-
-def test_now_of_a_project_keeps_each_window_story_above_the_runs(monkeypatch: pytest.MonkeyPatch, place: DashboardHome) -> None:
-    shop, _, _ = two_windows(monkeypatch, place)
-    place.run("cards-1", "river", shop, "Test cards")
-    place.run("cards-2", "river", shop, "Test receipts")
-    data = read(place)
-    box = now_box(data)
-    lines = drawn_box(box)
-    first, second = rules(lines)
-
-    assert box.badge.text == "2 running"
-    assert at(lines, "River · Requests") < at(lines, "The older story.") < second
-    assert at(lines, "River · Receipts") < at(lines, "We are making") < second
-    assert first < second
-    assert second < at(lines, "Test cards") < at(lines, "Test receipts")
-    assert "That part is being tested." not in "\n".join(lines)
-    assert "\n".join(lines).count("Read the whole story") == 2
-    assert [row.id.partition(":")[0] for row in box.rows] == ["chat", "chat", "run", "run"]
-    assert all(row.detail for row in box.rows)
-
-    out = io.StringIO()
-    Renderer(width=100).write(dashboard_view(DashboardReader(place.stores, place.inbox).read(place=data.projects[0].id), by="project"), out)
-    for text in ("We are making Legion easier to follow.", "That part is being tested.", "The older story."):
-        assert out.getvalue().count(text) == 1, text
-
-
-@pytest.mark.parametrize("width", [40, 56, 116])
-def test_the_story_wraps_and_the_lines_fit_the_box(monkeypatch: pytest.MonkeyPatch, place: DashboardHome, width: int) -> None:
-    shop, _, _ = two_windows(monkeypatch, place)
-    place.run("cards-1", "river", shop, "Test cards")
-    lines = drawn_box(now_box(read(place)), width)
-
-    assert len(rules(lines)) == 2
-    assert all(len(line) == width for line in lines)
-    assert "We are making Legion easier to follow." in " ".join(line.strip("│ ") for line in lines)
-
-
-def test_now_leaves_out_an_empty_block_and_its_line(monkeypatch: pytest.MonkeyPatch, place: DashboardHome) -> None:
-    shop, first, second = two_windows(monkeypatch, place)
-    assert len(rules(drawn_box(now_box(read(place))))) == 1  # The two windows.
-
-    for launch in (first, second):
-        publish_launch(place.home, replace(stored(place, launch), story="", story_at=0))
-    off = drawn_box(now_box(read(place)))
-    assert len(rules(off)) == 1
-    assert "Read the whole story" not in "\n".join(off)
-    place.run("cards-1", "river", shop, "Test cards")
-    assert len(rules(drawn_box(now_box(read(place))))) == 2  # Between windows and before runs.
-
-
-def test_now_with_only_runs_has_no_line(place: DashboardHome) -> None:
-    shop = place.project("shop")
-    place.run("cards-1", "river", shop, "Test cards")
-    lines = drawn_box(now_box(read(place)))
-    assert not rules(lines)
-    assert "Test cards" in "\n".join(lines)
 
 
 def test_the_browser_gets_the_story_and_its_first_line(monkeypatch: pytest.MonkeyPatch, place: DashboardHome) -> None:
@@ -492,61 +355,5 @@ def test_a_window_still_shows_when_a_read_failed(monkeypatch: pytest.MonkeyPatch
     web = cast(dict, browser_work(data)[f"chat:{chat.session}:{chat.id}"])
     assert chat.story == STORY
     assert web["storyLine"] == "We are making Legion easier to follow."
-    project_data = DashboardReader(place.stores, place.inbox).read(place=data.projects[0].id)
-    assert "Not known" in "\n".join(drawn_box(now_box(project_data)))
-
-
-def test_the_terminal_skips_the_story_and_opens_the_windows_details(monkeypatch: pytest.MonkeyPatch, place: DashboardHome) -> None:
-    shop = place.project("shop")
-    first, second = window(place), window(place, "Receipts", os.getppid())
-    for one in (first, second):
-        place.read_places(one, shop)
-    long_story = "The story starts here.\n" + "Testing the card form.\n" * 26 + "The end of the story."
-    assert not tell(place, monkeypatch, first, long_story)[0]
-    page = DashboardPage(DashboardReport(place.stores, place.inbox), color=False, interval=0.05)
-
-    with terminal(monkeypatch, None, columns=130, rows=24) as screen, ThreadPoolExecutor(max_workers=1) as driver:
-        pipe = cast(PipeInput, get_app_session().input)
-
-        # The page waits ten times its last read before the next one, so a busy machine needs the default wait.
-        def see(word: str) -> None:
-            eventually(lambda: word in "\n".join(shown(screen.getvalue(), 130, 24)), word, timeout=10)
-
-        def visit() -> None:
-            try:
-                see("╭─ shop")
-                pipe.send_text("\x1b[B\r")
-                see("❯ Now")
-                see("The story starts here.")
-                assert "The end of the story." not in screen.getvalue()
-                pipe.send_text("\x1b[C\r")
-                see("┃ Conversation")
-                pipe.send_text("\x1b[6~")
-                see("The end of the story.")
-                pipe.send_text("\x1b\x1b[D")
-                see("❯ Now")
-                assert not tell(place, monkeypatch, first, "Told first.")[0]
-                see("Told first.")
-                pipe.send_text("\x1b[C")
-                see("❯River · Requests")
-                pipe.send_text("\x1b[B")
-                see("❯River · Receipts")
-                pipe.send_text("\x1b[A")
-                see("❯River · Requests")
-                pipe.send_text("\r")
-                see("┃ Conversation")
-                assert not tell(place, monkeypatch, second, "Told later.")[0]
-                see("Told later.")
-                text = "\n".join(shown(screen.getvalue(), 130, 24))
-                assert "┃ Conversation" in text
-                assert "┃ Told first." in text
-                assert "no longer shown" not in text
-                pipe.send_text("\x1b")
-                see("❯River · Requests")
-            finally:
-                pipe.send_text("\x03")
-
-        visiting = driver.submit(visit)
-        with suppress(KeyboardInterrupt):
-            page.show()
-        visiting.result()
+    project = DashboardReader(place.stores, place.inbox).read(place=data.projects[0].id)
+    assert project.runs is None
