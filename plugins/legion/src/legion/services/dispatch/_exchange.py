@@ -562,7 +562,7 @@ def settlement_status(id: str, row: _journal.Row, *, collected_now: bool = False
     status = f"collected: dispatch {id}" if collected_now else f"skip: dispatch {id} ({label})"
     if outcome == "collected" and row["state"] == "failed" and row["reason"]:
         status = f"{status}: {row['reason']}"
-    return f"{status}\n{launch['notice']}" if launch.get("notice") else status
+    return f"{status}\nnotice: {launch['notice']}" if launch.get("notice") else status
 
 
 def settle(

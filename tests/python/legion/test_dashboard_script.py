@@ -2566,12 +2566,12 @@ def test_run_detail_shows_model_and_the_lifecycle_for_its_state(tmp_path: Path, 
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize("notice", [None, "Not allowed <b>here</b>."], ids=["without", "with"])
-def test_run_detail_shows_the_notice_of_a_result_as_plain_text(tmp_path: Path, notice: str | None) -> None:
+@pytest.mark.parametrize(("state", "notice"), [("done", None), ("done", "Not allowed <b>here</b>."), ("failed", "Not allowed here.")], ids=["without", "with", "failed-run"])
+def test_run_detail_shows_the_notice_of_a_result_as_plain_text(tmp_path: Path, state: str, notice: str | None) -> None:
     place = DashboardHome(tmp_path)
     place.guardian("River")
     shop = place.project("shop")
-    place.run("form", "river", shop, "Build the form", state="done")
+    place.run("form", "river", shop, "Build the form", state=state)
     if notice:
         place.change("UPDATE dispatches SET launch = json_set(launch, '$.notice', ?) WHERE id = 'form'", notice)
     key = repo_key(shop)

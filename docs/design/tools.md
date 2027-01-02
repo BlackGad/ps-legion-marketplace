@@ -355,11 +355,16 @@ command.` The skill writes the whole text and Legion only shows it.
 - It stands below the result for the Guardian, and in the
   [run details](dashboard.md) of the dashboard for the owner.
 - It changes no state. A run with a report stays done.
+- `legion wait` and the `collect` message print it after the label `notice:`,
+  so it cannot pass for a line from Legion.
+- A reader that fails gives no notice and does not hold back the result.
 - The Guardian tells the owner what could not be done, even when the member
-  did not mention it. It ends with a question and its choices, which the dashboard
-  shows under Needs you as buttons: allow it and try again, give that part to
-  another account, or finish without it. The first choice is missing when
-  the notice names somebody else's rule.
+  did not mention it. When a part is missing, it ends with a question and its
+  choices, which the dashboard shows under Needs you as buttons: give that part
+  to another account, or finish without it. No button allows the action: the
+  question says that allowing it is done in the window and, for a task in
+  Limited mode, means Full access for that tool's later tasks too. It leaves
+  that out when the notice names somebody else's rule.
 
 ## Accounts
 

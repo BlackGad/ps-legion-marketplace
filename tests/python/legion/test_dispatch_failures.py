@@ -216,30 +216,33 @@ def _notice_tool(home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.mark.parametrize(
-    ("said", "shown"),
+    ("line", "shown", "code"),
     [
-        (NOT_ALLOWED, NOT_ALLOWED),
-        (f"  \x1b[31m{NOT_ALLOWED}\x1b[0m\r\nSecond.\u202e ", f"[31m{NOT_ALLOWED}[0m Second."),
-        ("x" * 400, "x" * 299 + "…"),
-        (None, None),
-        ("", None),
-        (["not", "text"], None),
+        ({"notice": NOT_ALLOWED}, NOT_ALLOWED, 0),
+        ({"notice": NOT_ALLOWED}, NOT_ALLOWED, 1),
+        ({"notice": f"  \x1b[31m{NOT_ALLOWED}\x1b[0m\r\nSecond.\u202e "}, f"[31m{NOT_ALLOWED}[0m Second.", 0),
+        ({"notice": "x" * 400}, "x" * 299 + "…", 0),
+        ({"notice": None}, None, 0),
+        ({"notice": ""}, None, 0),
+        ({"notice": ["not", "text"]}, None, 0),
+        # The made-up reader raises on a line without its key.
+        ({"other": 1}, None, 0),
     ],
-    ids=["plain", "not-plain", "long", "none", "empty", "not-text"],
+    ids=["plain", "failed-run", "not-plain", "long", "none", "empty", "not-text", "reader-fails"],
 )
-def test_a_notice_stands_below_the_result_and_changes_no_state(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, said: object, shown: str | None) -> None:
+def test_a_notice_stands_below_the_result_and_changes_no_state(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, line: dict[str, object], shown: str | None, code: int) -> None:
     _reserve(tmp_path, monkeypatch, "fixture")
     _notice_tool(tmp_path, monkeypatch)
     process = psutil.Process()
     assert _journal.claim(tmp_path, "task-1", process.pid, process.create_time())
-    _seal(tmp_path, b"", 0, has_report=True, stdout=(json.dumps({"notice": said}) + "\n").encode())
+    _seal(tmp_path, b"", code, has_report=True, stdout=(json.dumps(line) + "\n").encode())
 
     first = collect_result(SessionStore(tmp_path), "task-1", LocalRun(tmp_path, TOKEN), runner_pid=process.pid)
     waited = wait(tmp_path, "task-1", timeout=0)
     repeated = collect(Stores(tmp_path), "task-1", fixture_caller(tmp_path)).message
 
-    assert waited.code == 0
-    below = [] if shown is None else [shown]
+    assert waited.code == code
+    below = [] if shown is None else [f"notice: {shown}"]
     assert first.split("\n") == ["collected: dispatch task-1", *below]
     assert repeated.split("\n") == ["skip: dispatch task-1 (already collected)", *below]
     assert waited.lines[1 : waited.lines.index(next(line for line in waited.lines if line.startswith("report:")))] == below
@@ -252,8 +255,8 @@ def test_late_collection_reads_the_notice(tmp_path: Path, monkeypatch: pytest.Mo
     assert wait(tmp_path, "task-1", timeout=0).code == 4
     _seal(tmp_path, b"", 0, has_report=True, stdout=(json.dumps({"notice": NOT_ALLOWED}) + "\n").encode())
 
-    assert collect(Stores(tmp_path), "task-1", fixture_caller(tmp_path)).message.split("\n")[1:] == [NOT_ALLOWED]
-    assert NOT_ALLOWED in wait(tmp_path, "task-1", timeout=0).lines
+    assert collect(Stores(tmp_path), "task-1", fixture_caller(tmp_path)).message.split("\n")[1:] == [f"notice: {NOT_ALLOWED}"]
+    assert f"notice: {NOT_ALLOWED}" in wait(tmp_path, "task-1", timeout=0).lines
 
 
 def _reserve(home: Path, monkeypatch: pytest.MonkeyPatch, tool: str) -> Path:

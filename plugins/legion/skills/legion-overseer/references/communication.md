@@ -39,4 +39,4 @@ Start with the project name and a colon followed by a space if the request belon
 
 Put `Answers:` on the last indented line with one to four choices of up to 40 characters each, without backticks. The dashboard removes a link with a query part, or one joined to other marks such as `**` or backticks. Check the counts in the save reply.
 
-On Done, check on the forge that it is merged before you go on. If it is not merged, finish the letter, then save the question again and say so. On Not now, remove the request and ask again when something changes. Never offer an answer that deletes, spends, installs or gives access. Ask for that in the window. The one exception is the retry after a [notice](task-loop.md#a-notice-about-the-result): it allows what the notice names and nothing more.
+On Done, check on the forge that it is merged before you go on. If it is not merged, finish the letter, then save the question again and say so. On Not now, remove the request and ask again when something changes. Never offer an answer that deletes, spends, installs or gives access. Ask for that in the window.

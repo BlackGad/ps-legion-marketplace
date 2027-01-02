@@ -66,9 +66,13 @@ def read_notice(tool: str, output: Path) -> str | None:
     stream = load_output_stream(tool)
     if stream is None or not output.is_file():
         return None
-    reader = stream()
-    with _files.open_read(output) as lines:
-        reader.read(lines)
+    # The notice is only display text, so a reader that fails must not hold back a finished result.
+    try:
+        reader = stream()
+        with _files.open_read(output) as lines:
+            reader.read(lines)
+    except Exception:
+        return None
     # A reader may leave `notice` out. The text comes from a tool's output, so it is only data.
     text = getattr(reader, "notice", None)
     if not isinstance(text, str):

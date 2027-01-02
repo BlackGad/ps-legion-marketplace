@@ -88,7 +88,7 @@ def _result(row: _journal.Row, now: float) -> WaitResult:
         if reason:
             lines.append(reason)
     if notice := launch.get("notice"):
-        lines.append(notice)
+        lines.append(f"notice: {notice}")
     lines.append(f"report: {_presence(request['report'])}")
     lines.append(f"fallback: {_presence(request['fallback'])}")
     if state in ("failed", "stopped") and row["mode"] == "build" and launch.get("remote_outcome") == "collected":
