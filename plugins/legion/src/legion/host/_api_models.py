@@ -75,11 +75,8 @@ class LetterQuery(Described):
     id: str = Field(description="ID of a retained letter, from the Inbox or Letters page.", examples=[SAMPLE_LETTER["id"]])
 
 
-class KeptArtifact(Described):
+class LetterKeep(Described):
     address: str = Field(description="Dashboard address of the artifact made from the letter.", examples=[SAMPLE_ARTIFACT])
-
-
-class LetterKeep(KeptArtifact):
     where: str = Field(description="Where the artifact stays, in words for the letter preview.", examples=["in the project shop"])
     saved: bool = Field(description="Whether the artifact is already available.", examples=[True])
 

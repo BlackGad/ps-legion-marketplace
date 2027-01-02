@@ -120,18 +120,17 @@ async function saveLetter(state) {
   state.saving = true;
   drawDetail();
   try {
-    const reply = await request("/dashboard/keep", key, {method:"POST", referrerPolicy:"same-origin", body:JSON.stringify({id})});
+    const reply = await request("/dashboard/keep", key, {method:"POST", referrerPolicy:"same-origin", body:JSON.stringify({id}), signal:undefined});
     if (addresses[0] !== state) return;
     if (reply.status === 404) {
       state.opened = await readLetter(id);
       if (addresses[0] === state && !state.opened.gone) setNotice("Nothing is at this address.");
+    } else if (reply.status === 204) {
+      state.opened.keep = {...state.opened.keep, saved:true};
+      setNotice("");
     } else {
       const result = await reply.json();
-      if (addresses[0] !== state) return;
-      if (reply.ok) {
-        state.opened.keep = {...state.opened.keep, saved:true, address:result.address};
-        setNotice("");
-      } else setNotice(result.detail);
+      if (addresses[0] === state) setNotice(result.detail);
     }
   } catch {
     if (addresses[0] === state) {
@@ -148,7 +147,7 @@ async function saveLetter(state) {
 }
 
 async function refreshLetterKeep(state) {
-  if (!state?.opened?.keep || state.saving || !canAnswer) return false;
+  if (!state?.opened?.keep || state.saving) return false;
   const previous = state.opened, oldKeep = previous.keep;
   const fresh = await readLetter(state.id.slice("letter:".length));
   if (addresses[0] !== state || state.saving || state.opened !== previous || previous.keep !== oldKeep || fresh.problem) return false;

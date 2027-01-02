@@ -1123,7 +1123,7 @@ def letters_in_chrome(tmp_path: Path, check: str, width: int = 390) -> str:
 const fixture = READING;
 const wholeText = WHOLE_LETTER;
 const files = [FIXTURE_FILE];
-let keep, keepPosts = 0;
+let keep, finishKeep, keepPosts = 0;
 localStorage.setItem("legion-dashboard-folds", JSON.stringify({"all|inbox":true}));
 let refusedPath, finishDownload, downloadRequested = false;
 const downloaded = [];
@@ -1140,9 +1140,11 @@ window.fetch = async (path, options) => {
   }
   if (path.endsWith("/keep")) {
     if (JSON.parse(options.body).id !== fixture.data.letters[0].id) throw new Error("Wrong letter ID");
+    if (options.signal) throw new Error("Saving a letter uses the regular request timeout");
     keepPosts++;
+    await new Promise(done => { finishKeep = done; });
     keep.saved = true;
-    return Response.json({address:keep.address});
+    return new Response(null, {status:204});
   }
   return Response.json(path.includes("/letter?") ? {text:wholeText, files, keep:keep && {...keep}} :
     path.endsWith("/limits") ? {subscriptions:[]} : fixture);
@@ -1292,19 +1294,33 @@ if (narrow()) {
   leaveLarge();
 }
 $(".save-row").click();
+await waitFor(() => finishKeep && $(".save-row").disabled, "Save did not stay pressed while copying");
+expect(getComputedStyle($(".save-row")).opacity !== "1", "The pressed row looks idle");
+$(".save-row").click();
+finishKeep();
 await waitFor(() => $(".save-row b")?.textContent === "Open the artifact", "Saving did not reveal Open");
 expect($(".save-row small").textContent === "Saved with River.", "Wrong saved state");
 keep.saved = false;
 await read();
 await waitFor(() => $(".save-row b")?.textContent === "Save as artifact", "Deleting the artifact did not restore Save");
 $(".save-row").click();
+await waitFor(() => keepPosts === 2);
+finishKeep();
 await waitFor(() => $(".save-row b")?.textContent === "Open the artifact", "Saving again did not reveal Open");
 fixture.display.artifacts = {owner:"guardian:river", rows:[{id:"pack:" + keep.address, title:"A long letter", address:keep.address, tags:["all"], files:[]}],
   filters:[{id:"all", label:"All", count:1}]};
+fixture.token.right = "read";
+await read();
+expect($(".save-row b")?.textContent === "Open the artifact", "A read token cannot see the saved copy");
 $(".save-row").click();
 await waitFor(() => $(".list-preview h2")?.textContent === "A long letter" && !$(".save-row"), "Open did not show the artifact");
 expect(selection === "guardian:river/artifacts", "The link opened the wrong shelf");
 expect(keepPosts === 2, "Opening the artifact wrote again");
+$(narrow() ? "#phone-control" : '[data-id="close-preview"]').click();
+await waitFor(() => $(".save-row b")?.textContent === "Open the artifact", "Closing did not return to the letter");
+keep.saved = false;
+await read();
+await waitFor(() => !$(".save-row"), "A read token still has a row after the artifact was removed");
 """
     assert 'data-result="passed"' in letters_in_chrome(tmp_path, check, width)
 

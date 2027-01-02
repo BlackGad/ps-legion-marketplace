@@ -7,6 +7,7 @@ from contextlib import suppress
 from dataclasses import (
     MISSING,
     asdict,
+    dataclass,
     fields,
     is_dataclass,
 )
@@ -103,7 +104,12 @@ from legion.services.artifacts._file_kinds import (
     size_limit,
 )
 from legion.services.artifacts import Packs
-from legion.services.artifacts._keep_letter import keep_letter, letter_home, letter_pack_id
+from legion.services.artifacts._keep_letter import (
+    keep_letter,
+    letter_home,
+    letter_is_saved,
+    letter_pack_id,
+)
 from legion.services.artifacts._packs import PackFileTooLargeError, PackNotFoundError
 from legion.services.artifacts._project_docs import LFS_POINTER, list_documents
 from legion.services.dashboard._reader import DashboardReader, UnknownDashboardPageError
@@ -123,6 +129,7 @@ from legion.services.post.letters import (
     OwnerAnswers,
     OwnerInbox,
     PostError,
+    storage_error,
 )
 from legion.services.stores import Stores
 
@@ -224,6 +231,18 @@ def _unsent() -> Response:
 def _unshown(problem: str | None) -> Response:
     assert problem is not None
     return refusal(*FILE_PROBLEMS[problem], problem, FILE_HEADERS)
+
+
+@dataclass(frozen=True)
+class LetterTarget:
+    packs: Packs
+    address: str
+    where: str
+
+
+class KeepDeniedError(ValueError):
+    def __init__(self, response: Response) -> None:
+        self.response = response
 
 
 class BodyLimit:
@@ -330,7 +349,7 @@ class DashboardDoor:
         app.add_api_route(BOX_ROUTE, self.box, methods=["GET"], response_class=Response, dependencies=[Depends(_one_value)], **_api.BOX)
         app.add_api_route(PIN_ROUTE, self.pin, methods=["POST"], status_code=204, response_class=Response, **_api.PIN)
         app.add_api_route(ANSWER_ROUTE, self.answer, methods=["POST"], status_code=204, response_class=Response, **_api.ANSWER)
-        app.add_api_route(KEEP_ROUTE, self.keep, methods=["POST"], response_class=Response, **_api.KEEP)
+        app.add_api_route(KEEP_ROUTE, self.keep, methods=["POST"], status_code=204, response_class=Response, **_api.KEEP)
 
     async def limits(self) -> Response:
         if not self.limits_stopping and not self.limits_pending and self.clock() >= self.limits_expires:
@@ -488,18 +507,17 @@ class DashboardDoor:
         result = {"text": manifest.text.replace("\r\n", "\n"), "files": files}
         with suppress(UnknownDashboardPageError, OSError, ValueError):
             if target := self.letter_target(letter):
-                result["keep"] = target[1].model_dump()
+                result["keep"] = LetterKeep(address=target.address, where=target.where, saved=letter_is_saved(target.packs, letter)).model_dump()
         return JSONResponse(result, headers=FILE_HEADERS)
 
-    def letter_target(self, letter: Letter) -> tuple[Packs, LetterKeep] | None:
+    def letter_target(self, letter: Letter) -> LetterTarget | None:
         owner = letter_home(letter.envelope)
         if not letter.manifest.parts or owner is None:
             return None
         packs = DashboardReader(self.stores, self.letters).packs_of(owner)
         project = letter.envelope.destination.repository
         where = f"in the project {project.name}" if project else f"with {self.stores.guardians.guardian_name(owner.removeprefix('guardian:'))}"
-        identifier = letter_pack_id(letter.envelope)
-        return packs, LetterKeep(address=f"{owner}/artifacts/{identifier}", where=where, saved=packs.find(identifier) is not None)
+        return LetterTarget(packs, f"{owner}/artifacts/{letter_pack_id(letter.envelope)}", where)
 
     async def keep(self, request: Request, body: Annotated[LetterQuery, Body(**_api.KEEP_BODY)]) -> Response:
         if self.post_worker is None:
@@ -514,9 +532,6 @@ class DashboardDoor:
             letter = inbox.letter(letter_id)
             if (target := self.letter_target(letter)) is None:
                 return _gone()
-            packs, action = target
-            if denied := self.check_write_token(token):
-                return denied
 
             def copy(part_id: str, path: Path) -> None:
                 part = inbox.attachment(letter_id, part_id)
@@ -529,18 +544,27 @@ class DashboardDoor:
 
                     _files.write_stream(path, write)
 
-            keep_letter(packs, letter, self.stores.guardians.guardian_name, copy, partial(inbox.letter, letter_id))
+            def authorize() -> None:
+                if denied := self.check_write_token(token):
+                    raise KeepDeniedError(denied)
+
+            keep_letter(target.packs, letter, self.stores.guardians.guardian_name, copy, partial(inbox.letter, letter_id), authorize=authorize)
+        except KeepDeniedError as error:
+            return error.response
         except (UnknownDashboardPageError, PackNotFoundError):
             return _gone()
         except PackFileTooLargeError as error:
             return refusal(413, "too_large", str(error), NO_STORE)
         except PostError as error:
             return _gone() if error.code == "missing" else refusal(503, "unavailable", READ_FAILED, NO_STORE)
-        except OSError:
+        except OSError as error:
+            storage = storage_error(error)
+            if storage.code == "full":
+                return refusal(507, "full", str(storage), NO_STORE)
             return refusal(503, "unavailable", READ_FAILED, NO_STORE)
         except ValueError as error:
             return refusal(409, "conflict", str(error), NO_STORE)
-        return JSONResponse({"address": action.address}, headers=NO_STORE)
+        return Response(status_code=204, headers=NO_STORE)
 
     async def pin(self, body: Annotated[PinBody, Body(**_api.PIN_BODY)]) -> Response:
         address = artifact_address(body.place)

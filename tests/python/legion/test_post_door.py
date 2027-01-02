@@ -1,4 +1,5 @@
 import asyncio
+import errno
 import hashlib
 import json
 import os
@@ -58,6 +59,7 @@ from legion.services.post.channels import (
     Topic,
 )
 from legion.services.post.letters import (
+    Attachment,
     InboxListing,
     InboxRequest,
     InboxSelection,
@@ -2337,7 +2339,7 @@ def test_dashboard_boxes_channel_html_without_scripts(tmp_path: Path, app: FastA
     assert download.headers["content-disposition"] == "attachment; filename*=UTF-8''caf%C3%A9%20%22shop%22.html"
 
 
-@pytest.mark.parametrize("where", ["project", "guardian"])
+@pytest.mark.parametrize("where", ["project", "guardian", "changed"])
 def test_dashboard_keeps_letter_as_one_artifact(tmp_path: Path, app: FastAPI, client: TestClient, state: ServiceState, where: str) -> None:
     project = mailbox(tmp_path, "shop")
     sender = caller(tmp_path, project, open_chat=True)
@@ -2347,9 +2349,9 @@ def test_dashboard_keeps_letter_as_one_artifact(tmp_path: Path, app: FastAPI, cl
     post: PostServices = app.state.mail
     destination = Mailbox(repository=project) if where == "project" else Mailbox(guardian="keeper")
     content = b"fixture"
-    names = {"repeat": "letter.txt", "ordinary": "reference .txt"}
+    names = {"repeat": "letter.txt", "ordinary": "reference .txt", "index": "index.json", "device": "CON"}
     parts = [{"part_id": identifier, "display_name": name, "size": len(content), "digest": hashlib.sha256(content).hexdigest()} for identifier, name in names.items()]
-    with post.letters.upload(reader, destination, "keep", Manifest.model_validate({"text": "Fixture letter\r\nDetails", "parts": parts})) as upload:
+    with post.letters.upload(reader, destination, "keep", Manifest.model_validate({"text": "\r\nFixture letter\r\nDetails", "parts": parts})) as upload:
         for identifier in names:
             upload.start(identifier)
             upload.write(content)
@@ -2363,18 +2365,38 @@ def test_dashboard_keeps_letter_as_one_artifact(tmp_path: Path, app: FastAPI, cl
     route = "/dashboard/keep"
     assert client.post(route, json=payload, headers=read).status_code == 403
     assert client.post(route, json=payload, headers=answer | {"Origin": "https://elsewhere.example"}).status_code == 403
+    if where == "changed":
+        part = post.inbox.attachment(letter_id, "ordinary")
+        part.stream.close()
+        part.path.write_bytes(b"changed")
+        assert client.post(route, json=payload, headers=local).status_code == 503
+        assert not _packs.guardian_packs(tmp_path, "keeper").ids()
+        assert not list(_packs.guardian_packs(tmp_path, "keeper").folder.glob(".keep-*"))
+        return
+    packs = _packs.project_packs(project) if where == "project" else _packs.guardian_packs(tmp_path, "keeper")
+    stale = packs.folder / ".keep-dead0000"
+    stale.mkdir(parents=True)
+    (stale / "unfinished").write_bytes(b"partial copy")
     saved = client.post(route, json=payload, headers=answer if where == "project" else local)
-    assert saved.status_code == 200
-    address = saved.json()["address"]
-    assert address.startswith("guardian:keeper/artifacts/" if where == "guardian" else repo_key(project) + "/artifacts/")
-    assert address.endswith("-" + letter_id[:4])
-    assert client.post(route, json=payload, headers=local).json() == saved.json()
+    assert saved.status_code == 204
+    assert not stale.exists()
     view = {"Authorization": local["Authorization"]}
     detail = client.get("/dashboard/letter", params=payload, headers=view).json()
+    address = detail["keep"]["address"]
+    assert address.startswith("guardian:keeper/artifacts/" if where == "guardian" else repo_key(project) + "/artifacts/")
+    assert address.endswith("-" + letter_id[:4])
+    assert client.post(route, json=payload, headers=local).status_code == 204
     assert detail["keep"]["saved"] is True
-    assert detail["keep"]["address"] == address
-    for name, expected in (("letter.txt", b"Fixture letter\r\nDetails"), ("letter-2.txt", content), ("reference .txt", content)):
+    listing = client.get("/dashboard/view", params={"place": address.rsplit("/", 1)[0]}, headers=view).json()
+    assert listing["display"]["artifacts"]["rows"][0]["title"] == "Fixture letter"
+    for name, expected in (("letter.txt", b"\r\nFixture letter\r\nDetails"), ("letter-2.txt", content), ("reference .txt", content), ("index-2.json", content), ("_CON", content)):
         assert client.get("/dashboard/file", params={"place": f"{address}/{name}", "download": "true"}, headers=view).content == expected
+    # A pack at this ID with the same names and sizes but different bytes is a different copy.
+    other_copy = packs.folder / address.rsplit("/", 1)[1] / "reference .txt"
+    other_copy.write_bytes(b"changed")
+    assert client.get("/dashboard/letter", params=payload, headers=view).json()["keep"]["saved"] is False
+    assert client.post(route, json=payload, headers=local).status_code == 409
+    assert other_copy.read_bytes() == b"changed"
     row = post.inbox.current(letter_id)
     assert row is not None
     assert row.state == "new"
@@ -2396,7 +2418,7 @@ def letter_with_file(post: PostServices, reader: Reader, destination: Mailbox, n
     return upload.letter_id
 
 
-@pytest.mark.parametrize(("name", "copies", "missing", "status"), [("lost.txt", 1, True, 503), ("wide.md", 1, False, 200), ("large.mp4", 101, False, 413)])
+@pytest.mark.parametrize(("name", "copies", "missing", "status"), [("lost.txt", 1, True, 503), ("wide.md", 1, False, 204), ("large.mp4", 101, False, 413)])
 def test_keep_uses_storage_size_and_leaves_no_partial_artifact(tmp_path: Path, app: FastAPI, client: TestClient, state: ServiceState, name: str, copies: int, missing: bool, status: int) -> None:
     sender = caller(tmp_path, mailbox(tmp_path, "shop"), open_chat=True)
     reader = Reader("keeper", sender.session_id, sender.conversation_id)
@@ -2410,13 +2432,49 @@ def test_keep_uses_storage_size_and_leaves_no_partial_artifact(tmp_path: Path, a
     view = {"Authorization": f"Bearer {browser_view_key(client)}"}
     reply = client.post("/dashboard/keep", json={"id": identifier}, headers=view | {"Origin": f"http://{state.address}"})
     assert reply.status_code == status
-    if status == 200:
-        place = f"{reply.json()['address']}/{name}"
+    if status == 204:
+        address = client.get("/dashboard/letter", params={"id": identifier}, headers=view).json()["keep"]["address"]
+        place = f"{address}/{name}"
         assert client.get("/dashboard/file", params={"place": place}, headers=view).status_code == 413
         assert client.get("/dashboard/file", params={"place": place, "download": "true"}, headers=view).content == data
     else:
         shelf = client.get("/dashboard/view", params={"place": "guardian:keeper/artifacts"}, headers=view)
         assert shelf.json()["display"]["artifacts"]["count"] == "0"
+
+
+@pytest.mark.parametrize(("interruption", "status"), [("deleted", 404), ("revoked", 401), ("full", 507)])
+def test_keep_checks_the_letter_and_token_after_copy(tmp_path: Path, app: FastAPI, client: TestClient, monkeypatch: pytest.MonkeyPatch, interruption: str, status: int) -> None:
+    sender = caller(tmp_path, mailbox(tmp_path, "shop"), open_chat=True)
+    reader = Reader("keeper", sender.session_id, sender.conversation_id)
+    post: PostServices = app.state.mail
+    identifier = letter_with_file(post, reader, Mailbox(guardian="keeper"), "evidence.txt", b"data")
+    tokens = TokenStore(tmp_path)
+    token = tokens.create("Tablet", "read and answer")
+    original = OwnerInbox.attachment
+
+    def during_copy(inbox: OwnerInbox, letter_id: str, part_id: str) -> Attachment:
+        with guard(tmp_path, timeout=0):
+            pass  # Copying must leave the Guardian artifact guard available.
+        if interruption == "full":
+            raise OSError(errno.ENOSPC, "Fixture disk full")
+        part = original(inbox, letter_id, part_id)
+        if interruption == "deleted":
+            row = inbox.current(letter_id)
+            assert row is not None
+            assert inbox.change(InboxSelection(letter_id=letter_id, revision=row.revision), "delete")
+        else:
+            tokens.revoke(tokens.list()[0])
+        return part
+
+    monkeypatch.setattr(OwnerInbox, "attachment", during_copy)
+    headers = {"Host": OUTSIDE, "Origin": f"https://{OUTSIDE}", "Authorization": f"Bearer {token.text}"}
+    reply = client.post("/dashboard/keep", json={"id": identifier}, headers=headers)
+    assert reply.status_code == status
+    if interruption == "full":
+        assert reply.json()["detail"] == "Post storage is full"
+    packs = _packs.guardian_packs(tmp_path, "keeper")
+    assert not packs.ids()
+    assert not list(packs.folder.glob(".keep-*"))
 
 
 def test_guardian_keeps_only_a_letter_it_may_read(tmp_path: Path, state: ServiceState, app: FastAPI, client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -2434,6 +2492,9 @@ def test_guardian_keeps_only_a_letter_it_may_read(tmp_path: Path, state: Service
             fields = {"action": "keep", "scope": "guardian", "letter_id": identifier}
             refused = await mcp.call_tool("artifacts", fields | {"session": other.call_id})
             assert refused.isError
+            wrong_scope = await mcp.call_tool("artifacts", fields | {"scope": "repo", "session": keeper.call_id})
+            assert wrong_scope.isError
+            assert "Use scope guardian" in str(wrong_scope.content)
             saved = await mcp.call_tool("artifacts", fields | {"session": keeper.call_id})
             assert not saved.isError, saved.content
             repeated = await mcp.call_tool("artifacts", fields | {"session": keeper.call_id})

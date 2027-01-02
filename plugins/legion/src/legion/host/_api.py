@@ -457,10 +457,10 @@ def _sent(example: dict[str, object]) -> Spec:
 
 KEEP = _dashboard(
     "Save a letter as an artifact",
-    "Copies a retained letter's text and files to its artifact home. Repeating the request returns the same address. The token needs the right to read and answer." + _NEEDS_ORIGIN,
+    "Copies a retained letter's text and files to the address shown by the letter read. Repeating the same copy succeeds. The token needs the right to read and answer." + _NEEDS_ORIGIN,
     {
-        200: _json("The artifact address.", {"address": models.SAMPLE_ARTIFACT}, models.KeptArtifact),
-        **_errors(_TOKEN_ERRORS | {400: ("invalid",), 404: ("missing",), 409: ("conflict",), 413: ("too_large",)}, _TOO_LONG),
+        204: _empty("The letter is saved."),
+        **_errors(_TOKEN_ERRORS | {400: ("invalid",), 404: ("missing",), 409: ("conflict",), 413: ("too_large",), 507: ("full",)}, _TOO_LONG),
     },
     requestBody={"description": "The ID of the letter to save, as JSON."},
 )

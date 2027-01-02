@@ -70,7 +70,7 @@ function fileListPreview(preview, row, id, heading) {
     heading.textContent = file.name;
     showFile(file, preview);
   }
-  if (letter && row.keep && canAnswer && !(folded && file)) letterKeepRow(preview, state, row.keep);
+  if (letter && row.keep && (canAnswer || row.keep.saved) && !(folded && file)) letterKeepRow(preview, state, row.keep);
   if (letter) {
     const foot = row.tags?.includes("done") ? "To delete it, open Inbox in the Legion menu." : "To answer, give or delete it, open Inbox in the Legion menu.";
     element("p", preview, foot, "letter-foot");
