@@ -111,7 +111,6 @@ from legion.services.artifacts import Packs
 from legion.services.artifacts._keep_letter import (
     keep_letter,
     letter_home,
-    letter_is_saved,
     letter_pack_id,
 )
 from legion.services.artifacts._packs import PackFileTooLargeError, PackNotFoundError
@@ -515,7 +514,8 @@ class DashboardDoor:
         result = {"text": manifest.text.replace("\r\n", "\n"), "files": files}
         with suppress(UnknownDashboardPageError, OSError, ValueError):
             if target := self.letter_target(letter):
-                result["keep"] = LetterKeep(address=target.address, where=target.where, saved=letter_is_saved(target.packs, letter)).model_dump()
+                saved = target.packs.find(letter_pack_id(letter.envelope)) is not None
+                result["keep"] = LetterKeep(address=target.address, where=target.where, saved=saved).model_dump()
         return JSONResponse(result, headers=FILE_HEADERS)
 
     def letter_target(self, letter: Letter) -> LetterTarget | None:
