@@ -76,6 +76,8 @@ def _tool_call_error(request: CallToolRequest) -> str | None:
         return "Input validation error: pass the short session ID as handoff_session text."
     if tool == "overseer":
         return overseer_input_error(arguments)
+    if tool == "story" and arguments.get("title") is None:
+        return "Add title with a few words that name the work, beside text."
     if tool not in _ACTION_ARGUMENTS:
         return None
     action = arguments.get("action", "waiting" if tool == "inbox" else None)
