@@ -61,6 +61,10 @@ class HandoffTagRequiredError(ValueError):
     pass
 
 
+class OwnerTitleError(ValueError):
+    pass
+
+
 class SessionStore:
     def __init__(self, home: Path) -> None:
         self.home = home
@@ -382,7 +386,7 @@ class SessionStore:
 
         def rename(session: Session) -> Session:
             if not by_owner and session.title_by_owner:
-                raise ValueError("The owner set this title. Ask the owner to rename the session.")
+                raise OwnerTitleError("The owner set this title. Ask the owner to rename the session.")
             return replace(session, title=title, title_by_owner=by_owner)
 
         return self.edit_session(session_id, rename)
