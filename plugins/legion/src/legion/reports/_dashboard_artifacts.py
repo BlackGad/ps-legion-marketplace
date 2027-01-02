@@ -54,6 +54,10 @@ def _user(project: str, item: ArtifactUser) -> dict[str, str]:
     return {"title": item.title, "place": f"{project}/{page}", "key": key}
 
 
+def file_row(name: str, size: int, address: str) -> dict[str, str]:
+    return {"name": name, "kind": file_kind(name), "icon": file_icon(name), "address": address, "sizeText": file_size(size)}
+
+
 def artifact_rows(data: Dashboard) -> ArtifactRows:
     project = data.project if data.project and data.project.id == data.artifact_owner else None
     users = project.artifact_uses if project else {}
@@ -62,7 +66,7 @@ def artifact_rows(data: Dashboard) -> ArtifactRows:
     for pack in cast(list[dict], data.artifacts.get("packs", [])):
         identifier = pack["id"]
         address = f"{data.artifact_owner}/artifacts/{identifier}"
-        files = [{**file, "kind": file_kind(file["name"]), "icon": file_icon(file["name"]), "address": f"{address}/{file['name']}", "sizeText": file_size(file["size"])} for file in pack["files"]]
+        files = [{**file, **file_row(file["name"], file["size"], f"{address}/{file['name']}")} for file in pack["files"]]
         day = datetime.strptime(identifier[:15], "%Y%m%d-%H%M%S").replace(tzinfo=UTC).astimezone().date()
         date = "today" if day == today else f"{day.day} {day:%B}" + (f" {day.year}" if day.year != today.year else "")
         rows.append(
@@ -94,9 +98,7 @@ def document_rows(data: Dashboard) -> dict:
     for file in documents.files:
         first, separator, relative = file.path.partition("/")
         name = relative or first
-        groups.setdefault((not separator, first), []).append(
-            {"name": name, "address": f"{shelf}/{file.path}", "sizeText": file_size(file.size), "kind": file_kind(name), "icon": file_icon(name), "version": file.version}
-        )
+        groups.setdefault((not separator, first), []).append({**file_row(name, file.size, f"{shelf}/{file.path}"), "version": file.version})
     rows = []
     for (root_file, name), files in sorted(groups.items()):
         kind = "file-text" if root_file else "folder"
