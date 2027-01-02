@@ -8,6 +8,7 @@ from typing import Literal
 
 from legion.cli._inbox_files import InboxFiles
 from legion.reports._inbox_view import (
+    change_message,
     columns,
     file_size,
     guardian_name,
@@ -206,7 +207,10 @@ class InboxPage:
         return InboxResult()
 
     def delete_row(self, row: InboxRow) -> InboxResult:
-        box = DangerBox("Delete this letter?", {"Letter": subject(row)}, "This cannot be undone.", "delete")
+        facts = {"Letter": subject(row)}
+        if row.state == "taken" and row.taken_guardian:
+            facts["In work"] = guardian_name(row.taken_guardian, self.names)
+        box = DangerBox("Delete this letter?", facts, "This cannot be undone.", "delete")
         if confirm_danger(box, color=self.color):
             return self.change(row, "delete")
         return InboxResult(selected=row.letter_id)
@@ -232,33 +236,9 @@ class InboxPage:
             change = self.client.inbox(query, InboxChanged)
         except PostError as error:
             return InboxResult(selected=selected, message=str(error))
-        if change.changed:
-            message = {
-                "give": f"Given to {guardian_name(query.guardian, self.names)}",
-                "put_back": "Put back",
-                "delete": "Deleted",
-                "delete_finished": "Deleted the finished letters",
-                "delete_outgoing": "Deleted the waiting messages",
-            }[query.action]
-        elif query.action == "delete_finished":
-            message = "There are no finished letters left to delete."
-        elif query.action == "delete_outgoing":
-            message = "There are no waiting messages left to delete."
-        elif change.reason:
-            message = change.reason
-        elif (current := change.current) is None:
-            message = "This letter is already deleted."
-        elif current.state == "taken":
-            message = f"{guardian_name(current.taken_guardian, self.names)} has taken this letter. Nothing was changed."
-        elif current.state == "done":
-            message = "This letter is finished. Nothing was changed."
-        elif current.destination.guardian:
-            message = f"This letter is waiting for {guardian_name(current.destination.guardian, self.names)}. Nothing was changed."
-        else:
-            message = "This letter is waiting again. Nothing was changed."
         if change.changed and query.action in ("delete", "delete_finished"):
             selected = ""
-        return InboxResult(selected=selected, changed=change.changed, message=message)
+        return InboxResult(selected=selected, changed=change.changed, message=change_message(query.action, query.guardian, change, self.names))
 
     def file(self, letter_id: str, part: Part) -> InboxResult:
         selected = f"file:{part.part_id}"

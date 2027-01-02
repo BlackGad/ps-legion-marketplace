@@ -98,7 +98,13 @@ def _rights[T](right: TokenRight, toggle: Callable[[], T], *, describe_read: boo
     return ActionGroup(
         [
             Action("read", label, None, description),
-            Action("answer", answer, toggle, [Cell("Act in your name: answer questions and save letters as artifacts", role="muted")], enter="Switch"),
+            Action(
+                "answer",
+                answer,
+                toggle,
+                [Cell("Act in your name: answer questions, give, put back and delete letters for good, save them as artifacts and pin artifacts", role="muted")],
+                enter="Switch",
+            ),
         ],
         "What it may do",
     )
@@ -149,7 +155,7 @@ class AuthorizationPage:
             ActionGroup(rows, columns=["Name", "May", "Created", "Last used"], empty="No tokens yet. Only this computer can open the dashboard."),
             ActionGroup([Action("new", Cell("New token"), self._new, enter="Open")], "Actions"),
         ]
-        view = View([title, Lines([*intro, "", "  Read only looks. Answer acts in your name, also on letters."])])
+        view = View([title, Lines([*intro, "", "  Read only looks. Answer acts in your name, also on letters and artifacts.", "  It can delete letters for good."])])
         return Page(view, groups, color=self.color)
 
     def _new(self) -> TokenNotice | None:

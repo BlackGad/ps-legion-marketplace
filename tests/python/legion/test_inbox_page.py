@@ -148,8 +148,11 @@ def test_put_back_shows_result(monkeypatch: pytest.MonkeyPatch, app: FastAPI, in
 def test_delete_from_list_shows_result(monkeypatch: pytest.MonkeyPatch, app: FastAPI, inbox: InboxPage) -> None:
     post: PostServices = app.state.mail
     letter_id = send(post)
+    session = Stores(inbox.client.home).sessions.create_session("keeper", "codex", "fixture-account", inbox.client.home)
+    post.letters.take(Reader("keeper", session.id, session.conversations[0].id), letter_id)
     with terminal(monkeypatch, "xyes\r" + ESC, rows=25) as screen:
-        inbox.show()
+        inbox.show(InboxRequest(action="all"))
+    assert "In work  Keeper" in screen.getvalue()
     assert "Deleted" in screen.getvalue()
     with pytest.raises(PostError, match="Letter not found"):
         post.inbox.letter(letter_id)

@@ -43,6 +43,8 @@ Topics that fit without a text get the message too. The answer names the topics 
 
 ## Owner Inbox actions
 
+The owner can also give, put back or delete a letter in the browser's Letters preview on the Legion computer or with a dashboard token that has answer on. Giving a letter leaves it as information.
+
 Use `inbox_owner` when the owner asks. A `list`, `finished` or `open` may follow any request of theirs: said in this window, or in their own words in a letter from a talk topic. `give`, `put_back` and `delete` change a letter, so they take the owner's words in this window or an [order](#orders):
 
 - The owner's own words must name the change and the letter, because `allowed: true` does not say which letter is meant, and an order letter is never its own target unless they name it.

@@ -55,8 +55,7 @@ function artifactsView() {
   for (const problem of problems) element("div", view, problem.message, "low");
   listView(artifacts, "artifacts", (list, pack) => {
     const row = element("div", list, null, "pack-row");
-    // Pinning stays on the owner's computer.
-    if (outside) return row;
+    if (outside && !canAnswer) return row;
     const star = button(row, "pin:" + pack.address, null, event => {
       if (event.detail < 2) return pinPack(pack, event.detail === 0);
     }, "pack-pin");
@@ -123,7 +122,7 @@ function listView(page, name, wrap, tags) {
   const history = name === "history", searchable = name === "artifacts" || name === "documents";
   const filters = choices.length ? element("div", view, null, "list-filters") : null;
   if (filters && !page.read_failed && !choices.some(filter => filter.id === listFilter)) {
-    closeFilteredPreview(rows);
+    if (name !== "letters") closeFilteredPreview(rows);
     listFilter = "all";
   }
   for (const filter of choices) {
@@ -261,6 +260,10 @@ function drawListPreview(page, render, previousPreview = view.querySelector(".li
     return true;
   }
   if ((!row && !opened) || (unavailable && !opened && !waiting)) {
+    if (selection === "letters" && address.letterResult?.text === unknownLetterChange) {
+      closeChangedLetter(address, unknownLetterChange);
+      return false;
+    }
     closeDetail(false);
     if (unavailable !== false) setNotice(missingItemNotice(address));
     return false;

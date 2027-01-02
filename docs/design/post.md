@@ -327,7 +327,7 @@ The [context](guardians.md#what-is-in-it) lists unfinished letters of the sessio
 
 ### Letters that need the owner
 
-The browser [Letters page](dashboard.md#letters) reads retained letters and their files through the owner's Inbox. Both dashboard token rights include letters between Guardians. The service checks the manifest size before reading an attachment. HTML received through a channel opens with scripting disabled.
+The browser [Letters page](dashboard.md#letters) reads retained letters and their files through the owner's Inbox. Both dashboard token rights include letters between Guardians. The owner can give, put back or delete a letter on the Legion computer or with the dashboard answer right. The menu and browser share the Inbox change, wake-up and result sentences. The service checks the manifest size before reading an attachment. HTML received through a channel opens with scripting disabled.
 
 **Built.**
 
@@ -352,7 +352,7 @@ You:    Give the first one to Stone and delete the other
 
 - Any Guardian can list these letters, also those for others: sender, receiver, first line and reason. It opens the text when the owner asks for it.
 - It finds [finished letters](#looking-back) in the same way.
-- The [dashboard](dashboard.md#in-a-browser) shows these letters with the start of their text, and reads one whole text through `GET /dashboard/letter`. It opens a letter as Inbox does and takes, finishes or changes nothing.
+- The [dashboard](dashboard.md#in-a-browser) shows these letters with the start of their text, and reads one whole text through `GET /dashboard/letter`. Reading leaves the letter as it is. A browser change uses `POST /dashboard/letter/change` and the same revision check as Inbox.
 - It can give a new or taken letter to another Guardian, put a taken letter back, or delete a letter, including a finished one, when the owner asks. Inbox offers the same. The revision covers the state, time taken and receiver. If one changed, Post returns the current state and keeps the action unapplied.
 - Giving a letter to another Guardian makes it information. It keeps its original topic as a possible reply address. Only the Guardian of the same talk topic can reply there, and the topic's delivery settings must still match. A repeat of the first send still gets the [first answer](#looking-back).
 - Giving or putting back a letter restarts its waiting time. The owner's actions also try to wake a session at the receiving address.

@@ -80,7 +80,10 @@ class OwnerInbox:
     def change(self, selection: InboxSelection, action: Literal["give", "put_back", "delete"], guardian: str | None = None) -> bool:
         if action == "delete":
             return self._inbox_delete(selection=selection)
-        return self._index.inbox_move(selection, Mailbox(guardian=guardian) if action == "give" else None, self._clock())
+        return self.move(selection, Mailbox(guardian=guardian) if action == "give" else None) is not None
+
+    def move(self, selection: InboxSelection, destination: Mailbox | None) -> str | None:
+        return self._index.inbox_move(selection, destination, self._clock())
 
     def delete_finished(self, oldest: float, read_at: float) -> bool:
         return self._inbox_delete(oldest=oldest, read_at=read_at)

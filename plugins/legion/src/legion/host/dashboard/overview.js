@@ -748,6 +748,7 @@ function draw(keepInlinePosition = false) {
     if (!node || node.disabled) {
       if (focus.startsWith("detail:answer:")) node = find("need:" + focus.slice("detail:answer:".length).split("/")[0]);
     }
+    if (!node && focus.startsWith("letter-")) node = letterActionFocus(focus) || find("close-preview");
     if (!node && focus.startsWith("milestone:")) node = find(focus.split(":task:")[0]);
     restoreFocus(node);
   }
