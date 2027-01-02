@@ -26,6 +26,7 @@ from time import monotonic
 from typing import Any, cast, get_args
 from unittest.mock import Mock
 from urllib.parse import parse_qs, urlencode, urlsplit
+from uuid import uuid4
 
 import httpx
 import pytest
@@ -38,6 +39,7 @@ from dashboard_home import (
     answer,
     drawn_home,
 )
+from launch_fakes import write_guardian_registration
 from legion.console import (
     Action,
     Cell,
@@ -49,8 +51,11 @@ from legion.console._page_reload import PageReload
 from legion.cli._page_builders import start_page
 from legion.core import _place
 from legion.core._home import dispatch_journal, repo_key, repository_notes_path
+from legion.core._launch_record import GuardianLaunch, launch_path, read_guardian_launch
+from legion.core._launch_writer import publish_launch
 from legion.core._run import RunResult, TransferLimitError
 from legion.core._strategy_models import MilestoneStage
+from legion.hook._hook import mode_text
 from legion.host import _text_parts
 from legion.host._api_models import FileQuery
 from legion.host._dashboard_door import DashboardDoor
@@ -69,12 +74,14 @@ from legion.services.artifacts._address import artifact_address
 from legion.services.artifacts._packs import Packs
 from legion.services.dashboard import _reader as dashboard_reader
 from legion.services.dashboard._models import Dashboard, DashboardProject, ProjectDetails
+from legion.services.guardians._guardian_caller import GuardianCaller
 from legion.services.post.letters import (
     InboxListing,
     InboxReason,
     PostError,
 )
 from legion.services.sessions._reads import Reads
+from legion.services.sessions._overseer_requests import start_open_chat
 from legion.services.strategy._places import Places
 from legion.services.strategy._read import closed_list
 from legion.services.takeover.brief import takeover_brief
@@ -614,6 +621,71 @@ def test_a_conversation_that_read_two_projects_marks_both(place: DashboardHome) 
     assert {item.name: item.under_work for item in data.projects} == {"shop": True, "blog": True, "garden": False}
 
 
+@pytest.mark.parametrize("tool", ["claude", "codex", "copilot"])
+@pytest.mark.parametrize("open_chat", [False, True])
+def test_dashboard_projects_follow_the_same_chat_after_shortening_and_reopening(place: DashboardHome, tool: str, open_chat: bool) -> None:
+    place.guardian("River")
+    shop, blog = place.project("shop"), place.project("blog")
+    stores = place.stores
+    environment = {"LEGION_HOME": str(place.home)}
+    thread = "fixture-thread"
+    event = {"sessionId": thread} if tool == "copilot" else {"hook_event_name": "SessionStart", "session_id": thread}
+
+    def start_window(launch: GuardianLaunch, source: str) -> GuardianLaunch:
+        publish_launch(place.home, launch)
+        write_guardian_registration(place.home, launch.repo, pid=os.getpid(), tool=tool, account=launch.account, launch_id=launch.launch_id, guardian=launch.guardian)
+        environment["LEGION_LAUNCH_ID"] = launch.launch_id
+        assert "start overseer" in mode_text(environment, event | {"source": source})
+        current = read_guardian_launch(place.home, launch.launch_id)
+        assert current is not None
+        return current
+
+    def projects(launch: GuardianLaunch) -> list[Path]:
+        return next(chat.projects for chat in read(place).guardians[0].conversations if chat.id == launch.conversation_id)
+
+    if open_chat:
+        launch = start_open_chat(shop, tool, guardian="river", stores=stores)
+    else:
+        account = f"{tool}-a"
+        session = stores.sessions.create_session("river", tool, account, shop)
+        launch = start_window(GuardianLaunch(tool, account, uuid4().hex, "river", shop, session.id, conversation_id=session.conversations[0].id), "startup")
+    assert projects(launch) == []
+
+    for path in (shop, blog):
+        asyncio.run(read_context(stores, launch, str(path), 1, None, None))
+    assert projects(launch) == [blog, shop]
+    reads = Reads(stores.sessions, launch)
+    assert reads.repositories() == {shop, blog}
+
+    if not open_chat and tool != "copilot":
+        if tool == "claude":
+            event["session_id"] = "compacted-thread"
+        assert "start overseer" in mode_text(environment, event | {"source": "compact"})
+        current = read_guardian_launch(place.home, launch.launch_id)
+        assert current is not None
+        launch = current
+    else:
+        # Open chats and Copilot do not signal compaction to Legion. Exercise the reset directly.
+        reads.reset()
+    assert reads.repositories() == set()
+    assert projects(launch) == [blog, shop]
+
+    if open_chat:
+        continued = GuardianCaller(stores.sessions, environment).find(launch.call_id)
+        assert continued is not None
+        assert projects(continued) == [blog, shop]
+        fresh = start_open_chat(shop, tool, session=launch.session_id, stores=stores)
+    else:
+        reads.discard()
+        launch_path(place.home, launch.launch_id).unlink()
+        continued = start_window(replace(launch, launch_id=uuid4().hex), "resume")
+        assert projects(continued) == [blog, shop]
+        # A missing saved chat can start a new tool thread in the same Legion conversation record.
+        event["sessionId" if tool == "copilot" else "session_id"] = "fresh-thread"
+        fresh = start_window(replace(continued, launch_id=uuid4().hex, thread="" if tool == "codex" else "fresh-thread"), "startup")
+    assert projects(fresh) == []
+
+
 @pytest.mark.parametrize("first_closed", [False, True])
 def test_a_new_conversation_of_an_old_session_has_only_its_own_projects(place: DashboardHome, first_closed: bool) -> None:
     place.guardian("River")
@@ -659,10 +731,12 @@ def test_a_guardian_that_read_a_whole_sealed_place_lists_its_project(place: Dash
 
     first = read_place(1)
     assert not listed.exists()
+    assert read(place).guardians[0].conversations[0].projects == []
     for page in range(2, first.pages + 1):
         read_place(page, first.tag)
     assert listed.read_text(encoding="utf-8") == str(shop)
     assert [item.path for item in read(place).projects] == [shop]
+    assert read(place).guardians[0].conversations[0].projects == [shop]
 
     os.utime(listed, (1, 1))
     first = read_place(1)
@@ -1237,26 +1311,22 @@ def test_a_damaged_conversation_of_a_deleted_guardian_is_shown(place: DashboardH
     assert any(problem.about == "sessions" and problem.id == "gone" and session.id in problem.message for problem in data.problems)
 
 
-@pytest.mark.parametrize("damage", ["entry", "relative", "generation"])
-def test_a_damaged_read_makes_no_project_quiet(place: DashboardHome, damage: str) -> None:
+@pytest.mark.parametrize("damage", ["relative", "wrong-project", "encoding"])
+def test_a_damaged_conversation_project_makes_no_project_quiet(place: DashboardHome, damage: str) -> None:
     place.guardian("River")
     shop, blog = place.project("shop"), place.project("blog")
     launch = place.launch("river", "Payment page", shop, blog)
-    reads = Reads(place.stores.sessions, launch)
-    if damage == "generation":
-        reads.reset()
-        place.read_places(launch, shop, blog)
-        (reads.path / "generation").write_text("odd", encoding="utf-8")
-    else:
-        entry = next(path for path in reads.path.glob("*/*.json") if json.loads(path.read_text(encoding="utf-8"))["key"] == str(shop))
-        entry.write_text('{"repository": "shop"}' if damage == "relative" else "{", encoding="utf-8")
+    folder = place.stores.sessions.sessions_folder() / launch.session_id / "projects"
+    entry = next(folder.rglob(f"{repo_key(shop)}.txt"))
+    entry.write_bytes({"relative": b"shop", "wrong-project": str(blog).encode(), "encoding": b"\xff"}[damage])
 
     data = read(place)
 
-    assert {item.name: item.under_work for item in data.projects} == {"shop": None, "blog": None if damage == "generation" else True}
+    assert {item.name: item.under_work for item in data.projects} == {"shop": None, "blog": True}
+    assert data.guardians[0].conversations[0].projects == [blog]
     (problem,) = data.problems
     assert (problem.about, problem.id) == ("sessions", "river")
-    assert "Repair the session reads file" in problem.message
+    assert "Repair the conversation project file" in problem.message
 
 
 @pytest.mark.parametrize("missing", [True, False])

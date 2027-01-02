@@ -12,6 +12,8 @@ Read `dispatches.items` in the takeover brief for active runs and finished runs 
 
 All work starts with Needs you. Now groups work by project and Accounts at work groups it by Guardian. The live dashboard's page list shows active runs in cyan and marks current Needs you requests with `◆` and a count. A `?` means the run count is unknown. In the browser, expand an owner in the menu and choose a page. Open a run to read its description, requested model and reasoning level, and progress. Finished work stays in Now until its Guardian closes the run. A wide project overview opens a milestone in place and shows its tasks. Open Goals for closing steps and saved words. In a whole goal on a wide screen, choose one milestone at a time to see its tasks. On a phone, opening a goal or milestone from the overview goes directly to Goals, and Back restores the overview.
 
+A Guardian window keeps its dashboard projects when the same chat is shortened or reopened. Follow the usual reread instructions after either event.
+
 Under a project, Documents sits between Backlog and Artifacts. It shows the files under `docs/` from the last commit in the main checkout and reads them only while the page is open. On a wide screen, folders open as a tree and a link to a document opens the folders leading to it. Use `<project>/documents/<path below docs>` as the dashboard place.
 
 ## Shell answers

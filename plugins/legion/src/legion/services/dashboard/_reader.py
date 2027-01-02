@@ -40,7 +40,6 @@ from legion.services.post.letters import InboxListing, InboxRow, PostError
 from legion.services.repository._project_list import ProjectList
 from legion.services.repository._repository import MISSING_REPOSITORY_SETUP
 from legion.services.sessions._open_conversations import open_conversations
-from legion.services.sessions._reads import Reads
 from legion.services.sessions._session import RECENT
 from legion.services.sessions._session_handoff import needs_you_lines
 from legion.services.stores import Stores
@@ -278,7 +277,7 @@ class DashboardReader:
             projects: list[Path] = []
             damaged: list[str] = []
             try:
-                projects = list(Reads(self.stores.sessions, item.launch).repositories(damaged))
+                projects = self.stores.sessions.conversation_projects(item.launch, damaged)
             except (OSError, ValueError) as error:
                 damaged.append(str(error))
             for message in damaged:
