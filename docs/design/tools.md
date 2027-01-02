@@ -115,8 +115,9 @@ exist. "Not supported" means the current design rules it out.
 ### One fixed profile
 
 **Built.** Declare `configEnv` and `plugin` together. A local member-only
-tool can omit both for one account per tool in the settings. It cannot
-lead a Guardian, run in a container or on an SSH worker, or use Foundry.
+tool can omit both for one account per tool in the settings. **Not built**
+for such a tool: a plugin, leading a Guardian, containers and SSH workers.
+**Not supported:** Foundry, which needs `configEnv`.
 
 The separately installed tool uses the login's settings, history and
 limits. Legion sets no profile variable, keeps the calling home even for
