@@ -90,7 +90,6 @@ async function calm(css = "") {
   await run(rules => {
     document.activeElement.blur();
     const style = document.createElement("style");
-    style.nonce = document.querySelector("style").nonce;
     style.textContent = "main{padding-left:48px;padding-right:48px} " + rules;
     document.head.append(style);
   }, css);
@@ -139,6 +138,7 @@ async function goals() {
   await wait("!!document.querySelector('.goal-part.closing')");
   await calm(".list-preview{max-height:none} .list-view:has(.list-preview){grid-template-columns:minmax(0,8fr) minmax(0,9fr); gap:40px} "
     + ".list-preview .goal-part.closing, .list-preview .goal-pack, .goal-preview .label{display:none}");
+  // The stylesheet rules above do not reach these two: a heading keeps its section, and one link stays.
   await run(() => {
     [...document.querySelectorAll(".goal-part h5")].find(node => node.textContent === "Closing steps").parentElement.style.display = "none";
     document.querySelector(".goal-pack").remove();
@@ -148,7 +148,7 @@ async function goals() {
     [1, "left", [".list-rows .goal-state > *"], 12],
     [2, "left", [".goal-part.milestone.active > *", ".goal-part.task > *"], 4],
     [3, "left", [".goal-part.milestone.planned > *"], 4],
-  ], 6);
+  ]);
 }
 
 async function artifacts() {
@@ -161,12 +161,15 @@ async function artifacts() {
 }
 
 async function limits() {
+  // The countdowns start from the same moment as the invented reset times.
+  const clock = await send("Page.addScriptToEvaluateOnNewDocument", {source:"Date.now = () => " + job.limitsNow});
   await open(WIDE, 900);
   await wait("!!document.querySelector('.lb')");
   await calm("#view .ask, " + LETTERS + ", #view .cols{display:none} #view .limits-place{margin:34px 0 0} #view .limits .lb{margin-top:12px} "
     + "#view .lims{gap:34px; grid-template-columns:repeat(3,minmax(0,1fr))}");
   const clip = await run(region, "#view .limits h2", "#view .lims", 24, 28);
   await picture("limits", clip, [[1, "left", [".limits .lb.low"]], [2, "left", [".limit-cell:nth-child(2) .lb:last-child"]], [3, "left", [".limit-cell:nth-child(3) .lb"]]], 5);
+  await send("Page.removeScriptToEvaluateOnNewDocument", clock);
 }
 
 // Two pages at a phone's width, then both inside plain phone frames.

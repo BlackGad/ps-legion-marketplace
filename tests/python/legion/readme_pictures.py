@@ -12,7 +12,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import replace
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
@@ -22,6 +22,7 @@ import uvicorn
 from dashboard_home import GOAL, MILESTONE, DashboardHome
 from dashboard_pictures import find_chrome
 from fastapi import FastAPI
+from legion.core._files import read_text, write_text
 from legion.core._home import repo_key
 from legion.core._launch_writer import publish_launch
 from legion.host._dashboard_door import DashboardDoor
@@ -35,6 +36,8 @@ REPOSITORY = Path(__file__).resolve().parents[3]
 IMAGES = REPOSITORY / "docs/images"
 SCRATCH = REPOSITORY / ".legion/temp/readme-pictures"
 DRAWING_PACK = "20261231-100000-a001"
+# The limits picture shows clock times, so its clock stands still, in local time and in the past.
+LIMITS_NOW = datetime(2026, 12, 1, 16, 45).astimezone()
 
 
 def work(identifier: str, title: str, status: str, description: str, **more: str) -> dict:
@@ -58,7 +61,7 @@ def pack(project: Path, identifier: str, title: str, description: str, files: di
     folder = project / ".legion/docs" / identifier
     write_json(folder / "index.json", {"title": title, "description": description, **more})
     for name, text in files.items():
-        (folder / name).write_text(text, encoding="utf-8")
+        write_text(folder / name, text)
 
 
 def drawing() -> str:
@@ -96,12 +99,12 @@ def drawing() -> str:
     )
 
 
-def goals(shop: Path, blog: Path) -> None:
+def goals(shop: Path) -> None:
     roadmap(
         shop,
         GOAL,
         "Open the spring shop",
-        "Customers can order and pay online from March.",
+        "Pay online in March",
         [
             ("20260501-100100-b000", "Catalogue", "done", "Every product with its price."),
             ("20260501-100100-b00a", "Cart", "done", "Customers collect what they want."),
@@ -119,19 +122,12 @@ def goals(shop: Path, blog: Path) -> None:
     )
     for number, title, status, why in (
         ("a003", "Answer customers faster", "paused", "Most questions are answered within an hour."),
-        ("a004", "Sell in three countries", "planned", "Prices, taxes and texts for each country."),
-        ("a005", "A shop for partners", "planned", "Partners order with their own prices."),
+        ("a004", "Sell in three countries", "planned", "Local prices and taxes"),
+        ("a005", "A shop for partners", "planned", "Partner prices"),
     ):
         goal_id = f"20260501-100000-{number}"
-        paused = {"pausedAt": "2026-12-20T10:00:00Z", "pauseNote": "Starts again after the spring opening."} if status == "paused" else {}
+        paused = {"pausedAt": "2026-12-20T10:00:00Z", "pauseNote": "Back after launch"} if status == "paused" else {}
         write_json(shop / f".legion/state/goals/{goal_id}/goal.json", work(goal_id, title, status, why, **paused))
-    roadmap(
-        blog,
-        "20260501-100000-a002",
-        "Bring readers back",
-        "Old articles are easy to find.",
-        [("20260501-100100-b005", "Archive", "active", "A page for every year."), ("20260501-100100-b006", "Newsletter", "planned", "One mail a month.")],
-    )
 
 
 def artifacts(shop: Path) -> None:
@@ -142,7 +138,7 @@ def artifacts(shop: Path) -> None:
     pack(shop, "20261226-100000-a003", "Card form tests", "Findings and their fixes.", {"report.md": "# Report\n"}, tags=["report"])
     pack(shop, "20261223-100000-a004", "Cart speed report", "Now twice as fast.", {"report.md": "# Report\n", "chart.svg": drawing()}, tags=["report"])
     milestone = shop / f".legion/state/goals/{GOAL}/milestones/{MILESTONE}/milestone.json"
-    write_json(milestone, json.loads(milestone.read_text("utf-8")) | {"artifactIds": [DRAWING_PACK]})
+    write_json(milestone, json.loads(read_text(milestone)) | {"artifactIds": [DRAWING_PACK]})
 
 
 def sessions(place: DashboardHome, shop: Path, blog: Path, other_process: int) -> None:
@@ -154,7 +150,7 @@ def sessions(place: DashboardHome, shop: Path, blog: Path, other_process: int) -
     publish_launch(place.home, replace(archive, working=False, story_at=now - 540, story="The archive page is half done.\nI am waiting for your choice of a host."))
     place.handoff(
         payment.session_id,
-        "- shop: Merge pull request 612, the card form <https://example.com/shop/pull/612>",
+        "- shop: Merge pull request 612, price totals <https://example.com/shop/pull/612>",
         "  Fresh eyes found no more problems. Tests are green.",
         "  Answers: Merge it | Not yet",
         "- shop: Choose which card brands we accept",
@@ -177,10 +173,10 @@ def sessions(place: DashboardHome, shop: Path, blog: Path, other_process: int) -
 
 
 def limits() -> list[BrowserSubscription]:
-    now = datetime.now(UTC)
+    now = LIMITS_NOW
 
     def account(name: str, tool: str, plan: str, *rows: LimitRow) -> AccountLimits:
-        return AccountLimits(account=name, tool=tool, plan=plan, running=1, state="current", observed_at=time.time(), rows=list(rows))
+        return AccountLimits(account=name, tool=tool, plan=plan, running=1, state="current", observed_at=now.timestamp(), rows=list(rows))
 
     def row(window: str, used: int, **after: float) -> LimitRow:
         return LimitRow(window=window, used=f"{used}%", reset_at=now + timedelta(**after))
@@ -231,7 +227,7 @@ def main() -> int:
         for name in ("River", "Stone", "Fern"):
             place.guardian(name)
         shop, blog = place.project("shop"), place.project("blog")
-        goals(shop, blog)
+        goals(shop)
         artifacts(shop)
         # A second live session needs a process of its own.
         other = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(900)"])
@@ -246,6 +242,7 @@ def main() -> int:
                     "project": repo_key(shop),
                     "goal": GOAL,
                     "drawing": DRAWING_PACK,
+                    "limitsNow": int(LIMITS_NOW.timestamp() * 1000),
                 }
                 write_json(root / "job.json", job)
                 command = ["node", str(Path(__file__).with_suffix(".mjs")), str(root / "job.json")]
