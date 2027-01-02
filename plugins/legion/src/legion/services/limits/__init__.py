@@ -36,7 +36,7 @@ from legion.core._settings_models import (
 from legion.core._skill_limits import load_limits, tool_label
 from legion.services.accounts._account_command import account_command
 from legion.services.accounts._accounts import get_tool
-from legion.services.accounts._launchers import LauncherError
+from legion.services.accounts._launchers import LauncherError, NewTerminalError
 from legion.services.limits import _pool
 from legion.services.limits._binding import matches_account_binding
 from legion.services.limits._models import (
@@ -218,6 +218,12 @@ def _unknown(reason: CheckFailure) -> LimitSnapshot:
     return LimitSnapshot(state="unknown", rows=[LimitRow()], reason=reason)
 
 
+def _preparation_failure(error: Exception) -> CheckFailure:
+    if isinstance(error, NewTerminalError):
+        return "open a new terminal"
+    return "tool missing" if isinstance(error, LauncherError) and error.program_missing else "could not prepare the probe"
+
+
 def _account_report(agent: Agent, reading: LimitSnapshot, running: int, subscription: _pool.Subscription | None, kinds: dict[str, AccountKind]) -> AccountLimits:
     if reading.state == "unlimited":
         subscription = None
@@ -286,7 +292,7 @@ def check_account(
     except PackagedToolsError:
         raise
     except (KeyError, LauncherError, OSError, SettingsError, ValueError) as error:
-        return _unknown("tool missing" if getattr(error, "program_missing", False) else "could not prepare the probe")
+        return _unknown(_preparation_failure(error))
     return _measured_snapshot(home, agent, worker, model, measurement) if bound else _unknown("account changed during the check")
 
 

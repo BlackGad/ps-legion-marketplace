@@ -214,7 +214,7 @@ For Antigravity CLI 1.6.7 or later, install the CLI yourself, run `legion accoun
 
 For a local account with a plugin, setup installs the missing stock tool, prepares `~/.legion/agents/<id>`, and installs Legion and the optional knowledge plugin before login. It displays plugin commands and output. The printed `legion account signin <id>` command starts the tool with the account folder variable set.
 
-If CLI installation fails or needs a new terminal, retry the add when the tool is available. If the account exists but plugin installation failed, run `legion install`. Install also covers the command, PATH and whole-home repairs. Run `legion` and choose **New session** to select the account.
+On Windows, account add can use the saved user and computer PATH. Its sign-in instructions say when to open a new terminal. If CLI installation fails, retry the add when the tool is available. If the account exists but plugin installation failed, run `legion install`. Install also covers the command, PATH and whole-home repairs. Run `legion` and choose **New session** to select the account.
 
 ### Read and apply the install plan
 
@@ -373,6 +373,7 @@ Without that option, every command uses `LEGION_HOME` when set or your login hom
 - Legion records interactive account runs using the selected tool's mode list. Use the Legion launcher when you need a Guardian session.
 - Only accounts on this machine run. An SSH or container account is refused with a message naming where it runs, and nothing starts.
 - A missing stock CLI with a plugin stops with `legion install` when a registered local account uses it and `legion account add <tool>` when none does. The printed command includes `--home` for an alternate home or when `LEGION_HOME` would send the command to a different home. A registered `command` that does not exist stops with a hint to restore it or correct it in `personalisation.json`. A missing Azure CLI stops with "Azure CLI is not installed. Install it, or open legion with another account and ask." in every Foundry path, a detached dispatch included, and is never reported as a sign-in problem. An unknown id exits 1.
+- On Windows, a local launch or sign-in tells you to retry in a new terminal when the tool is only on the saved PATH. For a dispatch, follow the command to reopen your Guardian in a new terminal and retry there.
 - Copilot launches and sign-in use the selected account's folder. Legion removes inherited `COPILOT_`, `GH_` and `GITHUB_` variables and gives GitHub CLI an empty configuration folder.
 
 ```text

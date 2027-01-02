@@ -31,6 +31,7 @@ CheckFailure = Literal[
     "account changed during the check",
     "unreadable reply",
     "tool missing",
+    "open a new terminal",
     "not signed in",
     "check unauthorized",
     "check access denied",

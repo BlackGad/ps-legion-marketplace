@@ -190,6 +190,8 @@ An issue's `item` names the row or check. `message` is for people and can change
 
 For `dispatch`, send `action` and its required argument, with optional `abandon` for collection. Native MCP puts the receipt, collection outcome or text in `structuredContent.result`. The shell bridge puts the value directly in `data`. To start from a file, run `legion mcp dispatch --input start.json` with `action` set to `start` beside the `request` object containing `kind` and `task`.
 
+On Windows, if the local tool is only on the saved user or computer PATH, dispatch returns the command to reopen the Guardian in a new terminal. Retry the dispatch from that session.
+
 For memory and strategy tools, `repo` defaults to the server's working directory. For takeover it defaults to the calling Guardian's folder. Use `target.kind` (`goal`, `milestone`, `task`) for goal writes and backlog pick-up. Strategy item shapes are published in the [schema directory](plugins/legion/schemas).
 
 `artifacts` keeps project artifacts in the main checkout and Guardian artifacts in the Guardian's folder. `scope` defaults to `repo` and `repo` defaults to the chat folder. Use `scope: guardian` without `repo` for the calling Guardian's own artifacts. Project lists work without a Guardian launch. A list by ID adds `usedBy` with each user's kind, ID and title, including History. An incomplete work read leaves `usedBy` out. Pass the call ID as `session` for Guardian lists and every change.

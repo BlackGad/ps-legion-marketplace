@@ -49,6 +49,7 @@ from legion.core import (
 from legion.core._backup import move_to_backup
 from legion.core._conversation_id import valid_conversation_id
 from legion.core._detach import DetachError, spawn_detached
+from legion.core._generated import legion_hint, owner_shell_literal
 from legion.core._launch_record import LAUNCH_ID, GuardianLaunch, is_member
 from legion.core._member_mode import MODE_OPTION
 from legion.core._role_script import run_role_script
@@ -75,7 +76,7 @@ from legion.core._tool_options import tool_options
 from legion.core._validate import placement_refusal
 from legion.services import workers
 from legion.services.accounts._accounts import AccountError, get_tool
-from legion.services.accounts._launchers import LauncherError, target
+from legion.services.accounts._launchers import LauncherError, NewTerminalError, target
 from legion.services.context._pack import container_member_skill_dirs
 from legion.services.dispatch import (
     _attachments,
@@ -1185,4 +1186,16 @@ def _admit(stores: Stores, request: Request, caller: GuardianLaunch | None, *, c
         OSError,
         ValueError,
     ) as error:
-        raise DispatchError(" ".join(str(error).split())) from None
+        raise DispatchError(_admission_message(error, home, caller)) from None
+
+
+def _admission_message(error: Exception, home: Path, caller: GuardianLaunch | None) -> str:
+    if not isinstance(error, NewTerminalError):
+        return " ".join(str(error).split())
+    command = legion_hint(home)
+    if caller is not None:
+        if caller.session_id:
+            command += f" --session {caller.session_id}"
+        else:
+            command += f" --repo {owner_shell_literal(str(caller.repo))} --guardian {caller.guardian}"
+    return f"{error.retry(command)}\n\nThen retry the dispatch."

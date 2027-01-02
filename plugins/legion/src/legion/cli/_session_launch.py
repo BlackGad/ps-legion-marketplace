@@ -4,6 +4,8 @@ import click
 
 from legion.cli._launch_refused import LaunchRefused
 from legion.core import _settings_io
+from legion.core._generated import owner_shell_literal
+from legion.core._home import resolve_directory
 from legion.core._output import error_line
 from legion.core._settings_models import Agent
 from legion.services.guardians._overseer_error import OverseerError
@@ -22,7 +24,7 @@ def launch_selected(
     interactive_page: bool,
 ) -> int | None:
     from legion.services.accounts._accounts import AccountError
-    from legion.services.accounts._launchers import LauncherError
+    from legion.services.accounts._launchers import LauncherError, NewTerminalError
     from legion.services.repository._repository import RepositoryError
 
     if selected is not None:
@@ -49,6 +51,21 @@ def launch_selected(
         from legion.cli._new_session import new_session
 
         return new_session(request, stores, owner_command=owner_command, no_color=no_color, first=not interactive_page, after_start=mark_started)
+    except NewTerminalError as error:
+        if interactive_page:
+            raise LaunchRefused(f"{error} Open a new terminal, run {owner_command} there and choose again.") from None
+        command = owner_command
+        if request.session_id:
+            command += f" --session {request.session_id}"
+        else:
+            command += f" --repo {owner_shell_literal(str(resolve_directory(request.folder)))}"
+            if request.guardian:
+                command += f" --guardian {request.guardian.id}"
+            if request.tool:
+                command += f" --tool {request.tool}"
+        if request.account:
+            command += f" --account {request.account}"
+        raise LaunchRefused(error.retry(None if request.arguments else command)) from None
     except (AccountError, LauncherError, RepositoryError, _settings_io.SettingsError, OverseerError, OSError, ValueError) as error:
         message = error_line(str(error)).removeprefix("Error: ")
         if interactive_page and not started:

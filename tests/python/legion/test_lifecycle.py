@@ -468,7 +468,9 @@ def test_status_guides_first_run(lifecycle: Lifecycle, monkeypatch: pytest.Monke
     assert "No accounts yet." in out
     assert "Knowledge" in out
 
-    signed_out = "Next: sign in to your account\n  Run this command and follow the sign-in prompts.\n\n  legion account signin codex-personal\n"
+    # A tool installed a moment ago is seen on Windows only by a new terminal.
+    how = "Open a new terminal and run this command there:" if sys.platform == "win32" else "Run this command and follow the sign-in prompts."
+    signed_out = f"Next: sign in to your account\n  {how}\n\n  legion account signin codex-personal\n"
     for shim in lifecycle.bin_dir.glob("codex*"):
         shim.unlink()
 
@@ -2401,6 +2403,17 @@ def test_fixed_profile_notice_before_approval(lifecycle: Lifecycle) -> None:
     assert first.count(notice) == 1
     assert first.index(notice) < first.index("Apply?")
     assert notice not in lifecycle.invoke(*args).output
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows saved PATH")
+@pytest.mark.usefixtures("recorded_tool_commands")
+def test_add_account_on_saved_path(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch) -> None:
+    saved = lifecycle.home / "saved bin"
+    saved.mkdir()
+    write_shim(saved, "codex", Path(__file__).with_name("fake_cli.py"))
+    monkeypatch.setattr(_user_path, "persistent_folders", lambda: [str(saved)])
+    result = lifecycle.invoke("account", "add", "codex", "codex-a", "--source", str(lifecycle.source), "--yes")
+    assert result.output.endswith(f"Next: sign in to your account\n  Open a new terminal and run this command there:\n\n  {lifecycle.legion} account signin codex-a\n")
 
 
 @pytest.mark.integration

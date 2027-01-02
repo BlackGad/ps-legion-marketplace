@@ -15,6 +15,7 @@ from legion.core._settings_models import (
     ToolDescriptor,
     resolve_worker,
 )
+from legion.services.installation import _user_path
 
 
 class LauncherError(Exception):
@@ -32,6 +33,16 @@ class StockProgramMissingError(LauncherError):
     def __init__(self, tool: str, recovery: str) -> None:
         self.tool = tool
         super().__init__(f"{tool} is not installed; run {recovery}", program_missing=True)
+
+
+class NewTerminalError(LauncherError):
+    def __init__(self, tool: ToolDescriptor) -> None:
+        super().__init__(f"{tool.title} is installed, but this terminal cannot see it yet.")
+
+    def retry(self, command: str | None) -> str:
+        if command is None:
+            return f"{self}\nOpen a new terminal and run the same command there."
+        return f"{self}\nOpen a new terminal and run this there:\n\n  {command}"
 
 
 def _owner_command(home: Path) -> str:
@@ -87,6 +98,8 @@ def target(agent: Agent, tool: ToolDescriptor, home: Path, *, worker: ResolvedWo
         raise LauncherError(f"account {agent.id}: its registered command does not exist; restore it or correct `command` in personalisation.json", program_missing=True)
     stock = stock_command(tool)
     if stock is None:
+        if sys.platform == "win32" and _user_path.find_persistent_command(tool.command):
+            raise NewTerminalError(tool)
         if not tool.plugin:
             raise LauncherError(f"{tool.id} is not installed. {tool.install.hint}", program_missing=True)
         raise StockProgramMissingError(tool.id, f"{_owner_command(home)} " + ("install" if registered else f"account add {tool.id}"))

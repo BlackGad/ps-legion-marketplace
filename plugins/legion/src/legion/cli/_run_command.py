@@ -1,5 +1,6 @@
 import click
 
+from legion.cli._command_context import owner_hint
 from legion.core._output import error_line
 
 
@@ -12,10 +13,14 @@ def run_command(context: click.Context, account: str, arguments: tuple[str, ...]
     from legion.core._settings_io import SettingsError
     from legion.services.accounts._accounts import AccountError
     from legion.services.accounts._launch import run_account
-    from legion.services.accounts._launchers import LauncherError
+    from legion.services.accounts._launchers import LauncherError, NewTerminalError
 
     try:
         context.exit(run_account(account, list(arguments), context.meta["session_home"]))
+    except NewTerminalError as error:
+        command = None if arguments else f"{owner_hint(context)} run --account {account}"
+        click.echo(f"Error: {error.retry(command)}", err=True)
+        context.exit(1)
     except (AccountError, LauncherError, SettingsError, ValueError, OSError) as error:
         click.echo(error_line(str(error)), err=True)
         context.exit(1)

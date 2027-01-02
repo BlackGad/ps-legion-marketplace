@@ -12,7 +12,7 @@ from datetime import UTC, datetime
 from io import StringIO
 from pathlib import Path
 from subprocess import CompletedProcess
-from types import ModuleType
+from types import ModuleType, SimpleNamespace
 from typing import IO
 from unittest.mock import Mock
 
@@ -35,7 +35,9 @@ from launch_fakes import (
 )
 from legion.cli import main
 from legion.cli._finished_letters_option import FinishedLettersOption
+from legion.cli._launch_refused import LaunchRefused
 from legion.cli._options_page import OptionsPage
+from legion.cli._session_launch import launch_selected
 from legion.reports._limits_view import browser_limits, limits_view
 from legion.console import Renderer
 from legion.core import (
@@ -63,7 +65,7 @@ from legion.core._skill_limits import load_limits
 from legion.hook._hook import mode_text
 from legion.hook._turn_end import turn_end
 from legion.host._post_client import PostClient
-from legion.services.accounts import _launch
+from legion.services.accounts import _launch, _launchers
 from legion.services.accounts._account_command import AccountCommand, account_command
 from legion.services.accounts._accounts import get_tool
 from legion.services.accounts._remove import remove
@@ -87,9 +89,11 @@ from legion.services.dispatch._runner import collect_result
 from legion.services.dispatch._security import SecurityError, container_folder
 from legion.services.foundry import _discovery
 from legion.services.foundry._az import AzAccessToken
+from legion.services.guardians._guardian_choice import GuardianChoice
 from legion.services.guardians._guardian_store import GuardianStore
-from legion.services.installation import _tool_install, _update
+from legion.services.installation import _tool_install, _update, _user_path
 from legion.services.launch import _start
+from legion.services.launch._request import LaunchRequest
 from legion.services.lifecycle import _account_add, _catalog, _plugins
 from legion.services.limits import AccountLimits, check_account
 from legion.services.limits._pool import enroll_identity
@@ -1162,6 +1166,53 @@ def member_request(repo: Path, worktree: Path, agent: Agent) -> Request:
         task="Example",
         kind="check",
     )
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows saved PATH")
+@pytest.mark.parametrize("page_tool", ["Overseer only", "Member only"], indirect=True)
+@pytest.mark.usefixtures("sample")
+def test_quill_on_saved_path(page_tool: Agent, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    assert page_tool.command is not None
+    saved = Path(page_tool.command).parent
+    (saved / "quill.cmd").touch()
+    agent = page_tool.model_copy(update={"command": None})
+    write_settings(tmp_path, agent)
+    repo, worktree = guardian_repo(tmp_path, monkeypatch)
+    monkeypatch.setattr(_user_path, "persistent_folders", lambda: [str(saved)])
+    installed = "Quill is installed, but this terminal cannot see it yet."
+    message = f"{installed}\nOpen a new terminal and run this there:"
+    legion = f"legion --home '{tmp_path}'"
+    cli = ["--home", str(tmp_path)]
+    assert run([*cli, "account", "signin", agent.id]) == 1
+    assert capsys.readouterr().err == f"Error: {message}\n\n  {legion} account signin {agent.id}\n"
+    assert run([*cli, "run", "--account", agent.id]) == 1
+    assert capsys.readouterr().err == f"Error: {message}\n\n  {legion} run --account {agent.id}\n"
+    if get_tool(agent.tool).overseer is not None:
+        monkeypatch.chdir(repo)
+        assert run([*cli, "--repo", ".", "--guardian", "guardian-a", "--account", agent.id]) == 1
+        assert capsys.readouterr().err.endswith(f"Error: {message}\n\n  {legion} --repo '{repo}' --guardian guardian-a --account {agent.id}\n")
+        request = LaunchRequest(Path(), guardian=GuardianChoice("guardian-a", "explicit"), account=agent.id)
+        with pytest.raises(LaunchRefused) as menu:
+            launch_selected(None, request=request, stores=Stores(tmp_path), owner_command=legion, no_color=True, interactive_page=True)
+        assert str(menu.value) == f"{installed} Open a new terminal, run {legion} there and choose again."
+    else:
+        assert run([*cli, "run", "--account", agent.id, "--", "--example"]) == 1
+        assert capsys.readouterr().err == f"Error: {installed}\nOpen a new terminal and run the same command there.\n"
+        caller = fixture_caller(tmp_path)
+        assert caller is not None
+        assert caller.session_id
+        with pytest.raises(DispatchError) as refused:
+            start(Stores(tmp_path), member_request(repo, worktree, agent), caller)
+        assert str(refused.value) == f"{message}\n\n  {legion} --session {caller.session_id}\n\nThen retry the dispatch."
+        reading = check_account(tmp_path, agent)
+        assert (reading.state, reading.reason) == ("unknown", "open a new terminal")
+        with monkeypatch.context() as patch:
+            patch.setattr(_launchers, "sys", SimpleNamespace(platform="linux"))
+            assert run([*cli, "account", "signin", agent.id]) == 1
+            assert capsys.readouterr().err == f"Error: quill is not installed; run {legion} install\n"
+    (saved / "quill.cmd").unlink()
+    assert run([*cli, "account", "signin", agent.id]) == 1
+    assert "quill is not installed; run legion" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize("page_tool", ["Overseer only"], indirect=True)
