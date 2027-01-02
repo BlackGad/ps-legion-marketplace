@@ -346,7 +346,6 @@ function followDetail(place) {
   const [, owner, page, path] = target, shelf = owner + "/" + page;
   if (page === "artifacts") {
     const slash = path.indexOf("/"), group = slash < 0 ? path : path.slice(0, slash), file = slash < 0 ? "" : path.slice(slash + 1);
-    if (file.includes("/")) return;
     selection = (owner.startsWith("guardian:") ? "" : "project:") + shelf;
     const id = "pack:" + shelf + "/" + group;
     addresses.push({id, source:id});

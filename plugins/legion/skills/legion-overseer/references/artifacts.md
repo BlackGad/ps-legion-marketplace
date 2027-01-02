@@ -14,7 +14,7 @@ Save a report and its evidence, a drawing, a decision, notes or useful links whe
 
 Use `artifacts` in the project's chat for project work. For reports, designs and research without a project or whose project is still unclear, use `scope: guardian`. For each artifact of your own, keep one line in your handoff, or in your Guardian notes when it must outlive the work, with its title, ID and when to open it. Keep the content in the artifact. Pass the call ID as `session` for changes and for the Guardian's own list.
 
-Use `create` with a short title and a description, then `add_file` with an absolute local path or with a descriptive name and text. Put links in a Markdown file with words that say what each link opens. Use `list` for the artifact ID and exact file names. Reuse a tag from `tagsInUse` when it fits. Set `pinned` when the owner asks.
+Use `create` with a short title and a description, then `add_file` with an absolute local path or with a descriptive name and text. Put links in a Markdown file with words that say what each link opens. Use `list` for the artifact ID and exact file names. When files belong in groups, give a name with its folders, such as `drawings/phone/menu.html`, at most three deep. Reuse a tag from `tagsInUse` when it fits. Set `pinned` when the owner asks.
 
 When the owner opens an HTML file in the dashboard, its inline scripts run in a closed frame.
 
@@ -34,7 +34,7 @@ When Legion names a damaged artifact, stop changing it and show the owner the pr
 
 - List the artifact in your own scope with its ID. Keep its folder, file names, title, description, tags and pin.
 - In the project's chat, create a project artifact with the same title, description, tags and pin.
-- Add each file by its absolute path from the source folder. Keep its file name.
+- Add each file by its absolute path from the source folder. Keep its file name; for a file in a folder, give that whole path as `name`.
 - List the new artifact and check that every file is there. If a copy was interrupted, finish the same artifact.
 - Attach the new ID to the project work. If the write is stale, read the work again and reuse the new artifact.
 - Keep your copy when you will reuse it. For a move, delete the source only after the copy is checked and the owner has agreed to remove it.
