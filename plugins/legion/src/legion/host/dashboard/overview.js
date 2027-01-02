@@ -199,6 +199,8 @@ function runPanel(item, parent) {
   if (item.ended) {
     timeline(line, badge, date(item.ended), "past", badgeColor).className = "past " + badgeColor;
     if (item.started) timeline(line, guardianName + " reads the result", "next", "");
+    // A listed run is one that its Guardian has not closed yet.
+    if (item.notice) element("span", element("p", life, item.notice, "run-notice"), guardianName + " reads this next and asks you if there is something to decide.");
   } else if (running && expected) {
     timeline(line, "Expected end", date(Date.parse(item.started || item.requested) + expected * 60000), "");
   }

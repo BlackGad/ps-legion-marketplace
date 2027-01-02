@@ -136,6 +136,10 @@ When both apply, the notice has both sentences, the rules first.
 
 **To check** with a work account: whether the first line shows the forced mode. If it does not, the notice is left out and only refused actions are named.
 
+**Open, for the work on the notice:** Legion reads it from the saved output, which keeps only the last 8 MB. A longer run loses the first line, and with it the organisation's sentence. The reader beside the running member sees every line.
+
+**Allowing a refused action** is not a button. The Guardian says in its question that it is done in the window and, for a task in Limited mode, means Full access for later tasks of the tool too. See [the notice](tools.md#a-notice-from-the-output).
+
 ## Limits of the subscription
 
 **Built.** `agy usage --json` gives a group for each model family with its windows.

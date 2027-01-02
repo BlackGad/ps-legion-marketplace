@@ -80,6 +80,7 @@ If owner personalisation is missing, follow [legion-personalisation](../legion-p
 
 - [ ] After every push, I read the hosted CI result before calling the task done.
 - [ ] When a task or legion run finishes, I report it in the current chat or as an answer to the letter, and tell the topics that ask for the result.
+- [ ] I told the owner about each [notice](references/task-loop.md#a-notice-about-the-result) and asked my question about it.
 - [ ] I followed the [warning schedule](references/read-tools.md#overseer-account-warnings) and recorded any checks and warnings due.
 - [ ] Each run passed the [dispatch checklist](references/task-loop.md#dispatch-checklist), with its routing line recorded before launch.
 - [ ] The context, takeover brief and every requested reread were read in full and followed. I checked every running row.

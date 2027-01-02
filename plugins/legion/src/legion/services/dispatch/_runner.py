@@ -336,6 +336,9 @@ def _settle(
     account = request["account"]
 
     def record(outcome: _exchange.Outcome, stopped: bool, note: Callable[[str], None]) -> bool:
+        # Saved before the run ends, so whoever sees the end also sees the notice.
+        if outcome.notice:
+            _journal.record_notice(home, id, outcome.notice)
         quota = limit_reached_line(account, outcome.reset_at) if outcome.hit else None
         details = ". ".join(part for part in (quota, outcome.failure_reason) if part)
         checkout = _review_checkout(Path(request["worktree"]), launch["commit"]) if row["mode"] == "review" else None

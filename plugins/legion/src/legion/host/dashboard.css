@@ -219,6 +219,8 @@ li { border-left:2px solid var(--frame); padding:0 0 13px 18px; position:relativ
 .run-steps li > .split > :first-child { font-weight:600; color:var(--muted) }
 .run-steps li.past > .split > :first-child { color:var(--detail) }
 .run-steps li.current > .split > :first-child { color:var(--text) }
+.run-notice { margin:14px 0 0!important; padding-left:12px; border-left:3px solid var(--low); color:var(--low) }
+.run-notice span { display:block; color:var(--muted) }
 li.past { border-color:var(--step-line) }
 li:last-child { border-color:transparent; padding-bottom:0 }
 li::before { content:""; position:absolute; left:-7px; top:4px; width:12px; height:12px; border-radius:50%; background:var(--background); border:2px solid var(--step-next); box-sizing:border-box }
