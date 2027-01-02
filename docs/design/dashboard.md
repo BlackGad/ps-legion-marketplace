@@ -407,7 +407,7 @@ Run it again with a different output directory and `--compare <first-directory>`
 
 ## README pictures
 
-Run `tests/python/legion/readme_pictures.py` in the same environment, with the `host` extra, to make the `docs/images/dashboard-*.png` pictures again. It serves the real dashboard over an invented shop and takes them with Node and headless Chrome. The texts beside the pictures are in `README.md`.
+Run `tests/python/legion/readme_pictures.py` in the same environment, with the `host` extra, to make the `docs/images/dashboard-*.png` pictures again. It serves the real dashboard over an invented shop and takes them with Node and headless Chrome. The texts beside the pictures are in `README.md` and `docs/dashboard.md`.
 
 ## Empty and broken
 

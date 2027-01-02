@@ -1,6 +1,8 @@
-# Make the dashboard pictures of the README again, from an invented shop:
+# Make the dashboard pictures of the README and guide again, from an invented shop:
 #   uv run --project plugins/legion --frozen --extra host --group dev python tests/python/legion/readme_pictures.py
-# It needs Node and Chrome. The texts beside the pictures are in README.md.
+# It needs Node and Chrome. The texts beside the pictures are in README.md and docs/dashboard.md.
+import hashlib
+import io
 import json
 import os
 import shutil
@@ -12,7 +14,11 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import replace
-from datetime import datetime, timedelta
+from datetime import (
+    UTC,
+    datetime,
+    timedelta,
+)
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
@@ -29,13 +35,27 @@ from legion.host._dashboard_door import DashboardDoor
 from legion.reports._limits_view import BrowserSubscription, browser_limits
 from legion.services.limits import AccountLimits
 from legion.services.limits._models import LimitRow
-from legion.services.post.letters import OwnerAnswers
+from legion.services.post.letters import (
+    Attachment,
+    Envelope,
+    InboxRow,
+    Letter,
+    Mailbox,
+    Manifest,
+    OwnerAnswers,
+    OwnerInbox,
+    Part,
+    PostError,
+)
 from strategy_fixtures import item, write_json
 
 REPOSITORY = Path(__file__).resolve().parents[3]
 IMAGES = REPOSITORY / "docs/images"
 SCRATCH = REPOSITORY / ".legion/temp/readme-pictures"
 DRAWING_PACK = "20261231-100000-a001"
+PROVIDERS_PACK = "20261229-100000-a002"
+SPEED_PACK = "20261223-100000-a004"
+OPEN_LETTER = "00000000000000000000000000000002"
 # The limits picture shows clock times, so its clock stands still, in local time and in the past.
 LIMITS_NOW = datetime(2026, 12, 1, 16, 45).astimezone()
 
@@ -134,11 +154,217 @@ def artifacts(shop: Path) -> None:
     notes = "# Notes\n\n- The shop does not see card numbers.\n- A refused card keeps the cart.\n"
     pack(shop, DRAWING_PACK, "Checkout drawing", "A card payment, step by step.", {"checkout.svg": drawing(), "notes.md": notes}, pinned=True, tags=["payment"])
     compared = {"report.md": "# Providers\n", "prices.json": "{}\n"}
-    pack(shop, "20261229-100000-a002", "Providers compared", "Fees of three providers.", compared, tags=["payment", "research"])
+    pack(shop, PROVIDERS_PACK, "Providers compared", "Fees of three providers.", compared, tags=["payment", "research"])
     pack(shop, "20261226-100000-a003", "Card form tests", "Findings and their fixes.", {"report.md": "# Report\n"}, tags=["report"])
-    pack(shop, "20261223-100000-a004", "Cart speed report", "Now twice as fast.", {"report.md": "# Report\n", "chart.svg": drawing()}, tags=["report"])
+    pack(shop, SPEED_PACK, "Cart speed report", "Now twice as fast.", {"report.md": "# Report\n", "chart.svg": drawing()}, tags=["report"])
     milestone = shop / f".legion/state/goals/{GOAL}/milestones/{MILESTONE}/milestone.json"
     write_json(milestone, json.loads(read_text(milestone)) | {"artifactIds": [DRAWING_PACK]})
+
+
+def backlog(shop: Path) -> str:
+    now = datetime.now(UTC)
+    folder = shop / ".legion/state/backlog"
+    entries = (
+        (2, "c001", "Offer gift cards", "owner", "Wait until card payments are live.", [PROVIDERS_PACK]),
+        (12, "c002", "Customer wish lists", "owner", "Nice to have after the spring launch.", []),
+        (20, "c003", "Export orders to CSV", "guardian", "Needed before monthly accounting.", []),
+    )
+    first_id = ""
+    for days, suffix, title, origin, reason, artifact_ids in entries:
+        identifier = f"{(now - timedelta(days=days)):%Y%m%d-%H%M%S}-{suffix}"
+        if not first_id:
+            first_id = identifier
+        item: dict[str, object] = {"id": identifier, "title": title, "status": "open", "origin": origin, "reason": reason, "revision": 1}
+        if artifact_ids:
+            item["artifactIds"] = artifact_ids
+        write_json(folder / f"{identifier}.json", item)
+    words = "Customers ask for gift cards every spring. Let them pick a fixed amount and send a code by email.\n"
+    write_text(folder / f"{first_id}.md", f"> {words}")
+    return first_id
+
+
+def documents(shop: Path) -> None:
+    git = shutil.which("git")
+    assert git is not None
+    base = [git, "-C", str(shop), "-c", "core.autocrlf=false", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid"]
+    subprocess.run([*base, "init", "-q"], check=True)
+    files = {
+        "README.md": "# Spring Shop\n\nOnline shop for seasonal goods.\n",
+        "docs/checkout.md": (
+            "# Checkout flow\n\n"
+            "Customers review the cart, enter a card on the provider's hosted form, and receive a receipt email within one minute.\n\n"
+            "## Rules\n\n"
+            "- Card numbers stay with the payment provider.\n"
+            "- A refused card keeps the cart intact.\n"
+            "- Refunds return to the original card.\n"
+        ),
+        "docs/shipping.md": "# Shipping\n\nParcels leave within one business day with a tracking link.\n",
+        "docs/guides/returns.md": "# Returns\n\nCustomers can return unopened items within 30 days.\n",
+    }
+    for name, content in files.items():
+        write_text(shop / name, content)
+    subprocess.run([*base, "add", "--", *files], check=True)
+    subprocess.run([*base, "commit", "-qm", "Add shop docs"], check=True)
+
+
+def history(shop: Path) -> str:
+    now = datetime.now(UTC)
+    folder = shop / ".legion/state/history"
+    today_stamp = (now - timedelta(hours=2)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    yesterday_stamp = (now - timedelta(days=1, hours=3)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    older_stamp = (now - timedelta(days=3, hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    cart_file = f"{(now - timedelta(hours=2)):%Y%m%d-%H%M}-milestone-cart.md"
+    entries = {
+        cart_file: (
+            "---\n"
+            "legion-history: 1\n"
+            'kind: "milestone"\n'
+            'id: "20260501-100100-b00a"\n'
+            'title: "Cart"\n'
+            'outcome: "done"\n'
+            f'closed: "{today_stamp}"\n'
+            f'finished: "{today_stamp}"\n'
+            'result: "Customers add, update and remove items; totals match tax rules."\n'
+            f'artifactIds: ["{SPEED_PACK}"]\n'
+            "---\n\n"
+            "# Cart\n\n"
+            "## Owner's words\n\n"
+            "> Customers collect what they want and see the total with tax and shipping.\n\n"
+            "## Inside\n\n"
+            "#### Task 1: Add and remove items\n\n"
+            "Outcome: done\n\n"
+            "#### Task 2: Keep the cart between visits\n\n"
+            "Outcome: done\n\n"
+            "#### Task 3: Calculate tax and shipping\n\n"
+            "Outcome: done\n"
+        ),
+        f"{(now - timedelta(days=1, hours=3)):%Y%m%d-%H%M}-milestone-catalogue.md": (
+            "---\n"
+            "legion-history: 1\n"
+            'kind: "milestone"\n'
+            'id: "20260501-100100-b000"\n'
+            'title: "Catalogue"\n'
+            'outcome: "done"\n'
+            f'closed: "{yesterday_stamp}"\n'
+            f'finished: "{yesterday_stamp}"\n'
+            'result: "Every product shows its price, photo and stock status."\n'
+            "---\n"
+        ),
+        f"{(now - timedelta(days=3, hours=1)):%Y%m%d-%H%M}-backlog-bank-transfer.md": (
+            "---\n"
+            "legion-history: 1\n"
+            'kind: "backlog"\n'
+            'id: "20260420-100000-c000"\n'
+            'title: "Guest checkout by bank transfer"\n'
+            'outcome: "dropped"\n'
+            f'closed: "{older_stamp}"\n'
+            'reason: "Replaced by card payments for the spring launch."\n'
+            "---\n"
+        ),
+    }
+    for name, content in entries.items():
+        write_text(folder / name, content)
+    return cart_file
+
+
+class ShopInbox:
+    def __init__(self, rows: list[InboxRow], letters: dict[str, Letter], attachments: dict[tuple[str, str], tuple[Part, bytes]]) -> None:
+        self.rows = rows
+        self.letters = letters
+        self.attachments = attachments
+
+    def dashboard_count(self) -> int:
+        return len(self.rows)
+
+    def dashboard_rows(self) -> tuple[list[InboxRow], list[str]]:
+        return self.rows, []
+
+    def letter(self, letter_id: str) -> Letter:
+        if letter_id not in self.letters:
+            raise PostError("Letter not found", code="missing")
+        return self.letters[letter_id]
+
+    def attachment(self, letter_id: str, part_id: str) -> Attachment:
+        if (letter_id, part_id) not in self.attachments:
+            raise PostError("File not found", code="missing")
+        part, payload = self.attachments[(letter_id, part_id)]
+        return Attachment(part=part, stream=io.BytesIO(payload), path=Path(part.display_name))
+
+
+def make_inbox(place: DashboardHome, shop: Path, now: float) -> ShopInbox:
+    receipt_bytes = b"# Order receipt\n\n- Order number and date\n- Items, subtotal, tax and shipping on separate lines\n- Card brand and last four digits\n"
+    receipt_part = Part(
+        part_id="1",
+        display_name="receipt-layout.md",
+        size=len(receipt_bytes),
+        type="text/markdown",
+        digest=hashlib.sha256(receipt_bytes).hexdigest(),
+    )
+    first = place.letters[0]
+    taken = InboxRow(
+        letter_id=OPEN_LETTER,
+        source=Mailbox(guardian="stone"),
+        destination=Mailbox(repository=shop, guardian="river"),
+        first_line="Receipt layout for spring orders",
+        saved_at=now - 2700,
+        state="taken",
+        taken_guardian="river",
+        taken_at=now - 1800,
+        done_at=None,
+        note=None,
+        revision="1" * 16,
+        reason="",
+    )
+    done = InboxRow(
+        letter_id="00000000000000000000000000000003",
+        source=Mailbox(guardian="fern"),
+        destination=Mailbox(repository=shop),
+        first_line="Welcome mail copy approved",
+        saved_at=now - 86400,
+        state="done",
+        taken_guardian="river",
+        taken_at=now - 82800,
+        done_at=now - 43200,
+        note=None,
+        revision="2" * 16,
+        reason="",
+    )
+    rows = [taken, first, done]
+
+    def full(row: InboxRow, sequence: int, text: str, parts: list[Part]) -> Letter:
+        envelope = Envelope(
+            letter_id=row.letter_id,
+            source=row.source,
+            destination=row.destination,
+            first_line=row.first_line,
+            saved_at=row.saved_at,
+            source_name=row.source_name,
+            state=row.state,
+            taken_guardian=row.taken_guardian,
+            taken_at=row.taken_at,
+            done_at=row.done_at,
+            note=row.note,
+            sequence=sequence,
+            source_session="session-1",
+            message_id=f"msg-{sequence}",
+            reply_to=None,
+            reply_session=None,
+            taken_session=None,
+            taken_conversation=None,
+        )
+        return Letter(envelope=envelope, manifest=Manifest(text=text, parts=parts))
+
+    letters = {
+        first.letter_id: full(first, 1, "Can I get an invoice for my company?\n\nWe ordered three bundles for our studio.", []),
+        taken.letter_id: full(
+            taken,
+            2,
+            "Receipt layout for spring orders\n\nPlease check the attached layout before we turn on card payments. Tax and shipping should appear on separate lines.",
+            [receipt_part],
+        ),
+        done.letter_id: full(done, 3, "Welcome mail copy approved\n\nReady to use after the spring launch.", []),
+    }
+    return ShopInbox(rows, letters, {(OPEN_LETTER, "1"): (receipt_part, receipt_bytes)})
 
 
 def sessions(place: DashboardHome, shop: Path, blog: Path, other_process: int) -> None:
@@ -169,7 +395,7 @@ def sessions(place: DashboardHome, shop: Path, blog: Path, other_process: int) -
     place.run("login", "river", shop, "Check the login fix", check, account="claude-a", tool="claude", mode="review", kind="check", minutes=4, launch_id=payment.launch_id)
     place.run("archive", "stone", blog, "Build the archive page", "Readers find old articles.", minutes=21, expected=40, launch_id=archive.launch_id)
     place.letter(shop, "Can I get an invoice for my company?")
-    place.letters[0] = place.letters[0].model_copy(update={"source_name": "Site form", "source": None, "saved_at": now - 7200})
+    place.letters[0] = place.letters[0].model_copy(update={"source_name": "Site form", "source": None, "saved_at": now - 7200, "reason": "Waiting 2 hours"})
 
 
 def limits() -> list[BrowserSubscription]:
@@ -190,11 +416,22 @@ def limits() -> list[BrowserSubscription]:
 
 
 @contextmanager
-def served(place: DashboardHome):
-    workers = [ThreadPoolExecutor(1) for _ in range(3)]
+def served(place: DashboardHome, shop_inbox: ShopInbox):
+    workers = [ThreadPoolExecutor(1) for _ in range(4)]
     # No question has a sent answer yet, so the page offers the answer buttons.
     answers = cast(OwnerAnswers, SimpleNamespace(sent=lambda _: {}))
-    door = DashboardDoor(place.stores, place.inbox, workers[0], time.monotonic, limits_worker=workers[1], file_worker=workers[2], answers=answers)
+    inbox = cast(OwnerInbox, shop_inbox)
+    door = DashboardDoor(
+        place.stores,
+        place.inbox,
+        workers[0],
+        time.monotonic,
+        limits_worker=workers[1],
+        file_worker=workers[2],
+        post_worker=workers[3],
+        inbox=lambda: inbox,
+        answers=answers,
+    )
     door.read_limits = limits  # Invented numbers: no account is asked.
     app = FastAPI()
     door.mount(app)
@@ -215,7 +452,7 @@ def main() -> int:
     if chrome is None or shutil.which("node") is None:
         print("failed: Chrome and Node are required.")
         return 1
-    print("Building the invented shop and taking six pictures.", flush=True)
+    print("Building the invented shop and taking eleven pictures.", flush=True)
     SCRATCH.mkdir(parents=True, exist_ok=True)
     real_environment = dict(os.environ)  # For the browser; it gets its own scratch profile.
     with TemporaryDirectory(dir=SCRATCH, ignore_cleanup_errors=True) as folder:
@@ -229,11 +466,15 @@ def main() -> int:
         shop, blog = place.project("shop"), place.project("blog")
         goals(shop)
         artifacts(shop)
+        backlog_id = backlog(shop)
+        documents(shop)
+        history_file = history(shop)
         # A second live session needs a process of its own.
         other = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(900)"])
         try:
             sessions(place, shop, blog, other.pid)
-            with served(place) as url:
+            shop_inbox = make_inbox(place, shop, time.time())
+            with served(place, shop_inbox) as url:
                 job = {
                     "chrome": chrome,
                     "url": url,
@@ -242,6 +483,9 @@ def main() -> int:
                     "project": repo_key(shop),
                     "goal": GOAL,
                     "drawing": DRAWING_PACK,
+                    "letter": OPEN_LETTER,
+                    "backlog": backlog_id,
+                    "history": history_file,
                     "limitsNow": int(LIMITS_NOW.timestamp() * 1000),
                 }
                 write_json(root / "job.json", job)
@@ -250,7 +494,7 @@ def main() -> int:
         finally:
             other.kill()
             other.wait(timeout=30)
-    print(f"done: six pictures in {IMAGES.relative_to(REPOSITORY).as_posix()}" if code == 0 else "failed: see the message above.")
+    print(f"done: eleven pictures in {IMAGES.relative_to(REPOSITORY).as_posix()}" if code == 0 else "failed: see the message above.")
     return code
 
 
