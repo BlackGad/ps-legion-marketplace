@@ -169,7 +169,7 @@ def read_usage(config: str, deadline: float, renewal_command: str | Sequence[str
     except subprocess.TimeoutExpired:
         return {"error": "check timed out"}
     except FileNotFoundError:
-        return {"error": "not signed in"}
+        return {"error": "no subscription sign-in found"}
     except (OSError, RecursionError, ValueError):
         return {"error": "account identity unavailable"}
     scopes = login.get("scopes")
@@ -252,7 +252,7 @@ def _usage(data: dict[str, object]) -> dict[str, object]:
             "no limit readout",
             "unreadable reply",
             "tool missing",
-            "not signed in",
+            "no subscription sign-in found",
         ):
             raise ProbeError(reason)
         raise ProbeError("unreadable reply")

@@ -22,7 +22,7 @@ These values describe [tool.json](../../plugins/legion/skills/legion-agy/tool.js
 | Folder by argument | `"configArgument": "--gemini_dir={folder}"` | Legion supports the field. The Antigravity skill has yet to declare it. [Own folder](#own-folder-shared-sign-in) |
 | One sign-in for the computer | `"sharedSignin": true` | **Built.** [Shared sign-in](#own-folder-shared-sign-in) |
 | Manual sign-out guidance | `sharedSigninHint` | **Built.** Type `/logout` in the CLI window. The app and editor extensions share the sign-in. |
-| Sign-out | `"signoutArgs": ["logout"]` | [Another Google account](#another-google-account) |
+| Sign-out | `"signoutArgs": ["logout"]` | Legion supports the field. The Antigravity skill has yet to declare it. [Another Google account](#another-google-account) |
 | Sign-in steps | `"signinHint": ["Sign in in the browser, if it opens.", "Choose a plan, if it asks.", "Answer its first questions.", "Type /quit to come back."]` | Legion supports the field. The Antigravity skill has yet to declare it. [First sign-in](#first-sign-in) |
 | Notice about a result | `OutputStream.notice` in `stream.py`, named by `OUTPUT_STREAM` in `limits.py` | [Honest results](#honest-results) |
 | Install | `install.windows` with `wingetId` `Google.AntigravityCLI` and Google's `install.ps1`. `install.macos` and `install.linux` use Google's `install.sh` | **Built.** [Installing](#installing) |
