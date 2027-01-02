@@ -637,8 +637,8 @@ function drawLimits(place, scroll = place.querySelector(".ab[aria-expanded=true]
   }
   const fold = folding(place, "limits", "Limits", ...lowestLimit(subscriptions ?? []));
   const card = element("section", fold, null, "limits");
-  const heading = folded ? element("h2", card, "Limits") : sectionHeading(card, "Limits");
-  element("span", folded ? card : heading, quotaStatus(), "quiet quota-status");
+  sectionHeading(card, "Limits");
+  element("span", card, quotaStatus(), "quiet quota-status");
   const boxes = element("div", card, null, "lims");
   let opened;
   for (const subscription of subscriptions || []) {

@@ -890,7 +890,8 @@ dialog .why { font-size:15px; line-height:1.55; margin:12px 0 0; white-space:pre
   main .opens:has(> [aria-expanded="true"])::before, main .opens:has(> [aria-expanded="true"]) + .opens::before { opacity:0 }
   main .opens > .opens-head { display:flex; align-items:center; gap:14px; width:100%; margin:0; padding:9px var(--open-row-inset) }
   main .opens > .opens-body { padding:0 var(--open-row-inset) 14px }
-  main .opens > :is(button.opens-head,button.story-toggle)[aria-expanded="true"]:active { background:transparent }
+  main .opens > :is(button.opens-head,button.story-toggle)[aria-expanded="true"] { background:transparent }
+  main .opens > button.r[aria-expanded="true"] .opens-title { color:var(--text) }
   main .opens > button.story-toggle { border-radius:8px }
   @media (hover:hover) {
     main .opens > button.opens-head[aria-expanded="false"]:hover { background:var(--open-row-hover) }
@@ -931,7 +932,7 @@ main .overview .story-toggle { position:absolute; inset:0; margin:0; padding:0; 
   .overview section > .section-heading::after {
     content:""; flex:1; height:1px; background:linear-gradient(90deg,var(--row-line),transparent)
   }
-  .overview .ask > .section-heading::after { content:none }
+  .overview :is(.ask,.limits) > .section-heading::after { content:none }
   .overview-side, .inbox-section .letter-from { display:flex; align-items:center; gap:10px; color:var(--muted); font-size:13px }
   .inbox-section .letter-wait { min-width:52px; text-align:right }
   .phone-need-project { display:none !important }
@@ -966,14 +967,19 @@ main .overview .story-toggle { position:absolute; inset:0; margin:0; padding:0; 
   .overview .run-inline .gu { display:none }
   .overview .run-inline .tm { flex:0 0 64px }
   .overview .run-inline .purpose, .overview .run-inline .run-account { display:none }
-  .overview .run-inline .task-head { display:flex; gap:8px; flex-wrap:wrap; padding:0; color:var(--detail); font-size:13px }
+  .overview .run-inline .task-head { display:flex; gap:8px; flex-wrap:wrap; padding:0; color:var(--text); font-size:13px; font-weight:400 }
+  .overview .run-inline .task-head svg { display:none }
   .overview .run-inline .task-head > span + span::before { content:"· "; color:var(--quiet) }
+  .overview .run-inline .run-given-by { font-weight:400 }
   .overview .run-inline .new { padding:0 }
-  .overview .run-inline .new .part { padding:0; border:0 }
+  .overview .run-inline .new .part { margin-top:10px; padding:0; border:0 }
   .overview .run-inline .bar { max-width:520px }
   .overview .run-steps { display:flex; flex-wrap:wrap; gap:12px 34px; margin:12px 0 0; padding:0; list-style:none }
+  .overview .run-steps li { border:0; padding:0 }
+  .overview .run-steps li::before { content:none }
   .overview .run-steps .split { display:block }
-  .overview .run-steps .split > :first-child { display:block; font-size:13px; color:var(--muted) }
+  .overview .run-steps .split > :first-child { display:block; font-size:13px; color:var(--muted); font-weight:400 }
+  .overview .run-steps .split .state { color:var(--text) }
   .overview .run-late-step .split > :is(:first-child,.state) { color:#D9B26A }
   .overview .overview-away { width:100%; margin:14px 0 0; padding:9px 6px; border-top:1px solid #2F4A6B; border-radius:0 0 8px 8px }
   .overview .related-runs { margin-top:14px }
