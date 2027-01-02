@@ -18,10 +18,12 @@ from legion.services.post._mailbox import Mailbox
 from legion.services.post._order_rights import OrderRights
 from legion.services.post._owner_answers import OwnerAnswers
 from legion.services.post._owner_inbox import OwnerInbox
-from legion.services.post._pack_files import PackFiles
+from legion.services.post._pack_files import PLANNED_FOLDER, PackFiles
+from legion.services.post._planned_letters import PlannedLetters
 from legion.services.post._program_keys import ProgramKeys
 from legion.services.post._queue import Queue
 from legion.services.post._reactions import Reactions
+from legion.services.post._reader import Reader
 from legion.services.post._receipts import Receipts
 from legion.services.post._topic_post import TopicPost
 from legion.services.post._topics import Topics
@@ -34,6 +36,7 @@ CLEAN_BATCH = 200
 class PostServices:
     index: MailIndex
     letters: Letters
+    planned: PlannedLetters
     inbox: OwnerInbox
     topics: Topics
     channels: Channels
@@ -59,6 +62,7 @@ def open_post(
     guardian_exists: Callable[[str], bool],
     repository_root: Callable[[Path], Path],
     letter_notice: LetterNotice,
+    planned_notice: Callable[[Mailbox, Reader], bool],
     answer_notice: Callable[[Mailbox, str], bool],
     entries_ready: Callable[[str], None],
     messages_per_minute: int,
@@ -66,22 +70,33 @@ def open_post(
 ) -> Iterator[PostServices]:
     try:
         files = PackFiles(home)
-        index = MailIndex(files.index(), Receipts(clock), session_exists, partial(finished_letter_days, home), packs=PackFiles.packs(files.root))
+        index = MailIndex(files.index(), Receipts(clock), session_exists, partial(finished_letter_days, home), packs=PackFiles.packs(files.root), planned_ids=partial(PackFiles.planned_ids, home))
         files.recover(index.letter_ids())
+        planned_files = PackFiles(home, PLANNED_FOLDER)
+        planned_files.recover()
         entries = Entries(entries_ready)
         topics = Topics(index, clock, guardian_exists, repository_root, entries)
         queue = Queue(index, files, topics, clock, entries)
         history = History(index, topics, queue, clock, entries, files)
+        letters = Letters(index, files, Reactions(index, topics, clock, entries), clock)
+        planned = PlannedLetters(planned_files, index, letters, clock, planned_notice, known, repository_root)
 
-        def maintain() -> None:
+        def clean() -> None:
             if index.available:
                 files.retry_released(CLEAN_BATCH)
                 queue.maintain()
                 files.release(index.clean(CLEAN_BATCH))
 
+        def maintain() -> None:
+            if index.available:
+                planned_files.retry_released(CLEAN_BATCH)
+                planned.send_due()
+                clean()
+
         services = PostServices(
             index=index,
-            letters=Letters(index, files, Reactions(index, topics, clock, entries), clock),
+            letters=letters,
+            planned=planned,
             inbox=OwnerInbox(index, files, queue, known, activity, clock),
             topics=topics,
             channels=Channels(index, topics, clock, entries),
@@ -95,7 +110,7 @@ def open_post(
             channel=ChannelMailbox(index, files, topics, clock, letter_notice, messages_per_minute=messages_per_minute, waiting_per_topic=waiting_per_topic),
             maintain=maintain,
         )
-        maintain()
+        clean()
     except OSError as error:
         raise storage_error(error) from None
     try:

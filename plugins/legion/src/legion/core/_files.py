@@ -1,4 +1,5 @@
 # How Legion reads, writes, deletes and moves files. A failure is the real OSError with its path.
+import ctypes
 import os
 import stat
 import tempfile
@@ -73,7 +74,18 @@ def delete_folder(path: Path) -> None:
     when_free(path.rmdir)
 
 
-def move(source: Path, destination: Path) -> Path:
+def move(source: Path, destination: Path, *, write_through: bool = False) -> Path:
+    if os.name == "nt" and write_through:
+        move_file = ctypes.WinDLL("kernel32", use_last_error=True).MoveFileExW
+        move_file.argtypes = [ctypes.c_wchar_p, ctypes.c_wchar_p, ctypes.c_uint32]
+        move_file.restype = ctypes.c_int
+
+        def move_on_disk() -> Path:
+            if not move_file(str(source), str(destination), 0x8):  # MOVEFILE_WRITE_THROUGH
+                raise ctypes.WinError(ctypes.get_last_error())
+            return destination
+
+        return when_free(move_on_disk)
     return when_free(lambda: source.rename(destination))
 
 

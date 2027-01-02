@@ -7,6 +7,7 @@ from legion.core._text import safe_text
 from legion.services.post._error import PostError
 from legion.services.post._mailbox import Mailbox
 from legion.services.post._pack_files import POST_FOLDER, PackFiles
+from legion.services.post._receipts import Receipts
 from legion.services.post._store_format import STORE_FORMAT
 
 FORMAT_CHANGE = "This update stores letters in a new way."
@@ -84,8 +85,11 @@ def check_store_format(home: Path, formats: set[int]) -> str | None:
             if db.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
                 raise ValueError("Post index failed its check")
             summary = StoreSummary.read(db, version, packs=PackFiles.packs(index.parent))
+            pending_plans = Receipts.pending_plans(db, PackFiles.planned_ids(home))
     except (OSError, ValueError, sqlite3.Error):
         raise store_recovery(folder) from None
+    if pending_plans:
+        raise PostError(f"{FORMAT_CHANGE} Let the service finish sending planned letters, then run the update again.", code="conflict")
     if summary is None:
         return None
     if summary.has_pending:

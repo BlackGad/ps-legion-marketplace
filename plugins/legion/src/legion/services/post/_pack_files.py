@@ -20,13 +20,14 @@ from legion.services.post._manifest import Manifest
 from legion.services.post._part import Attachment, Part
 
 POST_FOLDER = SERVICE_FOLDER / "post"
+PLANNED_FOLDER = SERVICE_FOLDER / "planned"
 _INDEX_NAME = "index.sqlite3"
 _MANIFEST = "manifest.json"
-_PACK_FOLDER = re.compile(r"(?:stage|pack)-[0-9a-f]{32}")
+_PACK_FOLDER = re.compile(r"(?:stage|pack|retired)-[0-9a-f]{32}")
 
 
-def _root(home: Path) -> Path:
-    lexical = full_path(home) / POST_FOLDER
+def _root(home: Path, place: Path = POST_FOLDER) -> Path:
+    lexical = full_path(home) / place
     if not owner_path_safe(lexical, Path(lexical.anchor)):
         raise PostError("Post storage path contains a link", code="unavailable")
     return resolve_directory(lexical)
@@ -47,19 +48,22 @@ def _regular(path: Path) -> bool:
 
 
 class PackFiles:
-    def __init__(self, home: Path) -> None:
-        self.root = _root(home)
+    def __init__(self, home: Path, place: Path = POST_FOLDER) -> None:
+        self.root = _root(home, place)
         # Deleted letters whose files another program still holds open, oldest try first.
         self._held: dict[str, None] = {}
         self.root.mkdir(mode=0o700, parents=True, exist_ok=True)
+        _sync_directory(self.root.parent)
         if os.name != "nt":
             info = self.root.stat()
             if info.st_uid != os.geteuid() or info.st_mode & 0o077:
                 raise PostError("Post storage must be private to its owner", code="unavailable")
 
-    def recover(self, indexed: set[str]) -> None:
+    def recover(self, indexed: set[str] | None = None) -> None:
         for folder in self.root.iterdir():
-            if _PACK_FOLDER.fullmatch(folder.name) and (folder.name.startswith("stage-") or folder.name[5:] not in indexed):
+            if not _PACK_FOLDER.fullmatch(folder.name):
+                continue
+            if not folder.name.startswith("pack-") or (indexed is not None and folder.name[5:] not in indexed):
                 with suppress(OSError):
                     self._remove(folder)
 
@@ -98,6 +102,13 @@ class PackFiles:
     def packs(root: Path) -> set[str]:
         return {entry.name.removeprefix("pack-") for entry in root.iterdir() if entry.name.startswith("pack-")}
 
+    @staticmethod
+    def planned_ids(home: Path) -> set[str]:
+        try:
+            return PackFiles.packs(_root(home, PLANNED_FOLDER))
+        except FileNotFoundError:
+            return set()
+
     @contextmanager
     def stage(self, letter_id: str, manifest: bytes) -> Iterator[Path]:
         folder = self.root / f"stage-{letter_id}"
@@ -112,18 +123,27 @@ class PackFiles:
             with suppress(OSError):
                 self._remove(folder)
 
-    def publish(self, stage: Path, letter_id: str) -> None:
+    def publish(self, stage: Path, letter_id: str, *, write_through: bool = False) -> None:
         _sync_directory(stage)
-        _files.move(stage, self.root / f"pack-{letter_id}")
+        _files.move(stage, self.root / f"pack-{letter_id}", write_through=write_through)
         _sync_directory(self.root)
 
-    def manifest(self, letter_id: str, digest: str) -> Manifest:
+    def retire(self, letter_id: str) -> None:
+        retired = self.root / f"retired-{letter_id}"
+        _files.move(self.root / f"pack-{letter_id}", retired, write_through=True)
+        _sync_directory(self.root)
+        self._release(retired.name)
+
+    def manifest_data(self, letter_id: str) -> bytes:
         folder = self.root / f"pack-{letter_id}"
         path = folder / _MANIFEST
+        if is_reparse(folder) or not _regular(path):
+            raise OSError
+        return _files.read_bytes(path)
+
+    def manifest(self, letter_id: str, digest: str) -> Manifest:
         try:
-            if is_reparse(folder) or not _regular(path):
-                raise OSError
-            data = _files.read_bytes(path)
+            data = self.manifest_data(letter_id)
             if hashlib.sha256(data).hexdigest() != digest:
                 raise ValueError
             return Manifest.model_validate_json(data)
@@ -148,15 +168,18 @@ class PackFiles:
 
     def release(self, letter_ids: Iterable[str]) -> None:
         for letter_id in letter_ids:
-            try:
-                self._remove(self.root / f"pack-{letter_id}")
-            except (OSError, PostError):
-                self._held[letter_id] = None
+            self._release(f"pack-{letter_id}")
+
+    def _release(self, folder: str) -> None:
+        try:
+            self._remove(self.root / folder)
+        except OSError:
+            self._held[folder] = None
 
     def retry_released(self, limit: int) -> None:
-        for letter_id in list(self._held)[:limit]:
-            self._held.pop(letter_id, None)
-            self.release([letter_id])
+        for folder in list(self._held)[:limit]:
+            self._held.pop(folder, None)
+            self._release(folder)
 
     def _remove(self, folder: Path) -> None:
         with suppress(FileNotFoundError):

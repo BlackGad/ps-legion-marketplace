@@ -35,6 +35,11 @@ _PROOF = "legion-proof"
 _PROOF_TEXT = "Legion proves that letters work."
 
 
+def check_message_id(message_id: str) -> None:
+    if not message_id.strip() or len(message_id) > 256 or not message_id.isprintable():
+        raise PostError("Post needs a valid message ID")
+
+
 def _conflict(row: sqlite3.Row) -> PostError:
     if row["state"] == "taken":
         holder = f"{row['taken_guardian']}, session {row['taken_session']}"
@@ -51,15 +56,14 @@ class Letters:
     _clock: Callable[[], float]
 
     @contextmanager
-    def upload(self, reader: Reader, destination: Mailbox, message_id: str, manifest: Manifest, *, reply_to: str | None = None) -> Iterator[Upload]:
-        if not message_id.strip() or len(message_id) > 256 or not message_id.isprintable():
-            raise PostError("Post needs a valid message ID")
+    def upload(self, reader: Reader, destination: Mailbox, message_id: str, manifest: Manifest, *, reply_to: str | None = None, planned: bool = False) -> Iterator[Upload]:
+        check_message_id(message_id)
         if destination.repository is not None:
             with suppress(OSError, RuntimeError, ValueError):
                 destination = destination.model_copy(update={"repository": resolve_directory(destination.repository)})
         prepared = PackManifest.prepare(manifest)
         content = fingerprint(destination.model_dump_json(), reply_to, prepared.digest)
-        if repeated := self._index.repeat(reader.guardian, message_id, content):
+        if not planned and (repeated := self._index.repeat(reader.guardian, message_id, content)):
             upload = Upload(None, prepared.manifest)
             yield upload
             upload.complete()
@@ -79,9 +83,9 @@ class Letters:
             upload = pack.upload
             yield upload
             upload.complete()
-            self._files.publish(pack.folder, pack.id)
+            self._files.publish(pack.folder, pack.id, write_through=planned)
             try:
-                upload.letter_id = self._index.accept(pack.id, reader, destination, message_id, reply_to, manifest.first_line, pack.digest, manifest.size, self._clock(), content)
+                upload.letter_id = self._index.accept(pack.id, reader, destination, message_id, reply_to, manifest.first_line, pack.digest, manifest.size, self._clock(), content, planned=planned)
             except PostError as error:
                 # An uncertain commit leaves the pack for startup recovery.
                 if error.code in {"conflict", "missing"}:

@@ -21,6 +21,10 @@ class Upload:
         self.accepted = False
         self.reply_session: str | None = None
 
+    @property
+    def current_part(self) -> Part | None:
+        return self._part
+
     def start(self, part_id: str) -> None:
         index = self._remaining.pop(part_id, None)
         if index is None or self._part is not None:
