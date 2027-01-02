@@ -59,7 +59,7 @@ class StatusPage:
             columns = [*group.columns, ""] if group.columns else []
             groups.append(ActionGroup(rows, group.title, columns=columns, empty=group.empty, compact_columns=[0, len(columns) - 2, len(columns) - 1] if columns else []))
             if group.title == "Accounts":
-                groups.append(ActionGroup([Action("add-account", Cell("Add an account", mark="add", role="add"), self._add_account, enter="Open")]))
+                groups.append(ActionGroup([Action("add-account", Cell("Add an account", mark="add", role="add"), self._add_account, enter="Open", default_focus=False)]))
         return Page(View([Section(status_title(report))]), groups, color=self.color)
 
     def _add_account(self) -> str:

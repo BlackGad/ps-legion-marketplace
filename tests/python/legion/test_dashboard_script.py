@@ -1109,6 +1109,7 @@ def chrome_page(tmp_path: Path, page: Path | str, size: str, **opening: str) -> 
 
 def letters_in_chrome(tmp_path: Path, check: str, width: int = 390) -> str:
     home = DashboardHome(tmp_path)
+    home.guardian("River")
     home.letter(home.project("shop"), "A long letter")
     reading = token_read(home)
     letter = reading["data"]["letters"][0]
@@ -1125,6 +1126,7 @@ def letters_in_chrome(tmp_path: Path, check: str, width: int = 390) -> str:
 const fixture = READING;
 const wholeText = WHOLE_LETTER;
 const files = [FIXTURE_FILE];
+let keep, finishKeep, keepPosts = 0;
 localStorage.setItem("legion-dashboard-folds", JSON.stringify({"all|inbox":true}));
 let refusedPath, finishDownload, downloadRequested = false;
 let stallDownload = false;
@@ -1146,7 +1148,15 @@ window.fetch = async (path, options) => {
     }
     return Response.json({detail:"This file is not readable text."}, {status:415});
   }
-  return Response.json(path.includes("/letter?") ? {text:wholeText, files} :
+  if (path.endsWith("/keep")) {
+    if (JSON.parse(options.body).id !== fixture.data.letters[0].id) throw new Error("Wrong letter ID");
+    if (options.signal) throw new Error("Saving a letter uses the regular request timeout");
+    keepPosts++;
+    await new Promise(done => { finishKeep = done; });
+    keep.saved = true;
+    return new Response(null, {status:204});
+  }
+  return Response.json(path.includes("/letter?") ? {text:wholeText, files, keep:keep && {...keep}} :
     path.endsWith("/limits") ? {subscriptions:[]} : fixture);
 };
 </script>
@@ -1158,9 +1168,9 @@ window.fetch = async (path, options) => {
 <script>
 {
 const expect = (ok, words) => { if (!ok) throw new Error(words); };
-const waitFor = async ready => {
+const waitFor = async (ready, words = "The page did not reach the expected state") => {
   for (let n = 0; n < 3000 && !ready(); n++) await new Promise(done => setTimeout(done, 10));
-  expect(ready(), "The page did not reach the expected state");
+  expect(ready(), words);
 };
 const signInAgain = async () => {
   $("#token").value = "sample";
@@ -1305,6 +1315,64 @@ fixture.display.letters = {rows:[...rows].slice(1)};
 fixture.data.letters = [];
 await read();
 expect(!$(".list-preview") && $("#notice").textContent.includes("A long letter"), "A gone letter did not close with its title");
+"""
+    assert 'data-result="passed"' in letters_in_chrome(tmp_path, check, width)
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("width", [1400, 390])
+def test_letter_save_row_in_chrome(tmp_path: Path, width: int) -> None:
+    check = """
+keep = {address:"guardian:river/artifacts/20270101-000000-1234", where:"with River", saved:false};
+openLetter();
+await waitFor(() => $(".file-button"), "The letter did not open");
+expect(!$(".save-row"), "A read token has a save row");
+fixture.token.right = "read and answer";
+await read();
+await waitFor(() => $(".save-row"), "The answer right did not reveal Save");
+const save = $(".save-row");
+expect(save.querySelector("b").textContent === "Save as artifact", "Wrong save label");
+expect(save.querySelector("small").textContent === "Stays with River when this letter goes away.", "Wrong home");
+expect(save.closest(".letter-acts") && $(".file-button").compareDocumentPosition(save) & Node.DOCUMENT_POSITION_FOLLOWING, "Save precedes the files");
+expect(save.getBoundingClientRect().height >= 44, "Save target is too small");
+$(".file-button").click();
+await waitFor(() => $(".file-download"), "The attachment did not open");
+if (narrow()) {
+  expect(!$(".save-row"), "Save appears in a phone file");
+  $("#phone-control").click();
+} else {
+  $(".list-larger").click();
+  expect(!$(".save-row").getBoundingClientRect().height, "Save appears in Large view");
+  leaveLarge();
+}
+$(".save-row").click();
+await waitFor(() => finishKeep && $(".save-row").disabled, "Save did not stay pressed while copying");
+expect(getComputedStyle($(".save-row")).opacity !== "1", "The pressed row looks idle");
+$(".save-row").click();
+finishKeep();
+await waitFor(() => $(".save-row b")?.textContent === "Open the artifact", "Saving did not reveal Open");
+expect($(".save-row small").textContent === "Saved with River.", "Wrong saved state");
+keep.saved = false;
+await read();
+await waitFor(() => $(".save-row b")?.textContent === "Save as artifact", "Deleting the artifact did not restore Save");
+$(".save-row").click();
+await waitFor(() => keepPosts === 2);
+finishKeep();
+await waitFor(() => $(".save-row b")?.textContent === "Open the artifact", "Saving again did not reveal Open");
+fixture.display.artifacts = {owner:"guardian:river", rows:[{id:"pack:" + keep.address, title:"A long letter", address:keep.address, tags:["all"], files:[]}],
+  filters:[{id:"all", label:"All", count:1}]};
+fixture.token.right = "read";
+await read();
+expect($(".save-row b")?.textContent === "Open the artifact", "A read token cannot see the saved copy");
+$(".save-row").click();
+await waitFor(() => $(".list-preview h2")?.textContent === "A long letter" && !$(".save-row"), "Open did not show the artifact");
+expect(selection === "guardian:river/artifacts", "The link opened the wrong shelf");
+expect(keepPosts === 2, "Opening the artifact wrote again");
+$(narrow() ? "#phone-control" : '[data-id="close-preview"]').click();
+await waitFor(() => $(".save-row b")?.textContent === "Open the artifact", "Closing did not return to the letter");
+keep.saved = false;
+await read();
+await waitFor(() => !$(".save-row"), "A read token still has a row after the artifact was removed");
 """
     assert 'data-result="passed"' in letters_in_chrome(tmp_path, check, width)
 
