@@ -8,6 +8,7 @@ from legion.services.post._error import PostError
 
 # How long Post recognises a repeat, tries to send, keeps results of sending and keeps receipts.
 RECEIPT_SECONDS = 3 * 24 * 60 * 60
+PLANNED_SOURCE = ":planned"  # Outside the set of Guardian names.
 
 type ReceiptKind = Literal["letter", "topic", "channel"]
 
@@ -56,8 +57,26 @@ class Receipts:
     def count_since(db: sqlite3.Connection, kind: ReceiptKind, source: str, since: float) -> int:
         return db.execute("SELECT count(*) FROM receipts WHERE kind = ? AND source = ? AND saved_at > ?", [kind, source, since]).fetchone()[0]
 
-    def prune(self, db: sqlite3.Connection, limit: int) -> None:
+    @staticmethod
+    def pending_plans(db: sqlite3.Connection, plans: set[str] | None) -> bool:
+        if not plans or not db.execute("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'receipts'").fetchone():
+            return False
+        return (
+            db.execute(
+                "SELECT 1 FROM receipts WHERE kind = 'letter' AND source = ? AND message_id IN (SELECT value FROM json_each(?)) LIMIT 1",
+                [PLANNED_SOURCE, json.dumps(sorted(plans))],
+            ).fetchone()
+            is not None
+        )
+
+    def prune(self, db: sqlite3.Connection, limit: int, plans: set[str] | None) -> None:
+        # If we cannot list the planned store, preserve its receipts.
+        live = None if plans is None else json.dumps(sorted(plans))
         db.execute(
-            "DELETE FROM receipts WHERE rowid IN (SELECT rowid FROM receipts WHERE saved_at <= ? LIMIT ?)",
-            [self.clock() - RECEIPT_SECONDS, limit],
+            """DELETE FROM receipts WHERE rowid IN (
+                   SELECT rowid FROM receipts WHERE saved_at <= ?
+                   AND NOT (kind = 'letter' AND source = ? AND (? IS NULL OR message_id IN (SELECT value FROM json_each(?))))
+                   LIMIT ?
+               )""",
+            [self.clock() - RECEIPT_SECONDS, PLANNED_SOURCE, live, live, limit],
         )

@@ -29,7 +29,12 @@ from legion.services.post.channels import (
     Topic,
     TopicChange,
 )
-from legion.services.post.letters import Mailbox, PostServices, open_post
+from legion.services.post.letters import (
+    Mailbox,
+    PostServices,
+    Reader,
+    open_post,
+)
 from legion.services.repository._repository import PROJECT_FILE
 from legion.services.sessions._launch_session import open_chat_launch
 from legion.services.sessions._session import Session
@@ -65,6 +70,7 @@ def open_test_post(
     guardian_exists: Callable[[str], bool] = lambda _: True,
     repository_root: Callable[[Path], Path] = resolve_directory,
     letter_notice: Callable[[Mailbox, str, str | None], bool] = lambda *_: True,
+    planned_notice: Callable[[Mailbox, Reader], bool] = lambda *_: True,
     answer_notice: Callable[[Mailbox, str], bool] = lambda *_: True,
     entries_ready: Callable[[str], None] = lambda _: None,
     messages_per_minute: int = 60,
@@ -80,6 +86,7 @@ def open_test_post(
         guardian_exists=guardian_exists,
         repository_root=repository_root,
         letter_notice=letter_notice,
+        planned_notice=planned_notice,
         answer_notice=answer_notice,
         entries_ready=entries_ready,
         messages_per_minute=messages_per_minute,

@@ -28,6 +28,8 @@ from legion.services.post._owner_answers import OwnerAnswers
 from legion.services.post._owner_inbox import OwnerInbox, finished_matches
 from legion.services.post._pack_files import POST_FOLDER
 from legion.services.post._part import PART_ID, Attachment, Part
+from legion.services.post._planned_letter import PlannedLetter
+from legion.services.post._planned_letters import PlannedLetters
 from legion.services.post._post_services import PostServices, open_post
 from legion.services.post._reader import Reader
 from legion.services.post._store_format import (
@@ -73,6 +75,8 @@ __all__ = [
     "METADATA_LIMIT",
     "parse_format",
     "Part",
+    "PlannedLetter",
+    "PlannedLetters",
     "POST_FOLDER",
     "PostCode",
     "PostData",

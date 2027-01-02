@@ -122,6 +122,8 @@ def open_app(
         DocsDoor(stores.home).mount(app)
 
         def stop_events() -> None:
+            if post is not None:
+                post.stop_maintenance()
             dashboard.stop_limits()
             events.stop()
 
@@ -148,7 +150,7 @@ def open_app(
 
         @app.post("/stop", status_code=204, response_class=Response, include_in_schema=False)
         async def shutdown() -> Response:
-            dashboard.stop_limits()
+            stop_events()
             stop()
             return Response(status_code=204)
 
@@ -176,7 +178,7 @@ def open_app(
                 return SkillRunner(services.channels, services.channel, services.queue, services.delivery, channel, library, storage, environment, answer, work, file_work, events.change)
 
             skills = SkillChannels(services.channels, work, replies, library, storage, environment, start_runner, clock)
-            maintenance = PostMaintenance(work, services.maintain, events, replies, skills)
+            maintenance = PostMaintenance(work, services.maintain, services.stop_maintenance, events, replies, skills)
             app.router.lifespan_context = maintenance.lifespan
             app.add_middleware(LocalGuard, state=state, programs=programs, dashboard=dashboard)
             app.add_exception_handler(post_letters.PostError, refused)

@@ -67,6 +67,7 @@ def build_container(home: Path) -> DI:
             guardian_exists=lambda guardian: stores.guardians.guardian_profile(guardian).is_file(),
             repository_root=partial(repository_root, home=home),
             letter_notice=notices.start,
+            planned_notice=notices.planned,
             answer_notice=notices.answer,
             entries_ready=events.signal,
             messages_per_minute=60,

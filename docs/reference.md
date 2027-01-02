@@ -113,6 +113,8 @@ A plugin update in your coding tool changes the skills. Run `legion update` to u
 
 Install and update check the letter store before asking and again before replacing the command. If a new format needs an empty queue, finish or delete open letters and waiting messages in **legion > Inbox > Show all letters**, then run the update again. If Post cannot open the store, install the Legion version that wrote it, or stop the service and move the Post folder named in the error. Moving the folder gives up its letters. When a check detects a format change that can proceed, it lists any channels and own programs to reconnect after Post starts fresh. Stop the old keys of those skill channels at their providers. Finished letters and receipts are removed when the new Post starts.
 
+If an update is waiting for a planned letter to finish sending, let the service run and try the update again. Planned letters live in the service's `planned` folder. The service keeps their receipts until it removes the corresponding folders. A planned letter with a file in use waits until the file is free. Ordinary letters keep working if the planned folder is unavailable. [Planned letters](design/post.md#planned-letters)
+
 The default release source uses the bundled `tools.json`. Other remote sources or branches (including `-Ref main`) use their remote catalog. Dry runs read it once. Local checkouts use their own catalog.
 
 With knowledge enabled, update reports plugin accounts whose tools are absent from the selected catalog and continues checking the other targets. A preview with any failed checks exits with an error.

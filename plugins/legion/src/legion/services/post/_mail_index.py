@@ -13,7 +13,7 @@ from legion.services.post._inbox_models import ExpiringLetters, InboxSelection
 from legion.services.post._mailbox import Mailbox
 from legion.services.post._pack_files import PackFiles
 from legion.services.post._reader import Reader
-from legion.services.post._receipts import RECEIPTS_SCHEMA, Receipts
+from legion.services.post._receipts import PLANNED_SOURCE, RECEIPTS_SCHEMA, Receipts
 from legion.services.post._saved_topic import SavedTopic
 from legion.services.post._store_format import STORE_FORMAT
 from legion.services.post._store_summary import SUMMARY_SCHEMA, StoreSummary, store_recovery
@@ -215,10 +215,13 @@ _LETTER_COLUMNS = """*, (SELECT json_extract(data, '$.binding.kind') FROM channe
 
 
 class MailIndex:
-    def __init__(self, path: Path, receipts: Receipts, session_exists: Callable[[str], bool], finished_days: Callable[[], int | None], *, packs: set[str]) -> None:
+    def __init__(
+        self, path: Path, receipts: Receipts, session_exists: Callable[[str], bool], finished_days: Callable[[], int | None], *, packs: set[str], planned_ids: Callable[[], set[str] | None]
+    ) -> None:
         self.session_exists = session_exists
         self.finished_days = finished_days
         self.receipts = receipts
+        self.planned_ids = planned_ids
         self.uri = f"{path.as_uri()}?mode=rw"
         self.available = True
         if path.exists():
@@ -234,7 +237,7 @@ class MailIndex:
                                 summary = StoreSummary.read(db, version, packs=packs)
                             except (ValueError, sqlite3.Error):
                                 raise store_recovery(path.parent, version=version) from None
-                            if summary is not None and summary.has_pending:
+                            if (summary is not None and summary.has_pending) or receipts.pending_plans(db, planned_ids()):
                                 raise store_recovery(path.parent, version=version)
                             _reset(db)
                             return
@@ -273,9 +276,13 @@ class MailIndex:
             db.execute("BEGIN IMMEDIATE")
             yield db
 
-    def accept(self, letter_id: str, reader: Reader, destination: Mailbox, message_id: str, reply_to: str | None, first_line: str, digest: str, size: int, at: float, content: str) -> str:
+    def accept(
+        self, letter_id: str, reader: Reader, destination: Mailbox, message_id: str, reply_to: str | None, first_line: str, digest: str, size: int, at: float, content: str, *, planned: bool = False
+    ) -> str:
+        source = PLANNED_SOURCE if planned else reader.guardian
+        cutoff = float("-inf") if planned else None
         with self.transaction() as db:
-            if receipt := self.receipts.find(db, "letter", reader.guardian, message_id):
+            if receipt := self.receipts.find(db, "letter", source, message_id, cutoff=cutoff):
                 return self.receipts.check("letter", receipt, content)
             reply_session = None
             if reply_to is not None:
@@ -297,8 +304,20 @@ class MailIndex:
                 reply_to=reply_to,
                 reply_session=reply_session,
             )
-            self.receipts.save(db, "letter", reader.guardian, message_id, content, letter_id)
+            self.receipts.save(db, "letter", source, message_id, content, letter_id)
             return letter_id
+
+    def delivered_plan(self, letter_id: str) -> bool:
+        return self.planned_receipt(letter_id) is not None
+
+    def planned_receipt(self, letter_id: str) -> str | None:
+        with self.connection() as db:
+            receipt = self.receipts.find(db, "letter", PLANNED_SOURCE, letter_id, cutoff=float("-inf"))
+        return None if receipt is None else receipt["answer"]
+
+    def delivered_plans(self) -> set[str]:
+        with self.connection() as db:
+            return {row["message_id"] for row in db.execute("SELECT message_id FROM receipts WHERE kind = 'letter' AND source = ?", [PLANNED_SOURCE])}
 
     def repeat(self, source: str, message_id: str, content: str) -> str | None:
         with self.connection() as db:
@@ -313,7 +332,10 @@ class MailIndex:
     # One small pass in one write, so the owner's number is read just before the letters go.
     def clean(self, limit: int) -> list[str]:
         with self.transaction() as db:
-            self.receipts.prune(db, limit)
+            plans = None
+            with suppress(OSError, PostError):
+                plans = self.planned_ids()
+            self.receipts.prune(db, limit, plans)
             return self._deleted_ids(
                 db,
                 "DELETE FROM letters WHERE letter_id IN (SELECT letter_id FROM letters WHERE done_at <= :cutoff ORDER BY done_at LIMIT :limit) RETURNING letter_id",

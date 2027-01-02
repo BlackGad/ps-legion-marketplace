@@ -6,7 +6,7 @@ from threading import Thread
 
 from legion.core._home import same_path
 from legion.core._launch_record import GuardianLaunch, session_launches
-from legion.services.post.letters import Mailbox
+from legion.services.post.letters import Mailbox, Reader
 from legion.services.sessions._reads import Reads
 from legion.services.sessions._session_store import SessionStore
 
@@ -30,7 +30,14 @@ class PostNotices:
             logging.getLogger("legion.host").warning("Letter saved; wake failed.")
             return False
 
-    def start(self, destination: Mailbox, sender: str, reply_session: str | None, *, only_session: bool = False) -> bool:
+    def planned(self, destination: Mailbox, writer: Reader) -> bool:
+        try:
+            return self.start(destination, "", writer.session, preferred_conversation=writer.conversation)
+        except (OSError, ValueError, RuntimeError):
+            logging.getLogger("legion.host").warning("Letter saved; wake failed.")
+            return False
+
+    def start(self, destination: Mailbox, sender: str, reply_session: str | None, *, only_session: bool = False, preferred_conversation: str | None = None) -> bool:
         targets: dict[str, list[GuardianLaunch]] = {}
         for launch in session_launches(self.sessions.home):
             if launch.session_id == sender or not launch.conversation_id or (only_session and launch.session_id != reply_session):
@@ -61,6 +68,8 @@ class PostNotices:
         if not eligible_sessions:
             return False
         preferred = eligible_sessions.get(reply_session or "")
+        if preferred and preferred_conversation is not None:
+            preferred = [launch for launch in preferred if launch.conversation_id == preferred_conversation]
         batches = [preferred] if preferred else list(eligible_sessions.values())
         for launches in batches:
             Thread(target=self.tell, args=(launches,), daemon=True).start()

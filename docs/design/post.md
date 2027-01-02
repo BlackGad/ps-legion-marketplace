@@ -278,6 +278,18 @@ A message from outside for a named Guardian without an open session is saved, an
 
 If Post cannot find the message being answered, it delivers the letter as another message and sets `answer_missing`. A bare “yes” answers nothing. The session asks again and offers [one phrase for each action](#messages-from-outside). If Post still has the message and the topic has changed since, it tells the writer “This topic changed. Please send it again.”
 
+## Planned letters
+
+The service keeps one private pack per plan in `<home>/.legion/service/planned/`. The manifest holds the text, file entries, intended time with its offset, writer and window, and receiving Guardian with an optional repository. File bytes are copied into the pack when the plan is saved. Publishing the pack is a single rename. Startup removes incomplete staging folders.
+
+The service calls `PostServices.planned.plan` with the writer, destination, aware time and Post manifest. It streams attachments through the returned upload and gets the ID on success. A repeated message ID with the same content returns the existing plan while it is stored. The list maps IDs to manifests with an optional `waiting_reason`, a retry message for a manifest in use, or `None` for an unreadable manifest. Read opens the manifest or an attachment by part ID. Delete removes the pack by ID, including an unreadable pack. These are service calls. The calling interface supplies authorization and interprets local time input.
+
+Every five seconds the service checks the computer's clock against each saved instant. Each pass tries newly due letters before retrying those already waiting. Within each group it goes by time, breaking ties by ID. A letter more than a minute late ends with its planned time and the file names. Post delivers it as information and puts it in the ordinary mailbox for its Guardian, even if that Guardian was deleted. The wake prefers the planning window when eligible, otherwise all eligible receiving sessions. A missing or damaged attachment adds a sentence to the letter and the other attachments still go. Other attachment read errors hold the letter for retry and name the file. A wait shows its reason in the log and the list. An unreadable manifest stays visible by ID. If the planned folder fails, the list gives the reason and ordinary Post still opens and cleans up.
+
+Post takes the plan's ID as the message ID and commits the letter and receipt together. A restart checks the receipt, of any age, before trying delivery. Acknowledged plans are removed by one rename before their files are swept. If Post is full or unavailable the service retries on another tick. It removes a failed send's Post copy once it can confirm that the copy has no receipt. A receipt is protected from expiry while its plan folder exists. A store format change waits for those folders to finish sending so it cannot discard the receipt early.
+
+Power-loss recovery relies on the filesystem honoring directory syncs on Linux and macOS and write-through renames on Windows. If the Post store is moved away or loses a receipt while its planned folder still exists, that letter can arrive a second time. A cancel after the final check for the plan may still let the complete letter arrive once. The service checks for a stop between letters and file blocks and retries unfinished sends on restart.
+
 ## The life of a letter
 
 **Built.** Session tools and context show Guardian and repository letters. Post keeps finished letters for [the time the owner chose](#looking-back). The owner can read, give, put back and delete letters in Inbox.
