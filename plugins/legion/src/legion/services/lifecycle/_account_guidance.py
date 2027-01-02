@@ -19,51 +19,34 @@ class AccountGuidance:
     instructions: list[str]
 
 
-@dataclass(frozen=True)
-class AccountChoice:
-    label: str
-    detail: str
-    command: str = ""
-
-
-@dataclass(frozen=True)
-class SharedSigninGuidance:
-    heading: str
-    choices: list[AccountChoice]
-    ending: str
-
-    def lines(self) -> list[str]:
-        lines = [self.heading, "What you can do:"]
-        for choice in self.choices:
-            lines.extend([f"  {choice.label}", f"    {choice.detail}"])
-            if choice.command:
-                lines.append(f"    {choice.command}")
-        if self.ending:
-            lines.append(self.ending)
-        return lines
-
-
-def shared_signin_guidance(tool: ToolDescriptor, account: str, legion: str, *, alias: str | None = None) -> SharedSigninGuidance:
+def shared_signin_guidance(tool: ToolDescriptor, account: str, legion: str, *, alias: str | None = None) -> list[str]:
     place = f"SSH worker {alias}" if alias else "this computer"
-    choices = [
-        AccountChoice(
-            f"Sign in to {account} with another account",
-            f"Sign out inside {tool.title} first. It replaces the one in use, also in your own {tool.title}."
-            if alias is None
-            else f"Sign out inside {tool.title} on the worker first. It replaces the sign-in for that SSH user.",
-            f"{legion} account signin {account}",
-        ),
-        AccountChoice(f"Keep {account} as it is", "You need to do nothing."),
-    ]
-    if placement_refusal(tool, "container") is None:
-        choices.append(AccountChoice("Add a second account in a container", "Both work at the same time.", f"{legion} account add {tool.id} --container default"))
-    if placement_refusal(tool, "ssh") is None:
-        choices.append(AccountChoice("Add a second account on another computer (SSH)", "Both work at the same time.", f"{legion} account add {tool.id} --remote <alias>"))
-    return SharedSigninGuidance(
+    where = " on the worker" if alias else ""
+    lines = [
         f"{tool.title} keeps one sign-in for {place}, so {account} is the only account here. Nothing was changed.",
-        choices,
-        "Two accounts at the same time are not possible yet." if len(choices) == 2 else "",
-    )
+        "What you can do:",
+        f"  Sign in to {account} with another account",
+        f"    Sign out inside {tool.title}{where} first.",
+    ]
+    if tool.shared_signin_hint:
+        lines.append(f"    {tool.shared_signin_hint}")
+    owner = "for that SSH user" if alias else f"also in your own {tool.title}"
+    lines.extend([f"    The next sign-in replaces the one in use, {owner}.", f"    {legion} account signin {account}", f"  Keep {account} as it is", "    You need to do nothing."])
+    container = placement_refusal(tool, "container") is None
+    ssh = placement_refusal(tool, "ssh") is None
+    if container:
+        lines.extend(["  Add a second account in a container", "    Both work at the same time.", f"    {legion} account add {tool.id} --container default"])
+    if ssh:
+        lines.extend(
+            [
+                "  Add a second account on another computer (SSH)",
+                "    Both work at the same time. Replace ssh-alias with the SSH alias for the other login.",
+                f"    {legion} account add {tool.id} --remote ssh-alias",
+            ]
+        )
+    if not container and not ssh:
+        lines.append("Two accounts at the same time are not possible yet.")
+    return lines
 
 
 # Prefer an existing CLI, then one Legion can install.
@@ -124,7 +107,7 @@ def account_setup_guidance(
 
 
 def account_guidance(tools: list[ToolDescriptor], *, rejected_tools: set[str] | None = None, legion: str = "legion", settings: PersonalisationSettings | None = None) -> list[str]:
-    guidance = account_setup_guidance(tools, rejected_tools=rejected_tools, legion=legion, settings=settings)
+    guidance = account_setup_guidance(tools, rejected_tools=rejected_tools, legion=legion, adding_local=bool(settings and settings.agents), settings=settings)
     lines = [guidance.heading, f"  {guidance.intro}", ""]
     if guidance.tools:
         lines.extend("  " + line for line in list_lines("Tools you can use", guidance.tools))

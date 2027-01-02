@@ -573,6 +573,7 @@ class ToolDescriptor(ToolModel):
     config_env: EnvironmentName | None = None
     config_argument: Annotated[str, Field(pattern=r"^[^{}\r\n]*\{folder\}[^{}\r\n]*$", description="One profile argument with {folder}, used in place of configEnv.")] | None = None
     shared_signin: bool = Field(False, description="One sign-in per operating system user, shared by the tool's programs.")
+    shared_signin_hint: Text | None = Field(None, description="Manual sign-out instructions and other programs that share the sign-in.")
     signin_args: list[str]
     signin_hint: list[Text] = Field(default_factory=list, description="Steps to show before opening a local sign-in window.")
     login_files: dict[Literal["ready", "link"], Annotated[str, Field(pattern=r"^\.?[A-Za-z0-9][A-Za-z0-9_.-]*$")]]
