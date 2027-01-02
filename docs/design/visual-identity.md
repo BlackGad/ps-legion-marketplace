@@ -1257,12 +1257,17 @@ Every filter shows the newest parked item first. New this week holds today and t
 
 In Backlog the browser preview covers the list below 600 pixels of available content and fills the screen at window widths up to 700 pixels.
 
-#### Artifacts and Documents
+#### Letters
+
+Letters uses the same list and file preview as Artifacts. It has an envelope, counted filters and a line with sender and addressee. In the preview the letter's text comes first, and a quiet rule marks the start of its files. On a phone the shared preview fills the page below the back bar. Inbox choices lead to this preview and Back returns to their row.
+
+### Artifacts and Documents
 
 At window widths up to 700 pixels the browser preview fills the screen.
 
 - Pinned artifacts stand first. The browser shows an empty star when the pointer or the keyboard is on the row, and always on a touch screen. A full star is always visible. The search field and the tags stand above the filters.
 - In the browser, the files of an artifact are buttons in its preview, each with an icon and its size. A button opens the file below the choices. The open file's button shows × and closes the file. Until a file is open a line says "Click a file to see it here".
+- An open file in Letters, Artifacts or Documents offers **Download** with the same muted line icon as Large view. A file problem appears above this button.
 - **Documents** is below Backlog. It shows folders followed by files from the project's last saved state. Each row shows its file count and opens the shared file preview. The search field matches names and paths. The page has no filters and its name has no count.
 
 #### History
@@ -1277,7 +1282,7 @@ At window widths up to 700 pixels the browser preview fills the screen.
 
 **Built.** Needs you spans the Guardian page and includes that Guardian's letters. Below it, Windows uses the same cards as All work, adding project links and the whole story. Full stories on wider screens have a stronger first line, 1.5 line height and 10 pixels between paragraphs. Phone stories use the same grey for the opening line and the rest of the story. Now groups the runs by project. Accounts at work lists overseer accounts first, then worker accounts and their active run counts. The Needs you box leaves 26 pixels below it. On a phone the columns stack and the sections fold.
 
-Inbox uses quiet headings and the same row spacing, separators and hover as other browser lists. It shows the reason for each letter that needs the owner and says where to read and answer it.
+Inbox uses quiet headings and the same row spacing, separators and hover as other browser lists. It shows the sender, addressee and waiting time. Its rows open Letters.
 
 
 ### Open points
