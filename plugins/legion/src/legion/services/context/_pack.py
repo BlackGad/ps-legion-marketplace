@@ -65,7 +65,8 @@ _RULES = (
 )
 # Guardian windows get these instructions with the story tool.
 _STORY = (
-    "When you start a piece of work, when something important changes, and before you wait for a new reason, call `story` with your call ID as session and the new text. "
+    "When you start a piece of work, when something important changes, and before you wait for a new reason, call `story` with your call ID as session, a short title and the new text. "
+    "Use a few plain words for work the owner would recognise. Put its state in the story. A title the owner gave stays in place. "
     "Skip quick replies, and do not call it every turn. "
     "Write simple English for a reader who is not technical: where the work is going, what is done, what you do now and why, and what you wait for. "
     "In the story, call the people who check the work fresh eyes. "

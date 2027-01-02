@@ -72,6 +72,13 @@ def test_open_chat_starts_and_recovers_after_an_old_launch(tmp_path: Path, monke
             assert "cannot remind this chat at the end of a turn" in answer(started)
             assert "legion-codex" in answer(started)
             assert "Keep it, with your short ID, in any summary of this chat." in answer(started)
+            renamed = await client.call_tool("overseer", {"session": call_id, "title": "Review checkout"})
+            assert not renamed.isError
+            assert "Session title set" in answer(renamed)
+            SessionStore(tmp_path).rename_session(call_id[:4], "Owner's title")
+            protected = await client.call_tool("overseer", {"session": call_id, "title": "Another title"})
+            assert protected.isError
+            assert "The owner set this title" in answer(protected)
             assert attached(await client.call_tool("overseer", {"session": call_id, "path": str(tmp_path), "max_tokens": 0})) == call_id
             wrong = await client.call_tool("context", {"session": f"{call_id[:4]}-{'0' * 32}"})
             assert wrong.isError
@@ -92,6 +99,7 @@ def test_open_chat_starts_and_recovers_after_an_old_launch(tmp_path: Path, monke
     for path in tmp_path.rglob("*.json"):
         assert call_id.encode() not in path.read_bytes()
     (row,) = SessionStore(tmp_path).list_sessions(pytest.fail)
+    assert row.title == "Owner's title"
     assert (row.conversations[0].folder, row.conversations[0].tool, row.conversations[0].account) == (tmp_path, "codex", "")
 
 
