@@ -182,7 +182,7 @@ def test_member_effort(tool: str, tmp_path: Path) -> None:
     else:
         script = (MEMBER_SCRIPTS | FIXTURE_SCRIPTS)[tool]
     # Reuse a session so Copilot's new UUID does not change the arguments.
-    request = {"call": "start", "run": "/run", "model": None, "resume": "s-1" if tool == "copilot" else None, "options": {}, "writable": None, "readable": None}
+    request = {"call": "start", "run": "/run", "model": None, "resume": "s-1" if tool == "copilot" else None, "member_skills": [], "options": {}, "writable": None, "readable": None}
 
     def arguments(**fields: str | None) -> list[str]:
         result = run_plan(script, request | fields)

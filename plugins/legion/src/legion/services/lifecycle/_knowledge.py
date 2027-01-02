@@ -24,6 +24,7 @@ from legion.core._settings_models import (
     placement,
 )
 from legion.core._skill_limits import tool_label
+from legion.core._validate import load_tool_descriptor
 from legion.services.installation import _knowledge_hub
 from legion.services.lifecycle import _plugins, _targets
 from legion.services.lifecycle._errors import ERRORS, LifecycleError
@@ -59,7 +60,7 @@ class KnowledgePlanner:
         for agent in (agent for agent in agents if placement(agent) == "local"):
             entry = by_tool.get(agent.tool)
             if entry is None:
-                if updating:
+                if updating and ((tool := load_tool_descriptor(agent.tool)) is None or tool.plugin is not None):
                     target = f"{agent.id} knowledge"
                     reason = f"The selected catalog does not list {agent.tool}."
                     click.echo(f"{target} check failed. {reason}", err=True)

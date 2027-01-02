@@ -2,6 +2,8 @@
 
 **Built** for local Codex, Copilot CLI and Claude Code members on Windows, macOS and Linux.
 
+[Antigravity CLI](antigravity.md#limits) also supports both modes locally.
+
 A [member](members.md) works without a person beside it. With Full access, one wrong command can reach everything the owner's login can reach. Limits narrow this for members on the owner's computer.
 
 ## What the owner chooses
@@ -19,7 +21,7 @@ The [Options page](visual-identity.md#options) has the same choice under "Local 
 
 | Access | Effect |
 | --- | --- |
-| Full access or Limited | Every tool uses it. The modes of the single tools show it and cannot be changed |
+| Full access or Limited | Each tool receives that choice. Its Mode row is locked |
 | Custom | Each tool has its own mode, Full access until the owner changes it |
 
 - A new choice counts from the next start.
@@ -78,7 +80,7 @@ sequenceDiagram
 
 ## In the skill
 
-**The modes are shared by name.** A tool with members offers the option `mode` with exactly the values `Full access` and `Limited`, defaulting to `Full access`. Each tool's member script builds its own protection settings. There is no shared class, and no skill imports another. A repository check verifies the values and default for every member tool.
+**The modes are shared by name.** A tool with members offers the option `mode` with exactly the values `Full access` and `Limited`, defaulting to `Full access`. Each tool's member script applies its own protections or refuses the run. There is no shared class, and no skill imports another. A repository check verifies the values and default for every member tool.
 
 **Built.** Legion saves the choice for all as `member_mode` in `personalisation.json`. When it is there, a local member script gets this value if it offers `mode`. With Custom, the script gets the tool's own choice. An invalid global mode or saved member mode is a settings error.
 
@@ -90,4 +92,4 @@ The answer sets `limited: true` when the script applies limits. Legion provides 
 
 The trials are recorded under [Codex](codex.md#limits), [Claude Code](claude-code.md#limits) and [Copilot CLI](copilot-cli.md#limits).
 
-Real members have tried Limited on Windows and Linux. Limited is available on macOS, where real builds have yet to be tried.
+Real members of these three tools have tried Limited on Windows and Linux, but not yet on macOS. [Antigravity CLI](antigravity.md#limits) has been tried on macOS only.

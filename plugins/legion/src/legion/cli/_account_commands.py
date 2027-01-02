@@ -65,7 +65,7 @@ def account_models(context: click.Context, account_id: str, deployments: tuple[s
 def account_signin(context: click.Context, account_id: str) -> None:
     from legion.core import _settings_io
     from legion.core._settings_models import resolve_worker
-    from legion.services.accounts._accounts import AccountError
+    from legion.services.accounts._accounts import AccountError, get_tool
     from legion.services.accounts._launch import run_account_result
     from legion.services.accounts._launchers import LauncherError
     from legion.services.limits import _pool
@@ -84,7 +84,8 @@ def account_signin(context: click.Context, account_id: str) -> None:
                 context.exit(_container.container_signin(home, account_id))
             if worker.kind == "ssh":
                 context.exit(_setup.signin(home, account_id))
-            result = run_account_result(agent, [], home)
+            tool = get_tool(agent.tool)
+            result = run_account_result(agent, tool.signin_args if not tool.config_env else [], home)
             code = 0 if result.stop_reason else result.code
             if code:
                 click.echo(f"Retry: {_setup.signin_command(home, account_id)}", err=True)

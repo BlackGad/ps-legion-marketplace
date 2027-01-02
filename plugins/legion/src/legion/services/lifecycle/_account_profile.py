@@ -80,6 +80,20 @@ class AccountProfilePlanner:
 
     def _add_local_steps(self, source: str | None, location: str) -> None:
         home, agent, folder, existing, settings = self._home, self._agent, self._folder, self._existing, self._settings
+        record = partial(self._record_account, self._prepare_local)
+        if self._tool.plugin is None:
+            _launchers.target(agent, self._tool, home)
+            if existing is None:
+                self._changes.notices.append(
+                    f"Tasks run in your own {self._tool.title} setup, with the MCP servers, plugins and settings you added there. With Full access they run without asking you."
+                )
+                self._changes.steps.append(Step(f"Record {agent.id} {location}.", agent.id, folder, record))
+            return
+
+        prepare = None
+        if existing is None or not folder.is_dir():
+            action = f"Create account folder {folder}" + (f" and record {agent.id} {location}" if existing is None else "") + "."
+            prepare = Step(action, agent.id, folder, record)
         origin = _plugins.Source.resolve(source or DEFAULT_SOURCE, "release", source is not None)
         catalog = load_catalog(origin.checkout or origin.location, origin.ref)
         entry = catalog_tool(catalog, self._tool.id)
@@ -88,10 +102,6 @@ class AccountProfilePlanner:
             for other in settings.agents
         ):
             raise LifecycleError(f"account {agent.id} shares {folder}; choose an account with a dedicated folder.")
-        prepare = None
-        if existing is None or not folder.is_dir():
-            action = f"Create account folder {folder}" + (f" and record {agent.id} {location}" if existing is None else "") + "."
-            prepare = Step(action, agent.id, folder, partial(self._record_account, self._prepare_local))
         self._add_plugin_steps(entry, origin, needs_plugin=self._plugin_copy(entry, origin) is None, prepare=prepare)
         KnowledgePlanner(self._changes, home, settings, catalog).add_steps([agent], settings.knowledge_enabled, include_hub=False)
 
@@ -153,7 +163,8 @@ class AccountProfilePlanner:
 
     def _prepare_local(self) -> None:
         _launchers.target(self._agent, self._tool, self._home, registered=self._existing is not None)
-        self._folder.mkdir(parents=True, exist_ok=True)
+        if self._tool.config_env:
+            self._folder.mkdir(parents=True, exist_ok=True)
 
     def _recheck(self, run: Callable[[Say], str | StepResult], say: Say) -> str | StepResult:
         _accounts.check_profile(self._home, self._agent, self._existing)
