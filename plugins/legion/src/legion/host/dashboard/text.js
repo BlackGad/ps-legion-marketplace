@@ -158,10 +158,10 @@ function find(id) {
   return [...document.querySelectorAll("[data-id]")].find(node => node.dataset.id === id);
 }
 
-function split(parent, title, value, color, pill = false) {
+function split(parent, title, value, color) {
   const line = element("span", parent, null, "split");
-  element(pill ? "b" : "span", line, title);
-  if (value) element("span", line, value, (pill ? "pill " : "state ") + color);
+  element("span", line, title);
+  if (value) element("span", line, value, "state " + color);
   return line;
 }
 
@@ -179,8 +179,4 @@ function date(time, showToday = false) {
   const today = when.toDateString() === new Date(data.read_at).toDateString();
   const day = today ? (showToday ? "today " : "") : when.toLocaleDateString("en-GB", {day:"numeric", month:"short"}) + " ";
   return day + when.toTimeString().slice(0, 5);
-}
-
-function description(parent, text) {
-  if (text) element("div", parent, text, "description muted");
 }

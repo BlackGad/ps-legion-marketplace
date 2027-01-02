@@ -291,6 +291,16 @@ def test_a_file_dropped_in_by_hand_is_listed(project: Project) -> None:
     assert project.call("list")["packs"][0]["files"] == [{"name": ".hidden", "size": 3}, {"name": "Later.txt", "size": 3}]
 
 
+@pytest.mark.parametrize("folder", ["", "drawings"])
+def test_an_unfinished_file_is_named(project: Project, folder: str) -> None:
+    identifier = project.create()
+    project.call("add_file", id=identifier, text="notes", name="drawings/notes.txt")
+    (project.folder / identifier / folder / ".notes.abcdefgh.tmp").touch()
+    result = project.call("list")
+    assert names(result["packs"][0]) == ["drawings/notes.txt"]
+    assert result["problems"] == [{"id": identifier, "message": 'Artifact "Compare options" holds an unfinished file.'}]
+
+
 def test_list_reads_again_before_reporting_a_problem(project: Project, monkeypatch: pytest.MonkeyPatch) -> None:
     folder = project.folder / project.create()
     file = folder / "Notes.txt"
@@ -320,17 +330,123 @@ def make_link(destination: Path, source: Path) -> None:
         pytest.skip("This system does not allow creating a symbolic link.")
 
 
-@pytest.mark.parametrize("entry", ["folder", "link"])
-def test_delete_refuses_a_folder_or_link_and_deletes_nothing(project: Project, entry: str) -> None:
+@pytest.mark.parametrize("entry", ["link", "drawings/link", "a/b/c/d"])
+def test_delete_refuses_a_link_or_a_too_deep_folder_and_deletes_nothing(project: Project, entry: str) -> None:
     identifier = project.create()
     folder = project.folder / identifier
-    (folder / "Notes.txt").write_bytes(b"notes")
-    if entry == "folder":
-        (folder / entry).mkdir()
+    project.call("add_file", id=identifier, text="notes", name="drawings/Notes.txt")
+    if entry == "a/b/c/d":
+        (folder / entry).mkdir(parents=True)
     else:
-        make_link(folder / entry, folder / "Notes.txt")
-    project.call("delete", id=identifier, error="This artifact holds a folder or a link. Legion deletes only plain files. Look inside first.")
-    assert {path.name for path in folder.iterdir()} == {INDEX, "Notes.txt", entry}
+        make_link(folder / entry, folder / "drawings/Notes.txt")
+    before = set(folder.rglob("*"))
+    project.call("delete", id=identifier, error="This artifact holds a link, or folders more than three deep. Legion deletes only what it can show. Look inside first.")
+    assert set(folder.rglob("*")) == before
+
+
+def names(pack: dict[str, Any]) -> list[str]:
+    return [file["name"] for file in pack["files"]]
+
+
+def test_a_name_may_be_a_path_and_folders_exist_through_their_files(project: Project) -> None:
+    identifier = project.create()
+    folder = project.folder / identifier
+    project.call("add_file", id=identifier, text="menu", name="drawings/phone/menu.html")
+    project.call("add_file", id=identifier, text="notes", name="notes.md")
+    # index.json is reserved at the top only.
+    pack = project.call("add_file", id=identifier, text="data", name="a/b/c/index.json")["pack"]
+    assert names(pack) == ["a/b/c/index.json", "drawings/phone/menu.html", "notes.md"]
+    project.call("replace_file", id=identifier, name="drawings/phone/menu.html", text="new menu")
+    assert _packs.project_packs(project.repo).read(identifier, "drawings/phone/menu.html") == (b"new menu", None)
+    pack = project.call("rename_file", id=identifier, name="drawings/phone/menu.html", new_name="old/menu.html")["pack"]
+    assert names(pack) == ["a/b/c/index.json", "notes.md", "old/menu.html"]
+    assert not (folder / "drawings").exists()
+    project.call("remove_file", id=identifier, name="a/b/c/index.json")
+    assert not (folder / "a").exists()
+    project.call("add_file", id=identifier, text="kept", name="old/more/kept.txt")
+    assert project.call("delete", id=identifier) == {"deleted": identifier}
+    assert not folder.exists()
+
+
+@pytest.mark.parametrize(
+    ("name", "error"),
+    [
+        ("a/b/c/d/file.txt", "A file can be at most three folders deep."),
+        ("Drawings/new.txt", NAME_TAKEN),
+        ("drawings/MENU.txt", NAME_TAKEN),
+        ("drawings", NAME_TAKEN),
+        ("drawings/menu.txt/new.txt", NAME_TAKEN),
+        ("index.json/new.txt", INDEX_NAME),
+        ("drawings//new.txt", ""),
+        ("drawings/../new.txt", ""),
+        ("/new.txt", ""),
+        ("drawings\\new.txt", ""),
+        ("a\u202etxt.exe", ""),
+        ("new\u200b.txt", ""),
+        ("new\u2028.txt", ""),
+        ("drawings\u200b/new.txt", ""),
+    ],
+)
+def test_a_path_that_cannot_be_used_is_refused_and_makes_nothing(project: Project, name: str, error: str) -> None:
+    identifier = project.create()
+    project.call("add_file", id=identifier, text="menu", name="drawings/menu.txt")
+    project.call("add_file", id=identifier, text="other", name="other.txt")
+    before = set(project.folder.rglob("*"))
+    error = error or _packs._BAD_NAME
+    project.call("add_file", id=identifier, text="x", name=name, error=error)
+    project.call("rename_file", id=identifier, name="other.txt", new_name=name, error=error)
+    assert set(project.folder.rglob("*")) == before
+
+
+def test_a_failed_add_or_rename_leaves_no_empty_folder(project: Project, monkeypatch: pytest.MonkeyPatch) -> None:
+    identifier = project.create()
+    folder = project.folder / identifier
+    project.call("add_file", id=identifier, text="old", name="old.txt")
+
+    def fail(*_arguments: object, **_options: object) -> None:
+        raise PermissionError
+
+    with monkeypatch.context() as patched:
+        patched.setattr(os, "fsync", fail)
+        with pytest.raises(ValueError):
+            _packs.project_packs(project.repo).put_file(identifier, "new/deep/file.txt", path=None, text="x", home=project.home, guardian="river", adding=True)
+    with monkeypatch.context() as patched:
+        patched.setattr(Path, "rename", fail)
+        with pytest.raises(ValueError):
+            _packs.project_packs(project.repo).rename_file(identifier, "old.txt", "new/deep/file.txt")
+    assert {path.name for path in folder.iterdir()} == {INDEX, "old.txt"}
+
+
+@pytest.mark.parametrize("odd", ["empty", "a/b/c/deeper"])
+def test_an_empty_or_too_deep_folder_is_named_and_the_files_still_show(project: Project, odd: str) -> None:
+    identifier = project.create()
+    folder = project.folder / identifier
+    project.call("add_file", id=identifier, text="notes", name="a/b/c/notes.txt")
+    (folder / odd).mkdir(parents=True)
+    if odd != "empty":
+        (folder / odd / "hidden.txt").write_bytes(b"hidden")
+    result = project.call("list")
+    assert names(result["packs"][0]) == ["a/b/c/notes.txt"]
+    assert result["problems"] == [{"id": identifier, "message": 'Artifact "Compare options" holds a folder that is empty or more than three deep.'}]
+    assert _packs.project_packs(project.repo).read(identifier, "a/b/c/notes.txt") == (b"notes", None)
+    project.call("add_file", id=identifier, text="more", name="more.txt")
+    if odd == "empty":
+        project.call("delete", id=identifier)
+        assert not folder.exists()
+
+
+def test_a_link_in_a_folder_is_refused_like_one_at_the_top(project: Project, tmp_path: Path) -> None:
+    identifier = project.create()
+    project.call("add_file", id=identifier, text="notes", name="drawings/notes.txt")
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "secret.txt").write_bytes(b"secret")
+    make_link(project.folder / identifier / "drawings/linked", outside)
+    message = f"Artifact {identifier} holds something that is not a plain file with a readable name."
+    assert project.call("list")["problems"] == [{"id": identifier, "message": message.replace(identifier, '"Compare options"')}]
+    project.call("add_file", id=identifier, text="x", name="drawings/linked/new.txt", error=message)
+    assert _packs.project_packs(project.repo).read(identifier, "drawings/notes.txt") == (None, _packs.READ_FAILED)
+    assert list(outside.iterdir()) == [outside / "secret.txt"]
 
 
 @pytest.mark.parametrize("index_remains", [True, False])

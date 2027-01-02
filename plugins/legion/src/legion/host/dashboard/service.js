@@ -46,8 +46,8 @@ function endSignIn(error, keepToken = false) {
   attempt++;
   clearTimeout(timer);
   clearTimeout(quotaTimer);
-  closePanel(false, false);
-  data = display = projectView = historyPage = artifacts = documentsPage = roles = guardianRepairs = quietIds = sentAnswers = overview = previous = quota = undefined;
+  closeDetail(false, false);
+  data = display = projectView = historyPage = artifacts = documentsPage = guardianRepairs = quietIds = sentAnswers = overview = previous = quota = undefined;
   work = [];
   workById = new Map();
   for (const child of [...view.children]) if (child !== packSearch && child !== rangeEditor) view.removeChild(child);
@@ -272,7 +272,7 @@ async function read() {
       return;
     }
     if (reply.status === 404) {
-      closePanel();
+      closeDetail();
       if (selection.startsWith("project:") || id.startsWith("guardian:")) selection = "all";
       remember();
       setNotice("This page is no longer available.");
@@ -302,12 +302,12 @@ async function read() {
     for (const diagram of document.querySelectorAll(".diagram")) diagram.retryDiagram?.();
     const snapshot = JSON.stringify({...answer.data, read_at:answer.data.read_at.slice(0, 16), display:answer.display, canAnswer});
     if (previous === snapshot && !pinFocus) {
-      if (activeFile?.retry) drawPanel();
+      if (activeFile?.retry) drawDetail();
       return;
     }
     data = answer.data;
     redrawChangedAnswers(data.needs);
-    ({known, work:display = {}, project:projectView, history:historyPage, artifacts, documents:documentsPage, roles, guardian_repairs:guardianRepairs, quiet:quietIds = [], answers:sentAnswers, overview} = answer.display);
+    ({known, work:display = {}, project:projectView, history:historyPage, artifacts, documents:documentsPage, guardian_repairs:guardianRepairs, quiet:quietIds = [], answers:sentAnswers, overview} = answer.display);
     work = (data.runs || []).map(run => ({...run, uid:"run:" + run.id, projects:run.project ? [run.project] : []}));
     for (const g of data.guardians) {
       for (const chat of g.conversations) if (chat.window) work.push({...chat, uid:"chat:" + chat.session + ":" + chat.id, guardian:g.id});
@@ -317,7 +317,6 @@ async function read() {
     draw(true);
     if (returningTo) {
       main.scrollTop = returningTo.main;
-      if (panel.open) panel.scrollTop = returningTo.detail ?? 0;
       restoreFocus(find(returningTo.focus));
       returningTo = undefined;
     }
@@ -343,7 +342,6 @@ function followDetail(place) {
   const [, owner, page, path] = target, shelf = owner + "/" + page;
   if (page === "artifacts") {
     const slash = path.indexOf("/"), group = slash < 0 ? path : path.slice(0, slash), file = slash < 0 ? "" : path.slice(slash + 1);
-    if (file.includes("/")) return;
     selection = (owner.startsWith("guardian:") ? "" : "project:") + shelf;
     const id = "pack:" + shelf + "/" + group;
     addresses.push({id, source:id});
@@ -377,7 +375,7 @@ async function openView() {
   inlineItems.delete("all|limits");
   quotaDue = 0;
   quotaFailed = false;
-  closePanel();
+  closeDetail();
   setNotice("");
   setStatus(outside ? "" : reopen);
   const asked = opening.has("code");
@@ -419,7 +417,7 @@ document.addEventListener("visibilitychange", readLimits);
 history.scrollRestoration = "manual";
 window.addEventListener("popstate", () => {
   if (location.hash) return; // The opening link is handled by hashchange.
-  if (!discardingDetailStep && !history.state?.dashboardDetail && addresses.length) backPanel();
+  if (!discardingDetailStep && !history.state?.dashboardDetail && addresses.length) backDetail();
   discardingDetailStep = false;
   syncDetailHistory();
 });

@@ -1,4 +1,4 @@
-// Open items, folds, the side panel and focus.
+// Open items, folds and focus.
 const narrow = () => document.body.clientWidth <= 700;
 const inlineItems = new Map();
 let inlinePlace, inlineScroll;
@@ -10,7 +10,7 @@ function clearInlineSpace() {
 }
 
 main.onscroll = () => {
-  if (inlineScroll === undefined || main.scrollTop === inlineScroll) return;
+  if (addresses[0]?.letter || inlineScroll === undefined || main.scrollTop === inlineScroll) return;
   const top = main.scrollTop - (parseFloat(view.style.getPropertyValue("--inline-before")) || 0);
   clearInlineSpace();
   main.scrollTop = top;
@@ -76,18 +76,21 @@ function folding(parent, id, name, value, role, first = false) {
   return box;
 }
 
+function detailOrigin(focus) {
+  return {selection, listFilter, rangeDates, addresses:[...addresses], search:packSearch.value,
+    main:main.scrollTop, detail:view.querySelector(".list-preview")?.scrollTop, focus};
+}
+
 function choose(id, detail = null) {
   menuOpen = false;
   if (!folded) menuOwner = undefined;
   returningTo = undefined;
   clearInlineSpace();
-  // Back returns to the row it came from: every page change on a phone, and the whole goal on a computer.
-  if ((folded || detail?.overviewKind) && detail && (addresses.length || id !== selection)) {
-    detail.from = {selection, listFilter, rangeDates, addresses:[...addresses], search:packSearch.value,
-      main:main.scrollTop, detail:panel.open ? panel.scrollTop : view.querySelector(".list-preview")?.scrollTop,
-      focus:document.activeElement.dataset.id};
+  // Back returns to the place a detail was opened from.
+  if (detail && (addresses.length || id !== selection)) {
+    detail.from = detailOrigin(document.activeElement.dataset.id);
   }
-  if (addresses.length) closePanel(false);
+  if (addresses.length) closeDetail(false);
   if (id !== selection) {
     packSearch.value = "";
     listFilter = id.endsWith("/history") ? "week" : "all";
@@ -102,31 +105,17 @@ function choose(id, detail = null) {
 }
 
 function openDetail(address) {
-  const before = readPlace(), nested = address.source.startsWith("detail:");
+  const before = readPlace();
   setNotice("");
-  if (!nested) addresses.length = 0;
-  if (nested && folded && panel.open) addresses.at(-1).scroll = panel.scrollTop;
+  addresses.length = 0;
+  if (address.letter) address.from = detailOrigin(address.source);
   addresses.push(address);
-  if (nested) panel.scrollTop = 0;
-  drawPanel();
+  if (address.letter) {
+    main.scrollTop = 0;
+    draw();
+    phoneControl.focus({preventScroll:true});
+  } else drawDetail();
   if (readPlace() !== before) navigate();
-}
-
-function opener(parent, source, text, id = source, style, place) {
-  return button(parent, source, text, () => openDetail({id, place, source}), style);
-}
-
-function showPanel(render) {
-  releaseFileCopy(activeFile);
-  activeFile = null;
-  const scroll = panel.open ? panel.scrollTop : 0;
-  details.replaceChildren();
-  render();
-  placePhoneBar(true);
-  if (panel.open && !panel.contains(document.activeElement)) (folded ? phoneControl : $("#close")).focus({preventScroll:true});
-  if (!panel.open) panel.showModal();
-  if (folded && !panel.contains(document.activeElement)) phoneControl.focus({preventScroll:true});
-  panel.scrollTop = scroll;
 }
 
 let discardingDetailStep = false;
@@ -141,11 +130,9 @@ function syncDetailHistory() {
   }
 }
 
-function closePanel(refresh = true, returnFocus = true) {
+function closeDetail(refresh = true, returnFocus = true) {
   const before = readPlace();
   setLarge(false);
-  if (panel.open) panel.close();
-  placePhoneBar(false);
   const focus = find(addresses[0]?.source);
   releaseFileCopy(activeFile);
   activeFile = null;
@@ -154,8 +141,7 @@ function closePanel(refresh = true, returnFocus = true) {
   const pane = view.querySelector(".list-preview");
   if (pane) pane.parentElement.removeChild(pane);
   view.querySelector('.list-rows [aria-expanded="true"]')?.setAttribute("aria-expanded", "false");
-  view.querySelector("[data-selected]")?.removeAttribute("data-selected");
-  details.replaceChildren();
+  view.querySelector(".letter-page")?.remove();
   filterPacks();
   drawPhoneBar();
   if (returnFocus) restoreFocus(focus);
@@ -165,124 +151,48 @@ function closePanel(refresh = true, returnFocus = true) {
   if (refresh && readPlace() !== before) navigate();
 }
 
-function backPanel() {
-  const fromPage = addresses.length === 1 && addresses[0].from;
+function backDetail() {
+  // A phone closes an open file first. A computer shows it beside its detail, so one Back leaves both.
+  const fromPage = (addresses.length === 1 || !folded) && addresses[0]?.from;
   if (fromPage) {
-    closePanel(false, false);
+    const {letter} = addresses[0];
+    closeDetail(false, false);
     ({selection, listFilter, rangeDates} = fromPage);
     packSearch.value = fromPage.search;
     addresses.push(...fromPage.addresses);
     previewScroll = fromPage.detail ?? 0;
-    returningTo = fromPage;
-    previous = null;
+    if (!letter) {
+      returningTo = fromPage;
+      previous = null;
+    }
     draw();
     main.scrollTop = fromPage.main;
     restoreFocus(find(fromPage.focus));
-    navigate();
+    if (!letter) navigate();
     return;
   }
-  if (addresses.length < 2 || (!folded && !panel.open)) return closePanel();
+  if (addresses.length < 2 || !folded) return closeDetail();
   const before = readPlace(), from = addresses.pop();
-  if (folded && !panel.open) {
-    drawPanel();
-    const preview = view.querySelector(".list-preview");
-    if (preview && addresses[0].scroll != null) preview.scrollTop = addresses[0].scroll;
-    remember();
-    find(from.source)?.focus({preventScroll:true});
-    if (readPlace() !== before) navigate();
-    return;
-  }
-  if (detailFor(addresses.at(-1)) === undefined) return closePanel();
-  drawPanel();
-  panel.scrollTop = folded ? addresses.at(-1).scroll ?? 0 : 0;
+  drawDetail();
+  const preview = view.querySelector(".list-preview");
+  if (preview && addresses[0].scroll != null) preview.scrollTop = addresses[0].scroll;
+  remember();
   find(from.source)?.focus({preventScroll:true});
   if (readPlace() !== before) navigate();
 }
 
-$("#close").onclick = closePanel;
-panel.oncancel = event => {
-  if (!folded) return;
-  event.preventDefault();
-  backPanel();
-};
-panel.onclose = () => { if (!panel.open && details.hasChildNodes()) closePanel(); };
-if (!("closedBy" in panel)) {
-  let startedOutside = false;
-  const outside = event => {
-    const {left, top, right, bottom} = panel.getBoundingClientRect();
-    return event.clientX < left || event.clientX >= right || event.clientY < top || event.clientY >= bottom;
-  };
-  panel.onpointerdown = event => { startedOutside = event.button === 0 && outside(event); };
-  panel.onclick = event => {
-    if (startedOutside && outside(event)) closePanel();
-    startedOutside = false;
-  };
-}
-
-const panelEdge = $("#panel-edge");
-const panelWidthKey = "legion-dashboard-panel-width";
-try {
-  const width = Number(localStorage.getItem(panelWidthKey));
-  if (Number.isFinite(width) && width > 0) document.body.style.setProperty("--preferred-panel-width", width + "px");
-} catch {}
-
-let panelDrag;
-panelEdge.onpointerdown = event => {
-  if (event.button !== 0 || panelDrag) return;
-  event.preventDefault();
-  panelDrag = {id:event.pointerId, x:event.clientX, width:panel.getBoundingClientRect().width};
-  panelEdge.setPointerCapture(event.pointerId);
-  panel.classList.add("resizing");
-};
-panelEdge.onpointermove = event => {
-  if (event.pointerId !== panelDrag?.id || (event.clientX === panelDrag.x && !panelDrag.moved)) return;
-  panelDrag.moved = true;
-  document.body.style.setProperty("--preferred-panel-width", (panelDrag.width + panelDrag.x - event.clientX) + "px");
-};
-panelEdge.onlostpointercapture = event => {
-  if (event.pointerId !== panelDrag?.id) return;
-  if (panelDrag.moved && panel.open) {
-    const width = panel.getBoundingClientRect().width;
-    document.body.style.setProperty("--preferred-panel-width", width + "px");
-    try { localStorage.setItem(panelWidthKey, String(width)); } catch {}
-  }
-  panelDrag = null;
-  panel.classList.remove("resizing");
-};
-panelEdge.ondblclick = () => {
-  document.body.style.removeProperty("--preferred-panel-width");
-  try { localStorage.removeItem(panelWidthKey); } catch {}
-};
-
-function title(label, text) {
-  addresses.at(-1).title = text;
-  element("h2", details, label);
-  element("h3", details, text).id = "title";
-}
-
-// Undefined means the reading cannot settle this address yet. Null means it is gone.
-function detailFor(address) {
-  const {id} = address;
-  const kind = id.split(":")[0];
-  if (kind === "letter") return address.letter ? () => letterPanel(address) : null;
-  if (!projectView) return;
-  return workDetail(id) || (projectView.goals_page.read_failed ? undefined : null);
-}
-
 function missingItemNotice(address) {
   const kind = address.id.split(":")[0];
-  const names = {backlog:"backlog item", goal:"goal", milestone:"milestone", task:"task", run:"run", chat:"conversation", letter:"letter", need:"request", file:"file"};
+  const names = {backlog:"backlog item", goal:"goal", milestone:"milestone", task:"task", file:"file"};
   const name = address.title ? '"' + address.title + '"' : "This " + (names[kind] || "item");
   if (kind === "backlog") return name + " is no longer in the Backlog. Look for it in Goals or History.";
   if (["goal", "milestone", "task"].includes(kind)) return name + " is no longer in Goals. Look for it in History.";
   return name + " is no longer shown.";
 }
 
-function drawPanel(previousPreview) {
+function drawDetail(previousPreview) {
   const kept = renderDetail(previousPreview);
   drawPhoneBar();
-  const overviewKind = addresses.at(-1)?.overviewKind;
-  if (folded && overviewKind) $("#phone-title").textContent = overviewKind;
   return kept;
 }
 
@@ -293,25 +203,6 @@ function renderDetail(previousPreview) {
   if (selection.endsWith("/history")) return drawListPreview(historyPage, historyPreview, previousPreview, historyOpening);
   if (selection.endsWith("/documents")) return drawListPreview(documentsPage, fileListPreview, previousPreview, fileOpening);
   if (selection.endsWith("/artifacts")) return drawListPreview(artifacts, fileListPreview, previousPreview, fileOpening);
-  view.querySelector("[data-selected]")?.removeAttribute("data-selected");
-  let notice;
-  while (addresses.length) {
-    const address = addresses.at(-1), detail = detailFor(address);
-    if (detail !== null) {
-      find(addresses[0].source)?.closest(".row, .work, .it, .r, .q")?.setAttribute("data-selected", "");
-      if (detail) showPanel(detail);
-      if (notice) setNotice(notice);
-      return true;
-    }
-    notice ||= missingItemNotice(address);
-    if (addresses.length === 1) {
-      closePanel(false);
-      setNotice(notice);
-      return false;
-    }
-    addresses.pop();
-    panel.scrollTop = 0;
-  }
   return true;
 }
 
@@ -325,15 +216,8 @@ function restoreFocus(node) {
   node?.focus({preventScroll:true});
 }
 
-// An open panel covers the page, so it carries the same words.
-function updatePanelStatus() {
-  const text = [$("#status").textContent, $("#notice").textContent].filter(Boolean).join(" ");
-  if ($("#panel-status").textContent !== text) $("#panel-status").textContent = text;
-}
-
 function setStatus(text) {
   if ($("#status").textContent !== text) $("#status").textContent = text;
-  updatePanelStatus();
 }
 
 let pageNotice = "";
@@ -341,5 +225,4 @@ function setNotice(message = pageNotice) {
   pageNotice = message;
   const text = [pageNotice, answerNotice?.text].filter(Boolean).join(" ");
   if ($("#notice").textContent !== text) $("#notice").textContent = text;
-  updatePanelStatus();
 }

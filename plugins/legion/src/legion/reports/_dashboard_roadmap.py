@@ -61,7 +61,6 @@ class GoalDisplay:
     goal: Goal
     steps: list[MilestoneStep]
     timeline: list[MilestoneStep]
-    notes: list[Cell]
     badge: Cell
     row: BoxRow
 
@@ -71,8 +70,6 @@ class ProjectDisplay:
     goals: list[GoalDisplay]
     top: list[Box]
     milestone: Box
-    closing: dict[str, list[BoxRow]]
-    milestone_states: dict[str, str]
 
 
 def _description(text: str | None, *, preview: bool = False, indent: str = "") -> list[Cell]:
@@ -315,16 +312,18 @@ def _goal(details: ProjectDetails, goal: Goal, current: Milestone | None, histor
     done = sum(step.stage == "past" for step in timeline)
     label = UNKNOWN_HISTORY if history.problems else f"{done} of {len(timeline)} milestones done" if timeline else ""
     badge = Cell(label, role="muted")
-    notes = [progress(done, len(timeline))] if timeline and not history.problems else []
-    if not steps and not history.problems:
-        notes.append(Cell(NO_MILESTONES, role="muted"))
-    notes.extend(Cell(problem, role="low") for problem in history.problems)
-    if goal.waiting_on:
-        notes.insert(0, Cell(goal.waiting_on, role="muted"))
-    detail = View(_goal_detail(details, goal, steps, badge, notes, closing, packs)) if terminal else None
+    detail = None
+    if terminal:
+        notes = [progress(done, len(timeline))] if timeline and not history.problems else []
+        if not steps and not history.problems:
+            notes.append(Cell(NO_MILESTONES, role="muted"))
+        notes.extend(Cell(problem, role="low") for problem in history.problems)
+        if goal.waiting_on:
+            notes.insert(0, Cell(goal.waiting_on, role="muted"))
+        detail = View(_goal_detail(details, goal, steps, badge, notes, closing, packs))
     key = work_key(goal)
     row = BoxRow(Cell(goal.title), Cell(goal.status, role=ROLES[goal.status]), pack_notes(packs.get(goal.id, [])), id=key, detail=detail, context=_context(details, key))
-    return GoalDisplay(goal, steps, timeline, notes, badge, row)
+    return GoalDisplay(goal, steps, timeline, badge, row)
 
 
 def list_badge(amount: int, problems: list[str]) -> Cell:
@@ -415,5 +414,4 @@ def project_display(details: ProjectDetails, packs: PacksByItem, *, terminal: bo
         milestone = _milestone_box(details, goal, current, step, steps, packs, terminal=terminal or printed)
     else:
         milestone = Box("milestone", Cell(MILESTONE_IN_WORK), [BoxRow(Cell("Not known" if details.roadmap.problems else "None", role="muted"))])
-    states = {key: _milestone_state(milestone, closing[key], milestone.status) for key, milestone in milestones.items()} if not terminal else {}
-    return ProjectDisplay(goals, top, milestone, closing if not terminal else {}, states)
+    return ProjectDisplay(goals, top, milestone)

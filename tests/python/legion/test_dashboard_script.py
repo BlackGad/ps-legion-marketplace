@@ -77,24 +77,11 @@ shell.querySelector = selector => {
   return selector.startsWith(".list-") ? made.slice(shown).find(node =>
     node.className === selector.slice(1) || (selector.includes("aria-expanded") && node.attributes["aria-expanded"] === "true")) : null;
 };
-const notice = {textContent: ""}, panelStatus = {textContent: ""}, clicked = [], focused = [];
+const notice = {textContent: ""}, clicked = [], focused = [];
 page.querySelector = selector => selector === "#status" ? status : selector === "#notice" ? notice : selector === "#view" ? shell : anything();
 const made = [], textNodes = [], said = [];
 const released = [];
 URL.revokeObjectURL = url => released.push(url);
-let detailsStart = 0;
-const detailsNode = anything();
-let hasDetails = false;
-detailsNode.append = () => { hasDetails = true; };
-detailsNode.hasChildNodes = () => hasDetails;
-detailsNode.replaceChildren = () => { detailsStart = made.length; hasDetails = false; };
-detailsNode.querySelector = selector => made.slice(detailsStart).find(node =>
-  typeof node.className === "string" && node.className.split(" ").includes(selector.slice(1)));
-const dialog = anything(), closeButton = anything(), actions = [];
-dialog.open = false;
-dialog.showModal = () => { dialog.open = true; };
-dialog.close = () => { dialog.open = false; };
-dialog.getBoundingClientRect = () => ({left:10, top:10, right:100, bottom:100});
 let signedBack;
 const signNodes = Object.fromEntries(["#signin", "#signin form", "#token", "#sign-in", "#sign-error", "#sign-warning", "#signed", "#signed-name", "#sign-out"]
   .map(name => [name, {hidden:true, value:"", textContent:""}]));
@@ -106,8 +93,7 @@ phoneNodes["#phone-control"].focus = () => focused.push("menu");
 // As in a browser, only a visible, enabled field takes the keyboard, and disabling it takes the keyboard away.
 signNodes["#token"].focus = function () { this.focused = !this.disabled && !signNodes["#signin"].hidden; };
 const findPageNode = page.querySelector;
-const pageNodes = {nav:sidebar, main:mainNode, dialog, "#details": detailsNode, "#close": closeButton,
-  "#panel-status": panelStatus, "#nav-edge": edge, ...signNodes, ...phoneNodes};
+const pageNodes = {nav:sidebar, main:mainNode, "#nav-edge": edge, ...signNodes, ...phoneNodes};
 page.querySelector = selector => selector.startsWith("#kind-") ? {content:{cloneNode: () => "[" + selector.slice(6) + " icon]"}}
   : pageNodes[selector] || findPageNode(selector);
 // Only what was made since the page was last emptied is on it.
@@ -125,7 +111,9 @@ shell.removeChild = node => {
 };
 const searchInput = () => shellChildren.find(node => node.tag === "input" && !node.hidden);
 page.querySelectorAll = selector => {
-  if (selector === "[data-id]") return [phoneNodes["#phone-control"], ...made.slice(navStart), ...shellChildren, ...made.slice(0, navStart).filter(node => within(node, shell))];
+  // A removed element is not found, as in a browser.
+  const onPage = node => within(node, sidebar) || within(node, shell);
+  if (selector === "[data-id]") return [phoneNodes["#phone-control"], ...made.slice(navStart).filter(onPage), ...shellChildren, ...made.slice(0, navStart).filter(node => within(node, shell))];
   return [];
 };
 page.hidden = false;
@@ -150,7 +138,7 @@ page.createElement = tag => {
     Object.defineProperty(node, "textContent", {
       get: () => text,
       set: value => {
-        // A shorter body can clamp the dialog's scroll position during replacement.
+        // A shorter body can clamp the preview's scroll position during replacement.
         if (node.fileBody === true) fileScroller().scrollTop = 0;
         if (value === "Loading…") node.fileBody = true;
         text = value;
@@ -229,9 +217,9 @@ globalThis.history = {
   forward: () => traverse(1),
 };
 globalThis.setTimeout = () => 0;
-let releaseFile, releaseView;
+let releaseFile;
 const pinRequests = [];
-const fileScroller = () => activeFile?.scroller || dialog;
+const fileScroller = () => activeFile?.scroller || mainNode;
 const pinScrolls = [];
 const navScrolls = [];
 const refusalHeaders = {get: name => name === "Legion-Token-Store" ? scenario.storeHeader ?? null : "1"};
@@ -279,9 +267,6 @@ globalThis.fetch = async (path, options) => {
   if (refused) return {ok: false, status: refused, headers: refusalHeaders};
   const answer = scenario.answer;
   if (answer && path.startsWith("/dashboard/view")) {
-    if (scenario.reopen && options.headers.Authorization === "Bearer new-key" && !releaseView) {
-      await new Promise(resolve => { releaseView = resolve; });
-    }
     return {ok: true, status: 200, headers: {get: () => "1"}, json: async () => answer};
   }
   return {ok: false, status: scenario.service, headers: refusalHeaders};
@@ -392,8 +377,8 @@ process.once("beforeExit", async () => {
       mainNode.scrollTop = value;
     } else if (action === "scroll-preview") {
       shell.querySelector(".list-preview").scrollTop = value;
-    } else if (action === "double-heading") {
-      shell.querySelector(".list-preview").childNodes.find(node => node.tag === "h2").ondblclick();
+    } else if (action === "double-file") {
+      made.findLast(node => node.dataset.id === value && within(node, shell)).onclick({detail:2});
     } else if (action === "key") {
       const event = {key:value, preventDefault() { prevented = this.defaultPrevented = true; }};
       keyHandlers.forEach(handler => handler(event));
@@ -402,8 +387,6 @@ process.once("beforeExit", async () => {
       const frame = activeFile.body.querySelector("iframe");
       const [sender, data] = value;
       messageHandlers.forEach(handler => handler({source:sender === "file" ? frame.contentWindow : {}, origin:"null", data}));
-    } else if (action === "dialog") {
-      dialog[value ? "showModal" : "close"]();
     } else if (action === "resize") {
       body.clientWidth = value;
       // A browser can blur the toggle when the phone layout hides it, before resize runs.
@@ -451,32 +434,12 @@ process.once("beforeExit", async () => {
       preview: shell.querySelector(".list-preview")?.childNodes.find(node => node.tag === "h2")?.textContent ?? null,
     });
   }
-  for (const action of scenario.actions || []) {
-    let prevented = false;
-    const event = {key:"Escape", preventDefault:() => { prevented = true; }};
-    if (action === "cancel") {
-      dialog.oncancel?.(event);
-      if (!prevented) {
-        dialog.close();
-        dialog.onclose();
-      }
-    }
-    else if (action === "outside") {
-      const pointer = {button:0, clientX:1, clientY:1};
-      dialog.onpointerdown(pointer);
-      dialog.onclick(pointer);
-    } else if (action === "Back") {
-      history.back();
-      await settleHistory();
-    } else closeButton.onclick();
-    actions.push({open:dialog.open, prevented, title:made.slice(detailsStart).findLast(node => node.id === "title")?.textContent ?? null});
-  }
   if (scenario.backAfterClose) {
     await settleHistory();
     history.back();
     await settleHistory();
   }
-  if (scenario.close) closePanel();
+  if (scenario.close) closeDetail();
   // A tap on the Now card: the card asks its target which of the named tags it stands in.
   if (scenario.tap) {
     for (const node of made) node.click = () => clicked.push(node.dataset.id);
@@ -512,25 +475,9 @@ process.once("beforeExit", async () => {
   releaseFile?.();
   await new Promise(resolve => setImmediate(resolve));
   if (scenario.flush) setImmediate(() => read());
-  if (scenario.reopen) {
-    await new Promise(resolve => setImmediate(resolve));
-    if (!activeFile) throw new Error("The first file did not open");
-    location.hash = scenario.reopen;
-    history.pushState(null, "", location.pathname + location.hash);
-    popstate?.({state:null});
-    await hashchange();
-    if (!releaseView || activeFile) throw new Error("The next reading is not waiting on its reply");
-    dialog.onclose();
-    releaseView();
-    await new Promise(resolve => setImmediate(resolve));
-    scenario.reopened = activeFile?.address;
-    if (activeFile) {
-      closePanel();
-    }
-  }
   if (scenario.closeMedia) {
     await new Promise(resolve => setImmediate(resolve));
-    closePanel();
+    closeDetail();
   }
 });
 process.on("exit", () => {
@@ -612,17 +559,18 @@ process.on("exit", () => {
   drawn.texts.push(...textNodes.map(([, text]) => text));
   drawn.listStarts = made.filter(node => node.tag === "ol").map(node => node.start).filter(Number.isInteger);
   drawn.anchors = made.filter(node => node.tag === "a").map(node => [node.href, node.target, node.rel]);
-  const titles = made.filter(node => node.id === "title" || (node.tag === "h2" && node.parentElement?.className === "list-preview")).map(node => node.textContent);
-  const left = {opened: addresses[0]?.source ?? null, panelTitle: titles.at(-1), panelTitles: titles,
-    detailTitle: drawn.preview ?? made.slice(detailsStart).findLast(node => node.id === "title")?.textContent ?? null,
-    detailNodes: made.slice(detailsStart).map(node => [node.tag, typeof node.className === "string" ? node.className : "", node.textContent]),
+  const titles = made.filter(node => node.tag === "h2" && node.parentElement?.className === "list-preview").map(node => node.textContent);
+  const letterPage = made.findLast(node => node.className === "letter-page" && within(node, shell));
+  const left = {opened: addresses[0]?.source ?? null, previewTitle: titles.at(-1), previewTitles: titles,
+    detailTitle: drawn.preview ?? letterPage?.childNodes.find(node => node.tag === "h2")?.textContent ?? null,
+    detailNodes: made.filter(node => letterPage && within(node, letterPage)).map(node => [node.tag, typeof node.className === "string" ? node.className : "", node.textContent]),
     historyMessage: preview?.querySelector(".history-loading")?.textContent ?? null,
-    notice: notice.textContent, panelStatus: panelStatus.textContent, detailsKept: scenario.detailsKept, loadingAgain: scenario.loadingAgain,
+    notice: notice.textContent, detailsKept: scenario.detailsKept, loadingAgain: scenario.loadingAgain,
     scroll: fileScroller().scrollTop, fileTextAfterFailure: scenario.fileTextAfterFailure, scrollAfterFailure: scenario.scrollAfterFailure,
-    selectedFile: preview?.childNodes.find(node => node.className === "file-buttons")?.childNodes.find(node => node.attributes["aria-pressed"] === "true")?.dataset.id ?? null,
+    selectedFile: made.find(node => node.className === "file-button" && node.attributes["aria-pressed"] === "true" && preview && within(node, preview))?.dataset.id ?? null,
     fileProblem: activeFile?.body.textContent,
-    fileRows: made.filter(node => String(node.dataset.id).startsWith("detail:file:")).map(node => node.className), clicked, actions, focused: focused.at(-1) ?? null,
-    reopened: scenario.reopened, answerRequest, disabledAnswers, answerNoticeBeforeRead,
+    fileRows: made.filter(node => String(node.dataset.id).startsWith("detail:file:")).map(node => node.className), clicked, focused: focused.at(-1) ?? null,
+    answerRequest, disabledAnswers, answerNoticeBeforeRead,
     answerGroups: made.slice(shown).filter(node => node.className === "answers" && node.attributes.role === "group").map(node => node.attributes["aria-label"])};
   console.log(JSON.stringify({...drawn, ...left, status: status.textContent, stored: Object.fromEntries(stored), requests, signedBack}));
 });
@@ -1332,7 +1280,7 @@ if (action === "sign out") {
   if (action === "open letter") openLetter();
   else await read();
 }
-await waitFor(() => !$("#signin").hidden && !document.querySelector("dialog").open);
+await waitFor(() => !$("#signin").hidden && !$(".letter-page"));
 expect(getComputedStyle($("#phone-bar")).display === "none", "The old dashboard bar is still visible");
 expect($("#sign-error").textContent === (action === "sign out" ? "" : WRONG), "Wrong sign-in message");
 expect($("#signin form").getBoundingClientRect().height > 0 && document.activeElement === $("#token"), "The sign-in form is hidden or unfocused");
@@ -1346,18 +1294,31 @@ expect($("#signed-name").textContent === "My phone", "The device name was not re
 @pytest.mark.integration
 def test_phone_letter_keeps_its_scroll_place_on_refresh_in_chrome(tmp_path: Path) -> None:
     check = """
-openLetter();
+const inbox = $('[data-id="fold:inbox"]').parentElement;
+inbox.open = true;
+await new Promise(done => inbox.addEventListener("toggle", done, {once:true}));
+$(".letter-row button").click();
+const opener = $(".letter-row .overview-link");
+opener.scrollIntoView({block:"end"});
+const overviewTop = main.scrollTop;
+opener.focus({preventScroll:true});
+opener.click();
 await waitFor(() => $(".letter-text")?.textContent.includes("Words further down"));
-const panel = document.querySelector("dialog");
+expect(view.contains($(".letter-page")), "The letter is outside the page");
+expect(!document.querySelector("dialog"), "The details dialog is still present");
 for (const top of [400, 1500, 2500]) {
-  panel.scrollTop = top;
-  expect(panel.scrollTop === top, "The fixture letter is too short");
+  main.scrollTop = top;
+  expect(main.scrollTop === top, "The fixture letter is too short");
   fixture.data.read_at = new Date(Date.parse(fixture.data.read_at) + 60000).toISOString();
   const body = $(".letter-text");
   await read();
   expect(body !== $(".letter-text"), "The refresh did not redraw the letter");
-  expect(panel.scrollTop === top, "The refresh moved the reading place");
+  expect(main.scrollTop === top, "The refresh moved the reading place");
 }
+history.back();
+await waitFor(() => !$(".letter-page") && $(".letter-row .overview-link"));
+expect(main.scrollTop === overviewTop, "Back moved the overview");
+expect(document.activeElement === $(".letter-row .overview-link"), "Back lost the opener");
 """
     assert 'data-result="passed"' in phone_letter_in_chrome(tmp_path, check)
 
@@ -1563,6 +1524,360 @@ observer.observe(view, {childList:true,subtree:true});
     page.write_text(shell + checks, "utf-8")
     body = chrome_page(tmp_path, page, "500,844", project=shelf)
     assert 'data-result="passed"' in body, body
+
+
+@pytest.mark.integration
+def test_desktop_file_opens_between_neighbours_and_keeps_its_place_in_chrome(tmp_path: Path) -> None:
+    place = DashboardHome(tmp_path)
+    shop = place.project("shop")
+    pack = artifact(shop, "A long artifact title that wraps above the files in its list")
+    for index in range(24):
+        (pack / f"{index:02}.txt").write_text("File body", encoding="utf-8")
+    shelf = repo_key(shop) + "/artifacts"
+    fixture = """
+<script>
+const fileReading = READING;
+window.fetch = async path => path.includes("/file?") ? {ok:true, json:async () =>
+  ({parts:Array.from({length:120}, (_, i) => ["p", null, "Line " + i + " with enough words to wrap ".repeat(7)])})} :
+  Response.json(path.endsWith("/key") ? {key:"sample"} : path.endsWith("/limits") ? {subscriptions:[]} : fileReading);
+</script>
+""".replace("READING", json.dumps(browser_read(place, shelf)))
+    checks = """
+<script>
+{
+const view = document.querySelector("#view");
+const check = (ok, message) => { if (!ok) throw Error(message); };
+const observer = new MutationObserver(async () => {
+  if (!view.querySelector(".pack-open")) return;
+  observer.disconnect();
+  try {
+    view.querySelector(".pack-open").click();
+    const preview = () => view.querySelector(".list-preview");
+    const file = name => [...preview().querySelectorAll(".file-button")].find(row => row.textContent.startsWith(name));
+    const heading = () => preview().querySelector("h2");
+    const opened = () => preview().querySelector(".file-head");
+    const content = () => preview().querySelector(".file-content");
+    const large = () => preview().querySelector(".list-larger");
+    const top = node => node.getBoundingClientRect().top;
+    check(!large(), "Large view was offered before opening a file");
+    file("15.txt").click();
+    await new Promise(resolve => setTimeout(resolve, 0));
+    check(opened()?.nextElementSibling === content(), "The opened text must follow its own row");
+    check(content().nextElementSibling === file("16.txt"), "The next row must follow the opened text");
+    heading().dispatchEvent(new MouseEvent("dblclick", {bubbles:true, detail:2}));
+    check(!document.body.classList.contains("large-view"), "The heading opened Large view");
+    check(top(opened()) < top(preview()) + preview().clientHeight / 2, "The opened row stayed too far down");
+    preview().scrollTop += 450;
+    check(Math.abs(top(opened()) - heading().getBoundingClientRect().bottom) <= 1, "The row did not stick below its wrapped heading");
+    const original = content();
+    fileReading.display.artifacts.rows[0].files.splice(16, 0, {...fileReading.display.artifacts.rows[0].files[16], name:"15a.txt", address:"new"});
+    fileReading.data.read_at = "2026-08-20T12:00:00Z";
+    await read();
+    check(original === content() && opened().nextElementSibling === original, "A refresh moved or replaced the opened text");
+    const reading = () => [...content().querySelectorAll("p")].find(p => p.getBoundingClientRect().bottom > opened().getBoundingClientRect().bottom + 1);
+    const line = reading();
+    check(line && line !== content().querySelector("p"), "The fixture never scrolled into the file");
+    large().click();
+    check(document.body.classList.contains("large-view") && !file("16.txt").getClientRects().length, "Large view showed another file row");
+    check(preview().scrollWidth === preview().clientWidth && large().getBoundingClientRect().right > preview().clientWidth / 2,
+      "Large view squeezed the file name against the edge");
+    check(reading() === line, "Large view moved the reading line");
+    document.dispatchEvent(new KeyboardEvent("keydown", {key:"Escape", bubbles:true}));
+    check(!document.body.classList.contains("large-view") && reading() === line, "Escape lost the opened file or its reading line");
+    const doubleFile = () => [1, 2].forEach(detail => file("15.txt").dispatchEvent(new MouseEvent("click", {bubbles:true, detail})));
+    doubleFile();
+    check(document.body.classList.contains("large-view") && reading() === line, "Double press did not open Large view");
+    doubleFile();
+    check(!document.body.classList.contains("large-view") && reading() === line, "Double press did not return to the list");
+    file("15.txt").click();
+    check(!content() && top(file("15.txt")) >= heading().getBoundingClientRect().bottom - 1, "Closing hid the file row");
+    document.body.dataset.result = "passed";
+  } catch (error) {
+    document.body.dataset.result = error.message;
+  }
+});
+observer.observe(view, {childList:true,subtree:true});
+}
+</script>
+"""
+    page = tmp_path / "files.html"
+    shell = PAGE.replace("{outside}", "false").replace("<script nonce=", fixture + "<script nonce=", 1)
+    page.write_text(shell + checks, "utf-8")
+    body = chrome_page(tmp_path, page, "1000,900", project=shelf)
+    assert 'data-result="passed"' in body, body
+
+
+@pytest.mark.integration
+def test_desktop_goal_milestones_open_one_at_a_time_and_keep_their_choice(tmp_path: Path) -> None:
+    home = DashboardHome(tmp_path)
+    shop = home.project("shop", "Spring shop", "Payment")
+    root = shop / ".legion/state/goals" / GOAL / "milestones"
+    write_tasks(root / MILESTONE, GOAL, MILESTONE, [("1", "Card form", "active", None)])
+    planned, empty = "20260501-100200-b002", "20260501-100300-b003"
+    write_json(root / planned / "milestone.json", item(planned, "Refunds", "planned", goalId=GOAL))
+    write_tasks(root / planned, GOAL, planned, [("1", "Refund form", "planned", None)])
+    write_json(root / empty / "milestone.json", item(empty, "Emails", "planned", goalId=GOAL))
+    shelf = repo_key(shop) + "/goals"
+    place = f"{shelf}/task:{GOAL}/{planned}/1"
+    fixture = """
+<script>
+const goalReading = READING;
+window.fetch = async path => Response.json(path.endsWith("/key") ? {key:"sample"} :
+  path.endsWith("/limits") ? {subscriptions:[]} : goalReading);
+</script>
+""".replace("READING", json.dumps(browser_read(home, place)))
+    checks = """
+<script>
+{
+const view = document.querySelector("#view");
+const visible = text => [...view.querySelectorAll(".goal-part.task")].some(row => row.textContent.includes(text) && row.getClientRects().length);
+const milestone = text => [...view.querySelectorAll(".goal-part.milestone")].find(row => row.textContent.includes(text));
+const check = (value, message) => { if (!value) throw Error(message); };
+const observer = new MutationObserver(async () => {
+  if (!view.querySelector(".goal-preview .goal-part")) return;
+  observer.disconnect();
+  try {
+    check(milestone("Refunds").getAttribute("aria-expanded") === "true" && visible("Refund form") && !visible("Card form"),
+      "The task link did not open just its milestone");
+    check(milestone("Emails").tagName !== "BUTTON", "A milestone without parts is pressable");
+    // Both halves of the line between two rows stand at one place.
+    const edge = (row, side) => row.getBoundingClientRect().left + parseFloat(getComputedStyle(row, side).left);
+    const joins = [...view.querySelectorAll(".goal-part:is(.rail-line,.rail-done) + .goal-part:not(.closing)")];
+    check(joins.some(row => row.tagName === "BUTTON"), "No line meets a milestone that opens");
+    for (const row of joins) check(edge(row, "::before") === edge(row.previousElementSibling, "::after"), "The line breaks above " + row.textContent);
+    milestone("Payment").click();
+    check(visible("Card form") && !visible("Refund form"), "Opening a milestone left its neighbour open");
+    goalReading.data.read_at = "2026-08-20T12:00:00Z";
+    await read();
+    check(visible("Card form") && !visible("Refund form"), "A refresh lost the manually selected milestone");
+    milestone("Payment").click();
+    check(!visible("Card form") && !visible("Refund form"), "A second press did not close the milestone");
+    document.body.dataset.result = "passed";
+  } catch (error) {
+    document.body.dataset.result = error.message;
+  }
+});
+observer.observe(view, {childList:true,subtree:true});
+}
+</script>
+"""
+    page = tmp_path / "goals.html"
+    shell = PAGE.replace("{outside}", "false").replace("<script nonce=", fixture + "<script nonce=", 1)
+    page.write_text(shell + checks, "utf-8")
+    body = chrome_page(tmp_path, page, "1000,900", place=place)
+    assert 'data-result="passed"' in body, body
+
+
+@pytest.mark.integration
+def test_desktop_history_dates_stand_before_the_list_in_chrome(tmp_path: Path) -> None:
+    place = DashboardHome(tmp_path)
+    shop = place.project("shop")
+    archive_work(shop, "goal", GOAL)
+    shelf = repo_key(shop) + "/history"
+    fixture = """
+<script>
+window.fetch = async path => Response.json(path.endsWith("/key") ? {key:"sample"} :
+  path.endsWith("/limits") ? {subscriptions:[]} : READING);
+</script>
+""".replace("READING", json.dumps(browser_read(place, shelf)))
+    checks = """
+<script>
+{
+const observer = new MutationObserver(() => {
+  const custom = document.querySelector('#view [data-id="filter:custom"]');
+  if (!custom) return;
+  observer.disconnect();
+  custom.click();
+  const dates = document.querySelector(".history-range").getBoundingClientRect();
+  const list = document.querySelector(".list-view").getBoundingClientRect();
+  document.body.dataset.result = dates.height && dates.bottom <= list.top ? "passed" : "The dates stand below the list";
+});
+observer.observe(document.querySelector("#view"), {childList:true,subtree:true});
+}
+</script>
+"""
+    page = tmp_path / "history.html"
+    page.write_text(PAGE.replace("{outside}", "false").replace("<script nonce=", fixture + "<script nonce=", 1) + checks, "utf-8")
+    body = chrome_page(tmp_path, page, "1000,900", project=shelf)
+    assert 'data-result="passed"' in body, body
+
+
+@pytest.mark.integration
+def test_desktop_document_tree_and_single_file_in_chrome(tmp_path: Path) -> None:
+    place = DashboardHome(tmp_path)
+    shop = place.project("shop")
+    document_git(shop, "init", "-q")
+    for name in ("design/Zebra.txt", "design/Beta/b.py", "design/alpha/Z.txt", "design/alpha/inner/needle.txt", "README.md", "preview.html"):
+        commit_document(shop, f"docs/{name}", f"Saved text for {name}")
+    shelf = repo_key(shop) + "/documents"
+    reading = browser_read(place, shelf)
+    fixture = """
+<script>
+const documentReading = READING;
+const [design, readme] = documentReading.display.documents.rows;
+const template = design.files[0];
+for (let i = 0; i < 1000; i++) {
+  const name = "many/" + String(i).padStart(4, "0") + ".txt";
+  design.files.push({...template, name, address:SHELF + "/design/" + name});
+}
+window.fetch = async path => {
+  if (path.includes("/file?") && path.endsWith("preview.html")) return {ok:true, json:async () => ({box:"dt-" + "0".repeat(64)})};
+  return Response.json(path.includes("/file?") ? {parts:["Saved file text"]} :
+    path.endsWith("/key") ? {key:"sample"} : path.endsWith("/limits") ? {subscriptions:[]} : documentReading);
+};
+</script>
+""".replace("READING", json.dumps(reading)).replace("SHELF", json.dumps(shelf))
+    checks = """
+<script>
+{
+const view = document.querySelector("#view");
+const one = selector => view.querySelector(selector);
+const byId = id => one('[data-id=' + JSON.stringify(id) + ']');
+const check = (ok, message) => { if (!ok) throw Error(message); };
+const names = () => [...view.querySelectorAll(".list-preview .file-button > span")].map(node => node.textContent);
+const expect = (...expected) => check(names().join() === expected.join(), "Wrong visible rows: " + names().slice(0, 8));
+const folder = name => [...view.querySelectorAll(".list-preview .folder")].find(node => node.querySelector("span").textContent === name);
+const finder = one(".pack-search");
+const observer = new MutationObserver(async () => {
+  if (!byId("document:folder:design")) return;
+  observer.disconnect();
+  try {
+    byId("document:folder:design").click();
+    expect("alpha", "Beta", "many", "Zebra.txt");
+    check(folder("many").textContent.includes("1000 files"), "The large folder has the wrong count");
+    folder("many").click();
+    const many = names();
+    check(many.length === 1004 && many[3] === "0000.txt" && many[1002] === "0999.txt", "The large folder lost or misordered files");
+    folder("alpha").click();
+    expect("alpha", "inner", "Z.txt", "Beta", "many", "Zebra.txt");
+    folder("inner").click();
+    expect("alpha", "inner", "needle.txt", "Z.txt", "Beta", "many", "Zebra.txt");
+    folder("Beta").click();
+    expect("alpha", "Beta", "b.py", "many", "Zebra.txt");
+    check(one(".file-button:not(.folder) .file-kind.html"), "Source code should use the code sign");
+    finder.value = "needle";
+    finder.dispatchEvent(new Event("input", {bubbles:true}));
+    expect("alpha", "inner", "needle.txt", "Z.txt", "Beta", "many", "Zebra.txt");
+    const match = one(".list-preview .found");
+    check(match?.textContent === "needle.txt", "The nested match was not lit");
+    match.parentElement.click();
+    check(one(".file-content"), "The matching file did not open");
+    one(".list-larger").click();
+    check(one(".file-location").textContent === "design / alpha / inner", "Large view lost the folder path");
+    one(".list-larger").click();
+    folder("alpha").click();
+    expect("alpha", "Beta", "many", "Zebra.txt");
+    check(!one(".file-content"), "Closing a parent left its file open");
+    finder.value = "";
+    finder.dispatchEvent(new Event("input", {bubbles:true}));
+    folder("Beta").click();
+    one('.file-button:not(.folder)').click();
+    design.files = design.files.filter(file => file.name !== "Beta/b.py");
+    documentReading.data.read_at = "2026-08-20T12:00:00Z";
+    await read();
+    check(!one(".file-content") && !folder("Beta"), "Refresh left a removed file or folder open");
+    const root = byId("document:file-text:README.md");
+    check(root.querySelector(".stt").textContent === readme.files[0].sizeText, "A root document should show its size");
+    root.click();
+    check(one(".file-content") && one(".list-larger") && !one(".file-button"), "A root document did not open directly");
+    byId("document:file-text:preview.html").click();
+    check(one(".file-content") && !one(".file-button"), "A root HTML document still asked for a second press");
+    await new Promise(resolve => setTimeout(resolve, 0));
+    const frame = one(".file-content iframe");
+    check(frame?.getAttribute("sandbox") === "allow-scripts" && frame.src.includes("/dashboard/box?"),
+      "Opening a root HTML document did not start its sandboxed frame");
+    document.body.dataset.result = "passed";
+  } catch (error) {
+    document.body.dataset.result = error.message;
+  }
+});
+observer.observe(view, {childList:true,subtree:true});
+}
+</script>
+"""
+    page = tmp_path / "documents.html"
+    shell = PAGE.replace("{outside}", "false").replace("<script nonce=", fixture + "<script nonce=", 1)
+    page.write_text(shell + checks, "utf-8")
+    body = chrome_page(tmp_path, page, "1000,900", project=shelf)
+    assert 'data-result="passed"' in body, body
+
+
+def nested_artifact(tmp_path: Path) -> tuple[str, dict, str]:
+    place = DashboardHome(tmp_path)
+    shop = place.project("shop")
+    pack = artifact(shop)
+    for name in ("screens/small-phone/needle.txt", "screens/form.txt", "recordings/call.txt", "notes.txt"):
+        (pack / name).parent.mkdir(parents=True, exist_ok=True)
+        (pack / name).write_text("File body", encoding="utf-8")
+    shelf = repo_key(shop) + "/artifacts"
+    return shelf, browser_read(place, shelf), f"pack:{shelf}/{PACK}"
+
+
+@pytest.mark.integration
+def test_desktop_artifact_folders_are_a_tree_in_chrome(tmp_path: Path) -> None:
+    shelf, reading, row = nested_artifact(tmp_path)
+    fixture = """
+<script>
+window.fetch = async path => Response.json(path.includes("/file?") ? {parts:["p File body"]} :
+  path.endsWith("/key") ? {key:"sample"} : path.endsWith("/limits") ? {subscriptions:[]} : READING);
+</script>
+""".replace("READING", json.dumps(reading))
+    checks = """
+<script>
+{
+const view = document.querySelector("#view");
+const check = (ok, message) => { if (!ok) throw Error(message); };
+const names = () => [...view.querySelectorAll(".list-preview .file-button > span")].map(node => node.textContent).join();
+const expect = expected => check(names() === expected, "Wrong visible rows: " + names());
+const folder = name => [...view.querySelectorAll(".list-preview .folder")].find(node => node.querySelector("span").textContent === name);
+const row = () => view.querySelector('[data-id=' + JSON.stringify(ROW) + ']');
+const observer = new MutationObserver(() => {
+  if (!row()) return;
+  observer.disconnect();
+  try {
+    row().click();
+    expect("recordings,screens,notes.txt");
+    folder("screens").click();
+    expect("recordings,screens,small-phone,form.txt,notes.txt");
+    folder("screens").click();
+    const finder = view.querySelector(".pack-search");
+    finder.value = "needle";
+    finder.dispatchEvent(new Event("input", {bubbles:true}));
+    check(!row().closest(".pack-row")?.hidden && !row().hidden, "Search lost the artifact of a nested file");
+    expect("recordings,screens,small-phone,needle.txt,form.txt,notes.txt");
+    const match = view.querySelector(".list-preview .found");
+    check(match?.textContent === "needle.txt", "The nested match was not lit");
+    match.parentElement.click();
+    view.querySelector(".list-larger").click();
+    const location = view.querySelector(".file-location").textContent;
+    check(location === "Evidence / screens / small-phone", "Wrong path above the file: " + location);
+    document.body.dataset.result = "passed";
+  } catch (error) {
+    document.body.dataset.result = error.message;
+  }
+});
+observer.observe(view, {childList:true,subtree:true});
+}
+</script>
+""".replace("ROW", json.dumps(row))
+    page = tmp_path / "tree.html"
+    page.write_text(PAGE.replace("{outside}", "false").replace("<script nonce=", fixture + "<script nonce=", 1) + checks, "utf-8")
+    body = chrome_page(tmp_path, page, "1400,900", project=shelf)
+    assert 'data-result="passed"' in body, body
+
+
+@pytest.mark.integration
+def test_phone_artifact_folders_are_one_list_of_paths_in_chrome(tmp_path: Path) -> None:
+    shelf, reading, row = nested_artifact(tmp_path)
+    check = """
+const view = document.querySelector("#view");
+const pack = view.querySelector('[data-id=' + JSON.stringify(ROW) + ']');
+if (pack && !view.querySelector(".file-buttons")) pack.click();
+const names = [...view.querySelectorAll(".file-button > span:first-of-type")].map(node => node.textContent);
+if (names.length) document.body.dataset.result = view.querySelector(".folder") ? "folder" : names.join("|");
+""".replace("ROW", json.dumps(row))
+    body = read_in_phone_chrome(tmp_path, reading, check, project=shelf)
+    assert 'data-result="notes.txt|recordings/call.txt|screens/form.txt|screens/small-phone/needle.txt"' in body, body
 
 
 @pytest.mark.integration
@@ -1996,7 +2311,7 @@ def test_history_rows_sharing_a_note_keep_their_own_identity_on_redraw(tmp_path:
         detailAnswer=browser_read(place, first["place"]),
         click=(first["id"],),
     )
-    assert result["panelTitles"] == ["First", "First"]
+    assert result["previewTitles"] == ["First", "First"]
     assert "First result" in result["texts"]
     assert "Loading…" in result["texts"]
     assert "Old note" in result["texts"]
@@ -2018,7 +2333,7 @@ def test_history_rows_sharing_a_note_keep_their_own_identity_on_redraw(tmp_path:
 
 @pytest.mark.integration
 @pytest.mark.parametrize("change", ["show", "damaged", "failed", "unreadable", "lost", "close", "other"])
-def test_history_file_opens_as_text_and_late_reads_leave_the_chosen_panel(tmp_path: Path, change: str) -> None:
+def test_history_file_opens_as_text_and_late_reads_leave_the_chosen_preview(tmp_path: Path, change: str) -> None:
     place = DashboardHome(tmp_path)
     shop = place.project("shop")
     folder = shop / ".legion/state/history"
@@ -2064,7 +2379,7 @@ def test_history_file_opens_as_text_and_late_reads_leave_the_chosen_panel(tmp_pa
     assert json.loads(result["stored"][TAB])["selection"] == selection
     if change in ("show", "failed"):
         assert result["opened"] == first
-        assert result["panelTitle"] == "First"
+        assert result["previewTitle"] == "First"
         assert "First" in result["texts"]
         assert "h5" in result["tags"]
         assert "<img> https://example.invalid" in result["texts"]
@@ -2180,7 +2495,7 @@ def test_titles_descriptions_story_and_needs_stay_plain(tmp_path: Path, monkeypa
 
 @pytest.mark.integration
 @pytest.mark.parametrize("keep_project", [True, False])
-def test_a_finished_goal_closes_only_its_panel(tmp_path: Path, keep_project: bool) -> None:
+def test_a_finished_goal_closes_its_preview(tmp_path: Path, keep_project: bool) -> None:
     place = DashboardHome(tmp_path)
     shop = place.project("shop", "Spring shop", "Payment")
     address = f"{repo_key(shop)}/goals"
@@ -2291,6 +2606,8 @@ def test_desktop_milestone_in_work_shows_parts_without_a_panel(tmp_path: Path) -
     shop = home.project("shop", "Spring shop", "Payment")
     folder = shop / f".legion/state/goals/{GOAL}/milestones/{MILESTONE}"
     write_tasks(folder, GOAL, MILESTONE, [("1", "Check the card form", "waiting", "A test receipt")])
+    task = folder / "tasks/1.json"
+    write_json(task, {**json.loads(task.read_bytes()), "description": "A test receipt"})
     key = repo_key(shop)
     row = f"milestone:{GOAL}/{MILESTONE}"
     result = opened(
@@ -2302,6 +2619,8 @@ def test_desktop_milestone_in_work_shows_parts_without_a_panel(tmp_path: Path) -
     assert result["findResults"][-1]["inlineOpen"] == [row]
     assert result["detailTitle"] is None
     assert {"Check the card form", "Waiting for: A test receipt"} <= set(result["texts"])
+    notes = [text for tag, _, text in result["inlineNodes"] if tag == "em"]
+    assert notes == ["A test receipt", "Waiting for: A test receipt"]
 
 
 @pytest.mark.integration
@@ -2747,7 +3066,7 @@ def test_both_views_show_pinned_by_name_then_the_rest_with_files(tmp_path: Path)
     assert "note.txt" not in initial["texts"]
     result = opened(tmp_path, answer=reading, stored=kept, click=(f"pack:{address}/{PACK}",))
     assert result["preview"] == "Winter evidence"
-    assert all(word in result["texts"] for word in ("note.txt", "Test results", "2 KB", "Click a file to see it here."))
+    assert all(word in result["texts"] for word in ("note.txt", "Test results", "2 KB"))
     assert "Spring shop" in result["texts"]
     assert any("Used by" in word for word in result["texts"])
     assert any("review" in word for word in result["texts"])
@@ -2765,11 +3084,10 @@ def test_both_views_show_pinned_by_name_then_the_rest_with_files(tmp_path: Path)
         stored=kept,
         click=(f"pack:{address}/{PACK}",),
         detailAnswer=browser_read(place, goal),
-        findSteps=[("open", "large-view"), ("open", f"artifact-user:{goal}"), ("settle-history", "")],
-    )
-    assert linked["findResults"][0]["large"]
-    assert linked["findResults"][-1]["large"] is False
-    assert linked["preview"] == "Spring shop"
+        findSteps=[("open", f"artifact-user:{goal}"), ("settle-history", ""), ("back", None)],
+    )["findResults"]
+    assert linked[0]["preview"] == "Spring shop"
+    assert (linked[-1]["selection"], linked[-1]["preview"]) == (selection, "Winter evidence")
 
 
 @pytest.mark.integration
@@ -3179,6 +3497,10 @@ def test_the_browser_opens_a_committed_document_in_its_folder(tmp_path: Path, op
         assert ["/dashboard/view?" + urlencode({"place": address}), "Bearer new-key"] in result["requests"]
         key = "new-key"
     else:
+        phone = opened(tmp_path, answer=answer, stored=kept, click=("document:file-text:README.md",), viewport=390)
+        assert phone["preview"] == "README.md"
+        assert phone["selectedFile"] is None
+        assert not any(path.startswith("/dashboard/file") for path, _ in phone["requests"])
         (shop / ".git/HEAD").write_text("ref: refs/heads/missing\n", encoding="ascii")
         failed = browser_read(place, address)
         search = [("query", "SAMPLES absent"), ("query", "SAMPLES fixture")]
@@ -3186,12 +3508,11 @@ def test_the_browser_opens_a_committed_document_in_its_folder(tmp_path: Path, op
         assert [step["documents"] for step in opened_folder["findResults"]] == [[], [folder]]
         assert [step["requests"] for step in opened_folder["findResults"]] == [0, 0]
         assert opened_folder["preview"] == "design"
-        assert "Click a file to see it here." in opened_folder["texts"]
         assert not any(path.startswith("/dashboard/file") for path, _ in opened_folder["requests"])
         reloaded_folder = opened(tmp_path, answer=answer, stored=opened_folder["stored"][TAB])
         assert reloaded_folder["preview"] == "design"
         assert reloaded_folder["selectedFile"] is None
-        result = opened(tmp_path, answer=answer, stored=kept, click=(folder, f"detail:file:{file}"), findSteps=[("refresh", failed)])
+        result = opened(tmp_path, answer=answer, stored=kept, click=(folder, "folder:samples/", f"detail:file:{file}"), findSteps=[("refresh", failed)])
         assert result["findResults"][0]["opened"] == folder
         key = "k"
     assert result["preview"] == "design"
@@ -3202,20 +3523,6 @@ def test_the_browser_opens_a_committed_document_in_its_folder(tmp_path: Path, op
     assert reloaded_file["preview"] == "design"
     assert reloaded_file["selectedFile"] == f"detail:file:{file}"
     assert "Opened fixture" in reloaded_file["texts"]
-
-
-@pytest.mark.integration
-def test_a_late_close_leaves_the_next_file_open_until_the_owner_closes_it(tmp_path: Path) -> None:
-    place, source, address, _, steps = artifact_page(tmp_path)
-    name = "next.txt"
-    source.with_name(name).write_text("Next fixture", encoding="utf-8")
-    file = f"{address}/{PACK}/{name}"
-    reopen = "#" + urlencode({"code": "fresh", "place": file})
-    result = opened(tmp_path, answer=browser_read(place, address), reopen=reopen, **steps)
-    assert result["reopened"] == file
-    assert ["/dashboard/file?" + urlencode({"place": file}), "Bearer new-key"] in result["requests"]
-    assert result["opened"] is None
-    assert result["detailTitle"] is None
 
 
 @pytest.mark.integration
@@ -3273,7 +3580,7 @@ def test_a_late_file_reply_is_dropped(tmp_path: Path) -> None:
 
 
 @pytest.mark.integration
-def test_a_removed_file_closes_only_its_panel(tmp_path: Path) -> None:
+def test_a_removed_file_closes_only_its_preview(tmp_path: Path) -> None:
     place, source, address, _, steps = artifact_page(tmp_path)
     before = browser_read(place, address)
     source.unlink()
@@ -3281,7 +3588,6 @@ def test_a_removed_file_closes_only_its_panel(tmp_path: Path) -> None:
     assert result["preview"] == "Evidence"
     assert result["selectedFile"] is None
     assert result["notice"] == f'"{ARTIFACT_NAME}" is no longer shown.'
-    assert result["panelStatus"] == result["notice"]
 
 
 @pytest.mark.integration
@@ -3392,6 +3698,8 @@ def test_html_frame_is_only_reloaded_when_the_file_changes(tmp_path: Path) -> No
     html = source.rename(source.with_suffix(".html"))
     file = f"{address}/{PACK}/{html.name}"
     before = browser_read(place, address)
+    (html.parent / "Another file.txt").write_text("A new neighbour", encoding="utf-8")
+    neighbour = browser_read(place, address)
     html.write_text("<p>A new version</p>", encoding="utf-8")
     after = browser_read(place, address)
     result = opened(
@@ -3402,9 +3710,9 @@ def test_html_frame_is_only_reloaded_when_the_file_changes(tmp_path: Path) -> No
         click=(steps["click"][0], f"detail:file:{file}"),
         findSteps=[
             ("open", "large-view"),
-            ("refresh", before),
+            ("refresh", neighbour),
             ("open", "large-view"),
-            ("refresh", before),
+            ("refresh", neighbour),
             ("refresh", after),
         ],
     )
@@ -3433,9 +3741,6 @@ def test_escape_only_leaves_large_view(tmp_path: Path) -> None:
             ("open", "large-view"),
             ("key", "ArrowLeft"),
             ("key", "e"),
-            ("dialog", True),
-            ("key", "Escape"),
-            ("dialog", False),
             ("key", "Escape"),
             ("open", "large-view"),
             ("frame-message", ("wrong", message)),
@@ -3444,9 +3749,9 @@ def test_escape_only_leaves_large_view(tmp_path: Path) -> None:
             ("frame-message", ("file", message)),
         ],
     )
-    _, normal, entered, arrow, letter, _, dialog, _, left, _, wrong_window, wrong_message, from_frame, normal_frame = result["findResults"]
-    assert all(step["large"] for step in (entered, arrow, letter, dialog))
-    assert not any(step["prevented"] for step in (normal, arrow, letter, dialog))
+    _, normal, entered, arrow, letter, left, _, wrong_window, wrong_message, from_frame, normal_frame = result["findResults"]
+    assert all(step["large"] for step in (entered, arrow, letter))
+    assert not any(step["prevented"] for step in (normal, arrow, letter))
     assert left["prevented"]
     assert wrong_window["large"]
     assert wrong_message["large"]
@@ -3458,31 +3763,24 @@ def test_escape_only_leaves_large_view(tmp_path: Path) -> None:
 
 @pytest.mark.integration
 def test_large_view_returns_to_the_same_list_and_then_closes(tmp_path: Path) -> None:
-    place = DashboardHome(tmp_path)
-    shop = place.project("shop")
-    address = f"{repo_key(shop)}/backlog"
-    identifier = "20260501-100200-a001"
-    row = f"backlog:{identifier}"
-    selected = f"{address}/{identifier}"
-    path = shop / ".legion/state/backlog" / f"{identifier}.json"
-    write_json(path, item(identifier, "Original idea", "open", origin="owner", reason="Fixture idea"))
-    before = browser_read(place, selected)
-    write_json(path, item(identifier, "Updated idea", "open", origin="owner", reason="Fixture idea"))
+    place, _, address, file, steps = artifact_page(tmp_path)
+    row = steps["click"][0]
+    reading = browser_read(place, address)
     result = opened(
         tmp_path,
-        hash="#" + urlencode({"code": "fresh", "place": selected}),
-        answer=before,
+        answer=reading,
+        **steps,
         findSteps=[
-            ("open", "filter:older"),
+            ("query", "Evidence"),
             ("scroll-main", 240),
             ("scroll-preview", 135),
             ("open", "large-view"),
-            ("refresh", browser_read(place, selected)),
+            ("refresh", reading),
             ("scroll-preview", 360),
             ("open", "large-view"),
-            ("double-heading", ""),
-            ("double-heading", ""),
-            ("double-heading", ""),
+            ("double-file", f"detail:file:{file}"),
+            ("double-file", f"detail:file:{file}"),
+            ("double-file", f"detail:file:{file}"),
             ("open", "large-view"),
             ("open", "close-preview"),
         ],
@@ -3502,7 +3800,7 @@ def test_large_view_returns_to_the_same_list_and_then_closes(tmp_path: Path) -> 
     assert leave["largeLabel"] == "Large view"
     assert all(step["active"] == "large-view" for step in (enter, refresh, leave))
     for step in (leave, double_leave, leave_again):
-        assert (step["opened"], step["listFilter"], step["mainScroll"], step["preview"]) == (row, "older", 240, "Updated idea")
+        assert (step["opened"], step["query"], step["mainScroll"], step["preview"]) == (row, "Evidence", 240, "Evidence")
         assert step["previewScroll"] == 135
     assert close["preview"] is None
     assert close["mainScroll"] == 240
@@ -3522,8 +3820,6 @@ def test_leaving_large_view_restores_the_page(tmp_path: Path, action: str, value
     place, _, address, _, steps = artifact_page(tmp_path)
     reading = browser_read(place, address)
     steps_to_run = [("scroll-main", 240), ("open", "large-view"), ("scroll-main", 0), ("settle-history", ""), (action, value)]
-    if action == "resize":
-        steps_to_run.append(("double-heading", ""))
     result = opened(tmp_path, answer=reading, findSteps=steps_to_run, **steps)
     assert result["findResults"][1]["large"]
     last = result["findResults"][-1]
@@ -3564,6 +3860,7 @@ def test_preview_tracks_rows_and_closes_on_filter(tmp_path: Path, close: str) ->
         viewport=500 if close == "back" else 1600,
     )
     assert result["findResults"][0]["opened"] == row
+    assert result["findResults"][0]["largeLabel"] is None
     assert result["findResults"][0]["historyIndex"] == 2
     assert result["preview"] == (None if close else "Updated idea")
     assert result["opened"] == (None if close else row)

@@ -7,6 +7,7 @@ from legion.console._box import Box, ListFilter
 from legion.console._box_row import BoxRow
 from legion.reports._dashboard_artifacts import PacksByItem, pack_links
 from legion.reports._dashboard_roadmap import list_badge, newest_backlog
+from legion.reports._dashboard_work import count
 from legion.services.dashboard._models import ProjectDetails
 from legion.services.strategy._read import incomplete_items
 
@@ -24,6 +25,11 @@ class ListRow:
     tags: tuple[str, ...]
     tally: str = ""
     group: str = ""
+
+
+@dataclass
+class BacklogRow(ListRow):
+    artifacts: str = ""
 
 
 @dataclass
@@ -73,13 +79,25 @@ def _reason_line(reason: str) -> str:
     return line if len(line) <= _REASON_LINE_LIMIT else line[: _REASON_LINE_LIMIT - 1].rstrip() + "…"
 
 
-def backlog_page(details: ProjectDetails, today: date) -> ListPage:
+def backlog_page(details: ProjectDetails, today: date, *, packs: PacksByItem | None = None) -> ListPage:
     rows = []
     for item in newest_backlog(details):
         day = parked_day(item.id)
         age = (today - day).days
         tags = ("all", "new") if 0 <= age < 7 else ("all", "older") if age >= 7 else ("all",)
-        rows.append(ListRow(f"backlog:{item.id}", f"{details.id}/backlog/{item.id}", "backlog", item.title, _reason_line(item.reason), write_day(day, today), tags))
+        artifacts = len(packs.get(item.id, [])) if packs is not None else 0
+        rows.append(
+            BacklogRow(
+                f"backlog:{item.id}",
+                f"{details.id}/backlog/{item.id}",
+                "backlog",
+                item.title,
+                _reason_line(item.reason),
+                write_day(day, today),
+                tags,
+                artifacts=count(artifacts, "artifact") if artifacts else "",
+            )
+        )
     filters = list_filters(rows, {"all": "All", "new": "New this week", "older": "Older"})
     return ListPage(rows, filters, list_badge(details.backlog, details.backlog_problems), incomplete_items(details.backlog_problems), "No open items")
 

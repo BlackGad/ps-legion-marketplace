@@ -149,7 +149,7 @@ def try_remove(home: Path, name: object) -> bool:
 
 
 @contextmanager
-def stage(home: Path, repo: Path, worktree: Path, sources: list[Path], *, agreed: Sequence[Path] = (), progress: Callable[[str], None] | None = None) -> Iterator[Snapshot]:
+def stage(home: Path, repo: Path, worktree: Path, sources: list[Path], *, agreed: Sequence[tuple[Path, str]] = (), progress: Callable[[str], None] | None = None) -> Iterator[Snapshot]:
     snapshot = Snapshot()
     fingerprint = identity(sources)
     if fingerprint is None and not agreed:
@@ -176,7 +176,7 @@ def stage(home: Path, repo: Path, worktree: Path, sources: list[Path], *, agreed
                 remove(home, name)
 
 
-def _populate(inbox: Path, sources: list[Path], agreed: Sequence[Path], report: Callable[[str], None]) -> dict[str, object]:
+def _populate(inbox: Path, sources: list[Path], agreed: Sequence[tuple[Path, str]], report: Callable[[str], None]) -> dict[str, object]:
     total = 0
     seen: set[str] = set()
     try:
@@ -196,7 +196,8 @@ def _populate(inbox: Path, sources: list[Path], agreed: Sequence[Path], report: 
             total += size
         listed: dict[str, list[str]] = {}  # inbox name: its artifact and the file name there
         number = 0
-        for source in agreed:
+        for pack, file in agreed:
+            source = pack / file
             name = ""
             while not name or name.lower() in seen:
                 number += 1
@@ -205,7 +206,7 @@ def _populate(inbox: Path, sources: list[Path], agreed: Sequence[Path], report: 
                 raise AttachmentError(_PREPARE_FAILED)
             size, progress_at = _copy(source, inbox / name, number, progress_at, report)
             total += size
-            listed[name] = [source.parent.name, source.name]
+            listed[name] = [pack.name, file]
         if os.name != "nt":
             inbox.chmod(0o555)
     except OSError:

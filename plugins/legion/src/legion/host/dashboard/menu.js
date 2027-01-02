@@ -116,15 +116,6 @@ function pageTitle(group, page) {
 
 let markedPage = "all", menuOpen = false, menuOwner, menuSelection, folded, firstShown;
 const phoneBar = $("#phone-bar"), phoneControl = $("#phone-control");
-const detailNames = {goal:"Goal", milestone:"Milestone", task:"Task", run:"Run", chat:"Story", need:"Needs you",
-  "needs-you":"Needs you", older:"Needs you", inbox:"Inbox", letter:"Letter", limits:"Limits", account:"Account"};
-
-function placePhoneBar(inPanel) {
-  const parent = folded && inPanel ? panel : document.body;
-  if (phoneBar.parentElement === parent) return;
-  if (parent === panel) panel.prepend(phoneBar);
-  else nav.before(phoneBar);
-}
 
 function drawPhoneBar() {
   document.body.classList.toggle("phone-menu-open", folded && menuOpen);
@@ -134,7 +125,8 @@ function drawPhoneBar() {
   const group = currentOwner(id);
   const address = addresses.at(-1);
   const kind = address?.id.split(":")[0];
-  const title = kind === "milestone" ? "Milestone" : pageNames[page] || detailNames[kind] || (group ? "Overview" : "All work");
+  const title = address?.overviewKind || (kind === "milestone" ? "Milestone" : pageNames[page])
+    || (address?.letter ? "Letter" : group ? "Overview" : "All work");
   phoneBar.dataset.mode = menuOpen ? "close" : address ? "back" : "menu";
   phoneControl.setAttribute("aria-label", menuOpen ? "Close menu" : address ? "Back" : "Open menu");
   if (address) phoneControl.removeAttribute("aria-expanded");
@@ -150,7 +142,7 @@ function drawPhoneBar() {
 }
 
 phoneControl.onclick = () => {
-  if (addresses.length) return backPanel();
+  if (addresses.length) return backDetail();
   if (!data) return;
   menuOpen = !menuOpen;
   menuOwner = menuOpen ? selection.split("/")[0] : null;

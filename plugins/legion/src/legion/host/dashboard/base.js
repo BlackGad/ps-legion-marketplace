@@ -1,7 +1,7 @@
 // Page nodes, shared state and lookup.
 "use strict";
 const $ = selector => document.querySelector(selector);
-const nav = $("nav"), main = $("main"), view = $("#view"), panel = $("dialog"), details = $("#details");
+const nav = $("nav"), main = $("main"), view = $("#view");
 const reopen = "Run legion dashboard again.";
 // Under another address than this computer's own, a pasted token takes the place of the view key.
 const outside = "{outside}" === "true";
@@ -15,7 +15,7 @@ const silent = outside ? "Legion tries again by itself. If this stays, reload th
 // The browser gives each tab its own store, so a reload finds the view key and the choice again.
 const tabKey = "legion-dashboard-tab";
 let key, timer, reading = false, changed = false, attempt = 0;
-let by, selection, data, work, known, display, projectView, historyPage, artifacts, documentsPage, activeFile, roles, guardianRepairs, quietIds, sentAnswers, overview, workById, previous;
+let by, selection, data, work, known, display, projectView, historyPage, artifacts, documentsPage, activeFile, guardianRepairs, quietIds, sentAnswers, overview, workById, previous;
 const addresses = [];
 let packEmpty, packRows = [];
 let pinFocus;
@@ -106,10 +106,6 @@ function groupId(group) {
 
 function currentOwner(id = selection.split("/")[0]) {
   return [...data.projects, ...data.guardians].find(group => groupId(group) === id);
-}
-
-function taskKey(task) {
-  return "task:" + task.goalId + "/" + task.milestoneId + "/" + task.id;
 }
 
 function milestoneKey(item) {
