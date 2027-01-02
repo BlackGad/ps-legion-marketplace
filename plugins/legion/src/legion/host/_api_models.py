@@ -41,8 +41,6 @@ SAMPLE_LETTER = {
     "saved_at": 1777000000.0,
     "reason": "Waiting 2 days",
     "first_line": SAMPLE_LETTER_TEXT,
-    "start": SAMPLE_LETTER_TEXT,
-    "more": False,
 }
 SAMPLE_ARTIFACT_FILE = {"name": "notes.md", "address": SAMPLE_FILE, "size": 15, "sizeText": "15 B", "kind": "markdown"}
 SAMPLE_ARTIFACT_ROW = {"address": SAMPLE_ARTIFACT, "title": "Release notes", "pinned": False, "files": [SAMPLE_ARTIFACT_FILE]}
@@ -66,6 +64,7 @@ class Drawn(BaseModel):
 
 class FileQuery(Described):
     place: str = Field(description="Address of the file, as the view lists it.", examples=[SAMPLE_FILE])
+    download: bool = Field(default=False, description="Download the original file as an attachment, up to 100 MiB.", examples=[True])
 
 
 class BoxQuery(Described):
@@ -73,7 +72,7 @@ class BoxQuery(Described):
 
 
 class LetterQuery(Described):
-    id: str = Field(description="ID of a letter, from data.letters of the view.", examples=[SAMPLE_LETTER["id"]])
+    id: str = Field(description="ID of a retained letter, from the Inbox or Letters page.", examples=[SAMPLE_LETTER["id"]])
 
 
 class PinBody(Described):
@@ -103,11 +102,8 @@ class ErrorBody(Described):
 
 
 class Ticket(Described):
+    scripts: bool | None = Field(default=None, description="False for an HTML file whose scripts are disabled.", examples=[False])
     box: str = Field(description="One-use ticket. Open `/dashboard/box?page=<ticket>` within 30 seconds.", examples=["dt-<64 hex characters>"])
-
-
-class LetterText(Described):
-    text: str = Field(description="The whole text. Empty for a letter with files only.", examples=[SAMPLE_LETTER_TEXT])
 
 
 class FileText(Described):
@@ -147,8 +143,6 @@ class Letter(Described):
     saved_at: float = Field(description="When it arrived, in seconds since 1970.", examples=[SAMPLE_LETTER["saved_at"]])
     reason: str = Field(description="Why it is shown, in words.", examples=["Waiting 2 days"])
     first_line: str = Field(description="The first line of the text, or (files only).", examples=[SAMPLE_LETTER_TEXT])
-    start: str | None = Field(default=None, description="The first 600 characters of the text. Absent when it cannot be read.", examples=[SAMPLE_LETTER_TEXT])
-    more: bool = Field(description="true when the text goes on after start. /dashboard/letter gives it whole.", examples=[False])
 
 
 class Project(Drawn):
@@ -161,7 +155,7 @@ class ViewData(Drawn):
     read_at: AwareDatetime = Field(description="Time of this reading.", examples=[SAMPLE_TIME])
     projects: list[Project] = Field(description="The projects.", examples=[[{"id": SAMPLE_PROJECT, "name": "my-project"}]])
     needs: list[Need] = Field(description="Questions for the owner.", examples=[[SAMPLE_NEED]])
-    letters: list[Letter] | None = Field(default=None, description="Letters that wait. Absent when they cannot be read.", examples=[[SAMPLE_LETTER]])
+    letters: list[Letter] | None = Field(default=None, description="Letters that need the owner. Absent when they cannot be read.", examples=[[SAMPLE_LETTER]])
 
 
 class SentAnswer(Described):
@@ -174,6 +168,11 @@ class FileRow(Drawn):
     address: str = Field(description="Give this to /dashboard/file as place.", examples=[SAMPLE_FILE])
     size_text: str = Field(alias="sizeText", description="Size in words.", examples=["15 B"])
     kind: str = Field(description="What sort of file it is: text, markdown, picture, svg, page, sound or video.", examples=["markdown"])
+
+
+class LetterText(Described):
+    text: str = Field(description="The whole text. Empty for a letter with files only.", examples=[SAMPLE_LETTER_TEXT])
+    files: list[FileRow] = Field(description="Files in this letter, with their dashboard addresses.", examples=[[]])
 
 
 class ArtifactRow(Drawn):

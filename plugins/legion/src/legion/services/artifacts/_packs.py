@@ -344,7 +344,7 @@ class Packs:
         except (OSError, ValueError):
             return None
 
-    def read(self, identifier: str, name: str) -> tuple[bytes | None, str | None]:
+    def read(self, identifier: str, name: str, *, download: bool = False) -> tuple[bytes | None, str | None]:
         try:
             self._check_folder()
         except ValueError:
@@ -365,7 +365,7 @@ class Packs:
         except ValueError:
             return None, READ_FAILED
         target = folder / name
-        limit, oversized = size_limit(name)
+        limit, oversized = size_limit(name, download=download)
         try:
             with open_regular(target, stop_root=self.boundary) as (source, size):
                 if size > limit:

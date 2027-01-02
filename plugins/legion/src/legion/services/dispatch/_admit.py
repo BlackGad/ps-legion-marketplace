@@ -66,7 +66,12 @@ from legion.core._settings_models import (
     parse_worker,
     resolve_worker,
 )
-from legion.core._strategy_models import TaskKey
+from legion.core._strategy_models import (
+    ClosedItem,
+    Goal,
+    Task,
+    TaskKey,
+)
 from legion.core._tool_options import tool_options
 from legion.core._validate import placement_refusal
 from legion.services import workers
@@ -102,7 +107,12 @@ from legion.services.runs._named_run import (
     SUPERVISOR,
 )
 from legion.services.stores import Stores
-from legion.services.strategy import StrategyError, _activity, goals_show
+from legion.services.strategy import (
+    StrategyError,
+    _activity,
+    _read,
+    goals_show,
+)
 from legion.services.workers._setup import DIFFERENT_MACHINE, read_hello, refusal
 from legion.services.workers._ssh import FAILURES, require_system
 
@@ -555,6 +565,8 @@ def _repeat(home: Path, request: Request, row: _journal.Row) -> Receipt:
         raise _RefusalError(f"dispatch {request.id} exists with other inputs; choose a new id")
     previous["commit"] = launch.get("requested_commit", launch.get("commit"))
     previous["resume"] = launch.get("resume")
+    if launch.get("linked_after_start"):
+        previous.pop("task_key", None)
     warning = _receipt_warning(launch, previous["worktree"])
     if "review_git_dir" in launch or "generated" in launch:
         previous["worktree"] = None
@@ -980,7 +992,37 @@ def start(stores: Stores, request: Request, caller: GuardianLaunch | None, *, co
     if found.error is not None:
         payload["error"] = found.error
     receipt.attention = payload
+    if not receipt.skip and request.repo is not None and request.task_key is None and request.resume is None:
+        # The run already started. A failure while preparing the reminder must leave its receipt available.
+        with suppress(Exception):
+            items = _read.roadmap_items(_read.goals_list(request.repo))
+            if any(not isinstance(item, Goal) and item.status not in ("done", "dropped") for item in items):
+                reminder = "This run has no task link. Call dispatch with action: link, this id and task_key. For unrelated work, nothing is needed."
+                receipt.warning = f"{receipt.warning}\n{reminder}" if receipt.warning else reminder
     return receipt
+
+
+def link_dispatch(stores: Stores, id: str, task_key: str, caller: GuardianLaunch | None) -> str:
+    if is_member(os.environ):
+        raise DispatchError("a member cannot link a dispatch")
+    row = _journal.get(stores.home, id)
+    if row is None:
+        raise DispatchError(f"unknown dispatch {id}")
+    repo = _journal.project(row)
+    if repo is None:
+        raise DispatchError(f"dispatch {id} has no project")
+    with _guard.guard(repo):
+        _require_orchestrated(repo)
+        _repository.require_guardian(repo, stores, caller)
+        try:
+            _, chain = _read.goals_show(repo, task_key)
+        except StrategyError:
+            raise DispatchError(f"no open task {task_key}") from None
+        if not isinstance(chain[0], Task):
+            raise DispatchError(f"{task_key} is not a task key")
+        if any(isinstance(item, ClosedItem) or item.status in ("done", "dropped") for item in chain):
+            raise DispatchError(f"task {task_key} is closed")
+        return _journal.link_task(stores.home, repo, id, task_key)
 
 
 # Staged with the files of the artifacts of the task, its milestone and its goal: all of them, or none.

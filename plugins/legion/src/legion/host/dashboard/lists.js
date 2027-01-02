@@ -15,7 +15,7 @@ function packLinks(packs = [], parent) {
   }
 }
 
-const pageNames = {goals:"Goals", backlog:"Backlog", documents:"Documents", artifacts:"Artifacts", history:"History"};
+const pageNames = {letters:"Letters", goals:"Goals", backlog:"Backlog", documents:"Documents", artifacts:"Artifacts", history:"History"};
 const searchForm = text => text.toLowerCase().normalize("NFC");
 const searchWords = () => searchForm(packSearch.value).split(/[\p{White_Space}\x1c-\x1f]+/u).filter(Boolean);
 const packSearch = element("input", view, null, "pack-search");
@@ -139,7 +139,7 @@ function listView(page, name, wrap, tags) {
     if (filter.count != null) element("span", node, filter.count);
   }
   if (folded && filters && tags) filters.append(tags);
-  const kept = searchable && view.querySelector(".list-view");
+  const kept = (searchable || name === "letters") && view.querySelector(".list-view");
   const list = kept ? kept.querySelector(".list-rows") : element("div", element("div", view, null, "list-view"), null, "list-rows");
   if (kept) {
     const children = [...view.children];
@@ -168,7 +168,7 @@ function listView(page, name, wrap, tags) {
       element("small", element("h2", parent, row.group_label || group), row.group_date || visible.filter(item => item.group === group).length);
     }
     const node = button(wrap ? wrap(parent, row) : parent, row.id, null, () => {
-      if ((addresses[0]?.root || addresses[0]?.id) === row.id) return closeDetail();
+      if ((addresses[0]?.root || addresses[0]?.id) === row.id) return name === "letters" ? backDetail() : closeDetail();
       previewScroll = 0;
       openDetail({id:row.id, place:row.place, source:row.id, title:row.title});
       remember();
@@ -190,6 +190,9 @@ function listView(page, name, wrap, tags) {
   if (searchable) {
     packEmpty = element("p", list, null, "muted");
     filterPacks();
+  }
+  if (page.cut?.length && (listFilter === "all" || page.cut.includes(listFilter))) {
+    element("p", list, "Only the newest 100 are shown. Older letters are in Inbox in the Legion menu.", "muted");
   }
 }
 
@@ -227,7 +230,7 @@ function detailBox(parent, id, title, preview = element("aside", parent, null, "
   preview.dataset.row = id;
   preview.setAttribute("aria-label", title);
   const actions = element("div", preview, null, "list-actions");
-  button(actions, "close-preview", "×", () => closeDetail(), "list-close").setAttribute("aria-label", "Close preview");
+  button(actions, "close-preview", "×", () => selection === "letters" ? backDetail() : closeDetail(), "list-close").setAttribute("aria-label", "Close preview");
   const heading = element("h2", preview, title);
   return {preview, heading};
 }
@@ -236,7 +239,7 @@ function drawListPreview(page, render, previousPreview = view.querySelector(".li
   const address = addresses[0], list = view.querySelector(".list-view");
   if (list && !folded && render === fileListPreview) {
     if (selection.endsWith("/documents")) documentSummaries(list);
-    else placeArtifactTags();
+    else if (selection.endsWith("/artifacts")) placeArtifactTags();
   }
   if (!address || !list || !page) {
     setLarge(false);
