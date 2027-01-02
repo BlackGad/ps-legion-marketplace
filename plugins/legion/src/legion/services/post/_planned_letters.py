@@ -15,7 +15,7 @@ from legion.services.post._letters import Letters, check_message_id
 from legion.services.post._mail_index import MailIndex
 from legion.services.post._mailbox import Mailbox
 from legion.services.post._manifest import BLOCK_BYTES, Manifest
-from legion.services.post._pack_files import PLANNED_FOLDER, PackFiles
+from legion.services.post._pack_files import PLANNED_FOLDER, PackFiles, part_read_error
 from legion.services.post._part import Attachment, Part
 from legion.services.post._planned_letter import PlannedLetter
 from legion.services.post._reader import Reader
@@ -45,8 +45,8 @@ def _blocks(files: PackFiles, letter_id: str, index: int, part: Part, stopping: 
                     return
                 yield block
             raise CancelledError
-    except PermissionError as error:
-        raise PostError(f"The file {part.display_name} is in use. {_TRY_AGAIN}", code="unavailable") from error
+    except OSError as error:
+        raise part_read_error(part, error) from error
 
 
 class PlannedLetters:
@@ -185,14 +185,7 @@ class PlannedLetters:
             raise PostError(_GONE, code="missing")
         files = self._storage()
         item = self._stored(files, letter_id)
-        if part_id is None:
-            return item
-        try:
-            return files.attachment(letter_id, item, part_id, preserve_io=True)
-        except PermissionError:
-            raise PostError(_TRY_AGAIN, code="unavailable") from None
-        except OSError as error:
-            raise storage_error(error) from None
+        return item if part_id is None else files.attachment(letter_id, item, part_id, preserve_io=True)
 
     @staticmethod
     def _stored(files: PackFiles, letter_id: str) -> PlannedLetter:
@@ -222,15 +215,14 @@ class PlannedLetters:
             raise PostError(_TRY_AGAIN, code="unavailable") from None
         except OSError as error:
             raise storage_error(error) from None
+        self._waiting.pop(letter_id, None)
 
     def _wait(self, letter_id: str, reason: str) -> None:
         if self._waiting.get(letter_id) != reason:
-            _LOG.warning("Planned letter %s is waiting", letter_id)
+            _LOG.warning("Planned letter %s is waiting. %s", letter_id, reason)
             self._waiting[letter_id] = reason
 
     def send_due(self, stopping: Callable[[], bool], cleanup_batch: int) -> None:
-        if stopping():
-            return
         try:
             files = self._storage()
             files.retry_released(cleanup_batch)
@@ -243,7 +235,7 @@ class PlannedLetters:
         self._storage_problem = None
         self._waiting = {letter_id: reason for letter_id, reason in self._waiting.items() if letter_id in ids}
         due = self._due(files, ids, stopping)
-        for item in sorted(due, key=lambda letter: (letter.at, letter.letter_id)):
+        for item in sorted(due, key=lambda letter: (letter.letter_id in self._waiting, letter.at, letter.letter_id)):
             if stopping():
                 return
             try:
@@ -252,10 +244,10 @@ class PlannedLetters:
                 self._waiting.pop(item.letter_id, None)
             except CancelledError:
                 return
-            except FileNotFoundError:
-                continue
             except (OSError, PostError) as error:
-                self._wait(item.letter_id, str(error) if isinstance(error, PostError) else _TRY_AGAIN)
+                with suppress(OSError, PostError):
+                    files.require_pack(item.letter_id)
+                    self._wait(item.letter_id, str(error) if isinstance(error, PostError) else _TRY_AGAIN)
 
     def _due(self, files: PackFiles, ids: set[str], stopping: Callable[[], bool]) -> Sequence[PlannedLetter]:
         due: list[PlannedLetter] = []
@@ -271,6 +263,8 @@ class PlannedLetters:
                     item = self._stored(files, letter_id)
                     if item.at.timestamp() <= now:
                         due.append(item)
+                    else:
+                        self._waiting.pop(letter_id, None)
             except PostError as error:
                 if error.code != "missing":
                     self._wait(letter_id, str(error))
@@ -281,7 +275,6 @@ class PlannedLetters:
         return due
 
     def _send(self, files: PackFiles, item: PlannedLetter, stopping: Callable[[], bool]) -> None:
-        files.require_pack(item.letter_id)
         parts: dict[int, Part] = {}
         notes: list[str] = []
         for index, part in enumerate(item.parts):
@@ -289,9 +282,8 @@ class PlannedLetters:
                 for _ in part.checked_chunks(_blocks(files, item.letter_id, index, part, stopping)):
                     pass
             except PostError as error:
-                if isinstance(error.__cause__, PermissionError):
+                if isinstance(error.__cause__, OSError):
                     raise
-                files.require_pack(item.letter_id)
                 notes.append(f"The file {part.display_name} could not be read.")
             else:
                 parts[index] = part

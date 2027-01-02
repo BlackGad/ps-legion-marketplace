@@ -90,11 +90,9 @@ def open_post(
 
         def maintain() -> None:
             if index.available and not stopping.is_set():
-                try:
-                    planned.send_due(stopping.is_set, CLEAN_BATCH)
-                finally:
-                    if not stopping.is_set():
-                        clean()
+                planned.send_due(stopping.is_set, CLEAN_BATCH)
+                if not stopping.is_set():
+                    clean()
 
         services = PostServices(
             index=index,

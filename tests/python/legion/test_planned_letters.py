@@ -12,7 +12,8 @@ from datetime import (
     timezone,
 )
 from pathlib import Path
-from typing import BinaryIO
+from types import TracebackType
+from typing import BinaryIO, Literal
 from unittest.mock import patch
 
 import pytest
@@ -72,17 +73,19 @@ def hold_retirement(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(_files, "move", held)
 
 
-def test_a_held_part_waits_and_the_rest_of_the_mail_goes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+@pytest.mark.parametrize("error_number", [errno.EACCES, errno.EIO])
+def test_a_held_part_waits_and_the_rest_of_the_mail_goes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, error_number: int) -> None:
     now = NOW.timestamp()
     original = _files.open_read
     with post_services(tmp_path, session_exists=lambda _: True, known=lambda _: True, clock=lambda: now) as post:
         waiting = plan(post, parts=[INVOICE])
         other = plan(post, message_id="other")
+        later = plan(post, at=DUE + timedelta(seconds=1), message_id="later")
         path = pack(tmp_path, waiting) / "part-0"
 
         def hold(file: Path, *, raw: bool = False) -> BinaryIO:
             if file == path:
-                raise PermissionError(errno.EACCES, "file held", file)
+                raise OSError(error_number, "fixture read failed", file)
             return original(file, raw=raw)
 
         now = DUE.timestamp()
@@ -92,19 +95,23 @@ def test_a_held_part_waits_and_the_rest_of_the_mail_goes(tmp_path: Path, monkeyp
             post.maintain()
             assert [item.message_id for item in post.letters.waiting(RECEIVER)] == [other]
             row = post.planned.list()[waiting]
-            assert row is not None
-            assert not isinstance(row, str)
-            assert row.waiting_reason == "The file invoice.pdf is in use. Try again."
-            assert sum(waiting in message for message in caplog.messages) == 1
-            with pytest.raises(PostError, match=r"^Try again\.$"):
+            with pytest.raises(PostError) as read_error:
                 post.planned.read(waiting, part_id=INVOICE.part_id)
+        now += 1
         post.maintain()
-        arrived = post.letters.waiting(RECEIVER)[-1]
-        assert arrived.message_id == waiting
-        assert post.letters.fetch(RECEIVER, arrived.letter_id).manifest.parts == [INVOICE]
+        arrived = post.letters.waiting(RECEIVER)
+        assert [letter.message_id for letter in arrived] == [other, later, waiting]
+        assert post.letters.fetch(RECEIVER, arrived[-1].letter_id).manifest.parts == [INVOICE]
+        assert row is not None
+        assert not isinstance(row, str)
+        reason = "The file invoice.pdf is in use. Try again." if error_number == errno.EACCES else "Post could not read file invoice.pdf. Try again."
+        assert row.waiting_reason == reason
+        assert str(read_error.value) == reason
+        assert reason in caplog.text
+        assert sum(waiting in message for message in caplog.messages) == 1
 
 
-def test_a_held_manifest_asks_to_try_again(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_held_manifest_asks_to_try_again_then_clears_its_wait(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
     original = _files.read_bytes
     with post_services(tmp_path, session_exists=lambda _: True, known=lambda _: True, clock=NOW.timestamp) as post:
         letter_id = plan(post)
@@ -114,10 +121,17 @@ def test_a_held_manifest_asks_to_try_again(tmp_path: Path, monkeypatch: pytest.M
                 raise PermissionError(errno.EACCES, "file held", file)
             return original(file)
 
+        with monkeypatch.context() as held:
+            held.setattr(_files, "read_bytes", hold)
+            post.maintain()
+            with pytest.raises(PostError, match=r"^Try again\.$"):
+                post.planned.read(letter_id)
+            assert post.planned.list()[letter_id] == "Try again."
+        post.maintain()
+        assert post.planned.list()[letter_id] == post.planned.read(letter_id)
         monkeypatch.setattr(_files, "read_bytes", hold)
-        with pytest.raises(PostError, match=r"^Try again\.$"):
-            post.planned.read(letter_id)
-        assert post.planned.list()[letter_id] == "Try again."
+        post.maintain()
+        assert sum(letter_id in message for message in caplog.messages) == 2
 
 
 def test_a_failed_index_write_releases_only_a_pack_with_no_receipt(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -164,15 +178,54 @@ def test_a_failed_flush_after_publishing_leaves_no_post_copy(tmp_path: Path, mon
         assert [item.message_id for item in post.letters.waiting(RECEIVER)] == [letter_id]
 
 
-def test_cancel_during_attachment_read_sends_nothing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_commit_reported_as_failed_keeps_the_accepted_letter(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    now = NOW.timestamp()
+    original = sqlite3.connect
+    reported_failure = False
+
+    class CommitError(sqlite3.Connection):
+        def __exit__(self, exc_type: type[BaseException] | None, exc: BaseException | None, traceback: TracebackType | None) -> Literal[False]:
+            nonlocal reported_failure
+            wrote = self.in_transaction and self.total_changes > 0
+            result = super().__exit__(exc_type, exc, traceback)
+            if exc_type is None and wrote and not reported_failure:
+                reported_failure = True
+                raise sqlite3.OperationalError("commit succeeded before reporting an error")
+            return result
+
+    def connect(database: str, *, uri: bool, timeout: float) -> sqlite3.Connection:
+        return original(database, uri=uri, timeout=timeout, factory=CommitError)
+
+    with post_services(tmp_path, session_exists=lambda _: True, known=lambda _: True, clock=lambda: now) as post:
+        letter_id = plan(post, parts=[INVOICE])
+        now = DUE.timestamp()
+        with monkeypatch.context() as failed:
+            failed.setattr(sqlite3, "connect", connect)
+            post.maintain()
+            assert reported_failure
+            assert pack(tmp_path, letter_id).exists()
+        post.maintain()
+        [received] = post.letters.waiting(RECEIVER)
+        assert received.message_id == letter_id
+        assert not pack(tmp_path, letter_id).exists()
+        with post.letters.attachment(RECEIVER, received.letter_id, INVOICE.part_id).stream as source:
+            assert source.read() == DATA
+
+
+@pytest.mark.parametrize("cancel_read", [1, 2])
+def test_cancel_during_attachment_read_sends_nothing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, cancel_read: int) -> None:
     now = NOW.timestamp()
     original = _files.open_read
+    reads = 0
     with post_services(tmp_path, session_exists=lambda _: True, known=lambda _: True, clock=lambda: now) as post:
         letter_id = plan(post, parts=[INVOICE])
 
         def cancel(file: Path, *, raw: bool = False) -> BinaryIO:
+            nonlocal reads
             if file == pack(tmp_path, letter_id) / "part-0":
-                post.planned.delete(letter_id)
+                reads += 1
+                if reads == cancel_read:
+                    post.planned.delete(letter_id)
             return original(file, raw=raw)
 
         monkeypatch.setattr(_files, "open_read", cancel)
@@ -180,6 +233,7 @@ def test_cancel_during_attachment_read_sends_nothing(tmp_path: Path, monkeypatch
         post.maintain()
         assert post.letters.waiting(RECEIVER) == []
         assert post.planned.list() == {}
+        assert letter_id not in caplog.text
 
 
 @pytest.mark.parametrize("before_start", [True, False])

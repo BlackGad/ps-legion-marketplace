@@ -46,6 +46,11 @@ def _regular(path: Path) -> bool:
     return stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and not is_reparse_stat(info)
 
 
+def part_read_error(part: Part, error: OSError) -> PostError:
+    reason = f"The file {part.display_name} is in use." if isinstance(error, PermissionError) else f"Post could not read file {part.display_name}."
+    return PostError(f"{reason} Try again.", code="unavailable")
+
+
 class PackFiles:
     def __init__(self, home: Path, place: Path = POST_FOLDER) -> None:
         self.root = _root(home, place)
@@ -163,13 +168,16 @@ class PackFiles:
     def attachment(self, letter_id: str, manifest: Manifest, part_id: str, *, preserve_io: bool = False) -> Attachment:
         for index, part in enumerate(manifest.parts):
             if part.part_id == part_id:
-                return self.open_part(letter_id, index, part, preserve_io=preserve_io)
+                try:
+                    return self.open_part(letter_id, index, part, preserve_io=preserve_io)
+                except OSError as error:
+                    raise part_read_error(part, error) from None
         raise PostError("Attachment not found", code="missing")
 
     def open_part(self, letter_id: str, index: int, part: Part, *, preserve_io: bool = False) -> Attachment:
         folder = self.root / f"pack-{letter_id}"
         path = folder / f"part-{index}"
-        damaged = "Letter pack has a missing or damaged attachment"
+        damaged = f"The file {part.display_name} could not be read." if preserve_io else "Letter pack has a missing or damaged attachment"
         try:
             if is_reparse_stat(folder.lstat()) or not _regular(path) or path.stat().st_size != part.size:
                 raise PostError(damaged, code="unavailable")
