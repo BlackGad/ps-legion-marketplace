@@ -1,5 +1,40 @@
 # Changelog
 
+## [0.60.0](https://github.com/BlackGad/ps-legion-marketplace/compare/v0.59.0...v0.60.0) (2027-01-02)
+
+
+### Features
+
+* **dashboard:** a layout made for the phone ([#717](https://github.com/BlackGad/ps-legion-marketplace/issues/717)) ([18a13f4](https://github.com/BlackGad/ps-legion-marketplace/commit/18a13f4a320392c79d6eae2ee4cab32cd3f577da))
+* **dashboard:** draw Mermaid diagrams in previews ([#716](https://github.com/BlackGad/ps-legion-marketplace/issues/716)) ([642d932](https://github.com/BlackGad/ps-legion-marketplace/commit/642d93261201c600c693b9578389f3d8991ffb16))
+* **dashboard:** drop the keyboard shortcuts of the web dashboard ([#715](https://github.com/BlackGad/ps-legion-marketplace/issues/715)) ([48180d9](https://github.com/BlackGad/ps-legion-marketplace/commit/48180d9de7309f537d77e10d3c282f55468b9cec))
+* **dashboard:** fill the window with a preview ([#709](https://github.com/BlackGad/ps-legion-marketplace/issues/709)) ([8b81c02](https://github.com/BlackGad/ps-legion-marketplace/commit/8b81c0257cb8e35c0894ee377a42fb65d16c0612))
+* **dashboard:** open everything in place on a computer ([#723](https://github.com/BlackGad/ps-legion-marketplace/issues/723)) ([45ce7b7](https://github.com/BlackGad/ps-legion-marketplace/commit/45ce7b7fb00b0a50477d89f1b8e0ecad8ed72be6))
+* **dashboard:** open files under their rows and show folders in artifacts ([#724](https://github.com/BlackGad/ps-legion-marketplace/issues/724)) ([6d27fc1](https://github.com/BlackGad/ps-legion-marketplace/commit/6d27fc1b57852cd0b1fff22188d3eb7295bff55d))
+* **dashboard:** run the scripts of a page kept as an artifact ([#712](https://github.com/BlackGad/ps-legion-marketplace/issues/712)) ([82d4e60](https://github.com/BlackGad/ps-legion-marketplace/commit/82d4e60c683bb34a7bebcd780325debfaf404126))
+* **dashboard:** say who wrote each letter and what about ([#718](https://github.com/BlackGad/ps-legion-marketplace/issues/718)) ([32e7571](https://github.com/BlackGad/ps-legion-marketplace/commit/32e7571fcc8680085a6978b6d63573750a8f279f))
+* **post:** send the dashboard link from the chat menu ([#713](https://github.com/BlackGad/ps-legion-marketplace/issues/713)) ([2f3c5cb](https://github.com/BlackGad/ps-legion-marketplace/commit/2f3c5cb17f9b900ec64a01673b84db7b02315357))
+* **service:** describe the dashboard and program addresses with one error form ([#720](https://github.com/BlackGad/ps-legion-marketplace/issues/720)) ([ce2da4e](https://github.com/BlackGad/ps-legion-marketplace/commit/ce2da4e9c40ac59969cf7528723beab5449a646a))
+* **service:** read and try the API in the browser ([#721](https://github.com/BlackGad/ps-legion-marketplace/issues/721)) ([be3e27a](https://github.com/BlackGad/ps-legion-marketplace/commit/be3e27af043da7fdeef5372fcf9ca25b18f8decd))
+
+
+### Fixes
+
+* **dashboard:** draw diagrams on a slow connection ([#719](https://github.com/BlackGad/ps-legion-marketplace/issues/719)) ([a11c202](https://github.com/BlackGad/ps-legion-marketplace/commit/a11c2022384e8e2334d0e8940820dbc916cf4206))
+* **dashboard:** show hover looks only for a pointer and a clean press on touch ([#714](https://github.com/BlackGad/ps-legion-marketplace/issues/714)) ([57a29f6](https://github.com/BlackGad/ps-legion-marketplace/commit/57a29f6ac1856db0228a83e3fde87c3992d2267b))
+* **service:** start again after an update when Legion is opened at once ([#710](https://github.com/BlackGad/ps-legion-marketplace/issues/710)) ([2400951](https://github.com/BlackGad/ps-legion-marketplace/commit/2400951c3b104854cbb76513acb24db43ad14e53))
+* **service:** start registered service when health does not answer ([2400951](https://github.com/BlackGad/ps-legion-marketplace/commit/2400951c3b104854cbb76513acb24db43ad14e53))
+
+
+### Refactoring
+
+* **dashboard:** sort the page script into parts ([#722](https://github.com/BlackGad/ps-legion-marketplace/issues/722)) ([84aef03](https://github.com/BlackGad/ps-legion-marketplace/commit/84aef03293088a0d30a798a71b3779819bfc43b8))
+
+
+### Tests
+
+* run the dashboard's browser checks on the normal clock ([#725](https://github.com/BlackGad/ps-legion-marketplace/issues/725)) ([75515fe](https://github.com/BlackGad/ps-legion-marketplace/commit/75515feeaa9e436c2d68edd30f19eb4acf0755dc))
+
 ## [0.59.0](https://github.com/BlackGad/ps-legion-marketplace/compare/v0.58.0...v0.59.0) (2027-01-01)
 
 
