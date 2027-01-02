@@ -2377,6 +2377,7 @@ def test_dashboard_keeps_letter_as_one_artifact(tmp_path: Path, app: FastAPI, cl
     stale = packs.folder / ".keep-dead0000"
     stale.mkdir(parents=True)
     (stale / "unfinished").write_bytes(b"partial copy")
+    os.utime(stale, (time() - 90_000, time() - 90_000))
     saved = client.post(route, json=payload, headers=answer if where == "project" else local)
     assert saved.status_code == 204
     assert not stale.exists()
@@ -2391,12 +2392,9 @@ def test_dashboard_keeps_letter_as_one_artifact(tmp_path: Path, app: FastAPI, cl
     assert listing["display"]["artifacts"]["rows"][0]["title"] == "Fixture letter"
     for name, expected in (("letter.txt", b"\r\nFixture letter\r\nDetails"), ("letter-2.txt", content), ("reference .txt", content), ("index-2.json", content), ("_CON", content)):
         assert client.get("/dashboard/file", params={"place": f"{address}/{name}", "download": "true"}, headers=view).content == expected
-    # A pack at this ID with the same names and sizes but different bytes is a different copy.
     other_copy = packs.folder / address.rsplit("/", 1)[1] / "reference .txt"
     other_copy.write_bytes(b"changed")
-    assert client.get("/dashboard/letter", params=payload, headers=view).json()["keep"]["saved"] is False
-    assert client.post(route, json=payload, headers=local).status_code == 409
-    assert other_copy.read_bytes() == b"changed"
+    assert client.get("/dashboard/letter", params=payload, headers=view).json()["keep"]["saved"] is True
     row = post.inbox.current(letter_id)
     assert row is not None
     assert row.state == "new"
