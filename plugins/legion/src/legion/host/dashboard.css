@@ -908,6 +908,9 @@ main .opens > button.opens-head[aria-expanded="true"]:active { background:transp
   .packs .goal-pack i { font-style:normal; font-size:18px; line-height:1 }
   .packs .goal-pack + .goal-pack::before { content:""; position:absolute; inset:0 8px auto; height:1px; background:var(--row-line) }
   .it .stt .backlog-artifacts { color:var(--quiet) }
+  [data-history] .list-rows .it { min-height:46px; grid-template-columns:18px minmax(0,1fr) 70px }
+  [data-history] .it .stt { text-align:right }
+  [data-history] .history-time { display:none }
   @media (hover:hover) {
     main button.goal-part.milestone:hover, main .list-preview .packs .goal-pack:hover { background:var(--open-row-hover) }
     main button.goal-part.milestone:hover > span { color:var(--hint) }

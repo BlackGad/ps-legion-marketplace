@@ -248,11 +248,23 @@ def test_history_goal_reads_in_plain_words(place: DashboardHome) -> None:
         'customField: "Keep this text"\n---\n\n# Improve checkout\n\n'
         "## Owner's words\n> Show the order number.\n\n## Inside\n\n"
         '### Milestone: Receipt delivery\n- id: "20260501-100100-a001"\n- outcome: "done"\n- finished: "2026-07-18T10:20:30Z"\n- result: "The receipt arrives."\n'
-        '> Try it on a phone.\n\n#### Task 1: Sign-up field\n- outcome: "done"\n> not recorded\n\n'
+        '> Try it on a phone.\n\n#### Task 1: Sign-up field\n- outcome: "done"\n- result: "The field accepts a saved address."\n> not recorded\n\n'
         '### Milestone: Old gallery\n- outcome: "dropped"\n- reason: "The new gallery is ready."\n> not recorded\n',
         encoding="utf-8",
     )
     address = f"{repo_key(shop)}/history"
+    reading = browser_read(place, f"{address}/{name}")["display"]["history"]
+    lines = reading["opened"]["lines"]
+    assert [(line["kind"], line["title"], line["state"], line["notes"]) for line in lines if line.get("kind") in ("milestone", "task")] == [
+        ("milestone", "Receipt delivery", "done", ["The receipt arrives."]),
+        ("task", "Sign-up field", "done", ["The field accepts a saved address."]),
+        ("milestone", "Old gallery", "removed", ["The new gallery is ready."]),
+    ]
+    assert [line.get("text") for line in lines].count("Result") == 1
+    assert "Show the order number." in json.dumps(lines)
+    assert "Try it on a phone." not in json.dumps(lines)
+    assert "19 July 2026 at " in reading["rows"][0]["meta"]
+
     book = DashboardPage(report(place), color=False).read(f"{address}/{name}")
     [box] = [box for piece in book.view(f"project:{address}").pieces if isinstance(piece, BoxGrid) for column in piece.columns for box in column]
     [row] = box.rows
@@ -260,7 +272,7 @@ def test_history_goal_reads_in_plain_words(place: DashboardHome) -> None:
     panel = drawn_view(row.detail)
     for label in (
         "Goal · done · " + datetime(2026, 7, 19, 10, tzinfo=UTC).astimezone().strftime("%H:%M"),
-        "What came out",
+        "Result",
         "Orders get a receipt.",
         "Customers can track it.",
         "GitHub 142",
@@ -275,7 +287,7 @@ def test_history_goal_reads_in_plain_words(place: DashboardHome) -> None:
         "The new gallery is ready.",
     ):
         assert label in panel
-    assert panel.index("What came out") < panel.index("Your words") < panel.index("Receipt delivery")
+    assert panel.index("Result") < panel.index("Your words") < panel.index("Receipt delivery")
     assert panel.count("Improve checkout") == 1
     assert panel.count("Your words") == 2
     assert all(label not in panel for label in ("---", "legion-history", GOAL, "not recorded", "2026-07-19T10"))
@@ -3197,7 +3209,7 @@ def test_terminal_history_keeps_an_invalid_date_and_applies_the_sorted_range(pla
         assert any("In range" in line for line in applied)
         assert not any("Out of range" in line for line in applied)
         pipe.send_text("\r")
-        preview = see("What came out")
+        preview = see("Result")
         assert any("In range" in line and "╭─" in line for line in preview)
 
     terminal_artifacts(place, monkeypatch, "shop", check, page_name="History")

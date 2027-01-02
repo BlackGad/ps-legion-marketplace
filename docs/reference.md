@@ -289,7 +289,7 @@ To open the dashboard on another device, first set a fixed port under Options �
 
 To get the link in Telegram, save the address under Options → Service → Address for other devices and choose `/dashboard` from the bot menu. The link contains only the address and `/dashboard`. Paste your dashboard token on the sign-in page.
 
-In a wide browser window, open a goal and choose a milestone to see its tasks in the preview. One milestone opens at a time. A milestone or task link opens the right milestone, and refresh keeps the one you chose. Backlog rows show artifact counts below their dates. Goal and backlog previews link to their artifacts and show how many files each holds.
+In a wide browser window, open a goal and choose a milestone to see its tasks in the preview. One milestone opens at a time. A milestone or task link opens the right milestone, and refresh keeps the one you chose. Backlog rows show artifact counts below their dates. Goal and backlog previews link to their artifacts and show how many files each holds. In History, open an entry for its result or reason for removal, the outcome of the parts inside, and its artifacts.
 
 Guardian windows tell their story on the dashboard as work changes. Open a conversation to read the full story with its paragraph breaks. The story says where work is going, what is done, what happens now and what the Guardian is waiting for. Telling the story uses a few tokens.
 

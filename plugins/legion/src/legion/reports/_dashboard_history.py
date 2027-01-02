@@ -6,12 +6,14 @@ from dataclasses import dataclass
 from datetime import date, datetime
 from itertools import groupby
 from operator import itemgetter
+from typing import Literal, overload
 
 from legion.console import Cell
 from legion.console._box import Box, ListFilter
 from legion.console._box_row import BoxRow
 from legion.console._cell import CellRole
 from legion.core._strategy_models import ClosedItem
+from legion.reports._dashboard_goals import PreviewLine
 from legion.reports._dashboard_lists import (
     ListRow,
     list_empty,
@@ -38,6 +40,10 @@ class MarkdownText:
     role: CellRole | None = None
 
 
+type StoryLine = Cell | MarkdownText
+type HistoryLine = StoryLine | PreviewLine
+
+
 @dataclass(kw_only=True)
 class HistoryRow(ListRow):
     packs: list[dict[str, str]]
@@ -61,7 +67,7 @@ def history_filters(rows: Sequence[ListRow]) -> list[ListFilter]:
     return list_filters(rows, {"today": "Today", "yesterday": "Yesterday", "week": "Week", "all": "All", "custom": "Custom range"}, without_count="custom")
 
 
-def history_rows(details: ProjectDetails, today: date, packs: dict[str, dict[str, str]], content: Sequence[Cell | MarkdownText] = ()) -> list[HistoryRow]:
+def history_rows(details: ProjectDetails, today: date, packs: dict[str, dict[str, str]], content: Sequence[HistoryLine] = (), *, browser: bool = False) -> list[HistoryRow]:
     if details.history is None:
         return []
     opened = details.history.opened
@@ -86,6 +92,8 @@ def history_rows(details: ProjectDetails, today: date, packs: dict[str, dict[str
             result_heading = _FACT_LABELS["reason" if outcome == "removed" else "result"]
             kind = "Backlog item" if item.kind == "backlog" else item.kind.title()
             covered = not legacy and opened and name == opened.name and result_heading in headings
+            full_date = write_day(when, today, relative=False, with_year=True)
+            shown_time = f"{full_date} at {tally}" if browser and tally else tally or full_date
             rows.append(
                 HistoryRow(
                     id=f"history:{identity}:{seen[identity]}",
@@ -101,7 +109,7 @@ def history_rows(details: ProjectDetails, today: date, packs: dict[str, dict[str
                     day=day,
                     group_label=label,
                     group_date=written,
-                    meta=" · ".join([kind, outcome, tally or write_day(when, today, relative=False, with_year=True)]),
+                    meta=" · ".join([kind, outcome, shown_time]),
                     fallback=[Cell(result_heading, role="strong"), Cell(description)] if description and not covered else [],
                     legacy=legacy,
                 )
@@ -114,7 +122,7 @@ def _outcome(value: str) -> str:
 
 
 _FACT_LABELS = {
-    "result": "What came out",
+    "result": "Result",
     "reason": "Why it was removed",
     "description": "Description",
     "finished": "Finished",
@@ -163,11 +171,9 @@ def _fact_lines(facts: dict[str, object]) -> list[Cell | MarkdownText]:
     return shown
 
 
-def _story(heading: str, header: list[str], body: list[str]) -> list[Cell | MarkdownText]:
+def _read_facts(header: list[str]) -> tuple[dict[str, object], list[StoryLine]]:
     facts: dict[str, object] = {}
-    extra = []
-    words = []
-    notes = []
+    extra: list[StoryLine] = []
     for line in header:
         try:
             key, value = _history.read_fact(line.removeprefix("- "))
@@ -178,7 +184,16 @@ def _story(heading: str, header: list[str], body: list[str]) -> list[Cell | Mark
             facts[key] = value
         elif key != "artifactIds":
             extra.append(Cell(line))
+    return facts, extra
+
+
+def _story(heading: str, header: list[str], body: list[str]) -> list[StoryLine]:
+    facts, extra = _read_facts(header)
+    words = []
+    notes = []
     shown_headings = {f"## {_FACT_LABELS[key]}" for key in facts if key in _FACT_LABELS}
+    if "result" in facts:
+        shown_headings.add("## What came out")
     for line in body:
         if line.startswith(">"):
             words.append(line[1:].removeprefix(" "))
@@ -197,7 +212,15 @@ def _story(heading: str, header: list[str], body: list[str]) -> list[Cell | Mark
     return [*shown, *extra]
 
 
-def history_lines(text: str) -> list[Cell | MarkdownText]:
+@overload
+def history_lines(text: str, *, browser: Literal[False] = False) -> list[StoryLine]: ...
+
+
+@overload
+def history_lines(text: str, *, browser: Literal[True]) -> list[HistoryLine]: ...
+
+
+def history_lines(text: str, *, browser: bool = False) -> list[StoryLine] | list[HistoryLine]:
     lines = [line.removesuffix("\r") for line in text.split("\n")]
     if lines[:2] != ["---", _history.MARK]:
         return [MarkdownText("\n".join(lines))]
@@ -209,24 +232,50 @@ def history_lines(text: str) -> list[Cell | MarkdownText]:
         return _story("", lines[2:closing], body)
 
     inside = body.index(_history.INSIDE_HEADING)
-    shown = _story("", lines[2:closing], body[:inside])
-    shown.extend([Cell(), Cell("Inside", role="strong")])
+    shown: list[HistoryLine] = [*_story("", lines[2:closing], body[:inside])]
+    if not browser:
+        shown.extend([Cell(), Cell("Inside", role="strong")])
     heading = ""
+    title = ""
+    kind = ""
+    first = True
     facts: list[str] = []
     words: list[str] = []
+
+    def show_part() -> None:
+        nonlocal first
+        if not browser:
+            shown.extend(_story(heading, facts, words))
+        elif title:
+            if first:
+                shown.append(PreviewLine("heading", "Milestones" if kind == "milestone" else "Tasks"))
+                first = False
+            values, _ = _read_facts(facts)
+            outcome = values.get("outcome")
+            tone = _outcome(outcome) if isinstance(outcome, str) else ""
+            result = values.get("reason" if tone == "removed" else "result")
+            if result in (None, "", _history.NOT_RECORDED):
+                result = values.get("result" if tone == "removed" else "reason")
+            notes = result.split("\n") if isinstance(result, str) and result != _history.NOT_RECORDED else []
+            shown.append(PreviewLine(kind, title, "in work" if tone == "active" else tone, notes, tone=tone))
+        elif note := "\n".join(line for line in words if not line.startswith(">")).strip():
+            shown.append(MarkdownText(note))
+
     for index, line in enumerate(body[inside + 1 :], inside + 1):
         if line.startswith(("# ", "## ")):
-            shown.extend(_story(heading, facts, words))
+            show_part()
             return [*shown, *(Cell(line) for line in body[index:])]
         if match := _history.INSIDE_ITEM.fullmatch(line):
-            shown.extend(_story(heading, facts, words))
-            heading = f"{match[1]} {match[2]}" if match[1] else match[2]
+            show_part()
+            title = match[2]
+            kind = "task" if match[1] else "milestone"
+            heading = f"{match[1]} {title}" if match[1] else title
             facts, words = [], []
         elif heading and line.startswith("- "):
             facts.append(line)
         else:
             words.append(line)
-    shown.extend(_story(heading, facts, words))
+    show_part()
     return shown
 
 

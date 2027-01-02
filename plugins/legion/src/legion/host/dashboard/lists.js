@@ -185,7 +185,8 @@ function historyPreview(preview, row) {
   element("p", preview, row.meta, "muted");
   const lines = loaded ? openedFile.lines || [] : [];
   for (const line of [...(row.fallback || []), ...lines]) {
-    if (line.parts) formattedText(line.role === "owner" ? element("div", preview, null, "list-quote") : preview, line);
+    if (line.kind) partRow(preview, row.mark === "goal", line);
+    else if (line.parts) formattedText(line.role === "owner" ? element("div", preview, null, "list-quote") : preview, line);
     else element(line.role === "strong" ? "h4" : "div", preview, line.text, "history-text");
   }
   if (!loaded && row.place) element("p", preview, historyPage.failed === row.place ? historyPage.problem : "Loading…", "muted history-loading preview-loading");
@@ -291,7 +292,7 @@ function listView(page, name, wrap, tags) {
     if (wrap && row.searchTags?.length) element("span", subtitle, row.searchTags.map(tag => "#" + tag).join("  "), "pack-row-tags");
     const state = element("span", node, null, "stt");
     element("span", state, row.value);
-    if (row.tally || row.date) element("small", state, row.tally || row.date);
+    if (row.tally || row.date) element("small", state, row.tally || row.date, history ? "history-time" : "");
     if (row.artifacts) element("small", state, row.artifacts, "backlog-artifacts");
   }
   if (searchable) {

@@ -44,8 +44,8 @@ from legion.reports._dashboard_goals import goal_preview, goals_page, milestone_
 from legion.reports._dashboard_history import (
     HISTORY_EMPTY,
     MarkdownText,
-    history_detail,
     history_filters,
+    history_lines,
     history_rows,
 )
 from legion.reports._dashboard_lists import backlog_page, backlog_preview
@@ -549,8 +549,8 @@ class DashboardDoor:
             }
             if details.history is not None:
                 opened = details.history.opened
-                content = history_detail(details)
-                rows = history_rows(details, today, artifacts.links, content)
+                content = history_lines(opened.text, browser=True) if opened and opened.text is not None else []
+                rows = history_rows(details, today, artifacts.links, content, browser=True)
                 display["history"] = {
                     "rows": rows,
                     "filters": history_filters(rows),
