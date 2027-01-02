@@ -112,7 +112,7 @@ def test_dispatch_lists_optional_attachments(tmp_path: Path) -> None:
             dispatch = next(tool for tool in (await session.list_tools()).tools if tool.name == "dispatch")
             schema = dispatch.inputSchema
             print(json.dumps(schema, indent=2, sort_keys=True))
-            assert set(schema["properties"]) == {"action", "request", "id", "abandon", "session"}
+            assert set(schema["properties"]) == {"action", "request", "id", "task_key", "abandon", "session"}
             assert schema["required"] == ["action"]
             assert {"$ref": "#/$defs/Request"} in schema["properties"]["request"]["anyOf"]
             request = schema["$defs"]["Request"]
@@ -141,6 +141,7 @@ def test_dispatch_schema_exposes_optional_task_key(tmp_path: Path) -> None:
             key = request["properties"]["task_key"]
             assert key["default"] is None
             assert any(option.get("type") == "string" and "pattern" in option for option in key["anyOf"])
+            assert dispatch.inputSchema["properties"]["task_key"] == key
 
     anyio.run(check)
 
