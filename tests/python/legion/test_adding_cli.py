@@ -1093,7 +1093,17 @@ def test_config_argument_requires_one_folder_and_no_variable(shared_signin_tool:
 
 @pytest.mark.parametrize(
     ("scenario", "platform"),
-    [("accept", "linux"), ("decline", "linux"), ("fail", "linux"), ("manual", "linux"), ("accept", "windows"), ("fail", "windows"), ("check fails", "windows"), ("manual", "windows")],
+    [
+        ("accept", "linux"),
+        ("decline", "linux"),
+        ("fail", "linux"),
+        ("manual", "linux"),
+        ("accept", "windows"),
+        ("fail", "windows"),
+        ("missing from PATH", "windows"),
+        ("check fails", "windows"),
+        ("manual", "windows"),
+    ],
 )
 def test_account_add_offers_install_without_plugin(shared_signin_tool: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, scenario: str, platform: str) -> None:
     data = json.loads(shared_signin_tool.read_bytes())
@@ -1118,22 +1128,25 @@ def test_account_add_offers_install_without_plugin(shared_signin_tool: Path, tmp
         commands.append(command)
         if scenario == "fail":
             return 1
-        write_shim(bin_dir, "quill", tmp_path / "unused.py")
+        if scenario != "missing from PATH":
+            write_shim(bin_dir, "quill", tmp_path / "unused.py")
         return 0
 
     check = Mock(return_value=RunResult(exit_code=int(scenario == "check fails"), output="Quill 1.2.3", error="", timed_out=False))
     monkeypatch.setattr(_tool_install.ToolInstaller, "execute", install)
     monkeypatch.setattr(_tool_install, "run_command", check)
-    folder = tmp_path / ".legion/agents/quill-a"
-    args = ["--home", str(tmp_path), "account", "add", "quill", "quill-a"]
+    home = tmp_path / "alternate home"
+    home.mkdir()
+    folder = home / ".legion/agents/quill-a"
+    args = ["--home", str(home), "account", "add", "quill", "quill-a"]
     result = CliRunner().invoke(main, args, input="n\n" if scenario == "decline" else "y\n")
-    assert result.exit_code == int(scenario in {"fail", "check fails", "manual"}), result.output
-    assert len(commands) == int(scenario in {"accept", "fail", "check fails"})
+    assert result.exit_code == int(scenario in {"fail", "missing from PATH", "check fails", "manual"}), result.output
+    assert len(commands) == int(scenario in {"accept", "fail", "missing from PATH", "check fails"})
     assert check.call_count == int(scenario in {"accept", "check fails"})
     if check.called:
         assert check.call_args.args[1] == ["--version"]
     assert folder.is_dir() == (scenario == "accept")
-    assert [agent.id for agent in _settings_io.load_or_empty(tmp_path).agents] == (["quill-a"] if scenario == "accept" else [])
+    assert [agent.id for agent in _settings_io.load_or_empty(home).agents] == (["quill-a"] if scenario == "accept" else [])
     if scenario == "manual":
         assert data["install"]["hint"] in result.output
         assert "Apply?" not in result.output
@@ -1142,11 +1155,18 @@ def test_account_add_offers_install_without_plugin(shared_signin_tool: Path, tmp
     if scenario == "decline":
         assert "Nothing changed. Run again with --yes to apply." in result.output
     if scenario == "fail":
-        failure = "quill installation command exited 1" if platform == "linux" else "legion tool install --tool quill with the method above and --yes."
+        failure = f"legion --home '{home}' tool install --tool quill with the method above and --yes." if platform == "windows" else "quill installation command exited 1"
         assert failure in result.output
         assert "Retry:" in result.output
+    if scenario == "missing from PATH":
+        assert "quill is still missing from PATH. Open a new terminal, then run this command again." in result.output
+        assert f"Retry: legion --home '{home}' account add quill quill-a" in result.output
     if scenario == "check fails":
         assert "Repair the installation, then run this command again." in result.output
+    if scenario == "accept":
+        rows = [line.split() for line in result.output.split("Results:\n", 1)[1].splitlines() if line.strip()]
+        assert ["quill", *str(home).split(), "available"] in rows
+        assert ["quill-a", *str(folder).split(), "created"] in rows
     assert ("account signin quill-a" in result.output) == (scenario == "accept")
 
 
