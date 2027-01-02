@@ -49,6 +49,8 @@ class PreviewLine:
     id: str = ""
     rail: str = ""
     tone: str = ""
+    extra: bool = False
+    waiting_note: int | None = None
 
 
 @dataclass
@@ -112,13 +114,21 @@ def _state_label(item: Goal | Milestone | Task, today: date) -> str:
 
 def _task_line(task: Task, today: date) -> PreviewLine:
     notes = [text for text in (task.description, task.pause_note, task.waiting_on, task.result) if text]
-    return PreviewLine("task", task.title, _state_label(task, today), notes, work_key(task), tone=task.status)
+    waiting_note = sum(bool(note) for note in (task.description, task.pause_note)) if task.waiting_on else None
+    return PreviewLine("task", task.title, _state_label(task, today), notes, work_key(task), tone=task.status, waiting_note=waiting_note)
 
 
-def _milestone_lines(milestone: Milestone, target: str, today: date, *, standalone: bool = False, full: bool = False) -> list[PreviewLine]:
+def _milestone_lines(milestone: Milestone, target: str, today: date, *, standalone: bool = False, full: bool = False, browser: bool = False) -> list[PreviewLine]:
     in_work = milestone.status in ("active", "waiting")
     if not in_work and not standalone and not full:
-        return [_task_line(task, today) for task in milestone.tasks or [] if work_key(task) == target]
+        tasks = []
+        for task in milestone.tasks or []:
+            chosen = work_key(task) == target
+            if chosen or browser and task.status != "dropped":
+                line = _task_line(task, today)
+                line.extra = not chosen
+                tasks.append(line)
+        return [PreviewLine("heading", "Tasks", extra=True), *tasks] if browser and tasks else tasks
     tasks = [_task_line(task, today) for task in milestone.tasks or [] if task.status != "dropped" or work_key(task) == target]
     lines = [PreviewLine("heading", "Tasks"), *tasks] if tasks or in_work else []
     if not tasks and standalone:
@@ -148,7 +158,7 @@ def milestone_preview(details: ProjectDetails, today: date) -> WorkPreview | Non
     return WorkPreview(target, milestone.title, "Milestone", status, milestone.description or "", milestone.pause_note or "", milestone.waiting_on or "", lines, keys)
 
 
-def _goal_lines(entry: GoalDisplay, target: str, today: date) -> list[PreviewLine]:
+def _goal_lines(entry: GoalDisplay, target: str, today: date, *, browser: bool = False) -> list[PreviewLine]:
     if not entry.timeline:
         return []
     lines = [PreviewLine("heading", "Milestones")]
@@ -164,13 +174,20 @@ def _goal_lines(entry: GoalDisplay, target: str, today: date) -> list[PreviewLin
             tally = "next"
             mark_next = False
         notes = [text for text in (milestone.description, milestone.pause_note, milestone.waiting_on) if text] if milestone else []
-        lines.append(PreviewLine("milestone", step.label.text, tally, notes, step.id, tone=status))
+        waiting_note = len(notes) - 1 if milestone and milestone.waiting_on else None
+        lines.append(PreviewLine("milestone", step.label.text, tally, notes, step.id, tone=status, waiting_note=waiting_note))
         if milestone:
-            lines.extend(_milestone_lines(milestone, target, today))
+            lines.extend(_milestone_lines(milestone, target, today, browser=browser))
     end = max(index for index, line in enumerate(lines) if line.kind in ("closing", "milestone"))
     for line in lines[1:end]:
         line.rail = "done" if line.kind == "milestone" and line.tone == "done" else "line"
     lines[end].rail = "end"
+    rail = ""
+    for line in lines:
+        if line.extra:
+            line.rail = rail
+        else:
+            rail = line.rail
     return lines
 
 
@@ -188,7 +205,7 @@ def _finished_preview(details: ProjectDetails, target: str, today: date) -> Work
     return WorkPreview(target, item.title, heading, _state_label(item, today), item.description or "", "", "", lines, [pack_key])
 
 
-def goal_preview(details: ProjectDetails, project: ProjectDisplay, today: date) -> WorkPreview | None:
+def goal_preview(details: ProjectDetails, project: ProjectDisplay, today: date, *, browser: bool = False) -> WorkPreview | None:
     target = details.opened_work
     if not target:
         return None
@@ -199,7 +216,7 @@ def goal_preview(details: ProjectDetails, project: ProjectDisplay, today: date) 
     root: Goal | Milestone | Task
     if entry:
         root = entry.goal
-        lines = _goal_lines(entry, target, today)
+        lines = _goal_lines(entry, target, today, browser=browser)
         history = details.milestone_history[root.id]
         if not lines and details.roadmap.problems:
             lines.append(PreviewLine("note", "Not known"))
@@ -222,7 +239,7 @@ def goal_preview(details: ProjectDetails, project: ProjectDisplay, today: date) 
             return _finished_preview(details, target, today)
     if target != work_key(root) and not any(line.id == target for line in lines):
         return _finished_preview(details, target, today)
-    keys = [work_key(root), *(line.id for line in lines if line.id)]
+    keys = [work_key(root), *(line.id for line in lines if line.id and not line.extra)]
     pack_keys = [key.partition(":")[2].split("/", 1)[-1] for key in keys]
     return WorkPreview(work_key(root), root.title, kind, _state_label(root, today), root.description or "", root.pause_note or "", root.waiting_on or "", lines, pack_keys)
 

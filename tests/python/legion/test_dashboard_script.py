@@ -1608,6 +1608,62 @@ observer.observe(view, {childList:true,subtree:true});
 
 
 @pytest.mark.integration
+def test_desktop_goal_milestones_open_one_at_a_time_and_keep_their_choice(tmp_path: Path) -> None:
+    home = DashboardHome(tmp_path)
+    shop = home.project("shop", "Spring shop", "Payment")
+    root = shop / ".legion/state/goals" / GOAL / "milestones"
+    write_tasks(root / MILESTONE, GOAL, MILESTONE, [("1", "Card form", "active", None)])
+    planned, empty = "20260501-100200-b002", "20260501-100300-b003"
+    write_json(root / planned / "milestone.json", item(planned, "Refunds", "planned", goalId=GOAL))
+    write_tasks(root / planned, GOAL, planned, [("1", "Refund form", "planned", None)])
+    write_json(root / empty / "milestone.json", item(empty, "Emails", "planned", goalId=GOAL))
+    shelf = repo_key(shop) + "/goals"
+    place = f"{shelf}/task:{GOAL}/{planned}/1"
+    fixture = """
+<script>
+const goalReading = READING;
+window.fetch = async path => Response.json(path.endsWith("/key") ? {key:"sample"} :
+  path.endsWith("/limits") ? {subscriptions:[]} : goalReading);
+</script>
+""".replace("READING", json.dumps(browser_read(home, place)))
+    checks = """
+<script>
+{
+const view = document.querySelector("#view");
+const visible = text => [...view.querySelectorAll(".goal-part.task")].some(row => row.textContent.includes(text) && row.getClientRects().length);
+const milestone = text => [...view.querySelectorAll(".goal-part.milestone")].find(row => row.textContent.includes(text));
+const check = (value, message) => { if (!value) throw Error(message); };
+const observer = new MutationObserver(async () => {
+  if (!view.querySelector(".goal-preview .goal-part")) return;
+  observer.disconnect();
+  try {
+    check(milestone("Refunds").getAttribute("aria-expanded") === "true" && visible("Refund form") && !visible("Card form"),
+      "The task link did not open just its milestone");
+    check(milestone("Emails").tagName !== "BUTTON", "A milestone without parts is pressable");
+    milestone("Payment").click();
+    check(visible("Card form") && !visible("Refund form"), "Opening a milestone left its neighbour open");
+    goalReading.data.read_at = "2026-08-20T12:00:00Z";
+    await read();
+    check(visible("Card form") && !visible("Refund form"), "A refresh lost the manually selected milestone");
+    milestone("Payment").click();
+    check(!visible("Card form") && !visible("Refund form"), "A second press did not close the milestone");
+    document.body.dataset.result = "passed";
+  } catch (error) {
+    document.body.dataset.result = error.message;
+  }
+});
+observer.observe(view, {childList:true,subtree:true});
+}
+</script>
+"""
+    page = tmp_path / "goals.html"
+    shell = PAGE.replace("{outside}", "false").replace("<script nonce=", fixture + "<script nonce=", 1)
+    page.write_text(shell + checks, "utf-8")
+    body = chrome_page(tmp_path, page, "1000,900", place=place)
+    assert 'data-result="passed"' in body, body
+
+
+@pytest.mark.integration
 def test_desktop_document_tree_and_single_file_in_chrome(tmp_path: Path) -> None:
     place = DashboardHome(tmp_path)
     shop = place.project("shop")

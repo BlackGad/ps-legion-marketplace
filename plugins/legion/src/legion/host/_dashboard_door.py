@@ -521,7 +521,7 @@ class DashboardDoor:
             if (text := details.opened_words.get("text")) is not None:
                 words["text"] = MarkdownText(text)
             today = reading.data.read_at.astimezone().date()
-            backlog = backlog_page(details, today)
+            backlog = backlog_page(details, today, packs=packs)
             preview = {}
             if opened := backlog_preview(details, today):
                 preview = {
@@ -534,7 +534,7 @@ class DashboardDoor:
                 "goals": {entry.goal.id: {"steps": entry.steps, "notes": entry.notes, "badge": entry.badge} for entry in project.goals},
                 "goals_page": {
                     **vars(goals_page(details, project)),
-                    "preview": goal_preview(details, project, today),
+                    "preview": goal_preview(details, project, today, browser=True),
                     "milestone": milestone_preview(details, today),
                     "requested": details.opened_work,
                     "problems": details.roadmap.problems if place.startswith(details.id + "/goals") else [],

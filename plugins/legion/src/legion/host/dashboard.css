@@ -885,6 +885,39 @@ main .opens > button.opens-head[aria-expanded="true"]:active { background:transp
 /* Overview pages */
 
 /* Lists */
+@media (min-width:701px) {
+  .list-preview h2 { z-index:2 }
+  .list-actions { z-index:3 }
+  .goal-state.waits .goal-sign circle + circle { display:none }
+  .goal-state.waits .stt > span { color:#8FB9C4 }
+  .goal-part.waiting i { background:var(--background); border:1.5px solid var(--running) }
+  .goal-part.task.waiting i { width:7px; height:7px }
+  .goal-part.closed-part { display:none }
+  .goal-part .waiting-note::before { content:"Waiting for: " }
+  main button.goal-part.milestone { width:calc(100% + 16px); margin:0 -8px; padding:9px 8px; border-radius:8px; text-align:left }
+  main button.goal-part.milestone:is(.rail-line,.rail-done)::after,
+  main button.goal-part.milestone::before { left:12px }
+  .packs { margin:4px -8px 0; max-width:640px }
+  main .list-preview .packs .goal-pack {
+    display:flex; position:relative; align-items:center; gap:11px; margin:0; padding:8px; max-width:none; color:var(--hint)
+  }
+  .packs .goal-pack > .kd:first-child { display:none }
+  .packs .goal-pack > .kd { width:16px; height:16px; flex:none; stroke:var(--muted) }
+  .packs .goal-pack span { flex:1; min-width:0 }
+  .packs .goal-pack small { color:var(--muted); font-size:13px }
+  .packs .goal-pack i { font-style:normal; font-size:18px; line-height:1 }
+  .packs .goal-pack + .goal-pack::before { content:""; position:absolute; inset:0 8px auto; height:1px; background:var(--row-line) }
+  .it .stt .backlog-artifacts { color:var(--quiet) }
+  @media (hover:hover) {
+    main button.goal-part.milestone:hover, main .list-preview .packs .goal-pack:hover { background:var(--open-row-hover) }
+    main button.goal-part.milestone:hover > span { color:var(--hint) }
+  }
+}
+
+@media (max-width:700px) {
+  .goal-part.extra, .backlog-artifacts, .packs .goal-pack > :is(.kd:nth-of-type(2), i) { display:none }
+  .packs { display:contents }
+}
 
 /* Files */
 main .file-button { display:flex; gap:8px; align-items:center; max-width:100%; margin:0; color:#C3CEDB }

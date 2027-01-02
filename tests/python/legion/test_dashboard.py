@@ -3453,8 +3453,12 @@ def test_open_work_items_show_their_artifacts(place: DashboardHome) -> None:
     assert "Old idea" not in panel
     assert "Old notes" not in panel
 
-    backlog_view = DashboardPage(report(place), color=False).read(f"{key}/backlog/{backlog}").view(f"project:{key}/backlog")
+    backlog_address = f"{key}/backlog"
+    [browser_row] = browser_read(place, backlog_address)["display"]["project"]["backlog"]["rows"]
+    assert browser_row["artifacts"] == "1 artifact"
+    backlog_view = DashboardPage(report(place), color=False).read(f"{backlog_address}/{backlog}").view(f"project:{backlog_address}")
     assert "Gift card notes" not in drawn_view(backlog_view)
+    assert "1 artifact" not in drawn_view(backlog_view)
     [backlog_row] = [row for piece in backlog_view.pieces if isinstance(piece, BoxGrid) for column in piece.columns for box in column for row in box.rows]
     assert backlog_row.detail is not None
     backlog_panel = drawn_view(backlog_row.detail)
