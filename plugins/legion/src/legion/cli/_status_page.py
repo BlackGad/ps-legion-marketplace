@@ -1,5 +1,6 @@
 from collections.abc import Callable
 from concurrent.futures import Future
+from contextlib import suppress
 from functools import partial
 
 import click
@@ -62,7 +63,8 @@ class StatusPage:
         return Page(View([Section(status_title(report))]), groups, color=self.color)
 
     def _add_account(self) -> str:
-        AddAccountPage(self.report.stores.home, self.report.command, self.run, color=self.color).show()
+        with suppress(KeyboardInterrupt):
+            AddAccountPage(self.report.stores.home, self.report.command, self.run, color=self.color).show()
         return "add-account"
 
     def _apply(self, identity: str, issue: Issue, version: str | None) -> str:

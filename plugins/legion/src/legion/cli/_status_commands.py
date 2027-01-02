@@ -55,7 +55,7 @@ def run_page_command(home: Path, args: list[str], page: str) -> None:
             click.echo(f"Command exited with status {code}.", err=True)
     except click.ClickException as error:
         error.show()
-    except click.Abort:
+    except (click.Abort, KeyboardInterrupt):
         click.echo("Cancelled.", err=True)
     click.pause(f"Press any key to return to {page}.")
 

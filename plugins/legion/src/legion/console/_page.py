@@ -369,6 +369,7 @@ class Page[T]:
         secret: bool = False,
         max_length: int | None = None,
         accept: Callable[[str], bool] | None = None,
+        suggest: Callable[[str], str] | None = None,
     ) -> str | None:
         def limit(buffer: Buffer) -> None:
             if max_length is not None and len(buffer.text) > max_length:
@@ -413,6 +414,7 @@ class Page[T]:
 
         field = Window(BufferControl(buffer, input_processors=[PasswordProcessor()] if secret else [BeforeInput(input_prompt)] if prompt else None), height=1)
         keys.bind("enter", "Continue", enter)
+        self._read_suggestion(keys, buffer, suggest, enter)
         keys.bind("escape", "Leave" if first else "Back", escape, eager=True)
         keys.cancel()
         heading = View([*self.view.pieces, Lines([Cell(f"Press Enter to use {default}.", role="side")])] if default and not prefill else self.view.pieces, note=self.view.note)
@@ -426,6 +428,20 @@ class Page[T]:
             result: str | None = self._run(layout, keys)
             if result is not None or not first or self._confirm_leave():
                 return result
+
+    @staticmethod
+    def _read_suggestion(keys: PageKeys, buffer: Buffer, suggest: Callable[[str], str] | None, enter: Callable[[KeyPressEvent], None]) -> None:
+        if suggest is None:
+            return
+
+        def use_suggestion(event: KeyPressEvent) -> None:
+            if buffer.validation_error is not None:
+                value = suggest(buffer.text)
+                buffer.document = Document(value, cursor_position=len(value))
+                enter(event)
+
+        keys.bind("f2", "", use_suggestion, hint=False)
+        keys.hints.append(lambda: caption("f2", Cell(f"Use {suggest(buffer.text)}", role="hint")) if buffer.validation_error else [])
 
     def _confirm_leave(self) -> bool:
         keys = PageKeys()
