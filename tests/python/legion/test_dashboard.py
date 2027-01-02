@@ -644,7 +644,6 @@ def test_the_page_of_one_project_shows_its_parts_in_order(tmp_path: Path, monkey
     assert "The end of the description." not in text
     assert "Compare three hosts" not in text
     assert "1 more goal" in text
-    assert browser_read(place, repo_key(shop))["display"]["project"]["top"][-1]["footer"]["label"]["text"] == "7 backlog items · 1 more goal"
     reading = source.read()
     book = DashboardPage(report(place), color=False).read(repo_key(shop))
     assert "7 backlog items · 1 more goal" in drawn_view(book.view(f"project:{repo_key(shop)}"), 72)
@@ -937,7 +936,6 @@ def test_terminal_returns_to_the_remaining_panel_when_a_nested_task_disappears(p
 def test_the_goal_footer_opens_the_goals_page(place: DashboardHome, monkeypatch: pytest.MonkeyPatch) -> None:
     shop = place.project("shop", "Open the spring shop", "Payment")
     assert "more goal" not in drawn(report(place, project=shop))
-    assert browser_read(place, repo_key(shop))["display"]["project"]["top"][-1]["footer"]["target"] == f"project:{repo_key(shop)}/goals"
     other = "20260601-100200-a001"
     write_json(shop / f".legion/state/goals/{other}/goal.json", item(other, "Second goal", "planned"))
     page = DashboardPage(report(place), color=False, interval=0.1)
@@ -1532,7 +1530,7 @@ def test_plan_can_review_a_commit(place: DashboardHome) -> None:
     assert any("Untitled run" in line and "Work" in line for line in text.splitlines())
     assert "In progress" not in text
     overdue = browser_read(place, repo_key(shop))["display"]["work"]["run:old-3"]
-    assert (overdue["kindNote"], overdue["kindColor"]) == ("Work", "muted")
+    assert overdue.get("runKind") is None
     assert (overdue["label"], overdue["color"]) == ("12 min, planned 10 !", "low")
 
 
@@ -1729,9 +1727,9 @@ def test_overview_and_project_use_the_same_roadmap_order(place: DashboardHome) -
     first_milestone = folder / first / "milestones" / MILESTONE / "milestone.json"
     write_json(first_milestone, item(MILESTONE, "Catalogue", "waiting", goalId=first, waitingOn="owner"))
     overview = project(read(place), "shop")
-    box = browser_read(place, repo_key(shop))["display"]["project"]["milestone"]
+    rows = browser_read(place, repo_key(shop))["display"]["project"]["in_work"]["milestones"]
     assert (overview.goal, overview.milestone) == ("First", "Catalogue")
-    assert [row["label"]["text"] for row in box["rows"]] == ["Catalogue", "Payment"]
+    assert [row["title"] for row in rows] == ["Catalogue", "Payment"]
     write_json(first_milestone, item(MILESTONE, "Catalogue", "planned", goalId=first))
     write_json(folder / GOAL / "goal.json", item(GOAL, "Second", "planned"))
     assert (project(read(place), "shop").goal, project(read(place), "shop").milestone) == ("Second", "Payment")
@@ -1808,15 +1806,13 @@ def test_current_work_agrees_across_dashboard_forms(place: DashboardHome, newest
     card = browser["data"]["projects"][0]
     shown = browser["display"]["project"]
     assert (card["goal"], card["milestone"]) == expected
-    shown_goal = next(goal for goal in browser["data"]["project"]["roadmap"]["goals"] if f"goal:{goal['id']}" == shown["top"][0]["id"])
-    assert shown_goal["title"] == expected[0]
+    assert shown["in_work"]["goals"][0]["title"] == expected[0]
+    assert shown["in_work"]["milestones"][0]["title"] == expected[1]
     if newest == "planned":
-        assert [row["label"]["text"] for row in shown["milestone"]["rows"]] == ["Self repair", "Payment"]
+        assert [row["title"] for row in shown["in_work"]["milestones"]] == ["Self repair", "Payment"]
         assert list(shown["goals"]) == [run_goal, fallback_goal, GOAL]
         assert shown["goals"][run_goal]["steps"][0]["label"]["text"] == "Earlier repair"
         assert shown["goals"][run_goal]["steps"][1]["value"]["text"].startswith("now")
-    else:
-        assert shown["milestone"]["intro"][0]["text"] == "Payment"
 
     command = ["--home", str(place.home), "dashboard", "--project", str(shop)]
     assert run([*command, "--text"]) == 0
@@ -1848,11 +1844,12 @@ def test_dashboard_shows_small_requests(place: DashboardHome, has_goal: bool) ->
     assert "Fix the links" not in goals
     assert "Confirm the examples." in goals
     display = browser_read(place, repo_key(shop))["display"]["project"]
-    first = display["top"][0]
-    assert (first.get("intro") or [first["rows"][0]["label"]])[0]["text"] == ("Shop goal" if has_goal else "No goal in work · 0 paused · 0 planned")
-    assert first["footer"]["label"]["text"] == footer
-    assert display["milestone"]["id"] == f"milestone:{SMALL_GOAL}/{MILESTONE}"
-    assert {"text": "Confirm the examples.", "role": "low"} in display["milestone"]["intro"]
+    in_work = display["in_work"]
+    assert bool(in_work.get("goals")) is has_goal
+    [milestone] = in_work["milestones"]
+    assert milestone["id"] == f"milestone:{SMALL_GOAL}/{MILESTONE}"
+    assert milestone["waiting"] == "Confirm the examples."
+    assert not milestone.get("goal")
     heading = project(read(place), "shop")
     assert (heading.goal, heading.milestone) == (None, "Publish the guide")
     current = next(box for grid in view.pieces if isinstance(grid, BoxGrid) for column in grid.columns for box in column if box.title.text == "Milestone in work")
@@ -1904,19 +1901,12 @@ def test_project_milestones_use_run_activity_then_roadmap_order(place: Dashboard
     else:
         assert title in all_work
     assert ("Shop goal" in all_work) == (goal is not None)
-    display = selected["display"]["project"]
-    box = display["milestone"]
+    in_work = selected["display"]["project"]["in_work"]
+    expected = ["Publish the guide"]
     if active_goal:
-        assert box["title"]["text"] == "Milestones in work"
-        assert box["badge"]["text"] == "2"
         expected = ["Payment", "Publish the guide"] if state is None else ["Publish the guide", "Payment"]
-        assert [row["label"]["text"] for row in box["rows"]] == expected
-        assert [row["mark"]["text"].strip() for row in box["rows"]] == ["●" if state == "running" else "○", "○"]
-    else:
-        assert box["title"]["text"] == "Milestone in work"
-        assert box["intro"][0]["text"] == title
-    top = display["top"][0]
-    assert (top.get("intro") or [top["rows"][0]["label"]])[0]["text"] == ("Shop goal" if active_goal else "No goal in work · 1 paused · 1 planned")
+    assert [row["title"] for row in in_work["milestones"]] == expected
+    assert bool(in_work.get("goals")) is active_goal
     terminal = drawn(report(place, project=shop))
     assert title in terminal
     assert ("Milestones in work" in terminal) == active_goal
@@ -1942,36 +1932,29 @@ def test_project_milestone_rows_share_progress_and_links(place: DashboardHome, s
     place.run("guide", "river", shop, "Check the guide", task_key=f"{keys[0]}/2")
 
     key = repo_key(shop)
-    box = browser_read(place, key)["display"]["project"]["milestone"]
+    rows = browser_read(place, key)["display"]["project"]["in_work"]["milestones"]
     book = DashboardPage(report(place), color=False).read(key)
     view = book.view(f"project:{key}")
     terminal = drawn_view(view, 150)
+    assert [row["title"] for row in rows] == [f"Release {n}" for n in range(size)]
+    assert rows[0]["place"] == f"{key}/goals/milestone:{GOAL}/{keys[0]}"
+    assert rows[0]["goal"]["title"] == "Shop goal"
+    assert not any(part["kind"] == "closing" for part in rows[0]["parts"])
     if size == 1:
-        assert box["title"]["text"] == "Milestone in work"
-        assert [row["label"]["text"] for row in box["rows"][:5]] == ["27 more done", "Finished 27", "Finished 28", "Finished 29", "Check the guide"]
-        done = box["rows"][1]
-        assert done["mark"]["text"] == "● "
-        assert done["mark"]["role"] == "done"
+        assert {part["title"] for part in rows[0]["parts"]} >= {"Examples", "Finished 1", "Finished 29", "Check the guide"}
         assert "27 more done" in terminal
         assert "● Finished 27" in terminal
         assert "● Finished 26" not in terminal
         return
 
-    rows = box["rows"]
-    assert box["badge"]["text"] == str(size)
-    assert [row["label"]["text"] for row in rows] == [f"Release {n}" for n in range(min(size, 5))]
     for row, message in zip(rows[:3], ["1 of 3 tasks · now: Check the guide", "1 of 1 tasks · last checks", "Review the examples."], strict=True):
-        assert row["notes"][0]["text"].strip() == message
+        assert row["note"] == message
         assert message in terminal
-    assert rows[2]["notes"][0]["role"] == "low"
-    assert rows[0]["context"] == f"{key}/goals/milestone:{GOAL}/{keys[0]}"
+    assert rows[2]["waiting"] == "Review the examples."
     card = next(box for grid in view.pieces if isinstance(grid, BoxGrid) for column in grid.columns for box in column if box.title.text == "Milestones in work")
     assert card.rows[0].detail is not None
     assert "Check the guide" in drawn_view(card.rows[0].detail)
     if size > 5:
-        assert all(not row.get("notes") for row in rows[3:])
-        assert box["footer"]["target"] == f"project:{key}/goals"
-        assert box["footer"]["label"]["text"] == "2 more in Goals"
         assert "2 more in Goals" in terminal
 
 
@@ -2047,16 +2030,12 @@ def test_milestone_under_a_paused_goal_requires_a_running_task(place: DashboardH
         place.run("refunds", "river", shop, "Check refunds", task_key=f"{MILESTONE}/1")
 
     browser = browser_read(place, repo_key(shop))
-    box = browser["display"]["project"]["milestone"]
-    title = "Payment" if running else "Packaging" if other_milestone else None
-    if running and other_milestone:
-        assert [row["label"]["text"] for row in box["rows"]] == ["Payment", "Packaging"]
-        assert box["rows"][0]["mark"]["text"].strip() == "●"
-    else:
-        assert (box["intro"][0]["text"] if box.get("intro") else None) == title
+    rows = browser["display"]["project"].get("in_work", {}).get("milestones", [])
+    expected = (["Payment"] if running else []) + (["Packaging"] if other_milestone else [])
+    assert [row["title"] for row in rows] == expected
     goal = "Spring shop" if running else "Release goal" if other_milestone else None
     overview = project(read(place), "shop")
-    assert (overview.goal, overview.milestone) == (goal, title)
+    assert (overview.goal, overview.milestone) == (goal, expected[0] if expected else None)
 
 
 def test_dashboard_shows_a_paused_task(place: DashboardHome) -> None:
@@ -2082,7 +2061,7 @@ def test_dashboard_shows_a_paused_task(place: DashboardHome) -> None:
     assert detail is None
     browser = browser_read(place, repo_key(shop))
     project_view = browser["display"]["project"]
-    assert project_view["milestone"]["rows"][0]["label"]["text"] == "None"
+    assert not project_view.get("in_work", {}).get("milestones")
     [closing] = project_view["closing"][f"milestone:{GOAL}/{MILESTONE}"]
     assert closing["value"]["text"] == "after the tasks"
     goals = browser["data"]["project"]["roadmap"]["goals"]

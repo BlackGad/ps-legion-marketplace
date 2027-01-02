@@ -29,15 +29,14 @@ function keepInlineTitle(node, top) {
   } else if (inlineScroll !== undefined) inlineScroll = main.scrollTop;
 }
 
-function inPlace(node, list, render) {
+function inPlace(node, list, render, openByDefault = false) {
   const key = selection + "|" + list;
   const id = node.dataset.id;
-  const open = inlineItems.get(key) === id;
+  const open = inlineItems.has(key) ? inlineItems.get(key) === id : openByDefault;
   node.setAttribute("aria-expanded", String(open));
   node.onclick = () => {
     const top = node.getBoundingClientRect().top, before = readPlace();
-    if (open) inlineItems.delete(key);
-    else inlineItems.set(key, id);
+    inlineItems.set(key, open ? null : id);
     clearInlineSpace();
     draw();
     const kept = find(id);
@@ -175,7 +174,9 @@ function backPanel() {
     previewScroll = fromPage.detail ?? 0;
     returningTo = fromPage;
     previous = null;
-    remember();
+    draw();
+    main.scrollTop = fromPage.main;
+    restoreFocus(find(fromPage.focus));
     navigate();
     return;
   }
@@ -261,52 +262,15 @@ function title(label, text) {
 // Undefined means the reading cannot settle this address yet. Null means it is gone.
 function detailFor(address) {
   const {id} = address;
-  const splitAt = id.indexOf(":");
-  const kind = splitAt < 0 ? id : id.slice(0, splitAt), key = id.slice(splitAt + 1);
-  const group = currentOwner();
-  if (kind === "run" || kind === "chat") {
-    const item = workById.get(id);
-    return item ? () => workPanel(item) : known ? null : undefined;
-  }
-  if (kind === "inbox" || kind === "letter") {
-    if (folded && address.letter) return () => letterPanel(address);
-    const letters = lettersFor(group);
-    if (!letters && panel.open) return;
-    if (kind === "letter" && !address.letter) {
-      const letter = letters?.find(letter => letter.id === key);
-      if (!letter) return null;
-      if (folded) {
-        address.letter = letter;
-        return () => letterPanel(address);
-      }
-    }
-    return () => inboxPanel(group?.name, letters);
-  }
-  if (["need", "needs-you", "older"].includes(kind)) {
-    const needs = itemsOf(data.needs, group).filter(need => kind === "need" ? need.id === key : Boolean(need.older) === (kind === "older"));
-    if (kind === "need" && needs.length) return () => {
-      const [need] = needs;
-      const project = projectById(need.project);
-      title("Needs you" + (project ? " · " + project.name : ""), need.text);
-      needTile(details, need);
-    };
-    if (needs.length) return () => needsPanel(kind === "older" ? count(needs.length, "older line") : needsText(needs.length), needs);
-    return data.problems.some(problem => problem.about === "sessions") ? undefined : null;
-  }
-  if (kind === "account") {
-    const [guardianId, tool, ...name] = key.split(":");
-    const account = name.join(":");
-    const runs = work.filter(item => !item.session && active(item) && item.guardian === guardianId && item.tool === tool && item.account === account);
-    return runs.length ? () => accountWorkPanel(account, runs) : known ? null : undefined;
-  }
-  if (kind === "limits") return quotaFailed ? undefined : quota?.subscriptions?.length === 0 ? null : limitsPanel;
+  const kind = id.split(":")[0];
+  if (kind === "letter") return address.letter ? () => letterPanel(address) : null;
   if (!projectView) return;
   return workDetail(id) || (projectView.goals_page.read_failed ? undefined : null);
 }
 
 function missingItemNotice(address) {
   const kind = address.id.split(":")[0];
-  const names = {backlog:"backlog item", goal:"goal", milestone:"milestone", task:"task", run:"run", chat:"conversation", letter:"letter", need:"request", account:"account", file:"file"};
+  const names = {backlog:"backlog item", goal:"goal", milestone:"milestone", task:"task", run:"run", chat:"conversation", letter:"letter", need:"request", file:"file"};
   const name = address.title ? '"' + address.title + '"' : "This " + (names[kind] || "item");
   if (kind === "backlog") return name + " is no longer in the Backlog. Look for it in Goals or History.";
   if (["goal", "milestone", "task"].includes(kind)) return name + " is no longer in Goals. Look for it in History.";
@@ -316,6 +280,8 @@ function missingItemNotice(address) {
 function drawPanel(previousPreview) {
   const kept = renderDetail(previousPreview);
   drawPhoneBar();
+  const overviewKind = addresses.at(-1)?.overviewKind;
+  if (folded && overviewKind) $("#phone-title").textContent = overviewKind;
   return kept;
 }
 

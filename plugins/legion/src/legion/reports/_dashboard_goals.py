@@ -66,6 +66,19 @@ class WorkPreview:
     pack_keys: list[str]
 
 
+@dataclass
+class OverviewWork:
+    id: str
+    place: str
+    title: str
+    note: str
+    state: str
+    why: str
+    waiting: str
+    parts: list[PreviewLine]
+    goal: dict[str, str] = field(default_factory=dict)
+
+
 def _tally(done: int, total: int, noun: str, *, planned: bool = False) -> str:
     if not total:
         return f"no {noun}s yet"
@@ -116,6 +129,59 @@ def _task_line(task: Task, today: date) -> PreviewLine:
     notes = [text for text in (task.description, task.pause_note, task.waiting_on, task.result) if text]
     waiting_note = sum(bool(note) for note in (task.description, task.pause_note)) if task.waiting_on else None
     return PreviewLine("task", task.title, _state_label(task, today), notes, work_key(task), tone=task.status, waiting_note=waiting_note)
+
+
+def overview_work(details: ProjectDetails, project: ProjectDisplay, page: ListPage, today: date) -> dict[str, list[OverviewWork]]:
+    shelf = f"{details.id}/goals/"
+    goal_labels = {row.id: row.tally for row in page.rows}
+    titles = {entry.goal.id: entry.goal.title for entry in project.goals}
+    milestone_notes = {row.id: row.notes[0].text.strip() for row in project.milestone.rows if row.id and row.notes}
+    if project.milestone.badge and project.milestone.id.startswith("milestone:"):
+        milestone_notes[project.milestone.id] = project.milestone.badge.text
+
+    milestones = []
+    for milestone, running in details.milestones_in_work:
+        key = work_key(milestone)
+        related = {}
+        if goal_title := titles.get(milestone.goal_id):
+            goal_key = f"goal:{milestone.goal_id}"
+            related = {"id": goal_key, "place": shelf + goal_key, "title": goal_title}
+        parts = []
+        for task in milestone.tasks or []:
+            if task.status == "dropped":
+                continue
+            line = _task_line(task, today)
+            if task.waiting_on:
+                line.notes = [f"Waiting for: {note}" if note == task.waiting_on else note for note in line.notes]
+            parts.append(line)
+        state = "in work" if running and milestone.status == "planned" else _state_label(milestone, today)
+        tally = _tally(sum(part.tone == "done" for part in parts), len(parts), "task")
+        note = milestone_notes.get(key, milestone.waiting_on or tally)
+        milestones.append(OverviewWork(key, shelf + key, milestone.title, note, state, milestone.description or "", milestone.waiting_on or "", parts, related))
+
+    goals = []
+    for entry in project.goals:
+        goal = entry.goal
+        if goal.id not in details.goals_in_work:
+            continue
+        key = work_key(goal)
+        tally = goal_labels.get(key, "")
+        if " of " in tally:
+            tally += " done"
+        note = " · ".join(filter(None, ("waiting" if goal.status == "waiting" else "", tally)))
+        current = {work_key(milestone): milestone for milestone in goal.milestones or []}
+        parts = []
+        for step in entry.timeline:
+            milestone = current.get(step.id)
+            state = _state_label(milestone, today) if milestone else "done"
+            notes = [milestone.description] if milestone and milestone.description else []
+            if milestone and milestone.waiting_on:
+                notes.append(f"Waiting for: {milestone.waiting_on}")
+            if milestone and milestone.status in ("active", "waiting") and step.total:
+                notes.append(_tally(step.done, step.total, "task"))
+            parts.append(PreviewLine("milestone", step.label.text, state, notes, step.id, tone=milestone.status if milestone else "done"))
+        goals.append(OverviewWork(key, shelf + key, goal.title, note, _state_label(goal, today), goal.description or "", goal.waiting_on or "", parts))
+    return {"milestones": milestones, "goals": goals}
 
 
 def _milestone_lines(milestone: Milestone, target: str, today: date, *, standalone: bool = False, full: bool = False, browser: bool = False) -> list[PreviewLine]:

@@ -39,6 +39,21 @@ function installFixture(fixture, state, subscription, image) {
           (pinned && fixture.variants.pinned) || fixture.variants[state.variant] || fixture.readings[place] ||
           fixture.readings[place.split("/").slice(0, 2).join("/")]
         );
+        if (state.runRoadmap) {
+          const run = answer.data.runs.find(run => run.id === "card-form-1");
+          const labels = answer.display.work["run:card-form-1"];
+          if (run) run.task_key = fixture.milestone.split("/").at(-1) + "/1";
+          if (labels && answer.data.project?.id === fixture.project) {
+            labels.taskLabel = "Payment · task 1 of 2";
+            labels.taskMilestone = fixture.milestone;
+          }
+        }
+        if (state.lateRun) {
+          const run = answer.data.runs.find(run => run.id === "card-form-1");
+          const labels = answer.display.work["run:card-form-1"];
+          run.state = "overdue";
+          Object.assign(labels, {late:"!", lateBy:17, elapsed:47, time:"47 min !", color:"low"});
+        }
         if (answered) answer.display.answers = {[fixture.question]:{answer:"Done", state:"new"}};
         if (window.pictureRefresh === "history-unreadable") {
           Object.assign(answer.display.history, {failed:place, problem:"This history file could not be read."});
@@ -61,6 +76,7 @@ function installFixture(fixture, state, subscription, image) {
         pinned = true;
         return new Response(null, {status:204});
       case "/dashboard/letter":
+        if (state.letterUnavailable) return Response.json({code:"unavailable", detail:"Could not read this letter. Try again."}, {status:503});
         return Response.json({text:"Which card brands do we accept?\n\nThe test receipt is in Documents.\n\nPlease check the payment form."});
       case "/dashboard/limits": {
         const accounts = [...subscription.accounts];
@@ -91,43 +107,66 @@ function matrix(phone) {
   const click = id => ["click", button(id)];
   const visible = selector => ["visible", selector];
   const text = (selector, value) => ["text", selector, value];
-  const open = (selector, value) => text(phone ? selector : "dialog[open] #details", value);
   const projectCard = click("card:" + shop);
   const request = [...fold("needs-you"), click("need:" + question)];
-  const inbox = [...fold("inbox"), click(letter), ...(phone ? [click("whole-" + letter)] : [])];
+  const inbox = [...fold("inbox"), click(letter)];
+  const wholeLetter = [...inbox, ...(phone ? [click("whole-" + letter)] : [])];
+  const letterText = text(phone ? ".letter-page" : ".letter-row .letter-text", "Please check the payment form.");
+  const storyText = text(".window-story .story-paragraph", "The receipts still need a review.");
+  const runText = value => text(phone ? ".run-inline .purpose" : ".run-inline .new", value);
   const limits = [...fold("limits"), click("quota:desk")];
   const now = fold("now");
   const run = "run:card-form-1";
+  const older = "need:" + all.data.needs.find(need => need.older).id;
   const guardianRun = "run:receipts-1";
   const goal = readings[project + "/goals"].display.project.goals_page.rows[0].id;
 
   add("all-closed", "all", [], visible("#view.aw"));
-  add("all-request", "all", request, open(".need-inline .need-body", "Two checks remain."));
-  add("all-letter", "all", inbox, open(".letter-page", phone ? "Please check the payment form." : "Inbox"));
-  add("all-project", "all", [...now, projectCard], visible(phone ? ".now-inline .overview-link" : "#view.overview header .project"));
-  add("all-story", "all", [...now, ...(phone ? [projectCard] : []), click(shop + "/" + story)], open(".window-story .whole-story", phone ? "Show less" : "Checked the payment form."));
-  add("all-run", "all", [...now, ...(phone ? [projectCard] : []), click(shop + "/" + run)], open(".run-inline .purpose", "Customers cannot pay by card."));
-  add("all-limits", "all", limits, visible(phone ? ".accs" : ".pop .accs"));
+  add("all-request", "all", request, text(".need-inline .need-body", "Two checks remain."));
+  add("all-letter", "all", wholeLetter, letterText);
+  add("all-letter-unavailable", "all", wholeLetter, text(phone ? ".letter-page" : ".letter-row .opens-body", "Could not read this letter."), {letterUnavailable:true});
+  if (phone) add("all-letter-short", "all", inbox, text(".letter-row .letter-start", "The test receipt is in Documents."));
+  add("all-project", "all", [...now, ...(phone ? [projectCard] : [])], visible(".now-inline .overview-link"));
+  add("all-story", "all", [...now, ...(phone ? [projectCard] : []), click(shop + "/" + story)], storyText);
+  add("all-run", "all", [...now, ...(phone ? [projectCard] : []), click(shop + "/" + run)], runText("Customers cannot pay by card."));
+  if (!phone) {
+    add("all-project-collapsed", "all", [projectCard], visible(button("card:" + shop) + '[aria-expanded="false"]'));
+    add("all-late-run", "all", [click(shop + "/" + run)], text(".run-inline .new", "Late by"), {lateRun:true});
+    add("all-run-to-milestone", "all", [click(shop + "/" + run), click("show:" + run)], text(".plan .opens-body", "Check payment"), {runRoadmap:true});
+  }
+  if (phone) add("all-accounts", "all", fold("accounts"), visible(".overview .at-row"));
+  add("all-limits", "all", limits, visible(".limits .ab[aria-expanded=true] .accs"));
   add("all-limits-long", "all", limits, text(".accs", "Container account 16"), {longAccounts:true});
   add("all-quiet", "all", [], text("#view", "Nothing is running."), {variant:"quiet"});
-  add("all-inbox-unreadable", "all", fold("inbox"), text("#view", "Not known"), {variant:"inbox-unreadable"});
+  add("all-inbox-unreadable", "all", fold("inbox"), text(".inbox-section", "Not known"), {variant:"inbox-unreadable"});
 
   add("project-closed", shop, [], visible("#view.overview:not(.aw, .guardian-overview)"));
-  add("project-story", shop, [...now, click("now/" + story)], open(".window-story .whole-story", phone ? "Show less" : "Checked the payment form."));
-  add("project-run", shop, [...now, click("now/" + run)], open(".run-inline .purpose", "Customers cannot pay by card."));
-  add("project-milestone", shop, [...fold("milestone"), click(milestone)], open("dialog[open] .roadmap-detail", "Check payment"));
-  add("project-goal", shop, [...fold("goals"), click(goal)], open("dialog[open] .roadmap-detail", "Check payment"));
+  add("project-request", shop, request, text(".need-inline .need-body", "Two checks remain."));
+  add("project-letter", shop, wholeLetter, letterText);
+  add("project-story", shop, [...now, click("now/" + story)], storyText);
+  add("project-run", shop, [...now, click("now/" + run)], runText("Customers cannot pay by card."));
+  add("project-milestone", shop, [...fold("milestone"), click(milestone)], text(phone ? ".list-preview" : ".plan .opens-body", "Check payment"));
+  add("project-goal", shop, [...fold("goals"), click(goal)], text(phone ? ".list-preview" : ".plan .opens-body", "Payment"));
+  if (!phone) {
+    const waitingGoal = readings[project].display.project.in_work?.goals?.find(row => row.title === "Improve confirmations");
+    if (waitingGoal) add("project-goal-waiting", shop, [click(waitingGoal.id)], text(".plan .opens-body", "Waiting for:"));
+    const otherMilestone = readings[project].display.project.in_work?.milestones?.find(row => row.title === "Refunds");
+    if (otherMilestone) add("project-milestone-other", shop, [click(otherMilestone.id)], text(".plan .opens-body", "Set up refunds"));
+    add("project-run-to-milestone", shop, [click("now/" + run), click("show:" + run)], text(".plan .opens-body", "Check payment"), {runRoadmap:true});
+  }
   add("project-one-milestone", shop, [], text("#view", "Payment"), {variant:"one"});
   add("project-several-milestones", shop, [], text(".in-work", "Refunds"));
   add("project-no-goal", "project:" + fixture.garden, [], text("#view", phone ? "market" : "No goal in work"), {variant:"no-goal"});
   add("project-roadmap-unavailable", shop, [], text("#view", "Roadmap not available"), {variant:"roadmap-unavailable"});
 
   add("guardian-closed", guardian, [], visible("#view.guardian-overview"));
-  add("guardian-story", guardian, [...fold("windows"), click("window/" + story)], open(".window-story .whole-story", phone ? "Show less" : "Checked the payment form."));
-  add("guardian-project", guardian, [...now, click("card:" + project)], visible(phone ? ".now-inline .overview-link" : "#view.overview header .project"));
-  add("guardian-run", guardian, [...now, ...(phone ? [click("card:" + project)] : []), click("group:" + project + "/" + guardianRun)], open(".run-inline .purpose", "Customers need it."));
-  add("guardian-letter", guardian, inbox, open(".letter-page", phone ? "Please check the payment form." : "Inbox"));
-  add("guardian-older", guardian, [click("older")], text("dialog[open] #details", "Read the older notes"));
+  add("guardian-request", guardian, request, text(".need-inline .need-body", "Two checks remain."));
+  add("guardian-story", guardian, [...fold("windows"), click("window/" + story)], storyText);
+  add("guardian-project", guardian, [...now, ...(phone ? [click("card:" + project)] : [])], visible(".now-inline .overview-link"));
+  add("guardian-run", guardian, [...now, ...(phone ? [click("card:" + project)] : []), click("group:" + project + "/" + guardianRun)], runText("Customers need it."));
+  add("guardian-letter", guardian, wholeLetter, letterText);
+  add("guardian-older", guardian, [click("older")], text(".older-needs .opens-body", "Read the older notes"));
+  add("guardian-older-request", guardian, [click("older"), click(older)], visible(".older-needs .need-body"));
   add("guardian-needs-repair", guardian, [], text(".who", "Repair the Guardian registration."), {variant:"repair"});
 
   const shelf = page => shop + "/" + page;

@@ -139,7 +139,8 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Capture dashboard states in Chrome and compare PNGs with an earlier run.")
     parser.add_argument("output", type=Path)
     parser.add_argument("--page", type=Path, help="Read a saved PAGE template, such as the branch's starting page.")
-    parser.add_argument("--compare", type=Path, help="Compare PNGs and reuse this run's fixture.")
+    parser.add_argument("--compare", type=Path, help="Compare PNGs and reuse this run's fixture unless --fixture is given.")
+    parser.add_argument("--fixture", type=Path, help="Use saved fixture JSON when the compared runs need different display fields.")
     args = parser.parse_args()
     if args.compare and args.output.resolve() == args.compare.resolve():
         parser.error("The output and comparison directories must differ.")
@@ -151,9 +152,11 @@ def main() -> int:
         chrome = str(installed)
     args.output.mkdir(parents=True, exist_ok=True)
     fixture_file = args.output / "fixture.json"
-    if args.compare:
-        print("Reusing the comparison fixture and capturing the dashboard in Chrome.", flush=True)
-        shutil.copyfile(args.compare / fixture_file.name, fixture_file)
+    source = args.fixture or (args.compare / fixture_file.name if args.compare else None)
+    if source:
+        print("Reusing a saved fixture and capturing the dashboard in Chrome.", flush=True)
+        if source.resolve() != fixture_file.resolve():
+            shutil.copyfile(source, fixture_file)
     else:
         print("Preparing the dashboard fixture and capturing it in Chrome.", flush=True)
         with TemporaryDirectory(dir=args.output, prefix="home-") as folder:
