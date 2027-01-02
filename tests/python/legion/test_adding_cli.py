@@ -66,7 +66,7 @@ from legion.core._skill_limits import load_limits
 from legion.hook._hook import mode_text
 from legion.hook._turn_end import turn_end
 from legion.host._post_client import PostClient
-from legion.services.accounts import _accounts, _launch
+from legion.services.accounts import _accounts, _launch, _launchers
 from legion.services.accounts._account_command import AccountCommand, account_command
 from legion.services.accounts._accounts import get_tool
 from legion.services.accounts._remove import remove
@@ -92,7 +92,7 @@ from legion.services.dispatch._security import SecurityError, container_folder
 from legion.services.foundry import _discovery
 from legion.services.foundry._az import AzAccessToken
 from legion.services.guardians._guardian_store import GuardianStore
-from legion.services.installation import _tool_install, _update
+from legion.services.installation import _tool_install, _update, _user_path
 from legion.services.launch import _start
 from legion.services.lifecycle import _account_add, _catalog, _plugins
 from legion.services.limits import AccountLimits, check_account
@@ -111,6 +111,7 @@ from legion.services.runs._named_run import MemberCommand, NamedRun
 from legion.services.sessions import _wake
 from legion.services.sessions._session_store import SessionStore
 from legion.services.lifecycle import _targets
+from legion.services.lifecycle import _saved_path
 from legion.services.lifecycle._knowledge import KnowledgePlanner
 from legion.services.status._accounts import account_status
 from legion.services.status._checks import Checks
@@ -1100,20 +1101,36 @@ def shared_signin_tool(packaged_fixture: Path, monkeypatch: pytest.MonkeyPatch) 
     return descriptor
 
 
-@pytest.mark.parametrize("answer", ["y", "n", "keep", "another", "switch-yes", "switch-no"])
-def test_status_add_account(shared_signin_tool: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], answer: str) -> None:
-    data = json.loads(shared_signin_tool.read_bytes())
+@pytest.fixture
+def menu_status(shared_signin_tool: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    def status(*_args: object, **_kwargs: object) -> StatusData:
+        agents = _settings_io.load_or_empty(tmp_path).agents
+        legion = LegionStatus(version=None, service=ServiceStatus(), post="unknown", knowledge=KnowledgeStatus(state="unknown"), folder=str(tmp_path))
+        return StatusData(legion=legion, accounts=[AccountStatus(id=agent.id, tool=agent.tool) for agent in agents], workers=[], issues=[])
+
+    monkeypatch.setattr("legion.services.status.status", status)
+    monkeypatch.setattr(_tool_install, "load_tools", lambda: [get_tool("quill")])
+    monkeypatch.setattr(_plugin, "PLUGIN_ROOT", shared_signin_tool.parents[2])
+    return shared_signin_tool
+
+
+@pytest.fixture
+def menu_tool(menu_status: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    data = json.loads(menu_status.read_bytes())
     del data["configEnv"], data["plugin"]
     data.update(configArgument="--profile={folder}", signinArgs=["login"])
-    switching = answer.startswith("switch-")
-    if switching:
-        data["signoutArgs"] = ["logout"]
-    shared_signin_tool.write_text(json.dumps(data), encoding="utf-8")
-    monkeypatch.setattr(_plugin, "PLUGIN_ROOT", shared_signin_tool.parents[2])
+    menu_status.write_text(json.dumps(data), encoding="utf-8")
     bin_dir = tmp_path / "bin"
-    bin_dir.mkdir()
     write_shim(bin_dir, "quill", tmp_path / "unused.py")
     monkeypatch.setenv("PATH", str(bin_dir))
+    return menu_status
+
+
+@pytest.mark.parametrize("answer", ["y", "n", "keep", "another", "switch-yes", "switch-no"])
+def test_status_add_account(menu_tool: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], answer: str) -> None:
+    switching = answer.startswith("switch-")
+    if switching:
+        test_tools_index.edit_json(menu_tool, "signoutArgs", ["logout"])
     if switching or answer in ("keep", "another"):
         write_settings(tmp_path, Agent.model_validate({"id": "quill-home", "tool": "quill", "configDir": str(tmp_path / "profile")}))
     if switching:
@@ -1127,14 +1144,7 @@ def test_status_add_account(shared_signin_tool: Path, tmp_path: Path, monkeypatc
         launched.append((agent.id, args))
         return _launch.LaunchResult(0, None, None)
 
-    def status(*_args: object, **_kwargs: object) -> StatusData:
-        agents = _settings_io.load_or_empty(tmp_path).agents
-        legion = LegionStatus(version=None, service=ServiceStatus(), post="unknown", knowledge=KnowledgeStatus(state="unknown"), folder=str(tmp_path))
-        return StatusData(legion=legion, accounts=[AccountStatus(id=agent.id, tool=agent.tool) for agent in agents], workers=[], issues=[])
-
     monkeypatch.setattr(_launch, "run_account_result", sign_in)
-    monkeypatch.setattr("legion.services.status.status", status)
-    monkeypatch.setattr(_tool_install, "load_tools", lambda: [get_tool("quill")])
 
     def press(screen: Screen) -> None:
         screen.see("+ Add an account")
@@ -1151,14 +1161,14 @@ def test_status_add_account(shared_signin_tool: Path, tmp_path: Path, monkeypatc
             else:
                 screen.step(ENTER, "+ Add an account")
         else:
-            screen.see("Found on this computer")
+            screen.see("Quill  Found on this computer")
             screen.step(ENTER, "Name of the account.")
             if answer == "y":
                 screen.step("\x15My Account" + ENTER, "“My Account” cannot be a name.")
-                screen.step("\x15quill-work", "work")
-            screen.step(ENTER, "+ Add an account")
-            if answer == "y":
-                screen.see("quill-work")
+                screen.see("[F2] Use my-account")
+                screen.step("\x1bOQ", "my-account")
+            else:
+                screen.step(ENTER, "+ Add an account")
         screen.press(ESC)
 
     def open_status() -> None:
@@ -1169,19 +1179,142 @@ def test_status_add_account(shared_signin_tool: Path, tmp_path: Path, monkeypatc
         _open_status(tmp_path, StatusReport(Stores(tmp_path)), False)
 
     drive(monkeypatch, tmp_path, press, size=[48, 25], open_page=open_status)
-    registered = {"y": ["quill-work"], "n": [], "keep": ["quill-home"], "another": ["quill-home"]}
+    registered = {"y": ["my-account"], "n": [], "keep": ["quill-home"], "another": ["quill-home"]}
     assert [agent.id for agent in _settings_io.load_or_empty(tmp_path).agents] == (["quill-home"] if switching else registered[answer])
-    expected_launches = {"y": [("quill-work", ["login"])], "another": [("quill-home", ["login"])], "switch-yes": [("quill-home", ["logout"]), ("quill-home", ["login"])]}
+    expected_launches = {"y": [("my-account", ["login"])], "another": [("quill-home", ["login"])], "switch-yes": [("quill-home", ["logout"]), ("quill-home", ["login"])]}
     assert launched == expected_launches.get(answer, [])
     output = capsys.readouterr().out
     if answer in ("y", "n"):
         assert output.index("Add plan:") < output.index("Apply? [y/N]")
         assert ("Nothing changed." in output) == (answer == "n")
+        assert "--yes" not in output
     if switching:
         assert output.count("Sign out now? [y/N]") == 1
         assert "quill-home is working on a task now: shop-check." in output
         assert "river is open on quill-home." in output
         assert ("Nothing changed. You are still signed in." in output) == (answer == "switch-no")
+
+
+@pytest.mark.usefixtures("menu_tool")
+def test_account_menu_rejects_taken_names_before_the_plan(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    write_settings(tmp_path, Agent.model_validate({"id": "taken", "tool": "fixture", "configDir": str(tmp_path / "profile")}))
+    kept = tmp_path / ".legion/agents/quill-home"
+    kept.mkdir(parents=True)
+    (kept / "kept.txt").touch()
+
+    def press(screen: Screen) -> None:
+        screen.see("+ Add an account")
+        screen.step(ENTER, "Choose a tool.")
+        screen.step(ENTER, "quill1")
+        screen.step("\x15taken" + ENTER, "'taken' already exists")
+        screen.step("\x15legion" + ENTER, "reserved for an owner command")
+        screen.step("\x15quill-home" + ENTER, "already has data")
+        screen.step(ESC, "Choose a tool.")
+        screen.step(ESC, "+ Add an account")
+        screen.press(ESC)
+
+    drive(monkeypatch, tmp_path, press, size=[48, 25], open_page=lambda: _open_status(tmp_path, StatusReport(Stores(tmp_path)), False))
+    assert "Add plan:" not in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("when", ["approval", "signin"])
+def test_account_menu_interrupt_returns_to_status(menu_tool: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], when: str) -> None:
+    test_tools_index.edit_json(menu_tool, "signinHint", ["Sign in inside the tool."])
+    monkeypatch.setattr(_launch, "run_account_result", Mock(side_effect=AssertionError("No tool should open")))
+
+    class InterruptedInput(StringIO):
+        def isatty(self) -> bool:
+            return True
+
+        def readline(self, size: int = -1) -> str:
+            if when == "approval" or self.tell():
+                raise KeyboardInterrupt
+            return super().readline(size)
+
+    def open_status() -> None:
+        monkeypatch.setattr(sys, "stdin", InterruptedInput("y\n"))
+        monkeypatch.setattr("click.termui.getchar", lambda **_: " ")
+        _open_status(tmp_path, StatusReport(Stores(tmp_path)), False)
+
+    def press(screen: Screen) -> None:
+        screen.see("+ Add an account")
+        screen.step(ENTER, "Choose a tool.")
+        screen.step(ENTER, "Name of the account.")
+        screen.step(ENTER, "+ Add an account")
+        screen.press(ESC)
+
+    drive(monkeypatch, tmp_path, press, size=[48, 25], open_page=open_status)
+    captured = capsys.readouterr()
+    assert [agent.id for agent in _settings_io.load_or_empty(tmp_path).agents] == (["quill-home"] if when == "signin" else [])
+    if when == "approval":
+        assert "Nothing changed." in captured.out
+    else:
+        assert "Press Enter to open Quill." in captured.out
+        assert "Cancelled." in captured.err
+
+
+def test_account_menu_returns_to_the_same_choice(menu_status: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    test_tools_index.edit_json(menu_status, "member.capabilities", ["container"])
+    write_settings(tmp_path, Agent.model_validate({"id": "quill-home", "tool": "quill", "configDir": str(tmp_path / "profile")}))
+
+    def press(screen: Screen) -> None:
+        screen.see("+ Add an account")
+        screen.step(ENTER, "Already added as quill-home")
+        screen.step(ENTER, "You need to do nothing.")
+        screen.see("Both work at the same time.")
+        screen.step(DOWN * 2 + ENTER, "--container default")
+        screen.step(ESC, "❯ Add a second account in a container")
+        screen.step(ESC, "Already added as quill-home")
+        screen.step(ESC, "+ Add an account")
+        screen.press(ESC)
+
+    drive(monkeypatch, tmp_path, press, size=[48, 25], open_page=lambda: _open_status(tmp_path, StatusReport(Stores(tmp_path)), False))
+
+
+def test_account_menu_signs_in_using_the_installer_path(menu_tool: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    script = {"kind": "script", "url": "https://fixture.test/install.ps1"}
+    windows = {"wingetId": "Example.Quill", "portableCommand": "quill.exe", "download": {"msi": script, "zip": script}}
+    test_tools_index.edit_json(menu_tool, "install.windows", windows)
+    bin_dir = tmp_path / "installer-bin"
+    write_shim(bin_dir, "winget", tmp_path / "unused.py")
+    monkeypatch.setenv("PATH", str(bin_dir))
+    installed = tmp_path / "installed"
+    monkeypatch.setattr(_saved_path, "sys", SimpleNamespace(platform="win32"))
+    monkeypatch.setattr(_user_path, "persistent_folders", lambda: [str(installed)] if installed.is_dir() else [])
+    monkeypatch.setattr(_tool_install, "current_platform", lambda: "windows")
+    monkeypatch.setattr(_tool_install, "run_command", Mock(return_value=RunResult(exit_code=0, output="Quill 1.2.3", error="", timed_out=False)))
+
+    def install(_installer: _tool_install.ToolInstaller, command: list[str], *, interactive: bool = True) -> int:
+        assert command == _tool_install.winget_command("Example.Quill")
+        assert not interactive
+        write_shim(installed, "quill", tmp_path / "unused.py")
+        return 0
+
+    def sign_in(agent: Agent, args: list[str], home: Path) -> _launch.LaunchResult:
+        assert (agent.id, args, home) == ("quill-home", ["login"], tmp_path)
+        command = _launchers.stock_command(get_tool("quill"))
+        assert command is not None
+        assert command.parent == installed
+        return _launch.LaunchResult(0, None, "fixture")
+
+    launch = Mock(side_effect=sign_in)
+    monkeypatch.setattr(_tool_install.ToolInstaller, "execute", install)
+    monkeypatch.setattr(_launch, "run_account_result", launch)
+
+    def open_status() -> None:
+        monkeypatch.setattr(sys, "stdin", StringIO("y\n"))
+        _open_status(tmp_path, StatusReport(Stores(tmp_path)), False)
+
+    def press(screen: Screen) -> None:
+        screen.see("+ Add an account")
+        screen.step(ENTER, "Legion can install it")
+        screen.step(ENTER, "Name of the account.")
+        screen.step(ENTER, "+ Add an account")
+        screen.press(ESC)
+
+    drive(monkeypatch, tmp_path, press, size=[48, 25], open_page=open_status)
+    launch.assert_called_once()
+    assert os.environ["PATH"] == str(bin_dir)
 
 
 @pytest.mark.parametrize("template", ["--profile=default", "--profile={folder}/{folder}", "--profile={folder}"])

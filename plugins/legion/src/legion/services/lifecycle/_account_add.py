@@ -64,6 +64,7 @@ def add_account(
     legion: str = "legion",
     approval: str | None = None,
     on_added: Callable[[str], None] | None = None,
+    menu: bool = False,
 ) -> int:
     errors = (*INSTALL_ERRORS, WorkerError, DispatchError, ValueError)
     destination, alias = parse_worker(worker)
@@ -76,7 +77,7 @@ def add_account(
         flags += f" --source {_generated.owner_shell_literal(source)}"
     add_command = partial(_add_command, legion, tool_id, flags)
     retry = add_command(account)
-    changes = Plan("add")
+    changes = Plan("add", retry_hint=not menu)
     decision = Approval(yes, approval)
     binding: list[str] = []
     try:

@@ -434,7 +434,9 @@ sign-out when the app server returns `account: null` and reports
 
 ### What the owner can do
 
-The add menu keeps an invalid name in the field and suggests a valid spelling.
+The add menu checks names and kept profile folders before the plan. It keeps
+an unusable name in the field and offers a usable name with F2. Declining the
+menu plan says `Nothing changed.` and returns to Status.
 
 **Not built.** A message that stops the owner names the next
 choices under `What you can do:`, each with a command to copy, or as rows in
@@ -504,7 +506,8 @@ For a local account whose tool declares `signoutArgs`, the first choice says
 directly so its question is the only confirmation. When manual sign-out is
 needed, Legion shows any `sharedSigninHint` after the manual line before the
 owner opens ordinary sign-in. The hint can explain the steps and name other
-programs that share the sign-in. The last line stands only while the
+programs that share the sign-in. The menu shows a description on every choice.
+The “Two accounts” line stands only while the
 skill's member capabilities declare no other place. Otherwise there is one
 more choice for each place, with its command: `Add a second account in a
 container` or `Add a second account on another computer (SSH)`, and `Both

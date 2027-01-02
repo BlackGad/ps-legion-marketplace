@@ -30,7 +30,7 @@ class Approval:
         command = f"{apply_command} --approval {fingerprint} --yes"
         if remote:
             return _apply_remote_plan(changes, command, yes=self.yes, changed=changed)
-        if changes.steps:
+        if changes.steps and changes.retry_hint:
             changes.notices.append(f"Apply with: {command}")
         if changed:
             click.echo(error_line("The add plan changed. Review the current plan before applying."), err=True)
