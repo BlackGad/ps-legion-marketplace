@@ -336,7 +336,7 @@ Legion's reaction.
 | One sign-in for the computer | `sharedSignin: true` in `tool.json`, with optional `sharedSigninHint` | **Built.** Keeps one subscription account of the tool in each place and offers choices instead of a second one. See [Several accounts in one place](#several-accounts-in-one-place) | **Built.** Any number of accounts side by side, each with its own sign-in | Antigravity CLI |
 | Sign-out | `signoutArgs` in `tool.json`, the arguments of the tool's own sign-out | **Not built.** `legion account signin <id> --switch` asks, signs out and goes on with the sign-in. See [Changing the account](#changing-the-account) | **Not built.** `--switch` changes nothing and says that the owner can change the account inside the tool | Claude Code `["auth", "logout"]`, Codex `["logout"]`, Antigravity CLI `["logout"]`, all planned. Copilot CLI has only `/logout` inside its window |
 | Sign-in steps | `signinHint` in `tool.json`, a list of short steps | **Built.** Prints the steps before the tool's local window opens and waits for Enter when input is a terminal. See [Signing in](#signing-in) | **Built.** Opens the window at once | Antigravity CLI, planned |
-| Sign-in check | `read_pipe` in `limits.py`, which raises `ProbeError("not signed in")` | **Built.** Asks once after the local window closes and says the result. See [Signing in](#signing-in) | **Built.** Says that it could not check, and why | All four |
+| Sign-in check | `read_pipe` in `limits.py`, which raises `ProbeError("not signed in")` | **Built.** Asks once after the local subscription window closes and says the result. See [Signing in](#signing-in) | A tool with no subscription readout can raise `ProbeError("no limit readout")` | All four |
 | Notice about a result | `notice` on `OutputStream` in the script named by `OUTPUT_STREAM`: one text or `None` | **Not built.** Shows the text below the result. See [A notice from the output](#a-notice-from-the-output) | **Built.** Shows the result and the report alone | Antigravity CLI, planned |
 | Install | `install` in `tool.json`, a recipe for each system | **Built.** Shows the command, asks once, installs and runs `install.check`. **Not built:** `legion account add` offers it also for a tool without `plugin` | **Built.** With empty `commands`, or `null` for Windows, shows the link and the owner installs the tool | Claude Code, Codex and Copilot CLI. Antigravity CLI has only links today; its recipes are planned |
 | Sign | `icon` and `iconText` in `tool.json`, with the picture in the skill folder | **Built.** The picture in the dashboard and the character in the terminal | **Built.** The first letter of the tool's name | Claude Code, Codex and Copilot CLI. Antigravity CLI, planned |
@@ -414,18 +414,19 @@ In the Quill window:
 Press Enter to open Quill.
 ```
 
-When the window closes, Legion asks the skill's quota reader once whether
-the account is signed in, and says the result:
+When the window closes for a local subscription account, Legion asks the
+skill's quota reader once whether it can confirm the sign-in:
 
 | The check | Legion says |
 | --- | --- |
 | Signed in | `<account> is signed in. Legion can use it now.` |
-| Not signed in | `<account> is not signed in yet, so Legion cannot use it.` Choices: `Try again` with the sign-in command, or `Do it later`. After a sign-out with `sharedSignin` also `Your own <tool> is signed out too.` |
+| No subscription sign-in found | `Legion could not check the sign-in: no subscription sign-in found.` Choices: `Try again` with the sign-in command, or `Do it later`. **Not built:** After a sign-out with `sharedSignin` also `Your own <tool> is signed out too.` |
 | Not possible | `Legion could not check the sign-in: <reason>.` followed by `If you finished the steps, you can leave it like this.` Choice: `Check again later` with `legion limits --id <account>` |
 
-The check leaves the sign-in command's exit status to the tool. An offline
-check, a provider with no subscription quota, or a limit reader that cannot
-confirm a sign-in yields the last result.
+The check leaves the sign-in command's exit status to the tool. A failed window
+gets the `Retry:` command when the check offered no sign-in answer or sign-in
+command. Foundry and local providers get no quota message. A quota reader may
+miss a sign-in stored outside its subscription login.
 
 ### What the owner can do
 

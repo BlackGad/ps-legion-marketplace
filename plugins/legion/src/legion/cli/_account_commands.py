@@ -84,23 +84,27 @@ def account_signin(context: click.Context, account_id: str) -> None:
         if agent is None:
             raise AccountError(f"unknown account '{account_id}'")
         worker = resolve_worker(settings, agent.worker)
+        signin_args: list[str] = []
+        if worker.kind == "local":
+            tool = get_tool(agent.tool)
+            _show_signin_steps(tool)
+            if not tool.config_env:
+                signin_args = tool.signin_args
         try:
             if worker.kind == "container":
                 context.exit(_container.container_signin(home, account_id))
             if worker.kind == "ssh":
                 context.exit(_setup.signin(home, account_id))
-            tool = get_tool(agent.tool)
-            _show_signin_steps(tool)
-            result = run_account_result(agent, tool.signin_args if not tool.config_env else [], home)
+            result = run_account_result(agent, signin_args, home)
         finally:
             _pool.forget(home, agent, worker)
             forget_reading(home, agent, worker)
         if result.stop_reason:
             context.exit(0)
         legion = owner_hint(context)
-        if result.code:
+        explained = agent.provider is None and _show_signin_result(home, agent, worker, legion)
+        if result.code and not explained:
             click.echo(f"Retry: {legion} account signin {account_id}", err=True)
-        _show_signin_result(home, agent, worker, legion)
         context.exit(result.code)
     except (AccountError, LauncherError, WorkerError, _settings_io.SettingsError, ValueError, OSError) as error:
         click.echo(error_line(str(error), multiline=isinstance(error, _settings_io.SettingsChoicesError)), err=True)
@@ -127,30 +131,25 @@ def _show_signin_steps(tool: "ToolDescriptor") -> None:
             sys.stdin.readline()
 
 
-def _show_signin_result(home: Path, agent: "Agent", worker: "ResolvedWorker", legion: str) -> None:
-    from legion.core._skill_limits import load_limits
+def _show_signin_result(home: Path, agent: "Agent", worker: "ResolvedWorker", legion: str) -> bool:
     from legion.services.limits import check_account
 
-    click.echo("Checking the sign-in...")
-    reason = "no limit readout"
-    try:
-        if hasattr(load_limits(agent.tool), "read_pipe"):
-            reading = check_account(home, agent, worker=worker)
-            # An unlimited snapshot can come from local provider settings alone.
-            if reading.observed_at is not None and reading.state != "unlimited":
-                click.echo(f"{agent.id} is signed in. Legion can use it now.")
-                return
-            reason = reading.reason or reason
-    except (OSError, RuntimeError, ValueError):
-        reason = "could not read limit status"
+    reading = check_account(home, agent, worker=worker, before_probe=lambda: click.echo("Checking the sign-in..."))
+    if reading.state == "unlimited":
+        return False
+    if reading.observed_at is not None:
+        click.echo(f"{agent.id} is signed in. Legion can use it now.")
+        return True
+    reason = reading.reason or "no limit readout"
     if reason == "not signed in":
-        click.echo(f"{agent.id} is not signed in yet, so Legion cannot use it.")
+        click.echo("Legion could not check the sign-in: no subscription sign-in found.")
         click.echo(f"What you can do:\n  Try again\n    {legion} account signin {agent.id}\n  Do it later\n    Your other accounts work as before.")
-        return
+        return True
     if reason == "check offline":
         reason = "no internet connection"
     click.echo(f"Legion could not check the sign-in: {reason}.\nIf you finished the steps, you can leave it like this.")
     click.echo(f"What you can do:\n  Check again later\n    {legion} limits --id {agent.id}")
+    return False
 
 
 def _account_add_tool(context: click.Context, tool: str | None, account_id: str | None) -> str:

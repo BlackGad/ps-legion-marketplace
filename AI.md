@@ -36,7 +36,7 @@ A tool can declare `sharedSignin: true` in `tool.json`. It has one subscription 
 
 A local member tool can declare `configArgument` in place of `configEnv`, for example `"--profile={folder}"`. Legion passes that option as one argument using the account's `configDir` for member commands, quota checks, sign-in and `legion run`. Keep the option out of the skill scripts. [A folder given by an argument](docs/design/tools.md#a-folder-given-by-an-argument)
 
-A tool can declare `signinHint` in `tool.json` as a list of steps for the owner. Local sign-in prints the steps and waits for Enter when input is a terminal. After the tool closes, Legion checks once through the account's existing limit reader and reports whether it could confirm the sign-in. The check leaves the tool's exit status in place. [Signing in](docs/design/tools.md#signing-in)
+A tool can declare `signinHint` in `tool.json` as a list of steps for the owner. Local sign-in prints the steps and waits for Enter when input is a terminal. After the tool closes for a local subscription account, Legion checks once through the existing limit reader and reports whether it could confirm the sign-in. The check leaves the tool's exit status in place. [Signing in](docs/design/tools.md#signing-in)
 
 For Antigravity CLI 1.6.7 or later, register one local account with `legion account add agy agy-a`. The owner runs `agy login`. The fixed profile uses the login home. The recorded `configDir` identifies the account and Legion creates no folder there. There is no plugin lifecycle. Use [Limited](docs/design/antigravity.md#limits) for reviews and small edits. Full access gives the member the owner's rights. Check the report for refusals even after exit 0. Omit `resume`.
 
