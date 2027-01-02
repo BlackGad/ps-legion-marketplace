@@ -78,7 +78,7 @@ function installFixture(fixture, state, subscription, image) {
         return new Response(null, {status:204});
       case "/dashboard/letter":
         if (state.letterUnavailable) return Response.json({code:"unavailable", detail:"Could not read this letter. Try again."}, {status:503});
-        return Response.json({text:"Which card brands do we accept?\n\nThe test receipt is in Documents.\n\nPlease check the payment form."});
+        return Response.json({text:"Which card brands do we accept?\n\nThe test receipt is in Documents.\n\nPlease check the payment form.", files:[]});
       case "/dashboard/limits": {
         const accounts = [...subscription.accounts];
         if (state.longAccounts) {
@@ -111,8 +111,7 @@ function matrix(phone) {
   const projectCard = click("card:" + shop);
   const request = [...fold("needs-you"), click("need:" + question)];
   const inbox = [...fold("inbox"), click(letter)];
-  const wholeLetter = [...inbox, ...(phone ? [click("whole-" + letter)] : [])];
-  const letterText = text(phone ? ".letter-page" : ".letter-row .letter-text", "Please check the payment form.");
+  const letterText = text(".list-preview .letter-text", "Please check the payment form.");
   const storyText = text(".window-story .story-paragraph", "The receipts still need a review.");
   const runText = value => text(phone ? ".run-inline .purpose" : ".run-inline .new", value);
   const limits = [...fold("limits"), click("quota:desk")];
@@ -124,9 +123,8 @@ function matrix(phone) {
 
   add("all-closed", "all", [], visible("#view.aw"));
   add("all-request", "all", request, text(".need-inline .need-body", "Two checks remain."));
-  add("all-letter", "all", wholeLetter, letterText);
-  add("all-letter-unavailable", "all", wholeLetter, text(phone ? ".letter-page" : ".letter-row .opens-body", "Could not read this letter."), {letterUnavailable:true});
-  if (phone) add("all-letter-short", "all", inbox, text(".letter-row .letter-start", "The test receipt is in Documents."));
+  add("all-letter", "all", inbox, letterText);
+  add("all-letter-unavailable", "all", inbox, text(".list-preview", "Could not read this letter."), {letterUnavailable:true});
   add("all-project", "all", [...now, ...(phone ? [projectCard] : [])], visible(".now-inline .overview-link"));
   add("all-story", "all", [...now, ...(phone ? [projectCard] : []), click(shop + "/" + story)], storyText);
   add("all-run", "all", [...now, ...(phone ? [projectCard] : []), click(shop + "/" + run)], runText("Customers cannot pay by card."));
@@ -143,7 +141,7 @@ function matrix(phone) {
 
   add("project-closed", shop, [], visible("#view.overview:not(.aw, .guardian-overview)"));
   add("project-request", shop, request, text(".need-inline .need-body", "Two checks remain."));
-  add("project-letter", shop, wholeLetter, letterText);
+  add("project-letter", shop, inbox, letterText);
   add("project-story", shop, [...now, click("now/" + story)], storyText);
   add("project-run", shop, [...now, click("now/" + run)], runText("Customers cannot pay by card."));
   add("project-milestone", shop, [...fold("milestone"), click(milestone)], text(phone ? ".list-preview" : ".plan .opens-body", "Check payment"));
@@ -165,7 +163,7 @@ function matrix(phone) {
   add("guardian-story", guardian, [...fold("windows"), click("window/" + story)], storyText);
   add("guardian-project", guardian, [...now, ...(phone ? [click("card:" + project)] : [])], visible(".now-inline .overview-link"));
   add("guardian-run", guardian, [...now, ...(phone ? [click("card:" + project)] : []), click("group:" + project + "/" + guardianRun)], runText("Customers need it."));
-  add("guardian-letter", guardian, wholeLetter, letterText);
+  add("guardian-letter", guardian, inbox, letterText);
   add("guardian-older", guardian, [click("older")], text(".older-needs .opens-body", "Read the older notes"));
   add("guardian-older-request", guardian, [click("older"), click(older)], visible(".older-needs .need-body"));
   add("guardian-needs-repair", guardian, [], text(".who", "Repair the Guardian registration."), {variant:"repair"});

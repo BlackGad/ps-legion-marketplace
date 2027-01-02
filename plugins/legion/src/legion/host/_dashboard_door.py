@@ -1,5 +1,6 @@
 import asyncio
 import json
+import re
 from collections.abc import Callable
 from concurrent.futures import CancelledError, Executor, ThreadPoolExecutor
 from contextlib import suppress
@@ -10,9 +11,11 @@ from dataclasses import (
     is_dataclass,
 )
 from datetime import UTC, datetime
+from functools import lru_cache
 from importlib.resources import files
 from secrets import token_hex
 from typing import Annotated, cast
+from urllib.parse import quote
 
 from fastapi import (
     Body,
@@ -46,7 +49,12 @@ from legion.host._post_refusal import refusal
 from legion.host._text_parts import file_parts, markdown_parts
 from legion.reports._answer import Answer
 from legion.reports._dashboard import DashboardReport
-from legion.reports._dashboard_artifacts import artifact_rows, document_rows, packs_by_item
+from legion.reports._dashboard_artifacts import (
+    artifact_rows,
+    document_rows,
+    file_row,
+    packs_by_item,
+)
 from legion.reports._dashboard_goals import (
     goal_preview,
     goals_page,
@@ -60,6 +68,7 @@ from legion.reports._dashboard_history import (
     history_lines,
     history_rows,
 )
+from legion.reports._dashboard_letters import letter_rows
 from legion.reports._dashboard_lists import backlog_page, backlog_preview
 from legion.reports._dashboard_roadmap import list_badge, project_display
 from legion.reports._dashboard_view import (
@@ -88,17 +97,27 @@ from legion.services.artifacts._file_kinds import (
     file_kind,
     file_text,
     media_type,
+    size_limit,
 )
 from legion.services.artifacts._packs import PackNotFoundError
 from legion.services.artifacts._project_docs import LFS_POINTER, list_documents
 from legion.services.dashboard._reader import DashboardReader, UnknownDashboardPageError
+from legion.services.dashboard._models import Dashboard
 from legion.services.dashboard._tokens import (
     TokenGrant,
     TokenRejectedError,
     TokenStore,
     TokenStoreError,
 )
-from legion.services.post.letters import InboxListing, OwnerAnswers, PostError
+from legion.services.post.letters import (
+    BLOCK_BYTES,
+    LETTER_ID,
+    PART_ID,
+    InboxListing,
+    OwnerAnswers,
+    OwnerInbox,
+    PostError,
+)
 from legion.services.stores import Stores
 
 ASSETS = files("legion.host")
@@ -262,12 +281,13 @@ class DashboardDoor:
         limits_worker: ThreadPoolExecutor,
         file_worker: Executor,
         post_worker: Executor | None = None,
-        letter_text: Callable[[str], str] | None = None,
+        inbox: Callable[[], OwnerInbox] | None = None,
         answers: OwnerAnswers | None = None,
     ) -> None:
         self.stores = stores
         self.letters = letters
-        self.letter_text = letter_text
+        self.inbox = inbox
+        self._cached_letter_parts = lru_cache(maxsize=4096)(self._read_letter_parts)
         self.worker = worker
         self.file_worker = file_worker
         self.post_worker = post_worker
@@ -417,29 +437,45 @@ class DashboardDoor:
         self.token_boxes.drop_expired()
         document = document_address(query.place)
         address = (document[0], None, document[1]) if document else artifact_address(query.place)
+        if letter := re.fullmatch(rf"letters/({LETTER_ID})/({PART_ID})", query.place):
+            address = ("letters", letter[1], letter[2])
         if not address or not address[2]:
             return _gone()
-        reading = await asyncio.get_running_loop().run_in_executor(self.file_worker, self.render_file, *address)
+        reading = await asyncio.get_running_loop().run_in_executor(self.file_worker, self.render_file, *address, query.download)
         if isinstance(reading, Response):
+            if query.download and reading.status_code == 413:
+                hint = (
+                    "Save it from Inbox in the Legion menu."
+                    if address[0] == "letters"
+                    else "Get the committed file from the project's repository."
+                    if address[1] is None
+                    else "Get it from the artifact's folder on the Legion computer."
+                )
+                return refusal(413, "too_large", f"This file is too large to download here. {hint}", FILE_HEADERS)
             return reading
-        content, media = reading
-        headers = HTML_BOX_HEADERS if media == "text/html" else BOX_HEADERS
+        content, media, scripts = reading
+        headers = HTML_BOX_HEADERS if scripts else BOX_HEADERS
         page = Response(content, media_type=media, headers=headers)
-        return JSONResponse({"box": self.issue_box(request, page)}, headers=FILE_HEADERS)
+        payload: dict[str, str | bool] = {"box": self.issue_box(request, page)}
+        if media == "text/html" and not scripts:
+            payload["scripts"] = False
+        return JSONResponse(payload, headers=FILE_HEADERS)
 
     async def letter(self, query: Annotated[LetterQuery, Query()]) -> Response:
         return await asyncio.get_running_loop().run_in_executor(self.file_worker, self.render_letter, query.id)
 
     def render_letter(self, letter_id: str) -> Response:
+        if self.inbox is None or not re.fullmatch(LETTER_ID, letter_id):
+            return _gone()
         try:
-            text = DashboardReader(self.stores, self.letters, self.letter_text).letter_text(letter_id)
+            manifest = self.inbox().letter(letter_id).manifest
         except PostError as error:
             if error.code == "missing":
                 return _gone()
             return refusal(503, "unavailable", _api.LETTER_FAILED, FILE_HEADERS)
-        if text is None:
-            return _gone()
-        return JSONResponse({"text": text}, headers=FILE_HEADERS)
+        parts = sorted(manifest.parts, key=lambda part: (0, int(part.part_id)) if part.part_id.isdecimal() else (1, part.part_id))
+        files = [file_row(part.display_name, part.size, f"letters/{letter_id}/{part.part_id}") for part in parts]
+        return JSONResponse({"text": manifest.text.replace("\r\n", "\n"), "files": files}, headers=FILE_HEADERS)
 
     async def pin(self, body: Annotated[PinBody, Body(**_api.PIN_BODY)]) -> Response:
         address = artifact_address(body.place)
@@ -494,29 +530,54 @@ class DashboardDoor:
             return refusal(409, "conflict", f"Another answer was sent first. Nothing more was sent. ✓ {sent.answer}", NO_STORE)
         return Response(status_code=204, headers=NO_STORE)
 
-    def render_file(self, owner: str, pack: str | None, name: str) -> Response | tuple[bytes, str]:
-        kind, mime = file_kind(name), media_type(name)
+    def read_letter_file(self, letter_id: str, part_id: str, *, download: bool) -> Response | tuple[str, bytes, bool]:
+        if self.inbox is None:
+            return _gone()
+        letter, attachment = self.inbox().letter_attachment(letter_id, part_id)
+        name = attachment.part.display_name
+        with attachment.stream as source:
+            limit, oversized = size_limit(name, download=download)
+            if attachment.part.size > limit:
+                return _unshown(oversized)
+            chunks = iter(lambda: source.read(BLOCK_BYTES), b"")
+            data = b"".join(attachment.part.checked_chunks(chunks))
+        return name, data, letter.envelope.source_channel is None
+
+    def render_file(self, owner: str, pack: str | None, name: str, download: bool = False) -> Response | tuple[bytes, str, bool]:
+        scripts = True
         try:
             reader = DashboardReader(self.stores, self.letters)
-            if pack is None:
+            if owner == "letters" and pack is not None:
+                reading = self.read_letter_file(pack, name, download=download)
+                if isinstance(reading, Response):
+                    return reading
+                name, data, scripts = reading
+                problem = None
+            elif pack is None:
                 main = reader.project_of(owner)
-                data, problem = list_documents(main).file(name).read(main)
+                data, problem = list_documents(main).file(name).read(main, download=download)
             else:
-                data, problem = reader.packs_of(owner).read(pack, name)
+                data, problem = reader.packs_of(owner).read(pack, name, download=download)
             if data is None:
                 return _unshown(problem)
+            if download:
+                filename = quote(name.rsplit("/", 1)[-1], safe="")
+                return Response(data, media_type="application/octet-stream", headers=FILE_HEADERS | {"Content-Disposition": f"attachment; filename*=UTF-8''{filename}"})
+            kind, mime = file_kind(name), media_type(name)
             if pack is None and data.startswith(LFS_POINTER):
                 name, kind, mime = "", "text", None
             if mime:
                 return Response(data, media_type=mime, headers=FILE_HEADERS)
             if kind == "svg":
-                return data, "image/svg+xml"
+                return data, "image/svg+xml", False
             if kind == "page":
                 value, _ = decode_text(data)
-                return value.encode() + HTML_BOX_ESCAPE, "text/html"
+                return value.encode() + (HTML_BOX_ESCAPE if scripts else b""), "text/html", scripts
             text, problem = file_text(data)
         except (UnknownDashboardPageError, FileNotFoundError):
             return _gone()
+        except PostError as error:
+            return _gone() if error.code == "missing" else _unshown(READ_FAILED)
         except OSError:
             return _unshown(READ_FAILED)
         except UnicodeError:
@@ -525,24 +586,57 @@ class DashboardDoor:
             return _unshown(problem)
         return JSONResponse({"parts": file_parts(name, text, markdown=kind == "markdown")}, headers=FILE_HEADERS)
 
+    def _read_letter_parts(self, letter_id: str) -> int:
+        assert self.inbox is not None
+        return len(self.inbox().letter(letter_id).manifest.parts)
+
+    def _letter_file_count(self, letter_id: str) -> int:
+        with suppress(PostError):
+            return self._cached_letter_parts(letter_id)
+        return 0
+
+    def _show_letters(self, data: Dashboard, display: dict, show_list: bool) -> None:
+        if show_list:
+            display["letters"] = {"read_failed": True}
+        if self.inbox is None:
+            return
+        with suppress(PostError):
+            inbox = self.inbox()
+            display["letter_count"] = inbox.dashboard_count()
+            for letter in data.letters or []:
+                if files := self._letter_file_count(letter.id):
+                    display["work"].setdefault("letter:" + letter.id, {})["file_count"] = files
+            if show_list:
+                rows, cut = inbox.dashboard_rows()
+                display["letters"] = letter_rows(data, rows, self._letter_file_count, cut)
+
     def render(self, place: str = "", token: TokenGrant | None = None) -> Response:
+        show_letters = place == "letters"
+        if show_letters:
+            place = ""
         if (address := artifact_address(place)) and address[1]:
             place = f"{address[0]}/artifacts"
         elif document := document_address(place):
             place = f"{document[0]}/documents"
-        report = DashboardReport(self.stores, self.letters, text=self.letter_text)
+        report = DashboardReport(self.stores, self.letters)
         try:
             reading = report.read(place=place)
         except ReportError as error:
             if isinstance(error.__cause__, UnknownDashboardPageError):
                 return _gone()
             return refusal(500, "failed", "Legion could not read the dashboard.", NO_STORE)
-        data = reading.data.model_dump(mode="json", by_alias=True, exclude_none=True, exclude={"project": {"letters": True, "roadmap": {"problems"}, "backlog_items": True}, "problems": True})
+        data = reading.data.model_dump(
+            mode="json",
+            by_alias=True,
+            exclude_none=True,
+            exclude={"project": {"letters": True, "roadmap": {"problems"}, "backlog_items": True}, "letters": {"__all__": {"start", "more"}}, "problems": True},
+        )
         data["problems"] = [problem.model_dump(mode="json", exclude_none=True) for problem in reading.data.work_problems]
         answer = Answer(ok=True, data=data, warnings=reading.warnings)
         repairs = {"ids": sorted(guardian_repair_ids(reading.data)), "mark": GUARDIAN_REPAIR_MARK, "detail": GUARDIAN_REPAIR_DETAIL}
         display = {"known": reading.data.known, "work": browser_work(reading.data), "guardian_repairs": repairs, "quiet": sorted(quiet_ids(reading.data))}
         display["overview"] = browser_overview(WorkCells(reading.data))
+        self._show_letters(reading.data, display, show_letters)
         answers: dict[str, dict[str, str]] | None = None
         if self.answers is not None:
             with suppress(PostError):  # Needs you is still available when Post is stopped.
