@@ -287,6 +287,8 @@ function missingItemNotice(address) {
 function drawPanel(previousPreview) {
   const kept = renderDetail(previousPreview);
   drawPhoneBar();
+  const overviewKind = addresses.at(-1)?.overviewKind;
+  if (folded && overviewKind) $("#phone-title").textContent = overviewKind;
   return kept;
 }
 

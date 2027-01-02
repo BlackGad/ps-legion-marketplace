@@ -214,10 +214,13 @@ function runPanel(item, parent) {
     const goal = roadmap?.goals?.find(item => item.id === goalId);
     const milestone = (goal ? goal.milestones : roadmap?.milestones)?.find(item => milestoneKey(item) === taskMilestone);
     if (milestone) {
-      const link = opener(part, taskMilestone, null, taskMilestone, "overview-link milestone-link", data.project.id + "/goals/" + taskMilestone);
-      const facts = split(link, "Milestone", taskLabel.replace(milestone.title + " · ", ""), "muted");
+      const id = folded ? taskMilestone : "show:" + item.uid;
+      const link = button(part, id, null, () => showMilestone(taskMilestone, data.project.id), "overview-link overview-away milestone-link");
+      const label = element("span", link);
+      const facts = split(label, "Milestone", taskLabel.replace(milestone.title + " · ", ""), "muted");
       facts.classList.add("milestone-kind");
-      element("b", link, milestone.title);
+      element("b", label, milestone.title);
+      element("i", link, "›").setAttribute("aria-hidden", "true");
     } else element("div", part, taskLabel, "label");
   }
 
@@ -437,54 +440,63 @@ function accountWorkPanel(account, items) {
   }
 }
 
-function roadmapOverview(parent, box, goal = false) {
-  const fold = folding(parent, goal ? box.id : "milestone", box.title.text, box.badge?.text, "muted");
-  const card = element("section", fold, null, goal ? "goal" : "current-milestone");
-  const render = workDetail(box.id);
-  const heading = element("h2", card, goal && render ? null : box.title.text);
-  if (goal && render) opener(heading, box.id, box.title.text, box.id, undefined, box.context);
-  for (const intro of box.intro || []) {
-    if (!goal && render && intro.role === "strong") opener(element("h3", card), box.id, intro.text, box.id, undefined, box.context);
-    else element(intro.role === "strong" ? "h3" : "small", card, intro.text, intro.role === "low" ? "low" : "");
+function openWorkPage(id, place) {
+  const shelf = place.slice(0, place.lastIndexOf("/"));
+  const overviewKind = id.startsWith("goal:") ? "Goal" : "Milestone";
+  choose("project:" + shelf, {id, place, source:id, overviewKind});
+}
+
+function showMilestone(id, projectId) {
+  const place = projectId + "/goals/" + id;
+  if (folded || !projectView?.in_work?.milestones?.some(row => row.id === id)) {
+    openWorkPage(id, place);
+    return;
   }
-  if (box.badge?.text && (goal || !folded)) element(goal ? "span" : "small", goal ? heading : card, box.badge.text);
-  const line = box.timeline ? element("div", card, null, "line") : element("ul", card);
-  if (box.timeline) line.style.gridTemplateColumns = "repeat(" + box.rows.length + ",minmax(0,1fr))";
-  for (const row of box.rows) {
-    const detail = workDetail(row.id);
-    const style = box.timeline ? "m " + (row.stage === "current" ? "now" : row.stage || "future") : row.mark?.text ? "task " + row.mark.fallback : "milestone-note";
-    const slot = element(box.timeline ? "div" : "li", line, null, style);
-    const summary = style === "milestone-note" && row.value?.text ? row.label.text + " · " + row.value.text : row.label.text;
-    const label = detail ? opener(slot, box.id + ":" + row.id, row.label.text, row.id, undefined, row.context)
-      : (row.id === "more" || row.id === "more-done") && render ? opener(slot, box.id + ":" + row.id, row.label.text, box.id, undefined, box.context)
-      : element("span", slot, summary);
-    if (row.mark?.fallback || (box.timeline && row.value?.text)) label.setAttribute("aria-label", row.label.text + " · " + (row.mark?.fallback || row.value.text));
-    if (!box.timeline) {
-      for (const note of row.notes || []) element("small", slot, note.text.trimStart(), "description " + (note.role || "muted"));
-    }
-  }
-  if (box.footer) {
-    const footer = element("div", card, null, "foot");
-    button(footer, box.id + ":" + box.footer.id, box.footer.label.text, () => choose(box.footer.target));
+  const page = "project:" + projectId;
+  inlineItems.set(page + "|milestone", id);
+  if (selection === page) draw();
+  else choose(page);
+  const row = find(id);
+  row?.scrollIntoView({block:"nearest", inline:"nearest"});
+  row?.parentElement.classList.add("work-shown");
+  row?.focus({preventScroll:true});
+}
+
+function overviewWorkList(parent, id, name, rows) {
+  const key = selection + "|" + id;
+  if (!rows?.some(row => row.id === inlineItems.get(key))) inlineItems.delete(key);
+  if (!rows?.length) return;
+  const card = element("section", folding(parent, id, name, rows.length, "muted", true), null, "in-work");
+  sectionHeading(card, name, rows.length);
+  for (const item of rows) {
+    const row = element("div", card, null, "row opens plan");
+    const head = button(row, item.id, null, null, "ms opens-head" + (item.state === "in work" ? " on" : ""));
+    element("i", head).setAttribute("aria-hidden", "true");
+    const text = element("span", head, null, "tx");
+    element("b", text, item.title, "opens-title");
+    if (item.note) element("small", text, item.note);
+    if (folded) head.onclick = () => openWorkPage(item.id, item.place);
+    else inPlace(head, id, open => {
+      if (!open) return;
+      const body = element("div", row, null, "opens-body");
+      if (item.why) element("p", body, item.why);
+      if (item.waiting) element("p", body, "Waiting for: " + item.waiting, "low");
+      const parts = element("div", body, null, "work-in-parts");
+      for (const part of item.parts || []) partRow(parts, false, part);
+      const target = item.goal?.id ? item.goal : item;
+      const link = button(body, "whole:" + item.id, null, () => openWorkPage(target.id, target.place), "overview-link overview-away");
+      const label = element("span", link);
+      if (item.goal?.id) {
+        element("small", label, "Part of the goal");
+        label.append(item.goal.title);
+      } else label.textContent = id === "goals" ? "Open the whole goal" : "Open the whole milestone";
+      element("i", link, "›").setAttribute("aria-hidden", "true");
+    });
   }
 }
 
-function overviewWorkList(parent, id, name, rows, {badge, footer} = {}) {
-  if (!rows.length && badge === undefined) return;
-  const card = element("section", folding(parent, id, name, badge ?? rows.length, "muted", true), null, "in-work");
-  const heading = element("h2", card, name);
-  if (badge !== undefined) element("span", heading, badge);
-  for (const {id, place, title, notes = [], active} of rows) {
-    const row = opener(element("div", card, null, "row"), id, null, id, active ? "ms on" : "ms", place);
-    element("i", row).setAttribute("aria-hidden", "true");
-    element("b", row, title);
-    for (const {text, style} of notes) element("small", row, text, style);
-  }
-  if (footer) button(card, "milestones:more", footer.label.text, () => choose(footer.target), "more");
-}
-
-function columns() {
-  const grid = element("div", view, null, "cols");
+function columns(projectPage = false) {
+  const grid = element("div", view, null, projectPage ? "cols project-cols" : "cols");
   return {left:element("div", grid), right:element("div", grid)};
 }
 
@@ -495,49 +507,19 @@ function focusView(group) {
     pageTitle(group);
     overviewNeedsWidget(view, group);
     workProblems();
-    const {left, right} = columns();
+    const {left, right} = columns(true);
     const now = overview?.project?.find(entry => entry.id === groupId(group))?.now;
     const hasInbox = !data.letters || lettersFor(group).length;
     if (hasInbox && !folded) inboxSection(left, group);
     nowRows(nowSection(left, now), now, "now/");
     if (hasInbox && folded) inboxSection(left, group);
-    if (projectDetails) {
-      const box = projectDetails.milestone;
-      if (folded) {
-        const roadmap = data.project.roadmap;
-        const active = new Set([...roadmap.milestones, ...roadmap.goals.flatMap(goal => goal.milestones || [])]
-          .filter(item => item.status === "active").map(milestoneKey));
-        const milestones = box.id === "milestones" ? box.rows.map(row => ({
-          id:row.id, place:row.context, title:row.label.text, active:active.has(row.id),
-          notes:[{text:row.notes?.[0]?.text.trim()}].filter(note => note.text),
-        })) : box.id.startsWith("milestone:") && box.intro?.length ? [{
-          id:box.id, place:box.context, title:box.intro[0].text, active:active.has(box.id),
-          notes:[{text:box.badge?.text}].filter(note => note.text),
-        }] : [];
-        overviewWorkList(right, "milestone", "Milestones in work", milestones);
-        const goals = (projectDetails.goals_page.rows || []).filter(row => row.id.startsWith("goal:") && row.mark === "work");
-        overviewWorkList(view, "goals", "Goals in work", goals.map(row => {
-          const tally = /^\d+ of \d+/.test(row.tally) ? row.tally + " done" : row.tally;
-          const note = [row.value === "Waiting" && "waiting", tally].filter(Boolean).join(" · ");
-          return {id:row.id, place:row.place, title:row.title, notes:note ? [{text:note}] : [], active:row.value !== "Waiting"};
-        }));
-      } else {
-        if (box.id === "milestones") {
-          const rows = box.rows.map(row => ({
-            id:row.id, place:row.context, title:row.label.text, active:row.mark.role === "running",
-            notes:(row.notes || []).map(note => ({text:note.text.trimStart(), style:note.role === "low" ? "wait" : ""})),
-          }));
-          overviewWorkList(right, "milestone", box.title.text, rows, {badge:box.badge.text, footer:box.footer});
-        } else roadmapOverview(right, box);
-        for (const box of projectDetails.top) roadmapOverview(view, box, true);
-      }
-    } else {
-      const status = roadmapStatus(group.id);
-      for (const [parent, id, name] of [[right, "milestone", "Milestone in work"], [view, "goal", "Goal"]]) {
-        const card = element("section", folding(parent, id, name, status, "muted"));
-        element("h2", card, name);
-        element("small", card, status);
-      }
+    const inWork = projectDetails?.in_work;
+    overviewWorkList(right, "milestone", "Milestones in work", inWork?.milestones);
+    overviewWorkList(folded ? view : right, "goals", "Goals in work", inWork?.goals);
+    if (!inWork?.milestones?.length && !inWork?.goals?.length) {
+      const status = projectDetails?.goals_page?.read_failed ? "Roadmap not available"
+        : projectDetails ? "No goal in work" : roadmapStatus(group.id);
+      element("p", right, status, "calm");
     }
   } else {
     view.className = "overview guardian-overview";

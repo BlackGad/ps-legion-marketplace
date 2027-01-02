@@ -8,7 +8,7 @@ import time
 from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
-from urllib.parse import quote_plus, urlencode
+from urllib.parse import urlencode
 
 import pytest
 from app_fakes import make_link
@@ -28,9 +28,7 @@ from legion.host._dashboard_door import PAGE
 from prompt_toolkit.input import PipeInput
 from strategy_fixtures import (
     SMALL_GOAL,
-    SMALL_MILESTONE,
     item,
-    seed_small_request,
     write_json,
     write_tasks,
 )
@@ -47,7 +45,6 @@ from test_dashboard import (
     document_git,
     drawn,
     drawn_view,
-    moving_goals,
     report,
     terminal_artifacts,
 )
@@ -1039,48 +1036,8 @@ def test_a_reloaded_tab_reads_again_with_its_own_key_and_choice(tmp_path: Path) 
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize("nested", ["", "goal", "milestone"])
-def test_an_open_goal_follows_its_place_on_the_browser_page(tmp_path: Path, nested: str) -> None:
-    place = DashboardHome(tmp_path)
-    shop, goal = moving_goals(place)
-    key = repo_key(shop)
-    root = f"goal:{goal}"
-    click = (root,)
-    detail = root
-    titles = ["Third goal"] * 3
-    if nested:
-        milestone_id = "20260501-100200-b002"
-        folder = shop / f".legion/state/goals/{goal}/milestones/{milestone_id}"
-        write_json(folder / "milestone.json", item(milestone_id, "Payment", "active", goalId=goal))
-        write_tasks(folder, goal, milestone_id, [("1", "Refund form", "active", None)])
-        detail = f"task:{goal}/{milestone_id}/1"
-        title = "Third goal"
-        if nested == "milestone":
-            root += f":milestone:{goal}/{milestone_id}"
-            title = "Payment"
-        click = (root, f"detail:{detail}")
-        titles = [title, "Refund form", "Refund form", "Refund form"]
-    overview = browser_read(place, key)
-    place.run("form", "river", shop, "Build form", task_key=f"{MILESTONE}/1")
-    with_run = browser_read(place, key)
-    result = opened(
-        tmp_path,
-        stored=json.dumps({"key": "k", "by": "project", "selection": f"project:{key}"}),
-        answer=overview,
-        then=with_run,
-        after=overview,
-        click=click,
-    )
-    assert result["opened"] == root
-    assert result["panelTitles"] == titles
-    assert result["detailTitle"] == titles[-1]
-    assert result["requests"].count([f"/dashboard/view?place={quote_plus(f'{key}/goals/{detail}')}", "Bearer k"]) == (2 if nested else 3)
-    assert result["notice"] == ""
-
-
-@pytest.mark.integration
-@pytest.mark.parametrize("change", ["task done", "new milestone while task open", "new milestone while milestone open", "new milestone while task focused"])
-def test_an_open_preview_keeps_its_own_details(tmp_path: Path, change: str) -> None:
+@pytest.mark.parametrize("change", ["task done", "new milestone"])
+def test_open_in_work_milestone_keeps_its_details_on_refresh(tmp_path: Path, change: str) -> None:
     place = DashboardHome(tmp_path)
     shop = place.project("shop", "Spring shop", "Payment")
     folder = shop / f".legion/state/goals/{GOAL}/milestones/{MILESTONE}"
@@ -1091,56 +1048,19 @@ def test_an_open_preview_keeps_its_own_details(tmp_path: Path, change: str) -> N
         write_tasks(folder, GOAL, MILESTONE, [("1", "Refund form", "done", None)])
     else:
         other = "20260501-100200-b002"
-        write_json(shop / f".legion/state/goals/{GOAL}/milestones/{other}/milestone.json", item(other, "Shipping", "active", goalId=GOAL))
+        write_json(folder.parent / other / "milestone.json", item(other, "Shipping", "active", goalId=GOAL))
         write_json(folder / "milestone.json", item(MILESTONE, "Payment", "waiting", goalId=GOAL, waitingOn="Review"))
     milestone = f"milestone:{GOAL}/{MILESTONE}"
-    task = f"task:{GOAL}/{MILESTONE}/1"
-    stored = json.dumps({"key": "k", "by": "project", "selection": f"project:{key}"})
-    after = browser_read(place, key)
-    if change == "new milestone while task focused":
-        result = opened(tmp_path, stored=stored, answer=before, findSteps=[("focus", f"{milestone}:{task}"), ("refresh", after)])
-        assert result["findResults"][-1]["focus"] == milestone
-        return
-    opener, title = (milestone, "Payment") if change == "new milestone while milestone open" else (f"{milestone}:{task}", "Refund form")
     result = opened(
         tmp_path,
-        stored=stored,
+        stored=json.dumps({"key": "k", "selection": f"project:{key}"}),
         answer=before,
-        then=after,
-        click=(opener,),
+        findSteps=[("open", milestone), ("refresh", browser_read(place, key))],
     )
-    assert result["detailTitle"] == title
-    assert result["panelTitles"] == [title, title]
-    assert result["notice"] == ""
-    assert ("Shipping" if change != "task done" else "1 of 1 tasks") in result["texts"]
-
-
-@pytest.mark.integration
-@pytest.mark.parametrize("action", ["Back", "close", "cancel", "outside"])
-def test_nested_details_follow_back_and_close(tmp_path: Path, action: str) -> None:
-    place = DashboardHome(tmp_path)
-    shop = place.project("shop", "Spring shop", "Payment")
-    write_tasks(shop / f".legion/state/goals/{GOAL}/milestones/{MILESTONE}", GOAL, MILESTONE, [("1", "Refund form", "active", None)])
-    key = repo_key(shop)
-    result = opened(
-        tmp_path,
-        stored=json.dumps({"key": "k", "by": "project", "selection": f"project:{key}"}),
-        answer=browser_read(place, key),
-        click=(f"goal:{GOAL}", f"detail:milestone:{GOAL}/{MILESTONE}", f"detail:task:{GOAL}/{MILESTONE}/1"),
-        findSteps=[("settle-history", "")],
-        actions=[action] * (3 if action == "Back" else 1),
-        backAfterClose=True,
-    )
-    if action == "Back":
-        assert result["actions"] == [
-            {"open": True, "prevented": False, "title": "Payment"},
-            {"open": True, "prevented": False, "title": "Spring shop"},
-            {"open": False, "prevented": False, "title": None},
-        ]
-    else:
-        assert result["actions"] == [{"open": False, "prevented": False, "title": None}]
-    assert result["findResults"][0]["historyIndex"] == 2
-    assert result["historyIndex"] == 0
+    assert result["findResults"][-1]["inlineOpen"] == [milestone]
+    assert result["detailTitle"] is None
+    assert ("Waiting for: Review" if change == "new milestone" else "done") in result["texts"]
+    assert "Refund form" in result["texts"]
 
 
 @pytest.mark.integration
@@ -1823,9 +1743,10 @@ def test_legacy_rows_with_blank_fields_render_in_the_project_and_history(tmp_pat
     key = repo_key(shop)
     project = opened(tmp_path, stored=json.dumps({"key": "k", "by": "project", "selection": f"project:{key}"}), answer=browser_read(place, key), click=(f"goal:{GOAL}",))
     assert project["status"] == ""
-    assert project["panelTitle"] == "Spring shop"
+    assert project["detailTitle"] is None
+    assert "Spring shop" in project["texts"]
     assert project["largeLabel"] is None
-    assert "1 of 1 milestones done" in project["texts"]
+    assert "1 of 1 milestone done" in project["texts"]
 
     address = f"{key}/history"
     reading = browser_read(place, address)
@@ -2105,7 +2026,7 @@ def test_titles_descriptions_story_and_needs_stay_plain(tmp_path: Path, monkeypa
         answer=browser_read(place, key),
         detailAnswer=browser_read(place, f"{key}/goals/goal:{GOAL}"),
         then=browser_read(place, f"{key}/goals/goal:{GOAL}"),
-        click=(f"goal:{GOAL}",),
+        click=(f"goal:{GOAL}", f"whole:goal:{GOAL}"),
     )
     for text in ("**A goal**", "**Description**", "**The story**", "**Need**", "Real heading"):
         assert text in result["texts"]
@@ -2220,6 +2141,25 @@ def test_run_detail_shows_model_and_the_lifecycle_for_its_state(tmp_path: Path, 
 
 
 @pytest.mark.integration
+def test_desktop_milestone_in_work_shows_parts_without_a_panel(tmp_path: Path) -> None:
+    home = DashboardHome(tmp_path)
+    shop = home.project("shop", "Spring shop", "Payment")
+    folder = shop / f".legion/state/goals/{GOAL}/milestones/{MILESTONE}"
+    write_tasks(folder, GOAL, MILESTONE, [("1", "Check the card form", "waiting", "A test receipt")])
+    key = repo_key(shop)
+    row = f"milestone:{GOAL}/{MILESTONE}"
+    result = opened(
+        tmp_path,
+        stored=json.dumps({"key": "k", "selection": f"project:{key}"}),
+        answer=browser_read(home, key),
+        findSteps=[("open", row)],
+    )
+    assert result["findResults"][-1]["inlineOpen"] == [row]
+    assert result["detailTitle"] is None
+    assert {"Check the card form", "Waiting for: A test receipt"} <= set(result["texts"])
+
+
+@pytest.mark.integration
 def test_the_current_milestone_without_a_goal_opens_its_details(tmp_path: Path) -> None:
     place = DashboardHome(tmp_path)
     shop = place.project("shop")
@@ -2233,66 +2173,26 @@ def test_the_current_milestone_without_a_goal_opens_its_details(tmp_path: Path) 
         answer=browser_read(place, key),
         click=(f"milestone:{SMALL_GOAL}/{MILESTONE}",),
     )
-    assert result["detailTitle"] == "Publish the guide"
-    assert "Without a goal" in result["texts"]
-
-
-@pytest.mark.integration
-@pytest.mark.parametrize("moves", [False, True])
-def test_an_open_milestone_closes_when_it_is_dropped(tmp_path: Path, moves: bool) -> None:
-    place = DashboardHome(tmp_path)
-    shop, goal = moving_goals(place) if moves else (place.project("shop", "Spring shop"), GOAL)
-    key = repo_key(shop)
-    milestone_id = "20260501-100200-b002"
-    milestone = shop / f".legion/state/goals/{goal}/milestones/{milestone_id}/milestone.json"
-    write_json(milestone, item(milestone_id, "Payment", "active", goalId=goal))
-    before = browser_read(place, key)
-    write_json(milestone, item(milestone_id, "Payment", "dropped", goalId=goal))
-    if moves:
-        place.run("form", "river", shop, "Build form", task_key=f"{MILESTONE}/1")
-    result = opened(
-        tmp_path,
-        stored=json.dumps({"key": "k", "by": "project", "selection": f"project:{key}"}),
-        answer=before,
-        then=browser_read(place, f"{key}/goals/milestone:{goal}/{milestone_id}"),
-        click=(f"goal:{goal}:milestone:{goal}/{milestone_id}",),
-    )
-    assert result["opened"] is None
-    assert result["panelTitles"] == ["Payment"]
     assert result["detailTitle"] is None
-    assert result["notice"] == '"Payment" is no longer in Goals. Look for it in History.'
+    assert "Open the whole milestone" in result["texts"]
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize("gone", ["task", "milestone", "goal"])
-@pytest.mark.parametrize("via_milestone", [False, True])
-def test_a_nested_task_closes_when_it_or_its_parent_disappears(tmp_path: Path, gone: str, via_milestone: bool) -> None:
+def test_an_open_overview_milestone_disappears_when_dropped(tmp_path: Path) -> None:
     place = DashboardHome(tmp_path)
     shop = place.project("shop", "Spring shop", "Payment")
-    goal = shop / f".legion/state/goals/{GOAL}"
-    milestone = goal / f"milestones/{MILESTONE}"
-    write_tasks(milestone, GOAL, MILESTONE, [("1", "Refund form", "active", None), ("2", "Other task", "active", None)])
     key = repo_key(shop)
     before = browser_read(place, key)
-    if gone == "task":
-        (milestone / "tasks/1.json").unlink()
-    elif gone == "milestone":
-        write_json(milestone / "milestone.json", item(MILESTONE, "Payment", "dropped", goalId=GOAL))
-    else:
-        write_json(goal / "goal.json", item(GOAL, "Spring shop", "done"))
-    root = f"goal:{GOAL}:milestone:{GOAL}/{MILESTONE}" if via_milestone else f"goal:{GOAL}"
-    task = f"task:{GOAL}/{MILESTONE}/1"
+    path = shop / f".legion/state/goals/{GOAL}/milestones/{MILESTONE}/milestone.json"
+    write_json(path, item(MILESTONE, "Payment", "dropped", goalId=GOAL))
     result = opened(
         tmp_path,
-        stored=json.dumps({"key": "k", "by": "project", "selection": f"project:{key}"}),
+        stored=json.dumps({"key": "k", "selection": f"project:{key}"}),
         answer=before,
-        then=browser_read(place, f"{key}/goals/{task}"),
-        click=(root, f"detail:{task}"),
+        findSteps=[("open", f"milestone:{GOAL}/{MILESTONE}"), ("refresh", browser_read(place, key))],
     )
-    parent = "Payment" if via_milestone else "Spring shop"
-    assert result["panelTitles"][:2] == [parent, "Refund form"]
-    assert result["detailTitle"] == (None if gone == "goal" or (gone == "milestone" and via_milestone) else parent)
-    assert result["notice"] == '"Refund form" is no longer in Goals. Look for it in History.'
+    assert not result["findResults"][-1]["inlineOpen"]
+    assert result["detailTitle"] is None
 
 
 @pytest.mark.integration
@@ -2305,72 +2205,59 @@ def test_milestones_with_the_same_id_open_under_their_own_goal(tmp_path: Path) -
     write_json(folder / "milestones" / MILESTONE / "milestone.json", item(MILESTONE, "Shipping", "active", goalId=other))
     key = repo_key(shop)
     reading = browser_read(place, key)
-    steps = [box["rows"][0]["id"] for box in reading["display"]["project"]["top"]]
-    assert steps == [f"milestone:{GOAL}/{MILESTONE}", f"milestone:{other}/{MILESTONE}"]
+    steps = reading["display"]["project"]["in_work"]["milestones"]
+    assert [row["id"] for row in steps] == [f"milestone:{GOAL}/{MILESTONE}", f"milestone:{other}/{MILESTONE}"]
+    assert [row["goal"]["title"] for row in steps] == ["Spring shop", "Second shop"]
     result = opened(
         tmp_path,
-        stored=json.dumps({"key": "k", "by": "project", "selection": f"project:{key}"}),
+        stored=json.dumps({"key": "k", "selection": f"project:{key}"}),
         answer=reading,
-        click=(f"goal:{other}:{steps[1]}",),
+        findSteps=[("open", steps[1]["id"])],
     )
-    assert result["panelTitle"] == "Shipping"
-    assert "Goal · Second shop" in result["texts"]
+    assert result["findResults"][-1]["inlineOpen"] == [steps[1]["id"]]
+    assert "Part of the goal" in result["texts"]
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize("nested", [False, True])
-def test_the_browser_opens_a_nested_task_in_the_same_panel(tmp_path: Path, nested: bool) -> None:
+@pytest.mark.parametrize("on_project", [False, True])
+def test_run_link_opens_its_milestone_in_the_project_overview(tmp_path: Path, on_project: bool) -> None:
     place = DashboardHome(tmp_path)
     shop = place.project("shop", "Spring shop", "Payment")
     folder = shop / f".legion/state/goals/{GOAL}/milestones/{MILESTONE}"
-    write_tasks(folder, GOAL, MILESTONE, [("1", "Refund form", "done" if nested else "active", None)])
-    write_json(folder / "milestone.json", item(MILESTONE, "Payment", "active", goalId=GOAL, stage="Simplify"))
-    words = "**Keep** <this>\n\n  as written."
-    (folder / "tasks/1.md").write_bytes(words.encode("utf-8"))
-    address = f"{repo_key(shop)}/goals"
-    task = f"task:{GOAL}/{MILESTONE}/1"
-    detail = f"{address}/{task}"
-    selection = repo_key(shop)
-    before = browser_read(place, detail if nested else selection)
+    write_tasks(folder, GOAL, MILESTONE, [("1", "Card form", "active", None)])
+    place.run("form", "river", shop, "Build the form", task_key=f"{MILESTONE}/1")
+    key = repo_key(shop)
+    page = f"project:{key}"
+    prefix = "now" if on_project else page
+    detail = browser_read(place, key)
     result = opened(
         tmp_path,
-        hash="#" + urlencode({"code": "fresh", "place": detail}) if nested else "",
-        stored=json.dumps({"key": "k", "by": "project", "selection": f"project:{selection}"}),
-        answer=before,
-        click=() if nested else (f"milestone:{GOAL}/{MILESTONE}:{task}",),
-        detailAnswer=browser_read(place, detail),
-        flush=True,
+        stored=json.dumps({"key": "k", "by": "project", "selection": page if on_project else "all"}),
+        answer=detail if on_project else browser_read(place),
+        detailAnswer=detail,
+        click=(f"{prefix}/run:form",),
+        findSteps=[("refresh", detail), ("open", "show:run:form")],
     )
-    if nested:
-        assert result["preview"] == "Spring shop"
-        assert any(key == f"goal-preview:{task}" and title == "Refund form" for key, _, title in result["goalParts"])
-    else:
-        assert result["panelTitle"] == "Refund form"
-    assert "strong" in result["tags"]
-    for text in ("Keep", " <this>", "as written."):
-        assert text in result["texts"]
-    if nested:
-        assert "Close-out" in result["texts"]
-    assert any(request == f"/dashboard/view?place={quote_plus(detail)}" for request, _ in result["requests"])
+    step = result["findResults"][-1]
+    assert step["selection"] == page
+    assert f"milestone:{GOAL}/{MILESTONE}" in step["inlineOpen"]
+    assert step["opened"] is None
 
 
 @pytest.mark.integration
-def test_opened_tasks_label_the_number_and_milestone(tmp_path: Path) -> None:
+def test_task_link_keeps_its_saved_words_in_goals(tmp_path: Path) -> None:
     place = DashboardHome(tmp_path)
-    shop = place.project("shop", "Spring shop", "No flaky tests")
+    shop = place.project("shop", "Spring shop", "Payment")
     folder = shop / f".legion/state/goals/{GOAL}/milestones/{MILESTONE}"
-    write_tasks(folder, GOAL, MILESTONE, [("7", "Check the build", "active", None)])
-    seed_small_request(shop)
-    key = repo_key(shop)
-    task = opened(tmp_path, stored=json.dumps({"key": "k", "selection": f"project:{key}"}), answer=browser_read(place, key), click=(f"milestone:{GOAL}/{MILESTONE}:task:{GOAL}/{MILESTONE}/7",))
-    assert task["panelTitle"] == "Check the build"
-    assert "Task 7 · No flaky tests" in task["texts"]
-    assert "7" not in task["texts"]
-
-    address = f"{key}/goals/task:{SMALL_GOAL}/{SMALL_MILESTONE}/7"
-    small = opened(tmp_path, hash="#" + urlencode({"code": "fresh", "place": address}), answer=browser_read(place, address))
-    assert small["preview"] == "Fix the links"
-    assert "Small request 7 · in work" in small["texts"]
+    write_tasks(folder, GOAL, MILESTONE, [("1", "Refund form", "done", None)])
+    (folder / "tasks/1.md").write_text("**Keep** <this>\n\n  as written.", encoding="utf-8")
+    task = f"task:{GOAL}/{MILESTONE}/1"
+    address = f"{repo_key(shop)}/goals/{task}"
+    result = opened(tmp_path, hash="#" + urlencode({"code": "fresh", "place": address}), answer=browser_read(place, address))
+    assert result["preview"] == "Spring shop"
+    assert any(key == f"goal-preview:{task}" and title == "Refund form" for key, _, title in result["goalParts"])
+    assert "strong" in result["tags"]
+    assert {"Keep", " <this>", "as written."} <= set(result["texts"])
 
 
 @pytest.mark.integration
@@ -2383,7 +2270,7 @@ def test_a_late_browser_read_keeps_goals_open(tmp_path: Path) -> None:
         stored=json.dumps({"key": "k", "by": "project", "selection": f"project:{key}"}),
         answer=browser_read(place, key),
         late=browser_read(place),
-        click=(f"goal:{GOAL}:more-goals",),
+        click=(f"goal:{GOAL}", f"whole:goal:{GOAL}"),
     )
     assert json.loads(result["stored"][TAB])["selection"] == f"project:{key}/goals"
     assert "Goals" in result["texts"]
