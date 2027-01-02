@@ -2,7 +2,7 @@ import argparse
 import os
 import shutil
 import subprocess
-from dataclasses import replace
+from dataclasses import asdict, replace
 from copy import deepcopy
 from datetime import UTC, datetime
 from pathlib import Path
@@ -52,6 +52,8 @@ def read_pages(home: DashboardHome, project: str) -> dict[str, dict]:
 
 def fixture(root: Path) -> dict:
     home = drawn_home(root)
+    first_letter = home.letters[0]
+    home.letters[0] = first_letter.model_copy(update={"destination": first_letter.destination.model_copy(update={"guardian": "stone"})})
     shop = root / "shop"
     project = repo_key(shop)
     state = shop / ".legion/state"
@@ -96,7 +98,9 @@ def fixture(root: Path) -> dict:
 
     readings = read_pages(home, project)
     readings["letters"] = deepcopy(readings[""])
-    readings["letters"]["display"]["letters"] = letter_rows(read(home), home.letters, lambda _: 0, [])
+    letters = letter_rows(read(home), home.letters, lambda _: 0, [])
+    letters["filters"] = [asdict(entry) for entry in letters["filters"]]
+    readings["letters"]["display"]["letters"] = letters
     for reading in readings.values():
         reading["display"]["answers"] = {}
         reading["token"] = {"name": "My phone", "right": "read and answer"}

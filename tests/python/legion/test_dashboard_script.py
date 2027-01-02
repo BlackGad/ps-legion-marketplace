@@ -5,8 +5,11 @@ import re
 import shutil
 import subprocess
 import time
+from contextlib import suppress
 from dataclasses import replace
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from threading import Thread
 from urllib.parse import urlencode
 
 import pytest
@@ -1068,7 +1071,7 @@ def test_history_takes_dates_in_either_order_and_a_link_opens_outside_the_week(t
     assert filtered["findResults"][-1]["opened"] is None
 
 
-def chrome_page(tmp_path: Path, page: Path, size: str, **opening: str) -> str:
+def chrome_page(tmp_path: Path, page: Path | str, size: str, **opening: str) -> str:
     chrome = shutil.which("chrome") or shutil.which("google-chrome") or shutil.which("chromium")
     if chrome is None:
         installed = Path(os.environ.get("PROGRAMFILES", "C:/Program Files")) / "Google/Chrome/Application/chrome.exe"
@@ -1091,7 +1094,7 @@ def chrome_page(tmp_path: Path, page: Path, size: str, **opening: str) -> str:
             chrome,
             str(tmp_path / "chrome"),
             size,
-            page.as_uri() + "#" + urlencode({"code": "sample", **opening}),
+            (page.as_uri() if isinstance(page, Path) else page) + "#" + urlencode({"code": "sample", **opening}),
         ],
         capture_output=True,
         text=True,
@@ -1124,15 +1127,22 @@ const wholeText = WHOLE_LETTER;
 const files = [FIXTURE_FILE];
 localStorage.setItem("legion-dashboard-folds", JSON.stringify({"all|inbox":true}));
 let refusedPath, finishDownload, downloadRequested = false;
+let stallDownload = false;
 const downloaded = [];
-HTMLAnchorElement.prototype.click = function () { downloaded.push(this.download); };
-window.fetch = async path => {
+const fetchFile = window.fetch.bind(window);
+HTMLAnchorElement.prototype.click = function () {
+  downloaded.push({name:this.download, bytes:fetchFile(this.href).then(reply => reply.arrayBuffer())});
+};
+const timeout = AbortSignal.timeout.bind(AbortSignal), schedule = window.setTimeout.bind(window);
+AbortSignal.timeout = ms => timeout(ms === 15000 ? 1000 : ms);
+window.setTimeout = (run, ms, ...args) => schedule(run, ms === 15000 ? 1000 : ms, ...args);
+window.fetch = async (path, options) => {
   if (refusedPath && path.startsWith(refusedPath)) return new Response(null, {status:401});
   if (path.includes("/file?")) {
     if (path.includes("download=true")) {
       downloadRequested = true;
       await new Promise(done => { finishDownload = done; });
-      return new Response("PDF fixture", {headers:{"Content-Disposition":"attachment; filename=shop.pdf"}});
+      return fetchFile(stallDownload ? "/download-stall" : "/download-slow", options);
     }
     return Response.json({detail:"This file is not readable text."}, {status:415});
   }
@@ -1174,9 +1184,39 @@ const openLetter = () => {
 }
 </script>
 """.replace("CHECK", check)
-    page = tmp_path / "letter.html"
-    page.write_text(PAGE.replace("{outside}", "true").replace("<script nonce=", setup + "<script nonce=", 1) + checks, "utf-8")
-    return chrome_page(tmp_path, page, f"{width},844")
+    page = (PAGE.replace("{outside}", "true").replace("<script nonce=", setup + "<script nonce=", 1) + checks).encode()
+
+    class LetterServer(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            if self.path not in ("/download-slow", "/download-stall"):
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.end_headers()
+                self.wfile.write(page)
+                return
+            block = b"PDF fixture\n" * 1024
+            self.send_response(200)
+            self.send_header("Content-Disposition", "attachment; filename=shop.pdf")
+            self.send_header("Content-Length", str(7 * len(block)))
+            self.end_headers()
+            with suppress(ConnectionError):
+                for index in range(7):
+                    if index:
+                        time.sleep(1.5 if self.path == "/download-stall" else 0.25)  # wait-ok: pace the HTTP fixture
+                    self.wfile.write(block)
+                    self.wfile.flush()
+
+        def log_message(self, format: str, *args: object) -> None:
+            pass
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), LetterServer) as server:
+        server_thread = Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05})
+        server_thread.start()
+        try:
+            return chrome_page(tmp_path, f"http://127.0.0.1:{server.server_port}/", f"{width},844")
+        finally:
+            server.shutdown()
+            server_thread.join()
 
 
 @pytest.mark.integration
@@ -1241,10 +1281,22 @@ history.back();
 await waitFor(() => !$(".list-preview") && $(".letter-row button"));
 expect(document.activeElement.dataset.id === opener.dataset.id, "Back lost the Inbox row");
 finishDownload();
-await waitFor(() => downloaded[0] === "shop.pdf");
+await waitFor(() => downloaded.length || !download.disabled);
+expect(downloaded[0]?.name === "shop.pdf", "The slow download stopped while bytes were still arriving");
+expect((await downloaded[0].bytes).byteLength === 7 * 1024 * 12, "The slow download lost bytes");
 
 openLetter();
-await waitFor(() => $(".letter-text"));
+await waitFor(() => $(".file-button"));
+$(".file-button").click();
+await waitFor(() => $(".file-download"));
+const stalled = $(".file-download");
+stallDownload = true;
+finishDownload = null;
+stalled.click();
+await waitFor(() => finishDownload);
+finishDownload();
+await waitFor(() => !stalled.disabled);
+expect(downloaded.length === 1 && $("#notice").textContent.includes("The download timed out. Try again."), "A stalled download did not report the timeout");
 const rows = fixture.display.letters.rows;
 fixture.display.letters = {read_failed:true};
 await read();

@@ -195,19 +195,33 @@ async function readFile(file) {
 async function downloadFile(file, button, label) {
   if (button.disabled) return;
   const opening = attempt;
+  const controller = new AbortController();
+  let idleTimer;
+  const resetTimeout = () => {
+    clearTimeout(idleTimer);
+    idleTimer = setTimeout(() => controller.abort(), 15000);
+  };
   button.disabled = true;
   label.textContent = "Downloading…";
   setNotice("");
+  resetTimeout();
   try {
-    const reply = await request("/dashboard/file?" + new URLSearchParams({place:file.address, download:"true"}), key);
+    const reply = await request("/dashboard/file?" + new URLSearchParams({place:file.address, download:"true"}), key, {signal:controller.signal});
     if (opening !== attempt) return;
+    resetTimeout();
     if (reply.status === 413) {
       const {detail} = await reply.json();
       if (opening === attempt) setNotice(detail);
       return;
     }
     if (!reply.ok || !reply.headers.get("Content-Disposition")?.startsWith("attachment;")) throw new Error();
-    const copy = await reply.blob();
+    const body = reply.body?.pipeThrough(new TransformStream({
+      transform(chunk, stream) {
+        resetTimeout();
+        stream.enqueue(chunk);
+      },
+    }));
+    const copy = await new Response(body, {headers:{"Content-Type":"application/octet-stream"}}).blob();
     if (opening !== attempt) return;
     const url = URL.createObjectURL(copy);
     const link = document.createElement("a");
@@ -216,8 +230,9 @@ async function downloadFile(file, button, label) {
     link.click();
     setTimeout(() => URL.revokeObjectURL(url), 60000);
   } catch {
-    if (opening === attempt) setNotice(fileReadProblem);
+    if (opening === attempt) setNotice(controller.signal.aborted ? "The download timed out. Try again." : fileReadProblem);
   } finally {
+    clearTimeout(idleTimer);
     button.disabled = false;
     label.textContent = "Download";
   }
