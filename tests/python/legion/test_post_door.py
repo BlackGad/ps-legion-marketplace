@@ -2342,8 +2342,7 @@ def test_dashboard_boxes_channel_html_without_scripts(tmp_path: Path, app: FastA
 def test_dashboard_keeps_letter_as_one_artifact(tmp_path: Path, app: FastAPI, client: TestClient, state: ServiceState, where: str) -> None:
     project = mailbox(tmp_path, "shop")
     sender = caller(tmp_path, project, open_chat=True)
-    reads = Reads(SessionStore(tmp_path), sender)
-    reads.record(str(project), "tag", reads.generation, repository=project)
+    SessionStore(tmp_path).add_conversation_project(sender, project)
     reader = Reader("keeper", sender.session_id, sender.conversation_id)
     post: PostServices = app.state.mail
     destination = Mailbox(repository=project) if where == "project" else Mailbox(guardian="keeper")
