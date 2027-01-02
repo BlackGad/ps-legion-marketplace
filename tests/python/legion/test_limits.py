@@ -1871,19 +1871,36 @@ def test_pool_memory_and_account_lifecycle(bench: Bench, capsys: pytest.CaptureF
     accounts = [ACCOUNTS[1], CODEX_MATE, remote]
     write_remote_settings(bench.home, "a" * 32, accounts)
     codex_pool_reply(bench)
+    command = ["--home", str(bench.home), "account"]
+    assert run([*command, "signin", "codex-a"]) == 0
+    capsys.readouterr()
     reading = explicit_limits(bench, capsys, "codex-a")
     assert (reading["pool"], reading["plan"]) == (["codex-a"], "plus")
     assert explicit_limits(bench, capsys, "codex-mate")["pool"] == ["codex-a", "codex-mate"]
     table = details_text(limits(bench.home, ["codex-mate"]))
     assert any("pool: codex-a" in line for line in table)
     files = bench.home / ".legion/temp/limits/pool"
-    command = ["--home", str(bench.home), "account"]
+    old_records = {path: path.read_bytes() for path in files.iterdir()}
+    codex_pool_reply(bench, email="another@example.test", plan="pro")
     assert run([*command, "signin", "codex-a"]) == 0
-    assert len(list(files.iterdir())) == 1
+    assert "codex-a is signed in" in capsys.readouterr().out
+    # Read the saved pools without a successful probe that could rewrite them.
     bench.metadata("codex", codex_replies({"error": {"code": -32000}}))
-    capsys.readouterr()
-    signed_in = explicit_limits(bench, capsys, "codex-a")
-    assert (signed_in["pool"], signed_in["plan"]) == (None, None)
+    switched = explicit_limits(bench, capsys, "codex-a")
+    assert (switched["pool"], switched["plan"]) == (["codex-a"], "pro")
+    assert explicit_limits(bench, capsys, "codex-mate")["pool"] == ["codex-mate"]
+    new_records = {path: path.read_bytes() for path in files.iterdir()}
+    assert new_records.keys() == old_records.keys()
+    [mate_record] = [path for path in old_records if new_records[path] == old_records[path]]
+    key = (files.parent / "pool-key").read_bytes()
+    fingerprint = hmac.digest(key, b'["codex", "another@example.test", "pro"]', "sha256").hex()[:16].encode("ascii")
+    assert set(new_records.values()) == {old_records[mate_record], fingerprint + b"\npro"}
+    assert run([*command, "signin", "codex-a"]) == 0
+    assert "Legion could not check the sign-in" in capsys.readouterr().out
+    unchecked = explicit_limits(bench, capsys, "codex-a")
+    assert (unchecked["pool"], unchecked["plan"]) == (None, None)
+    assert explicit_limits(bench, capsys, "codex-mate")["pool"] == ["codex-mate"]
+    assert {path: path.read_bytes() for path in files.iterdir()} == {mate_record: old_records[mate_record]}
     assert run([*command, "remove", "codex-mate"]) == 0
     assert not list(files.iterdir())
     capsys.readouterr()
