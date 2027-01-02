@@ -1,0 +1,80 @@
+import {spawn} from "node:child_process";
+import {once} from "node:events";
+
+// Chrome's DevTools pipe carries NUL-delimited JSON on descriptors 3 and 4.
+async function* messages(output) {
+  let text = "";
+  for await (const chunk of output.setEncoding("utf8")) {
+    text += chunk;
+    const parts = text.split("\0");
+    text = parts.pop();
+    for (const part of parts) yield JSON.parse(part);
+  }
+}
+
+const [chrome, profile, size, page] = process.argv.slice(2);
+const browser = spawn(chrome, [
+  "--headless", "--disable-gpu", "--disable-extensions", "--no-first-run", "--no-default-browser-check",
+  "--disable-background-networking", "--remote-debugging-pipe", "--user-data-dir=" + profile,
+  "--window-size=" + size, "about:blank",
+], {stdio:["ignore", "ignore", "inherit", "pipe", "pipe"], windowsHide:true});
+const [, , , input, output] = browser.stdio;
+// A failed start or a closing browser can break the pipe while a command is in flight.
+input.on("error", () => {});
+const exited = once(browser, "exit").catch(error => { console.error(error.message); });
+const replies = messages(output);
+let id = 0, body, timedOut = false;
+
+async function receive(match) {
+  for (;;) {
+    const {value: message, done} = await replies.next();
+    if (done) throw Error(timedOut ? "Chrome did not finish the dashboard check" : "Chrome closed the DevTools pipe");
+    if (message.method === "Runtime.bindingCalled" && message.params.name === "reportDashboardResult") {
+      body = message.params.payload;
+    }
+    if (match(message)) return message;
+  }
+}
+
+async function send(method, params = {}, sessionId) {
+  const request = ++id;
+  input.write(JSON.stringify({id:request, method, params, sessionId}) + "\0");
+  const reply = await receive(message => message.id === request);
+  if (reply.error) throw Error(method + ": " + reply.error.message);
+  return reply.result;
+}
+
+// Keep startup and cleanup within the Python caller's 120-second limit.
+let deadline = setTimeout(() => { timedOut = true; browser.kill(); }, 115_000);
+try {
+  const {targetInfos} = await send("Target.getTargets");
+  const {targetId} = targetInfos.find(target => target.type === "page");
+  const {sessionId} = await send("Target.attachToTarget", {targetId, flatten:true});
+  await send("Page.enable", {}, sessionId);
+  await send("Runtime.enable", {}, sessionId);
+  await send("Runtime.addBinding", {name:"reportDashboardResult"}, sessionId);
+  // Observe the fixture result before navigation so even a synchronous failure is reported.
+  await send("Page.addScriptToEvaluateOnNewDocument", {source:`
+    (() => {
+      const observer = new MutationObserver(() => {
+        if (!document.body?.hasAttribute("data-result")) return;
+        observer.disconnect();
+        reportDashboardResult(document.body.cloneNode(false).outerHTML);
+      });
+      observer.observe(document, {subtree:true, childList:true, attributes:true, attributeFilter:["data-result"]});
+    })();
+  `}, sessionId);
+  const {errorText} = await send("Page.navigate", {url:page}, sessionId);
+  if (errorText) throw Error(errorText);
+  if (body === undefined) await receive(() => body !== undefined);
+  console.log(body);
+} finally {
+  clearTimeout(deadline);
+  if (browser.exitCode === null && browser.signalCode === null) {
+    // Closing over DevTools lets Chrome release the temporary profile before pytest cleans up.
+    input.write(JSON.stringify({id:++id, method:"Browser.close"}) + "\0");
+    deadline = setTimeout(() => browser.kill(), 2000);
+  }
+  await exited;
+  clearTimeout(deadline);
+}

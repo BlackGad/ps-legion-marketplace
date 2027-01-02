@@ -1187,28 +1187,33 @@ def chrome_page(tmp_path: Path, page: Path, size: str, **opening: str) -> str:
         if not installed.is_file():
             pytest.skip("Chrome is not installed")
         chrome = str(installed)
+    assert NODE is not None, "Node is required to run the dashboard checks in Chrome"
+    env = os.environ.copy()
+    if os.name == "nt":
+        home = tmp_path / "home"
+        local, roaming = home / "AppData/Local", home / "AppData/Roaming"
+        # Chrome resolves the Windows default profile location before enabling its DevTools pipe.
+        local.mkdir(parents=True)
+        roaming.mkdir()
+        env.update(USERPROFILE=str(home), LOCALAPPDATA=str(local), APPDATA=str(roaming))
     found = subprocess.run(
         [
+            NODE,
+            str(Path(__file__).with_name("dashboard_chrome.mjs")),
             chrome,
-            "--headless",
-            "--disable-gpu",
-            "--disable-extensions",
-            "--no-first-run",
-            "--no-default-browser-check",
-            "--disable-background-networking",
-            f"--user-data-dir={tmp_path / 'chrome'}",
-            f"--window-size={size}",
-            "--virtual-time-budget=2500",
-            "--dump-dom",
+            str(tmp_path / "chrome"),
+            size,
             page.as_uri() + "#" + urlencode({"code": "sample", **opening}),
         ],
         capture_output=True,
         text=True,
         encoding="utf-8",
+        env=env,
         timeout=120,
         check=False,
     )
-    assert "data-result=" in found.stdout, found.stderr[-1000:]
+    assert found.returncode == 0, found.stderr[-1500:]
+    assert "data-result=" in found.stdout, found.stderr[-1500:]
     return found.stdout.split("<body", 1)[1].split(">", 1)[0]
 
 
