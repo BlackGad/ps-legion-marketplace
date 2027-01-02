@@ -391,6 +391,10 @@ Run `tests/python/legion/dashboard_pictures.py` in the repository's test environ
 
 Run it again with a different output directory and `--compare <first-directory>` to reuse the fixture and compare the PNGs byte for byte. Use `--page <file>` when capturing a saved `PAGE` template from an earlier checkout.
 
+## README pictures
+
+Run `tests/python/legion/readme_pictures.py` in the same environment, with the `host` extra, to make the `docs/images/dashboard-*.png` pictures again. It serves the real dashboard over an invented shop and takes them with Node and headless Chrome. The texts beside the pictures are in `README.md`.
+
 ## Empty and broken
 
 | Case | What the page does |
