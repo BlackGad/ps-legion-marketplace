@@ -75,6 +75,12 @@ class LetterQuery(Described):
     id: str = Field(description="ID of a retained letter, from the Inbox or Letters page.", examples=[SAMPLE_LETTER["id"]])
 
 
+class LetterKeep(Described):
+    address: str = Field(description="Dashboard address of the artifact made from the letter.", examples=[SAMPLE_ARTIFACT])
+    where: str = Field(description="Where the artifact stays, in words for the letter preview.", examples=["in the project shop"])
+    saved: bool = Field(description="Whether the artifact is already available.", examples=[True])
+
+
 class PinBody(Described):
     place: str = Field(description="Address of the artifact: the `address` of a row in display.artifacts.rows of the view.", examples=[SAMPLE_ARTIFACT])
     pinned: bool = Field(strict=True, description="true puts the star on, false takes it off.", examples=[True])
@@ -171,6 +177,11 @@ class FileRow(Drawn):
 
 
 class LetterText(Described):
+    keep: LetterKeep | None = Field(
+        default=None,
+        description="Artifact action for a letter with files and an available home.",
+        examples=[{"address": SAMPLE_ARTIFACT, "where": "in the project shop", "saved": True}],
+    )
     text: str = Field(description="The whole text. Empty for a letter with files only.", examples=[SAMPLE_LETTER_TEXT])
     files: list[FileRow] = Field(description="Files in this letter, with their dashboard addresses.", examples=[[]])
 
