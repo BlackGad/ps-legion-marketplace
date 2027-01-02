@@ -2556,13 +2556,14 @@ def test_guardian_shows_each_full_window_once_and_labels_its_accounts(tmp_path: 
     place = DashboardHome(tmp_path)
     place.guardian("River")
     shop, blog = place.project("shop"), place.project("blog")
+    click: tuple[str, ...] = ()
     if has_windows:
         first = place.launch("river", "Requests", shop, blog)
         place.launch("river", "Receipts", pid=os.getppid(), account="claude-b")
         publish_launch(place.home, replace(first, story="First line.\nSecond line.\nThird line.", story_at=time.time()))
+        click = (f"window/chat:{first.session_id}:{first.conversation_id}",)
     place.run("cards-1", "river", shop, "Test cards")
     selection = "guardian:river"
-    click = (f"window/chat:{first.session_id}:{first.conversation_id}",) if has_windows else ()
     browser = opened(tmp_path, stored=json.dumps({"key": "k", "selection": selection}), answer=browser_read(place, selection), click=click)
     terminal = drawn_view(DashboardPage(report(place), color=False).read(selection).view(selection))
     browser_text = "\n".join(browser["texts"])
