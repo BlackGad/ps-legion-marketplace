@@ -1,6 +1,7 @@
 // File previews, open files and Large view.
 function fileListPreview(preview, row, id, heading) {
   preview.classList.add("file-preview");
+  preview.onkeydown = null;
   const documents = id.startsWith("document:"), single = !folded && id.startsWith("document:file-text:");
   const letter = id.startsWith("letter:");
   const files = row.files || [], state = addresses[0];
@@ -74,6 +75,8 @@ function fileListPreview(preview, row, id, heading) {
   if (!folded) measureFileHeading(preview, heading);
 }
 
+const letterConfirmationPause = 1100;
+
 function letterActions(preview, state, row) {
   const box = element("div", preview, null, "letter-acts");
   if (state.letterQuestion?.revision !== row.revision) state.letterQuestion = null;
@@ -84,15 +87,16 @@ function letterActions(preview, state, row) {
   state.letterRevision = row.revision;
   const busy = Boolean(state.saving || state.changing);
   const pointerPress = event => event?.pointerType || event?.detail;
-  const control = (parent, id, label, run, cls) => {
+  const control = (parent, id, label, run, cls, confirm = false) => {
+    const question = state.letterQuestion;
     const node = button(parent, id, label, event => {
-      if (event?.detail > 1 || state.saving || state.changing) return;
-      const point = state.letterQuestion?.point;
-      // A layout shift can still move a control under a nearly stationary repeat tap.
-      if (point && pointerPress(event) && Math.hypot(event.clientX - point[0], event.clientY - point[1]) < 12) return;
+      if (state.saving || state.changing) return;
+      if (confirm ? Math.min(performance.now(), event.timeStamp) < question.readyAt : event.detail > 1) return;
       run(event);
     }, cls);
     node.disabled = busy;
+    // Leave the choice focusable so that it keeps focus when it becomes available.
+    if (confirm && performance.now() < question.readyAt) node.setAttribute("aria-disabled", "true");
     return node;
   };
   const line = (id, icon, label, note, run, cls = "") => {
@@ -125,13 +129,23 @@ function letterActions(preview, state, row) {
   }
   if (!row.revision) return;
   const ask = (kind, focus, event) => {
-    const point = pointerPress(event) ? [event.clientX, event.clientY] : null;
-    state.letterQuestion = kind && {kind, revision:row.revision, point};
+    const question = kind && {kind, revision:row.revision, readyAt:performance.now() + letterConfirmationPause};
+    state.letterQuestion = question;
+    if (question) setTimeout(() => {
+      if (addresses[0] !== state || state.letterQuestion !== question) return;
+      for (const node of view.querySelectorAll(".letter-acts button[aria-disabled=true]")) node.removeAttribute("aria-disabled");
+    }, letterConfirmationPause);
     drawDetail();
     const node = find(focus);
-    // Keep the opener's screen position for a pointer. A keyboard user needs to see the newly focused choice.
-    if (!point) node?.scrollIntoView({block:"nearest"});
+    // A keyboard user needs to see the newly focused choice.
+    if (!pointerPress(event)) node?.scrollIntoView({block:"nearest"});
     restoreFocus(node);
+  };
+  if (state.letterQuestion) preview.onkeydown = event => {
+    if (event.key !== "Escape" || event.defaultPrevented || event.repeat || scrollBeforeLarge) return;
+    event.preventDefault();
+    event.stopPropagation();
+    ask(null, "letter-" + state.letterQuestion.kind);
   };
   const send = (action, guardian) => changeDashboardLetter(state, {id:state.id.slice("letter:".length), revision:row.revision, action, guardian});
   const group = (label, cls = "") => {
@@ -148,7 +162,7 @@ function letterActions(preview, state, row) {
     give.setAttribute("aria-expanded", String(open));
     if (open) {
       const list = group("Give it to a Guardian");
-      for (const guardian of guardians) control(list, "letter-give:" + guardian.id, guardian.name, () => send("give", guardian.id), "who");
+      for (const guardian of guardians) control(list, "letter-give:" + guardian.id, guardian.name, () => send("give", guardian.id), "who", true);
     }
   }
   if (row.state === "taken") line("letter-put-back", "putback", "Put it back", "It waits again until someone takes it.", () => send("put_back"), "quiet act-back");
@@ -163,15 +177,8 @@ function letterActions(preview, state, row) {
   element("p", question, (files ? (files === 1 ? "Its file goes" : "Its " + files + " files go") + " too. " : "") +
     (keep?.saved ? "The artifact stays. " : "") + "This cannot be undone.");
   const choices = element("div", question, null, "choices");
-  control(choices, "letter-delete-final", "Delete", () => send("delete"), "final");
+  control(choices, "letter-delete-final", "Delete", () => send("delete"), "final", true);
   control(choices, "letter-keep-it", "Keep it", event => ask(null, "letter-delete", event), "keep");
-  question.addEventListener("keydown", event => {
-    if (event.key === "Escape") {
-      event.preventDefault();
-      event.stopPropagation();
-      ask(null, "letter-delete");
-    }
-  });
 }
 
 const fileReadProblem = "{fileReadProblem}";

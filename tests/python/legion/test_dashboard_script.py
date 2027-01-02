@@ -1451,26 +1451,64 @@ await waitFor(() => find("letter-delete"), "Delete did not appear for the answer
 const color = node => getComputedStyle(node).color;
 const danger = color(find("letter-delete"));
 expect(color($(".act-delete svg")) === danger && danger !== color(find("letter-give")), "The Delete row and sign need their own danger colour");
-const press = (x, y) => document.elementFromPoint(x, y)?.dispatchEvent(
-  new MouseEvent("click", {bubbles:true, detail:1, clientX:x, clientY:y})
+const press = (x, y, pointerType = "mouse") => document.elementFromPoint(x, y)?.dispatchEvent(
+  new PointerEvent("click", {bubbles:true, detail:1, clientX:x, clientY:y, pointerType})
 );
-const repeatAt = (id, offset) => {
-  const scroller = $(".list-preview");
+const center = node => {
+  const {top, bottom} = node.getBoundingClientRect();
+  return (top + bottom) / 2;
+};
+const aim = (id, x, y) => {
+  const preview = $(".list-preview"), node = find(id);
+  preview.scrollTop += center(node) - y;
+  expect(document.elementFromPoint(x, y)?.closest("button") === node, "The press missed " + id);
+};
+const padding = document.createElement("style");
+padding.textContent = ".list-preview {padding-bottom: 180px !important}";
+document.head.append(padding);
+const openAt = (id, pointerType) => {
   const opener = find(id);
   opener.scrollIntoView({block:"end"});
-  scroller.scrollTop -= offset;
-  const rect = opener.getBoundingClientRect();
-  const x = rect.left + 48, y = (rect.top + rect.bottom) / 2;
-  expect(document.elementFromPoint(x, y)?.closest("button") === opener, "The first press missed " + id);
-  press(x, y);
-  press(x, y);
-  expect(sent.length === 0 && $(".act-ask"), "Two single clicks on the same spot activated " + id + " at " + offset);
+  $(".list-preview").scrollTop += 32;
+  const x = opener.getBoundingClientRect().left + 48, y = center(opener);
+  expect(document.elementFromPoint(x, y)?.closest("button") === opener, "The press missed " + id);
+  const openedAt = performance.now();
+  press(x, y, pointerType);
+  return {x, y, openedAt};
 };
-for (const offset of [0, 8, 16]) {
-  repeatAt("letter-delete", offset);
-  click("letter-keep-it", 0);
-  repeatAt("letter-give", offset);
-  click("letter-give", 0);
+const ready = id => waitFor(() => find(id)?.getAttribute("aria-disabled") === null ||
+  find(id)?.getAttribute("aria-disabled") === "false", id + " never became ready");
+for (const [opener, choice, cancel] of [
+  ["letter-delete", "letter-delete-final", "letter-keep-it"],
+  ["letter-give", "letter-give:stone", "letter-give"],
+]) {
+  for (const [offset, pointerType] of [[26, "touch"], [0, "touch"], [26, "mouse"], [0, "mouse"]]) {
+    const {x, y} = openAt(opener, pointerType);
+    aim(choice, x, y + offset);
+    press(x, y + offset, pointerType);
+    expect(sent.length === 0 && $(".act-ask"), "A second press activated " + choice + " at offset " + offset);
+    expect(find(choice).getAttribute("aria-disabled") === "true" && +getComputedStyle(find(choice)).opacity < 1,
+      choice + " looked ready during the pause");
+    click(cancel);
+  }
+  const focused = find(opener);
+  let openedOnEnter = false;
+  focused.addEventListener("click", () => { openedOnEnter = Boolean($(".act-ask")); }, {once:true});
+  focused.focus({preventScroll:true});
+  await new Promise(done => {
+    window.finishDashboardEnter = done;
+    pressDashboardEnter("");
+  });
+  expect(openedOnEnter, "Enter did not open " + opener);
+  expect(sent.length === 0, "Enter twice activated " + choice);
+  if (opener === "letter-delete") {
+    expect(!$(".act-ask") && document.activeElement === find(opener), "Enter on Keep it did not return to Delete");
+    click(opener);
+  }
+  expect(document.activeElement === find(opener === "letter-give" ? choice : "letter-keep-it"), "Keyboard focus moved away from " + opener);
+  find("keep:" + row.id).focus();
+  document.activeElement.dispatchEvent(new KeyboardEvent("keydown", {key:"Escape", bubbles:true}));
+  expect(!$(".act-ask") && document.activeElement === find(opener), "Escape from the letter did not close " + opener);
 }
 click("letter-delete");
 expect(document.activeElement === find("letter-keep-it"), "Delete did not focus Keep it");
@@ -1488,9 +1526,13 @@ row.revision = "aaaaaaaaaaaaaaaa";
 navigate();
 await waitFor(() => !$(".danger-ask") && find("letter-give"), "Changing the revision did not close the question");
 expect(document.activeElement === find("letter-delete") && $(".letter-text"), "The new revision lost the letter or its focus");
-click("letter-give");
+const givePoint = openAt("letter-give", "mouse");
 expect(!find("letter-give:river"), "Give offered its current Guardian");
-click("letter-give:stone");
+await ready("letter-give:stone");
+expect(performance.now() - givePoint.openedAt >= 1000, "Give became ready before a second elapsed");
+expect(document.activeElement === find("letter-give:stone"), "Give moved focus when it became ready");
+aim("letter-give:stone", givePoint.x, givePoint.y);
+press(givePoint.x, givePoint.y);
 await waitFor(() => release, "Give did not reach the service");
 expect([...document.querySelectorAll(".letter-acts button")].every(button => button.disabled), "Rows stayed active during Give");
 release();
@@ -1519,14 +1561,11 @@ expect(!find("letter-delete") && $(".save-row.kept"), "Read access should only o
 fixture.token.right = "read and answer";
 navigate();
 await waitFor(() => find("letter-delete"), "The restored answer right did not bring back Delete");
-const opener = find("letter-delete");
-opener.scrollIntoView({block:"end"});
-const start = opener.getBoundingClientRect();
-press(start.left + 12, (start.top + start.bottom) / 2);
-const confirm = find("letter-delete-final");
-confirm.scrollIntoView({block:"end"});
-const end = confirm.getBoundingClientRect();
-press((end.left + end.right) / 2, (end.top + end.bottom) / 2);
+const deletePoint = openAt("letter-delete", "touch");
+await ready("letter-delete-final");
+expect(performance.now() - deletePoint.openedAt >= 1000, "Delete became ready before a second elapsed");
+aim("letter-delete-final", deletePoint.x, deletePoint.y);
+press(deletePoint.x, deletePoint.y, "touch");
 await waitFor(() => !$(".list-preview") && $("#notice").textContent.includes("Legion does not know yet whether this was done."), "The vanished letter and lost reply were not shown");
 expect(selection === "all" && sent.length === 3, "The lost reply did not return to All work after rereading");
 """
@@ -1571,6 +1610,7 @@ await waitFor(() => find(id), "The Letters list did not appear");
 find(id).click();
 await waitFor(() => find("letter-delete"), "Delete did not appear");
 find("letter-delete").click();
+await waitFor(() => find("letter-delete-final")?.getAttribute("aria-disabled") !== "true", "Delete did not become ready");
 find("letter-delete-final").click();
 await waitFor(() => $(".act-result") || !$(".list-preview"), "No reply appeared");
 expect($(".act-result")?.textContent === "River has taken this letter. Nothing was changed.",
