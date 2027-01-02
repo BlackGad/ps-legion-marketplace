@@ -139,7 +139,8 @@ def test_a_token_opens_on_the_own_address_what_it_opens_elsewhere(tmp_path: Path
     assert browser.post("/dashboard/answer", json=body, headers=writer | {"Origin": "https://foreign.example"}).status_code == 403
     assert browser.post("/dashboard/answer", json=body, headers=writer | own | {"Host": "device.example"}).status_code == 403
     assert browser.post("/dashboard/answer", json=body, headers=writer | own).status_code == 204
-    assert browser.post("/dashboard/pin", json={"place": "shop/artifacts/notes", "pinned": True}, headers=writer | own).status_code == 400
+    # The star, the owner's own addresses and the program's stay closed to a token.
+    assert browser.post("/dashboard/pin", json={"place": "shop/artifacts/notes", "pinned": True}, headers=writer | own).status_code == 403
     assert browser.get("/status", headers=writer).status_code == 403
     assert browser.get("/channel", headers=writer).status_code == 401
 

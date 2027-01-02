@@ -128,7 +128,7 @@ A file saved by hand under the same name during an add stays in place when the l
 
 **Which place.** The tool uses the project of the chat. With `scope: guardian` it uses the artifacts of the Guardian that calls. Legion takes that Guardian from the call ID, so there is no field for another Guardian's name.
 
-**Letters as artifacts.** A letter with files can be copied into an artifact from the dashboard or with the `keep` action and its `letter_id`. The ID combines the letter’s UTC second and the first four hex digits of its ID. The artifact uses the letter's date. A repeat returns the existing artifact. A hidden staging folder holds the checked files and index until one rename publishes them. See [keeping a letter](post.md#keeping-a-letter-as-an-artifact).
+**Letters as artifacts.** A letter with files can be copied into an artifact from the dashboard or with the `keep` action and its `letter_id`. See [keeping a letter](post.md#keeping-a-letter-as-an-artifact) for the copy and its ID.
 
 **Another Guardian's artifacts.** A Guardian cannot list or change them with the tool, and cannot add a file from another Guardian's folder. It sends that Guardian a letter, with files if needed. Things for several Guardians go in a project. This keeps things in order. It is not a wall, because an agent can read the owner's files with its own tools. The owner sees all artifacts on the dashboard.
 

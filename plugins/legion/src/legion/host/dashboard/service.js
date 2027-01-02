@@ -47,7 +47,7 @@ function endSignIn(error, keepToken = false) {
   clearTimeout(timer);
   clearTimeout(quotaTimer);
   closeDetail(false, false);
-  data = display = projectView = historyPage = artifacts = documentsPage = lettersPage = guardianRepairs = quietIds = sentAnswers = overview = previous = quota = undefined;
+  data = display = projectView = historyPage = artifacts = documentsPage = lettersPage = letterCount = guardianRepairs = quietIds = sentAnswers = overview = previous = quota = undefined;
   work = [];
   workById = new Map();
   for (const child of [...view.children]) if (child !== packSearch && child !== rangeEditor) view.removeChild(child);
@@ -115,71 +115,26 @@ async function readLetter(id) {
   return {problem:"Could not read this letter. Try again."};
 }
 
-const unknownLetterChange = "Legion does not know yet whether this was done.";
-
-function closeChangedLetter(state, message) {
-  if (state.from) {
-    addresses.length = 1;
-    backDetail();
-  } else {
-    const row = find(state.source);
-    const next = row?.nextElementSibling || row?.previousElementSibling;
-    closeDetail(false, false);
-    row?.remove();
-    restoreFocus(next || find("filter:" + listFilter));
-  }
-  setNotice(message);
-}
-
-async function changeDashboardLetter(state, fields) {
-  const opening = attempt;
-  const focus = document.activeElement.dataset.id;
-  state.changing = true;
-  state.letterQuestion = null;
-  state.letterResult = null;
-  setNotice("");
-  drawDetail();
-  try {
-    const reply = await request("/dashboard/letter/change", key, {method:"POST", referrerPolicy:"same-origin", body:JSON.stringify(fields)});
-    const result = await reply.json();
-    if (addresses[0] !== state) return;
-    if (typeof result.detail !== "string") throw new Error();
-    if (reply.status === 404 || (reply.ok && fields.action === "delete")) closeChangedLetter(state, result.detail);
-    else state.letterResult = {text:result.detail, refused:!reply.ok};
-  } catch {
-    if (addresses[0] === state) state.letterResult = {text:unknownLetterChange, refused:true};
-  } finally {
-    state.changing = false;
-    if (addresses[0] === state) {
-      drawDetail();
-      view.querySelector(".act-result")?.scrollIntoView({block:"nearest"});
-      if (focus?.startsWith("letter-") && document.activeElement === document.body) restoreFocus(find(focus) || find("close-preview"));
-    }
-    if (opening === attempt) navigate();
-  }
-}
-
 async function saveLetter(state) {
   const id = state.id.slice("letter:".length), focus = document.activeElement.dataset.id === "keep:" + state.id;
   state.saving = true;
   drawDetail();
   try {
-    const reply = await request("/dashboard/keep", key, {method:"POST", referrerPolicy:"same-origin", body:JSON.stringify({id})});
+    const reply = await request("/dashboard/keep", key, {method:"POST", referrerPolicy:"same-origin", body:JSON.stringify({id}), signal:undefined});
     if (addresses[0] !== state) return;
     if (reply.status === 404) {
       state.opened = await readLetter(id);
       if (addresses[0] === state && !state.opened.gone) setNotice("Nothing is at this address.");
+    } else if (reply.status === 204) {
+      state.opened.keep = {...state.opened.keep, saved:true};
+      setNotice("");
     } else {
       const result = await reply.json();
-      if (addresses[0] !== state) return;
-      if (reply.ok) {
-        state.opened.keep = {...state.opened.keep, saved:true, address:result.address};
-        setNotice("");
-      } else setNotice(result.detail);
+      if (addresses[0] === state) setNotice(result.detail);
     }
   } catch {
     if (addresses[0] === state) {
-      setNotice(unknownLetterChange);
+      setNotice("Legion does not know yet whether this was done.");
       navigate();
     }
   } finally {
@@ -192,7 +147,7 @@ async function saveLetter(state) {
 }
 
 async function refreshLetterKeep(state) {
-  if (!state?.opened?.keep || state.saving || state.changing) return false;
+  if (!state?.opened?.keep || state.saving) return false;
   const previous = state.opened, oldKeep = previous.keep;
   const fresh = await readLetter(state.id.slice("letter:".length));
   if (addresses[0] !== state || state.saving || state.opened !== previous || previous.keep !== oldKeep || fresh.problem) return false;
@@ -278,31 +233,49 @@ async function readFile(file) {
   }
 }
 
-async function downloadFile(file) {
-  if (file.downloading) return;
-  file.downloading = true;
+async function downloadFile(file, button, label) {
+  if (button.disabled) return;
+  const opening = attempt;
+  const controller = new AbortController();
+  let idleTimer;
+  const resetTimeout = () => {
+    clearTimeout(idleTimer);
+    idleTimer = setTimeout(() => controller.abort(), 15000);
+  };
+  button.disabled = true;
+  label.textContent = "Downloading…";
   setNotice("");
+  resetTimeout();
   try {
-    const reply = await request("/dashboard/file?" + new URLSearchParams({place:file.address, download:"true"}), key);
-    if (activeFile !== file) return;
+    const reply = await request("/dashboard/file?" + new URLSearchParams({place:file.address, download:"true"}), key, {signal:controller.signal});
+    if (opening !== attempt) return;
+    resetTimeout();
     if (reply.status === 413) {
       const {detail} = await reply.json();
-      if (activeFile === file) setNotice(detail);
+      if (opening === attempt) setNotice(detail);
       return;
     }
     if (!reply.ok || !reply.headers.get("Content-Disposition")?.startsWith("attachment;")) throw new Error();
-    const copy = await reply.blob();
-    if (activeFile !== file) return;
+    const body = reply.body?.pipeThrough(new TransformStream({
+      transform(chunk, stream) {
+        resetTimeout();
+        stream.enqueue(chunk);
+      },
+    }));
+    const copy = await new Response(body, {headers:{"Content-Type":"application/octet-stream"}}).blob();
+    if (opening !== attempt) return;
     const url = URL.createObjectURL(copy);
     const link = document.createElement("a");
     link.href = url;
     link.download = file.name.split("/").at(-1);
     link.click();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
   } catch {
-    if (activeFile === file) setNotice(fileReadProblem);
+    if (opening === attempt) setNotice(controller.signal.aborted ? "The download timed out. Try again." : fileReadProblem);
   } finally {
-    file.downloading = false;
+    clearTimeout(idleTimer);
+    button.disabled = false;
+    label.textContent = "Download";
   }
 }
 
@@ -312,9 +285,8 @@ async function request(path, bearer, options = {}) {
   const reply = await fetch(path, {headers, mode:"same-origin", credentials:"omit", redirect:"error", signal:AbortSignal.timeout(15000), ...options});
   if (outside && opening === attempt) {
     if (reply.status === 401) endSignIn(wrongToken);
-    // A failed write reads again to resolve its result and check the token store.
-    if (!["/dashboard/answer", "/dashboard/keep", "/dashboard/pin", "/dashboard/letter/change"].includes(path) &&
-      reply.status === 503 && reply.headers.get("Legion-Token-Store") === "unavailable") endSignIn(unreadableTokens, true);
+    // A failed answer reads again to resolve its result and check the token store.
+    if (!["/dashboard/answer", "/dashboard/keep"].includes(path) && reply.status === 503 && reply.headers.get("Legion-Token-Store") === "unavailable") endSignIn(unreadableTokens, true);
   }
   return reply;
 }
@@ -397,7 +369,7 @@ async function read() {
     }
     if (!reply.ok) throw new Error();
     const answer = await reply.json();
-    if (!current() || sendingAnswers.size || addresses[0]?.changing) return;
+    if (!current() || sendingAnswers.size) return;
     setStatus("");
     canAnswer = !outside || answer.token?.right === "read and answer";
     if (answerNotice) {
@@ -425,6 +397,7 @@ async function read() {
     data = answer.data;
     redrawChangedAnswers(data.needs);
     ({known, work:display = {}, project:projectView, history:historyPage, artifacts, documents:documentsPage, letters:lettersPage, guardian_repairs:guardianRepairs, quiet:quietIds = [], answers:sentAnswers, overview} = answer.display);
+    letterCount = answer.display.letter_count;
     work = (data.runs || []).map(run => ({...run, uid:"run:" + run.id, projects:run.project ? [run.project] : []}));
     for (const g of data.guardians) {
       for (const chat of g.conversations) if (chat.window) work.push({...chat, uid:"chat:" + chat.session + ":" + chat.id, guardian:g.id});

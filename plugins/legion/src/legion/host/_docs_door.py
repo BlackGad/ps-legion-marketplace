@@ -40,7 +40,7 @@ _REDOC_POLICY = "{policy}; script-src 'nonce-{nonce}'; style-src 'unsafe-inline'
 
 # No "Try it out": the stream never ends, a ticket works once and the star takes only the page's key. Their descriptions say so.
 _SWAGGER_SCRIPT = """
-const untried = ["/channel/events", "/dashboard/box"];
+const untried = ["/channel/events", "/dashboard/box", "/dashboard/pin"];
 SwaggerUIBundle({
   url: "/openapi.json",
   dom_id: "#page",

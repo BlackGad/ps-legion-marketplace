@@ -12,7 +12,7 @@ Follow the owner's newest words first, then the approved artifact, then research
 
 Save a report and its evidence, a drawing, a decision, notes or useful links when someone will open them again, as soon as they are made or the owner agrees to them. Say in the description what the owner agreed to. [Attach them to the item](strategy-writes.md#add) when there is one. Leave scratch and raw logs in temp and take lessons to the [knowledge hub](../../legion-knowledge/SKILL.md). Keep secrets and private data out.
 
-To keep a readable letter and its files, call `artifacts` with `action: keep` and its `letter_id`. Use the letter's project or your own Guardian scope if it belongs to you. The text goes in `letter.txt`; a repeat returns the same artifact.
+To keep a readable letter and its files, call `artifacts` with `action: keep` and its `letter_id`. Use the letter's project or your own Guardian scope if it belongs to you. The text goes in `letter.txt`. A repeat returns the same artifact when its files still match the letter.
 
 Use `artifacts` in the project's chat for project work. For reports, designs and research without a project or whose project is still unclear, use `scope: guardian`. For each artifact of your own, keep one line in your handoff, or in your Guardian notes when it must outlive the work, with its title, ID and when to open it. Keep the content in the artifact. Pass the call ID as `session` for changes and for the Guardian's own list.
 

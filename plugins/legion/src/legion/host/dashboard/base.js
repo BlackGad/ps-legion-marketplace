@@ -16,6 +16,7 @@ const silent = outside ? "Legion tries again by itself. If this stays, reload th
 const tabKey = "legion-dashboard-tab";
 let key, timer, reading = false, changed = false, attempt = 0;
 let by, selection, data, work, known, display, projectView, historyPage, artifacts, documentsPage, lettersPage, activeFile, guardianRepairs, quietIds, sentAnswers, overview, workById, previous;
+let letterCount;
 const addresses = [];
 let packEmpty, packRows = [];
 let pinFocus;

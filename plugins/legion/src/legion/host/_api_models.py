@@ -10,8 +10,6 @@ from pydantic import (
     JsonValue,
 )
 
-from legion.services.post.letters import REVISION_PATTERN, GuardianName, LetterId
-
 # One invented project with one artifact, one file of it and one question. The examples of view, file, pin and answer use them.
 SAMPLE_PROJECT = "my-project-0123456789ab"
 SAMPLE_ARTIFACT = f"{SAMPLE_PROJECT}/artifacts/20260501-100200-a001"
@@ -77,22 +75,8 @@ class LetterQuery(Described):
     id: str = Field(description="ID of a retained letter, from the Inbox or Letters page.", examples=[SAMPLE_LETTER["id"]])
 
 
-class LetterChange(Described):
-    id: LetterId = Field(description="ID of the letter, from the Letters row without its letter: prefix.", examples=[SAMPLE_LETTER["id"]])
-    revision: str = Field(pattern=REVISION_PATTERN, description="Revision from the same Letters row.", examples=["0123456789abcdef"])
-    action: Literal["give", "put_back", "delete"] = Field(description="What to do to the letter.", examples=["delete"])
-    guardian: GuardianName | None = Field(default=None, description="Guardian ID for Give.", examples=["river"])
-
-
-class LetterChangeResult(Described):
-    detail: str = Field(description="What was done to the letter, in words for the owner.", examples=["Deleted"])
-
-
-class KeptArtifact(Described):
+class LetterKeep(Described):
     address: str = Field(description="Dashboard address of the artifact made from the letter.", examples=[SAMPLE_ARTIFACT])
-
-
-class LetterKeep(KeptArtifact):
     where: str = Field(description="Where the artifact stays, in words for the letter preview.", examples=["in the project shop"])
     saved: bool = Field(description="Whether the artifact is already available.", examples=[True])
 
@@ -223,22 +207,12 @@ class DocumentShelf(Drawn):
     rows: list[DocumentRow] = Field(default=[], description="The documents. Absent when there are none.", examples=[[SAMPLE_DOCUMENT_ROW]])
 
 
-class LetterRow(Drawn):
-    id: str = Field(description="Letter ID with the letter: prefix used by the dashboard.", examples=[f"letter:{SAMPLE_LETTER['id']}"])
-    revision: str = Field(description="Revision to send unchanged when asking to give, put back or delete this letter.", examples=["0123456789abcdef"])
-
-
-class LetterShelf(Drawn):
-    rows: list[LetterRow] = Field(default=[], description="The retained letters in the dashboard list.", examples=[[{"id": f"letter:{SAMPLE_LETTER['id']}", "revision": "0123456789abcdef"}]])
-
-
 class ViewDisplay(Drawn):
     answers: dict[str, SentAnswer] | None = Field(
         description="The sent answer of each answered question, by question ID. null while letters are stopped.", examples=[{SAMPLE_NEED["id"]: {"answer": "Done", "state": "new"}}]
     )
     artifacts: ArtifactShelf | None = Field(default=None, description="Present when place names a project or its artifacts.", examples=[{"owner": SAMPLE_PROJECT, "rows": [SAMPLE_ARTIFACT_ROW]}])
     documents: DocumentShelf | None = Field(default=None, description="Present when place names the documents of a project.", examples=[{"rows": [SAMPLE_DOCUMENT_ROW]}])
-    letters: LetterShelf | None = Field(default=None, description="Present when place is letters. The rows carry the revision used to change a letter.", examples=[{"rows": []}])
 
 
 class View(Described):

@@ -63,7 +63,7 @@ async def post_work[T](workers: Executor | None, operation: Callable[[], T]) -> 
 
 def available_inbox(post: post_letters.PostServices | None) -> post_letters.OwnerInbox:
     if post is None or not post.index.available:
-        raise post_letters.PostError("Post storage is unavailable", code="unavailable")
+        raise post_letters.PostError("Post storage is unavailable")
     return post.inbox
 
 
@@ -113,7 +113,6 @@ def open_app(
             post_worker=workers,
             inbox=partial(available_inbox, post),
             answers=answers,
-            notices=notices,
         )
         resources.callback(dashboard.token_worker.shutdown)
         resources.callback(dashboard.stop_limits)

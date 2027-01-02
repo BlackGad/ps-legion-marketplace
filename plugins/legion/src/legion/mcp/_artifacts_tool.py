@@ -54,8 +54,13 @@ def _keep(ctx: ToolContext, packs: Packs, owner: str, letter_id: str | None) -> 
     def save(post: PostClient) -> dict[str, object]:
         read = partial(post.read, letter_id, show_emojis=False)
         letter = read()
-        if not letter.manifest.parts or letter_home(letter.envelope) != owner:
+        home = letter_home(letter.envelope)
+        if not letter.manifest.parts or home is None:
             raise PostError("Nothing is at this address.", code="missing")
+        if home != owner:
+            if home.startswith("guardian:"):
+                raise ValueError("This letter belongs with its Guardian. Use scope guardian in that Guardian's session.")
+            raise ValueError("This letter belongs in its project. Use scope repo and choose that project.")
         return keep_letter(packs, letter, ctx.stores.guardians.guardian_name, partial(post.save, letter_id), read)
 
     return with_post(ctx, save)

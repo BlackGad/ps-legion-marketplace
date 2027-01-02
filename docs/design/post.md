@@ -327,7 +327,7 @@ The [context](guardians.md#what-is-in-it) lists unfinished letters of the sessio
 
 ### Letters that need the owner
 
-The browser [Letters page](dashboard.md#letters) reads retained letters and their files through the owner's Inbox. Both dashboard token rights include letters between Guardians. The owner can give, put back or delete a letter on the Legion computer or with the dashboard answer right. The menu and browser share the Inbox change, wake-up and result sentences. The service checks the manifest size before reading an attachment. HTML received through a channel opens with scripting disabled.
+The browser [Letters page](dashboard.md#letters) reads retained letters and their files through the owner's Inbox. Both dashboard token rights include letters between Guardians. The service checks the manifest size before reading an attachment. HTML received through a channel opens with scripting disabled.
 
 **Built.**
 
@@ -352,7 +352,7 @@ You:    Give the first one to Stone and delete the other
 
 - Any Guardian can list these letters, also those for others: sender, receiver, first line and reason. It opens the text when the owner asks for it.
 - It finds [finished letters](#looking-back) in the same way.
-- The [dashboard](dashboard.md#in-a-browser) shows these letters with the start of their text, and reads one whole text through `GET /dashboard/letter`. Reading leaves the letter as it is. A browser change uses `POST /dashboard/letter/change` and the same revision check as Inbox.
+- The [dashboard](dashboard.md#in-a-browser) shows these letters with the start of their text, and reads one whole text through `GET /dashboard/letter`. It opens a letter as Inbox does and takes, finishes or changes nothing.
 - It can give a new or taken letter to another Guardian, put a taken letter back, or delete a letter, including a finished one, when the owner asks. Inbox offers the same. The revision covers the state, time taken and receiver. If one changed, Post returns the current state and keeps the action unapplied.
 - Giving a letter to another Guardian makes it information. It keeps its original topic as a possible reply address. Only the Guardian of the same talk topic can reply there, and the topic's delivery settings must still match. A repeat of the first send still gets the [first answer](#looking-back).
 - Giving or putting back a letter restarts its waiting time. The owner's actions also try to wake a session at the receiving address.
@@ -451,7 +451,11 @@ Post needs a local filesystem. It opens under the existing host lock and checks 
 
 ### Keeping a letter as an artifact
 
-Save copies the retained letter's bytes. Its project comes first. A letter without a project goes with its holder, addressee or writer, in that order. A letter with no available home or no files has no save row. A Guardian can use `artifacts keep` on letters it can read in the project or its own scope. The copy has the first line as its title, up to 60 characters, or the first attachment name for a files-only letter. Its description gives the sender and the letter's date. The original text goes in `letter.txt`. File names are made portable and repeated names are numbered. A missing or damaged file or one over 100 MiB leaves no artifact. The attachment preview limits still apply when reading the saved copy. The original letter keeps its usual lifetime.
+Save copies the retained letter's bytes. Its project comes first. A letter without a project goes with its holder, addressee or writer, in that order. A letter with no available home or no files has no save row. A Guardian can use `artifacts keep` on letters it can read in the project or its own scope. The copy has the first nonempty line as its title, up to 60 characters, or the first attachment name for a files-only letter. Its description gives the sender and the letter's date. The original text goes in `letter.txt`. File names are made portable and repeated names are numbered. A missing or damaged file or one over 100 MiB leaves no artifact. The attachment preview limits still apply when reading the saved copy. The original letter keeps its usual lifetime. HTML from a channel runs inline scripts in the artifact’s closed frame after saving.
+
+The artifact ID combines the letter’s UTC second and the first four hex digits of its ID. The artifact uses the letter’s date. Two letters for the same home can share that address. An existing artifact counts as the saved copy when its file names, sizes and contents match, including `letter.txt`. Identical copies share the address. A different copy or an edited artifact needs the address freed before this letter can be saved there.
+
+Legion stages the copies in a hidden folder. It takes the artifact guard for setup and for publishing, leaving it free during the copy. Just before publishing it checks that the letter still belongs there and the dashboard token can still act. One rename publishes the completed artifact. A later new copy cleans up abandoned stages without disturbing active copies.
 
 ## Reading and handling
 
@@ -481,7 +485,7 @@ Post refusals carry a JSON body with exactly `code` and `detail`. Legion uses th
 | `POST /post/letters` | Send `multipart/form-data`. The JSON `metadata` field comes first and contains `destination` with `guardian`, `repository` or both, `message_id`, `manifest` and optional `reply_to`. Attachment fields use their part IDs. The receipt contains `letter_id` and can report that the letter waits for a Guardian session |
 | `POST /post/proof` | For `legion status --test`: write a letter and its pack, take the row back so no reader sees it, then read the pack and remove it. Answers 204 |
 | `POST /post/summary` | Send JSON null for own mail or the resolved repository path for place mail. Returns the context section as a JSON string |
-| `POST /post/owner/inbox` | Count, list, open, give, put back or delete letters. Fetch a file by letter ID and part ID. Delete all finished letters using the page's `read_at` time |
+| `POST /post/owner/inbox` | Count, list, open, give, put back or delete letters. Show all letters lists every new or taken letter. Fetch a file by letter ID and part ID. Delete all finished letters using the page's `read_at` time |
 | `POST /post/guardian/inbox` | List up to 100 matches and their total, open, give, put back or delete one letter, [as the owner asks](../../plugins/legion/skills/legion-overseer/references/inbox.md#owner-inbox-actions). To save a file through `inbox`, the caller must have access to its mailbox |
 | `GET /post/letters` | List envelopes. Use `view` to choose `all`, `waiting` (new), `taken` (this session) or `others` (other sessions of this Guardian). Use `after` and `limit` for paging |
 | `GET /post/letters/{letter_id}` | Read JSON with `envelope` and `manifest` |

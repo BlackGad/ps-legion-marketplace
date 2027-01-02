@@ -1,12 +1,13 @@
+from collections.abc import Callable
 from datetime import UTC, datetime
 
 from legion.console._list_filter import ListFilter
-from legion.reports._inbox_view import guardian_name
+from legion.reports._dashboard_work import count
 from legion.services.dashboard._models import Dashboard
 from legion.services.post.letters import InboxRow
 
 
-def letter_rows(data: Dashboard, letters: list[InboxRow]) -> dict:
+def letter_rows(data: Dashboard, letters: list[InboxRow], file_count: Callable[[str], int], cut: list[str]) -> dict:
     names = {guardian.id: guardian.name for guardian in data.guardians}
     labels = {"needs": "Needs you", "work": "Waiting and in work", "done": "Finished"}
     counts = dict.fromkeys(labels, 0)
@@ -22,12 +23,11 @@ def letter_rows(data: Dashboard, letters: list[InboxRow]) -> dict:
             sender = letter.source.repository.name
         guardian = letter.destination.guardian or letter.taken_guardian
         project = letter.destination.repository
-        receiver = names.get(guardian, guardian) if guardian else project.name if project else "Unassigned"
+        receiver = " · ".join(name for name in (names.get(guardian, guardian) if guardian else "", project.name if project else "") if name) or "Unassigned"
         reason = letter.reason
         if letter.attention and letter.attention.kind == "taken" and letter.taken_guardian:
             reason = letter.attention.text(names.get(letter.taken_guardian, letter.taken_guardian))
-        day = datetime.fromtimestamp(letter.done_at if letter.done_at is not None else letter.saved_at, UTC).astimezone().date()
-        date = f"{day.day} {day:%b}" + (f" {day.year}" if day.year != year else "")
+        files = file_count(letter.letter_id)
         received = datetime.fromtimestamp(letter.saved_at, UTC).astimezone()
         written = f"{received:%a} {received.day} {received:%b}"
         if received.year != year:
@@ -40,14 +40,10 @@ def letter_rows(data: Dashboard, letters: list[InboxRow]) -> dict:
                 "mark": "letter",
                 "tags": ("all", group),
                 "value": reason or {"new": "Waiting", "taken": "In work", "done": "Finished"}[letter.state],
-                "date": date,
+                "tally": count(files, "file") if files else "",
                 "received": f"{written}, {received:%H:%M}",
-                "revision": letter.revision,
-                "state": letter.state,
-                "guardian": letter.destination.guardian,
-                "takenBy": guardian_name(letter.taken_guardian, names) if letter.state == "taken" else "",
             }
         )
     filters = [ListFilter("all", "All", len(rows))]
     filters.extend(ListFilter(key, title, counts[key]) for key, title in labels.items() if counts[key])
-    return {"rows": rows, "filters": filters, "empty": "No letters."}
+    return {"rows": rows, "filters": filters, "empty": "No letters.", "cut": cut}

@@ -2,7 +2,7 @@ import argparse
 import os
 import shutil
 import subprocess
-from dataclasses import replace
+from dataclasses import asdict, replace
 from copy import deepcopy
 from datetime import UTC, datetime
 from pathlib import Path
@@ -52,6 +52,8 @@ def read_pages(home: DashboardHome, project: str) -> dict[str, dict]:
 
 def fixture(root: Path) -> dict:
     home = drawn_home(root)
+    first_letter = home.letters[0]
+    home.letters[0] = first_letter.model_copy(update={"destination": first_letter.destination.model_copy(update={"guardian": "stone"})})
     shop = root / "shop"
     project = repo_key(shop)
     state = shop / ".legion/state"
@@ -96,7 +98,9 @@ def fixture(root: Path) -> dict:
 
     readings = read_pages(home, project)
     readings["letters"] = deepcopy(readings[""])
-    readings["letters"]["display"]["letters"] = letter_rows(read(home), home.letters)
+    letters = letter_rows(read(home), home.letters, lambda _: 0, [])
+    letters["filters"] = [asdict(entry) for entry in letters["filters"]]
+    readings["letters"]["display"]["letters"] = letters
     for reading in readings.values():
         reading["display"]["answers"] = {}
         reading["token"] = {"name": "My phone", "right": "read and answer"}
@@ -137,6 +141,13 @@ def fixture(root: Path) -> dict:
     }
 
 
+def find_chrome() -> str | None:
+    if found := next((path for name in ("chrome", "google-chrome", "chromium") if (path := shutil.which(name))), None):
+        return found
+    installed = Path(os.environ.get("PROGRAMFILES", "C:/Program Files")) / "Google/Chrome/Application/chrome.exe"
+    return str(installed) if installed.is_file() else None
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Capture dashboard states in Chrome and compare PNGs with an earlier run.")
     parser.add_argument("output", type=Path)
@@ -146,12 +157,9 @@ def main() -> int:
     args = parser.parse_args()
     if args.compare and args.output.resolve() == args.compare.resolve():
         parser.error("The output and comparison directories must differ.")
-    chrome = next((path for name in ("chrome", "google-chrome", "chromium") if (path := shutil.which(name))), None)
+    chrome = find_chrome()
     if chrome is None:
-        installed = Path(os.environ.get("PROGRAMFILES", "C:/Program Files")) / "Google/Chrome/Application/chrome.exe"
-        if not installed.is_file():
-            parser.error("Chrome is required.")
-        chrome = str(installed)
+        parser.error("Chrome is required.")
     args.output.mkdir(parents=True, exist_ok=True)
     fixture_file = args.output / "fixture.json"
     source = args.fixture or (args.compare / fixture_file.name if args.compare else None)

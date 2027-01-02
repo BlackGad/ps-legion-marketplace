@@ -4,12 +4,16 @@ import re
 import stat
 import unicodedata
 import tempfile
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager, suppress
+from functools import lru_cache
+from hashlib import sha256
 from io import BytesIO
 from pathlib import Path, PurePosixPath
 from time import sleep
 from typing import IO, Annotated
+
+from filelock import FileLock, Timeout
 
 from pydantic import (
     BaseModel,
@@ -43,6 +47,8 @@ _MAX_FOLDERS = 3
 _NAME_CHARS = 100
 _NAME_BYTES = 200
 _UNFINISHED = re.compile(r"\..+\.[a-z0-9_]{8}\.tmp")
+_KEEP_STAGE = re.compile(r"\.keep-[a-z0-9_]{8}")
+_COPY_DIFFERS = "An artifact already uses this address and its files differ. Nothing was saved."
 _ID = TypeAdapter(TimestampId)
 _NO_PACK = "No artifact has this ID. List the artifacts first."
 _LINK = "The artifacts folder is a link. Use a real folder."
@@ -140,6 +146,26 @@ def _copy_name(name: str, used: set[str]) -> str:
             used.add(_key(candidate))
             return candidate
         number += 1
+
+
+def copy_names(names: Iterator[str]) -> list[str]:
+    used = {_INDEX}
+    return [_copy_name(name, used) for name in names]
+
+
+def _file_version(info: os.stat_result) -> tuple[int, ...]:
+    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
+
+
+@lru_cache(maxsize=4096)
+def _copy_digest(path: Path, boundary: Path, version: tuple[int, ...]) -> str:
+    with open_regular(path, stop_root=boundary) as (source, _):
+        digest = sha256()
+        for chunk in iter(lambda: source.read(1024**2), b""):
+            digest.update(chunk)
+        if _file_version(path.lstat()) != version:
+            raise ValueError(READ_FAILED)
+        return digest.hexdigest()
 
 
 # The place for a new file: `name` is a file name, or a path with `/` whose folders may not exist yet.
@@ -415,40 +441,77 @@ class Packs:
             folder.mkdir(parents=True, exist_ok=False)
             return self._save(folder, index, {}, fields)
 
-    def create_with_files(self, identifier: str, title: str, description: str, files: Sequence[tuple[str, int, Callable[[Path], None]]], confirm: Callable[[], None]) -> dict[str, object]:
-        with self._changing():
-            folder = self.folder / _ID.validate_python(identifier)
-            if os.path.lexists(folder):
-                folder = self._path(identifier)
-                entries = _entries(folder)
-                return self._pack(folder, self._index(folder, entries, changing=True)[0], entries)
-            index = self._updated({}, {"title": title, "description": description})
-            if any(size > FILE_LIMIT for _, size, _ in files):
-                raise PackFileTooLargeError(_LARGE_FILE)
-            self.folder.mkdir(parents=True, exist_ok=True)
-            stage = Path(tempfile.mkdtemp(prefix=".keep-", dir=self.folder))
-            try:
-                used = {_INDEX}
-                for name, _, save in files:
-                    save(stage / _copy_name(name, used))
-                self._save(stage, index, _entries(stage), {})
-                confirm()
-                if os.path.lexists(folder):
-                    raise ValueError(BUSY)
-                _files.move(stage, folder)
-            finally:
-                with suppress(OSError):
-                    delete_entry(self.folder, stage)
-            return self._pack(folder, index, _entries(folder))
+    def matching_copy(self, identifier: str, files: dict[str, tuple[int, str]]) -> dict[str, object] | None:
+        try:
+            folder = self._path(identifier)
+            entries = _entries(folder)
+            index, _ = self._index(folder, entries, changing=False)
+            if set(entries) != {*files, _INDEX}:
+                return None
+            for name, (size, digest) in files.items():
+                info = entries[name]
+                if info is None or not _file_entry(name, info) or info.st_size != size:
+                    return None
+                if _copy_digest(folder / name, self.boundary, _file_version(info)) != digest:
+                    return None
+            return self._pack(folder, index, entries)
+        except (OSError, ValueError):
+            return None
 
-    def change(self, identifier: str, *, confirm: Callable[[], None] | None = None, **fields: object) -> dict[str, object]:
+    def _clear_keep_stages(self) -> None:
+        for stage in self.folder.iterdir():
+            if _KEEP_STAGE.fullmatch(stage.name) and stage.is_dir() and owner_path_safe(stage / ".active", self.boundary):
+                try:
+                    with FileLock(stage / ".active", timeout=0):
+                        pass
+                    delete_entry(self.folder, stage)
+                except (OSError, Timeout):
+                    continue
+
+    @contextmanager
+    def _keep_stage(self) -> Iterator[Path]:
+        with self._changing():
+            self.folder.mkdir(parents=True, exist_ok=True)
+            self._clear_keep_stages()
+            stage = Path(tempfile.mkdtemp(prefix=".keep-", dir=self.folder))
+            active = FileLock(stage / ".active")
+            active.acquire(timeout=0)
+        try:
+            payload = stage / "pack"
+            payload.mkdir()
+            yield payload
+        finally:
+            active.release()
+            with suppress(OSError):
+                delete_entry(self.folder, stage)
+
+    def create_with_files(self, identifier: str, title: str, description: str, files: dict[str, tuple[int, str]], save: Callable[[str, Path], None], confirm: Callable[[], None]) -> dict[str, object]:
+        folder = self.folder / _ID.validate_python(identifier)
+        if not os.path.lexists(folder):
+            if any(size > FILE_LIMIT for size, _ in files.values()):
+                raise PackFileTooLargeError(_LARGE_FILE)
+            index = self._updated({}, {"title": title, "description": description})
+            with self._keep_stage() as stage:
+                for name in files:
+                    save(name, stage / name)
+                entries = _entries(stage)
+                self._save(stage, index, entries, {})
+                with self._changing():
+                    if not os.path.lexists(folder):
+                        confirm()
+                        _files.move(stage, folder)
+                        return self._pack(folder, index, entries)
+        confirm()
+        if match := self.matching_copy(identifier, files):
+            return match
+        raise ValueError(_COPY_DIFFERS)
+
+    def change(self, identifier: str, **fields: object) -> dict[str, object]:
         with self._changing():
             folder = self._path(identifier)
             entries = _entries(folder)
             index, original = self._index(folder, entries, changing=True)
             updated = self._updated(index.model_dump(), fields)
-            if confirm is not None:
-                confirm()
             return self._save(folder, updated, entries, fields, changed=updated != index, original=original)
 
     def _updated(self, values: dict[str, object], fields: dict[str, object]) -> _Index:

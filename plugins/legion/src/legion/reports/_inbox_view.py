@@ -11,7 +11,6 @@ from legion.console import (
 from legion.core._text import safe_text
 from legion.services.guardians._guardian_store import GuardianStore
 from legion.services.post.letters import (
-    InboxChanged,
     InboxLetter,
     InboxListing,
     InboxRow,
@@ -33,33 +32,6 @@ def guardian_names(guardians: GuardianStore) -> dict[str, str]:
 
 def guardian_name(guardian: str | None, names: dict[str, str]) -> str:
     return safe_text(names.get(guardian, guardian.replace("-", " ").title())) if guardian else ""
-
-
-def change_message(action: str, guardian: str | None, change: InboxChanged, names: dict[str, str]) -> str:
-    if change.changed:
-        return {
-            "give": f"Given to {guardian_name(guardian, names)}",
-            "put_back": "Put back",
-            "delete": "Deleted",
-            "delete_finished": "Deleted the finished letters",
-            "delete_outgoing": "Deleted the waiting messages",
-        }[action]
-    if action == "delete_finished":
-        return "There are no finished letters left to delete."
-    if action == "delete_outgoing":
-        return "There are no waiting messages left to delete."
-    if change.reason:
-        return change.reason
-    current = change.current
-    if current is None:
-        return "This letter is already deleted."
-    if current.state == "taken":
-        return f"{guardian_name(current.taken_guardian, names)} has taken this letter. Nothing was changed."
-    if current.state == "done":
-        return "This letter is finished. Nothing was changed."
-    if current.destination.guardian:
-        return f"This letter is waiting for {guardian_name(current.destination.guardian, names)}. Nothing was changed."
-    return "This letter is waiting again. Nothing was changed."
 
 
 def address(mailbox: Mailbox, names: dict[str, str], *, full: bool = False) -> Cell:

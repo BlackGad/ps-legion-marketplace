@@ -55,7 +55,8 @@ function artifactsView() {
   for (const problem of problems) element("div", view, problem.message, "low");
   listView(artifacts, "artifacts", (list, pack) => {
     const row = element("div", list, null, "pack-row");
-    if (outside && !canAnswer) return row;
+    // Pinning stays on the owner's computer.
+    if (outside) return row;
     const star = button(row, "pin:" + pack.address, null, event => {
       if (event.detail < 2) return pinPack(pack, event.detail === 0);
     }, "pack-pin");
@@ -122,7 +123,7 @@ function listView(page, name, wrap, tags) {
   const history = name === "history", searchable = name === "artifacts" || name === "documents";
   const filters = choices.length ? element("div", view, null, "list-filters") : null;
   if (filters && !page.read_failed && !choices.some(filter => filter.id === listFilter)) {
-    if (name !== "letters") closeFilteredPreview(rows);
+    closeFilteredPreview(rows);
     listFilter = "all";
   }
   for (const filter of choices) {
@@ -190,6 +191,9 @@ function listView(page, name, wrap, tags) {
     packEmpty = element("p", list, null, "muted");
     filterPacks();
   }
+  if (page.cut?.length && (listFilter === "all" || page.cut.includes(listFilter))) {
+    element("p", list, "Only the newest 100 are shown. Older letters are in Inbox in the Legion menu.", "muted");
+  }
 }
 
 function listOpening(page, address) {
@@ -226,7 +230,7 @@ function detailBox(parent, id, title, preview = element("aside", parent, null, "
   preview.dataset.row = id;
   preview.setAttribute("aria-label", title);
   const actions = element("div", preview, null, "list-actions");
-  button(actions, "close-preview", "×", () => selection === "letters" ? backDetail() : closeDetail(), "list-close").setAttribute("aria-label", "Close preview");
+  button(actions, "close-preview", "×", () => selection === "letters" || addresses[0]?.from?.selection === "letters" ? backDetail() : closeDetail(), "list-close").setAttribute("aria-label", "Close preview");
   const heading = element("h2", preview, title);
   return {preview, heading};
 }
@@ -257,10 +261,6 @@ function drawListPreview(page, render, previousPreview = view.querySelector(".li
     return true;
   }
   if ((!row && !opened) || (unavailable && !opened && !waiting)) {
-    if (selection === "letters" && address.letterResult?.text === unknownLetterChange) {
-      closeChangedLetter(address, unknownLetterChange);
-      return false;
-    }
     closeDetail(false);
     if (unavailable !== false) setNotice(missingItemNotice(address));
     return false;

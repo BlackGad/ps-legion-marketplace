@@ -7,11 +7,12 @@ from contextlib import suppress
 from dataclasses import (
     MISSING,
     asdict,
+    dataclass,
     fields,
     is_dataclass,
 )
 from datetime import UTC, datetime
-from functools import partial
+from functools import lru_cache, partial
 from importlib.resources import files
 from pathlib import Path
 from secrets import token_hex
@@ -44,14 +45,11 @@ from legion.host._api_models import (
     AnswerBody,
     BoxQuery,
     FileQuery,
-    LetterChange,
     LetterKeep,
     LetterQuery,
     PinBody,
 )
-from legion.host._inbox_door import change_letter
-from legion.host._post_notices import PostNotices
-from legion.host._post_refusal import POST_STATUSES, refusal
+from legion.host._post_refusal import refusal
 from legion.host._text_parts import file_parts, markdown_parts
 from legion.reports._answer import Answer
 from legion.reports._dashboard import DashboardReport
@@ -85,7 +83,6 @@ from legion.reports._dashboard_view import (
     quiet_ids,
 )
 from legion.reports._dashboard_work import WorkCells, browser_work
-from legion.reports._inbox_view import change_message, guardian_names
 from legion.reports._limits import LimitsReport
 from legion.reports._limits_view import (
     RESET_COUNTDOWN,
@@ -107,10 +104,16 @@ from legion.services.artifacts._file_kinds import (
     size_limit,
 )
 from legion.services.artifacts import Packs
-from legion.services.artifacts._keep_letter import keep_letter, letter_home, letter_pack_id
+from legion.services.artifacts._keep_letter import (
+    keep_letter,
+    letter_home,
+    letter_is_saved,
+    letter_pack_id,
+)
 from legion.services.artifacts._packs import PackFileTooLargeError, PackNotFoundError
 from legion.services.artifacts._project_docs import LFS_POINTER, list_documents
 from legion.services.dashboard._reader import DashboardReader, UnknownDashboardPageError
+from legion.services.dashboard._models import Dashboard
 from legion.services.dashboard._tokens import (
     TokenGrant,
     TokenRejectedError,
@@ -122,11 +125,11 @@ from legion.services.post.letters import (
     LETTER_ID,
     PART_ID,
     InboxListing,
-    InboxSelection,
     Letter,
     OwnerAnswers,
     OwnerInbox,
     PostError,
+    storage_error,
 )
 from legion.services.stores import Stores
 
@@ -179,16 +182,16 @@ FILE_PROBLEMS = {READ_FAILED: (503, "unavailable"), TOO_LARGE: (413, "too_large"
 PIN_ROUTE = "/dashboard/pin"
 ANSWER_ROUTE = "/dashboard/answer"
 KEEP_ROUTE = "/dashboard/keep"
-LETTER_CHANGE_ROUTE = "/dashboard/letter/change"
-TOKEN_WRITES = frozenset({ANSWER_ROUTE, KEEP_ROUTE, PIN_ROUTE, LETTER_CHANGE_ROUTE})
+TOKEN_WRITES = frozenset({ANSWER_ROUTE, KEEP_ROUTE})
+WRITE_ROUTES = TOKEN_WRITES | {PIN_ROUTE}
 DIAGRAM_ROUTE = "/dashboard/diagram"
 KEY_ROUTE = "/dashboard/key"
 # The writes carry a few short fields. No other dashboard address reads a body.
 BODY_LIMIT = 64 * 1024
 # What the page sends with POST. A browser then names its origin.
-BROWSER_POSTS = TOKEN_WRITES | {DIAGRAM_ROUTE, KEY_ROUTE}
+BROWSER_POSTS = WRITE_ROUTES | {DIAGRAM_ROUTE, KEY_ROUTE}
 READ_ROUTES = frozenset({"/dashboard/view", "/dashboard/limits", "/dashboard/file", "/dashboard/letter"})
-VIEW_ROUTES = READ_ROUTES | TOKEN_WRITES | {DIAGRAM_ROUTE}
+VIEW_ROUTES = READ_ROUTES | WRITE_ROUTES | {DIAGRAM_ROUTE}
 BOX_ROUTE = "/dashboard/box"
 OPENING_LIMIT = 8
 OPENING_TTL = 30
@@ -230,13 +233,25 @@ def _unshown(problem: str | None) -> Response:
     return refusal(*FILE_PROBLEMS[problem], problem, FILE_HEADERS)
 
 
+@dataclass(frozen=True)
+class LetterTarget:
+    packs: Packs
+    address: str
+    where: str
+
+
+class KeepDeniedError(ValueError):
+    def __init__(self, response: Response) -> None:
+        self.response = response
+
+
 class BodyLimit:
     # Runs behind the key check. FastAPI keeps a whole body in memory before it looks at it, so a long one is refused while it arrives.
     def __init__(self, app: ASGIApp) -> None:
         self.app = app
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        if scope["type"] != "http" or scope["path"] not in TOKEN_WRITES:
+        if scope["type"] != "http" or scope["path"] not in WRITE_ROUTES:
             await self.app(scope, receive, send)
             return
         body = bytearray()
@@ -282,11 +297,6 @@ class OneUse[T]:
         self.entries = {code: entry for code, entry in self.entries.items() if entry[0] > now}
 
 
-class WriteDeniedError(Exception):
-    def __init__(self, response: Response) -> None:
-        self.response = response
-
-
 class DashboardDoor:
     def __init__(
         self,
@@ -300,16 +310,15 @@ class DashboardDoor:
         post_worker: Executor | None = None,
         inbox: Callable[[], OwnerInbox] | None = None,
         answers: OwnerAnswers | None = None,
-        notices: PostNotices | None = None,
     ) -> None:
         self.stores = stores
         self.letters = letters
         self.inbox = inbox
+        self._cached_letter_parts = lru_cache(maxsize=4096)(self._read_letter_parts)
         self.worker = worker
         self.file_worker = file_worker
         self.post_worker = post_worker
         self.answers = answers
-        self.notices = notices
         self.clock = clock
         self.key = f"dv-{token_hex(32)}"
         self.codes = OneUse[str]("dc-", clock)
@@ -340,8 +349,7 @@ class DashboardDoor:
         app.add_api_route(BOX_ROUTE, self.box, methods=["GET"], response_class=Response, dependencies=[Depends(_one_value)], **_api.BOX)
         app.add_api_route(PIN_ROUTE, self.pin, methods=["POST"], status_code=204, response_class=Response, **_api.PIN)
         app.add_api_route(ANSWER_ROUTE, self.answer, methods=["POST"], status_code=204, response_class=Response, **_api.ANSWER)
-        app.add_api_route(KEEP_ROUTE, self.keep, methods=["POST"], response_class=Response, **_api.KEEP)
-        app.add_api_route(LETTER_CHANGE_ROUTE, self.change, methods=["POST"], response_class=Response, **_api.LETTER_CHANGE)
+        app.add_api_route(KEEP_ROUTE, self.keep, methods=["POST"], status_code=204, response_class=Response, **_api.KEEP)
 
     async def limits(self) -> Response:
         if not self.limits_stopping and not self.limits_pending and self.clock() >= self.limits_expires:
@@ -463,6 +471,15 @@ class DashboardDoor:
             return _gone()
         reading = await asyncio.get_running_loop().run_in_executor(self.file_worker, self.render_file, *address, query.download)
         if isinstance(reading, Response):
+            if query.download and reading.status_code == 413:
+                hint = (
+                    "Save it from Inbox in the Legion menu."
+                    if address[0] == "letters"
+                    else "Get the committed file from the project's repository."
+                    if address[1] is None
+                    else "Get it from the artifact's folder on the Legion computer."
+                )
+                return refusal(413, "too_large", f"This file is too large to download here. {hint}", FILE_HEADERS)
             return reading
         content, media, scripts = reading
         headers = HTML_BOX_HEADERS if scripts else BOX_HEADERS
@@ -485,22 +502,22 @@ class DashboardDoor:
                 return _gone()
             return refusal(503, "unavailable", _api.LETTER_FAILED, FILE_HEADERS)
         manifest = letter.manifest
-        files = [file_row(part.display_name, part.size, f"letters/{letter_id}/{part.part_id}") for part in manifest.parts]
+        parts = sorted(manifest.parts, key=lambda part: (0, int(part.part_id)) if part.part_id.isdecimal() else (1, part.part_id))
+        files = [file_row(part.display_name, part.size, f"letters/{letter_id}/{part.part_id}") for part in parts]
         result = {"text": manifest.text.replace("\r\n", "\n"), "files": files}
         with suppress(UnknownDashboardPageError, OSError, ValueError):
             if target := self.letter_target(letter):
-                result["keep"] = target[1].model_dump()
+                result["keep"] = LetterKeep(address=target.address, where=target.where, saved=letter_is_saved(target.packs, letter)).model_dump()
         return JSONResponse(result, headers=FILE_HEADERS)
 
-    def letter_target(self, letter: Letter) -> tuple[Packs, LetterKeep] | None:
+    def letter_target(self, letter: Letter) -> LetterTarget | None:
         owner = letter_home(letter.envelope)
         if not letter.manifest.parts or owner is None:
             return None
         packs = DashboardReader(self.stores, self.letters).packs_of(owner)
         project = letter.envelope.destination.repository
         where = f"in the project {project.name}" if project else f"with {self.stores.guardians.guardian_name(owner.removeprefix('guardian:'))}"
-        identifier = letter_pack_id(letter.envelope)
-        return packs, LetterKeep(address=f"{owner}/artifacts/{identifier}", where=where, saved=packs.find(identifier) is not None)
+        return LetterTarget(packs, f"{owner}/artifacts/{letter_pack_id(letter.envelope)}", where)
 
     async def keep(self, request: Request, body: Annotated[LetterQuery, Body(**_api.KEEP_BODY)]) -> Response:
         if self.post_worker is None:
@@ -515,9 +532,6 @@ class DashboardDoor:
             letter = inbox.letter(letter_id)
             if (target := self.letter_target(letter)) is None:
                 return _gone()
-            packs, action = target
-            if denied := self.check_write_token(token):
-                return denied
 
             def copy(part_id: str, path: Path) -> None:
                 part = inbox.attachment(letter_id, part_id)
@@ -530,8 +544,12 @@ class DashboardDoor:
 
                     _files.write_stream(path, write)
 
-            keep_letter(packs, letter, self.stores.guardians.guardian_name, copy, partial(inbox.letter, letter_id), authorize=partial(self.require_write_token, token))
-        except WriteDeniedError as error:
+            def authorize() -> None:
+                if denied := self.check_write_token(token):
+                    raise KeepDeniedError(denied)
+
+            keep_letter(target.packs, letter, self.stores.guardians.guardian_name, copy, partial(inbox.letter, letter_id), authorize=authorize)
+        except KeepDeniedError as error:
             return error.response
         except (UnknownDashboardPageError, PackNotFoundError):
             return _gone()
@@ -539,45 +557,25 @@ class DashboardDoor:
             return refusal(413, "too_large", str(error), NO_STORE)
         except PostError as error:
             return _gone() if error.code == "missing" else refusal(503, "unavailable", READ_FAILED, NO_STORE)
-        except OSError:
+        except OSError as error:
+            storage = storage_error(error)
+            if storage.code == "full":
+                return refusal(507, "full", str(storage), NO_STORE)
             return refusal(503, "unavailable", READ_FAILED, NO_STORE)
         except ValueError as error:
             return refusal(409, "conflict", str(error), NO_STORE)
-        return JSONResponse({"address": action.address}, headers=NO_STORE)
+        return Response(status_code=204, headers=NO_STORE)
 
-    async def change(self, request: Request, body: Annotated[LetterChange, Body(**_api.LETTER_CHANGE_BODY)]) -> Response:
-        if self.post_worker is None:
-            return refusal(503, "unavailable", "Post storage is unavailable", NO_STORE)
-        return await asyncio.get_running_loop().run_in_executor(self.post_worker, self.change_inbox, body, self.write_token(request))
-
-    def change_inbox(self, body: LetterChange, token: str | None) -> Response:
-        if self.inbox is None or self.notices is None:
-            return refusal(503, "unavailable", "Post storage is unavailable", NO_STORE)
-        guardians = self.stores.guardians
-        selection = InboxSelection(letter_id=body.id, revision=body.revision)
-        try:
-            result = change_letter(self.inbox(), guardians, self.notices, selection, body.action, body.guardian, confirm=partial(self.require_write_token, token))
-        except WriteDeniedError as error:
-            return error.response
-        except PostError as error:
-            return refusal(POST_STATUSES[error.code], error.code, str(error), NO_STORE)
-        detail = change_message(body.action, body.guardian, result, guardian_names(guardians))
-        if result.changed:
-            return JSONResponse({"detail": detail}, headers=NO_STORE)
-        return refusal(404, "missing", detail, NO_STORE) if result.current is None else refusal(409, "conflict", detail, NO_STORE)
-
-    async def pin(self, request: Request, body: Annotated[PinBody, Body(**_api.PIN_BODY)]) -> Response:
+    async def pin(self, body: Annotated[PinBody, Body(**_api.PIN_BODY)]) -> Response:
         address = artifact_address(body.place)
         if not address or not address[1] or address[2]:
             return refusal(400, "invalid", "The place does not name an artifact.", NO_STORE)
         owner, pack, _ = address
-        return await asyncio.get_running_loop().run_in_executor(self.file_worker, self.save_pin, owner, pack, body.pinned, self.write_token(request))
+        return await asyncio.get_running_loop().run_in_executor(self.file_worker, self.save_pin, owner, pack, body.pinned)
 
-    def save_pin(self, owner: str, pack: str, pinned: bool, token: str | None) -> Response:
+    def save_pin(self, owner: str, pack: str, pinned: bool) -> Response:
         try:
-            DashboardReader(self.stores, self.letters).packs_of(owner).change(pack, confirm=partial(self.require_write_token, token), pinned=pinned)
-        except WriteDeniedError as error:
-            return error.response
+            DashboardReader(self.stores, self.letters).packs_of(owner).change(pack, pinned=pinned)
         except (UnknownDashboardPageError, PackNotFoundError, FileNotFoundError):
             return _gone()
         except (OSError, ValueError):
@@ -609,10 +607,6 @@ class DashboardDoor:
             if grant.right != "read and answer":
                 return refusal(403, "forbidden", "This token can only read.", NO_STORE)
         return None
-
-    def require_write_token(self, token: str | None) -> None:
-        if denied := self.check_write_token(token):
-            raise WriteDeniedError(denied)
 
     def send_answer(self, identifier: str, number: int, confirmed: float, token: str | None) -> Response:
         if self.answers is None or not self.answers.index.available:
@@ -689,6 +683,30 @@ class DashboardDoor:
             return _unshown(problem)
         return JSONResponse({"parts": file_parts(name, text, markdown=kind == "markdown")}, headers=FILE_HEADERS)
 
+    def _read_letter_parts(self, letter_id: str) -> int:
+        assert self.inbox is not None
+        return len(self.inbox().letter(letter_id).manifest.parts)
+
+    def _letter_file_count(self, letter_id: str) -> int:
+        with suppress(PostError):
+            return self._cached_letter_parts(letter_id)
+        return 0
+
+    def _show_letters(self, data: Dashboard, display: dict, show_list: bool) -> None:
+        if show_list:
+            display["letters"] = {"read_failed": True}
+        if self.inbox is None:
+            return
+        with suppress(PostError):
+            inbox = self.inbox()
+            display["letter_count"] = inbox.dashboard_count()
+            for letter in data.letters or []:
+                if files := self._letter_file_count(letter.id):
+                    display["work"].setdefault("letter:" + letter.id, {})["file_count"] = files
+            if show_list:
+                rows, cut = inbox.dashboard_rows()
+                display["letters"] = letter_rows(data, rows, self._letter_file_count, cut)
+
     def render(self, place: str = "", token: TokenGrant | None = None) -> Response:
         show_letters = place == "letters"
         if show_letters:
@@ -715,11 +733,7 @@ class DashboardDoor:
         repairs = {"ids": sorted(guardian_repair_ids(reading.data)), "mark": GUARDIAN_REPAIR_MARK, "detail": GUARDIAN_REPAIR_DETAIL}
         display = {"known": reading.data.known, "work": browser_work(reading.data), "guardian_repairs": repairs, "quiet": sorted(quiet_ids(reading.data))}
         display["overview"] = browser_overview(WorkCells(reading.data))
-        if show_letters:
-            display["letters"] = {"read_failed": True}
-            if self.inbox is not None:
-                with suppress(PostError):
-                    display["letters"] = letter_rows(reading.data, self.inbox().dashboard_rows())
+        self._show_letters(reading.data, display, show_letters)
         answers: dict[str, dict[str, str]] | None = None
         if self.answers is not None:
             with suppress(PostError):  # Needs you is still available when Post is stopped.

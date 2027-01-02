@@ -5,8 +5,11 @@ import re
 import shutil
 import subprocess
 import time
+from contextlib import suppress
 from dataclasses import replace
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from threading import Thread
 from urllib.parse import urlencode
 
 import pytest
@@ -1068,7 +1071,7 @@ def test_history_takes_dates_in_either_order_and_a_link_opens_outside_the_week(t
     assert filtered["findResults"][-1]["opened"] is None
 
 
-def chrome_page(tmp_path: Path, page: Path, size: str, **opening: str) -> str:
+def chrome_page(tmp_path: Path, page: Path | str, size: str, **opening: str) -> str:
     chrome = shutil.which("chrome") or shutil.which("google-chrome") or shutil.which("chromium")
     if chrome is None:
         installed = Path(os.environ.get("PROGRAMFILES", "C:/Program Files")) / "Google/Chrome/Application/chrome.exe"
@@ -1091,7 +1094,7 @@ def chrome_page(tmp_path: Path, page: Path, size: str, **opening: str) -> str:
             chrome,
             str(tmp_path / "chrome"),
             size,
-            page.as_uri() + "#" + urlencode({"code": "sample", **opening}),
+            (page.as_uri() if isinstance(page, Path) else page) + "#" + urlencode({"code": "sample", **opening}),
         ],
         capture_output=True,
         text=True,
@@ -1107,7 +1110,6 @@ def chrome_page(tmp_path: Path, page: Path, size: str, **opening: str) -> str:
 def letters_in_chrome(tmp_path: Path, check: str, width: int = 390) -> str:
     home = DashboardHome(tmp_path)
     home.guardian("River")
-    home.guardian("Stone")
     home.letter(home.project("shop"), "A long letter")
     reading = token_read(home)
     letter = reading["data"]["letters"][0]
@@ -1115,9 +1117,7 @@ def letters_in_chrome(tmp_path: Path, check: str, width: int = 390) -> str:
     letter_id = letter["id"]
     fixture_file = {"address": f"letters/{letter_id}/file", "name": "shop.pdf", "kind": "text", "icon": "txt", "sizeText": "12 B"}
     reading["display"]["letters"] = {
-        "rows": [
-            {"id": f"letter:{letter_id}", "title": "A long letter", "subtitle": "Stone → shop", "mark": "letter", "tags": ["all", "needs"], "state": "new", "revision": "0123456789abcdef"},
-        ],
+        "rows": [{"id": f"letter:{letter_id}", "title": "A long letter", "subtitle": "Stone → shop", "mark": "letter", "tags": ["all", "needs"]}],
         "filters": [{"id": "all", "label": "All", "count": 1}, {"id": "needs", "label": "Needs you", "count": 1}],
     }
     setup = (
@@ -1126,28 +1126,36 @@ def letters_in_chrome(tmp_path: Path, check: str, width: int = 390) -> str:
 const fixture = READING;
 const wholeText = WHOLE_LETTER;
 const files = [FIXTURE_FILE];
-let keep, keepPosts = 0;
-let changeLetterReply;
+let keep, finishKeep, keepPosts = 0;
 localStorage.setItem("legion-dashboard-folds", JSON.stringify({"all|inbox":true}));
-let refusedPath, downloadRequested = false;
+let refusedPath, finishDownload, downloadRequested = false;
+let stallDownload = false;
 const downloaded = [];
-HTMLAnchorElement.prototype.click = function () { downloaded.push(this.download); };
+const fetchFile = window.fetch.bind(window);
+HTMLAnchorElement.prototype.click = function () {
+  downloaded.push({name:this.download, bytes:fetchFile(this.href).then(reply => reply.arrayBuffer())});
+};
+const timeout = AbortSignal.timeout.bind(AbortSignal), schedule = window.setTimeout.bind(window);
+AbortSignal.timeout = ms => timeout(ms === 15000 ? 1000 : ms);
+window.setTimeout = (run, ms, ...args) => schedule(run, ms === 15000 ? 1000 : ms, ...args);
 window.fetch = async (path, options) => {
   if (refusedPath && path.startsWith(refusedPath)) return new Response(null, {status:401});
   if (path.includes("/file?")) {
     if (path.includes("download=true")) {
       downloadRequested = true;
-      return new Response("PDF fixture", {headers:{"Content-Disposition":"attachment; filename=shop.pdf"}});
+      await new Promise(done => { finishDownload = done; });
+      return fetchFile(stallDownload ? "/download-stall" : "/download-slow", options);
     }
     return Response.json({detail:"This file is not readable text."}, {status:415});
   }
   if (path.endsWith("/keep")) {
     if (JSON.parse(options.body).id !== fixture.data.letters[0].id) throw new Error("Wrong letter ID");
+    if (options.signal) throw new Error("Saving a letter uses the regular request timeout");
     keepPosts++;
+    await new Promise(done => { finishKeep = done; });
     keep.saved = true;
-    return Response.json({address:keep.address});
+    return new Response(null, {status:204});
   }
-  if (path.endsWith("/letter/change")) return changeLetterReply(JSON.parse(options.body));
   return Response.json(path.includes("/letter?") ? {text:wholeText, files, keep:keep && {...keep}} :
     path.endsWith("/limits") ? {subscriptions:[]} : fixture);
 };
@@ -1186,9 +1194,39 @@ const openLetter = () => {
 }
 </script>
 """.replace("CHECK", check)
-    page = tmp_path / "letter.html"
-    page.write_text(PAGE.replace("{outside}", "true").replace("<script nonce=", setup + "<script nonce=", 1) + checks, "utf-8")
-    return chrome_page(tmp_path, page, f"{width},844")
+    page = (PAGE.replace("{outside}", "true").replace("<script nonce=", setup + "<script nonce=", 1) + checks).encode()
+
+    class LetterServer(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            if self.path not in ("/download-slow", "/download-stall"):
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.end_headers()
+                self.wfile.write(page)
+                return
+            block = b"PDF fixture\n" * 1024
+            self.send_response(200)
+            self.send_header("Content-Disposition", "attachment; filename=shop.pdf")
+            self.send_header("Content-Length", str(7 * len(block)))
+            self.end_headers()
+            with suppress(ConnectionError):
+                for index in range(7):
+                    if index:
+                        time.sleep(1.5 if self.path == "/download-stall" else 0.25)  # wait-ok: pace the HTTP fixture
+                    self.wfile.write(block)
+                    self.wfile.flush()
+
+        def log_message(self, format: str, *args: object) -> None:
+            pass
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), LetterServer) as server:
+        server_thread = Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05})
+        server_thread.start()
+        try:
+            return chrome_page(tmp_path, f"http://127.0.0.1:{server.server_port}/", f"{width},844")
+        finally:
+            server.shutdown()
+            server_thread.join()
 
 
 @pytest.mark.integration
@@ -1227,15 +1265,20 @@ const preview = $(".list-preview");
 expect(preview.classList.contains("file-preview"), "The letter is outside the shared preview");
 expect(preview.querySelector(".letter-text").compareDocumentPosition(preview.querySelector(".file-button")) & Node.DOCUMENT_POSITION_FOLLOWING, "Files preceded the text");
 expect($(".list-filters").textContent === "All1Needs you1", "Unwanted filters");
+expect(!$(".list-rows").textContent.includes("Only the newest"), "An uncut list showed the limit notice");
+fixture.display.letters.cut = ["needs"];
 preview.scrollTop = 400;
 fixture.data.read_at = new Date(Date.parse(fixture.data.read_at) + 60000).toISOString();
 await read();
 expect($(".list-preview").scrollTop === 400, "Refresh moved the reading place");
+expect($(".list-rows").textContent.includes("Only the newest 100 are shown."), "A cut list hid the limit notice");
 $(".file-button").click();
 await waitFor(() => $(".file-download"));
 expect($(".file-content").textContent === "This file is not readable text.Download", "Download must follow the file problem");
-$(".file-download").click();
-await waitFor(() => downloadRequested && downloaded[0] === "shop.pdf");
+const download = $(".file-download");
+download.click();
+expect(download.disabled && download.textContent === "Downloading…", "Download gave no feedback");
+await waitFor(() => downloadRequested);
 if (!narrow()) {
   $(".list-larger").click();
   expect(document.body.classList.contains("large-view"), "Large view did not open");
@@ -1247,6 +1290,31 @@ if (!narrow()) {
 history.back();
 await waitFor(() => !$(".list-preview") && $(".letter-row button"));
 expect(document.activeElement.dataset.id === opener.dataset.id, "Back lost the Inbox row");
+finishDownload();
+await waitFor(() => downloaded.length || !download.disabled);
+expect(downloaded[0]?.name === "shop.pdf", "The slow download stopped while bytes were still arriving");
+expect((await downloaded[0].bytes).byteLength === 7 * 1024 * 12, "The slow download lost bytes");
+
+openLetter();
+await waitFor(() => $(".file-button"));
+$(".file-button").click();
+await waitFor(() => $(".file-download"));
+const stalled = $(".file-download");
+stallDownload = true;
+finishDownload = null;
+stalled.click();
+await waitFor(() => finishDownload);
+finishDownload();
+await waitFor(() => !stalled.disabled);
+expect(downloaded.length === 1 && $("#notice").textContent.includes("The download timed out. Try again."), "A stalled download did not report the timeout");
+const rows = fixture.display.letters.rows;
+fixture.display.letters = {read_failed:true};
+await read();
+expect($(".letter-text"), "A read failure closed the letter");
+fixture.display.letters = {rows:[...rows].slice(1)};
+fixture.data.letters = [];
+await read();
+expect(!$(".list-preview") && $("#notice").textContent.includes("A long letter"), "A gone letter did not close with its title");
 """
     assert 'data-result="passed"' in letters_in_chrome(tmp_path, check, width)
 
@@ -1278,92 +1346,33 @@ if (narrow()) {
   leaveLarge();
 }
 $(".save-row").click();
+await waitFor(() => finishKeep && $(".save-row").disabled, "Save did not stay pressed while copying");
+expect(getComputedStyle($(".save-row")).opacity !== "1", "The pressed row looks idle");
+$(".save-row").click();
+finishKeep();
 await waitFor(() => $(".save-row b")?.textContent === "Open the artifact", "Saving did not reveal Open");
 expect($(".save-row small").textContent === "Saved with River.", "Wrong saved state");
 keep.saved = false;
 await read();
 await waitFor(() => $(".save-row b")?.textContent === "Save as artifact", "Deleting the artifact did not restore Save");
 $(".save-row").click();
+await waitFor(() => keepPosts === 2);
+finishKeep();
 await waitFor(() => $(".save-row b")?.textContent === "Open the artifact", "Saving again did not reveal Open");
 fixture.display.artifacts = {owner:"guardian:river", rows:[{id:"pack:" + keep.address, title:"A long letter", address:keep.address, tags:["all"], files:[]}],
   filters:[{id:"all", label:"All", count:1}]};
+fixture.token.right = "read";
+await read();
+expect($(".save-row b")?.textContent === "Open the artifact", "A read token cannot see the saved copy");
 $(".save-row").click();
 await waitFor(() => $(".list-preview h2")?.textContent === "A long letter" && !$(".save-row"), "Open did not show the artifact");
 expect(selection === "guardian:river/artifacts", "The link opened the wrong shelf");
 expect(keepPosts === 2, "Opening the artifact wrote again");
-"""
-    assert 'data-result="passed"' in letters_in_chrome(tmp_path, check, width)
-
-
-@pytest.mark.integration
-@pytest.mark.parametrize("width", [390, 1400])
-def test_letter_actions_in_chrome(tmp_path: Path, width: int) -> None:
-    check = """
-const row = fixture.display.letters.rows[0];
-Object.assign(row, {state:"taken", guardian:"river", takenBy:"River"});
-fixture.token.right = "read and answer";
-keep = {address:"guardian:river/artifacts/saved", where:"with River", saved:true};
-const click = (id, detail = 1) => find(id).dispatchEvent(new MouseEvent("click", {bubbles:true, detail}));
-let sent = [], release;
-changeLetterReply = async body => {
-  sent.push(body);
-  expect(body.id === fixture.data.letters[0].id, "Wrong letter");
-  if (body.action === "delete") {
-    expect(body.revision === "2222222222222222", "Delete used an old revision");
-    fixture.display.letters.rows = [];
-    fixture.data.letters = [];
-    throw new TypeError("Reply lost after deletion");
-  }
-  if (body.action === "put_back") {
-    expect(body.revision === "1111111111111111", "Put back used an old revision");
-    Object.assign(row, {state:"new", takenBy:"", revision:"2222222222222222"});
-    return Response.json({detail:"Put back"});
-  }
-  await new Promise(done => { release = done; });
-  Object.assign(row, {state:"taken", takenBy:"Stone", revision:"1111111111111111", guardian:"stone", subtitle:"Stone → Stone"});
-  return Response.json({detail:"Stone has taken this letter. Nothing was changed."}, {status:409});
-};
-openLetter();
-await waitFor(() => find("letter-delete"), "Delete did not appear for the answer token");
-const color = node => getComputedStyle(node).color;
-const danger = color(find("letter-delete"));
-expect(color($(".act-delete svg")) === danger && danger !== color(find("letter-give")), "The Delete row and sign need their own danger colour");
-click("letter-delete");
-expect(document.activeElement === find("letter-keep-it"), "Delete did not focus Keep it");
-expect(color($(".danger-ask > b")) === danger && color(find("letter-delete-final")) === danger &&
-  getComputedStyle($(".danger-ask")).borderLeftColor === danger, "The confirmation is not red");
-expect($(".danger-ask").textContent.includes("Deleting it does not stop River.") &&
-  $(".danger-ask").textContent.includes("Its file goes too. The artifact stays."), "Delete did not explain what happens");
-click("letter-delete-final", 2);
-expect(sent.length === 0 && $(".danger-ask"), "The second click confirmed Delete");
-find("letter-keep-it").dispatchEvent(new KeyboardEvent("keydown", {key:"Escape", bubbles:true}));
-expect(!$(".danger-ask") && document.activeElement === find("letter-delete"), "Escape did not close Delete");
-
-click("letter-delete");
-row.revision = "aaaaaaaaaaaaaaaa";
-navigate();
-await waitFor(() => !$(".danger-ask") && find("letter-give"), "Changing the revision did not close the question");
-click("letter-give");
-expect(!find("letter-give:river"), "Give offered its current Guardian");
-click("letter-give:stone");
-await waitFor(() => release, "Give did not reach the service");
-expect([...document.querySelectorAll(".letter-acts button")].every(button => button.disabled), "Rows stayed active during Give");
-release();
-await waitFor(() => $(".act-result")?.textContent.includes("Stone has taken") && find("letter-put-back"), "A stale Give did not show the new state");
-click("letter-put-back");
-await waitFor(() => $(".act-result")?.textContent === "Put back" && !find("letter-put-back") && find("letter-delete"), "Put back did not show the waiting letter");
-
-fixture.token.right = "read";
-navigate();
-await waitFor(() => $(".letter-foot")?.textContent.includes("This token may only read."), "The read token did not get its note");
-expect(!find("letter-delete") && $(".save-row.kept"), "Read access should only offer the saved artifact");
-fixture.token.right = "read and answer";
-navigate();
-await waitFor(() => find("letter-delete"), "The restored answer right did not bring back Delete");
-click("letter-delete");
-click("letter-delete-final");
-await waitFor(() => !$(".list-preview") && $("#notice").textContent.includes("Legion does not know yet whether this was done."), "The vanished letter and lost reply were not shown");
-expect(selection === "all" && sent.length === 3, "The lost reply did not return to All work after rereading");
+$(narrow() ? "#phone-control" : '[data-id="close-preview"]').click();
+await waitFor(() => $(".save-row b")?.textContent === "Open the artifact", "Closing did not return to the letter");
+keep.saved = false;
+await read();
+await waitFor(() => !$(".save-row"), "A read token still has a row after the artifact was removed");
 """
     assert 'data-result="passed"' in letters_in_chrome(tmp_path, check, width)
 

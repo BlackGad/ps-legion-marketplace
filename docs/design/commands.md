@@ -202,7 +202,7 @@ status report and `action` selects what to do. `context`, `limits` and
 | `goals`, `backlog` | `list` accepts `all`, `show` takes `id`. Both accept `repo`. |
 | `goals_write`, `backlog_write` | `add`, `set`, `move`, `reorder` and, for backlog, `pick_up` take `tags` plus `item`, `repo`, `why`, `target` and `intent` as needed. Move to `done` or `dropped` to finish work. |
 | `activity` | `since` gives the starting tag, with optional `repo`. |
-| `dispatch` | `start` takes `request`. `progress`, `collect` and `close` take `id`. Only `collect` accepts optional `abandon`. |
+| `dispatch` | `start` takes `request`. `link` takes `id` and `task_key`. `progress`, `collect` and `close` take `id`. Only `collect` accepts optional `abandon`. |
 | `inbox` | List waiting, your taken or others’ taken letters, read one letter or save a file. Read what the owner’s topics want. |
 | `inbox_write` | Send to a Guardian or repository, answer, take, finish or put back. Tell the owner’s topics. |
 | `inbox_owner` | List, open, give, put back or delete a letter across Guardians, [as the owner asks](../../plugins/legion/skills/legion-overseer/references/inbox.md#owner-inbox-actions). |
