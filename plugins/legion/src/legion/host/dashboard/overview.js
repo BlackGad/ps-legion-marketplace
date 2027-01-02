@@ -46,56 +46,44 @@ function accountName(parent, name, color) {
   parent.append(name);
 }
 
-function storyParagraphs(parent, story) {
-  const paragraphs = story.trim().split(/\r?\n(?:[ \t]*\r?\n)+/);
-  const [first, ...lines] = paragraphs[0].split(/\r?\n/);
-  const lead = element("p", parent, null, "story-paragraph");
-  element("strong", lead, first);
-  if (lines.length) lead.append("\n" + lines.join("\n"));
-  for (const paragraph of paragraphs.slice(1)) element("p", parent, paragraph, "story-paragraph");
-}
-
-function windowStory(parent, item, prefix, full = false) {
+function windowStory(parent, item, prefix, showProjects = false) {
   const {label, color, storyLine, accountColor, age} = display[item.uid];
-  const box = element("div", parent, null, "window-story");
-  const top = element("div", box, null, "top");
-  const name = guardian(item.guardian);
-  const title = itemTitle(item);
-  const open = opener(top, prefix + item.uid, null, item.uid, "window-title");
-  open.title = name + " · " + title;
-  element("span", open, name, "guardian");
-  open.append(" · " + title);
-  if (!folded && item.account) {
-    const account = element("span", top, "runs on ", "window-account");
-    accountName(account, item.account, accountColor);
-  }
+  const name = guardian(item.guardian), title = itemTitle(item);
+  const story = item.story?.trim() || "";
+  const [first, ...lines] = story.split(/\r?\n/);
+  const rest = lines.join("\n").trim();
+  const box = element("div", parent, null, "window-story opens");
+  const id = prefix + item.uid;
+  const head = rest ? button(box, id, null, null, "story-head opens-head") : element("div", box, null, "story-head opens-head");
+  const text = element("span", head, null, "story-lead");
+  const top = element("span", text, null, "top");
+  const subject = element("span", top, null, "window-title opens-title");
+  subject.title = name + " · " + title;
+  element("span", subject, name, "guardian");
+  subject.append(" · " + title);
   const status = element("span", top, null, "window-status");
   if (item.working != null) element("span", status, label, "pill " + (color === "running" ? "wk" : "sb"));
   element("span", status, age);
-  const related = full ? item.projects.map(project).filter(Boolean) : [];
-  if (related.length) {
-    const projects = element(folded ? "span" : "div", folded ? status : box, null, "window-projects");
-    for (const p of related) button(projects, prefix + item.uid + ":" + p.id, p.name, () => choose(groupId(p)), "project");
+  if (first || storyLine) element("span", text, first || storyLine, "story-first");
+  if (item.account) accountName(element("span", head, null, "window-account"), item.account, accountColor);
+  if (showProjects && item.projects.length) {
+    const projects = element("div", box, null, "window-projects");
+    for (const p of item.projects.map(project).filter(Boolean)) {
+      button(projects, id + ":" + p.id, p.name, () => choose(groupId(p)), "project");
+    }
   }
-  if (folded) {
-    const story = item.story?.trim() || "";
-    const line = story.split(/\r?\n/, 1)[0] || storyLine;
-    const first = line?.length > 140 ? line.slice(0, 139).trimEnd() + "…" : line;
-    const more = story && story !== first;
-    inPlace(open, prefix, expanded => {
-      if (expanded && more) storyParagraphs(box, story);
-      else if (first) element("p", box, first, "story-paragraph");
-      if (more) element("span", box, expanded ? "Show less" : "Read more", "whole-story");
-    });
-    box.onclick = event => { if (!event.target.closest("a,button") && getSelection()?.isCollapsed) open.click(); };
-  } else if (full && item.story) storyParagraphs(box, item.story);
-  else if (storyLine || item.story) {
-    const p = element("p", box, storyLine);
-    if (item.story) opener(p, prefix + item.uid + ":story", "Read the whole story", item.uid, "whole-story");
-  }
+  if (!rest) return;
+  inPlace(head, prefix, expanded => {
+    if (expanded) {
+      const body = element("div", box, null, "opens-body");
+      for (const paragraph of rest.split(/\r?\n(?:[ \t]*\r?\n)+/)) element("p", body, paragraph, "story-paragraph");
+    }
+    element("span", box, expanded ? "Show less" : "Read more", "whole-story");
+  });
+  box.onclick = event => { if (!event.target.closest("a,button") && getSelection()?.isCollapsed) head.click(); };
 }
 
-function nowRows(parent, page, prefix, compact = page?.compact, hideGuardian = false, grouped = false) {
+function nowRows(parent, page, prefix, hideGuardian = false, grouped = false) {
   if (!page?.items?.length || !known) element("small", parent, known ? "No work" : "Not known");
   let workHeading = false;
   for (const id of page?.items || []) {
@@ -106,27 +94,25 @@ function nowRows(parent, page, prefix, compact = page?.compact, hideGuardian = f
       continue;
     }
     const {time, late, accountColor, color, runKind} = display[id];
-    if (folded && grouped && !workHeading) {
+    if (grouped && !workHeading) {
       element("h3", parent, "Work", "now-part");
       workHeading = true;
     }
-    const tile = folded ? element("div", parent, null, "run-inline") : parent;
+    const tile = element("div", parent, null, "run-inline opens");
     const place = item.task_key ? project(item.project)?.id : null;
-    const row = opener(tile, prefix + id, null, id, compact || folded ? "r short" : "r", place);
+    const row = button(tile, prefix + id, null, null, "r short opens-head");
     row.setAttribute("aria-label", [runKindLabel(runKind), itemTitle(item), item.intent, guardian(item.guardian), item.account, time, late].filter(Boolean).join(" · "));
     if (runKind) row.append(runSign(runKind));
     const text = element("span", row, null, "tx");
-    element("b", text, itemTitle(item)).title = itemTitle(item);
-    if (!compact && !folded && item.intent) element("small", text, item.intent).title = item.intent;
+    element("b", text, itemTitle(item), "opens-title").title = itemTitle(item);
+    if (item.intent) element("small", text, item.intent, "run-intent");
     if (!hideGuardian) element("span", row, guardian(item.guardian), "gu");
-    const account = element("span", row, null, "ac");
-    accountName(account, item.account || "", accountColor);
-    const clock = element("span", row, time, "tm " + (late ? "late" : ["danger", "low"].includes(color) ? color : "muted"));
-    if (!folded && !compact && late) element("small", clock, late);
-    if (folded) inPlace(row, prefix, expanded => {
+    accountName(element("span", row, null, "ac"), item.account || "", accountColor);
+    element("span", row, time, "tm " + (late ? "late" : ["danger", "low"].includes(color) ? color : "muted"));
+    inPlace(row, prefix, expanded => {
       if (!expanded) return;
       inlinePlace = place;
-      runPanel(item, tile);
+      runPanel(item, element("div", tile, null, "opens-body"));
     });
   }
 }
@@ -134,48 +120,46 @@ function nowRows(parent, page, prefix, compact = page?.compact, hideGuardian = f
 function nowSection(parent, page, focused = false) {
   const running = page?.running ? page.running + " running" : "";
   const first = !!running && (focused || selection === "all");
-  const fold = focused && !folded ? parent : folding(parent, "now", "Now", running || (known ? page?.items?.length || "quiet" : "?"), running ? "running" : "muted", first);
+  const fold = folding(parent, "now", "Now", running || (known ? page?.items?.length || "quiet" : "?"), running ? "running" : "muted", first);
   const card = element("section", fold, null, focused ? "guardian-now" : undefined);
-  const heading = element("h2", card, "Now");
-  if (running) element("span", heading, running);
+  sectionHeading(card, "Now", running || null);
   return card;
 }
 
-function nowGroups(parent, groups, compact, focused = false) {
-  for (const {id, name, roadmap, now = {}} of groups) {
+function nowGroups(parent, groups, focused = false) {
+  const first = folded ? null : groups.find(group => group.now?.running);
+  for (const group of groups) {
+    const {id = "", name, now = {}} = group;
     const key = focused ? "group:" + id.replace(/^project:/, "") : id || "none";
-    if (folded) {
-      const card = element("div", parent, null, "now-inline");
-      const cardId = "card:" + (focused && id.startsWith("project:") ? id.slice(8) : key);
-      const head = button(card, cardId, null, null, "now-title");
-      const line = element("span", head, null, "split");
-      element("b", line, name);
-      const late = now.items?.filter(id => display[id]?.late).length;
-      const count = element("small", line);
-      if (late) element("span", count, late + " late !", "low");
-      count.append(!known ? "Not known" : now.running ? now.running + " running" : "nothing running");
-      inPlace(head, "now-projects", expanded => {
-        if (!expanded) {
-          const preview = now.items?.map(id => {
-            const item = workById.get(id);
-            return display[id]?.storyLine || (item && (focused ? itemTitle(item) : item.intent));
-          }).find(Boolean);
-          if (preview) element("small", head, preview, "project-line");
-          return;
-        }
-        nowRows(card, now, key + "/", compact, focused, true);
-        if (id) button(card, "open:" + id, "Open " + name, () => choose(id), "overview-link");
-      });
-      continue;
-    }
-    const value = now.running ? now.running + " running" : known ? now.items?.length || "quiet" : "?";
-    const place = focused ? folding(parent, key, name, value, now.running ? "running" : "muted", !!now.running) : parent;
-    const card = element(focused ? "section" : "div", place, null, "pr");
-    const title = element("h3", card);
-    if (id) button(title, "card:" + (focused ? id.slice("project:".length) : id), name, () => choose(id));
-    else title.textContent = name;
-    if (roadmap) element("small", card, roadmap);
-    nowRows(card, now, key + "/", compact, focused);
+    const card = element("div", parent, null, "now-inline opens");
+    const cardId = "card:" + (focused && id.startsWith("project:") ? id.slice(8) : key);
+    const head = button(card, cardId, null, null, "now-title opens-head");
+    const line = element("span", head, null, "split");
+    element("b", line, name, "opens-title " + (id.startsWith("guardian:") ? "guardian" : "project"));
+    const late = now.items?.filter(id => display[id]?.late).length;
+    const amount = element("small", line);
+    if (late) element("span", amount, late + " late !", "low");
+    amount.append(!known ? "Not known" : now.running ? now.running + " running" : "nothing running");
+    inPlace(head, "now-projects", expanded => {
+      if (!expanded) {
+        const story = now.items?.map(id => display[id]?.storyLine).find(Boolean);
+        const preview = story || now.items?.map(id => {
+          const item = workById.get(id);
+          return item && (focused ? itemTitle(item) : item.intent);
+        }).find(Boolean);
+        if (preview) element("small", head, preview, "project-line" + (story && !focused ? "" : " phone-project-line"));
+        return;
+      }
+      const body = element("div", card, null, "opens-body now-group-body");
+      const hasStory = now.items?.some(id => workById.get(id)?.session);
+      nowRows(body, now, key + "/", focused, true);
+      if (hasStory) body.classList.add("with-story");
+      if (id) {
+        const link = button(body, "open:" + id, null, () => choose(id), "overview-link overview-away");
+        element("span", link, "Open " + name);
+        element("i", link, "›").setAttribute("aria-hidden", "true");
+      }
+    }, group === first);
   }
 }
 
@@ -185,114 +169,64 @@ function timeline(parent, label, value, stage, color = stage === "past" ? "done"
   return row;
 }
 
-function workPanel(item) {
-  if (!item.session) return runPanel(item);
-
-  title("Conversation", itemTitle(item));
-  if (item.intent) element("div", details, item.intent, "reason");
-  const {label, color, storyAge, reasons = []} = display[item.uid];
-  element("div", details, label, color);
-  if (item.story) {
-    element("div", details, "Story · " + (storyAge || ""), "label");
-    storyParagraphs(element("div", details, null, "conversation-story"), item.story);
-  }
-  for (const reason of reasons) {
-    const group = element("div", details, null, "conversation-reason");
-    element("div", group, reason.title, reason.color);
-    for (const text of reason.items || []) element("div", group, text, "reason");
-  }
-  const facts = element("div", details, null, "facts");
-  const who = element("div", facts);
-  element("small", who, "Guardian", "muted");
-  element("span", who, guardian(item.guardian), "guardian");
-  const account = element("div", facts);
-  element("small", account, "Account", "muted");
-  account.append(item.account);
-  element("div", details, "Last activity · " + date(item.last_activity), "label");
-  element("div", details, item.projects.map(path => project(path)?.name || path).join(", ") || "No project", "project");
-}
-
-function runPanel(item, parent = details) {
-  const {runKind, badge, badgeColor, model, effort, elapsed, belongsTo, taskLabel, taskMilestone} = display[item.uid];
-  const name = itemTitle(item);
-  const inline = parent !== details;
-  if (!inline) addresses.at(-1).title = name;
+function runPanel(item, parent) {
+  const {runKind, badge, badgeColor, model, effort, elapsed, lateBy, taskLabel, taskMilestone} = display[item.uid];
   const panel = element("div", parent, null, "new");
   const head = element("div", panel, null, "task-head");
   const kind = element("span", head);
   if (runKind) kind.append(runSign(runKind));
   kind.append(runKindLabel(runKind));
-  element("span", head, item.account, "model");
+  element("span", head, item.account, "model run-account");
   const modelLabel = element("span", head, model, "model");
   if (effort) {
-    modelLabel.append(inline ? " " : ", ");
+    modelLabel.append(" ");
     element("span", modelLabel, effort, "level");
   }
-  if (!inline) {
-    element("span", head, badge, "pill " + badgeColor);
-    element("h3", panel, name).id = "title";
-  }
+  const guardianName = guardian(item.guardian);
+  const by = element("span", head, "given by ", "run-given-by");
+  element("span", by, guardianName, "guardian");
   if (item.intent) element("p", panel, item.intent, "purpose");
 
   const life = element("div", panel, null, "part");
   const running = active(item);
   const expected = item.expected_minutes;
   const role = item.state === "overdue" ? "low" : "running";
-  if (!folded) {
-    const summary = split(life, "Progress");
-    const estimate = expected ? expected + " expected" : "No estimate";
-    if (item.ended) element("span", summary, "Took " + elapsed + " min · " + estimate, "muted");
-    else if (running) {
-      const total = element("span", summary, null, "muted");
-      element("b", total, elapsed + " min" + (role === "low" ? " !" : ""), role);
-      total.append((expected ? " of " : " · ") + estimate);
-    }
-  }
-  if (running && !item.ended) progress(life, elapsed, expected, role);
-  const line = element("ol", life);
-  if (!inline || item.requested !== item.started) timeline(line, "Given to " + item.account, date(item.requested), "past");
+  if (running && !item.ended && expected) progress(life, elapsed, expected, role);
+  if (item.ended && item.started) element("p", life, "Took " + elapsed + " min", "run-elapsed");
+  const line = element("ol", life, null, "run-steps");
+  if (item.requested !== item.started) timeline(line, "Given to " + item.account, date(item.requested), "past").classList.add("run-given-step");
   if (item.started || item.ended || running) {
     timeline(line, running ? (item.started ? "Running since" : "Starting") : "Started",
       item.started ? date(item.started) : "Not started", running ? "current" : item.started ? "past" : "", running ? role : item.started ? "done" : "muted");
   }
-  const guardianName = guardian(item.guardian);
   if (item.ended) {
     timeline(line, badge, date(item.ended), "past", badgeColor).className = "past " + badgeColor;
     if (item.started) timeline(line, guardianName + " reads the result", "next", "");
   } else if (running && expected) {
     timeline(line, "Expected end", date(Date.parse(item.started || item.requested) + expected * 60000), "");
   }
+  if (lateBy) timeline(line, "Late by", lateBy + " min", "current", "low").classList.add("run-late-step");
 
-  if (!inline) {
-    const facts = element("div", panel, null, "facts");
-    const who = element("div", facts);
-    element("small", who, "Guardian", "muted");
-    element("span", who, guardianName, "guardian");
-    const belongs = element("div", facts);
-    element("small", belongs, "Belongs to", "muted");
-    belongs.append(belongsTo);
-  }
   if (taskMilestone) {
     const part = element("div", panel, null, "part");
-    const roadmap = data.project.roadmap;
+    const roadmap = data.project?.roadmap;
     const [goalId] = taskMilestone.slice("milestone:".length).split("/");
-    const goal = roadmap.goals.find(item => item.id === goalId);
-    const milestone = (goal ? goal.milestones : roadmap.milestones)?.find(item => milestoneKey(item) === taskMilestone);
-    if (inline && milestone) {
+    const goal = roadmap?.goals?.find(item => item.id === goalId);
+    const milestone = (goal ? goal.milestones : roadmap?.milestones)?.find(item => milestoneKey(item) === taskMilestone);
+    if (milestone) {
       const link = opener(part, taskMilestone, null, taskMilestone, "overview-link milestone-link", data.project.id + "/goals/" + taskMilestone);
       const facts = split(link, "Milestone", taskLabel.replace(milestone.title + " · ", ""), "muted");
       facts.classList.add("milestone-kind");
       element("b", link, milestone.title);
-    } else {
-      element("div", part, taskLabel, "label");
-      description(part, milestone?.description);
-      for (const task of milestone?.tasks || []) taskRow(part, task, item.task_key.split("/")[1]);
-    }
+    } else element("div", part, taskLabel, "label");
   }
-  if (inline || !item.task_key) return;
+
+  if (!item.task_key) return;
   const others = work.filter(other => other !== item && other.project === item.project && other.task_key === item.task_key);
-  if (others.length) element("div", panel, "Other runs for this task", "label");
-  for (const other of others) workCard(element("div", panel, null, "tile"), other);
+  if (!others.length) return;
+  const related = element("div", panel, null, "related-runs");
+  element("h4", related, "Other runs for this task");
+  for (const other of others) split(related, itemTitle(other), display[other.uid].label, display[other.uid].color);
 }
 
 const sendingAnswers = new Set(), replacedAnswers = new Map(), changedAnswers = new Set();
@@ -581,7 +515,7 @@ function focusView(group) {
           notes:[{text:box.badge?.text}].filter(note => note.text),
         }] : [];
         overviewWorkList(right, "milestone", "Milestones in work", milestones);
-        const goals = projectDetails.goals_page.rows.filter(row => row.id.startsWith("goal:") && row.mark === "work");
+        const goals = (projectDetails.goals_page.rows || []).filter(row => row.id.startsWith("goal:") && row.mark === "work");
         overviewWorkList(view, "goals", "Goals in work", goals.map(row => {
           const tally = /^\d+ of \d+/.test(row.tally) ? row.tally + " done" : row.tally;
           const note = [row.value === "Waiting" && "waiting", tally].filter(Boolean).join(" · ");
@@ -627,9 +561,9 @@ function focusView(group) {
     const groups = [...data.projects, null].flatMap(p => {
       const rows = runs.filter(item => inProject(item, p));
       if (!rows.length) return [];
-      return [{id:p ? groupId(p) : "", name:p?.name || "No project", roadmap:p && heading(p), now:{items:rows.map(item => item.uid), running:rows.filter(active).length}}];
+      return [{id:p ? groupId(p) : "", name:p?.name || "No project", now:{items:rows.map(item => item.uid), running:rows.filter(active).length}}];
     });
-    nowGroups(now, groups, guardianNow?.compact || false, true);
+    nowGroups(now, groups, true);
     if (!runs.length) element("small", now, known ? "No work" : "Not known");
     accountsAtWork(right, (overview?.accounts || []).filter(entry => entry.guardian === group.id), true);
   }
@@ -832,7 +766,7 @@ function allWork(accountsScroll) {
   const {left, right} = columns();
   if (!folded && (!data.letters || data.letters.length)) inboxSection(left);
   const now = nowSection(left, overview?.now);
-  nowGroups(now, overview?.[by] || [], overview?.now?.compact || false);
+  nowGroups(now, overview?.[by] || []);
   if (!known || !work.length) element("small", now, known ? "Nothing is running." : "Not known");
   if (by === "project" && !data.projects.length) element("small", now, "No projects yet. A project appears when a Guardian has read its whole context or works on it.");
   const accountSection = accountsAtWork(right, overview?.accounts || []);

@@ -29,15 +29,14 @@ function keepInlineTitle(node, top) {
   } else if (inlineScroll !== undefined) inlineScroll = main.scrollTop;
 }
 
-function inPlace(node, list, render) {
+function inPlace(node, list, render, openByDefault = false) {
   const key = selection + "|" + list;
   const id = node.dataset.id;
-  const open = inlineItems.get(key) === id;
+  const open = inlineItems.has(key) ? inlineItems.get(key) === id : openByDefault;
   node.setAttribute("aria-expanded", String(open));
   node.onclick = () => {
     const top = node.getBoundingClientRect().top, before = readPlace();
-    if (open) inlineItems.delete(key);
-    else inlineItems.set(key, id);
+    inlineItems.set(key, open ? null : id);
     clearInlineSpace();
     draw();
     const kept = find(id);
@@ -264,10 +263,6 @@ function detailFor(address) {
   const splitAt = id.indexOf(":");
   const kind = splitAt < 0 ? id : id.slice(0, splitAt), key = id.slice(splitAt + 1);
   const group = currentOwner();
-  if (kind === "run" || kind === "chat") {
-    const item = workById.get(id);
-    return item ? () => workPanel(item) : known ? null : undefined;
-  }
   if (kind === "letter") return address.letter ? () => letterPanel(address) : null;
   if (kind === "account") {
     const [guardianId, tool, ...name] = key.split(":");

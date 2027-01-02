@@ -148,7 +148,7 @@ class Now:
         return self.running >= 10
 
     def browser(self) -> dict[str, JsonValue]:
-        return {"items": [work_id(item) for item in [*self.windows, *self.runs]], "running": self.running, "compact": self.compact}
+        return {"items": [work_id(item) for item in [*self.windows, *self.runs]], "running": self.running}
 
 
 def browser_work(data: Dashboard) -> dict[str, JsonValue]:
@@ -171,13 +171,13 @@ def browser_work(data: Dashboard) -> dict[str, JsonValue]:
             "elapsed": duration(run, data.read_at),
             "time": plain_label(cells.now_time(run, show_kind=False)),
             "late": LATE if run.state == "overdue" else "",
+            "lateBy": duration(run, data.read_at) - run.expected_minutes if run.state == "overdue" and run.expected_minutes else None,
             "accountColor": cells.account(run).tool_color,
         }
         if not _kind_in_state(run):
             kind = _KINDS[run.kind]
             labels.update(kindNote=kind.text, kindColor=kind.role)
         label, milestone = _task_detail(data, run.task_key, projects.get(run.project) if run.project else None)
-        labels["belongsTo"] = _belongs_to(run, label, milestone)
         if run.task_key:
             labels["taskLabel"] = label.text
         if milestone:
@@ -199,8 +199,6 @@ def browser_work(data: Dashboard) -> dict[str, JsonValue]:
                 "age": cells.chat_age(chat),
                 "storyLine": cells.story_line(chat),
                 "accountColor": cells.account(chat).tool_color,
-                "storyAge": age_text(chat.story_at, data.read_at) if chat.story_at else "",
-                "reasons": [{"title": title.text, "color": title.role, "items": [*items]} for title, items in cells.reasons(chat)],
             }
             display[f"chat:{chat.session}:{chat.id}"] = fields
     return display

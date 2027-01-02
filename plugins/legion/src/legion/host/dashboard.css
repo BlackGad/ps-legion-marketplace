@@ -606,21 +606,18 @@ main .list-preview .goal-pack { display:grid; grid-template-columns:16px minmax(
 .overview .ch { color:#F5A524;font-size:20px }
 .overview .calm { color:#6E7F93;margin:0 0 22px }
 .overview .cols { display:grid;grid-template-columns:minmax(0,5fr) minmax(0,3fr);gap:44px;align-items:start }
-.overview .window-story { border:1px solid #24364B; border-radius:10px; padding:14px 18px; margin-bottom:12px }
 .overview .window-story .top { display:flex; flex-wrap:wrap; align-items:center; gap:4px 10px; color:var(--muted); font-size:13px }
 .overview .window-title { width:auto; font-weight:600; font-size:15px; color:var(--text) }
 .overview .window-status { display:flex; align-items:center; gap:10px; margin-left:auto }
 .overview .window-account i { display:inline-block; width:7px; height:7px; border-radius:50%; margin-right:6px }
 .overview .pill.sb { background:#8C9BAE26; color:#C3CEDB }
 .overview .pill.wk { background:#00CADD26; color:#00CADD }
-.overview .window-story p:not(.story-paragraph) { font-size:16px; margin:8px 0 0 }
 .overview .r { display:grid;grid-template-columns:18px minmax(0,1fr) minmax(0,170px) minmax(0,130px) minmax(0,130px);gap:12px;align-items:center }
 .overview .r b { font-weight:600 }
 .overview .r .run-kind-sign { width:17px; height:17px; margin:0 }
 .overview .ac i { display:inline-block;width:7px;height:7px;border-radius:50%;margin-right:6px }
 .overview .tm { text-align:right;font-size:13px;white-space:nowrap }
 .overview .late { color:#A89878 }
-.overview .late small { color:#A89878;font-size:12px }
 .overview ul { list-style:none;margin:14px 0 8px;padding:0 }
 .overview .goal { border-top:1px solid #24364B;margin-top:30px;padding-top:20px }
 .overview .line { display:grid;grid-template-columns:repeat(3,1fr);margin-top:16px }
@@ -681,9 +678,6 @@ main .list-preview .goal-pack { display:grid; grid-template-columns:16px minmax(
   .overview .line .m::before { top:5px }
 }
 
-.overview .pr:not(:last-child) { margin-bottom:30px }
-.overview .pr h3 { color:#E8EEF6 }
-.overview .pr .window-story { margin-top:12px }
 .guardian-overview .windows + .guardian-now { margin-top:26px }
 .guardian-overview .r { grid-template-columns:18px minmax(0,1fr) 140px 130px }
 @media (min-width:701px) {
@@ -781,7 +775,7 @@ main .list-preview .goal-pack { display:grid; grid-template-columns:16px minmax(
   .overview .window-story .story-paragraph strong { color:inherit; font-size:inherit; font-weight:inherit }
   .overview .whole-story { display:flex; align-items:center; gap:8px; margin:8px 0 0; padding:0; color:#C3CEDB; font-size:14px; font-weight:600 }
   .overview .whole-story::after { content:"" / ""; width:6px; height:6px; border:solid var(--muted); border-width:0 2px 2px 0; transform:translateY(-2px) rotate(45deg) }
-  .window-story:has(.window-title[aria-expanded="true"]) .whole-story::after { transform:translateY(2px) rotate(225deg) }
+  .window-story:has(.story-head[aria-expanded="true"]) .whole-story::after { transform:translateY(2px) rotate(225deg) }
   .overview .run-inline { margin:0 -12px; padding:0 12px; border-radius:10px }
   .overview .run-inline:has(> [aria-expanded="true"]) { background:#142338 }
   .overview .run-inline > .r { margin:0; width:100%; padding:8px 0; column-gap:10px }
@@ -913,6 +907,11 @@ dialog .why { font-size:15px; line-height:1.55; margin:12px 0 0; white-space:pre
 }
 
 /* Overview pages */
+.overview .story-lead, .overview .run-inline .tx { flex:1; min-width:0 }
+.overview .story-first, .overview .project-line { display:block; color:var(--muted); overflow-wrap:anywhere }
+.overview .story-paragraph { white-space:pre-wrap }
+.overview .overview-away { display:flex; justify-content:space-between; align-items:center; color:var(--hint); font-weight:600 }
+.overview .overview-away i { font-size:20px; font-style:normal; line-height:1 }
 @media (min-width:701px) {
   .overview .ask {
     --row-line:#3D3015; --open-row-surface:#2A2315; --open-row-hover:#231D13;
@@ -929,11 +928,46 @@ dialog .why { font-size:15px; line-height:1.55; margin:12px 0 0; white-space:pre
   .overview .need-body .answers button { width:auto; margin:0; padding:7px 16px; border:0; background:#3A3120; color:var(--text) }
   .overview .need-body .answers button.first { background:var(--owner); color:#14100A }
   .overview .cols > div > .inbox-section + section { margin-top:30px }
+  .overview .now-title { display:block; position:relative; padding-right:140px }
+  .overview .now-title b { font-size:17px }
+  .overview .now-title .split > small { position:absolute; right:12px; top:12px }
+  .overview .now-title small > .low { display:inline; padding-right:10px }
+  .overview .phone-project-line, .overview .whole-story, .overview .run-given-step, .overview .now-group-body:not(.with-story) > .now-part { display:none }
+  .overview .now-part { font-size:13px; color:var(--muted); margin:16px 0 2px }
+  .overview .now-inline > .opens-body { padding-bottom:2px }
+  .overview .now-inline .opens { margin-inline:-6px; --open-row-inset:6px; --open-row-surface:#17273A; --open-row-hover:#132132 }
+  .overview .window-story:has(button.story-head) { cursor:pointer }
+  .overview .window-story .top, .overview .window-status { margin:0; justify-content:flex-start }
+  .overview .window-story .story-first { margin-top:3px; font-size:14px }
+  .overview .window-projects { padding:0 var(--open-row-inset) 6px }
+  .overview .run-inline > .r { padding:9px var(--open-row-inset) }
+  .overview .run-inline .ac, .overview .window-account { display:inline-flex; align-items:center; flex:none; width:96px; color:var(--heading) }
+  .overview .run-inline .gu { display:none }
+  .overview .run-inline .tm { flex:0 0 64px }
+  .overview .run-inline .purpose, .overview .run-inline .run-account { display:none }
+  .overview .run-inline .task-head { display:flex; gap:8px; flex-wrap:wrap; padding:0; color:var(--detail); font-size:13px }
+  .overview .run-inline .task-head > span + span::before { content:"· "; color:var(--quiet) }
+  .overview .run-inline .new { padding:0 }
+  .overview .run-inline .new .part { padding:0; border:0 }
+  .overview .run-inline .bar { max-width:520px }
+  .overview .run-steps { display:flex; flex-wrap:wrap; gap:12px 34px; margin:12px 0 0; padding:0; list-style:none }
+  .overview .run-steps .split { display:block }
+  .overview .run-steps .split > :first-child { display:block; font-size:13px; color:var(--muted) }
+  .overview .run-late-step .split > :is(:first-child,.state) { color:#D9B26A }
+  .overview .overview-away { width:100%; margin:14px 0 0; padding:9px 6px; border-top:1px solid #2F4A6B; border-radius:0 0 8px 8px }
+  .overview .related-runs { margin-top:14px }
+  .overview .related-runs h4 { margin:0 0 4px; color:var(--muted) }
 }
 @media (max-width:700px) {
   .overview .overview-side { display:none }
   .overview .need-title b { font-weight:inherit }
   .overview .letter-row .need-title b { font-weight:700 }
+  .overview :is(.window-account,.run-intent,.run-given-by,.run-late-step,.run-elapsed,.related-runs,.overview-away i) { display:none }
+  .overview .story-head { display:block; width:100%; margin:0; padding:0 }
+  .overview .story-first { margin-top:8px; font-size:14px; color:var(--heading) }
+  .overview .window-story:not(:has(button.story-head)) { cursor:default }
+  .overview .window-projects { margin-top:2px }
+  .overview .now-inline .now-group-body { padding:0 }
 }
 
 /* Lists */

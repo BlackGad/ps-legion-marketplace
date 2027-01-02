@@ -575,12 +575,12 @@ process.on("exit", () => {
     .map(node => [node.parentElement.dataset.id, String(node.textContent), node.className]);
   drawn.folds = made.slice(navStart).filter(node => node.tag === "summary").map(node => [node.dataset.id, node.parentElement.className, node.parentElement.open,
     [node, ...made.filter(child => child.parentElement === node)].map(part => part.textContent).filter(text => typeof text !== "function").join(" ")]);
-  drawn.windowTitles = made.filter(node => node.className === "window-title").map(node => node.title);
+  drawn.windowTitles = made.filter(node => node.className === "window-title opens-title").map(node => node.title);
   drawn.needsHeading = made.filter(node => node.parentElement?.tag === "h2" && node.parentElement.parentElement?.className === "ask").map(node => [node.dataset.id ?? null, String(node.textContent)]);
   const inDay = day => [...made.filter(node => within(node, day)).map(node => node.textContent), ...said.filter(([node]) => within(node, day)).map(([, text]) => text)];
-  drawn.windowProjects = made.filter(node => node.className === "window-projects").map(group => made.filter(node => node.parentElement === group).map(node => node.textContent));
-  drawn.workerRows = made.filter(node => node.className === "at-row").map(row => inDay(row).filter(text => typeof text === "string" || typeof text === "number"));
-  drawn.overseers = made.filter(node => node.className === "at-own").map(row => inDay(row).filter(text => typeof text === "string"));
+  drawn.windowProjects = made.slice(shown).filter(node => node.className === "window-projects").map(group => made.filter(node => node.parentElement === group).map(node => node.textContent));
+  drawn.workerRows = made.slice(shown).filter(node => node.className === "at-row").map(row => inDay(row).filter(text => typeof text === "string" || typeof text === "number"));
+  drawn.overseers = made.slice(shown).filter(node => node.className === "at-own").map(row => inDay(row).filter(text => typeof text === "string"));
   drawn.days = made.filter(node => typeof node.dataset.day === "string").map(day => inDay(day).filter(text => typeof text === "string"));
   drawn.released = released;
   drawn.signIn = signNodes["#signin"].hidden ? null : signNodes["#sign-error"].textContent;
@@ -604,7 +604,7 @@ process.on("exit", () => {
     tag:node.tag, src:node.src, controls:node.controls === true, autoplay:node.autoplay === true, attributes:node.attributes,
   }));
   drawn.textNodes = textNodes;
-  drawn.inlineNodes = made.slice(shown).filter(node => within(node, shell)).map(node => [node.tag, node.className ?? "", node.textContent]);
+  drawn.inlineNodes = made.slice(shown).filter(node => within(node, shell)).map(node => [node.tag, typeof node.className === "string" ? node.className : "", node.textContent]);
   const preview = shell.querySelector(".list-preview");
   drawn.preview = preview ? made.find(node => node.parentElement === preview && node.tag === "h2")?.textContent : null;
   drawn.largeLabel = made.findLast(node => node.dataset.id === "large-view" && within(node, shell))?.attributes["aria-label"] ?? null;
@@ -1674,21 +1674,42 @@ def test_phone_now_opens_one_project_and_restores_it_after_refresh_and_resize(tm
     steps = [("open", shop_id), ("resize", 1400), ("resize", 390), ("open", blog_id), ("refresh", after), ("open", blog_id)]
     result = opened(tmp_path, stored=json.dumps({"key": "k", "selection": "all", "by": "project"}), answer=before, viewport=390, findSteps=steps)["findResults"]
     assert [step["selection"] for step in result] == ["all"] * len(steps)
-    assert [step["inlineOpen"] for step in result] == [[shop_id], [], [shop_id], [blog_id], [blog_id], []]
+    assert [step["inlineOpen"] for step in result] == [[shop_id], [shop_id], [shop_id], [blog_id], [blog_id], []]
     assert not any(step["opened"] for step in result)
 
 
 @pytest.mark.integration
-def test_phone_story_and_task_share_the_project_overview_list(tmp_path: Path) -> None:
-    home = drawn_home(tmp_path)
-    shop = repo_key(tmp_path / "shop")
-    reading = browser_read(home, shop)
-    now = next(project["now"] for project in reading["display"]["overview"]["project"] if project["id"] == f"project:{shop}")
-    [story] = [key for key in now["items"] if key.startswith("chat:")]
-    story, task = f"now/{story}", "now/run:card-form-1"
+def test_desktop_now_opens_first_running_project_and_keeps_it_closed(tmp_path: Path) -> None:
+    home = DashboardHome(tmp_path)
+    shop = home.project("shop")
+    home.run("checkout-1", "river", shop, "Checkout")
+    key = f"project:{repo_key(shop)}"
+    reading = browser_read(home)
+    run = f"{key}/run:checkout-1"
     result = opened(
         tmp_path,
-        stored=json.dumps({"key": "k", "selection": f"project:{shop}"}),
+        stored=json.dumps({"key": "k", "by": "project", "selection": "all"}),
+        answer=reading,
+        findSteps=[("open", run), ("open", "card:" + key), ("refresh", reading), ("open", "card:" + key)],
+    )
+    assert [step["inlineOpen"] for step in result["findResults"]] == [["card:" + key, run], [], [], ["card:" + key, run]]
+    assert all(step["selection"] == "all" and step["opened"] is None for step in result["findResults"])
+
+
+@pytest.mark.integration
+def test_phone_story_and_task_share_the_project_overview_list(tmp_path: Path) -> None:
+    home = DashboardHome(tmp_path)
+    home.guardian("River")
+    shop = home.project("shop")
+    launch = home.launch("river", "Payment page", shop)
+    publish_launch(home.home, replace(launch, story="First line.\nSecond line.", story_at=time.time()))
+    home.run("card-form-1", "river", shop, "Build the card form")
+    key = repo_key(shop)
+    reading = browser_read(home, key)
+    story, task = f"now/chat:{launch.session_id}:{launch.conversation_id}", "now/run:card-form-1"
+    result = opened(
+        tmp_path,
+        stored=json.dumps({"key": "k", "selection": f"project:{key}"}),
         answer=reading,
         viewport=390,
         findSteps=[("open", story), ("open", task), ("open", task)],
@@ -2126,7 +2147,7 @@ def test_a_finished_goal_closes_only_its_panel(tmp_path: Path, keep_project: boo
 
 @pytest.mark.integration
 @pytest.mark.parametrize("close", [False, True])
-def test_a_project_run_panel_reads_its_milestone_while_open(tmp_path: Path, close: bool) -> None:
+def test_a_project_run_reads_its_milestone_while_open(tmp_path: Path, close: bool) -> None:
     place = DashboardHome(tmp_path)
     shop = place.project("shop", "Spring shop", "Payment")
     folder = shop / f".legion/state/goals/{GOAL}/milestones/{MILESTONE}"
@@ -2144,8 +2165,7 @@ def test_a_project_run_panel_reads_its_milestone_while_open(tmp_path: Path, clos
         stored=json.dumps({"key": "k", "by": "project", "selection": "all"}),
         answer=before,
         detailAnswer=late,
-        click=(f"project:{key}/run:form",),
-        close=close,
+        click=(f"project:{key}/run:form",) * (2 if close else 1),
     )
     assert ["/dashboard/view?place=" + key, "Bearer k"] in result["requests"]
     if close:
@@ -2153,11 +2173,9 @@ def test_a_project_run_panel_reads_its_milestone_while_open(tmp_path: Path, clos
         assert result["opened"] is None
     else:
         assert late["display"]["work"]["run:form"]["taskMilestone"] == f"milestone:{GOAL}/{MILESTONE}"
-        assert description in result["texts"]
-        assert result["detailTitle"] == "Build the form"
-        nodes = result["detailNodes"]
-        assert nodes.index(["p", "purpose", "Customers need it."]) < nodes.index(["span", "", "Progress"])
-        assert nodes.index(["span", "", "Progress"]) < nodes.index(["small", "muted", "Belongs to"])
+        assert ["b", "", "Payment"] in result["inlineNodes"]
+        assert ["p", "purpose", "Customers need it."] in result["inlineNodes"]
+        assert result["detailTitle"] is None
 
 
 @pytest.mark.integration
@@ -2184,16 +2202,16 @@ def test_run_detail_shows_model_and_the_lifecycle_for_its_state(tmp_path: Path, 
     key = repo_key(shop)
     result = opened(
         tmp_path,
-        stored=json.dumps({"key": "k", "by": "project", "selection": "all"}),
-        answer=browser_read(place),
-        click=(f"project:{key}/run:form",),
+        stored=json.dumps({"key": "k", "by": "project", "selection": f"project:{key}"}),
+        answer=browser_read(place, key),
+        click=("now/run:form",),
     )
-    nodes = result["detailNodes"]
+    nodes = result["inlineNodes"]
     assert ["span", "model", options.get("model", "Default of the account")] in nodes
     effort = options.get("effort")
     assert [text for _, style, text in nodes if style == "level"] == ([effort] if effort else [])
-    assert (["span", ", "] in result["textNodes"]) is bool(effort)
-    assert ["span", f"pill {color}", badge] in nodes
+    assert (["span", "", badge] in nodes) is ended
+    assert (["span", "", "Late by"] in nodes) is (badge == "Overdue !")
     assert any(style == f"bar {color}" for _, style, _ in nodes) is active
     assert (["span", "", "Expected end"] in nodes) is active
     assert (["span", "", "River reads the result"] in nodes) is (ended and started)
@@ -2569,7 +2587,8 @@ def test_the_browser_draws_now_as_story_windows_and_runs(tmp_path: Path, monkeyp
     texts = result["texts"]
     assert result["status"] == ""
     assert result["windowTitles"] == ["River · Requests"]
-    assert texts.index("First.") < texts.index("Read the whole story") < texts.index("Test cards")
+    assert texts.index("First.") < texts.index("Test cards")
+    assert "Second." not in texts
     assert "First.\nSecond." not in texts
     assert "Free" not in texts
 
@@ -2586,8 +2605,9 @@ def test_an_open_conversation_shows_three_story_paragraphs(tmp_path: Path) -> No
     chat = f"chat:{launch.session_id}:{launch.conversation_id}"
     result = opened(tmp_path, stored=json.dumps({"key": "k", "selection": selection}), answer=browser_read(place, selection), click=(f"window/{chat}",))
 
-    assert result["detailTitle"] == "Requests"
-    assert result["storyParagraphs"] == [[section, paragraph] for section in ("window-story", "conversation-story") for paragraph in paragraphs]
+    assert result["detailTitle"] is None
+    assert result["storyParagraphs"] == [["opens-body", paragraph] for paragraph in paragraphs[1:]]
+    assert ["span", "story-first", paragraphs[0]] in result["inlineNodes"]
     detail = boxes(place, selection)[f"window:{chat}"].rows[0].detail
     assert detail is not None
     lines = [line.strip() for line in drawn_view(detail).splitlines()]
@@ -2611,16 +2631,13 @@ def two_stories(tmp_path: Path, *, apart: float = 60) -> tuple[DashboardHome, st
 
 
 @pytest.mark.integration
-def test_the_window_details_keep_its_story_when_now_shows_a_newer_one(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_single_line_stories_have_no_open_button(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("PATH", str(tmp_path))
-    _, kept, uids, readings = two_stories(tmp_path)
-
-    result = opened(tmp_path, stored=kept, click=(f"now/{uids[0]}",), **readings)
-
-    assert "Told later." in result["texts"]
-    assert result["detailTitle"] == "Requests"
-    assert "Told first." in result["texts"]
-    assert (result["opened"], result["notice"]) == (f"now/{uids[0]}", "")
+    _, kept, _, readings = two_stories(tmp_path)
+    result = opened(tmp_path, stored=kept, **readings)
+    assert {"Told first.", "Told later."} <= set(result["texts"])
+    assert sum(tag == "div" and style == "story-head opens-head" for tag, style, _ in result["inlineNodes"]) == 2
+    assert not any(tag == "button" and style == "story-head opens-head" for tag, style, _ in result["inlineNodes"])
 
 
 @pytest.mark.integration
@@ -2635,9 +2652,11 @@ def test_guardian_shows_each_full_window_once_and_labels_its_accounts(tmp_path: 
         publish_launch(place.home, replace(first, story="First line.\nSecond line.\nThird line.", story_at=time.time()))
     place.run("cards-1", "river", shop, "Test cards")
     selection = "guardian:river"
-    browser = opened(tmp_path, stored=json.dumps({"key": "k", "selection": selection}), answer=browser_read(place, selection))
+    click = (f"window/chat:{first.session_id}:{first.conversation_id}",) if has_windows else ()
+    browser = opened(tmp_path, stored=json.dumps({"key": "k", "selection": selection}), answer=browser_read(place, selection), click=click)
     terminal = drawn_view(DashboardPage(report(place), color=False).read(selection).view(selection))
-    for texts in ("\n".join(browser["texts"]), terminal):
+    browser_text = "\n".join(browser["texts"])
+    for texts in (browser_text, terminal):
         assert ("No open window." in texts) is not has_windows
         assert "Nothing needs you · no letters" in texts
         assert texts.count("Second line.") == int(has_windows)
@@ -2649,7 +2668,7 @@ def test_guardian_shows_each_full_window_once_and_labels_its_accounts(tmp_path: 
     assert browser["overseers"] == ([["overseer", "claude-a"], ["overseer", "claude-b"]] if has_windows else [])
     assert accounts.count("overseer") == 2 * has_windows
     if has_windows:
-        assert "\nSecond line.\nThird line." in browser["texts"]
+        assert "Second line.\nThird line." in browser["texts"]
         first, second, worker = (accounts.index(name) for name in ("claude-a", "claude-b", "codex-a"))
         assert first < second < worker
         assert set(browser["windowTitles"]) == {"River · Requests", "River · Receipts"}
