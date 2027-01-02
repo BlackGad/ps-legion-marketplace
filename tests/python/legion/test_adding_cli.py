@@ -46,7 +46,6 @@ from legion.core import (
     _settings_io,
     _validate,
 )
-from legion.core._apply import Plan
 from legion.core._exchange_archive import EXCHANGE_PROTOCOL
 from legion.core._home import (
     REQUIRED_FILES,
@@ -112,9 +111,6 @@ from legion.services.sessions import _wake
 from legion.services.sessions._session_store import SessionStore
 from legion.services.lifecycle import _targets
 from legion.services.lifecycle import _saved_path
-from legion.services.lifecycle._knowledge import KnowledgePlanner
-from legion.services.status._accounts import account_status
-from legion.services.status._checks import Checks
 from legion.services.status._models import (
     AccountStatus,
     KnowledgeStatus,
@@ -1542,13 +1538,11 @@ def test_switch_account(shared_signin_tool: Path, tmp_path: Path, monkeypatch: p
                 assert "Nothing changed. You are still signed in." in output
 
 
-def test_signout_without_a_profile_requires_shared_signin(shared_signin_tool: Path) -> None:
+def test_tool_requires_a_profile_even_with_shared_signin(shared_signin_tool: Path) -> None:
     data = json.loads(shared_signin_tool.read_bytes())
     del data["configEnv"], data["plugin"]
     data["signoutArgs"] = ["logout"]
-    assert ToolDescriptor.model_validate(data).shared_signin
-    data["sharedSignin"] = False
-    with pytest.raises(ValueError, match="signoutArgs needs a profile folder or sharedSignin"):
+    with pytest.raises(ValueError, match="Choose either configEnv or configArgument"):
         ToolDescriptor.model_validate(data)
 
 
@@ -2165,41 +2159,3 @@ def test_fixture_plans_use_saved_role_options(
     monkeypatch.setattr(_start, "run_account", account)
     assert run(["--home", str(tmp_path), "--repo", str(repo), "--guardian", "guardian-a", "--account", sample.id]) == 0
     assert captured == [["studio", *overseer_args, "start overseer"]]
-
-
-@pytest.mark.usefixtures("client_environment", "sample")
-def test_fixed_member_registration(packaged_fixture: Path, tmp_path: Path, generator: ModuleType, capsys: pytest.CaptureFixture[str]) -> None:
-    descriptor = packaged_fixture / "plugins/legion/skills/legion-fixture/tool.json"
-    data = json.loads(descriptor.read_bytes())
-    for key in ("plugin", "configEnv", "overseer", "identityEnvironment"):
-        del data[key]
-    data.update(foundry=None, loginFiles={}, sharedSignin=True)
-    descriptor.write_text(json.dumps(data), encoding="utf-8")
-    assert FOURTH not in {row["id"] for row in json.loads(generator.render_tools_index(descriptor.parents[1]))["tools"]}
-
-    def add(name: str) -> int:
-        return _account_add.add_account(tmp_path, FOURTH, name, "local", yes=True, source=None)
-
-    assert add("solo") == 0
-    (agent,) = _settings_io.load(tmp_path).agents
-    assert not Path(agent.config_dir).exists()
-    for scratch in (None, tmp_path):
-        environment = account_command(agent, tmp_path).environment({"HOME": "unchanged"}, probe=scratch)
-        assert environment["HOME"] == "unchanged"
-        assert str(agent.config_dir) not in environment.values()
-    settings = _settings_io.load(tmp_path)
-    checks = Checks("legion")
-    (status,) = account_status(tmp_path, settings, [get_tool(FOURTH)], checks)
-    assert status.legion_version
-    assert not status.can_lead
-    assert not checks.issues
-    changes = Plan("update")
-    KnowledgePlanner(changes, tmp_path, settings, _catalog.load_catalog(PLUGIN.parents[1], "release")).add_steps(settings.agents, True, include_hub=False)
-    assert not changes.steps
-    assert not changes.failures
-    assert add("solo") == 0
-    assert add("second") == 1
-    assert "Keep solo as it is" in capsys.readouterr().out
-    remove(tmp_path, "solo")
-    assert not _settings_io.load(tmp_path).agents
-    assert (tmp_path / "bin" / EXECUTABLE).exists()

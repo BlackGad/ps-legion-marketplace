@@ -7,7 +7,6 @@ from legion.core._settings_models import (
     UnknownWorkerError,
     resolve_worker,
 )
-from legion.core._validate import load_tool_descriptor
 from legion.services.accounts._accounts import AccountError, find_agent
 from legion.services.dispatch import _journal
 from legion.services.limits import _pool
@@ -68,8 +67,7 @@ def remove(home: Path, account: str, *, forget: bool = False) -> list[str]:
                 if worker.kind == "container" and (unsettled := _journal.unsettled(home, account=account)):
                     raise AccountError(f"account {account} has container runs to settle: {', '.join(unsettled)}.")
                 _forget_pin(home, agent, worker)
-                tool = load_tool_descriptor(agent.tool)
-                line = "Registration removed. The installation is unchanged." if tool and not tool.has_profile_folder else f"Config folder kept at {agent.config_dir}."
+                line = f"Config folder kept at {agent.config_dir}."
         settings.agents = [other for other in settings.agents if other.id != account]
         _settings_io.save_locked(home, settings, removing_account=True)
         if worker is not None:

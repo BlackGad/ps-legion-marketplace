@@ -2636,6 +2636,27 @@ def test_run_detail_shows_model_and_the_lifecycle_for_its_state(tmp_path: Path, 
 
 
 @pytest.mark.integration
+@pytest.mark.parametrize(("state", "notice"), [("done", None), ("done", "Not allowed <b>here</b>."), ("failed", "Not allowed here.")], ids=["without", "with", "failed-run"])
+def test_run_detail_shows_the_notice_of_a_result_as_plain_text(tmp_path: Path, state: str, notice: str | None) -> None:
+    place = DashboardHome(tmp_path)
+    place.guardian("River")
+    shop = place.project("shop")
+    place.run("form", "river", shop, "Build the form", state=state)
+    if notice:
+        place.change("UPDATE dispatches SET launch = json_set(launch, '$.notice', ?) WHERE id = 'form'", notice)
+    key = repo_key(shop)
+    result = opened(
+        tmp_path,
+        stored=json.dumps({"key": "k", "by": "project", "selection": f"project:{key}"}),
+        answer=browser_read(place, key),
+        click=("now/run:form",),
+    )
+    nodes = result["inlineNodes"]
+    assert [text for _, style, text in nodes if style == "run-notice"] == ([notice] if notice else [])
+    assert (["span", "", "River reads this next and asks you if there is something to decide."] in nodes) is bool(notice)
+
+
+@pytest.mark.integration
 def test_desktop_milestone_in_work_shows_parts_without_a_panel(tmp_path: Path) -> None:
     home = DashboardHome(tmp_path)
     shop = home.project("shop", "Spring shop", "Payment")

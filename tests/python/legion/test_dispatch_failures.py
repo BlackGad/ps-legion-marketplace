@@ -1,5 +1,6 @@
 import hashlib
 import json
+import shutil
 import sqlite3
 from datetime import UTC, datetime
 from pathlib import Path
@@ -9,7 +10,12 @@ import psutil
 import pytest
 from dispatch_fakes import reserve
 from launch_fakes import authorize, fixture_caller
-from legion.core import _backup, _home
+from legion.core import (
+    _backup,
+    _home,
+    _plugin,
+    _validate,
+)
 from legion.services.dispatch import (
     DispatchError,
     _journal,
@@ -27,6 +33,25 @@ SESSION = "13131313-1313-1313-1313-131313131313"
 COPILOT_ERROR = b'Execution failed: Model "stderr-only-model" is not available\n'
 CODEX_ERROR = b"""ERROR: {"detail":"The 'stderr-only-model' model is not supported when using Codex with a ChatGPT account."}\n"""
 MODEL_REASON = "model requested-model is not available for member-a; pick another model"
+NOT_ALLOWED = "Not allowed in this task: run a command."
+REPOSITORY = Path(__file__).parents[3]
+# The made-up tool's reader: each output line that it can parse replaces the notice.
+NOTICE_STREAM = """import json
+
+
+class OutputStream:
+    def __init__(self, on_hit=None):
+        self.result = self.session_id = self.notice = None
+
+    @classmethod
+    def for_arguments(cls, arguments):
+        return None
+
+    def read(self, stream, sink=None):
+        for line in stream:
+            if line.startswith(b"{"):
+                self.notice = json.loads(line)["notice"]
+"""
 
 
 def test_backing_up_a_run_twice_preserves_both_copies(tmp_path: Path) -> None:
@@ -178,6 +203,62 @@ def test_copilot_settlement_retains_the_admitted_session_only_on_success(tmp_pat
     assert [line for line in waited.lines if line.startswith("session:")] == expected
 
 
+def _notice_tool(home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # The caller's context still needs the real tools beside the made-up one.
+    shutil.copytree(REPOSITORY / "plugins/legion/skills", home / "packaged/skills")
+    skill = home / "packaged/skills/legion-fixture"
+    shutil.copytree(REPOSITORY / "tests/fixtures/tools/legion-fixture", skill)
+    (skill / "stream.py").write_text(NOTICE_STREAM, encoding="utf-8")
+    with (skill / "limits.py").open("a", encoding="utf-8") as limits:
+        limits.write('\nOUTPUT_STREAM = "stream.py"\n')
+    monkeypatch.setattr(_plugin, "PLUGIN_ROOT", home / "packaged")
+    monkeypatch.setattr(_validate, "PLUGIN_ROOT", home / "packaged")
+
+
+@pytest.mark.parametrize(
+    ("line", "shown", "code"),
+    [
+        ({"notice": NOT_ALLOWED}, NOT_ALLOWED, 0),
+        ({"notice": NOT_ALLOWED}, NOT_ALLOWED, 1),
+        ({"notice": f"  \x1b[31m{NOT_ALLOWED}\x1b[0m\r\nSecond.\u202e "}, f"[31m{NOT_ALLOWED}[0m Second.", 0),
+        ({"notice": "x" * 400}, "x" * 299 + "…", 0),
+        ({"notice": None}, None, 0),
+        ({"notice": ""}, None, 0),
+        ({"notice": ["not", "text"]}, None, 0),
+        # The made-up reader raises on a line without its key.
+        ({"other": 1}, None, 0),
+    ],
+    ids=["plain", "failed-run", "not-plain", "long", "none", "empty", "not-text", "reader-fails"],
+)
+def test_a_notice_stands_below_the_result_and_changes_no_state(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, line: dict[str, object], shown: str | None, code: int) -> None:
+    _reserve(tmp_path, monkeypatch, "fixture")
+    _notice_tool(tmp_path, monkeypatch)
+    process = psutil.Process()
+    assert _journal.claim(tmp_path, "task-1", process.pid, process.create_time())
+    _seal(tmp_path, b"", code, has_report=True, stdout=(json.dumps(line) + "\n").encode())
+
+    first = collect_result(SessionStore(tmp_path), "task-1", LocalRun(tmp_path, TOKEN), runner_pid=process.pid)
+    waited = wait(tmp_path, "task-1", timeout=0)
+    repeated = collect(Stores(tmp_path), "task-1", fixture_caller(tmp_path)).message
+
+    assert waited.code == code
+    below = [] if shown is None else [f"notice: {shown}"]
+    assert first.split("\n") == ["collected: dispatch task-1", *below]
+    assert repeated.split("\n") == ["skip: dispatch task-1 (already collected)", *below]
+    assert waited.lines[1 : waited.lines.index(next(line for line in waited.lines if line.startswith("report:")))] == below
+
+
+def test_late_collection_reads_the_notice(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _reserve(tmp_path, monkeypatch, "fixture")
+    _notice_tool(tmp_path, monkeypatch)
+    assert _journal.claim(tmp_path, "task-1", psutil.Process().pid, 1)
+    assert wait(tmp_path, "task-1", timeout=0).code == 4
+    _seal(tmp_path, b"", 0, has_report=True, stdout=(json.dumps({"notice": NOT_ALLOWED}) + "\n").encode())
+
+    assert collect(Stores(tmp_path), "task-1", fixture_caller(tmp_path)).message.split("\n")[1:] == [f"notice: {NOT_ALLOWED}"]
+    assert f"notice: {NOT_ALLOWED}" in wait(tmp_path, "task-1", timeout=0).lines
+
+
 def _reserve(home: Path, monkeypatch: pytest.MonkeyPatch, tool: str) -> Path:
     stderr_path = home / "wt/.legion/temp/report.md.log.member-stderr"
     stderr_path.parent.mkdir(parents=True)
@@ -196,12 +277,14 @@ def _reserve(home: Path, monkeypatch: pytest.MonkeyPatch, tool: str) -> Path:
     return stderr_path
 
 
-def _seal(home: Path, stderr: bytes, code: int, *, has_report: bool, session: str | None = None, hit: str | None = None) -> None:
+def _seal(home: Path, stderr: bytes, code: int, *, has_report: bool, session: str | None = None, hit: str | None = None, stdout: bytes | None = None) -> None:
     folder = _home.run_folder(home) / "local" / TOKEN / "result"
     folder.mkdir(parents=True)
     artifacts = {"stderr.tail": stderr}
     if has_report:
         artifacts["report.md"] = b"member report"
+    if stdout is not None:
+        artifacts["stdout.tail"] = stdout
     for name, data in artifacts.items():
         (folder / name).write_bytes(data)
     manifest = {

@@ -2,13 +2,13 @@
 
 This document says how Antigravity CLI (`agy`) does what Legion needs from a tool. The needs stand in [Tools, roles and accounts](tools.md) and [Tool roles, scripts and options](tool-roles.md). The skill is [legion-agy](../../plugins/legion/skills/legion-agy/).
 
-**Built** means the code does this. **Not built** is approved design. This page has only facts about `agy` and the values that its skill declares. What Legion does with a value is the same for every tool and stands in [Capabilities and what Legion does](tools.md#capabilities-and-what-legion-does). A local member works with the configuration of the owner's own `agy`.
+This page describes `agy` and the values its skill declares. Legion's reactions are described in [Capabilities and what Legion does](tools.md#capabilities-and-what-legion-does). A local member has its own profile and shares the operating system user's sign-in.
 
 ## Roles
 
 | Role | Support |
 | --- | --- |
-| Member | **Built.** Fresh local builds and reviews, version 1.6.7 or later. **Not built:** continuing a session |
+| Member | **Built.** Fresh and continued local builds and reviews, version 1.6.7 or later |
 | Overseer | None |
 
 Containers, SSH workers and Guardians are later steps. Nothing below stands in their way, and nothing here designs them.
@@ -19,22 +19,19 @@ These values describe [tool.json](../../plugins/legion/skills/legion-agy/tool.js
 
 | Capability | Value | Status and design |
 | --- | --- | --- |
-| Folder by argument | `"configArgument": "--gemini_dir={folder}"` | Legion supports the field. The Antigravity skill has yet to declare it. [Own folder](#own-folder-shared-sign-in) |
+| Folder by argument | `"configArgument": "--gemini_dir={folder}"` | **Built.** [Own folder](#own-folder-shared-sign-in) |
 | One sign-in for the computer | `"sharedSignin": true` | **Built.** [Shared sign-in](#own-folder-shared-sign-in) |
-| Manual sign-out guidance | `sharedSigninHint` | **Built.** Type `/logout` in the CLI window. The app and editor extensions share the sign-in. |
-| Sign-out | `"signoutArgs": ["logout"]` | Legion supports the field. The Antigravity skill has yet to declare it. [Another Google account](#another-google-account) |
-| Sign-in steps | `"signinHint": ["Sign in in the browser, if it opens.", "Choose a plan, if it asks.", "Answer its first questions.", "Type /quit to come back."]` | Legion supports the field. The Antigravity skill has yet to declare it. [First sign-in](#first-sign-in) |
-| Notice about a result | `OutputStream.notice` in `stream.py`, named by `OUTPUT_STREAM` in `limits.py` | [Honest results](#honest-results) |
+| Sign-out | `"signoutArgs": ["logout"]` | **Built.** [Another Google account](#another-google-account) |
+| Sign-in steps | `"signinHint": ["Sign in in the browser, if it opens.", "Choose a plan, if it asks.", "Answer its first questions.", "Type /quit to come back."]` | **Built.** [First sign-in](#first-sign-in) |
+| Notice about a result | `OutputStream.notice` in `stream.py`, named by `OUTPUT_STREAM` in `limits.py` | **Built.** [Honest results](#honest-results) |
 | Install | `install.windows` with `wingetId` `Google.AntigravityCLI` and Google's `install.ps1`. `install.macos` and `install.linux` use Google's `install.sh` | **Built.** [Installing](#installing) |
-| Sign | `"icon": "icon.svg"`, `"iconText": "◉"` | [The sign](#the-sign) |
+| Sign | `"icon": "icon.svg"`, `"iconText": "◉"` | **Built.** [The sign](#the-sign) |
 
 The sign-in check is **built**. After the local window closes, Legion uses `limits.py` to check whether Antigravity is signed in.
 
-Sign-out, the skill's sign-in steps, notices and the sign are planned.
-
 ## Own folder, shared sign-in
 
-Legion supports account folders given by an argument. Antigravity still uses its fixed profile until the skill declares the option. The one-account rule and its choices are **built** in the add command and in Status → **+ Add an account**.
+Legion passes the account folder by argument. The one-account rule and its choices are **built** in the add command and in Status → **+ Add an account**.
 
 ```mermaid
 flowchart LR
@@ -50,7 +47,7 @@ flowchart LR
 
 The sign-in is not in the folder. `agy` keeps it in the store of the operating system, one for each user of the computer, and shares it with the owner's own `agy`, the Antigravity app and its editor extensions. Signing in or out in one of them changes it in all.
 
-**An account made before this.** Its registration already names its folder under Legion's agents folder. `agy` creates the folder at the next run. The owner does nothing. Old chats and settings stay in `~/.gemini`. Plugins and MCP servers that the owner added there no longer reach the member.
+**An account made before this.** Its registration already names its folder under Legion's agents folder. `agy` creates the folder at the next run. The registration and shared sign-in carry on. Old chats and settings stay in `~/.gemini`. If a task needs your own plugins or MCP servers, set them up in the Legion account with `legion run --account <id>`. To have Legion prepare a missing folder, run `legion account add agy <id>` with the existing ID and review the plan.
 
 ### What was checked
 
@@ -105,13 +102,13 @@ Signing out has to come first. Google's guide says that `agy` takes a saved sign
 
 ## The sign
 
-**Not built.** The picture is Legion's own drawing of a planet with a ring. The character `◉` is one cell wide. It is in Cascadia Mono and Cascadia Code, the fonts of Windows Terminal. With Consolas, Windows takes it from another font, as it does for the sign of Claude Code.
+**Built.** The picture is Legion's own drawing of a planet with a ring. The character `◉` is one cell wide. It is in Cascadia Mono and Cascadia Code, the fonts of Windows Terminal. With Consolas, Windows takes it from another font, as it does for the sign of Claude Code.
 
 ## A member
 
 **Built.** Legion starts `agy -p` in the private checkout with closed input, `--no-server` and an optional `--model`. The prompt names the staged brief and both packaged skills and asks the member to report every refused action. The tool reads `AGENTS.md`. Legion collects `../out/report.md`. The report is the only answer.
 
-**Not built.** The output format is `stream-json`. It shows progress during the run and gives the chat's ID in its first line. A continued session has `--conversation <id>`. A chat that the folder does not have ends with exit 1.
+**Built.** The output format is `stream-json`. It shows progress during the run and gives the chat's ID in its first event. A continued session has `--conversation <id>`. If the folder no longer has the chat, start a fresh dispatch with a new ID and omit `resume`. [Google's headless CLI guide](https://antigravity.google/docs/cli/headless/)
 
 The member loads no plugin from Legion. Its skills come from the running Legion package and always have its version. A plugin with hooks and MCP servers comes with the Guardian. Installing one into the folder was tried and works.
 
@@ -121,7 +118,7 @@ The member loads no plugin from Legion. Its skills come from the running Legion 
 
 **Built.** Without a report the run is failed.
 
-**Not built.** The skill reads the output and makes the [notice](tools.md#a-notice-from-the-output):
+**Built.** The skill reads the output and makes the [notice](tools.md#a-notice-from-the-output):
 
 | The output has | The notice |
 | --- | --- |
@@ -136,6 +133,10 @@ When both apply, the notice has both sentences, the rules first.
 
 **To check** with a work account: whether the first line shows the forced mode. If it does not, the notice is left out and only refused actions are named.
 
+Legion reads the notice from the last 8 MB of saved output. If the initial event falls outside that tail, the organisation's sentence is dropped. An early refused step can also fall outside the tail. Check the member's report for anything it could not do.
+
+**Allowing a refused action** is not a button. The Guardian says in its question that it is done in the window and, for a task in Limited mode, means Full access for later tasks of the tool too. See [the notice](tools.md#a-notice-from-the-output).
+
 ## Limits of the subscription
 
 **Built.** `agy usage --json` gives a group for each model family with its windows.
@@ -147,21 +148,17 @@ When both apply, the notice has both sentences, the rules first.
 
 The reader shows each group's windows, including percentages without reset times. A reported window with a missing or invalid `remaining_fraction` shows as unknown. A known group with no recognized window also shows as unknown, including Gemini with an empty list. An empty Third-Party list means the plan excludes those models, so Legion omits that group. Group names do not identify individual models for a dispatch block.
 
-The helper forwards stdout on success and checks stderr for the sign-out message only on exit 1.
-
-**Not built.** The identity for [shared limits](tools.md#shared-limits). The usage reply names no account. `agy login --status` prints the address. The reader passes it on as the identity, and Legion keeps only a keyed fingerprint of it. This is needed when a second place exists, so it comes with the first container or SSH account.
+**Built.** The helper checks stderr for the sign-out message on exit 1. After successful usage it reads the account address from `agy login --status` for [shared limits](tools.md#shared-limits). Legion keeps only a keyed fingerprint. An oversized status reply or one without a recognized address still supplies quota. Shared capacity across places takes effect when another placement is available.
 
 ## Options
 
-**Built.** Both modes set `useG1Credits` to false through `--settings`. Full access adds the run as a workspace with `--add-dir <run>` and skips prompts with `--dangerously-skip-permissions`. An organisation's administrator can force the sandbox. Full access then reaches only the run folder, and other actions are refused.
-
-**Not built.** Full access also allows reading the two packaged skill folders, as Limited does, so a member in a forced sandbox can read its skills when the administrator's rules permit that.
+**Built.** Both modes set `useG1Credits` to false through `--settings`. Full access adds the run as a workspace with `--add-dir <run>`, asks to skip prompts with `--dangerously-skip-permissions`, and declares read permissions for the two packaged skill folders. A skill path containing a single or double quote, such as `O'Neil`, or another permission pattern character gets no read rule. The member can lose access to that skill in an organisation's forced sandbox. Check work-account behavior in the release trial.
 
 ## Limits
 
 **Built.** Limited keeps only the checkout as a workspace. Legion sets `"agentMode": ""` to select Default mode. Since 1.5.7, even `-p` uses Auto mode by default. Since 1.5.16, Auto can create files outside the workspace without asking. Setting `toolPermission` to `request-review` alone leaves Auto on.
 
-Legion uses `request-review`, sets `allowNonWorkspaceAccess` to false, rejects ambiguous folder patterns and leaves the ask list empty.
+Legion uses `request-review`, sets `allowNonWorkspaceAccess` to false and leaves the ask list empty. Limited needs literal paths for the run and packaged skills. If a path contains a quote or another permission pattern character, use paths without those characters or choose another member tool.
 
 - Allow `read_file` for the run and both packaged skill folders.
 - Allow `write_file` only for the run's `repo`, `out` and `tmp` folders present in `writable`. Folder rules include descendants. Extra readable folders and package caches receive no grants.

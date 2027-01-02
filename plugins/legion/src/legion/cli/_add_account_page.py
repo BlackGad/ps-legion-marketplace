@@ -73,8 +73,7 @@ class AddAccountPage:
         def check_name(name: str) -> None:
             with saved_path():
                 _accounts.check_new_id(settings, name)
-                if tool.has_profile_folder:
-                    _accounts.new_folder(self.home, name)
+                _accounts.new_folder(self.home, name)
 
         default = f"{tool.id}-home"
         try:

@@ -91,6 +91,7 @@ class Dispatch:
     launch_id: str = ""  # The Guardian window that started the run.
     model: str | None = None
     effort: str | None = None
+    notice: str | None = None  # The tool skill's words about the result.
 
     @property
     def ended(self) -> str | None:
@@ -215,6 +216,8 @@ def _dispatch(row: Row, repository: Path | None) -> Dispatch | None:
     kind = request.get("kind")
     model = request.get("model")
     effort = request.get("effort")
+    launch = json.loads(row["launch"])
+    notice = launch.get("notice")
     if "kind" in request and kind not in get_args(RunKind):
         raise TypeError("the request has another shape")
     return Dispatch(
@@ -239,7 +242,8 @@ def _dispatch(row: Row, repository: Path | None) -> Dispatch | None:
         started_at=row["started_at"],
         ended_at=row["ended_at"],
         closed_at=row["closed_at"],
-        launch_id=json.loads(row["launch"]).get("launch_id", ""),
+        launch_id=launch.get("launch_id", ""),
+        notice=notice if isinstance(notice, str) else None,
         model=model if isinstance(model, str) else None,
         effort=effort if isinstance(effort, str) else None,
     )
@@ -570,6 +574,12 @@ def finish(
             ),
         )
     return moved.rowcount == 1
+
+
+def record_notice(home: Path, id: str, notice: str) -> None:
+    with _transaction(home, create=False) as connection:
+        if connection is not None:
+            connection.execute("UPDATE dispatches SET launch = json_set(launch, '$.notice', ?) WHERE id = ?", (notice, id))
 
 
 def clear_cleanup(home: Path, id: str) -> bool:

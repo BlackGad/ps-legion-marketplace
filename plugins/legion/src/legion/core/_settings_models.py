@@ -605,8 +605,6 @@ class ToolDescriptor(ToolModel):
     def _check_tool_requirements(self) -> Self:
         if self.overseer is None and self.member is None:
             raise ValueError("a tool needs an overseer or member section")
-        if self.config_env is not None and self.config_argument is not None:
-            raise ValueError("Choose either configEnv or configArgument.")
         if (self.config_env is None) != (self.plugin is None):
             raise ValueError("Give configEnv and plugin together or leave both out.")
         if self.config_env is None:
@@ -616,19 +614,15 @@ class ToolDescriptor(ToolModel):
                 raise ValueError("member placement capabilities need configEnv")
             if self.foundry:
                 raise ValueError("Foundry needs configEnv")
+        if (self.config_env is None) == (self.config_argument is None):
+            raise ValueError("Choose either configEnv or configArgument.")
         if self.local_login_file_only_on and "ready" not in self.login_files:
             raise ValueError("localLoginFileOnlyOn needs a loginFiles.ready entry")
-        if self.signout_args and not (self.has_profile_folder or self.shared_signin):
-            raise ValueError("signoutArgs needs a profile folder or sharedSignin: true.")
         return self
 
     @property
     def title(self) -> str:
         return self.display_name or self.id
-
-    @property
-    def has_profile_folder(self) -> bool:
-        return self.config_env is not None or self.config_argument is not None
 
     def profile_arguments(self, folder: str) -> list[str]:
         return [self.config_argument.replace("{folder}", folder)] if self.config_argument is not None else []

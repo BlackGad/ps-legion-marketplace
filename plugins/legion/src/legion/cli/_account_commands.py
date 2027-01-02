@@ -109,7 +109,7 @@ def account_signin(context: click.Context, account_id: str, switch_account: bool
             if signout_args:
                 _sign_out(context, home, agent, signout_args, signin)
                 _show_signin_steps(tool, switching=True)
-            result = run_account_result(agent, tool.signin_args if not tool.config_env else [], home)
+            result = run_account_result(agent, tool.signin_args if tool.config_argument is not None else [], home)
         finally:
             _pool.forget(home, agent, worker)
             forget_reading(home, agent, worker)

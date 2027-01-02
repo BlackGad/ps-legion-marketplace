@@ -4,7 +4,7 @@ For developers who change legion. The [README](README.md) explains how to use it
 
 ## The idea
 
-Legion can run an **overseer** and its **member** sessions on one local Claude Code, Codex CLI or Copilot CLI account. One [Antigravity CLI](docs/design/antigravity.md) account can also run fresh local member tasks. More accounts can add capacity, and another provider can bring a second opinion. The overseer talks to the owner, plans the work, hands tasks to members, arranges reviews and keeps a handoff so the next session can continue. Members do one task each, commit locally and write a report.
+Legion can run an **overseer** and its **member** sessions on one local Claude Code, Codex CLI or Copilot CLI account. One [Antigravity CLI](docs/design/antigravity.md) account can also run fresh and continued local member tasks. More accounts can add capacity, and another provider can bring a second opinion. The overseer talks to the owner, plans the work, hands tasks to members, arranges reviews and keeps a handoff so the next session can continue. Members do one task each, commit locally and write a report.
 
 The shape follows one principle: **workflows live in skills; a small Python app holds only what must be deterministic.** How to plan, dispatch, review and talk to the owner is written as Markdown that every agent CLI can read and that can change without a release of code. Installing, starting processes, authorizing each change by launch receipt, editing strategy state and reporting status are done in Python, because they must behave the same way every time.
 
@@ -185,7 +185,7 @@ For a local subscription account, `account signin <id> --switch` uses the tool's
 
 Account add, settings and environment commands share the lowercase name rule and reject Windows device names on every host. The settings schema requires the canonical `container` selector for the packaged default.
 
-A [fixed profile](docs/design/tools.md#one-fixed-profile) uses the operating system login. This member runs without a plugin. Dispatch passes the packaged skill folders and status reports the package version. A tool that declares `sharedSignin` permits one subscription account on this computer and one per enrolled SSH user, with container accounts excluded. Account add offers choices before setup, and settings reference validation lists all conflicting accounts in each place with removal commands. Removing an account can save an intermediate repair. Only settings that pass the reference check become the last good copy.
+A local member can select its profile with [a command-line argument](docs/design/tools.md#a-folder-given-by-an-argument) and run without a plugin. Dispatch passes the packaged skill folders and status reports the package version. A tool that declares `sharedSignin` permits one subscription account on this computer and one per enrolled SSH user, with container accounts excluded. Account add offers choices before setup, and settings reference validation lists all conflicting accounts in each place with removal commands. Removing an account can save an intermediate repair. Only settings that pass the reference check become the last good copy.
 
 A local member can also use a dedicated profile with [`configArgument`](docs/design/tools.md#a-folder-given-by-an-argument). The account command prepends the rendered profile option to tool arguments. Version checks render the same option with a scratch folder. Dispatch supplies the packaged skill folders for members without a plugin.
 

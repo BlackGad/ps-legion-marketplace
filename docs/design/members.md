@@ -112,10 +112,10 @@ environment, so either one alone is enough to apply the boundary.
 
 - **Launch without the Legion server.** The member script of each tool starts
   it without Legion's MCP server, on fresh and resumed launches in every
-  placement. Overseer launches keep the server. For [Antigravity](antigravity.md#limits),
-  Legion installs no server. Keep separately configured Legion integrations
-  out of that login. **Not built:** its account gets [its own folder](antigravity.md#own-folder-shared-sign-in),
-  so MCP servers from the owner's own setup no longer reach the member.
+  placement. Overseer launches keep the server. [Antigravity](antigravity.md#limits)
+  gets [its own account folder](antigravity.md#own-folder-shared-sign-in) and
+  uses the MCP servers configured there. Keep separately configured Legion
+  integrations out of that folder.
 - **Bridge.** `legion mcp` refuses member startup, help and tool calls
   before selecting a home, reading an input file or running a tool.
 - **One refusal for every command.** The root `legion` group refuses a

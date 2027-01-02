@@ -2,7 +2,7 @@
 
 **Built** for local Codex, Copilot CLI and Claude Code members on Windows, macOS and Linux.
 
-[Antigravity CLI](antigravity.md#limits) also supports both modes locally. With a work account, an administrator's rule can keep Full access in a sandbox. Legion respects it. **Not built:** it [names the rule in the result](antigravity.md#honest-results).
+[Antigravity CLI](antigravity.md#limits) also supports both modes locally. With a work account, an administrator's rule can keep Full access in a sandbox. Legion respects it and [shows a notice](antigravity.md#honest-results) when the retained output records the sandbox mode.
 
 A [member](members.md) works without a person beside it. With Full access, one wrong command can reach everything the owner's login can reach. Limits narrow this for members on the owner's computer.
 
