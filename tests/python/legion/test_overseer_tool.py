@@ -336,15 +336,10 @@ def test_overseer_attaches_and_renames_only_its_live_session(tmp_path: Path, mon
             assert rejected_title.isError
             assert call_id not in answer(rejected_title)
             renamed = await client.call_tool("overseer", {"session": call_id, "title": "Review"})
-            assert not renamed.isError
-            assert "Review" in answer(renamed)
-            assert SessionStore(home).read(own.id).title == "Review"
+            assert renamed.isError
+            assert "call story with session, title and text" in answer(renamed)
+            assert SessionStore(home).read(own.id).title is None
             assert SessionStore(home).read(other.id).title is None
-            SessionStore(home).rename_session(own.id, "Owner’s title")
-            protected = await client.call_tool("overseer", {"session": call_id, "title": "Another title"})
-            assert protected.isError
-            assert "owner" in answer(protected)
-            assert SessionStore(home).read(own.id).title == "Owner’s title"
 
             monkeypatch.delenv("LEGION_LAUNCH_ID")
             empty_outside = await client.call_tool("overseer", {"session": ""})
