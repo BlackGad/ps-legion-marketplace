@@ -232,7 +232,7 @@ operation deadlines, including up to 900 seconds for a result transfer.
 
 ### Context
 
-The `overseer` tool attaches the calling Legion launch and starts the base read. Outside a launch it lists recent sessions and Guardians and tells the caller to run `legion`. The call ID and a title rename the calling session when the owner has yet to set its title.
+The `overseer` tool attaches the calling Legion launch and starts the base read. Outside a launch it lists recent sessions and Guardians and tells the caller to run `legion`. In an open chat, the call ID and a title rename the calling session when the owner has yet to set its title. A Legion window sends its title with `story`.
 
 Both context tools require a Guardian session. `context({})` reads the base and `context({"path": "<folder>"})` reads what the place adds. Both answers follow the [context precedence rules](../../DESIGN.md#context-pack).
 
