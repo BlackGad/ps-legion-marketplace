@@ -724,6 +724,14 @@
       },
       "type": "array"
     },
+    "signinHint": {
+      "description": "Steps to show before opening a local sign-in window.",
+      "items": {
+        "minLength": 1,
+        "type": "string"
+      },
+      "type": "array"
+    },
     "loginFiles": {
       "additionalProperties": {
         "pattern": "^\\.?[A-Za-z0-9][A-Za-z0-9_.-]*$",

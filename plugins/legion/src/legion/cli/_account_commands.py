@@ -1,7 +1,9 @@
 import re
+import sys
 from collections.abc import Callable
 from contextlib import suppress
-from typing import Optional
+from pathlib import Path
+from typing import TYPE_CHECKING, Optional
 
 import click
 
@@ -13,6 +15,9 @@ from legion.cli._command_context import (
 from legion.cli._container_commands import check_container_name
 from legion.cli._report_command import report_options, show_report
 from legion.core._output import error_line
+
+if TYPE_CHECKING:
+    from legion.core._settings_models import Agent, ResolvedWorker, ToolDescriptor
 
 
 @click.group(help="List, add, sign in to, rename or remove accounts")
@@ -86,17 +91,67 @@ def account_signin(context: click.Context, account_id: str) -> None:
             if worker.kind == "ssh":
                 context.exit(_setup.signin(home, account_id))
             tool = get_tool(agent.tool)
+            _show_signin_steps(tool)
             result = run_account_result(agent, tool.signin_args if not tool.config_env else [], home)
-            code = 0 if result.stop_reason else result.code
-            if code:
-                click.echo(f"Retry: {_setup.signin_command(home, account_id)}", err=True)
-            context.exit(code)
         finally:
             _pool.forget(home, agent, worker)
             forget_reading(home, agent, worker)
+        if result.stop_reason:
+            context.exit(0)
+        legion = owner_hint(context)
+        if result.code:
+            click.echo(f"Retry: {legion} account signin {account_id}", err=True)
+        _show_signin_result(home, agent, worker, legion)
+        context.exit(result.code)
     except (AccountError, LauncherError, WorkerError, _settings_io.SettingsError, ValueError, OSError) as error:
         click.echo(error_line(str(error)), err=True)
         context.exit(1)
+
+
+def _show_signin_steps(tool: "ToolDescriptor") -> None:
+    from legion.core._skill_limits import tool_label
+
+    if not (tool.shared_signin or tool.signin_hint):
+        return
+    label = tool_label(tool.id)
+    if tool.shared_signin:
+        click.echo(f"All {label} programs on this computer use one sign-in.\nIf you sign in or out here, your own {label} changes too.")
+    if tool.signin_hint:
+        if tool.shared_signin:
+            click.echo()
+        click.echo(f"In the {label} window:")
+        for number, step in enumerate(tool.signin_hint, 1):
+            click.echo(f"  {number}. {step}")
+        click.echo()
+        if sys.stdin is not None and sys.stdin.isatty():
+            click.echo(f"Press Enter to open {tool.title}.")
+            sys.stdin.readline()
+
+
+def _show_signin_result(home: Path, agent: "Agent", worker: "ResolvedWorker", legion: str) -> None:
+    from legion.core._skill_limits import load_limits
+    from legion.services.limits import check_account
+
+    click.echo("Checking the sign-in...")
+    reason = "no limit readout"
+    try:
+        if hasattr(load_limits(agent.tool), "read_pipe"):
+            reading = check_account(home, agent, worker=worker)
+            # An unlimited snapshot can come from local provider settings alone.
+            if reading.observed_at is not None and reading.state != "unlimited":
+                click.echo(f"{agent.id} is signed in. Legion can use it now.")
+                return
+            reason = reading.reason or reason
+    except (OSError, RuntimeError, ValueError):
+        reason = "could not read limit status"
+    if reason == "not signed in":
+        click.echo(f"{agent.id} is not signed in yet, so Legion cannot use it.")
+        click.echo(f"What you can do:\n  Try again\n    {legion} account signin {agent.id}\n  Do it later\n    Your other accounts work as before.")
+        return
+    if reason == "check offline":
+        reason = "no internet connection"
+    click.echo(f"Legion could not check the sign-in: {reason}.\nIf you finished the steps, you can leave it like this.")
+    click.echo(f"What you can do:\n  Check again later\n    {legion} limits --id {agent.id}")
 
 
 def _account_add_tool(context: click.Context, tool: str | None, account_id: str | None) -> str:

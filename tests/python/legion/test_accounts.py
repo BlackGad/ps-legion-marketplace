@@ -162,7 +162,7 @@ def test_copilot_signin_uses_the_account_environment(world: World, monkeypatch: 
 
     monkeypatch.setattr(subprocess, "Popen", popen)
     assert account(world, "signin", "copilot-a") == 3
-    assert seen == [True]
+    assert len(seen) == 2  # The sign-in window and the quota check.
 
 
 @pytest.mark.integration

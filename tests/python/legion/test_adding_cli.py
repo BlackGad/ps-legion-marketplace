@@ -13,7 +13,7 @@ from io import StringIO
 from pathlib import Path
 from subprocess import CompletedProcess
 from types import ModuleType, SimpleNamespace
-from typing import IO
+from typing import IO, Literal
 from unittest.mock import Mock
 
 import psutil
@@ -98,6 +98,7 @@ from legion.services.limits._pool import enroll_identity
 from legion.services.limits.limit_probes import (
     LimitRow,
     Measurement,
+    ProbeError,
     _shared,
     probe,
 )
@@ -1113,9 +1114,87 @@ def test_config_argument_signin_and_run(argument_tool: Agent, tmp_path: Path, ca
     args = ["--home", str(tmp_path)]
     capsys.readouterr()
     assert run([*args, "account", "signin", argument_tool.id]) == 0
-    assert json.loads(capsys.readouterr().out) == [f"--profile={argument_tool.config_dir}", "login"]
+    output = capsys.readouterr().out
+    assert json.dumps([f"--profile={argument_tool.config_dir}", "login"]) in output.splitlines()
+    assert "All Quill programs on this computer use one sign-in." in output
+    assert "Press Enter" not in output
     assert run([*args, "run", "--account", argument_tool.id, "--", "ask", "two words"]) == 0
     assert json.loads(capsys.readouterr().out) == [f"--profile={argument_tool.config_dir}", "ask", "two words"]
+
+
+@pytest.mark.parametrize(
+    ("outcome", "interactive", "show_steps"),
+    [("signed in", True, True), ("signed in", False, True), ("not signed in", True, True), ("check offline", True, True), ("no reader", True, False)],
+)
+def test_local_signin_guidance_and_check(
+    argument_tool: Agent,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    outcome: Literal["signed in", "not signed in", "check offline", "no reader"],
+    interactive: bool,
+    show_steps: bool,
+) -> None:
+    capsys.readouterr()
+    descriptor = _plugin.PLUGIN_ROOT / "skills/legion-quill/tool.json"
+    if show_steps:
+        test_tools_index.edit_json(descriptor, "signinHint", ["Sign in in the browser, if it opens.", "Type /quit to come back."])
+    waits = interactive and show_steps
+    events: list[str] = []
+
+    class Input(StringIO):
+        def isatty(self) -> bool:
+            return interactive
+
+        def readline(self, size: int = -1) -> str:
+            events.append("enter")
+            return super().readline(size)
+
+    def launch(agent: Agent, arguments: list[str], home: Path) -> _launch.LaunchResult:
+        assert (agent, arguments, home) == (argument_tool, ["login"], tmp_path)
+        expected = "All Quill programs on this computer use one sign-in.\nIf you sign in or out here, your own Quill changes too.\n"
+        if show_steps:
+            expected += "\nIn the Quill window:\n  1. Sign in in the browser, if it opens.\n  2. Type /quit to come back.\n\n"
+        if waits:
+            expected += "Press Enter to open Quill.\n"
+        assert capsys.readouterr().out == expected
+        events.append("window")
+        return _launch.LaunchResult(0, None, None)
+
+    def read_pipe(_pipe: object) -> Measurement:
+        events.append("check")
+        if outcome in ("not signed in", "check offline"):
+            raise ProbeError(outcome)
+        return Measurement([LimitRow(used="10%")], time.time(), {})
+
+    @contextmanager
+    def pipe(words: list[str], *_args: object, **_options: object) -> Iterator[object]:
+        assert words[1] == f"--profile={argument_tool.config_dir}"
+        yield object()
+
+    reader = load_limits("quill")
+    if outcome == "no reader":
+        monkeypatch.delattr(reader, "read_pipe")
+    else:
+        monkeypatch.setattr(reader, "read_pipe", read_pipe)
+    monkeypatch.setattr(sys, "stdin", Input("\n"))
+    monkeypatch.setattr(_launch, "run_account_result", launch)
+    monkeypatch.setattr(_shared, "open_stdio", pipe)
+    monkeypatch.setattr("tempfile.tempdir", str(tmp_path))
+    assert run(["--home", str(tmp_path), "account", "signin", argument_tool.id]) == 0
+    assert events == (["enter"] if waits else []) + ["window"] + ([] if outcome == "no reader" else ["check"])
+    output = capsys.readouterr().out
+    assert output.startswith("Checking the sign-in...\n")
+    if outcome == "signed in":
+        assert "quill-a is signed in. Legion can use it now." in output
+    elif outcome == "not signed in":
+        assert "quill-a is not signed in yet, so Legion cannot use it." in output
+        assert f"Try again\n    legion --home '{tmp_path}' account signin quill-a" in output
+        assert "Do it later\n    Your other accounts work as before." in output
+    else:
+        reason = "no internet connection" if outcome == "check offline" else "no limit readout"
+        assert f"Legion could not check the sign-in: {reason}.\nIf you finished the steps, you can leave it like this." in output
+        assert f"Check again later\n    legion --home '{tmp_path}' limits --id quill-a" in output
 
 
 def test_config_argument_quota_and_version(argument_tool: Agent, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

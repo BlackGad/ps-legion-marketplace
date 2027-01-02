@@ -115,7 +115,9 @@ def test_signin_refreshes_only_that_accounts_reading(overseer: tuple[Path, Path]
 
     used = "75%"
     assert run(["--home", str(home), "account", "signin", "claude-a"]) == 0
-    capsys.readouterr()
+    assert "claude-a is signed in. Legion can use it now." in capsys.readouterr().out
+    assert probes == ["claude"]
+    probes.clear()
     assert run(brief) == 0
     output = capsys.readouterr()
     assert output.err == "Checking limits for claude-a...\n"

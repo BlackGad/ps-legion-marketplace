@@ -574,6 +574,7 @@ class ToolDescriptor(ToolModel):
     config_argument: Annotated[str, Field(pattern=r"^[^{}\r\n]*\{folder\}[^{}\r\n]*$", description="One profile argument with {folder}, used in place of configEnv.")] | None = None
     shared_signin: bool = Field(False, description="One sign-in per operating system user, shared by the tool's programs.")
     signin_args: list[str]
+    signin_hint: list[Text] = Field(default_factory=list, description="Steps to show before opening a local sign-in window.")
     login_files: dict[Literal["ready", "link"], Annotated[str, Field(pattern=r"^\.?[A-Za-z0-9][A-Za-z0-9_.-]*$")]]
     local_login_file_only_on: UniqueItems[list[WorkerSystem]] = Field(default_factory=list, description="Host systems where loginFiles.ready is the only sign-in store.")
     foundry: Optional[Foundry]
