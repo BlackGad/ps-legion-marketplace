@@ -28,7 +28,7 @@ def start(request: dict, options: MemberOptions) -> dict:
         args.extend(["--effort", request["effort"]])
 
     settings: dict = {"useG1Credits": False}
-    special = "*?[]{}()," + ("\\" if sys.platform != "win32" else "")
+    special = "*?[]{}(),\"'" + ("\\" if sys.platform != "win32" else "")
 
     def literal(path: str) -> bool:
         return path.isprintable() and not any(char in path for char in special)
@@ -38,7 +38,10 @@ def start(request: dict, options: MemberOptions) -> dict:
         folders = {run / name for name in ("repo", "out", "tmp")}
         writes = [path for path in request["writable"] if Path(path) in folders]
         if not all(map(literal, [*reads, *writes])):
-            sys.exit("Antigravity CLI needs literal folder names for Limited permissions. Use folders without permission pattern characters and start the task again.")
+            sys.exit(
+                "Antigravity CLI needs literal folder names for Limited permissions. "
+                "Use folders without quotes or permission pattern characters for the run and packaged skills, or choose another member tool."
+            )
 
         settings.update(
             # Select Default mode because Auto can create files outside the write grants.

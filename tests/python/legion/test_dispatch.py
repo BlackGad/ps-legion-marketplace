@@ -3245,10 +3245,12 @@ def test_antigravity_failed_run(dispatch: DispatchBench, monkeypatch: pytest.Mon
     if reply == "error":
         assert answer["status"] == "ERROR"
         assert "failed: failed-run exit 1" in result.stdout
+        assert "notice:" not in result.stdout
     else:
         named = receipt.log + ".member-stdout"
         assert f"The member wrote no report. Member output: {named}" in result.stdout
         assert answer["denied_actions"][0]["action"] == "write_file"
+        assert "notice: Not allowed in this task: write a file." in result.stdout
         assert not (dispatch.worktree / "edit.txt").exists()
         bundle = _journal.unimported_bundle(dispatch.temp / "failed-run.md", "failed-run")
         assert " refs/heads/legion-result" in git(dispatch.worktree, "bundle", "list-heads", str(bundle))

@@ -148,17 +148,17 @@ Legion reads the notice from the last 8 MB of saved output. If the initial event
 
 The reader shows each group's windows, including percentages without reset times. A reported window with a missing or invalid `remaining_fraction` shows as unknown. A known group with no recognized window also shows as unknown, including Gemini with an empty list. An empty Third-Party list means the plan excludes those models, so Legion omits that group. Group names do not identify individual models for a dispatch block.
 
-**Built.** The helper checks stderr for the sign-out message on exit 1. After successful usage it reads the account address from `agy login --status` for [shared limits](tools.md#shared-limits). Legion keeps only a keyed fingerprint. A status reply without a recognized address still supplies quota. Shared capacity across places takes effect when another placement is available.
+**Built.** The helper checks stderr for the sign-out message on exit 1. After successful usage it reads the account address from `agy login --status` for [shared limits](tools.md#shared-limits). Legion keeps only a keyed fingerprint. An oversized status reply or one without a recognized address still supplies quota. Shared capacity across places takes effect when another placement is available.
 
 ## Options
 
-**Built.** Both modes set `useG1Credits` to false through `--settings`. Full access adds the run as a workspace with `--add-dir <run>`, asks to skip prompts with `--dangerously-skip-permissions`, and declares read permissions for the two packaged skill folders. An organisation's administrator can force the sandbox and controls whether the packaged skills can be read. A packaged skill path with permission pattern characters gets no read rule. Check work-account behavior in the release trial.
+**Built.** Both modes set `useG1Credits` to false through `--settings`. Full access adds the run as a workspace with `--add-dir <run>`, asks to skip prompts with `--dangerously-skip-permissions`, and declares read permissions for the two packaged skill folders. A skill path containing a single or double quote, such as `O'Neil`, or another permission pattern character gets no read rule. The member can lose access to that skill in an organisation's forced sandbox. Check work-account behavior in the release trial.
 
 ## Limits
 
 **Built.** Limited keeps only the checkout as a workspace. Legion sets `"agentMode": ""` to select Default mode. Since 1.5.7, even `-p` uses Auto mode by default. Since 1.5.16, Auto can create files outside the workspace without asking. Setting `toolPermission` to `request-review` alone leaves Auto on.
 
-Legion uses `request-review`, sets `allowNonWorkspaceAccess` to false, rejects ambiguous folder patterns and leaves the ask list empty.
+Legion uses `request-review`, sets `allowNonWorkspaceAccess` to false and leaves the ask list empty. Limited needs literal paths for the run and packaged skills. If a path contains a quote or another permission pattern character, use paths without those characters or choose another member tool.
 
 - Allow `read_file` for the run and both packaged skill folders.
 - Allow `write_file` only for the run's `repo`, `out` and `tmp` folders present in `writable`. Folder rules include descendants. Extra readable folders and package caches receive no grants.

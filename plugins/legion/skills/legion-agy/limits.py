@@ -75,11 +75,11 @@ def read_pipe(pipe: Stdio) -> Measurement:
     return Measurement(rows, time.time(), {}, identity=[account] if identified(account) else None)
 
 
-def read_bounded(stream: IO[bytes], process: subprocess.Popen[bytes], limit: int) -> bytes:
+def read_bounded(stream: IO[bytes], process: subprocess.Popen[bytes], limit: int) -> bytes | None:
     data = stream.read(limit + 1)
     if len(data) > limit:
         process.kill()
-        sys.exit(1)
+        return None
     return data
 
 
@@ -92,6 +92,8 @@ def capture(command: list[str], limit: int) -> subprocess.CompletedProcess[bytes
             warnings = reader.submit(read_bounded, process.stderr, process, limit)
             output = read_bounded(process.stdout, process, limit)
             error = warnings.result()
+        if output is None or error is None:
+            return subprocess.CompletedProcess(command, 1, b"", b"")
         return subprocess.CompletedProcess(command, process.wait(), output, error)
 
 
@@ -107,5 +109,5 @@ if __name__ == "__main__":
         status = capture(json.loads(sys.argv[3]), limit)
         text = status.stdout.decode("utf-8", errors="replace")
         account = re.search(r"^Signed in as ([\w.+%-]+@[\w.-]+)(?: \([^\r\n()]+\)\.)?\r?$", text, re.MULTILINE)
-        reply["account"] = account[1].lower() if status.returncode == 0 and account else None
+        reply["account"] = account[1].rstrip(".").lower() if status.returncode == 0 and account else None
         print(json.dumps(reply))

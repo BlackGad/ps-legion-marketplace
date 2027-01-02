@@ -1,5 +1,7 @@
 import json
 import runpy
+import subprocess
+import sys
 from datetime import UTC, datetime
 from io import StringIO
 from pathlib import Path
@@ -53,6 +55,47 @@ def test_saved_output_notice(tmp_path: Path) -> None:
     assert read_notice("agy", output) == ("Your organisation's Antigravity rules limited this task. Not allowed in this task: run a command, write a file.")
 
 
+@pytest.mark.parametrize(
+    ("events", "notice"),
+    [
+        (b'{"event":"result","result":{"status":"SUCCESS"}}\n', None),
+        (b'{"event":"result","result":{"denied_actions":[{"action":"unknown"}]}}\n', "Not allowed in this task: perform an action."),
+        (
+            b'part of a dropped line\n{"event":\xff\n{"event":"result","result":{"denied_actions":[{"action":"write_file"}]}}\n{"event":',
+            "Not allowed in this task: write a file.",
+        ),
+    ],
+)
+def test_saved_output_notice_variants(tmp_path: Path, events: bytes, notice: str | None) -> None:
+    output = tmp_path / "stdout"
+    output.write_bytes(events)
+    assert read_notice("agy", output) == notice
+
+
+@pytest.mark.parametrize(
+    ("status_code", "identity"),
+    [
+        ('print("Signed in as MEMBER@example.invalid.")', ["member@example.invalid"]),
+        ('print("x" * 8192)', None),
+        ('import sys; print("x" * 8192, file=sys.stderr)', None),
+    ],
+)
+def test_usage_survives_unusable_status(status_code: str, identity: list[str] | None) -> None:
+    script = str(tool_file("agy", "limits.py"))
+    fixture = REPO / "tests/fixtures/limits/agy-usage.json"
+    usage = [sys.executable, "-c", f"from pathlib import Path; print(Path({str(fixture)!r}).read_text(encoding='utf-8'))"]
+    status = [sys.executable, "-c", status_code]
+    result = subprocess.run(
+        [sys.executable, "-I", script, "4096", json.dumps(usage), json.dumps(status)],
+        capture_output=True,
+        check=True,
+        timeout=120,
+    )
+    reading = load_limits("agy").read_pipe(Mock(receive=lambda: json.loads(result.stdout)))
+    assert reading.rows
+    assert reading.identity == identity
+
+
 def test_full_access_and_resume(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     script = str(tool_file("agy", "member.py"))
     request = {"call": "start", "run": "/run", "member_skills": ["/skills/member", "/skills/tool"], "model": None, "options": {}, "resume": None}
@@ -88,6 +131,20 @@ def test_limited_permissions() -> None:
     rules = settings["permissions"]
     assert set(rules["allow"]) == {f"read_file({run})", "read_file(/skills)", *(f"write_file({path})" for path in writes)}
     assert "--add-dir" not in args
+
+
+@pytest.mark.parametrize("quote", ["'", '"'])
+def test_quoted_permission_paths(quote: str) -> None:
+    member = runpy.run_path(str(tool_file("agy", "member.py")))
+    run = Path("/run")
+    request = {"run": str(run), "member_skills": [f"/users/O{quote}Neil/skill", "/skills/other"], "model": None, "resume": None, "writable": []}
+    args = member["start"](request, member["MemberOptions"]())["args"]
+    settings = json.loads(args[args.index("--settings") + 1])
+    assert settings["permissions"]["allow"] == ["read_file(/skills/other)"]
+    with pytest.raises(SystemExit, match="Use folders without quotes"):
+        member["start"](request, member["MemberOptions"](mode="Limited"))
+    with pytest.raises(SystemExit, match="Use folders without quotes"):
+        member["start"](request | {"member_skills": [], "run": f"/users/O{quote}Neil/run"}, member["MemberOptions"](mode="Limited"))
 
 
 def quota_table(gemini: dict, third_party: dict) -> tuple[str, str]:
