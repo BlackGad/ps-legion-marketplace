@@ -17,6 +17,7 @@ from dashboard_home import (
 from legion.core._home import repo_key
 from legion.core._launch_writer import publish_launch
 from legion.host._dashboard_door import PAGE
+from legion.reports._dashboard_letters import letter_rows
 from strategy_fixtures import (
     SMALL_GOAL,
     item,
@@ -29,6 +30,7 @@ from test_dashboard import (
     browser_read,
     commit_document,
     document_git,
+    read,
 )
 
 
@@ -93,11 +95,11 @@ def fixture(root: Path) -> dict:
         commit_document(shop, f"docs/guides/{name}", "File fixture")
 
     readings = read_pages(home, project)
+    readings["letters"] = deepcopy(readings[""])
+    readings["letters"]["display"]["letters"] = letter_rows(read(home), home.letters)
     for reading in readings.values():
         reading["display"]["answers"] = {}
         reading["token"] = {"name": "My phone", "right": "read and answer"}
-        for letter in reading["data"]["letters"]:
-            letter.update(guardian="stone", start=letter["first_line"] + "\n\nThe test receipt is in Documents.", more=True)
 
     all_work = readings[""]
     request = next(need for need in all_work["data"]["needs"] if need.get("answers"))

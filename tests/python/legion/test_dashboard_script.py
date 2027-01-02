@@ -868,82 +868,6 @@ def test_phone_overview_milestone_with_a_parent_goal_opens_goals_and_returns(tmp
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize(
-    ("reply", "expected"),
-    [
-        ((200, {"text": "First line\n\n<b>Literal words</b>\nThe end."}), "<b>Literal words</b>\nThe end."),
-        ((404, {"code": "missing", "detail": "No such letter."}), "This letter is gone."),
-        ((503, {"code": "unavailable", "detail": "Could not read this letter. Try again."}), "Could not read this letter. Try again."),
-        ((503, {"code": "unavailable", "detail": "The letter store is unavailable."}), "The letter store is unavailable."),
-        ((500, {}), "Could not read this letter. Try again."),
-    ],
-)
-def test_phone_reads_a_whole_letter(tmp_path: Path, reply: tuple[int, dict], expected: str) -> None:
-    home = DashboardHome(tmp_path)
-    shop = home.project("shop")
-    home.letter(shop, "First line\n\nBeginning of the letter.")
-    reading = browser_read(home)
-    letter = reading["data"]["letters"][0]
-    letter.update(sender="Fern", first_line="First line", start="First line\n\nBeginning of the letter.", more=True)
-    row = "letter:" + letter["id"]
-    link = "whole-" + row
-    folds = {"legion-dashboard-folds": json.dumps({"all|inbox": True})}
-    steps = [("open", row), ("scroll-main", 150), ("open", link)]
-    result = opened(tmp_path, stored=KEPT, answer=reading, viewport=390, local=folds, letter=reply, findSteps=steps)
-    assert result["findResults"][0]["inlineOpen"] == [row]
-    assert result["findResults"][2]["phoneTitle"] == "Letter"
-    assert f"/dashboard/letter?id={letter['id']}" in [request[0] for request in result["requests"]]
-    assert any(node[2] == expected for node in result["detailNodes"])
-
-    back = opened(tmp_path, stored=KEPT, answer=reading, viewport=390, local=folds, letter=reply, findSteps=[*steps, ("back", None)])
-    assert back["findResults"][-1]["opened"] is None
-    assert back["findResults"][-1]["inlineOpen"] == [row]
-    assert back["findResults"][-1]["mainScroll"] == 150
-    assert back["findResults"][-1]["focus"] == link
-
-
-@pytest.mark.integration
-def test_desktop_letter_opens_in_place_and_reuses_its_reading(tmp_path: Path) -> None:
-    home = DashboardHome(tmp_path)
-    home.letter(home.project("shop"), "First line")
-    reading = browser_read(home)
-    letter = reading["data"]["letters"][0]
-    letter.update(start="First line\n\nBeginning", more=True)
-    row = "letter:" + letter["id"]
-    result = opened(
-        tmp_path,
-        stored=KEPT,
-        answer=reading,
-        letter=(200, {"text": "First line\n\nThe whole letter is here."}),
-        findSteps=[("open", row), ("refresh", reading), ("open", row), ("open", row)],
-    )
-    assert [step["inlineOpen"] for step in result["findResults"]] == [[row], [row], [], [row]]
-    assert not any(step["opened"] for step in result["findResults"])
-    assert "The whole letter is here." in result["texts"]
-    assert [url for url, *_ in result["requests"] if url.startswith("/dashboard/letter?")] == [f"/dashboard/letter?id={letter['id']}"]
-
-
-@pytest.mark.integration
-@pytest.mark.parametrize("subject", ["First line", "Long title " * 14])
-def test_phone_letter_displays_its_first_line_once(tmp_path: Path, subject: str) -> None:
-    home = DashboardHome(tmp_path)
-    body = "\n\n  First paragraph.\n\nSecond paragraph."
-    text = subject + body
-    home.letter(home.project("shop"), text)
-    reading = browser_read(home)
-    letter = reading["data"]["letters"][0]
-    heading = subject[:120].strip()
-    letter.update(first_line=heading, start=text, more=True)
-    row = "letter:" + letter["id"]
-    result = opened(tmp_path, stored=KEPT, answer=reading, viewport=390, letter=(200, {"text": text}), findSteps=[("open", row), ("open", "whole-" + row)])
-    expected = body.removeprefix("\n\n") if subject == heading else text
-    assert expected in result["texts"]
-    assert ["p", "letter-text", expected] in result["detailNodes"]
-    if subject == heading:
-        assert text not in result["texts"]
-
-
-@pytest.mark.integration
 def test_guardian_needs_heading_counts_requests_and_inbox_lists_letters(tmp_path: Path) -> None:
     place = DashboardHome(tmp_path)
     place.guardian("River")
@@ -1180,25 +1104,45 @@ def chrome_page(tmp_path: Path, page: Path, size: str, **opening: str) -> str:
     return found.stdout.split("<body", 1)[1].split(">", 1)[0]
 
 
-def phone_letter_in_chrome(tmp_path: Path, check: str) -> str:
+def letters_in_chrome(tmp_path: Path, check: str, width: int = 390) -> str:
     home = DashboardHome(tmp_path)
     home.letter(home.project("shop"), "A long letter")
     reading = token_read(home)
     letter = reading["data"]["letters"][0]
     start = "A long letter\n\n" + "Start of the letter. " * 30
-    letter.update(start=start[:600], more=True)
-    setup = """
+    letter_id = letter["id"]
+    fixture_file = {"address": f"letters/{letter_id}/file", "name": "shop.pdf", "kind": "text", "icon": "txt", "sizeText": "12 B"}
+    reading["display"]["letters"] = {
+        "rows": [{"id": f"letter:{letter_id}", "title": "A long letter", "subtitle": "Stone → shop", "mark": "letter", "tags": ["all", "needs"]}],
+        "filters": [{"id": "all", "label": "All", "count": 1}, {"id": "needs", "label": "Needs you", "count": 1}],
+    }
+    setup = (
+        """
 <script>
 const fixture = READING;
 const wholeText = WHOLE_LETTER;
-let refusedPath;
+const files = [FIXTURE_FILE];
+localStorage.setItem("legion-dashboard-folds", JSON.stringify({"all|inbox":true}));
+let refusedPath, downloadRequested = false;
+const downloaded = [];
+HTMLAnchorElement.prototype.click = function () { downloaded.push(this.download); };
 window.fetch = async path => {
   if (refusedPath && path.startsWith(refusedPath)) return new Response(null, {status:401});
-  return Response.json(path.includes("/letter?") ? {text:wholeText} :
+  if (path.includes("/file?")) {
+    if (path.includes("download=true")) {
+      downloadRequested = true;
+      return new Response("PDF fixture", {headers:{"Content-Disposition":"attachment; filename=shop.pdf"}});
+    }
+    return Response.json({detail:"This file is not readable text."}, {status:415});
+  }
+  return Response.json(path.includes("/letter?") ? {text:wholeText, files} :
     path.endsWith("/limits") ? {subscriptions:[]} : fixture);
 };
 </script>
-""".replace("READING", json.dumps(reading)).replace("WHOLE_LETTER", json.dumps(start + "\n\nWords further down the letter.\n" * 180))
+""".replace("READING", json.dumps(reading))
+        .replace("WHOLE_LETTER", json.dumps(start + "\n\nWords further down the letter.\n" * 180))
+        .replace("FIXTURE_FILE", json.dumps(fixture_file))
+    )
     checks = """
 <script>
 {
@@ -1213,9 +1157,9 @@ const signInAgain = async () => {
   await waitFor(() => $("#signin").hidden && $("#view").classList.contains("overview"));
 };
 const openLetter = () => {
-  $('[data-id="fold:inbox"]').parentElement.open = true;
+  const fold = $('[data-id="fold:inbox"]');
+  if (fold) fold.parentElement.open = true;
   $(".letter-row button").click();
-  $(".letter-row .overview-link").click();
 };
 (async () => {
   try {
@@ -1231,7 +1175,7 @@ const openLetter = () => {
 """.replace("CHECK", check)
     page = tmp_path / "letter.html"
     page.write_text(PAGE.replace("{outside}", "true").replace("<script nonce=", setup + "<script nonce=", 1) + checks, "utf-8")
-    return chrome_page(tmp_path, page, "390,844")
+    return chrome_page(tmp_path, page, f"{width},844")
 
 
 @pytest.mark.integration
@@ -1243,12 +1187,12 @@ if (action === "sign out") {
   $("#phone-control").click();
   $("#sign-out").click();
 } else {
-  if (action === "refresh with letter") openLetter();
+  if (action === "refresh with letter") { openLetter(); await waitFor(() => $(".letter-text")); }
   refusedPath = action === "open letter" ? "/dashboard/letter?" : "/dashboard/view";
   if (action === "open letter") openLetter();
   else await read();
 }
-await waitFor(() => !$("#signin").hidden && !$(".letter-page"));
+await waitFor(() => !$("#signin").hidden && !$(".list-preview"));
 expect(getComputedStyle($("#phone-bar")).display === "none", "The old dashboard bar is still visible");
 expect($("#sign-error").textContent === (action === "sign out" ? "" : WRONG), "Wrong sign-in message");
 expect($("#signin form").getBoundingClientRect().height > 0 && document.activeElement === $("#token"), "The sign-in form is hidden or unfocused");
@@ -1256,39 +1200,42 @@ refusedPath = undefined;
 await signInAgain();
 expect($("#signed-name").textContent === "My phone", "The device name was not restored");
 """.replace("ACTION", json.dumps(action)).replace("WRONG", json.dumps(WRONG))
-    assert 'data-result="passed"' in phone_letter_in_chrome(tmp_path, check)
+    assert 'data-result="passed"' in letters_in_chrome(tmp_path, check)
 
 
 @pytest.mark.integration
-def test_phone_letter_keeps_its_scroll_place_on_refresh_in_chrome(tmp_path: Path) -> None:
+@pytest.mark.parametrize("width", [1400, 390])
+def test_letters_open_in_the_shared_preview_and_download_in_chrome(tmp_path: Path, width: int) -> None:
     check = """
-const inbox = $('[data-id="fold:inbox"]').parentElement;
-inbox.open = true;
-await new Promise(done => inbox.addEventListener("toggle", done, {once:true}));
-$(".letter-row button").click();
-const opener = $(".letter-row .overview-link");
-opener.scrollIntoView({block:"end"});
-const overviewTop = main.scrollTop;
-opener.focus({preventScroll:true});
-opener.click();
+const opener = $(".letter-row button");
+openLetter();
 await waitFor(() => $(".letter-text")?.textContent.includes("Words further down"));
-expect(view.contains($(".letter-page")), "The letter is outside the page");
-expect(!document.querySelector("dialog"), "The details dialog is still present");
-for (const top of [400, 1500, 2500]) {
-  main.scrollTop = top;
-  expect(main.scrollTop === top, "The fixture letter is too short");
-  fixture.data.read_at = new Date(Date.parse(fixture.data.read_at) + 60000).toISOString();
-  const body = $(".letter-text");
-  await read();
-  expect(body !== $(".letter-text"), "The refresh did not redraw the letter");
-  expect(main.scrollTop === top, "The refresh moved the reading place");
+const preview = $(".list-preview");
+expect(preview.classList.contains("file-preview"), "The letter is outside the shared preview");
+expect(preview.querySelector(".letter-text").compareDocumentPosition(preview.querySelector(".file-button")) & Node.DOCUMENT_POSITION_FOLLOWING, "Files preceded the text");
+expect($(".list-filters").textContent === "All1Needs you1", "Unwanted filters");
+preview.scrollTop = 400;
+fixture.data.read_at = new Date(Date.parse(fixture.data.read_at) + 60000).toISOString();
+await read();
+expect($(".list-preview").scrollTop === 400, "Refresh moved the reading place");
+$(".file-button").click();
+await waitFor(() => $(".file-download"));
+expect($(".file-content").textContent === "This file is not readable text.Download", "Download must follow the file problem");
+$(".file-download").click();
+await waitFor(() => downloadRequested && downloaded[0] === "shop.pdf");
+if (!narrow()) {
+  $(".list-larger").click();
+  expect(document.body.classList.contains("large-view"), "Large view did not open");
+  leaveLarge();
+} else {
+  $("#phone-control").click();
+  expect($(".letter-text").textContent.includes("Words further down"), "Back did not return to the letter");
 }
 history.back();
-await waitFor(() => !$(".letter-page") && $(".letter-row .overview-link"));
-expect(main.scrollTop === overviewTop, "Back moved the overview");
-expect(document.activeElement === $(".letter-row .overview-link"), "Back lost the opener");
+await waitFor(() => !$(".list-preview") && $(".letter-row button"));
+expect(document.activeElement.dataset.id === opener.dataset.id, "Back lost the Inbox row");
 """
-    assert 'data-result="passed"' in phone_letter_in_chrome(tmp_path, check)
+    assert 'data-result="passed"' in letters_in_chrome(tmp_path, check, width)
 
 
 @pytest.mark.integration
@@ -2030,22 +1977,6 @@ def test_desktop_now_keeps_the_project_being_read_when_its_runs_end(tmp_path: Pa
     card = "card:" + first["id"]
     result = opened(tmp_path, stored=json.dumps({"key": "k", "by": "project", "selection": "all"}), answer=reading, findSteps=[("refresh", ended)])
     assert result["findResults"][0]["inlineOpen"] == [card]
-
-
-@pytest.mark.integration
-def test_desktop_try_again_stands_by_its_message_and_returns_to_the_letter(tmp_path: Path) -> None:
-    home = DashboardHome(tmp_path)
-    home.letter(home.project("shop"), "First line")
-    reading = browser_read(home)
-    letter = reading["data"]["letters"][0]
-    letter.update(start="First line\n\nBeginning", more=True)
-    row = "letter:" + letter["id"]
-    unread = {"letter": (503, {"detail": "The letter store is unavailable."}), "stored": KEPT, "answer": reading}
-    shown = [node[1:] for node in opened(tmp_path, findSteps=[("open", row)], **unread)["inlineNodes"]]
-    message = next(index for index, node in reversed(list(enumerate(shown))) if node[1] == "The letter store is unavailable.")
-    assert shown[message + 1] == ["overview-link letter-retry", "Try again"]
-    result = opened(tmp_path, findSteps=[("open", row), ("refresh", reading), ("open", "retry-letter:" + letter["id"])], **unread)
-    assert result["findResults"][-1]["focus"] == row
 
 
 @pytest.mark.integration
@@ -2809,10 +2740,8 @@ def test_the_browser_shows_awkward_lines_as_text(tmp_path: Path, monkeypatch: py
     assert "◆ 3" in result["texts"]
     assert reading["data"]["letters"][0]["first_line"] == "Which card brands do we accept?"
     assert result["status"] == ""
-    inbox = opened(Path(place.root), stored=stored, answer=reading, click=(f"letter:{reading['data']['letters'][0]['id']}",))
-    assert "Inbox" in inbox["texts"]
-    assert "Which card brands do we accept?" in inbox["texts"]
-    assert not inbox["links"]
+    assert "Inbox" in result["texts"]
+    assert "Which card brands do we accept?" in result["texts"]
 
 
 @pytest.mark.integration

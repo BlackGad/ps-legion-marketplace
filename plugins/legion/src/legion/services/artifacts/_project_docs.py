@@ -132,8 +132,8 @@ class Document:
     size: int
     version: str
 
-    def read(self, main: Path) -> tuple[bytes | None, str | None]:
-        limit, oversized = size_limit(self.path)
+    def read(self, main: Path, *, download: bool = False) -> tuple[bytes | None, str | None]:
+        limit, oversized = size_limit(self.path, download=download)
         if self.size > limit:
             return None, oversized
         try:

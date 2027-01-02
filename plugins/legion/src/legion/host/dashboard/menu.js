@@ -126,16 +126,15 @@ function drawPhoneBar() {
   const address = addresses.at(-1);
   const kind = address?.id.split(":")[0];
   const title = address?.overviewKind || (kind === "milestone" ? "Milestone" : pageNames[page])
-    || (address?.letter ? "Letter" : group ? "Overview" : "All work");
+    || (id === "letters" ? address ? "Letter" : "Letters" : group ? "Overview" : "All work");
   phoneBar.dataset.mode = menuOpen ? "close" : address ? "back" : "menu";
   phoneControl.setAttribute("aria-label", menuOpen ? "Close menu" : address ? "Back" : "Open menu");
   if (address) phoneControl.removeAttribute("aria-expanded");
   else phoneControl.setAttribute("aria-expanded", String(menuOpen));
   $("#phone-title").textContent = menuOpen ? "Menu" : title;
   const owner = $("#phone-owner");
-  owner.textContent = menuOpen ? "" : address?.letter ? "" : group?.name || "";
-  owner.classList.toggle("guardian", Boolean(!address?.letter && group && !group.path));
-  if (address?.letter) letterHeading(owner, address.letter);
+  owner.textContent = menuOpen ? "" : group?.name || "";
+  owner.classList.toggle("guardian", Boolean(group && !group.path));
   const current = page ? nav.querySelector("[aria-current]") : find(id);
   const counts = menuOpen || address || !current || page === "history" ? [] : [...current.childNodes].filter(node => node.className === (page ? "muted" : "owner"));
   $("#phone-counts").replaceChildren(...counts.map(node => node.cloneNode(true)));
@@ -163,6 +162,10 @@ function drawNavigation() {
   nav.replaceChildren();
   element("h1", nav, "Legion");
   navigation(nav, null);
+  const letters = button(nav, "letters", null, () => choose("letters"), "split");
+  const total = lettersPage?.rows?.length;
+  pageName(letters, "Letters", total == null ? [] : [[total, "muted", count(total, "letter")]]);
+  if (selection === "letters") letters.setAttribute("aria-current", "page");
   for (const [heading, groups] of [["Projects", data.projects], ["Guardians", data.guardians]]) {
     element("h2", nav, heading);
     for (const group of groups) {

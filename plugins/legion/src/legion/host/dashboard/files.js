@@ -2,6 +2,7 @@
 function fileListPreview(preview, row, id, heading) {
   preview.classList.add("file-preview");
   const documents = id.startsWith("document:"), single = !folded && id.startsWith("document:file-text:");
+  const letter = id.startsWith("letter:");
   const files = row.files || [], state = addresses[0];
   const chosen = addresses[1];
   let file = files.find(file => "file:" + file.address === chosen?.id);
@@ -38,7 +39,8 @@ function fileListPreview(preview, row, id, heading) {
     showFile(file, preview);
     return;
   }
-  const meta = element("p", preview, [row.value, row.date].join(" · "), "muted");
+  const facts = letter ? [row.subtitle, row.received || row.date] : [row.value, row.date];
+  const meta = element("p", preview, facts.filter(Boolean).join(" · "), "muted");
   if (row.usedBy?.length) element("span", meta, " · Used by ");
   row.usedBy?.forEach((user, index) => {
     if (index) element("span", meta, " ");
@@ -48,11 +50,28 @@ function fileListPreview(preview, row, id, heading) {
     const name = index < row.usedBy.length - 1 ? user.title + "," : user.title;
     button(meta, "artifact-user:" + user.place, name, () => choose("project:" + shelf, {id, place:user.place, source:id}), "artifact-user");
   });
-  if (row.subtitle && (folded || !documents)) element("p", preview, row.subtitle);
+  if (letter) {
+    if (row.problem) {
+      element("p", preview, row.problem, "muted").setAttribute("role", "status");
+      button(preview, "retry-letter", "Try again", () => {
+        delete state.reading;
+        drawDetail();
+      }, "overview-link");
+    } else {
+      const text = row.text || "";
+      const first = text.split("\n", 1)[0];
+      const body = first === row.title ? text.slice(first.length).replace(/^[\r\n]+/, "") : text;
+      if (body) paragraphs(element("div", preview, null, "letter-text"), body);
+      if (files.length) element("p", preview, count(files.length, "file"), "files-line");
+    }
+  } else if (row.subtitle && (folded || !documents)) element("p", preview, row.subtitle);
   fileRows(files, preview, file, row.title, tree, words, root);
   if (folded && file) {
     heading.textContent = file.name;
     showFile(file, preview);
+  }
+  if (letter && !row.tags?.includes("done")) {
+    element("p", preview, "To answer or give it, open Inbox in the Legion menu.", "letter-foot");
   }
   if (!folded) measureFileHeading(preview, heading);
 }
@@ -184,13 +203,13 @@ function measureFileHeading(preview, heading) {
 function fileRows(files, parent, selected, title, tree, words, root) {
   const buttons = folded ? element("div", parent, null, "file-buttons") : parent;
   const byName = new Map(files.map(file => [file.name, file]));
-  const rows = tree ? tree.filter(entry => addresses[0].openFolder.startsWith(entry.parent)) : files.map(file => ({name:file.name, path:file.name, parent:"", depth:0}));
+  const rows = tree ? tree.filter(entry => addresses[0].openFolder.startsWith(entry.parent)) : files.map(file => ({file, name:file.name, path:file.name, parent:"", depth:0}));
   for (const entry of rows) {
     if (entry.count != null) {
       folderButton(buttons, entry, selected);
       continue;
     }
-    const file = byName.get(entry.path);
+    const file = entry.file || byName.get(entry.path);
     const id = "file:" + file.address, source = "detail:" + id, chosen = selected === file;
     const head = chosen && !folded ? element("div", buttons, null, "file-head") : null;
     if (head) {
@@ -306,6 +325,9 @@ function replaceFile(file, answer, node) {
   delete file.pendingScroll;
   releaseFileCopy(file);
   file.body.textContent = answer.problem || "";
+  const download = button(file.body, "download-file", null, () => downloadFile(file), "file-download");
+  download.append($("#kind-download").content.cloneNode(true));
+  element("span", download, "Download");
   if (node) file.body.append(node);
   else formattedText(file.body, answer);
   file.scroller.scrollTop = scroll;
@@ -320,6 +342,22 @@ function replaceFile(file, answer, node) {
     node.addEventListener("load", finishScroll, {once:true});
     node.addEventListener("loadedmetadata", finishScroll, {once:true});
   }
+}
+
+function letterOpening(page, address) {
+  const found = fileOpening(page, address);
+  const row = found.row || (address.inboxRow && data.letters?.some(letter => "letter:" + letter.id === address.id) && address.inboxRow);
+  if (!row || found.waiting) return found;
+  if (!address.reading) {
+    address.reading = readLetter(address.id.slice("letter:".length)).then(opened => {
+      if (addresses[0] !== address) return;
+      address.opened = opened;
+      drawDetail();
+    });
+  }
+  const opened = address.opened;
+  if (opened?.gone) return {row, unavailable:true};
+  return {row, opened:opened && {...row, ...opened}};
 }
 
 function fileOpening(page, address) {

@@ -311,8 +311,6 @@ function needRow(parent, need, group) {
   });
 }
 
-const letterAnswer = "To answer, give or delete it, open Inbox in legion.";
-
 function letterAge(letter) {
   const age = display["letter:" + letter.id]?.age || "";
   return age === "yesterday" ? "1 day" : age.replace(/ ago$/, "");
@@ -322,59 +320,6 @@ function letterWait(letter) {
   const age = letterAge(letter);
   if (!age) return "";
   return age === "just now" ? " · " + age : " · waits " + age;
-}
-
-function letterHeading(parent, letter, inInbox = false) {
-  element("span", parent, letter.sender || "Unknown sender", "guardian");
-  const name = projectById(letter.project)?.name || "Unassigned";
-  if (inInbox) element("span", element("span", parent, " → ", "letter-project"), name, "letter-name");
-  else parent.append(" → " + name);
-}
-
-function letterBody(text, heading) {
-  const first = text.split(/\r\n?|\n/, 1)[0];
-  return heading && first === heading ? text.slice(first.length).replace(/^[\r\n]+/, "") : text;
-}
-
-const letterReads = new Map();
-let letterReadAttempt;
-
-function letterText(parent, letter, start) {
-  if (letterReadAttempt !== attempt) {
-    letterReads.clear();
-    letterReadAttempt = attempt;
-  }
-  if (!letterReads.has(letter.id)) {
-    const reading = {pending:true, text:start, problem:""}, opening = attempt;
-    letterReads.set(letter.id, reading);
-    readLetter(letter.id).then(({text, problem}) => {
-      reading.pending = false;
-      if (text !== undefined) reading.text = text ? letterBody(text, letter.first_line) : "This letter has no text.";
-      reading.problem = problem || "";
-      if (opening === attempt) draw();
-    });
-  }
-  const reading = letterReads.get(letter.id);
-  if (folded) element("p", parent, reading.text, "letter-text");
-  else paragraphs(element("div", parent, null, "letter-text"), reading.text);
-  element("p", parent, reading.pending ? "Reading…" : reading.problem, "muted").setAttribute("role", "status");
-  if (reading.problem && reading.problem !== "This letter is gone.") {
-    button(parent, "retry-letter:" + letter.id, "Try again", () => {
-      letterReads.delete(letter.id);
-      draw();
-      find("letter:" + letter.id)?.focus({preventScroll:true});
-    }, "overview-link letter-retry");
-  }
-}
-
-function letterPage(address) {
-  const {letter} = address;
-  const {preview:page} = detailBox(view, address.id, letter.first_line || "Letter", element("article", view, null, "letter-page"));
-  const written = "Written " + date(letter.saved_at * 1000);
-  element("p", page, written + letterWait(letter), "muted");
-  if (letter.guardian) element("p", page, "To " + guardian(letter.guardian), "muted");
-  letterText(page, letter, letterBody(letter.start ?? "", letter.first_line));
-  element("p", page, letterAnswer, "muted");
 }
 
 // An unreadable Inbox is shown too: it says so.
@@ -388,24 +333,19 @@ function inboxSection(parent, group = null) {
   for (const letter of letters || []) {
     const id = "letter:" + letter.id;
     const row = element("div", card, null, "letter-row need-inline opens");
-    const head = button(row, id, null, null, "need-title opens-head");
+    const title = letter.first_line || "Letter";
+    const receiver = letter.guardian ? guardian(letter.guardian) : projectById(letter.project)?.name || "Unassigned";
+    const subtitle = (letter.sender || "Unknown sender") + " → " + receiver;
+    const head = button(row, id, null, () => choose("letters", {
+      id, source:id, title, from:detailOrigin(id), inboxRow:{id, title, subtitle, date:date(letter.saved_at * 1000, true)}
+    }), "need-title opens-head");
     element("b", head, letter.first_line || "Letter", "opens-title");
     const line = element("small", head, null, "letter-from");
-    letterHeading(line, letter, true);
+    element("span", line, letter.sender || "Unknown sender", "guardian");
+    element("span", element("span", line, " → ", "letter-project"), receiver, letter.guardian ? "guardian" : "letter-name");
     // A computer lines the ages up in one column, without the words.
     element("span", line, folded ? letterWait(letter) : letterAge(letter), "letter-wait");
-    inPlace(head, "letters", open => {
-      if (!open) return;
-      const body = element("div", row, null, "need-body opens-body");
-      const start = letter.start == null ? "The start of this letter is unavailable." : letterBody(letter.start, letter.first_line);
-      if (!folded && (letter.more || letter.start == null)) letterText(body, letter, start);
-      else if (folded) element("p", body, start, letter.more ? "letter-start" : "letter-text");
-      else paragraphs(element("div", body, null, "letter-text"), start);
-      if (folded && letter.more) {
-        const source = "whole-" + id;
-        button(body, source, "Open the whole letter", () => openDetail({id, source, letter}), "overview-link");
-      } else element("small", body, "Written " + date(letter.saved_at * 1000, true) + ". " + letterAnswer, "need-by");
-    });
+
   }
   if (!letters?.length) element("div", card, letters ? "No letters need you" : "Not known", "muted");
 }
@@ -718,6 +658,7 @@ function allWork(accountsScroll) {
   if (folded && hasInbox(null)) inboxSection(view);
   const {left, right} = columns();
   if (!folded && hasInbox(null)) inboxSection(left);
+  button(left, "all-letters", "All letters ›", () => choose("letters"), "all-letters");
   const now = nowSection(left, overview?.now);
   nowGroups(now, overview?.[by] || []);
   if (!known || !work.length) element("small", now, known ? "Nothing is running." : "Not known");
@@ -761,12 +702,11 @@ function draw(keepInlinePosition = false) {
     clearInlineSpace();
   }
   folded = narrow();
-  if (!folded && addresses[0]?.letter) addresses.length = 0;
   inlinePlace = null;
   firstShown = false;
   const [groupKey, page] = selection.split("/");
   const group = currentOwner(groupKey);
-  if (!group && selection !== "all") {
+  if (!group && selection !== "all" && selection !== "letters") {
     closeDetail();
     selection = "all";
     focus = selection;
@@ -782,7 +722,10 @@ function draw(keepInlinePosition = false) {
   view.className = "";
   packEmpty = null;
   packRows = [];
-  if (addresses[0]?.letter) letterPage(addresses[0]);
+  if (selection === "letters") {
+    pageTitle(null, "letters");
+    listView(lettersPage || {message:"Loading…"}, "letters");
+  }
   else if (group && page) {
     workProblems();
     pageView(group, page);

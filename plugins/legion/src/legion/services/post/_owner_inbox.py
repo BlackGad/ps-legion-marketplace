@@ -52,7 +52,18 @@ class OwnerInbox:
         return Letter(envelope=envelope(row), manifest=self._files.manifest(letter_id, row["manifest_digest"]))
 
     def attachment(self, letter_id: str, part_id: str) -> Attachment:
-        return self._files.attachment(letter_id, self.letter(letter_id).manifest, part_id)
+        return self.letter_attachment(letter_id, part_id)[1]
+
+    def letter_attachment(self, letter_id: str, part_id: str) -> tuple[Letter, Attachment]:
+        letter = self.letter(letter_id)
+        return letter, self._files.attachment(letter_id, letter.manifest, part_id)
+
+    def dashboard_rows(self) -> list[InboxRow]:
+        active = list(self._rows(reversed(self.envelopes())))
+        needs = [row for row in active if row.reason]
+        work = [row for row in active if not row.reason]
+        finished = list(self._rows(self.envelopes(finished=True)[:INBOX_LIMIT]))
+        return needs[:INBOX_LIMIT] + work[:INBOX_LIMIT] + finished
 
     def ids(self) -> InboxAttention:
         ids = [row.letter_id for row in self._rows(self.envelopes()) if row.reason]

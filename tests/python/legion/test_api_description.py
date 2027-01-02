@@ -352,8 +352,8 @@ def test_the_view_and_its_files_match_their_description(tmp_path: Path, schema: 
         assert (need.text, need.answers) == (models.SAMPLE_NEED["text"], models.SAMPLE_NEED["answers"])
         assert overview.data.letters is not None
         [letter] = overview.data.letters
-        assert (letter.id, letter.start) == (upload.letter_id, "Which cards?")
-        assert get("/dashboard/letter", id=letter.id) == {"text": "Which cards?"}
+        assert (letter.id, letter.first_line) == (upload.letter_id, "Which cards?")
+        assert get("/dashboard/letter", id=letter.id) == {"text": "Which cards?", "files": []}
         twice_letter = [("id", letter.id), ("id", letter.id)]
         for params, status, word in ((twice_letter, 400, "invalid"), ({"id": letter.id, "more": "1"}, 400, "invalid"), ({}, 400, "invalid"), ({"id": "0" * 32}, 404, "missing")):
             refused = browser.get("/dashboard/letter", headers=page, params=params)
@@ -377,7 +377,7 @@ def test_the_view_and_its_files_match_their_description(tmp_path: Path, schema: 
 def test_described_examples_are_consistent(schema: dict[str, Any]) -> None:
     # Each example fits the routes that take it.
     assert set(models.Need.model_fields) == set(DashboardNeed.model_fields)
-    assert set(models.Letter.model_fields) == set(DashboardLetter.model_fields)
+    assert set(models.Letter.model_fields) == (set(DashboardLetter.model_fields) - {"start", "more"})
     parts = schema["paths"]["/dashboard/file"]["get"]["responses"]["200"]["content"]["application/json"]["examples"]["text"]["value"]
     assert parts == {"parts": [["h4", None, "Release notes"]]}
     for place in (models.SAMPLE_ARTIFACT, models.SAMPLE_FILE):

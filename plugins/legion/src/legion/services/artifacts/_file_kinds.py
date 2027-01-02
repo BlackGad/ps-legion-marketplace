@@ -11,7 +11,9 @@ FILE_TOO_LARGE = "This file is too large to show here."
 READ_FAILED = "This file could not be read. Try again."
 
 
-def size_limit(name: str) -> tuple[int, str]:
+def size_limit(name: str, *, download: bool = False) -> tuple[int, str]:
+    if download:
+        return FILE_LIMIT, FILE_TOO_LARGE
     kind = file_kind(name)
     if kind in {"text", "markdown"}:
         return TEXT_LIMIT, TOO_LARGE

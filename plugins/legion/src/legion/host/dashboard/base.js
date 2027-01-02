@@ -15,7 +15,7 @@ const silent = outside ? "Legion tries again by itself. If this stays, reload th
 // The browser gives each tab its own store, so a reload finds the view key and the choice again.
 const tabKey = "legion-dashboard-tab";
 let key, timer, reading = false, changed = false, attempt = 0;
-let by, selection, data, work, known, display, projectView, historyPage, artifacts, documentsPage, activeFile, guardianRepairs, quietIds, sentAnswers, overview, workById, previous;
+let by, selection, data, work, known, display, projectView, historyPage, artifacts, documentsPage, lettersPage, activeFile, guardianRepairs, quietIds, sentAnswers, overview, workById, previous;
 const addresses = [];
 let packEmpty, packRows = [];
 let pinFocus;
@@ -29,7 +29,7 @@ const resetUnits = ["{resetUnits}"];
 let quota, quotaTimer, quotaDue = 0, quotaReading = false, quotaFailed = false;
 
 function remember() {
-  const list = selection?.includes("/");
+  const list = selection === "letters" || selection?.includes("/");
   const row = list ? addresses[0] : undefined;
   const place = row && (addresses.at(-1).id.match(/^(?:pack|file):([\s\S]+)$/)?.[1] || row.place);
   const filters = list ? {listFilter, rangeDates} : {};

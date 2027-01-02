@@ -327,6 +327,8 @@ The [context](guardians.md#what-is-in-it) lists unfinished letters of the sessio
 
 ### Letters that need the owner
 
+The browser [Letters page](dashboard.md#letters) reads retained letters and their files through the owner's Inbox. Both dashboard token rights include letters between Guardians. The service checks the manifest size before reading an attachment. HTML received through a channel opens with scripting disabled.
+
 **Built.**
 
 | A letter needs the owner when | Reason shown |
