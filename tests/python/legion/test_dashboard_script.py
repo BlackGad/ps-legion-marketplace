@@ -63,7 +63,7 @@ const scenario = JSON.parse(require("node:fs").readFileSync(process.argv[2], "ut
 const status = {textContent: ""}, stored = new Map(Object.entries(scenario.stored)), requests = [];
 const page = anything();
 const shell = anything();
-const sidebar = anything(), mainNode = {scrollTop:0};
+const sidebar = anything(), mainNode = {scrollTop:0, getBoundingClientRect: () => ({top:56,bottom:844}), prepend: node => { node.parentElement = mainNode; }};
 const edge = {attributes: {}, setAttribute(name, value) { this.attributes[name] = Number(value); }, setPointerCapture() {}, focus() { page.activeElement = this; }};
 const body = {clientWidth: scenario.viewport ?? 1600, style: anything(), dataset: {}, closest: () => null};
 const bodyClasses = new Set();
@@ -75,6 +75,8 @@ shell.querySelector = selector => {
   if (selector === ".limits-place") return made.findLast(node => node.className === "limits-place" && within(node, shell));
   if (selector === ".list-view") return shellChildren.find(node => node.className === "list-view");
   if (selector === ".list-preview") return made.findLast(node => node.className === "list-preview" && within(node, shell));
+  if (selector === '.list-rows [aria-expanded="true"]') return made.slice(shown).find(node =>
+    node.attributes["aria-expanded"] === "true" && made.some(list => list.className === "list-rows" && within(node, list)));
   return selector.startsWith(".list-") ? made.slice(shown).find(node =>
     node.className === selector.slice(1) || (selector.includes("aria-expanded") && node.attributes["aria-expanded"] === "true")) : null;
 };
@@ -99,14 +101,22 @@ dialog.getBoundingClientRect = () => ({left:10, top:10, right:100, bottom:100});
 let signedBack;
 const signNodes = Object.fromEntries(["#signin", "#signin form", "#token", "#sign-in", "#sign-error", "#sign-warning", "#signed", "#signed-name", "#sign-out"]
   .map(name => [name, {hidden:true, value:"", textContent:""}]));
+mainNode.prepend(signNodes["#signed"]);
+const phoneNodes = Object.fromEntries(["#phone-bar", "#phone-control", "#phone-title", "#phone-owner", "#phone-counts"]
+  .map(name => [name, anything()]));
+phoneNodes["#phone-control"].dataset.id = "menu";
+phoneNodes["#phone-control"].focus = () => focused.push("menu");
 // As in a browser, only a visible, enabled field takes the keyboard, and disabling it takes the keyboard away.
 signNodes["#token"].focus = function () { this.focused = !this.disabled && !signNodes["#signin"].hidden; };
 const findPageNode = page.querySelector;
+const pageNodes = {nav:sidebar, main:mainNode, dialog, "#details": detailsNode, "#close": closeButton,
+  "#panel-status": panelStatus, "#nav-edge": edge, ...signNodes, ...phoneNodes};
 page.querySelector = selector => selector.startsWith("#kind-") ? {content:{cloneNode: () => "[" + selector.slice(6) + " icon]"}}
-  : ({nav:sidebar, main:mainNode, dialog, "#details": detailsNode, "#close": closeButton, "#panel-status": panelStatus, "#nav-edge": edge, ...signNodes}[selector] || findPageNode(selector));
+  : pageNodes[selector] || findPageNode(selector);
 // Only what was made since the page was last emptied is on it.
 let shown = 0, navStart = 0;
 sidebar.replaceChildren = () => { navStart = made.length; };
+sidebar.append = node => { node.parentElement = sidebar; };
 sidebar.querySelector = selector => selector === "[aria-current]" ? made.slice(navStart).find(node => node.attributes["aria-current"] === "page") : null;
 let shellChildren = [];
 Object.defineProperty(shell, "children", {get: () => shellChildren});
@@ -118,7 +128,7 @@ shell.removeChild = node => {
 };
 const searchInput = () => shellChildren.find(node => node.tag === "input" && !node.hidden);
 page.querySelectorAll = selector => {
-  if (selector === "[data-id]") return [...made.slice(navStart), ...shellChildren, ...made.slice(0, navStart).filter(node => within(node, shell))];
+  if (selector === "[data-id]") return [phoneNodes["#phone-control"], ...made.slice(navStart), ...shellChildren, ...made.slice(0, navStart).filter(node => within(node, shell))];
   return [];
 };
 page.hidden = false;
@@ -166,6 +176,7 @@ page.createElement = tag => {
   Object.defineProperty(node, "childNodes", {get: () => made.filter(child => child.parentElement === node)});
   Object.defineProperty(node, "children", {get: () => node.childNodes});
   node.closest = selector => {
+    if (selector === "nav") return within(node, sidebar) ? sidebar : null;
     if (selector === ".pack-row" && node.parentElement?.className === "pack-row") return node.parentElement;
     if (selector.startsWith("details:not") && node.tag !== "summary") {
       return made.find(parent => parent.tag === "details" && parent.open === false && within(node, parent));
@@ -176,6 +187,7 @@ page.createElement = tag => {
     focused.push(node.dataset.id);
     if (scenario.findSteps) page.activeElement = node;
   };
+  node.getBoundingClientRect = () => ({top:120,bottom:164});
   node.scrollIntoView = options => (node.attributes["aria-current"] ? navScrolls : pinScrolls).push([node.dataset.id, options]);
   return node;
 };
@@ -247,6 +259,10 @@ globalThis.fetch = async (path, options) => {
       return {ok:true, status:204};
     }
     return {ok:false, status:409};
+  }
+  if (path.startsWith("/dashboard/letter?")) {
+    const [status, body] = scenario.letter;
+    return {ok: status === 200, status, json: async () => body};
   }
   if (path.startsWith("/dashboard/file")) {
     const refresh = scenario.fileRefresh && requests.filter(([url]) => url.startsWith("/dashboard/file")).length > 1;
@@ -425,7 +441,11 @@ process.once("beforeExit", async () => {
       dates: ["date:0", "date:1"].map(find).filter(node => node && within(node, shell) && !node.parentElement.parentElement.hidden).map(node => node.value),
       dateEditing: [...dateEditors].map(([id, node]) => [find(id) === node, page.activeElement === node]),
       selection, listFilter, opened: addresses[0]?.source ?? null, focus: focused.at(-1) ?? null,
+      inlineOpen: visible.filter(node => node.attributes["aria-expanded"] === "true" && within(node, shell)).map(node => node.dataset.id),
       historyIndex, mainScroll: mainNode.scrollTop, file: activeFile?.address ?? null,
+      phoneTitle: phoneNodes["#phone-title"].textContent,
+      phoneOwner: phoneNodes["#phone-owner"].textContent,
+      expandedOwners: made.slice(navStart).filter(node => node.attributes["aria-expanded"] === "true" && within(node, sidebar)).map(node => node.dataset.id),
       previewScroll: shell.querySelector(".list-preview")?.scrollTop ?? null,
       active: document.activeElement.dataset.id ?? null,
       large: bodyClasses.has("large-view"), largeLabel: find("large-view")?.getAttribute("aria-label") ?? null,
@@ -795,10 +815,69 @@ def test_the_marked_page_is_brought_into_view_on_narrow_windows(tmp_path: Path) 
         stored=json.dumps({"key": "k", "selection": "all", "by": "project"}),
         answer=reading,
         viewport=390,
-        click=(f"card:{selection}",),
-        findSteps=[("refresh", browser_read(place, key))],
+        click=(f"card:{selection}", f"open:{selection}"),
+        findSteps=[("refresh", browser_read(place, key)), ("open", "menu")],
     )
-    assert result["navScrolls"] == [[selection, {"block": "nearest", "inline": "nearest"}]]
+    assert result["navScrolls"] == [[selection + "/overview", {"block": "nearest", "inline": "nearest"}]]
+
+
+@pytest.mark.integration
+def test_phone_menu_starts_from_the_page_each_time(tmp_path: Path) -> None:
+    place = drawn_home(tmp_path)
+    key = repo_key(tmp_path / "shop")
+    shop = f"project:{key}"
+    selection = shop + "/goals"
+    result = opened(
+        tmp_path,
+        stored=json.dumps({"key": "k", "selection": selection}),
+        answer=browser_read(place, key + "/goals"),
+        viewport=390,
+        findSteps=[("open", "menu"), ("open", "guardian:river"), ("open", "guardian:river"), ("open", "menu"), ("open", "menu")],
+    )["findResults"]
+    assert [step["expandedOwners"] for step in result] == [[shop], ["guardian:river"], [], [], [shop]]
+    assert [step["phoneTitle"] for step in result] == ["Menu", "Menu", "Menu", "Goals", "Menu"]
+    assert result[3]["phoneOwner"] == "shop"
+    assert all(step["selection"] == selection for step in result)
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(("page", "title", "back"), [("", "Goal", "menu"), ("/goals", "Goals", "back")])
+def test_phone_detail_bar_and_back_keep_the_list_position(tmp_path: Path, page: str, title: str, back: str) -> None:
+    place = drawn_home(tmp_path)
+    key = repo_key(tmp_path / "shop")
+    result = opened(
+        tmp_path,
+        stored=json.dumps({"key": "k", "selection": f"project:{key}{page}"}),
+        answer=browser_read(place, key + page),
+        viewport=390,
+        findSteps=[("scroll-main", 175), ("open", f"goal:{GOAL}"), ("settle-history", ""), ("open" if back == "menu" else back, "menu")],
+    )["findResults"]
+    assert result[2]["phoneTitle"] == title
+    assert result[2]["phoneOwner"] == "shop"
+    assert result[3]["phoneTitle"] == ("Goals" if page else "Overview")
+    assert result[3]["opened"] is None
+    assert result[3]["mainScroll"] == 175
+
+
+@pytest.mark.integration
+def test_phone_overview_goal_has_its_timeline_without_a_second_goals_button(tmp_path: Path) -> None:
+    place = drawn_home(tmp_path)
+    key = repo_key(tmp_path / "shop")
+    shop = f"project:{key}"
+    goal = f"goal:{GOAL}"
+    result = opened(
+        tmp_path,
+        stored=json.dumps({"key": "k", "selection": shop}),
+        answer=browser_read(place, key),
+        viewport=390,
+        findSteps=[
+            ("open", goal),
+            ("refresh", browser_read(place, f"{key}/goals/{goal}")),
+        ],
+    )
+    assert result["findResults"][-1]["phoneTitle"] == "Goal"
+    assert "Milestones" in result["texts"]
+    assert "View in Goals" not in result["texts"]
 
 
 @pytest.mark.integration
@@ -820,6 +899,61 @@ def test_a_letter_without_a_request_keeps_the_quiet_line_off_its_pages(tmp_path:
             assert any("Letter from " in line and "›" in line for line in terminal.splitlines())
         assert "Nothing needs you" not in browser["texts"]
         assert "Nothing needs you" not in terminal
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    ("reply", "expected"),
+    [
+        ((200, {"text": "First line\n\n<b>Literal words</b>\nThe end."}), "<b>Literal words</b>\nThe end."),
+        ((404, {"code": "missing", "detail": "No such letter."}), "This letter is gone."),
+        ((503, {"code": "unavailable", "detail": "Could not read this letter. Try again."}), "Could not read this letter. Try again."),
+        ((503, {"code": "unavailable", "detail": "The letter store is unavailable."}), "The letter store is unavailable."),
+        ((500, {}), "Could not read this letter. Try again."),
+    ],
+)
+def test_phone_reads_a_whole_letter(tmp_path: Path, reply: tuple[int, dict], expected: str) -> None:
+    home = DashboardHome(tmp_path)
+    shop = home.project("shop")
+    home.letter(shop, "First line\n\nBeginning of the letter.")
+    reading = browser_read(home)
+    letter = reading["data"]["letters"][0]
+    letter.update(sender="Fern", first_line="First line", start="First line\n\nBeginning of the letter.", more=True)
+    row = "letter:" + letter["id"]
+    link = "whole-" + row
+    folds = {"legion-dashboard-folds": json.dumps({"all|inbox": True})}
+    steps = [("open", row), ("scroll-main", 150), ("open", link)]
+    result = opened(tmp_path, stored=KEPT, answer=reading, viewport=390, local=folds, letter=reply, findSteps=steps)
+    assert result["findResults"][0]["inlineOpen"] == [row]
+    assert result["findResults"][2]["phoneTitle"] == "Letter"
+    assert f"/dashboard/letter?id={letter['id']}" in [request[0] for request in result["requests"]]
+    assert any(node[2] == expected for node in result["detailNodes"])
+
+    back = opened(tmp_path, stored=KEPT, answer=reading, viewport=390, local=folds, letter=reply, findSteps=[*steps, ("back", None)])
+    assert back["findResults"][-1]["opened"] is None
+    assert back["findResults"][-1]["inlineOpen"] == [row]
+    assert back["findResults"][-1]["mainScroll"] == 150
+    assert back["findResults"][-1]["focus"] == link
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("subject", ["First line", "Long title " * 14])
+def test_phone_letter_displays_its_first_line_once(tmp_path: Path, subject: str) -> None:
+    home = DashboardHome(tmp_path)
+    body = "\n\n  First paragraph.\n\nSecond paragraph."
+    text = subject + body
+    home.letter(home.project("shop"), text)
+    reading = browser_read(home)
+    letter = reading["data"]["letters"][0]
+    heading = subject[:120].strip()
+    letter.update(first_line=heading, start=text, more=True)
+    row = "letter:" + letter["id"]
+    result = opened(tmp_path, stored=KEPT, answer=reading, viewport=390, letter=(200, {"text": text}), findSteps=[("open", row), ("open", "whole-" + row)])
+    expected = body.removeprefix("\n\n") if subject == heading else text
+    assert expected in result["texts"]
+    assert ["p", "letter-text", expected] in result["detailNodes"]
+    if subject == heading:
+        assert text not in result["texts"]
 
 
 @pytest.mark.integration
@@ -1103,14 +1237,138 @@ def test_history_takes_dates_in_either_order_and_a_link_opens_outside_the_week(t
     assert filtered["findResults"][-1]["opened"] is None
 
 
-@pytest.mark.integration
-def test_subscription_box_in_chrome(tmp_path: Path) -> None:
+def chrome_page(tmp_path: Path, page: Path, size: str, **opening: str) -> str:
     chrome = shutil.which("chrome") or shutil.which("google-chrome") or shutil.which("chromium")
     if chrome is None:
         installed = Path(os.environ.get("PROGRAMFILES", "C:/Program Files")) / "Google/Chrome/Application/chrome.exe"
         if not installed.is_file():
             pytest.skip("Chrome is not installed")
         chrome = str(installed)
+    found = subprocess.run(
+        [
+            chrome,
+            "--headless",
+            "--disable-gpu",
+            "--disable-extensions",
+            "--no-first-run",
+            "--no-default-browser-check",
+            "--disable-background-networking",
+            f"--user-data-dir={tmp_path / 'chrome'}",
+            f"--window-size={size}",
+            "--virtual-time-budget=2500",
+            "--dump-dom",
+            page.as_uri() + "#" + urlencode({"code": "sample", **opening}),
+        ],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        timeout=120,
+        check=False,
+    )
+    assert "data-result=" in found.stdout, found.stderr[-1000:]
+    return found.stdout.split("<body", 1)[1].split(">", 1)[0]
+
+
+def phone_letter_in_chrome(tmp_path: Path, check: str) -> str:
+    home = DashboardHome(tmp_path)
+    home.letter(home.project("shop"), "A long letter")
+    reading = token_read(home)
+    letter = reading["data"]["letters"][0]
+    start = "A long letter\n\n" + "Start of the letter. " * 30
+    letter.update(start=start[:600], more=True)
+    setup = """
+<script>
+const fixture = READING;
+const wholeText = WHOLE_LETTER;
+let refusedPath;
+window.fetch = async path => {
+  if (refusedPath && path.startsWith(refusedPath)) return new Response(null, {status:401});
+  return Response.json(path.includes("/letter?") ? {text:wholeText} :
+    path.endsWith("/limits") ? {subscriptions:[]} : fixture);
+};
+</script>
+""".replace("READING", json.dumps(reading)).replace("WHOLE_LETTER", json.dumps(start + "\n\nWords further down the letter.\n" * 180))
+    checks = """
+<script>
+{
+const expect = (ok, words) => { if (!ok) throw new Error(words); };
+const waitFor = async ready => {
+  for (let n = 0; n < 50 && !ready(); n++) await new Promise(done => setTimeout(done, 10));
+  expect(ready(), "The page did not reach the expected state");
+};
+const signInAgain = async () => {
+  $("#token").value = "sample";
+  $("#signin form").requestSubmit();
+  await waitFor(() => $("#signin").hidden && $("#view").classList.contains("overview"));
+};
+const openLetter = () => {
+  $('[data-id="fold:inbox"]').parentElement.open = true;
+  $(".letter-row button").click();
+  $(".letter-row .overview-link").click();
+};
+(async () => {
+  try {
+    await signInAgain();
+    CHECK
+    document.body.dataset.result = "passed";
+  } catch (error) {
+    document.body.dataset.result = error.message;
+  }
+})();
+}
+</script>
+""".replace("CHECK", check)
+    page = tmp_path / "letter.html"
+    page.write_text(PAGE.replace("{outside}", "true").replace("<script nonce=", setup + "<script nonce=", 1) + checks, "utf-8")
+    return chrome_page(tmp_path, page, "390,844")
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("action", ["sign out", "refresh", "open letter", "refresh with letter"])
+def test_phone_returns_to_sign_in_in_chrome(tmp_path: Path, action: str) -> None:
+    check = """
+const action = ACTION;
+if (action === "sign out") {
+  $("#phone-control").click();
+  $("#sign-out").click();
+} else {
+  if (action === "refresh with letter") openLetter();
+  refusedPath = action === "open letter" ? "/dashboard/letter?" : "/dashboard/view";
+  if (action === "open letter") openLetter();
+  else await read();
+}
+await waitFor(() => !$("#signin").hidden && !document.querySelector("dialog").open);
+expect(getComputedStyle($("#phone-bar")).display === "none", "The old dashboard bar is still visible");
+expect($("#sign-error").textContent === (action === "sign out" ? "" : WRONG), "Wrong sign-in message");
+expect($("#signin form").getBoundingClientRect().height > 0 && document.activeElement === $("#token"), "The sign-in form is hidden or unfocused");
+refusedPath = undefined;
+await signInAgain();
+expect($("#signed-name").textContent === "My phone", "The device name was not restored");
+""".replace("ACTION", json.dumps(action)).replace("WRONG", json.dumps(WRONG))
+    assert 'data-result="passed"' in phone_letter_in_chrome(tmp_path, check)
+
+
+@pytest.mark.integration
+def test_phone_letter_keeps_its_scroll_place_on_refresh_in_chrome(tmp_path: Path) -> None:
+    check = """
+openLetter();
+await waitFor(() => $(".letter-text")?.textContent.includes("Words further down"));
+const panel = document.querySelector("dialog");
+for (const top of [400, 1500, 2500]) {
+  panel.scrollTop = top;
+  expect(panel.scrollTop === top, "The fixture letter is too short");
+  fixture.data.read_at = new Date(Date.parse(fixture.data.read_at) + 60000).toISOString();
+  const body = $(".letter-text");
+  await read();
+  expect(body !== $(".letter-text"), "The refresh did not redraw the letter");
+  expect(panel.scrollTop === top, "The refresh moved the reading place");
+}
+"""
+    assert 'data-result="passed"' in phone_letter_in_chrome(tmp_path, check)
+
+
+@pytest.mark.integration
+def test_subscription_box_in_chrome(tmp_path: Path) -> None:
     reading = browser_read(DashboardHome(tmp_path))
     fixture = r"""
 <script>
@@ -1183,35 +1441,141 @@ const changed = check => new Promise(resolve => {
     page = tmp_path / "limits.html"
     shell = PAGE.replace("const limitsInterval = 300000", "const limitsInterval = 100")
     page.write_text(shell.replace('<script nonce="{nonce}">', fixture + '<script nonce="{nonce}">') + checks, "utf-8")
-    found = subprocess.run(
-        [
-            chrome,
-            "--headless",
-            "--disable-gpu",
-            "--disable-extensions",
-            "--no-first-run",
-            "--no-default-browser-check",
-            "--disable-background-networking",
-            f"--user-data-dir={tmp_path / 'chrome'}",
-            "--window-size=1100,850",
-            "--virtual-time-budget=2500",
-            "--dump-dom",
-            page.as_uri() + "#code=sample",
-        ],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        # This test took 10 to 21 s on the hosted Windows runner, 3 s on Linux, and once ran into a limit of 30 s.
-        timeout=120,
-        check=False,
-    )
-    assert "data-result=" in found.stdout, found.stderr[-1000:]
-    body = found.stdout.split("<body", 1)[1].split(">", 1)[0]
+    body = chrome_page(tmp_path, page, "1100,850")
     assert 'data-result="passed"' in body, body
 
 
 @pytest.mark.integration
-def test_a_phone_folds_sections_and_the_page_list_and_keeps_the_choice(tmp_path: Path) -> None:
+def test_phone_list_filters_and_file_rows_in_chrome(tmp_path: Path) -> None:
+    place = DashboardHome(tmp_path)
+    shop = place.project("shop")
+    pack = artifact(shop, pinned=True, tags=["payment", "research"])
+    for index in range(4):
+        artifact(shop, identifier=f"20260502-100000-a00{index}", tags=[f"tag-{index}-{n}" for n in range(4)])
+    for name in ("x" * 130 + ".md", "notes.txt", "data.json", "data.yml", "page.htm", "site.css", "site.js", "photo.svg", "sound.ogg", "video.mp4", "unknown"):
+        (pack / name).write_text("File body", encoding="utf-8")
+    shelf = repo_key(shop) + "/artifacts"
+    fixture = """
+<script>
+const fixtureReading = READING;
+window.fetch = async path => new Response(JSON.stringify(path.includes("/file?") ? {parts:["p File body"]} :
+  path.endsWith("/key") ? {key:"sample"} : path.endsWith("/limits") ? {subscriptions:[]} : fixtureReading));
+const verify = (ok, message) => { if (!ok) throw new Error(message); };
+</script>
+""".replace("READING", json.dumps(browser_read(place, shelf)))
+    checks = """
+<script>
+{
+const view = document.querySelector("#view");
+const observer = new MutationObserver(async () => {
+  if (!view.querySelector(".pack-open")) return;
+  observer.disconnect();
+  try {
+    const filters = view.querySelector(".list-filters");
+    verify(filters.querySelector(".pack-tags"), "tags must follow filters in the same strip");
+    filters.scrollLeft = 200;
+    verify(filters.scrollLeft === 200, "fixture strip does not scroll");
+    fixtureReading.data.read_at = "2026-08-20T12:00:00Z";
+    await read();
+    verify(view.querySelector(".list-filters").scrollLeft === 200, "refresh moved the filter strip");
+    view.querySelector(".pack-open").click();
+    const preview = view.querySelector(".list-preview");
+    const icons = [...preview.querySelectorAll(".file-kind")].map(node => node.classList[2]).sort();
+    verify(icons.join() === "audio,css,html,image,js,json,md,txt,txt,video,yaml", "unexpected file signs: " + icons);
+    const file = [...preview.querySelectorAll(".file-button")].find(node => node.textContent.startsWith("xxx"));
+    verify(file.getBoundingClientRect().height >= 44 && file.scrollWidth <= file.clientWidth, "long file row overflows");
+    file.click();
+    const opened = view.querySelector(".list-preview");
+    verify(opened.querySelector("h2").textContent.length > 130 && opened.scrollWidth === opened.clientWidth, "long file detail does not fit");
+    verify(opened.querySelector(".file-buttons").getBoundingClientRect().height === 0, "file choices are visible in file detail");
+    document.querySelector("#phone-control").click();
+    verify(view.querySelector(".file-buttons").getBoundingClientRect().height > 0, "back did not restore the file choices");
+    document.body.dataset.result = "passed";
+  } catch (error) {
+    document.body.dataset.result = error.message;
+  }
+});
+observer.observe(view, {childList:true,subtree:true});
+}
+</script>
+"""
+    page = tmp_path / "files.html"
+    shell = PAGE.replace("{outside}", "false").replace("<script nonce=", fixture + "<script nonce=", 1)
+    page.write_text(shell + checks, "utf-8")
+    body = chrome_page(tmp_path, page, "500,844", project=shelf)
+    assert 'data-result="passed"' in body, body
+
+
+@pytest.mark.integration
+def test_phone_history_titles_get_three_lines_in_chrome(tmp_path: Path) -> None:
+    place = DashboardHome(tmp_path)
+    shop = place.project("shop")
+    archive_work(shop, "goal", GOAL)
+    shelf = repo_key(shop) + "/history"
+    reading = browser_read(place, shelf)
+    [row] = reading["display"]["history"]["rows"]
+    row["tags"] = ["all", "week"]
+    row["title"] = "Fix the broken links on the help page that customers reported"
+    check = """
+const row = document.querySelector("[data-history] .it b");
+if (row) document.body.dataset.result = getComputedStyle(row).webkitLineClamp;
+"""
+    assert 'data-result="3"' in read_in_phone_chrome(tmp_path, reading, check, project=shelf)
+
+
+@pytest.mark.integration
+def test_phone_scroll_reclaims_room_after_switching_requests(tmp_path: Path) -> None:
+    place = DashboardHome(tmp_path)
+    place.guardian("River")
+    launch = place.launch("river", "Requests")
+    place.handoff(launch.session_id, "- First request", "- Second request", "  " + "A long explanation. " * 50, "- Third request")
+    reading = browser_read(place)
+    assert len(reading["data"]["needs"]) == 3
+    check = """
+const titles = () => [...document.querySelectorAll(".need-title")];
+if (titles().length !== 3) return;
+disconnect();
+titles()[1].click();
+const y = titles()[2].getBoundingClientRect().top;
+titles()[2].click();
+const overview = document.querySelector("#view"), scroller = document.querySelector("main");
+if (Math.abs(titles()[2].getBoundingClientRect().top - y) > 1 || !parseFloat(overview.style.getPropertyValue("--inline-before"))) {
+  document.body.dataset.result = "the pressed title needs room";
+  return;
+}
+scroller.scrollTop += 32;
+scroller.dispatchEvent(new Event("scroll"));
+document.body.dataset.result = overview.style.getPropertyValue("--inline-before") || "passed";
+"""
+    assert 'data-result="passed"' in read_in_phone_chrome(tmp_path, reading, check)
+
+
+def read_in_phone_chrome(tmp_path: Path, reading: dict, check: str, **opening: str) -> str:
+    fixture = """
+<script>
+window.fetch = async path => new Response(JSON.stringify(path.endsWith("/key") ? {key:"sample"} :
+  path.endsWith("/limits") ? {subscriptions:[]} : READING));
+</script>
+""".replace("READING", json.dumps(reading))
+    checks = """
+<script>
+{
+const observer = new MutationObserver(() => {
+  const disconnect = () => observer.disconnect();
+  CHECK
+  if (document.body.dataset.result) disconnect();
+});
+observer.observe(document.querySelector("#view"), {childList:true,subtree:true});
+}
+</script>
+""".replace("CHECK", check)
+    page = tmp_path / "phone.html"
+    page.write_text(PAGE.replace("{outside}", "false").replace("<script nonce=", fixture + "<script nonce=", 1) + checks, "utf-8")
+    return chrome_page(tmp_path, page, "500,844", **opening)
+
+
+@pytest.mark.integration
+def test_a_phone_folds_sections_and_keeps_the_choice(tmp_path: Path) -> None:
     place = drawn_home(tmp_path)
     reading = browser_read(place)
     stored = json.dumps({"key": "k", "selection": "all", "by": "project"})
@@ -1219,8 +1583,6 @@ def test_a_phone_folds_sections_and_the_page_list_and_keeps_the_choice(tmp_path:
     assert wide["folds"] == []
     phone = opened(tmp_path, stored=stored, answer=reading, viewport=390)
     folds = {name: (style, is_open, words) for name, style, is_open, words in phone["folds"]}
-    assert folds["menu"][:2] == ("top menu", False)
-    assert "All work" in folds["menu"][2]
     assert folds["fold:needs-you"][:2] == ("fold need", True)
     assert folds["fold:limits"][1] is False
     assert phone["classes"].count("counts") == 0
@@ -1230,7 +1592,8 @@ def test_a_phone_folds_sections_and_the_page_list_and_keeps_the_choice(tmp_path:
     assert folds["fold:accounts"][1] is False
     address = repo_key(tmp_path / "shop")
     project = opened(tmp_path, stored=json.dumps({"key": "k", "selection": f"project:{address}"}), answer=browser_read(place, address), viewport=390)
-    assert [name for name, *_ in project["folds"]] == ["menu", "fold:needs-you", "fold:now", "fold:inbox", "fold:milestone", f"fold:goal:{GOAL}"]
+    assert [name for name, *_ in project["folds"]] == ["fold:needs-you", "fold:now", "fold:inbox", "fold:milestone", "fold:goals"]
+    assert "0 of 1 milestone done" in project["texts"]
 
     closed = opened(tmp_path, stored=stored, answer=reading, viewport=390, click=("fold:needs-you",))
     again = opened(tmp_path, stored=stored, answer=reading, viewport=390, local=closed["local"])
@@ -1248,9 +1611,76 @@ def test_phone_project_now_uses_the_selected_project_before_the_reply(tmp_path: 
     place.run("shop-task", "river", shop, "Checkout")
     place.run("blog-task", "river", blog, "Release notes")
     kept = json.dumps({"key": "k", "selection": f"project:{shop_id}"})
-    steps = [("open", f"project:{blog_id}"), ("refresh", browser_read(place, blog_id))]
+    steps = [("open", "menu"), ("open", f"project:{blog_id}"), ("open", f"project:{blog_id}/overview"), ("refresh", browser_read(place, blog_id))]
     result = opened(tmp_path, stored=kept, answer=browser_read(place, shop_id), viewport=390, findSteps=steps)
-    assert [(step["now"], step["nowOpen"]) for step in result["findResults"]] == [(["now/run:blog-task"], True)] * 2
+    assert [(step["now"], step["nowOpen"]) for step in result["findResults"][-2:]] == [(["now/run:blog-task"], False)] * 2
+
+
+@pytest.mark.integration
+def test_phone_now_opens_one_project_and_restores_it_after_refresh_and_resize(tmp_path: Path) -> None:
+    place = DashboardHome(tmp_path)
+    shop, blog = place.project("shop"), place.project("blog")
+    place.run("shop-task", "river", shop, "Checkout")
+    place.run("blog-task", "river", blog, "Release notes")
+    before = browser_read(place)
+    shop_id, blog_id = (f"card:project:{repo_key(path)}" for path in (shop, blog))
+    place.run("recent-task", "river", blog, "Add diagrams")
+    after = browser_read(place)
+    steps = [("open", shop_id), ("resize", 1400), ("resize", 390), ("open", blog_id), ("refresh", after), ("open", blog_id)]
+    result = opened(tmp_path, stored=json.dumps({"key": "k", "selection": "all", "by": "project"}), answer=before, viewport=390, findSteps=steps)["findResults"]
+    assert [step["selection"] for step in result] == ["all"] * len(steps)
+    assert [step["inlineOpen"] for step in result] == [[shop_id], [], [shop_id], [blog_id], [blog_id], []]
+    assert not any(step["opened"] for step in result)
+
+
+@pytest.mark.integration
+def test_phone_story_and_task_share_the_project_overview_list(tmp_path: Path) -> None:
+    home = drawn_home(tmp_path)
+    shop = repo_key(tmp_path / "shop")
+    reading = browser_read(home, shop)
+    now = next(project["now"] for project in reading["display"]["overview"]["project"] if project["id"] == f"project:{shop}")
+    [story] = [key for key in now["items"] if key.startswith("chat:")]
+    story, task = f"now/{story}", "now/run:card-form-1"
+    result = opened(
+        tmp_path,
+        stored=json.dumps({"key": "k", "selection": f"project:{shop}"}),
+        answer=reading,
+        viewport=390,
+        findSteps=[("open", story), ("open", task), ("open", task)],
+    )["findResults"]
+    assert [step["inlineOpen"] for step in result] == [[story], [task], []]
+    assert not any(step["opened"] for step in result)
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("status", [204, 409])
+def test_phone_request_uses_the_existing_answer_and_keeps_the_inline_result(tmp_path: Path, status: int) -> None:
+    home = DashboardHome(tmp_path)
+    home.guardian("River")
+    launch = home.launch("river", "Requests")
+    home.handoff(launch.session_id, "- Merge the form\n  Answers: Done | Not now")
+    reading = browser_read(home)
+    reading["display"]["answers"] = {}
+    [need] = reading["data"]["needs"]
+    identifier = need["id"]
+    updated = browser_read(home)
+    updated["display"]["answers"] = {identifier: {"answer": "Done", "state": "new"}}
+    result = opened(
+        tmp_path,
+        stored=json.dumps({"key": "k", "selection": "all", "by": "project"}),
+        answer=reading,
+        viewport=390,
+        click=(f"need:{identifier}",),
+        pressAnswer=f"detail:answer:{identifier}/1",
+        answerAfter=updated,
+        answerStatus=status,
+    )
+    body = json.dumps({"need": identifier, "answer": 1, "confirmed": need["confirmed"]}, separators=(",", ":"))
+    assert result["answerRequest"] == ["/dashboard/answer", "POST", "same-origin", body]
+    assert result["detailTitle"] is None
+    assert "✓ Done" in result["texts"]
+    if status == 409:
+        assert result["notice"] == "Another answer was sent first. Nothing more was sent. ✓ Done"
 
 
 @pytest.mark.integration
@@ -1267,7 +1697,7 @@ def test_both_views_name_an_unassigned_run(tmp_path: Path) -> None:
 
 
 @pytest.mark.integration
-def test_phone_folds_keep_their_first_state_when_projects_move(tmp_path: Path) -> None:
+def test_phone_guardian_keeps_the_open_project_when_projects_move(tmp_path: Path) -> None:
     place = drawn_home(tmp_path)
     shop, blog = tmp_path / "shop", tmp_path / "blog"
     place.run("blog-work", "river", blog, "Check the release")
@@ -1276,9 +1706,15 @@ def test_phone_folds_keep_their_first_state_when_projects_move(tmp_path: Path) -
     order = {key: index for index, key in enumerate(projects)}
     reading["data"]["projects"].sort(key=lambda project: order.get(project["id"], len(order)))
     changed = {**reading, "data": {**reading["data"], "projects": reading["data"]["projects"][::-1]}}
-    result = opened(tmp_path, stored=json.dumps({"key": "k", "selection": "guardian:river"}), answer=reading, viewport=390, findSteps=[("refresh", changed)])
-    folds = {name: is_open for name, _, is_open, _ in result["folds"]}
-    assert [folds[f"fold:group:{key}"] for key in projects] == [True, False]
+    trigger = f"card:{projects[0]}"
+    result = opened(
+        tmp_path,
+        stored=json.dumps({"key": "k", "selection": "guardian:river"}),
+        answer=reading,
+        viewport=390,
+        findSteps=[("open", trigger), ("refresh", changed)],
+    )
+    assert [step["inlineOpen"] for step in result["findResults"]] == [[trigger], [trigger]]
 
 
 @pytest.mark.integration
@@ -2794,6 +3230,42 @@ def test_a_goal_link_opens_the_detail(tmp_path: Path) -> None:
 
 
 @pytest.mark.integration
+def test_a_phone_milestone_reads_like_its_goal(tmp_path: Path) -> None:
+    place = DashboardHome(tmp_path)
+    shop = place.project("shop", "Spring shop", "Payment")
+    folder = shop / ".legion/state/goals" / GOAL / "milestones" / MILESTONE
+    write_tasks(folder, GOAL, MILESTONE, [("1", "Card form", "active", None)])
+    address = f"{repo_key(shop)}/goals/milestone:{GOAL}/{MILESTONE}"
+    reading = browser_read(place, address)
+    result = opened(tmp_path, hash="#" + urlencode({"code": "fresh", "place": address}), answer=reading, viewport=390)
+    assert result["preview"] == "Payment"
+    assert "Milestone · in work · 0 of 1 task" in result["texts"]
+    assert [name for _, _, name in result["goalParts"] if name] == ["Card form", "Rethink", "Simplify", "Judge", "Reflect", "Close-out"]
+    assert "Part of the goal" in result["texts"]
+
+
+@pytest.mark.parametrize("back", ["arrow", "browser"])
+@pytest.mark.integration
+def test_phone_back_from_the_parent_goal_restores_the_milestone(tmp_path: Path, back: str) -> None:
+    place = DashboardHome(tmp_path)
+    shop = place.project("shop", "Spring shop", "Payment")
+    milestone = f"{repo_key(shop)}/goals/milestone:{GOAL}/{MILESTONE}"
+    goal = f"{repo_key(shop)}/goals/goal:{GOAL}"
+    reading = browser_read(place, milestone)
+    steps = [
+        ("scroll-preview", 120),
+        ("open", "part-of-goal"),
+        ("refresh", browser_read(place, goal)),
+        ("open", "menu") if back == "arrow" else ("back", ""),
+        ("refresh", reading),
+    ]
+    results = opened(tmp_path, hash="#" + urlencode({"code": "fresh", "place": milestone}), answer=reading, viewport=390, findSteps=steps)["findResults"]
+    assert results[2]["preview"] == "Spring shop"
+    assert results[-1]["preview"] == "Payment"
+    assert results[-1]["previewScroll"] == 120
+
+
+@pytest.mark.integration
 def test_a_task_link_stays_in_its_goal_after_the_milestone_finishes(tmp_path: Path) -> None:
     place = DashboardHome(tmp_path)
     shop = place.project("shop", "Spring shop", "Payment")
@@ -2945,7 +3417,7 @@ def test_large_view_returns_to_the_same_list_and_then_closes(tmp_path: Path) -> 
         ("back", "", None),
         ("open", "all", None),
         ("sign-out", "", None),
-        ("resize", 390, "Evidence"),
+        ("resize", 390, ARTIFACT_NAME),
     ],
 )
 def test_leaving_large_view_restores_the_page(tmp_path: Path, action: str, value: str | int, preview: str | None) -> None:
@@ -3041,6 +3513,24 @@ def test_backlog_notice_names_the_missing_item_and_clears(tmp_path: Path, named:
     assert closed["notice"] == f"{name} is no longer in the Backlog. Look for it in Goals or History."
     assert closed["opened"] is None
     assert result["notice"] == ""
+
+
+@pytest.mark.integration
+def test_a_healthy_backlog_item_opens_when_another_item_is_damaged(tmp_path: Path) -> None:
+    place = DashboardHome(tmp_path)
+    shop = place.project("shop")
+    shelf = repo_key(shop) + "/backlog"
+    identifier = "20260501-100200-a001"
+    folder = shop / ".legion/state/backlog"
+    write_json(folder / f"{identifier}.json", item(identifier, "Tidy the notes", "open", origin="owner", reason="Fixture reason"))
+    write_json(folder / "20260501-100200-a002.json", {})
+    result = opened(
+        tmp_path,
+        stored=json.dumps({"key": "k", "selection": f"project:{shelf}"}),
+        answer=browser_read(place, shelf),
+        findSteps=[("open", f"backlog:{identifier}"), ("refresh", browser_read(place, f"{shelf}/{identifier}"))],
+    )
+    assert "Why it matters" in result["texts"]
 
 
 @pytest.mark.integration

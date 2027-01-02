@@ -40,7 +40,7 @@ from legion.host._text_parts import file_parts, markdown_parts
 from legion.reports._answer import Answer
 from legion.reports._dashboard import DashboardReport
 from legion.reports._dashboard_artifacts import artifact_rows, document_rows, packs_by_item
-from legion.reports._dashboard_goals import goal_preview, goals_page
+from legion.reports._dashboard_goals import goal_preview, goals_page, milestone_preview
 from legion.reports._dashboard_history import (
     HISTORY_EMPTY,
     MarkdownText,
@@ -533,6 +533,7 @@ class DashboardDoor:
                 "goals_page": {
                     **vars(goals_page(details, project)),
                     "preview": goal_preview(details, project, today),
+                    "milestone": milestone_preview(details, today),
                     "requested": details.opened_work,
                     "problems": details.roadmap.problems if place.startswith(details.id + "/goals") else [],
                 },

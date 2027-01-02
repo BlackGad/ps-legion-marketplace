@@ -7,6 +7,7 @@ const outside = "{outside}" === "true";
 const wrongToken = "This token does not work. Check it or make a new one in Legion.";
 const unreadableTokens = "Cannot read or save tokens. Check service folder permissions.";
 const signin = $("#signin"), tokenField = $("#token"), signError = $("#sign-error"), signed = $("#signed");
+const signedName = $("#signed-name");
 const stale = "The dashboard is not up to date.";
 const restarted = "Legion was probably restarted. Open Dashboard in Legion or run legion dashboard.";
 const silent = outside ? "Legion tries again by itself. If this stays, reload the page." : "If Legion was restarted, open Dashboard in Legion or run legion dashboard.";
@@ -20,6 +21,7 @@ let pinFocus;
 let listFilter = "all", previewScroll = 0;
 let scrollBeforeLarge;
 let rangeDates = [];
+let returningTo;
 const limitsInterval = "{limitsInterval}";
 const resetCountdown = "{resetCountdown}";
 const resetUnits = ["{resetUnits}"];
@@ -50,7 +52,7 @@ function emptyForm(checking = false) {
 function showSignIn(error = "") {
   emptyForm();
   signed.hidden = true;
-  $("#signed-name").textContent = "";
+  signedName.textContent = "";
   $("#sign-warning").hidden = location.protocol === "https:";
   signError.textContent = error;
   signin.hidden = false;
@@ -78,6 +80,11 @@ function signIn() {
 function endSignIn(error, keepToken = false) {
   if (!keepToken) forget();
   key = null;
+  menuOpen = false;
+  returningTo = undefined;
+  inlineItems.clear();
+  inlinePlace = null;
+  clearInlineSpace();
   diagrams.clear();
   attempt++;
   clearTimeout(timer);
@@ -278,11 +285,11 @@ function progress(parent, done, total, color = "done") {
   if (total) element("span", element("div", parent, null, "bar " + color)).style.width = Math.min(100, 100 * done / total) + "%";
 }
 
-function date(time) {
+function date(time, showToday = false) {
   if (!time) return "Not known";
   const when = new Date(time);
   const today = when.toDateString() === new Date(data.read_at).toDateString();
-  const day = today ? "" : when.toLocaleDateString("en-GB", {day:"numeric", month:"short"}) + " ";
+  const day = today ? (showToday ? "today " : "") : when.toLocaleDateString("en-GB", {day:"numeric", month:"short"}) + " ";
   return day + when.toTimeString().slice(0, 5);
 }
 
@@ -346,7 +353,61 @@ function groupId(group) {
   return group ? (group.path ? "project:" : "guardian:") + group.id : "all";
 }
 
+function currentOwner(id = selection.split("/")[0]) {
+  return [...data.projects, ...data.guardians].find(group => groupId(group) === id);
+}
+
 const narrow = () => document.body.clientWidth <= 700;
+const inlineItems = new Map();
+let inlinePlace, inlineScroll;
+
+function clearInlineSpace() {
+  view.style.removeProperty("--inline-before");
+  view.style.removeProperty("--inline-after");
+  inlineScroll = undefined;
+}
+
+main.onscroll = () => {
+  if (inlineScroll === undefined || main.scrollTop === inlineScroll) return;
+  const top = main.scrollTop - (parseFloat(view.style.getPropertyValue("--inline-before")) || 0);
+  clearInlineSpace();
+  main.scrollTop = top;
+};
+
+function keepInlineTitle(node, top) {
+  main.scrollTop += node.getBoundingClientRect().top - top;
+  const gap = top - node.getBoundingClientRect().top;
+  // At either scroll limit, make the room needed to keep the pressed title under the finger.
+  if (Math.abs(gap) >= 1) {
+    const side = gap > 0 ? "--inline-before" : "--inline-after";
+    const current = parseFloat(view.style.getPropertyValue(side)) || 0;
+    view.style.setProperty(side, (current + Math.abs(gap)) + "px");
+    if (gap < 0) main.scrollTop -= gap;
+    inlineScroll = main.scrollTop;
+  } else if (inlineScroll !== undefined) inlineScroll = main.scrollTop;
+}
+
+function inPlace(node, list, render) {
+  const key = selection + "|" + list;
+  const id = node.dataset.id;
+  const open = inlineItems.get(key) === id;
+  node.setAttribute("aria-expanded", String(open));
+  node.onclick = () => {
+    const top = node.getBoundingClientRect().top, before = readPlace();
+    if (open) inlineItems.delete(key);
+    else inlineItems.set(key, id);
+    clearInlineSpace();
+    draw();
+    const kept = find(id);
+    if (kept) {
+      keepInlineTitle(kept, top);
+      kept.focus({preventScroll:true});
+    }
+    if (before !== readPlace()) navigate();
+  };
+  render(open);
+}
+
 const foldsKey = "legion-dashboard-folds";
 const countNouns = {"needs-you":"request", windows:"window", inbox:"letter", milestone:"milestone", goals:"goal", backlog:"backlog item", artifacts:"artifact", history:"closed item"};
 const spokenCount = (value, noun) => /^\d+$/.test(value) ? count(Number(value), noun || "item") : value === "?" ? "Count not known" : value;
@@ -358,7 +419,7 @@ function folding(parent, id, name, value, role, first = false) {
   if (!folded) return parent;
   const key = selection + "|" + id;
   const box = element("details", parent, null, id === "needs-you" ? "fold need" : "fold");
-  box.open = folds[key] ?? (id === "needs-you" || id === "windows" || id === "milestone" || first && !firstShown);
+  box.open = folds[key] ?? (["needs-you", "windows", "milestone", "goals"].includes(id) || first && !firstShown);
   if (id !== "now" || known) folds[key] ??= box.open;
   firstShown ||= first;
   const summary = element("summary", box);
@@ -376,6 +437,13 @@ function folding(parent, id, name, value, role, first = false) {
 
 function choose(id, detail = null) {
   menuOpen = false;
+  returningTo = undefined;
+  clearInlineSpace();
+  if (folded && detail && (addresses.length || id !== selection)) {
+    detail.from = {selection, listFilter, rangeDates, addresses:[...addresses], search:packSearch.value,
+      main:main.scrollTop, detail:panel.open ? panel.scrollTop : view.querySelector(".list-preview")?.scrollTop,
+      focus:document.activeElement.dataset.id};
+  }
   if (addresses.length) closePanel(false);
   if (id !== selection) {
     packSearch.value = "";
@@ -400,13 +468,26 @@ function navigation(list, group) {
   const id = groupId(group), items = workFor(group), amountWaiting = waiting(group);
   const n = items.filter(item => !item.session && active(item)).length;
   const name = group ? groupName(group) : "All work";
-  const node = button(list, id, null, () => choose(id), "split");
+  const expand = folded && group;
+  const node = button(list, id, null, expand ? () => {
+    menuOwner = menuOwner === id ? null : id;
+    drawNavigation();
+    restoreFocus(find(id));
+  } : () => choose(id), "split");
   const counts = [];
   if (!known) counts.push(["?", "muted", "Work count not known"]);
   else if (n) counts.push([n, "running", count(n, "running item")]);
   if (amountWaiting) counts.push(["◆ " + amountWaiting, "owner", needsText(amountWaiting)]);
   pageName(node, name, counts);
-  if (id === selection) node.setAttribute("aria-current", "page");
+  if (expand) {
+    node.classList.add(group.path ? "project-owner" : "guardian-owner");
+    node.setAttribute("aria-expanded", String(menuOpen && menuOwner === id));
+    const [owner, page] = selection.split("/");
+    if (owner === id) {
+      node.setAttribute("data-current-owner", "");
+      if (menuOwner !== id) element("small", node.childNodes[0], pageNames[page] || "Overview", "current-page");
+    }
+  } else if (id === selection) node.setAttribute("aria-current", "page");
   if (known && !n && !amountWaiting && !underWork(group, items)) node.classList.add("quiet");
 }
 
@@ -414,6 +495,7 @@ function openDetail(address) {
   const before = readPlace(), nested = address.source.startsWith("detail:");
   setNotice("");
   if (!nested) addresses.length = 0;
+  if (nested && folded && panel.open) addresses.at(-1).scroll = panel.scrollTop;
   addresses.push(address);
   if (nested) panel.scrollTop = 0;
   drawPanel();
@@ -430,8 +512,10 @@ function showPanel(render) {
   const scroll = panel.open ? panel.scrollTop : 0;
   details.replaceChildren();
   render();
-  if (panel.open && !panel.contains(document.activeElement)) $("#close").focus({preventScroll:true});
+  placePhoneBar(true);
+  if (panel.open && !panel.contains(document.activeElement)) (folded ? phoneControl : $("#close")).focus({preventScroll:true});
   if (!panel.open) panel.showModal();
+  if (folded && !panel.contains(document.activeElement)) phoneControl.focus({preventScroll:true});
   panel.scrollTop = scroll;
 }
 
@@ -451,6 +535,7 @@ function closePanel(refresh = true, returnFocus = true) {
   const before = readPlace();
   setLarge(false);
   if (panel.open) panel.close();
+  placePhoneBar(false);
   const focus = find(addresses[0]?.source);
   releaseFileCopy(activeFile);
   activeFile = null;
@@ -462,6 +547,7 @@ function closePanel(refresh = true, returnFocus = true) {
   view.querySelector("[data-selected]")?.removeAttribute("data-selected");
   details.replaceChildren();
   filterPacks();
+  drawPhoneBar();
   if (returnFocus) restoreFocus(focus);
   remember();
   // A page change can close one detail and open another in the same turn.
@@ -470,16 +556,43 @@ function closePanel(refresh = true, returnFocus = true) {
 }
 
 function backPanel() {
-  if (!panel.open || view.querySelector(".list-preview") || addresses.length < 2) return closePanel();
+  const fromPage = folded && addresses.length === 1 && addresses[0].from;
+  if (fromPage) {
+    closePanel(false, false);
+    ({selection, listFilter, rangeDates} = fromPage);
+    packSearch.value = fromPage.search;
+    addresses.push(...fromPage.addresses);
+    previewScroll = fromPage.detail ?? 0;
+    returningTo = fromPage;
+    previous = null;
+    remember();
+    navigate();
+    return;
+  }
+  if (addresses.length < 2 || (!folded && !panel.open)) return closePanel();
   const before = readPlace(), from = addresses.pop();
+  if (folded && !panel.open) {
+    drawPanel();
+    const preview = view.querySelector(".list-preview");
+    if (preview && addresses[0].scroll != null) preview.scrollTop = addresses[0].scroll;
+    remember();
+    find(from.source)?.focus({preventScroll:true});
+    if (readPlace() !== before) navigate();
+    return;
+  }
   if (detailFor(addresses.at(-1)) === undefined) return closePanel();
-  panel.scrollTop = 0;
   drawPanel();
+  panel.scrollTop = folded ? addresses.at(-1).scroll ?? 0 : 0;
   find(from.source)?.focus({preventScroll:true});
   if (readPlace() !== before) navigate();
 }
 
 $("#close").onclick = closePanel;
+panel.oncancel = event => {
+  if (!folded) return;
+  event.preventDefault();
+  backPanel();
+};
 panel.onclose = () => { if (!panel.open && details.hasChildNodes()) closePanel(); };
 if (!("closedBy" in panel)) {
   let startedOutside = false;
@@ -584,7 +697,12 @@ window.addEventListener("resize", () => {
     setLarge(false);
     if (focusClose) find("close-preview")?.focus({preventScroll:true});
   }
-  if (data && narrow() !== folded) draw();
+  if (data && narrow() !== folded) {
+    const before = readPlace();
+    clearInlineSpace();
+    draw();
+    if (before !== readPlace()) navigate();
+  }
 });
 sizeNavigation();
 
@@ -666,7 +784,7 @@ function windowStory(parent, item, prefix, full = false) {
   open.title = name + " · " + title;
   element("span", open, name, "guardian");
   open.append(" · " + title);
-  if (item.account) {
+  if (!folded && item.account) {
     const account = element("span", top, "runs on ", "window-account");
     accountDot(account, accountColor);
     account.append(item.account);
@@ -676,18 +794,30 @@ function windowStory(parent, item, prefix, full = false) {
   element("span", status, age);
   const related = full ? item.projects.map(project).filter(Boolean) : [];
   if (related.length) {
-    const projects = element("div", box, null, "window-projects");
+    const projects = element(folded ? "span" : "div", folded ? status : box, null, "window-projects");
     for (const p of related) button(projects, prefix + item.uid + ":" + p.id, p.name, () => choose(groupId(p)), "project");
   }
-  if (full && item.story) storyParagraphs(box, item.story);
+  if (folded) {
+    const story = item.story?.trim() || "";
+    const line = story.split(/\r?\n/, 1)[0] || storyLine;
+    const first = line?.length > 140 ? line.slice(0, 139).trimEnd() + "…" : line;
+    const more = story && story !== first;
+    inPlace(open, prefix, expanded => {
+      if (expanded && more) storyParagraphs(box, story);
+      else if (first) element("p", box, first, "story-paragraph");
+      if (more) element("span", box, expanded ? "Show less" : "Read more", "whole-story");
+    });
+    box.onclick = event => { if (!event.target.closest("a,button") && getSelection()?.isCollapsed) open.click(); };
+  } else if (full && item.story) storyParagraphs(box, item.story);
   else if (storyLine || item.story) {
     const p = element("p", box, storyLine);
     if (item.story) opener(p, prefix + item.uid + ":story", "Read the whole story", item.uid, "whole-story");
   }
 }
 
-function nowRows(parent, page, prefix, compact = page?.compact, hideGuardian = false) {
+function nowRows(parent, page, prefix, compact = page?.compact, hideGuardian = false, grouped = false) {
   if (!page?.items?.length || !known) element("small", parent, known ? "No work" : "Not known");
+  let workHeading = false;
   for (const id of page?.items || []) {
     const item = workById.get(id);
     if (!item) continue;
@@ -696,24 +826,36 @@ function nowRows(parent, page, prefix, compact = page?.compact, hideGuardian = f
       continue;
     }
     const {time, late, accountColor, color, runKind} = display[id];
-    const row = opener(parent, prefix + id, null, id, compact ? "r short" : "r", item.task_key ? project(item.project)?.id : null);
+    if (folded && grouped && !workHeading) {
+      element("h3", parent, "Work", "now-part");
+      workHeading = true;
+    }
+    const tile = folded ? element("div", parent, null, "run-inline") : parent;
+    const place = item.task_key ? project(item.project)?.id : null;
+    const row = opener(tile, prefix + id, null, id, compact || folded ? "r short" : "r", place);
     row.setAttribute("aria-label", [runKindLabel(runKind), itemTitle(item), item.intent, guardian(item.guardian), item.account, time, late].filter(Boolean).join(" · "));
     if (runKind) row.append(runSign(runKind));
     const text = element("span", row, null, "tx");
     element("b", text, itemTitle(item)).title = itemTitle(item);
-    if (!compact && item.intent) element("small", text, item.intent).title = item.intent;
+    if (!compact && !folded && item.intent) element("small", text, item.intent).title = item.intent;
     if (!hideGuardian) element("span", row, guardian(item.guardian), "gu");
     const account = element("span", row, null, "ac");
     accountDot(account, accountColor);
     account.append(item.account || "");
     const clock = element("span", row, time, "tm " + (late ? "late" : ["danger", "low"].includes(color) ? color : "muted"));
-    if (!compact && late) element("small", clock, late);
+    if (!folded && !compact && late) element("small", clock, late);
+    if (folded) inPlace(row, prefix, expanded => {
+      if (!expanded) return;
+      inlinePlace = place;
+      runPanel(item, tile);
+    });
   }
 }
 
 function nowSection(parent, page, focused = false) {
   const running = page?.running ? page.running + " running" : "";
-  const fold = focused ? parent : folding(parent, "now", "Now", running || (known ? page?.items?.length || "quiet" : "?"), running ? "running" : "muted", !!running);
+  const first = !!running && (focused || selection === "all");
+  const fold = focused && !folded ? parent : folding(parent, "now", "Now", running || (known ? page?.items?.length || "quiet" : "?"), running ? "running" : "muted", first);
   const card = element("section", fold, null, focused ? "guardian-now" : undefined);
   const heading = element("h2", card, "Now");
   if (running) element("span", heading, running);
@@ -723,6 +865,30 @@ function nowSection(parent, page, focused = false) {
 function nowGroups(parent, groups, compact, focused = false) {
   for (const {id, name, roadmap, now = {}} of groups) {
     const key = focused ? "group:" + id.replace(/^project:/, "") : id || "none";
+    if (folded) {
+      const card = element("div", parent, null, "now-inline");
+      const cardId = "card:" + (focused && id.startsWith("project:") ? id.slice(8) : key);
+      const head = button(card, cardId, null, null, "now-title");
+      const line = element("span", head, null, "split");
+      element("b", line, name);
+      const late = now.items?.filter(id => display[id]?.late).length;
+      const count = element("small", line);
+      if (late) element("span", count, late + " late !", "low");
+      count.append(!known ? "Not known" : now.running ? now.running + " running" : "nothing running");
+      inPlace(head, "now-projects", expanded => {
+        if (!expanded) {
+          const preview = now.items?.map(id => {
+            const item = workById.get(id);
+            return display[id]?.storyLine || (item && (focused ? itemTitle(item) : item.intent));
+          }).find(Boolean);
+          if (preview) element("small", head, preview, "project-line");
+          return;
+        }
+        nowRows(card, now, key + "/", compact, focused, true);
+        if (id) button(card, "open:" + id, "Open " + name, () => choose(id), "overview-link");
+      });
+      continue;
+    }
     const value = now.running ? now.running + " running" : known ? now.items?.length || "quiet" : "?";
     const place = focused ? folding(parent, key, name, value, now.running ? "running" : "muted", !!now.running) : parent;
     const card = element(focused ? "section" : "div", place, null, "pr");
@@ -767,11 +933,12 @@ function workPanel(item) {
   element("div", details, item.projects.map(path => project(path)?.name || path).join(", ") || "No project", "project");
 }
 
-function runPanel(item) {
+function runPanel(item, parent = details) {
   const {runKind, badge, badgeColor, model, effort, elapsed, belongsTo, taskLabel, taskMilestone} = display[item.uid];
   const name = itemTitle(item);
-  addresses.at(-1).title = name;
-  const panel = element("div", details, null, "new");
+  const inline = parent !== details;
+  if (!inline) addresses.at(-1).title = name;
+  const panel = element("div", parent, null, "new");
   const head = element("div", panel, null, "task-head");
   const kind = element("span", head);
   if (runKind) kind.append(runSign(runKind));
@@ -779,28 +946,32 @@ function runPanel(item) {
   element("span", head, item.account, "model");
   const modelLabel = element("span", head, model, "model");
   if (effort) {
-    modelLabel.append(", ");
+    modelLabel.append(inline ? " " : ", ");
     element("span", modelLabel, effort, "level");
   }
-  element("span", head, badge, "pill " + badgeColor);
-  element("h3", panel, name).id = "title";
+  if (!inline) {
+    element("span", head, badge, "pill " + badgeColor);
+    element("h3", panel, name).id = "title";
+  }
   if (item.intent) element("p", panel, item.intent, "purpose");
 
   const life = element("div", panel, null, "part");
-  const summary = split(life, "Progress");
   const running = active(item);
   const expected = item.expected_minutes;
   const role = item.state === "overdue" ? "low" : "running";
-  const estimate = expected ? expected + " expected" : "No estimate";
-  if (item.ended) element("span", summary, "Took " + elapsed + " min · " + estimate, "muted");
-  else if (running) {
-    const total = element("span", summary, null, "muted");
-    element("b", total, elapsed + " min" + (role === "low" ? " !" : ""), role);
-    total.append((expected ? " of " : " · ") + estimate);
-    progress(life, elapsed, expected, role);
+  if (!folded) {
+    const summary = split(life, "Progress");
+    const estimate = expected ? expected + " expected" : "No estimate";
+    if (item.ended) element("span", summary, "Took " + elapsed + " min · " + estimate, "muted");
+    else if (running) {
+      const total = element("span", summary, null, "muted");
+      element("b", total, elapsed + " min" + (role === "low" ? " !" : ""), role);
+      total.append((expected ? " of " : " · ") + estimate);
+    }
   }
+  if (running && !item.ended) progress(life, elapsed, expected, role);
   const line = element("ol", life);
-  timeline(line, "Given to " + item.account, date(item.requested), "past");
+  if (!inline || item.requested !== item.started) timeline(line, "Given to " + item.account, date(item.requested), "past");
   if (item.started || item.ended || running) {
     timeline(line, running ? (item.started ? "Running since" : "Starting") : "Started",
       item.started ? date(item.started) : "Not started", running ? "current" : item.started ? "past" : "", running ? role : item.started ? "done" : "muted");
@@ -813,24 +984,33 @@ function runPanel(item) {
     timeline(line, "Expected end", date(Date.parse(item.started || item.requested) + expected * 60000), "");
   }
 
-  const facts = element("div", panel, null, "facts");
-  const who = element("div", facts);
-  element("small", who, "Guardian", "muted");
-  element("span", who, guardianName, "guardian");
-  const belongs = element("div", facts);
-  element("small", belongs, "Belongs to", "muted");
-  belongs.append(belongsTo);
+  if (!inline) {
+    const facts = element("div", panel, null, "facts");
+    const who = element("div", facts);
+    element("small", who, "Guardian", "muted");
+    element("span", who, guardianName, "guardian");
+    const belongs = element("div", facts);
+    element("small", belongs, "Belongs to", "muted");
+    belongs.append(belongsTo);
+  }
   if (taskMilestone) {
     const part = element("div", panel, null, "part");
-    element("div", part, taskLabel, "label");
     const roadmap = data.project.roadmap;
     const [goalId] = taskMilestone.slice("milestone:".length).split("/");
     const goal = roadmap.goals.find(item => item.id === goalId);
     const milestone = (goal ? goal.milestones : roadmap.milestones)?.find(item => milestoneKey(item) === taskMilestone);
-    description(part, milestone?.description);
-    for (const task of milestone?.tasks || []) taskRow(part, task, item.task_key.split("/")[1]);
+    if (inline && milestone) {
+      const link = opener(part, taskMilestone, null, taskMilestone, "overview-link milestone-link", data.project.id + "/goals/" + taskMilestone);
+      const facts = split(link, "Milestone", taskLabel.replace(milestone.title + " · ", ""), "muted");
+      facts.classList.add("milestone-kind");
+      element("b", link, milestone.title);
+    } else {
+      element("div", part, taskLabel, "label");
+      description(part, milestone?.description);
+      for (const task of milestone?.tasks || []) taskRow(part, task, item.task_key.split("/")[1]);
+    }
   }
-  if (!item.task_key) return;
+  if (inline || !item.task_key) return;
   const others = work.filter(other => other !== item && other.project === item.project && other.task_key === item.task_key);
   if (others.length) element("div", panel, "Other runs for this task", "label");
   for (const other of others) workCard(element("div", panel, null, "tile"), other);
@@ -908,6 +1088,10 @@ function redrawChangedAnswers(needs) {
     const changes = needs.filter(need => need.session === old.session && (!seen.has(need.id) || need.id === old.id));
     const replacement = changes.find(need => need.id === old.id) ?? (changes.length === 1 ? changes[0] : null);
     const opened = addresses.find(address => address.id === "need:" + old.id);
+    for (const [list, id] of inlineItems) if (id === "need:" + old.id) {
+      if (replacement) inlineItems.set(list, "need:" + replacement.id);
+      else inlineItems.delete(list);
+    }
     if (replacement) {
       changedAnswers.add(replacement.id);
       if (opened) opened.id = opened.source = "need:" + replacement.id;
@@ -919,7 +1103,7 @@ function redrawChangedAnswers(needs) {
   replacedAnswers.clear();
 }
 
-function needTile(parent, need) {
+function needTile(parent, need, inline = false) {
   if (need.details) element("p", parent, need.details, "why");
   if (need.link) {
     const link = element("a", element("p", parent), need.link);
@@ -928,6 +1112,12 @@ function needTile(parent, need) {
     link.rel = "noopener noreferrer";
   }
   needAnswers(parent, need, true);
+  if (inline) {
+    const by = element("div", parent, null, "need-by");
+    element("span", by, guardian(need.guardian), "guardian");
+    by.append(" asked · confirmed " + (display["need:" + need.id]?.age || date(need.confirmed)));
+    return;
+  }
   const facts = element("div", parent, null, "facts");
   const who = element("div", facts);
   element("small", who, "Guardian", "muted");
@@ -954,11 +1144,81 @@ function inboxPanel(name, letters) {
   element("div", details, "In legion, page Inbox", "reason");
 }
 
+const letterAnswer = "To answer, give or delete it, open Inbox in legion.";
+
+function letterWait(letter) {
+  const age = display["letter:" + letter.id]?.age;
+  if (!age || age === "just now") return age ? " · " + age : "";
+  return " · waits " + (age === "yesterday" ? "1 day" : age.replace(/ ago$/, ""));
+}
+
+function letterHeading(parent, letter) {
+  element("span", parent, letter.sender || "Unknown sender", "guardian");
+  parent.append(" → " + (projectById(letter.project)?.name || "Unassigned"));
+}
+
+async function readLetter(id) {
+  try {
+    const reply = await request("/dashboard/letter?" + new URLSearchParams({id}), key);
+    if (reply.status === 404) return {problem:"This letter is gone."};
+    const result = await reply.json();
+    if (typeof result.text === "string") return result;
+    if (result.detail) return {problem:result.detail};
+  } catch {
+    // A connection or response failure leaves the beginning available.
+  }
+  return {problem:"Could not read this letter. Try again."};
+}
+
+function letterBody(text, heading) {
+  const first = text.split(/\r\n?|\n/, 1)[0];
+  return heading && first === heading ? text.slice(first.length).replace(/^[\r\n]+/, "") : text;
+}
+
+function letterPanel(address) {
+  const {letter} = address;
+  const page = element("article", details, null, "letter-page");
+  element("h2", page, letter.first_line || "Letter").id = "title";
+  const written = "Written " + date(letter.saved_at * 1000);
+  element("p", page, written + letterWait(letter), "muted");
+  if (letter.guardian) element("p", page, "To " + guardian(letter.guardian), "muted");
+  const body = element("p", page, address.text ?? letterBody(letter.start ?? "", letter.first_line), "letter-text");
+  const status = element("p", page, address.text === undefined ? "Reading…" : "", "muted");
+  status.setAttribute("role", "status");
+  element("p", page, letterAnswer, "muted");
+  if (address.text !== undefined) return;
+  (address.reading ||= readLetter(letter.id)).then(({text, problem}) => {
+    if (text !== undefined) body.textContent = address.text = text ? letterBody(text, letter.first_line) : "This letter has no text.";
+    status.textContent = problem || "";
+  });
+}
+
 function inboxWidget(parent, group = null) {
   const letters = lettersFor(group);
-  const card = widget(folding(parent, "inbox", "Inbox", letters ? letters.length : "?", "muted"), "inbox", "Inbox");
-  if (letters?.length) element("span", card.querySelector("h2"), letters.length, "owner");
+  const fold = folding(parent, "inbox", "Inbox", letters ? letters.length : "?", "muted");
+  const card = folded ? element("section", fold) : widget(fold, "inbox", "Inbox");
+  if (!folded && letters?.length) element("span", card.querySelector("h2"), letters.length, "owner");
   for (const letter of letters || []) {
+    if (folded) {
+      const id = "letter:" + letter.id;
+      const row = element("div", card, null, "letter-row need-inline");
+      const head = button(row, id, null, null, "need-title");
+      element("b", head, letter.first_line || "Letter");
+      const line = element("small", head);
+      letterHeading(line, letter);
+      line.append(letterWait(letter));
+      inPlace(head, "letters", open => {
+        if (!open) return;
+        const body = element("div", row, null, "need-body");
+        const start = letter.start == null ? "The start of this letter is unavailable." : letterBody(letter.start, letter.first_line);
+        element("p", body, start, letter.more ? "letter-start" : null);
+        if (letter.more) {
+          const source = "whole-" + id;
+          button(body, source, "Open the whole letter", () => openDetail({id, source, letter}), "overview-link");
+        } else element("small", body, "Written " + date(letter.saved_at * 1000, true) + ". " + letterAnswer, "need-by");
+      });
+      continue;
+    }
     const where = projectById(letter.project);
     const label = group?.path && letter.guardian ? "Letter to " + guardian(letter.guardian) : where ? "Letter in " + where.name : "Letter";
     split(opener(card, "letter:" + letter.id, null, undefined, "row"), label, "needs you", "owner");
@@ -983,18 +1243,30 @@ function overviewNeedsWidget(parent, group) {
   const older = lines.filter(need => need.older);
   const own = group && !group.path;
   const letters = lettersFor(group);
-  const amount = needs.length + (own ? letters?.length || 0 : 0);
+  const desktopLetters = own && !folded ? letters || [] : [];
+  const amount = needs.length + desktopLetters.length;
   if (!amount && !letters?.length) element("p", parent, own && letters ? "Nothing needs you · no letters" : "Nothing needs you", "calm");
   if (amount) {
     const fold = folding(parent, "needs-you", "Needs you", amount, "owner");
     const card = element("section", fold, null, "ask");
     const heading = element("h2", card);
-    if (needs.length && !(own && letters?.length)) opener(heading, "needs-you", "Needs you");
+    if (needs.length && !desktopLetters.length) opener(heading, "needs-you", "Needs you");
     else heading.textContent = "Needs you";
     element("span", heading, amount);
     for (const need of needs) {
       const project = (own || !group) && projectById(need.project);
       const id = "need:" + need.id;
+      if (folded) {
+        const row = element("div", card, null, "need-inline");
+        inPlace(button(row, id, need.text, null, "need-title"), "needs", expanded => {
+          if (!expanded) return;
+          const body = element("div", row, null, "need-body");
+          const project = projectById(need.project);
+          if (project && !group?.path) element("small", body, project.name);
+          needTile(body, need, true);
+        });
+        continue;
+      }
       const row = element("div", card, null, "q ans row");
       const open = opener(row, id);
       element("b", open, need.text);
@@ -1002,7 +1274,7 @@ function overviewNeedsWidget(parent, group) {
       element("span", row, own ? display[id].age : guardian(need.guardian), "gu");
       needAnswers(row, need);
     }
-    for (const letter of own ? letters || [] : []) {
+    for (const letter of desktopLetters) {
       const id = "letter:" + letter.id;
       const row = opener(card, id, null, id, "q");
       const text = element("span", row);
@@ -1012,7 +1284,7 @@ function overviewNeedsWidget(parent, group) {
       element("span", row, "›", "ch").setAttribute("aria-hidden", "true");
     }
   }
-  if (own && !letters) inboxWidget(parent, group);
+  if (own && (!letters || folded && letters.length)) inboxWidget(parent, group);
   if (older.length) {
     const text = count(older.length, "older line");
     opener(parent, "older", text, "older", "row muted");
@@ -1076,12 +1348,19 @@ function workDetail(id) {
   const [goalId, milestoneId] = key.split("/");
   const entry = projectView.goals?.[goalId], roadmap = data.project.roadmap;
   const goal = entry && roadmap.goals.find(item => item.id === goalId);
-  if (kind === "goal") return goal && (() => goalPanel(goal, entry));
+  if (kind === "goal") return goal && (() => folded ? phoneRoadmapDetail(goal, id, projectView.goals_page.preview) : goalPanel(goal, entry));
   const milestone = (goal ? goal.milestones : roadmap.milestones)?.find(item =>
     item.goalId === goalId && item.id === milestoneId && item.status !== "dropped");
-  if (kind === "milestone") return milestone && (() => milestonePanel(goal, milestone));
+  if (kind === "milestone") return milestone && (() => folded ? phoneRoadmapDetail(milestone, id, projectView.goals_page.milestone) : milestonePanel(goal, milestone));
   const task = (milestone?.tasks || roadmap.tasks).find(item => taskKey(item) === id);
   if (task) return () => taskPanel(task, milestone);
+}
+
+function phoneRoadmapDetail(item, id, opened) {
+  const preview = element("div", details, null, "roadmap-detail goal-preview");
+  element("h3", preview, item.title).id = "title";
+  if (opened?.id === id) goalsPreview(preview, opened, id);
+  else element("p", preview, "Loading…", "muted");
 }
 
 // Undefined means the reading cannot settle this address yet. Null means it is gone.
@@ -1089,15 +1368,23 @@ function detailFor(address) {
   const {id} = address;
   const splitAt = id.indexOf(":");
   const kind = splitAt < 0 ? id : id.slice(0, splitAt), key = id.slice(splitAt + 1);
-  const group = [...data.projects, ...data.guardians].find(item => groupId(item) === selection);
+  const group = currentOwner();
   if (kind === "run" || kind === "chat") {
     const item = workById.get(id);
     return item ? () => workPanel(item) : known ? null : undefined;
   }
   if (kind === "inbox" || kind === "letter") {
+    if (folded && address.letter) return () => letterPanel(address);
     const letters = lettersFor(group);
     if (!letters && panel.open) return;
-    if (kind === "letter" && !letters?.some(letter => letter.id === key)) return null;
+    if (kind === "letter" && !address.letter) {
+      const letter = letters?.find(letter => letter.id === key);
+      if (!letter) return null;
+      if (folded) {
+        address.letter = letter;
+        return () => letterPanel(address);
+      }
+    }
     return () => inboxPanel(group?.name, letters);
   }
   if (["need", "needs-you", "older"].includes(kind)) {
@@ -1132,6 +1419,12 @@ function missingItemNotice(address) {
 }
 
 function drawPanel(previousPreview) {
+  const kept = renderDetail(previousPreview);
+  drawPhoneBar();
+  return kept;
+}
+
+function renderDetail(previousPreview) {
   queueMicrotask(syncDetailHistory);
   if (selection.endsWith("/backlog")) return drawListPreview(projectView?.backlog, backlogPreview, previousPreview);
   if (selection.endsWith("/goals")) return drawListPreview(projectView?.goals_page, goalsPreview, previousPreview, goalOpening);
@@ -1162,7 +1455,7 @@ function drawPanel(previousPreview) {
 
 function ownerWords(id) {
   const shelf = data.project.id + "/goals";
-  button(details, "show-in-goals", "View in Goals", () => choose("project:" + shelf, {id, place:shelf + "/" + id, source:id}), "work-detail");
+  if (!folded) button(details, "show-in-goals", "View in Goals", () => choose("project:" + shelf, {id, place:shelf + "/" + id, source:id}), "work-detail");
   const words = projectView?.opened_words;
   if (words?.id !== id || readPlace() !== shelf + "/" + id) return;
   if (words.error) element("div", details, words.error, "muted");
@@ -1272,7 +1565,7 @@ function artifactsView() {
     star.setAttribute("aria-label", "Pin " + pack.title);
     star.setAttribute("aria-pressed", String(pack.pinned));
     return row;
-  });
+  }, tags);
 }
 
 async function pinPack(pack, keyboard) {
@@ -1288,7 +1581,7 @@ async function pinPack(pack, keyboard) {
   }
 }
 
-function fileListPreview(preview, row) {
+function fileListPreview(preview, row, id, heading) {
   const meta = element("p", preview, [row.value, row.date].join(" · "), "muted");
   if (row.usedBy?.length) element("span", meta, " · Used by ");
   row.usedBy?.forEach((user, index) => {
@@ -1310,12 +1603,15 @@ function fileListPreview(preview, row) {
     setNotice(missingItemNotice(chosen));
   }
   fileRows(row.files, preview, file);
-  if (file) showFile(file, preview);
+  if (file) {
+    if (folded) heading.textContent = file.name;
+    showFile(file, preview);
+  }
   else {
     releaseFileCopy(activeFile);
     activeFile?.body.remove();
     activeFile = null;
-    element("p", preview, "Click a file to see it here.", "muted");
+    element("p", preview, "Click a file to see it here.", "muted file-hint");
   }
 }
 
@@ -1327,12 +1623,16 @@ function fileRows(files, parent, selected) {
     const id = "file:" + file.address, source = "detail:" + id, chosen = selected === file;
     const node = button(buttons, source, null, () => {
       setNotice("");
+      if (folded) {
+        addresses[0].scroll = parent.scrollTop;
+        parent.scrollTop = 0;
+      }
       if (chosen) addresses.splice(1);
       else addresses.splice(1, 1, {id, source, title:file.name});
       remember();
       previewScroll = parent.scrollTop;
       drawPanel();
-      find(source)?.focus({preventScroll:true});
+      (folded ? phoneControl : find(source))?.focus({preventScroll:true});
     }, "file-button");
     node.append($("#kind-file-" + file.icon).content.cloneNode(true));
     element("span", node, file.name);
@@ -1490,7 +1790,7 @@ function applyRange() {
   draw();
 }
 
-function listView(page, name, wrap) {
+function listView(page, name, wrap, tags) {
   const rows = page.rows || [], choices = page.filters || [];
   const history = name === "history", searchable = name === "artifacts" || name === "documents";
   const filters = choices.length ? element("div", view, null, "list-filters") : null;
@@ -1510,6 +1810,7 @@ function listView(page, name, wrap) {
     node.setAttribute("aria-pressed", String(filter.id === listFilter));
     if (filter.count != null) element("span", node, filter.count);
   }
+  if (folded && filters && tags) filters.append(tags);
   const kept = searchable && view.querySelector(".list-view");
   const list = kept ? kept.querySelector(".list-rows") : element("div", element("div", view, null, "list-view"), null, "list-rows");
   if (kept) {
@@ -1519,7 +1820,8 @@ function listView(page, name, wrap) {
   }
   if (history && listFilter === "custom") {
     if (rangeEditor.hidden) dateInputs.forEach((input, i) => { input.value = rangeDates[i] ?? page.today; });
-    rangeEditor.before(...[...view.children].filter(child => child !== rangeEditor && child !== packSearch));
+    if (folded) list.parentElement.before(rangeEditor);
+    else rangeEditor.before(...[...view.children].filter(child => child !== rangeEditor && child !== packSearch));
     rangeEditor.hidden = false;
   }
   if (history) list.parentElement.setAttribute("data-history", "");
@@ -1563,12 +1865,12 @@ function listView(page, name, wrap) {
 }
 
 function listOpening(page, address) {
-  return {row:page.rows?.find(row => row.id === address.id),
-    opened:page.preview?.id === address.id ? page.preview : null, waiting:page.read_failed};
+  const opened = page.preview?.id === address.id ? page.preview : null;
+  return {row:page.rows?.find(row => row.id === address.id), opened, waiting:page.read_failed && !opened};
 }
 
 function goalOpening(page, address) {
-  const opened = page.requested === address.id ? page.preview : null;
+  const opened = page.requested === address.id ? (folded && page.milestone || page.preview) : null;
   if (opened) {
     address.root = opened.id;
     address.source = opened.id;
@@ -1682,7 +1984,7 @@ function drawListPreview(page, render, previousPreview = view.querySelector(".li
   selected?.setAttribute("aria-expanded", "true");
   const preview = body ? old : element("aside", list, null, "list-preview");
   if (style) preview.classList.add(style);
-  const title = row?.title || opened.title;
+  const title = (folded && opened?.title) || row?.title || opened.title;
   if (row?.id === address.id) address.title = title;
   preview.dataset.row = address.id;
   preview.setAttribute("aria-label", title);
@@ -1696,7 +1998,7 @@ function drawListPreview(page, render, previousPreview = view.querySelector(".li
   const heading = element("h2", preview, title);
   heading.onmousedown = event => { if (event.detail > 1) event.preventDefault(); };
   heading.ondblclick = () => setLarge(!scrollBeforeLarge);
-  if (opened) render(preview, opened, address.id);
+  if (opened) render(preview, opened, address.id, heading);
   else element("p", preview, "Loading…", "muted");
   if (body?.parentElement === preview) body.before(...[...preview.children].filter(child => child !== body));
   preview.scrollTop = previewScroll;
@@ -1705,6 +2007,7 @@ function drawListPreview(page, render, previousPreview = view.querySelector(".li
     if (anchor) preview.scrollTop = anchor.offsetTop - (narrow() ? 0 : heading.offsetHeight);
   }
   if (target) preview.dataset.target = target;
+  if (folded && !previousPreview && !old) phoneControl.focus({preventScroll:true});
   return true;
 }
 
@@ -1732,7 +2035,7 @@ function goalsPreview(preview, opened, id) {
     const row = element("div", preview, null, "goal-part " + kind + (inset ? " inset" : "") + (rail ? " rail-" + rail : "") + " " + (tone || state.split(" ")[0]));
     if (key) row.dataset.id = "goal-preview:" + key;
     if (kind === "heading" || kind === "note") {
-      element(kind === "note" ? "p" : title === "Milestones" ? "h4" : "h5", row, title, kind === "note" ? "muted" : "");
+      element(kind === "note" ? "p" : inset || !folded && title !== "Milestones" ? "h5" : "h4", row, title, kind === "note" ? "muted" : "");
       continue;
     }
     element("i", row).setAttribute("aria-hidden", "true");
@@ -1750,6 +2053,19 @@ function goalsPreview(preview, opened, id) {
   }
   const packs = opened.pack_keys.flatMap(itemPacks);
   packLinks([...new Map(packs.map(pack => [pack.address, pack])).values()], preview);
+  if (folded && opened.kind === "Milestone") {
+    const goalId = id.slice("milestone:".length).split("/")[0];
+    const goal = data.project.roadmap.goals.find(item => item.id === goalId);
+    if (goal) {
+      const shelf = data.project.id + "/goals", key = "goal:" + goalId;
+      const link = button(preview, "part-of-goal", null,
+        () => choose("project:" + shelf, {id:key, source:key, place:shelf + "/" + key}), "goal-link");
+      const text = element("span", link);
+      element("small", text, "Part of the goal");
+      element("b", text, goal.title);
+      element("i", link, "›").setAttribute("aria-hidden", "true");
+    }
+  }
 }
 
 function pageView(group, page) {
@@ -1839,6 +2155,18 @@ function roadmapOverview(parent, box, goal = false) {
   }
 }
 
+function overviewWorkList(parent, id, name, rows) {
+  if (!rows.length) return;
+  const card = element("section", folding(parent, id, name, rows.length, "muted", true), null, "in-work");
+  element("h2", card, name);
+  for (const {id, place, title, note, active} of rows) {
+    const row = opener(element("div", card, null, "row"), id, null, id, active ? "ms on" : "ms", place);
+    element("i", row).setAttribute("aria-hidden", "true");
+    element("b", row, title);
+    if (note) element("small", row, note);
+  }
+}
+
 function columns() {
   const grid = element("div", view, null, "cols");
   return {left:element("div", grid), right:element("div", grid)};
@@ -1856,8 +2184,27 @@ function focusView(group) {
     nowRows(nowSection(left, now), now, "now/");
     if (!data.letters || lettersFor(group).length) inboxWidget(left, group);
     if (projectDetails) {
-      roadmapOverview(right, projectDetails.milestone);
-      for (const box of projectDetails.top) roadmapOverview(view, box, true);
+      if (folded) {
+        const box = projectDetails.milestone;
+        const roadmap = data.project.roadmap;
+        const active = new Set([...roadmap.milestones, ...roadmap.goals.flatMap(goal => goal.milestones || [])]
+          .filter(item => item.status === "active").map(milestoneKey));
+        const milestones = box.id === "milestones" ? box.rows.map(row => ({
+          id:row.id, place:row.context, title:row.label.text, note:row.notes?.[0]?.text.trim(), active:active.has(row.id),
+        })) : box.id.startsWith("milestone:") && box.intro?.length ? [{
+          id:box.id, place:box.context, title:box.intro[0].text, note:box.badge?.text, active:active.has(box.id),
+        }] : [];
+        overviewWorkList(right, "milestone", "Milestones in work", milestones);
+        const goals = projectDetails.goals_page.rows.filter(row => row.id.startsWith("goal:") && row.mark === "work");
+        overviewWorkList(view, "goals", "Goals in work", goals.map(row => {
+          const tally = /^\d+ of \d+/.test(row.tally) ? row.tally + " done" : row.tally;
+          return {id:row.id, place:row.place, title:row.title, note:[row.value === "Waiting" && "waiting", tally].filter(Boolean).join(" · "),
+            active:row.value !== "Waiting"};
+        }));
+      } else {
+        roadmapOverview(right, projectDetails.milestone);
+        for (const box of projectDetails.top) roadmapOverview(view, box, true);
+      }
     } else {
       const status = roadmapStatus(group.id);
       for (const [parent, id, name] of [[right, "milestone", "Milestone in work"], [view, "goal", "Goal"]]) {
@@ -2004,10 +2351,11 @@ function toggleQuota(id) {
 }
 
 document.addEventListener("click", event => {
-  if (openQuota && !event.target.closest(".limit-cell")) toggleQuota(null);
+  if (!folded && openQuota && !event.target.closest(".limit-cell")) toggleQuota(null);
 }, true);
 
 function drawLimits(place, accountsScroll = place.querySelector(".pop .accs")?.scrollTop ?? 0) {
+  const top = main.scrollTop;
   const focused = place.contains(document.activeElement) && document.activeElement.dataset.id;
   const subscriptions = quota?.subscriptions;
   if (subscriptions && !subscriptions.some(item => "quota:" + item.key === openQuota)) openQuota = null;
@@ -2027,6 +2375,10 @@ function drawLimits(place, accountsScroll = place.querySelector(".pop .accs")?.s
     const cell = element("div", boxes, null, "limit-cell");
     const id = "quota:" + subscription.key;
     const closed = button(cell, id, null, () => toggleQuota(id), "ab");
+    if (folded) {
+      inPlace(closed, "limits", expanded => quotaBlock(closed, subscription, expanded));
+      continue;
+    }
     closed.setAttribute("aria-expanded", "false");
     quotaBlock(closed, subscription, false);
     if (openQuota === id) {
@@ -2039,6 +2391,7 @@ function drawLimits(place, accountsScroll = place.querySelector(".pop .accs")?.s
     }
   }
   if (focused) restoreFocus(find(focused));
+  if (folded) main.scrollTop = top;
 }
 
 function runsOn(parent, accounts) {
@@ -2061,8 +2414,9 @@ function accountsAtWork(parent, groups, focused = false) {
     const person = data.guardians.find(g => g.id === group.guardian);
     if (!focused) {
       element("b", card, person ? groupName(person) : group.guardian);
-      runsOn(card, group.own);
-    } else for (const account of group.own || []) {
+      if (!folded) runsOn(card, group.own);
+    }
+    if (focused || folded) for (const account of group.own || []) {
       const row = element("div", card, null, "at-own");
       const name = element("span", row);
       accountDot(name, account.color);
@@ -2102,9 +2456,13 @@ function allWork(accountsScroll) {
 }
 
 function childNavigation(list, id, page, amount) {
-  const target = id + "/" + page;
-  const node = button(list, target, null, () => choose(target), "split child-page");
-  pageName(node, pageNames[page], amount ? [[amount, "muted", spokenCount(amount, countNouns[page])]] : []);
+  const target = page ? id + "/" + page : id;
+  const node = button(list, page ? target : id + "/overview", null, () => choose(target), "split child-page");
+  pageName(node, pageNames[page] || "Overview", amount ? [[amount, "muted", spokenCount(amount, countNouns[page])]] : []);
+  if (folded) {
+    const sign = {goals:"goal", documents:"file-text"};
+    node.prepend($("#kind-" + (sign[page] || page || "overview")).content.cloneNode(true));
+  }
   if (target === selection) node.setAttribute("aria-current", "page");
 }
 
@@ -2115,29 +2473,120 @@ function workProblems() {
   }
 }
 
-let markedPage = "all", menuOpen = false, folded, firstShown;
+let markedPage = "all", menuOpen = false, menuOwner, folded, firstShown;
+const phoneBar = $("#phone-bar"), phoneControl = $("#phone-control");
+const detailNames = {goal:"Goal", milestone:"Milestone", task:"Task", run:"Run", chat:"Story", need:"Needs you",
+  "needs-you":"Needs you", older:"Needs you", inbox:"Inbox", letter:"Letter", limits:"Limits", account:"Account"};
+
+function placePhoneBar(inPanel) {
+  const parent = folded && inPanel ? panel : document.body;
+  if (phoneBar.parentElement === parent) return;
+  if (parent === panel) panel.prepend(phoneBar);
+  else nav.before(phoneBar);
+}
+
+function drawPhoneBar() {
+  document.body.classList.toggle("phone-menu-open", folded && menuOpen);
+  main.inert = Boolean(folded && menuOpen);
+  if (!folded || !data) return;
+  const [id, page] = selection.split("/");
+  const group = currentOwner(id);
+  const address = addresses.at(-1);
+  const kind = address?.id.split(":")[0];
+  const title = kind === "milestone" ? "Milestone" : pageNames[page] || detailNames[kind] || (group ? "Overview" : "All work");
+  phoneBar.dataset.mode = menuOpen ? "close" : address ? "back" : "menu";
+  phoneControl.setAttribute("aria-label", menuOpen ? "Close menu" : address ? "Back" : "Open menu");
+  if (address) phoneControl.removeAttribute("aria-expanded");
+  else phoneControl.setAttribute("aria-expanded", String(menuOpen));
+  $("#phone-title").textContent = menuOpen ? "Menu" : title;
+  const owner = $("#phone-owner");
+  owner.textContent = menuOpen ? "" : address?.letter ? "" : group?.name || "";
+  owner.classList.toggle("guardian", Boolean(!address?.letter && group && !group.path));
+  if (address?.letter) letterHeading(owner, address.letter);
+  const current = page ? nav.querySelector("[aria-current]") : find(id);
+  const counts = menuOpen || address || !current || page === "history" ? [] : [...current.childNodes].filter(node => node.className === (page ? "muted" : "owner"));
+  $("#phone-counts").replaceChildren(...counts.map(node => node.cloneNode(true)));
+}
+
+phoneControl.onclick = () => {
+  if (addresses.length) return backPanel();
+  if (!data) return;
+  menuOpen = !menuOpen;
+  menuOwner = menuOpen ? selection.split("/")[0] : null;
+  drawNavigation();
+  drawPhoneBar();
+  if (menuOpen) {
+    nav.scrollTop = 0;
+    nav.querySelector("[aria-current]")?.scrollIntoView({block:"nearest", inline:"nearest"});
+  }
+};
+
+function drawNavigation() {
+  const groupKey = selection.split("/")[0];
+  const offset = nav.scrollTop;
+  nav.replaceChildren();
+  element("h1", nav, "Legion");
+  navigation(nav, null);
+  for (const [heading, groups] of [["Projects", data.projects], ["Guardians", data.guardians]]) {
+    element("h2", nav, heading);
+    for (const group of groups) {
+      const id = groupId(group);
+      const list = folded ? element("div", nav, null, "menu-group") : nav;
+      navigation(list, group);
+      if (id !== (folded && menuOpen ? menuOwner : groupKey)) continue;
+      const children = folded ? element("div", list, null, "menu-pages") : list;
+      if (folded) childNavigation(children, id, "");
+      if (group.path) {
+        const view = data.project?.id === group.id ? projectView : null;
+        if (!folded && !view) continue;
+        for (const [name, amount] of [["goals", view?.goals_page.badge?.text], ["backlog", view?.backlog.badge?.text],
+          ["documents"], ["artifacts", id === groupKey ? artifacts?.count : null], ["history", view ? historyPage?.badge?.text : null]]) {
+          childNavigation(children, id, name, amount);
+        }
+      } else if (folded || id === artifacts?.owner) childNavigation(children, id, "artifacts", id === artifacts?.owner ? artifacts.count : null);
+    }
+  }
+  if (folded) nav.append(signed);
+  else if (signed.parentElement !== main) main.prepend(signed);
+  nav.scrollTop = offset;
+}
 
 const closedContent = "details:not([open]) > :not(summary), details:not([open]) > :not(summary) *";
 const pageFocus = () => find(folded ? "menu" : selection) || nav.querySelector("[aria-current]");
 
 function restoreFocus(node) {
   if (node?.hidden === true || node?.closest(".pack-row")?.hidden === true) node = packSearch;
+  if (folded && !menuOpen && node?.closest("nav")) node = phoneControl;
   if (!node || node.closest(closedContent)) node = pageFocus();
   node?.focus({preventScroll:true});
 }
 
-function draw() {
+function draw(keepInlinePosition = false) {
   let focus = document.activeElement.dataset.id;
-  const top = main.scrollTop, offset = nav.scrollTop;
+  const top = main.scrollTop;
+  const bounds = keepInlinePosition && folded && main.getBoundingClientRect();
+  const anchor = bounds && [...view.querySelectorAll("button[aria-expanded]")].find(node => {
+    const y = node.getBoundingClientRect().top;
+    return y >= bounds.top && y < bounds.bottom && !node.closest(closedContent);
+  });
+  const anchorTop = anchor && anchor.getBoundingClientRect().top;
   const beforeLarge = scrollBeforeLarge;
   const previousPreview = view.querySelector(".list-preview");
+  const previousFilters = folded ? view.querySelector(".list-filters") : null;
+  const filterScroll = previousFilters?.scrollLeft ?? 0;
+  const previousFilter = previousFilters?.querySelector('[aria-pressed="true"]')?.dataset.id;
   const accountsScroll = view.querySelector(".limits-place")?.querySelector(".pop .accs")?.scrollTop ?? 0;
   const fileLayout = previousPreview && activeFile?.scroller === previousPreview ? previousPreview.parentElement : null;
   previewScroll = previousPreview?.scrollTop ?? previewScroll;
+  if (folded !== narrow()) {
+    menuOpen = false;
+    clearInlineSpace();
+  }
   folded = narrow();
+  inlinePlace = null;
   firstShown = false;
   const [groupKey, page] = selection.split("/");
-  const group = [...data.projects, ...data.guardians].find(g => groupId(g) === groupKey);
+  const group = currentOwner(groupKey);
   if (!group && selection !== "all") {
     closePanel();
     selection = "all";
@@ -2145,41 +2594,8 @@ function draw() {
     setNotice("That selection is no longer available. Showing All work.");
   }
   remember();
-  nav.replaceChildren();
-  element("h1", nav, "Legion");
-  // On a phone the page list is one line with the page you are on.
-  const list = folded ? element("details", nav, null, "top menu") : nav;
-  const summary = folded && element("summary", list);
-  navigation(list, null);
-  element("h2", list, "Projects");
-  for (const project of data.projects) {
-    navigation(list, project);
-    const id = groupId(project);
-    if (id !== groupKey || data.project?.id !== project.id || !projectView) continue;
-    for (const [name, amount] of [["goals", projectView.goals_page.badge?.text], ["backlog", projectView.backlog.badge?.text], ["documents"], ["artifacts", artifacts?.count], ["history", historyPage?.badge?.text]]) {
-      childNavigation(list, id, name, amount);
-    }
-  }
-  element("h2", list, "Guardians");
-  for (const guardian of data.guardians) {
-    navigation(list, guardian);
-    const id = groupId(guardian);
-    if (id === groupKey && id === artifacts?.owner) childNavigation(list, id, "artifacts", artifacts.count);
-  }
+  drawNavigation();
   const current = nav.querySelector("[aria-current]") || find(groupKey) || find("all");
-  if (summary) {
-    list.open = menuOpen;
-    summary.dataset.id = "menu";
-    const name = current.getAttribute("aria-label");
-    const labelMenu = () => summary.setAttribute("aria-label", (list.open ? "Close" : "Open") + " page list: " + name);
-    list.ontoggle = () => {
-      if (!list.isConnected) return;
-      menuOpen = list.open;
-      labelMenu();
-    };
-    summary.append(...[...current.childNodes].map(child => child.cloneNode(true)));
-    labelMenu();
-  }
   for (const child of [...view.children]) if (child !== packSearch && child !== rangeEditor && child !== fileLayout) view.removeChild(child);
   if (page !== "history" || listFilter !== "custom") rangeEditor.hidden = true;
   packSearch.hidden = !group || !(page === "documents" ? documentsPage : page === "artifacts" && artifacts?.owner === groupKey.replace(/^project:/, ""));
@@ -2192,19 +2608,30 @@ function draw() {
     pageView(group, page);
   } else if (group) focusView(group);
   else allWork(accountsScroll);
+  const filters = folded && view.querySelector(".list-filters");
+  if (filters) {
+    filters.scrollLeft = filterScroll;
+    const selected = find("filter:" + listFilter);
+    if (selected && previousFilter !== selected.dataset.id) {
+      const offset = selected.offsetLeft - filters.scrollLeft;
+      if (offset < 16) filters.scrollLeft += offset - 16;
+      else filters.scrollLeft += Math.max(0, offset + selected.offsetWidth + 16 - filters.clientWidth);
+    }
+  }
   if (!drawPanel(previousPreview)) focus = selection;
   if (focus && !dateInputs.includes(document.activeElement) && (focus !== "pack-search" || packSearch.hidden)) {
     let node = find(focus === "pack-search" ? selection : focus);
     if (!node || node.disabled) {
       if (focus.startsWith("answer:")) node = find("need:" + focus.slice("answer:".length).split("/")[0]);
-      if (focus.startsWith("detail:answer:")) node = $("#close");
+      if (focus.startsWith("detail:answer:")) node = folded && !panel.open ? find("need:" + focus.slice("detail:answer:".length).split("/")[0]) : $("#close");
     }
     if (!node && focus.startsWith("milestone:")) node = find(focus.split(":task:")[0]);
     restoreFocus(node);
   }
   main.scrollTop = beforeLarge && !scrollBeforeLarge ? beforeLarge.main : top;
-  nav.scrollTop = offset;
-  if (current && current.dataset.id !== markedPage) {
+  const sameRow = anchor && find(anchor.dataset.id);
+  if (sameRow && !sameRow.closest(closedContent)) keepInlineTitle(sameRow, anchorTop);
+  if (!folded && current && current.dataset.id !== markedPage) {
     markedPage = current.dataset.id;
     current.scrollIntoView({block:"nearest", inline:"nearest"});
   }
@@ -2265,7 +2692,7 @@ async function readLimits() {
 }
 
 function readPlace() {
-  return addresses.findLast(item => item.place)?.place || (selection && selection !== "all" ? selection.replace(/^project:/, "") : "");
+  return addresses.findLast(item => item.place)?.place || inlinePlace || (selection && selection !== "all" ? selection.replace(/^project:/, "") : "");
 }
 
 function navigate() {
@@ -2341,7 +2768,7 @@ async function read() {
       emptyForm();
       signin.hidden = true;
       signed.hidden = false;
-      $("#signed-name").textContent = answer.token.name;
+      signedName.textContent = answer.token.name;
     }
     for (const diagram of document.querySelectorAll(".diagram")) diagram.retryDiagram?.();
     const snapshot = JSON.stringify({...answer.data, read_at:answer.data.read_at.slice(0, 16), display:answer.display, canAnswer});
@@ -2358,7 +2785,13 @@ async function read() {
     }
     workById = new Map(work.map(item => [item.uid, item]));
     const scrollToPin = pinFocus && document.activeElement.dataset.id === pinFocus;
-    draw();
+    draw(true);
+    if (returningTo) {
+      main.scrollTop = returningTo.main;
+      if (panel.open) panel.scrollTop = returningTo.detail ?? 0;
+      restoreFocus(find(returningTo.focus));
+      returningTo = undefined;
+    }
     if (scrollToPin) find(pinFocus)?.scrollIntoView({block:"nearest"});
     pinFocus = null;
     previous = snapshot;
@@ -2407,6 +2840,9 @@ async function openView() {
   key = null;
   listFilter = "all";
   rangeEditor.hidden = true;
+  returningTo = undefined;
+  inlinePlace = null;
+  clearInlineSpace();
   packSearch.value = "";
   quota = null;
   openQuota = null;

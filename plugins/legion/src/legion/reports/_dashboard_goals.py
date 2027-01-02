@@ -115,21 +115,37 @@ def _task_line(task: Task, today: date) -> PreviewLine:
     return PreviewLine("task", task.title, _state_label(task, today), notes, work_key(task), tone=task.status)
 
 
-def _milestone_lines(milestone: Milestone, target: str, today: date, *, standalone: bool = False) -> list[PreviewLine]:
+def _milestone_lines(milestone: Milestone, target: str, today: date, *, standalone: bool = False, full: bool = False) -> list[PreviewLine]:
     in_work = milestone.status in ("active", "waiting")
-    if not in_work and not standalone:
+    if not in_work and not standalone and not full:
         return [_task_line(task, today) for task in milestone.tasks or [] if work_key(task) == target]
     tasks = [_task_line(task, today) for task in milestone.tasks or [] if task.status != "dropped" or work_key(task) == target]
     lines = [PreviewLine("heading", "Tasks"), *tasks] if tasks or in_work else []
     if not tasks and standalone:
         message = "Its tasks are planned when it starts." if milestone.status == "planned" and not milestone.tasks else "No tasks yet."
         lines.append(PreviewLine("note", message))
-    if in_work:
+    if in_work or full:
         lines.append(PreviewLine("heading", "Closing steps"))
         for row in closing_rows(milestone, show_future=True):
             tone = row.value.text
             lines.append(PreviewLine("closing", row.label.text, "" if tone == "to come" else tone, [note.text for note in row.notes], tone=tone))
     return lines
+
+
+def milestone_preview(details: ProjectDetails, today: date) -> WorkPreview | None:
+    target = details.opened_work
+    if not target.startswith("milestone:"):
+        return None
+    milestone = roadmap_item(details.roadmap, target)
+    if not isinstance(milestone, Milestone) or milestone.status == "dropped":
+        return None
+    tasks = [task for task in milestone.tasks or [] if task.status != "dropped"]
+    status = _state_label(milestone, today)
+    if tasks:
+        status += " · " + _tally(sum(task.status == "done" for task in tasks), len(tasks), "task")
+    lines = _milestone_lines(milestone, target, today, full=True)
+    keys = [milestone.id, *(f"{milestone.id}/{task.id}" for task in tasks)]
+    return WorkPreview(target, milestone.title, "Milestone", status, milestone.description or "", milestone.pause_note or "", milestone.waiting_on or "", lines, keys)
 
 
 def _goal_lines(entry: GoalDisplay, target: str, today: date) -> list[PreviewLine]:
