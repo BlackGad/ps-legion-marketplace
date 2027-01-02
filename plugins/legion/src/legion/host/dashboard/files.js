@@ -71,8 +71,9 @@ function fileListPreview(preview, row, id, heading) {
     showFile(file, preview);
   }
   if (letter && row.keep && canAnswer && !(folded && file)) letterKeepRow(preview, state, row.keep);
-  if (letter && !row.tags?.includes("done")) {
-    element("p", preview, "To answer or give it, open Inbox in the Legion menu.", "letter-foot");
+  if (letter) {
+    const foot = row.tags?.includes("done") ? "To delete it, open Inbox in the Legion menu." : "To answer, give or delete it, open Inbox in the Legion menu.";
+    element("p", preview, foot, "letter-foot");
   }
   if (!folded) measureFileHeading(preview, heading);
 }
@@ -346,9 +347,9 @@ function replaceFile(file, answer, node) {
   delete file.pendingScroll;
   releaseFileCopy(file);
   file.body.textContent = answer.problem || "";
-  const download = button(file.body, "download-file", null, () => downloadFile(file), "file-download");
+  const download = button(file.body, "download-file", null, () => downloadFile(file, download, label), "file-download");
   download.append($("#kind-download").content.cloneNode(true));
-  element("span", download, "Download");
+  const label = element("span", download, "Download");
   if (node) file.body.append(node);
   else formattedText(file.body, answer);
   file.scroller.scrollTop = scroll;
@@ -367,6 +368,7 @@ function replaceFile(file, answer, node) {
 
 function letterOpening(page, address) {
   const found = fileOpening(page, address);
+  if (!found.row && page.read_failed) return {...found, waiting:true};
   const row = found.row || (address.inboxRow && data.letters?.some(letter => "letter:" + letter.id === address.id) && address.inboxRow);
   if (!row || found.waiting) return found;
   if (!address.reading) {

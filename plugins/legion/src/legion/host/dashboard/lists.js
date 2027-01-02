@@ -191,6 +191,9 @@ function listView(page, name, wrap, tags) {
     packEmpty = element("p", list, null, "muted");
     filterPacks();
   }
+  if (page.cut?.length && (listFilter === "all" || page.cut.includes(listFilter))) {
+    element("p", list, "Only the newest 100 are shown. Older letters are in Inbox in the Legion menu.", "muted");
+  }
 }
 
 function listOpening(page, address) {

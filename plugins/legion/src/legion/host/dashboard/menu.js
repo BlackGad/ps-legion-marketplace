@@ -163,7 +163,7 @@ function drawNavigation() {
   element("h1", nav, "Legion");
   navigation(nav, null);
   const letters = button(nav, "letters", null, () => choose("letters"), "split");
-  const total = lettersPage?.rows?.length;
+  const total = letterCount;
   pageName(letters, "Letters", total == null ? [] : [[total, "muted", count(total, "letter")]]);
   if (selection === "letters") letters.setAttribute("aria-current", "page");
   for (const [heading, groups] of [["Projects", data.projects], ["Guardians", data.guardians]]) {

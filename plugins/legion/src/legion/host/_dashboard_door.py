@@ -11,7 +11,7 @@ from dataclasses import (
     is_dataclass,
 )
 from datetime import UTC, datetime
-from functools import partial
+from functools import lru_cache, partial
 from importlib.resources import files
 from pathlib import Path
 from secrets import token_hex
@@ -107,6 +107,7 @@ from legion.services.artifacts._keep_letter import keep_letter, letter_home, let
 from legion.services.artifacts._packs import PackFileTooLargeError, PackNotFoundError
 from legion.services.artifacts._project_docs import LFS_POINTER, list_documents
 from legion.services.dashboard._reader import DashboardReader, UnknownDashboardPageError
+from legion.services.dashboard._models import Dashboard
 from legion.services.dashboard._tokens import (
     TokenGrant,
     TokenRejectedError,
@@ -294,6 +295,7 @@ class DashboardDoor:
         self.stores = stores
         self.letters = letters
         self.inbox = inbox
+        self._cached_letter_parts = lru_cache(maxsize=4096)(self._read_letter_parts)
         self.worker = worker
         self.file_worker = file_worker
         self.post_worker = post_worker
@@ -450,6 +452,15 @@ class DashboardDoor:
             return _gone()
         reading = await asyncio.get_running_loop().run_in_executor(self.file_worker, self.render_file, *address, query.download)
         if isinstance(reading, Response):
+            if query.download and reading.status_code == 413:
+                hint = (
+                    "Save it from Inbox in the Legion menu."
+                    if address[0] == "letters"
+                    else "Get the committed file from the project's repository."
+                    if address[1] is None
+                    else "Get it from the artifact's folder on the Legion computer."
+                )
+                return refusal(413, "too_large", f"This file is too large to download here. {hint}", FILE_HEADERS)
             return reading
         content, media, scripts = reading
         headers = HTML_BOX_HEADERS if scripts else BOX_HEADERS
@@ -472,7 +483,8 @@ class DashboardDoor:
                 return _gone()
             return refusal(503, "unavailable", _api.LETTER_FAILED, FILE_HEADERS)
         manifest = letter.manifest
-        files = [file_row(part.display_name, part.size, f"letters/{letter_id}/{part.part_id}") for part in manifest.parts]
+        parts = sorted(manifest.parts, key=lambda part: (0, int(part.part_id)) if part.part_id.isdecimal() else (1, part.part_id))
+        files = [file_row(part.display_name, part.size, f"letters/{letter_id}/{part.part_id}") for part in parts]
         result = {"text": manifest.text.replace("\r\n", "\n"), "files": files}
         with suppress(UnknownDashboardPageError, OSError, ValueError):
             if target := self.letter_target(letter):
@@ -647,6 +659,30 @@ class DashboardDoor:
             return _unshown(problem)
         return JSONResponse({"parts": file_parts(name, text, markdown=kind == "markdown")}, headers=FILE_HEADERS)
 
+    def _read_letter_parts(self, letter_id: str) -> int:
+        assert self.inbox is not None
+        return len(self.inbox().letter(letter_id).manifest.parts)
+
+    def _letter_file_count(self, letter_id: str) -> int:
+        with suppress(PostError):
+            return self._cached_letter_parts(letter_id)
+        return 0
+
+    def _show_letters(self, data: Dashboard, display: dict, show_list: bool) -> None:
+        if show_list:
+            display["letters"] = {"read_failed": True}
+        if self.inbox is None:
+            return
+        with suppress(PostError):
+            inbox = self.inbox()
+            display["letter_count"] = inbox.dashboard_count()
+            for letter in data.letters or []:
+                if files := self._letter_file_count(letter.id):
+                    display["work"].setdefault("letter:" + letter.id, {})["file_count"] = files
+            if show_list:
+                rows, cut = inbox.dashboard_rows()
+                display["letters"] = letter_rows(data, rows, self._letter_file_count, cut)
+
     def render(self, place: str = "", token: TokenGrant | None = None) -> Response:
         show_letters = place == "letters"
         if show_letters:
@@ -673,11 +709,7 @@ class DashboardDoor:
         repairs = {"ids": sorted(guardian_repair_ids(reading.data)), "mark": GUARDIAN_REPAIR_MARK, "detail": GUARDIAN_REPAIR_DETAIL}
         display = {"known": reading.data.known, "work": browser_work(reading.data), "guardian_repairs": repairs, "quiet": sorted(quiet_ids(reading.data))}
         display["overview"] = browser_overview(WorkCells(reading.data))
-        if show_letters:
-            display["letters"] = {"read_failed": True}
-            if self.inbox is not None:
-                with suppress(PostError):
-                    display["letters"] = letter_rows(reading.data, self.inbox().dashboard_rows())
+        self._show_letters(reading.data, display, show_letters)
         answers: dict[str, dict[str, str]] | None = None
         if self.answers is not None:
             with suppress(PostError):  # Needs you is still available when Post is stopped.

@@ -1125,7 +1125,7 @@ const wholeText = WHOLE_LETTER;
 const files = [FIXTURE_FILE];
 let keep, keepPosts = 0;
 localStorage.setItem("legion-dashboard-folds", JSON.stringify({"all|inbox":true}));
-let refusedPath, downloadRequested = false;
+let refusedPath, finishDownload, downloadRequested = false;
 const downloaded = [];
 HTMLAnchorElement.prototype.click = function () { downloaded.push(this.download); };
 window.fetch = async (path, options) => {
@@ -1133,6 +1133,7 @@ window.fetch = async (path, options) => {
   if (path.includes("/file?")) {
     if (path.includes("download=true")) {
       downloadRequested = true;
+      await new Promise(done => { finishDownload = done; });
       return new Response("PDF fixture", {headers:{"Content-Disposition":"attachment; filename=shop.pdf"}});
     }
     return Response.json({detail:"This file is not readable text."}, {status:415});
@@ -1222,15 +1223,20 @@ const preview = $(".list-preview");
 expect(preview.classList.contains("file-preview"), "The letter is outside the shared preview");
 expect(preview.querySelector(".letter-text").compareDocumentPosition(preview.querySelector(".file-button")) & Node.DOCUMENT_POSITION_FOLLOWING, "Files preceded the text");
 expect($(".list-filters").textContent === "All1Needs you1", "Unwanted filters");
+expect(!$(".list-rows").textContent.includes("Only the newest"), "An uncut list showed the limit notice");
+fixture.display.letters.cut = ["needs"];
 preview.scrollTop = 400;
 fixture.data.read_at = new Date(Date.parse(fixture.data.read_at) + 60000).toISOString();
 await read();
 expect($(".list-preview").scrollTop === 400, "Refresh moved the reading place");
+expect($(".list-rows").textContent.includes("Only the newest 100 are shown."), "A cut list hid the limit notice");
 $(".file-button").click();
 await waitFor(() => $(".file-download"));
 expect($(".file-content").textContent === "This file is not readable text.Download", "Download must follow the file problem");
-$(".file-download").click();
-await waitFor(() => downloadRequested && downloaded[0] === "shop.pdf");
+const download = $(".file-download");
+download.click();
+expect(download.disabled && download.textContent === "Downloading…", "Download gave no feedback");
+await waitFor(() => downloadRequested);
 if (!narrow()) {
   $(".list-larger").click();
   expect(document.body.classList.contains("large-view"), "Large view did not open");
@@ -1242,6 +1248,19 @@ if (!narrow()) {
 history.back();
 await waitFor(() => !$(".list-preview") && $(".letter-row button"));
 expect(document.activeElement.dataset.id === opener.dataset.id, "Back lost the Inbox row");
+finishDownload();
+await waitFor(() => downloaded[0] === "shop.pdf");
+
+openLetter();
+await waitFor(() => $(".letter-text"));
+const rows = fixture.display.letters.rows;
+fixture.display.letters = {read_failed:true};
+await read();
+expect($(".letter-text"), "A read failure closed the letter");
+fixture.display.letters = {rows:[...rows].slice(1)};
+fixture.data.letters = [];
+await read();
+expect(!$(".list-preview") && $("#notice").textContent.includes("A long letter"), "A gone letter did not close with its title");
 """
     assert 'data-result="passed"' in letters_in_chrome(tmp_path, check, width)
 

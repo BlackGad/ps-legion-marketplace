@@ -64,7 +64,7 @@ from legion.reports._dashboard import DashboardReport
 from legion.reports._dashboard_history import history_lines, history_rows
 from legion.reports._dashboard_roadmap import CLOSING_STEPS
 from legion.reports._report import ReportError
-from legion.services.artifacts import _project_docs
+from legion.services.artifacts import _file_kinds, _project_docs
 from legion.services.artifacts._address import artifact_address
 from legion.services.artifacts._packs import Packs
 from legion.services.dashboard import _reader as dashboard_reader
@@ -2158,7 +2158,7 @@ def test_links_and_submodules_are_not_offered(document_repo: tuple[DashboardHome
 
 @pytest.mark.integration
 @pytest.mark.parametrize("document_repo", ["sha1", "sha256"], indirect=True)
-def test_a_document_opens_as_it_was_committed(document_repo: tuple[DashboardHome, Path]) -> None:
+def test_a_document_opens_as_it_was_committed(document_repo: tuple[DashboardHome, Path], monkeypatch: pytest.MonkeyPatch) -> None:
     home, repo = document_repo
     name = "docs/design/Plan #1.txt"
     note = commit_document(repo, name, "Committed text")
@@ -2176,8 +2176,12 @@ def test_a_document_opens_as_it_was_committed(document_repo: tuple[DashboardHome
         door = DashboardDoor(home.stores, home.inbox, worker, monotonic, limits_worker=worker, file_worker=worker)
         query = urlencode({"place": file["address"]}).encode()
         response = asyncio.run(door.file(Request({"type": "http", "query_string": query}), FileQuery(place=file["address"])))
+        monkeypatch.setattr(_file_kinds, "FILE_LIMIT", 1)
+        refused = asyncio.run(door.file(Request({"type": "http", "query_string": query}), FileQuery(place=file["address"], download=True)))
     assert response.status_code == 200
     assert b"Committed text" in bytes(response.body)
+    assert refused.status_code == 413
+    assert json.loads(bytes(refused.body))["detail"] == "This file is too large to download here. Get the committed file from the project's repository."
 
 
 @pytest.mark.integration
