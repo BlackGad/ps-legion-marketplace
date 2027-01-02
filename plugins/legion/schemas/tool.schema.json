@@ -708,6 +708,16 @@
       "pattern": "^[A-Z_][A-Z0-9_]*$",
       "type": "string"
     },
+    "sharedSignin": {
+      "default": false,
+      "description": "One sign-in per operating system user, shared by the tool's programs.",
+      "type": "boolean"
+    },
+    "sharedSigninHint": {
+      "description": "Manual sign-out instructions and other programs that share the sign-in.",
+      "minLength": 1,
+      "type": "string"
+    },
     "signinArgs": {
       "items": {
         "type": "string"

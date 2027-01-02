@@ -23,7 +23,7 @@ from legion.core._settings_models import (
     resolve_worker,
     ssh_selector,
 )
-from legion.core._validate import load_tool_descriptor, settings_issues
+from legion.core._validate import load_tool_descriptor, settings_issues, shared_signin_account
 from legion.services.accounts import _launchers
 from legion.services.foundry import (
     FoundryRecipe,
@@ -142,17 +142,14 @@ def profile_request(home: Path, settings: PersonalisationSettings, tool: str, ac
     if wanted.kind == "container" and os.path.lexists(folder):
         raise OccupiedContainerFolderError(folder)
     descriptor = get_tool(tool)
+    if shared_signin_account(settings, descriptor, wanted):
+        raise AccountError("This place already has an account for this tool. Run the add command again to see your choices.")
     if descriptor.config_env:
         folder = new_folder(home, account)
     data = {"id": account, "tool": tool, "configDir": str(folder)}
     if worker is not None:
         data["worker"] = worker
-    agent = Agent.model_validate(data)
-    if not descriptor.config_env:
-        issues = settings_issues(settings.model_copy(update={"agents": [*settings.agents, agent]}))
-        if issues:
-            raise AccountError(issues[0])
-    return agent
+    return Agent.model_validate(data)
 
 
 def check_profile(home: Path, agent: Agent, expected: Agent | None) -> None:

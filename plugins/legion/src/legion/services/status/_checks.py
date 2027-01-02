@@ -30,7 +30,8 @@ class Checks:
     def manual(self, code: IssueCode, item: str, problem: str, instruction: str = "") -> None:
         message = f"{problem.rstrip('.')}."
         if instruction:
-            message += f" {instruction.rstrip('.')}."
+            separator = "\n" if "\n" in instruction else " "
+            message += separator + instruction.rstrip(".") + "."
         self.issues.append(Issue(code=code, item=item, message=message, fix=Fix(command=None, needs_person=True)))
 
     def repair(self, code: IssueCode, item: str, message: str, words: str, *, needs_person: bool = False) -> None:

@@ -94,11 +94,12 @@ def account_signin(context: click.Context, account_id: str) -> None:
             _pool.forget(home, agent, worker)
             forget_reading(home, agent, worker)
     except (AccountError, LauncherError, WorkerError, _settings_io.SettingsError, ValueError, OSError) as error:
-        click.echo(error_line(str(error)), err=True)
+        click.echo(error_line(str(error), multiline=isinstance(error, _settings_io.SettingsChoicesError)), err=True)
         context.exit(1)
 
 
 def _account_add_tool(context: click.Context, tool: str | None, account_id: str | None) -> str:
+    from legion.core import _settings_io
     from legion.core._settings_models import NAME_PATTERN
     from legion.core._validate import load_tool_descriptor
     from legion.services.installation._tool_install import ToolInstallError, load_tools
@@ -109,9 +110,10 @@ def _account_add_tool(context: click.Context, tool: str | None, account_id: str 
         if tool is not None and load_tool_descriptor(tool) is not None:
             return tool
         tools = load_tools()
-        guidance = account_guidance(tools, legion=legion)
-    except (OSError, ValueError, ToolInstallError) as error:
-        click.echo(error_line(str(error)), err=True)
+        settings = _settings_io.load_or_empty(context.meta["session_home"])
+        guidance = account_guidance(tools, legion=legion, settings=settings)
+    except (OSError, ValueError, ToolInstallError, _settings_io.SettingsError) as error:
+        click.echo(error_line(str(error), multiline=isinstance(error, _settings_io.SettingsChoicesError)), err=True)
         context.exit(1)
     if tool is None:
         click.echo("\n".join(guidance), err=True)
@@ -203,7 +205,7 @@ def account_add(
     home = context.meta["session_home"]
 
     def foundry() -> list[str]:
-        name = account_id or _accounts.next_id(home, _settings_io.load_or_empty(home), _accounts.get_tool(tool).id)
+        name = account_id or _accounts.next_id(home, _settings_io.load_or_empty(home), tool)
         change = _accounts.prepare_foundry(home, name, tool, endpoint, list(deployments), default_model, list(aliases), standard, list_only)
         if isinstance(change, list):
             return change

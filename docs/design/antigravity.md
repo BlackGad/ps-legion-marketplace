@@ -15,12 +15,13 @@ Containers, SSH workers and Guardians are later steps. Nothing below stands in t
 
 ## What the skill declares
 
-**Not built.** These values join the ones in [tool.json](../../plugins/legion/skills/legion-agy/tool.json):
+These values describe [tool.json](../../plugins/legion/skills/legion-agy/tool.json):
 
-| Capability | Value | Why |
+| Capability | Value | Status and design |
 | --- | --- | --- |
-| Folder by argument | `"configArgument": "--gemini_dir={folder}"` | [Own folder](#own-folder-shared-sign-in) |
-| One sign-in for the computer | `"sharedSignin": true` | [Shared sign-in](#own-folder-shared-sign-in) |
+| Folder by argument | `"configArgument": "--gemini_dir={folder}"` | **Not built.** [Own folder](#own-folder-shared-sign-in) |
+| One sign-in for the computer | `"sharedSignin": true` | **Built.** [Shared sign-in](#own-folder-shared-sign-in) |
+| Manual sign-out guidance | `sharedSigninHint` | **Built.** Type `/logout` in the CLI window. The app and editor extensions share the sign-in. |
 | Sign-out | `"signoutArgs": ["logout"]` | [Another Google account](#another-google-account) |
 | Sign-in steps | `"signinHint": ["Sign in in the browser, if it opens.", "Choose a plan, if it asks.", "Answer its first questions.", "Type /quit to come back."]` | [First sign-in](#first-sign-in) |
 | Notice about a result | `OutputStream.notice` in `stream.py`, named by `OUTPUT_STREAM` in `limits.py` | [Honest results](#honest-results) |
@@ -29,9 +30,11 @@ Containers, SSH workers and Guardians are later steps. Nothing below stands in t
 
 The sign-in check is **built**: `limits.py` already tells when nobody is signed in.
 
+Sign-out, sign-in steps, notices, install recipes and the sign are planned.
+
 ## Own folder, shared sign-in
 
-**Not built.**
+The account folder is **not built**. The one-account rule and its choices are **built**.
 
 ```mermaid
 flowchart LR

@@ -21,11 +21,13 @@ from legion.core._plugin import (
     skill_file,
 )
 from legion.core._settings_models import (
+    Agent,
     Foundry,
     PersonalisationSettings,
     Placement,
     ProjectSettings,
     Provider,
+    ResolvedWorker,
     SettingsModel,
     ToolDescriptor,
     UnknownWorkerError,
@@ -67,7 +69,8 @@ class PersonalisationDocument:
 
 
 def problem_line(problem: Problem) -> str:
-    return f"{problem['problem'].rstrip('.')}. Fix: {problem['fix'].rstrip('.')}."
+    separator = "\n" if "\n" in problem["fix"] else " Fix: "
+    return f"{problem['problem'].rstrip('.')}.{separator}{problem['fix'].rstrip('.')}."
 
 
 def newer_settings(problems: list[Problem]) -> bool:
@@ -223,7 +226,42 @@ def _first_use[Key](seen: dict[Key, int], key: Key, index: int) -> int | None:
     return first if first != index else None
 
 
-def _account_problems(settings: PersonalisationSettings, tools: dict[str, ToolDescriptor] | None) -> list[Problem]:
+def _signin_place(tool: ToolDescriptor | None, worker: ResolvedWorker) -> str | None:
+    if tool and tool.shared_signin and worker.kind != "container":
+        return worker.identity if worker.kind == "ssh" else "local"
+    return None
+
+
+def shared_signin_account(settings: PersonalisationSettings, tool: ToolDescriptor, worker: ResolvedWorker, *, excluding: str | None = None) -> Agent | None:
+    place = _signin_place(tool, worker)
+    if place is not None:
+        for agent in settings.agents:
+            if agent.tool == tool.id and agent.provider is None and agent.id != excluding and _signin_place(tool, resolve_worker(settings, agent.worker)) == place:
+                return agent
+    return None
+
+
+@dataclass(frozen=True)
+class SharedSigninAccounts:
+    tool: str
+    place: str
+    accounts: list[str]
+
+
+def _shared_signin_problem(tool: str, place: str, accounts: list[str], legion: str) -> Problem:
+    count = {2: "two", 3: "three"}.get(len(accounts), str(len(accounts)))
+    choices = ["Only one can work here. Choose the one to keep.", "What you can do:"]
+    for keep in accounts:
+        choices.append(f"  Keep {keep}")
+        choices.extend(f"    {legion} account remove {other}" for other in accounts if other != keep)
+    choices.append("Removing a registration leaves its files and your sign-in in place.")
+    return finding(
+        f"Legion cannot start: your settings have {count} {tool} accounts for {place}, {', '.join(accounts[:-1])} and {accounts[-1]}.",
+        "\n".join(choices),
+    )
+
+
+def _account_problems(settings: PersonalisationSettings, tools: dict[str, ToolDescriptor] | None, legion: str) -> list[Problem]:
     problems: list[Problem] = []
     workers: dict[str, int] = {}
     for index, worker in enumerate(settings.workers or []):
@@ -235,14 +273,12 @@ def _account_problems(settings: PersonalisationSettings, tools: dict[str, ToolDe
                 )
             )
     accounts: dict[str, int] = {}
-    fixed: dict[str, int] = {}
+    shared: dict[str, dict[str, SharedSigninAccounts]] = {}
     for index, agent in enumerate(settings.agents):
         label = f"Account {agent.id} (agents[{index}])"
         if (first := _first_use(accounts, agent.id, index)) is not None:
             problems.append(finding(f"{label} duplicates account {agent.id} (agents[{first}])", "Remove the duplicate account row or give it a unique ID"))
         tool = tools.get(agent.tool) if tools is not None else None
-        if tool and not tool.config_env and _first_use(fixed, tool.id, index) is not None:
-            problems.append(finding(f"{tool.title} supports only one account on this computer.", "Remove the extra account"))
         if tools is not None and tool is None:
             problems.append(finding(f"{label} uses an unknown tool", f"Set tool to one of: {', '.join(sorted(tools))}"))
         try:
@@ -255,6 +291,11 @@ def _account_problems(settings: PersonalisationSettings, tools: dict[str, ToolDe
                 )
             )
             continue
+        if tool is not None and agent.provider is None and (place := _signin_place(tool, worker)) is not None:
+            place_label = f"SSH worker {worker.alias}" if worker.alias else "this computer"
+            group = shared.setdefault(tool.id, {}).setdefault(place, SharedSigninAccounts(tool.title, place_label, []))
+            if agent.id not in group.accounts:
+                group.accounts.append(agent.id)
         if tool is not None and (reason := placement_refusal(tool, worker.kind, worker.system, show_system=False)):
             target = f"worker {worker.alias} (workers[{workers[worker.alias]}])" if worker.alias is not None else "its configured placement"
             problems.append(
@@ -263,6 +304,7 @@ def _account_problems(settings: PersonalisationSettings, tools: dict[str, ToolDe
                     "Set worker to local and give the account a local configDir, or select a worker supported by this tool",
                 )
             )
+    problems.extend(_shared_signin_problem(group.tool, group.place, group.accounts, legion) for places in shared.values() for group in places.values() if len(group.accounts) > 1)
     return problems
 
 
@@ -327,20 +369,20 @@ def validation_descriptors() -> list[ToolDescriptor] | None:
         return None
 
 
-def settings_reference_problems(settings: PersonalisationSettings, tools: list[ToolDescriptor] | None) -> list[Problem]:
+def settings_reference_problems(settings: PersonalisationSettings, tools: list[ToolDescriptor] | None, *, legion: str = "legion") -> list[Problem]:
     descriptors = {tool.id: tool for tool in tools} if tools is not None else None
-    return _account_problems(settings, descriptors) + _provider_problems(settings, descriptors)
+    return _account_problems(settings, descriptors, legion) + _provider_problems(settings, descriptors)
 
 
-def _semantic_problems(settings: PersonalisationSettings) -> list[Problem]:
+def _semantic_problems(settings: PersonalisationSettings, legion: str = "legion") -> list[Problem]:
     tools = validation_descriptors()
     if tools is None:
         return [DESCRIPTOR_PROBLEM]
-    return settings_reference_problems(settings, tools)
+    return settings_reference_problems(settings, tools, legion=legion)
 
 
 def check_text[Settings: SettingsModel](
-    model: type[Settings], text: str, *, references: bool = True, name_unknown: bool = False, unknown: list[list[str | int]] | None = None
+    model: type[Settings], text: str, *, references: bool = True, name_unknown: bool = False, unknown: list[list[str | int]] | None = None, legion: str = "legion"
 ) -> tuple[Settings | None, list[Problem]]:
     file = "personalisation.json" if model is PersonalisationSettings else "project.json"
     try:
@@ -366,19 +408,19 @@ def check_text[Settings: SettingsModel](
         return None, [_schema_problem(file, issue, data, name_unknown=name_unknown) for issue in issues]
     problems = []
     if references and isinstance(settings, PersonalisationSettings):
-        for problem in _semantic_problems(settings):
+        for problem in _semantic_problems(settings, legion):
             problems.append(problem if problem == DESCRIPTOR_PROBLEM else {**problem, "problem": f"{file}: {problem['problem']}"})
     return settings, problems
 
 
-def settings_issues(settings: PersonalisationSettings) -> list[str]:
+def settings_issues(settings: PersonalisationSettings, *, references: bool = True) -> list[str]:
     data = settings.model_dump(by_alias=True, exclude_none=True)
     try:
         settings = PersonalisationSettings.model_validate(data)
     except ValidationError as error:
         problems = [_schema_problem("personalisation.json", issue, data) for issue in error.errors(include_input=False)]
         return [problem["problem"].removeprefix("personalisation.json ").removeprefix("personalisation.json: ") + "." for problem in problems]
-    return [f"{problem['problem'].rstrip('.')}." for problem in _semantic_problems(settings)]
+    return [f"{problem['problem'].rstrip('.')}." for problem in _semantic_problems(settings)] if references else []
 
 
 def project_problems(path: Path) -> list[Problem]:

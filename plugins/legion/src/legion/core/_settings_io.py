@@ -15,6 +15,7 @@ from filelock import FileLock, Timeout
 from legion.core import _validate
 from legion.core import _files
 from legion.core._backup import backup_folder, backup_path
+from legion.core._generated import legion_hint
 from legion.core._home import owner_path_safe, settings_path
 from legion.core._member_mode import MemberMode
 from legion.core._settings_models import PersonalisationSettings
@@ -27,6 +28,10 @@ DAMAGE_HINT = "Your settings are damaged. Run legion install to put them back."
 
 
 class SettingsError(Exception):
+    pass
+
+
+class SettingsChoicesError(SettingsError):
     pass
 
 
@@ -81,10 +86,12 @@ def _load(home: Path, *, references: bool) -> PersonalisationSettings:
         raise SettingsError("personalisation.json has an unreadable text encoding.") from None
     except (OSError, ValueError) as error:
         raise SettingsError(" ".join(str(error).split())) from None
-    settings, problems = _validate.check_text(PersonalisationSettings, text, references=references)
+    settings, problems = _validate.check_text(PersonalisationSettings, text, references=references, legion=legion_hint(home))
     if problems or settings is None:
         if settings is None and repairable(home, problems):
             raise SettingsError(DAMAGE_HINT)
+        if any("\n" in problem["fix"] for problem in problems):
+            raise SettingsChoicesError("\n\n".join(_validate.problem_line(problem) for problem in problems))
         raise SettingsError("; ".join(_validate.problem_line(problem) for problem in problems))
     return settings
 
@@ -274,12 +281,13 @@ def service_port(home: Path) -> int | None:
 
 
 # Checks first, then a temp file beside the settings replaces them, so a failed write leaves the old file.
-def save_locked(home: Path, settings: PersonalisationSettings) -> None:
+def save_locked(home: Path, settings: PersonalisationSettings, *, removing_account: bool = False) -> None:
     if settings.schema_uri is not None:
         settings = settings.model_copy(update={"schema_uri": SCHEMA_URL})
     issues = _validate.settings_issues(settings)
-    if issues:
-        raise SettingsError("; ".join(issues))
+    blocking = _validate.settings_issues(settings, references=False) if issues and removing_account else issues
+    if blocking:
+        raise SettingsError("; ".join(blocking))
     text = settings.model_dump_json(by_alias=True, exclude_none=True, indent=2) + "\n"
     data = text.encode()
     source = settings_path(home)
@@ -293,7 +301,8 @@ def save_locked(home: Path, settings: PersonalisationSettings) -> None:
     elif not (notices := _replace_retired(home, source, document, data)):
         data = (json.dumps(json.loads(text) | document.retired, indent=2) + "\n").encode()
         _replace(target, data, _files.unchanged(target, document.original))
-    _keep_last_good(home, data, preserve_existing=creating)
+    if not issues:
+        _keep_last_good(home, data, preserve_existing=creating)
     for message in notices:
         print(message, file=sys.stderr)
 

@@ -3,6 +3,8 @@
   "id": "agy",
   "displayName": "Antigravity CLI",
   "command": "agy",
+  "sharedSignin": true,
+  "sharedSigninHint": "In the Antigravity CLI window, type /logout. The Antigravity app and editor extensions share this sign-in too.",
   "accountColor": "#64B878", "accountColor16": "green",
   "member": {"script": "member.py", "options": "member.options.json", "capabilities": []},
   "signinArgs": ["login"],

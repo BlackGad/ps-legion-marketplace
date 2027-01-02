@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import IO
 
 import pytest
+import test_tools_index
 from click.testing import CliRunner, Result
 from dispatch_fakes import reserve
 from filelock import FileLock, Timeout
@@ -21,7 +22,7 @@ from powershell_test import powershell_test_command, powershell_test_encoded_com
 from settings_fakes import save_settings
 
 from legion.cli import main
-from legion.core import _home, _settings_io
+from legion.core import _home, _settings_io, _validate
 from legion.core._plugin import PLUGIN_ROOT
 from legion.core._run import TransferLimitError, receive_bytes
 from legion.core._settings_models import WorkerSystem
@@ -821,6 +822,49 @@ def record(home: Path, *, account_ids: list[str] | None = None, identity: str = 
         "workers": [{"id": alias, "identity": identity, "os": "linux"}],
     }
     save_settings(home, PersonalisationSettings.model_validate(settings))
+
+
+@pytest.fixture
+def shared_worker_tool(home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    plugin = home / "package"
+    skill = plugin / "skills/legion-claude"
+    shutil.copytree(PLUGIN_ROOT / "skills/legion-claude", skill)
+    test_tools_index.edit_json(skill / "tool.json", "sharedSignin", True)
+    monkeypatch.setattr(_validate, "PLUGIN_ROOT", plugin)
+
+
+@pytest.mark.usefixtures("shared_worker_tool")
+@pytest.mark.parametrize("alias", ["build-box", "other-box"])
+def test_remote_add_offers_shared_signin_choices(home: Path, transport: Transport, alias: str) -> None:
+    record(home, account_ids=["claude-remote"])
+    transport.alias = alias
+    transport.reply(hello=hello(IDENTITY))
+    before = _home.settings_path(home).read_bytes()
+    result = CliRunner().invoke(main, ["--home", str(home), "account", "add", "claude", "claude-new", "--remote", alias, "--yes"])
+    assert result.exit_code == 1, result.output
+    assert f"one sign-in for SSH worker {alias}, so claude-remote is the only account here" in result.output
+    assert "Sign out inside Claude Code on the worker first." in result.output
+    assert "account signin claude-remote" in result.output
+    assert "Add a second account on another computer (SSH)" in result.output
+    assert "account add claude --remote ssh-alias" in result.output
+    assert "Error:" not in result.output
+    assert _home.settings_path(home).read_bytes() == before
+    assert transport.verbs() == ([] if alias == "build-box" else ["hello"])
+
+
+@pytest.mark.usefixtures("shared_worker_tool")
+def test_remote_remove_saves_each_step_of_shared_signin_recovery(home: Path, transport: Transport) -> None:
+    record(home, account_ids=["claude-home"])
+    path = _home.settings_path(home)
+    settings = json.loads(path.read_bytes())
+    settings["agents"].extend({"id": name, "tool": "claude", "worker": "ssh:build-box"} for name in ("claude-work", "claude-third"))
+    path.write_text(json.dumps(settings), encoding="utf-8")
+    transport.reply(account_remove=Reply(0, b"removed", None))
+    assert _remove.remove(home, "claude-work") == ["Config folder kept on worker build-box."]
+    assert [agent.id for agent in _settings_io.load_unchecked(home).agents] == ["claude-home", "claude-third"]
+    assert _remove.remove(home, "claude-third") == ["Config folder kept on worker build-box."]
+    assert [agent.id for agent in _settings_io.load(home).agents] == ["claude-home"]
+    assert [call[-1] for call in transport.calls if call[0] == "account-remove"] == ["claude-work", "claude-third"]
 
 
 def test_remote_remove_requires_the_alias_as_configured_in_ssh(home: Path) -> None:

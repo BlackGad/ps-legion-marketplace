@@ -57,13 +57,14 @@ from legion.core._runtime_grants import ContainerEnvironmentError, canonical_gra
 from legion.core._settings_models import (
     Agent,
     PersonalisationSettings,
+    ToolDescriptor,
     resolve_worker,
 )
 from legion.core._skill_limits import load_limits
 from legion.hook._hook import mode_text
 from legion.hook._turn_end import turn_end
 from legion.host._post_client import PostClient
-from legion.services.accounts import _launch
+from legion.services.accounts import _accounts, _launch
 from legion.services.accounts._account_command import AccountCommand, account_command
 from legion.services.accounts._accounts import get_tool
 from legion.services.accounts._remove import remove
@@ -1068,6 +1069,164 @@ def test_stale_skills_use_descriptor_root_and_manifest(sample: Agent, packaged_f
 
 
 @pytest.fixture
+def shared_signin_tool(packaged_fixture: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    plugin = packaged_fixture / "plugins/legion"
+    skill = test_tools_index.write_page_tool(plugin, "Member only")
+    descriptor = skill / "tool.json"
+    test_tools_index.edit_json(descriptor, "sharedSignin", True)
+    data = json.loads(descriptor.read_bytes())
+    data["sharedSigninHint"] = "In the Quill window, type /logout. The app and editor extension share this sign-in."
+    descriptor.write_text(json.dumps(data), encoding="utf-8")
+    monkeypatch.setattr(_validate, "PLUGIN_ROOT", plugin)
+    return descriptor
+
+
+@pytest.mark.parametrize("can_use_container", [False, True])
+def test_shared_signin_add_offers_choices(shared_signin_tool: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str], can_use_container: bool) -> None:
+    if can_use_container:
+        test_tools_index.edit_json(shared_signin_tool, "member.capabilities", ["container"])
+    home = ["--home", str(tmp_path)]
+    path = settings_path(tmp_path)
+    path.parent.mkdir(parents=True)
+    saved = {"schemaVersion": 1, "agents": [{"id": "quill-home", "tool": "quill", "configDir": str(tmp_path / "profile")}]}
+    path.write_text(json.dumps(saved), encoding="utf-8")
+
+    assert run([*home, "account", "add"]) == 2
+    listed = capsys.readouterr().err
+    assert "Already added as quill-home" in listed
+    assert "Next: add a local account" in listed
+    assert run([*home, "account", "add", "quill", "quill-work", "--yes"]) == 1
+    result = capsys.readouterr()
+    output = result.out + result.err
+    assert "Quill keeps one sign-in for this computer, so quill-home is the only account here. Nothing was changed." in output
+    assert "Sign in to quill-home with another account" in output
+    assert "Sign out inside Quill first." in output
+    assert "In the Quill window, type /logout. The app and editor extension share this sign-in." in output
+    assert "account signin quill-home" in output
+    assert "Keep quill-home as it is" in output
+    assert "You need to do nothing." in output
+    assert ("Two accounts at the same time are not possible yet." in output) is not can_use_container
+    assert ("account add quill --container default" in output) is can_use_container
+    assert "Error:" not in output
+    assert "--switch" not in output
+    assert json.loads(path.read_bytes()) == saved
+    assert not (tmp_path / ".legion/agents/quill-work").exists()
+
+
+@pytest.mark.parametrize("groups", ["two", "three", "two-tools"])
+def test_shared_signin_settings_offer_removals(shared_signin_tool: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str], groups: str) -> None:
+    path = settings_path(tmp_path)
+    path.parent.mkdir(parents=True)
+    agents = [{"id": f"quill-{name}", "tool": "quill", "configDir": str(tmp_path / name)} for name in ("home", "work")]
+    if groups == "three":
+        agents.append({"id": "quill-third", "tool": "quill", "configDir": str(tmp_path / "third")})
+    if groups == "two-tools":
+        test_tools_index.edit_json(shared_signin_tool.parents[1] / "legion-fixture/tool.json", "sharedSignin", True)
+        agents.extend({"id": f"fixture-{name}", "tool": "fixture", "configDir": str(tmp_path / f"fixture-{name}")} for name in ("home", "work"))
+    home = ["--home", str(tmp_path)]
+    path.write_text(json.dumps({"schemaVersion": 1, "agents": [agents[0]]}), encoding="utf-8")
+    assert run([*home, "account", "add"]) == 2
+    capsys.readouterr()
+    backup = tmp_path / ".legion/backup/personalisation.last-good.json"
+    good = backup.read_bytes()
+    path.write_text(json.dumps({"schemaVersion": 1, "agents": agents}), encoding="utf-8")
+    (tmp_path / "work").mkdir()
+    with pytest.raises(_settings_io.SettingsError) as error:
+        _settings_io.load(tmp_path)
+    heading = "three Quill accounts for this computer, quill-home, quill-work and quill-third" if groups == "three" else "two Quill accounts for this computer, quill-home and quill-work"
+    assert f"Legion cannot start: your settings have {heading}." in str(error.value)
+    assert str(error.value).count("Quill accounts for this computer") == 1
+    assert "Only one can work here. Choose the one to keep." in str(error.value)
+    assert "What you can do:" in str(error.value)
+    assert "Keep quill-home" in str(error.value)
+    assert "account remove quill-work" in str(error.value)
+    assert "Keep quill-work" in str(error.value)
+    assert "account remove quill-home" in str(error.value)
+    assert "legion --home " in str(error.value)
+    assert "Removing a registration leaves its files and your sign-in in place." in str(error.value)
+    for command in (["add"], ["add", "quill", "quill-new"], ["signin", "quill-home"], ["rename", "quill-home", "quill-new"]):
+        assert run([*home, "account", *command]) == 1
+        output = capsys.readouterr().err
+        assert any(line.strip().endswith(" account remove quill-work") for line in output.splitlines())
+        assert "Retry:" not in output
+    assert run([*home, "status", "--width", "60"]) == 0
+    assert any(line.strip().endswith(" account remove quill-work") for line in capsys.readouterr().out.splitlines())
+    assert run([*home, "account", "remove", "quill-work"]) == 0
+    assert "Config folder kept" in capsys.readouterr().out
+    assert (tmp_path / "work").is_dir()
+    if groups != "two":
+        assert backup.read_bytes() == good
+        with pytest.raises(_settings_io.SettingsError):
+            _settings_io.load(tmp_path)
+        extra = "quill-third" if groups == "three" else "fixture-work"
+        assert run([*home, "account", "remove", extra]) == 0
+    assert [agent.id for agent in _settings_io.load(tmp_path).agents] == (["quill-home", "fixture-home"] if groups == "two-tools" else ["quill-home"])
+    assert backup.read_bytes() == path.read_bytes()
+
+
+@pytest.mark.parametrize("same_ssh_user", [False, True])
+def test_shared_signin_settings_count_each_ssh_user_once(shared_signin_tool: Path, tmp_path: Path, same_ssh_user: bool) -> None:
+    test_tools_index.edit_json(shared_signin_tool, "member.capabilities", ["container", "ssh-linux"])
+    tool = ToolDescriptor.model_validate_json(shared_signin_tool.read_bytes())
+    settings = PersonalisationSettings.model_validate(
+        {
+            "schemaVersion": 1,
+            "workers": [
+                {"id": "desk", "identity": "a" * 32, "os": "linux"},
+                {"id": "other", "identity": ("a" if same_ssh_user else "b") * 32, "os": "linux"},
+            ],
+            "agents": [
+                {"id": "quill-home", "tool": "quill", "configDir": str(tmp_path / "home")},
+                {"id": "quill-box", "tool": "quill", "configDir": str(tmp_path / "box"), "worker": "container"},
+                {"id": "quill-box2", "tool": "quill", "configDir": str(tmp_path / "box2"), "worker": "container"},
+                {"id": "quill-ssh", "tool": "quill", "worker": "ssh:desk"},
+                {"id": "quill-ssh2", "tool": "quill", "worker": "ssh:other"},
+            ],
+        }
+    )
+    problems = _validate.settings_reference_problems(settings, [tool])
+    # The worker protocol still excludes the fixture tool. The settings rule can check its declaration independently.
+    conflicts = [problem["problem"] for problem in problems if "two Quill accounts" in problem["problem"]]
+    assert conflicts == (["Legion cannot start: your settings have two Quill accounts for SSH worker desk, quill-ssh and quill-ssh2."] if same_ssh_user else [])
+
+
+def test_shared_signin_is_optional(shared_signin_tool: Path, tmp_path: Path) -> None:
+    data = json.loads(shared_signin_tool.read_bytes())
+    data.pop("sharedSignin")
+    tool = ToolDescriptor.model_validate(data)
+    settings = PersonalisationSettings.model_validate({"schemaVersion": 1, "agents": [{"id": f"quill-{name}", "tool": "quill", "configDir": str(tmp_path / name)} for name in ("home", "work")]})
+    assert _validate.settings_reference_problems(settings, [tool]) == []
+
+
+@pytest.mark.usefixtures("shared_signin_tool")
+def test_non_subscription_accounts_do_not_share_the_signin(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    path = settings_path(tmp_path)
+    path.parent.mkdir(parents=True)
+    stock = {"id": "quill-home", "tool": "quill", "configDir": str(tmp_path / "home")}
+    provider = {"kind": "foundry", "endpoint": "https://example.invalid", "default": "model", "deployments": [{"name": "model"}]}
+    api = {"id": "quill-api", "tool": "quill", "configDir": str(tmp_path / "api"), "provider": provider}
+    tool = get_tool("quill")
+    settings = PersonalisationSettings.model_validate({"schemaVersion": 1, "agents": [api]})
+    assert _validate.shared_signin_account(settings, tool, resolve_worker(settings, None)) is None
+    settings.agents.append(Agent.model_validate(stock))
+    assert [problem["problem"] for problem in _validate.settings_reference_problems(settings, [tool])] == ["Account quill-api (agents[0]) provider: the tool does not support Foundry"]
+    path.write_text(json.dumps({"schemaVersion": 1, "agents": [stock]}), encoding="utf-8")
+    assert run(["--home", str(tmp_path), "account", "add", "quill", "quill-api", "--provider", "foundry", "--endpoint", "https://example.invalid"]) == 1
+    assert "does not support Foundry" in capsys.readouterr().err
+
+
+@pytest.mark.usefixtures("shared_signin_tool")
+def test_shared_signin_rechecks_before_profile_writes(tmp_path: Path) -> None:
+    request = _accounts.profile_request(tmp_path, _settings_io.load_or_empty(tmp_path), "quill", "quill-work", None)
+    home = _accounts.profile_request(tmp_path, _settings_io.load_or_empty(tmp_path), "quill", "quill-home", None)
+    _accounts.record_profile(tmp_path, home, None, Mock())
+    prepare = Mock()
+    with pytest.raises(_accounts.AccountError, match="Run the add command again to see your choices"):
+        _accounts.record_profile(tmp_path, request, None, prepare)
+    prepare.assert_not_called()
+
+
+@pytest.fixture
 def page_tool(packaged_fixture: Path, generator: ModuleType, tmp_path: Path, request: pytest.FixtureRequest) -> Agent:
     test_tools_index.write_page_tool(packaged_fixture / "plugins/legion", request.param)
     runner = CliRunner()
@@ -1311,7 +1470,7 @@ def test_fixed_member_registration(packaged_fixture: Path, tmp_path: Path, gener
     data = json.loads(descriptor.read_bytes())
     for key in ("plugin", "configEnv", "overseer", "identityEnvironment"):
         del data[key]
-    data.update(foundry=None, loginFiles={})
+    data.update(foundry=None, loginFiles={}, sharedSignin=True)
     descriptor.write_text(json.dumps(data), encoding="utf-8")
     assert FOURTH not in {row["id"] for row in json.loads(generator.render_tools_index(descriptor.parents[1]))["tools"]}
 
@@ -1335,8 +1494,9 @@ def test_fixed_member_registration(packaged_fixture: Path, tmp_path: Path, gener
     KnowledgePlanner(changes, tmp_path, settings, _catalog.load_catalog(PLUGIN.parents[1], "release")).add_steps(settings.agents, True, include_hub=False)
     assert not changes.steps
     assert not changes.failures
+    assert add("solo") == 0
     assert add("second") == 1
-    assert "only one" in capsys.readouterr().err
+    assert "Keep solo as it is" in capsys.readouterr().out
     remove(tmp_path, "solo")
     assert not _settings_io.load(tmp_path).agents
     assert (tmp_path / "bin" / EXECUTABLE).exists()
