@@ -16,6 +16,7 @@ from legion.mcp._fastmcp import close_tool_schemas
 from legion.mcp._threading import finish_in_thread
 from legion.mcp._tool_context import ToolContext
 from legion.services.sessions._session_handoff import shown_text
+from legion.services.sessions._session_store import OwnerTitleError
 
 # About 120 words.
 _LIMIT = 900
@@ -42,11 +43,14 @@ def add_story_tool(server: FastMCP, home: Path | None) -> None:
         return
 
     @server.tool(
-        description="Tell the owner the story of your work on the dashboard, in simple English. Pass your call ID as session. It replaces the story of this window.",
+        description=(
+            "Update this window's story and session title in one call. Pass your call ID as session, a short title that names the work in a few plain words, "
+            "and the new story as text in simple English. Use the title for the work, and the story for its state. A title the owner gave stays in place."
+        ),
         annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, openWorldHint=False),
         structured_output=False,
     )
-    async def story(ctx: ToolContext, text: str) -> str:
+    async def story(ctx: ToolContext, title: str, text: str) -> str:
         launch = ctx.caller
         if launch is None or not launch.call_id:
             raise ValueError("Pass your call ID as session.")
@@ -54,13 +58,26 @@ def add_story_tool(server: FastMCP, home: Path | None) -> None:
             raise ValueError("A story stands only on a window that legion opened.")
         checked = _checked_story(text)
 
-        def save() -> None:
-            found = current_launch(ctx.stores.home, launch)
-            if found is None:
+        def save() -> str:
+            stores = ctx.stores
+            if current_launch(stores.home, launch) is None:
                 raise ValueError("Legion cannot read this window's record.")
-            publish_launch(ctx.stores.home, replace(found, story=checked, story_at=time.time()))
+            saved = "Story and title saved."
+            title_status = "The session title is set."
+            try:
+                stores.sessions.rename_session(launch.session_id, title, by_owner=False)
+            except OwnerTitleError:
+                title_status = "The owner's title stayed in place."
+                saved = "Story saved. The owner set this title, so it stayed in place."
+            try:
+                found = current_launch(stores.home, launch)
+                if found is None:
+                    raise ValueError("Legion cannot read this window's record.")
+                publish_launch(stores.home, replace(found, story=checked, story_at=time.time()))
+            except (OSError, RuntimeError, ValueError):
+                raise ValueError(f"{title_status} Legion could not save the story for this window.") from None
+            return saved
 
-        await finish_in_thread(save)
-        return "Story saved."
+        return await finish_in_thread(save)
 
     close_tool_schemas(server, "story")

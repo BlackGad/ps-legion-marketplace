@@ -299,7 +299,7 @@ A Guardian window keeps its projects when you reopen the same chat. When Legion 
 
 In a wide browser window, open a goal and choose a milestone to see its tasks in the preview. One milestone opens at a time. A milestone or task link opens the right milestone, and refresh keeps the one you chose. Backlog rows show artifact counts below their dates. Goal and backlog previews link to their artifacts and show how many files each holds. In History, open an entry for its result or reason for removal, the outcome of the parts inside, and its artifacts.
 
-Guardian windows tell their story on the dashboard as work changes. Open a conversation to read the full story with its paragraph breaks. The story says where work is going, what is done, what happens now and what the Guardian is waiting for. Telling the story uses a few tokens.
+Guardian windows give their story and a short title together as work changes. The title names the work and appears on the dashboard, in the Legion menu and in session lists. A title you set yourself stays in place. Open a conversation to read the full story with its paragraph breaks. The story says where work is going, what is done, what happens now and what the Guardian is waiting for. Telling the story uses a few tokens.
 
 In browser text previews, fenced Mermaid blocks and `.mmd` and `.mermaid` files open as diagrams. Use **Source** to read the text and **Diagram** to switch back.
 
@@ -486,7 +486,7 @@ The tool opens in the current terminal after printing any launch notices. If you
 
 In an app with Legion's local MCP server, say “start overseer” to see recent sessions and Guardians. Name a Guardian for a new session here, or choose a short session ID to continue. Choosing a short ID adds a conversation here with a blank account. When there are no Guardians, give a name and one duty. A waiting letter cannot wake an open chat. Check Inbox when you return. Legion cannot remind it at the end of a turn. Wait for each run you start and collect it. Guardian tool replies can remind you when you call them again.
 
-A console launch opens with “start overseer”. The hook supplies the call ID when it runs. The tool can also attach using the launch environment before hook approval. The Guardian can give its session a title until you set one. A context answer over 48 KiB includes a size warning naming the sizes of your contributions. Finish it through the `context` call in the answer when there are more pages.
+A console launch opens with “start overseer”. The hook supplies the call ID when it runs. The tool can also attach using the launch environment before hook approval. The Guardian gives its session a title with its dashboard story, or through `overseer` in an open chat. A title you set takes precedence. A context answer over 48 KiB includes a size warning naming the sizes of your contributions. Finish it through the `context` call in the answer when there are more pages.
 
 The [launcher guide](../plugins/legion/skills/legion-personalisation/references/launcher.md) covers session continuation and account selection.
 
