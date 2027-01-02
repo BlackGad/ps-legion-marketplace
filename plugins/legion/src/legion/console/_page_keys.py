@@ -1,4 +1,7 @@
+import sys
+from asyncio import AbstractEventLoop, Runner
 from collections.abc import Callable, Sequence
+from typing import Any
 
 from prompt_toolkit.application import Application, get_app
 from prompt_toolkit.formatted_text import ANSI
@@ -35,9 +38,30 @@ def run_page[R](layout: Layout, keys: "PageKeys", *, color: bool, after_render: 
     return run_application(app, start)
 
 
+def _windows_page_shutdown_error(loop: AbstractEventLoop, context: dict[str, Any]) -> None:
+    error = context.get("exception")
+    if isinstance(error, RuntimeError) and error.args == ("Executor shutdown has been called",) and error.__context__ is None:
+        trace = error.__traceback__
+        if trace and (callback := trace.tb_next) and callback.tb_next:
+            frame = callback.tb_frame
+            if (
+                frame.f_globals.get("__name__") == "prompt_toolkit.input.win32"
+                and frame.f_code.co_qualname == "_Win32Handles.add_win32_handle.<locals>.ready"
+                and callback.tb_next.tb_frame.f_globals.get("__name__") == "prompt_toolkit.eventloop.utils"
+            ):
+                return
+    loop.default_exception_handler(context)
+
+
 def run_application[R](app: Application[R], start: Callable[[], None] | None = None) -> R:
     try:
-        result = app.run(pre_run=start)
+        if sys.platform == "win32":
+            with Runner() as runner:
+                # Detach can leave a queued callback that rearms the stopped Win32 input waiter.
+                runner.get_loop().set_exception_handler(_windows_page_shutdown_error)
+                result = runner.run(app.run_async(pre_run=start))
+        else:
+            result = app.run(pre_run=start)
     except BaseException:
         # An interrupted or failed page must not leave keys for the next prompt.
         clear_typeahead(app.input)

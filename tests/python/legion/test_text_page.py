@@ -1,4 +1,7 @@
+import sys
+from asyncio import BaseEventLoop
 from concurrent.futures import ThreadPoolExecutor
+from ctypes.wintypes import HANDLE
 from functools import partialmethod
 from threading import Event
 from typing import cast
@@ -12,6 +15,30 @@ from legion.console._view import View
 from prompt_toolkit.application import Application, get_app_session
 from prompt_toolkit.input import PipeInput
 from waiting import WaitTimeoutError, eventually
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="requires prompt_toolkit's Windows input waiter")
+def test_page_closes_with_windows_input_ready_at_executor_shutdown(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+    from prompt_toolkit.input import win32  # noqa: PLC0415 - This module only imports on Windows.
+
+    closing = Event()
+    shutdown = BaseEventLoop.shutdown_default_executor
+
+    def ready(handles: list[HANDLE]) -> HANDLE:
+        eventually(closing.is_set, "page executor shutdown")
+        return handles[1]  # Simulate input winning the wait just before detach.
+
+    async def shutdown_with_input(loop: BaseEventLoop, timeout: float | None = None) -> None:  # noqa: ASYNC109 - Matches the asyncio API.
+        loop.call_soon(closing.set)  # Runs after shutdown has marked the executor closed.
+        loop.call_soon(loop.run_in_executor, None, closing.set)  # Same error from an unrelated callback.
+        await shutdown(loop, timeout)
+
+    monkeypatch.setattr(win32, "wait_for_handles", ready)
+    monkeypatch.setattr(BaseEventLoop, "shutdown_default_executor", shutdown_with_input)
+    with terminal(monkeypatch, None):
+        Page(View([])).watch(lambda: True)
+    assert "RuntimeError: Executor shutdown has been called" in caplog.text
+    assert "_Win32Handles.add_win32_handle.<locals>.ready" not in caplog.text
 
 
 @pytest.mark.parametrize("editor", [False, True], ids=["two-escapes", "save-and-escape"])
@@ -51,7 +78,7 @@ def test_editor_passes_the_second_escape_before_later_keys(monkeypatch: pytest.M
 
 def test_escape_then_ctrl_c_in_one_read_dismisses_the_editor(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
     # Log loop errors instead of opening Prompt Toolkit's interactive error prompt.
-    monkeypatch.setattr(Application, "run", partialmethod(Application.run, set_exception_handler=False))
+    monkeypatch.setattr(Application, "run_async", partialmethod(Application.run_async, set_exception_handler=False))
     with terminal(monkeypatch, None):
         pipe = cast(PipeInput, get_app_session().input)
         pipe.send_text("\x1b\x03")
