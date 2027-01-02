@@ -1144,7 +1144,9 @@ def test_account_add_offers_install_without_plugin(shared_signin_tool: Path, tmp
     assert len(commands) == int(scenario in {"accept", "fail", "missing from PATH", "check fails"})
     assert check.call_count == int(scenario in {"accept", "check fails"})
     if check.called:
-        assert check.call_args.args[1] == ["--version"]
+        profile, *arguments = check.call_args.args[1]
+        assert profile.startswith("--profile=")
+        assert arguments == ["--version"]
     assert folder.is_dir() == (scenario == "accept")
     assert [agent.id for agent in _settings_io.load_or_empty(home).agents] == (["quill-a"] if scenario == "accept" else [])
     if scenario == "manual":
