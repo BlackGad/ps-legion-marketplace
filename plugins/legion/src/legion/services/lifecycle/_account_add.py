@@ -1,6 +1,7 @@
 # Add an account on this machine, in a container or on an SSH worker.
 
 import re
+from collections.abc import Callable
 from functools import partial
 from pathlib import Path
 
@@ -52,7 +53,19 @@ def _ssh_target(home: Path, settings: PersonalisationSettings, tool: ToolDescrip
         return None
 
 
-def add_account(home: Path, tool_id: str, account: str | None, worker: str, *, yes: bool, source: str | None, legion: str = "legion", approval: str | None = None) -> int:
+def add_account(
+    home: Path,
+    tool_id: str,
+    account: str | None,
+    worker: str,
+    *,
+    yes: bool,
+    source: str | None,
+    legion: str = "legion",
+    approval: str | None = None,
+    on_added: Callable[[str], None] | None = None,
+    menu: bool = False,
+) -> int:
     errors = (*INSTALL_ERRORS, WorkerError, DispatchError, ValueError)
     destination, alias = parse_worker(worker)
     flags = ""
@@ -64,7 +77,7 @@ def add_account(home: Path, tool_id: str, account: str | None, worker: str, *, y
         flags += f" --source {_generated.owner_shell_literal(source)}"
     add_command = partial(_add_command, legion, tool_id, flags)
     retry = add_command(account)
-    changes = Plan("add")
+    changes = Plan("add", retry_hint=not menu)
     decision = Approval(yes, approval)
     binding: list[str] = []
     try:
@@ -95,7 +108,8 @@ def add_account(home: Path, tool_id: str, account: str | None, worker: str, *, y
             AccountProfilePlanner(changes, home, settings, tool, agent).add_steps(source)
             changes.summary = "\n" + "\n".join(sign_in_lines(legion, account))
             add_notes_step(changes, home)
-            code = decision.apply(changes, add_command(account), binding, errors=errors)
+            added = partial(on_added, account) if on_added is not None and _accounts.find_agent(settings, account) is None else None
+            code = decision.apply(changes, add_command(account), binding, errors=errors, on_applied=added)
     except _accounts.OccupiedContainerFolderError as error:
         click.echo(f"{error_line(str(error))} Retry: {add_command(None)}", err=True)
         return 1

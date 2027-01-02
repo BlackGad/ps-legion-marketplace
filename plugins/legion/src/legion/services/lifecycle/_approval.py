@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+from collections.abc import Callable
 from dataclasses import dataclass
 from functools import partial
 
@@ -22,14 +23,14 @@ class Approval:
     yes: bool
     fingerprint: str | None
 
-    def apply(self, changes: Plan, apply_command: str, binding: list[str], *, errors: tuple[type[Exception], ...], remote: bool = False) -> int:
+    def apply(self, changes: Plan, apply_command: str, binding: list[str], *, errors: tuple[type[Exception], ...], remote: bool = False, on_applied: Callable[[], None] | None = None) -> int:
         lines = [step.line for step in changes.steps]
         fingerprint = hashlib.sha256(json.dumps([apply_command, *binding, *changes.notices, *lines]).encode()).hexdigest()
         changed = self.fingerprint is not None and self.fingerprint != fingerprint
         command = f"{apply_command} --approval {fingerprint} --yes"
         if remote:
             return _apply_remote_plan(changes, command, yes=self.yes, changed=changed)
-        if changes.steps:
+        if changes.steps and changes.retry_hint:
             changes.notices.append(f"Apply with: {command}")
         if changed:
             click.echo(error_line("The add plan changed. Review the current plan before applying."), err=True)
@@ -39,7 +40,10 @@ class Approval:
         for step in changes.steps:
             step.needs_yes = True
             step.stop_on_failure = True
-        return apply(changes, yes=self.yes, errors=errors).exit_code
+        result = apply(changes, yes=self.yes, errors=errors)
+        if on_applied is not None and changes.steps and not (result.declined or result.exit_code):
+            on_applied()
+        return result.exit_code
 
 
 def _apply_remote_plan(changes: Plan, command: str, *, yes: bool, changed: bool) -> int:

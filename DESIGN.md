@@ -179,7 +179,9 @@ What an account is, where it can run, who signs in and how one is chosen are in 
 
 Use `legion account add <tool> [<id>]` with `--remote <alias>` or `--container <name>` to set placement. Local account add uses the shared CLI install step when the executable is missing and the descriptor supplies a recipe for the system, even for a tool without a Legion plugin. `legion account signin <id>` routes through the saved account binding. The reserved name `default` stores `container`. A named environment stores `container:<name>` and uses the same dedicated-profile rules. SSH aliases and enrollment identities apply only to SSH bindings.
 
-For a local subscription account, `account signin <id> --switch` uses the tool's optional `signoutArgs` and the account's normal profile. The confirmation in the owner's terminal lists active local dispatches and open Guardians using that sign-in. See [Changing the account](docs/design/tools.md#changing-the-account).
+The Status page uses the same new-account name and folder checks, tool availability, shared-sign-in choices, add plan and sign-in command as the CLI. After a new local account is recorded, the page reads the saved executable search path before sign-in and reads Status again afterward. Interrupting the add or sign-in step returns to Status.
+
+For a local subscription account, `account signin <id> --switch` uses the tool's optional `signoutArgs` and the account's normal profile. The Status page's shared-sign-in choice runs the same command when the tool declares sign-out. The command's confirmation lists active local dispatches and open Guardians using that sign-in. See [Changing the account](docs/design/tools.md#changing-the-account).
 
 Account add, settings and environment commands share the lowercase name rule and reject Windows device names on every host. The settings schema requires the canonical `container` selector for the packaged default.
 

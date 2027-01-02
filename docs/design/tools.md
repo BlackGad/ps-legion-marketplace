@@ -434,6 +434,10 @@ sign-out when the app server returns `account: null` and reports
 
 ### What the owner can do
 
+The add menu checks names and kept profile folders before the plan. It keeps
+an unusable name in the field and offers a usable name with F2. Declining the
+menu plan says `Nothing changed.` and returns to Status.
+
 **Not built.** A message that stops the owner names the next
 choices under `What you can do:`, each with a command to copy, or as rows in
 the menu. `Error:` stands only where something went wrong.
@@ -478,7 +482,7 @@ These use it:
   while references are still invalid. Only valid settings become the last good copy.
 - The list of tools in `legion account add` says `Already added as <account>`
   in place of the install state. The Legion [menu](console.md#interactive-pages)
-  will reuse those choices when it offers account add.
+  uses the same list and opens the choices for an account already added.
 
 Asking for a second account is a choice and not an error. The add changes
 nothing, ends with exit 1 and prints no `Error:`. It says why there is one
@@ -498,17 +502,19 @@ Two accounts at the same time are not possible yet.
 
 For a local account whose tool declares `signoutArgs`, the first choice says
 `It replaces the one in use, also in your own Quill.` and offers
-`legion account signin quill-home --switch`. When manual sign-out is needed,
-Legion prints any `sharedSigninHint` after the manual line. The hint can
-explain the steps and name other programs that share the sign-in. In the planned menu the same choices
-are rows. The last line stands only while the
+`legion account signin quill-home --switch`. The menu runs this command
+directly so its question is the only confirmation. When manual sign-out is
+needed, Legion shows any `sharedSigninHint` after the manual line before the
+owner opens ordinary sign-in. The hint can explain the steps and name other
+programs that share the sign-in. The menu shows a description on every choice.
+The “Two accounts” line stands only while the
 skill's member capabilities declare no other place. Otherwise there is one
 more choice for each place, with its command: `Add a second account in a
 container` or `Add a second account on another computer (SSH)`, and `Both
 work at the same time.`
 
-The planned add and sign-in notices also say that the sign-in is shared with
-the owner's own copy of the tool.
+Ordinary sign-in says that the sign-in is shared with the owner's own copy of
+the tool. The planned add notice also says this.
 
 ### Changing the account
 
@@ -766,6 +772,8 @@ Shared checklist:
   one computer and compare the accounts. If the second sign-in changes the
   first, set `sharedSignin` to `true`. Look at the system's own store
   too: an empty folder that is already signed in shares the sign-in.
+  Check that Status → **+ Add an account** shows the existing account and
+  offers the same choices as the command.
 - [ ] **Changing the account** *(optional)*. If the tool has a command to sign
   out, set `signoutArgs` to its arguments as a nonempty list. Legion uses the
   account's normal profile for sign-out. A tool with a fixed profile must

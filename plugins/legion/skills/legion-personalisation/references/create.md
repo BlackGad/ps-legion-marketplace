@@ -12,6 +12,10 @@ Give the owner one actionable plan in plain words. One local account can lead th
 
 With no accounts, **New session** points to `legion account add`. Install and `legion account add` show the tools and prerequisites, with an example when a tool is found or its install recipe can start. Use `legion account add <tool> <name>` with a label that starts with a lowercase letter and uses lowercase letters, digits and hyphens. An unknown tool gets the list and, when Legion recognizes the tool at the start of the word, a corrected command.
 
+The owner can also choose **Status → + Add an account** in the Legion menu. The menu shows the tools and the local add plan. After the owner approves and adds the account, it opens sign-in and returns to Status. For a tool that shares one sign-in, the existing account's choices include switching accounts. Legion asks before signing out when the tool supports it, or shows the owner how to sign out inside the tool.
+
+If the name is unusable, the owner can edit it or press F2 to take the suggested name. Ctrl+C ends the current step and returns to Status.
+
 Before the first Guardian exists, `legion status` tells the owner how to add an eligible local account or open their project in Legion. Use the printed commands with their `--home` option if shown. If status includes a sign-in command, the owner can use it if they still need to sign in. The first `legion` in their project asks the questions it needs to help create their Guardian.
 
 For a Guardian that needs its name and duty, start that Guardian in a terminal. The launcher offers defaults and keeps the existing Guardian ID. See the [launcher guide](launcher.md).

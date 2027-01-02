@@ -262,7 +262,7 @@ Workers ────────────────────────
 - Ready and Running are green. Signed out, Older version and Older setup are sand. Errors are red.
 - The installed version comes from this computer. A running service also shows its own version when it differs.
 - The title counts the problems. Without any, it is just "Status".
-- Up and Down stop at items with a problem, Refresh and Back. A long page scrolls with them.
+- Up and Down stop at items with a problem, **+ Add an account**, Refresh and Back. A long page scrolls with them. The first read selects the first problem with an action, or Back if there is none.
 - A rule separates the closing choices from the report. Refresh is muted, with a blank line above Back.
 - F5, Enter on Refresh and returning from an issue action read the report again. The last good rows stay visible while reading. The pointer stays on the same choice when it can.
 - While reading, Status shows muted `Loading…` below the title. A failed read keeps the last good rows and shows `Read failed.` in red until a read succeeds. During a retry the same line reads `Read failed. Loading…`.

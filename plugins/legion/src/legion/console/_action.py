@@ -19,3 +19,5 @@ class Action[T]:
     # A line below the row, shown only while the row is the current choice.
     help: str = ""
     stay: bool = False
+    # Read-driven focus can skip a row that is still reachable with the arrows.
+    default_focus: bool = True

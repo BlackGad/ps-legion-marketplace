@@ -61,6 +61,7 @@ class Plan:
     current_targets: set[str] = field(default_factory=set)
     rejected_tools: set[str] = field(default_factory=set)
     update_retry: str = "Run legion update again."
+    retry_hint: bool = True
 
 
 @dataclass
@@ -128,10 +129,17 @@ def approve_plan(changes: Plan, *, yes: bool, say: Say = click.echo) -> bool:
     for step in changes.steps:
         say(f"  {step.line}")
     needs_yes = (changes.name == "install" and bool(changes.steps)) or any(step.needs_yes for step in changes.steps)
-    if not (yes or changes.dry_run) and needs_yes and not approved():
-        flag = "-Yes" if os.environ.get("LEGION_BOOTSTRAP_POWERSHELL") == "1" else "--yes"
-        say(f"Nothing changed. Run again with {flag} to apply.")
-        return False
+    if not (yes or changes.dry_run) and needs_yes:
+        try:
+            accepted = approved()
+        except KeyboardInterrupt:
+            if changes.retry_hint:
+                raise
+            accepted = False
+        if not accepted:
+            flag = "-Yes" if os.environ.get("LEGION_BOOTSTRAP_POWERSHELL") == "1" else "--yes"
+            say(f"Nothing changed. Run again with {flag} to apply." if changes.retry_hint else "Nothing changed.")
+            return False
     return True
 
 
