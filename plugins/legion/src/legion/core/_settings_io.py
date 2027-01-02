@@ -31,6 +31,10 @@ class SettingsError(Exception):
     pass
 
 
+class SettingsChoicesError(SettingsError):
+    pass
+
+
 @dataclass(frozen=True)
 class SettingsRepair:
     original: bytes | None
@@ -86,6 +90,8 @@ def _load(home: Path, *, references: bool) -> PersonalisationSettings:
     if problems or settings is None:
         if settings is None and repairable(home, problems):
             raise SettingsError(DAMAGE_HINT)
+        if any("\n" in problem["fix"] for problem in problems):
+            raise SettingsChoicesError("\n\n".join(_validate.problem_line(problem) for problem in problems))
         raise SettingsError("; ".join(_validate.problem_line(problem) for problem in problems))
     return settings
 
@@ -275,12 +281,13 @@ def service_port(home: Path) -> int | None:
 
 
 # Checks first, then a temp file beside the settings replaces them, so a failed write leaves the old file.
-def save_locked(home: Path, settings: PersonalisationSettings) -> None:
+def save_locked(home: Path, settings: PersonalisationSettings, *, removing_account: bool = False) -> None:
     if settings.schema_uri is not None:
         settings = settings.model_copy(update={"schema_uri": SCHEMA_URL})
     issues = _validate.settings_issues(settings)
-    if issues:
-        raise SettingsError("; ".join(issues))
+    blocking = _validate.settings_issues(settings, references=False) if issues and removing_account else issues
+    if blocking:
+        raise SettingsError("; ".join(blocking))
     text = settings.model_dump_json(by_alias=True, exclude_none=True, indent=2) + "\n"
     data = text.encode()
     source = settings_path(home)
@@ -294,7 +301,8 @@ def save_locked(home: Path, settings: PersonalisationSettings) -> None:
     elif not (notices := _replace_retired(home, source, document, data)):
         data = (json.dumps(json.loads(text) | document.retired, indent=2) + "\n").encode()
         _replace(target, data, _files.unchanged(target, document.original))
-    _keep_last_good(home, data, preserve_existing=creating)
+    if not issues:
+        _keep_last_good(home, data, preserve_existing=creating)
     for message in notices:
         print(message, file=sys.stderr)
 

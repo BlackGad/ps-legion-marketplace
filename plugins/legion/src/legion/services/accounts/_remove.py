@@ -71,7 +71,7 @@ def remove(home: Path, account: str, *, forget: bool = False) -> list[str]:
                 tool = load_tool_descriptor(agent.tool)
                 line = "Registration removed. The installation is unchanged." if tool and not tool.config_env else f"Config folder kept at {agent.config_dir}."
         settings.agents = [other for other in settings.agents if other.id != account]
-        _settings_io.save_locked(home, settings)
+        _settings_io.save_locked(home, settings, removing_account=True)
         if worker is not None:
             _pool.forget(home, agent, worker)
         return [line]

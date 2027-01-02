@@ -23,8 +23,8 @@ def sign_in_lines(legion: str, account: str) -> list[str]:
     ]
 
 
-def error_line(message: str) -> str:
-    message = " ".join(line.strip() for line in message.splitlines() if line.strip())
+def error_line(message: str, *, multiline: bool = False) -> str:
+    message = message.strip() if multiline else " ".join(line.strip() for line in message.splitlines() if line.strip())
     while message.startswith("Error: "):
         message = message.removeprefix("Error: ")
     return f"Error: {message}"

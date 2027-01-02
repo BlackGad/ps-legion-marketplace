@@ -408,7 +408,8 @@ class Renderer:
 
     def _draw_lines(self, piece: Lines, console: Console) -> list[Text]:
         if piece.lines:
-            return [line for value in piece.lines for line in self._wrap(_cell_text(value, console) if isinstance(value, Cell) else _text(value), console)]
+            lines = [_cell_text(value, console) if isinstance(value, Cell) else _text(value) for value in piece.lines]
+            return [line for value in lines for line in self._wrap(value, console)] if piece.wrap else lines
         return self._wrap(_text(piece.empty, _style.NOTE), console) if piece.empty else []
 
     def _draw_list(self, piece: ListPiece, console: Console) -> list[Text]:

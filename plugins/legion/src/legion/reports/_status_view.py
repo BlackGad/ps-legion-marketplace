@@ -183,7 +183,17 @@ def _text_cells(row: StatusRow) -> list[Cell]:
 def status_view(report: StatusReport, *, legion: str) -> View:
     pieces: list[Piece] = [Section(status_title(report))]
     for group in status_groups(report):
-        pieces.extend([Section(group.title), ListPiece(group.columns, [_text_cells(row) for row in group.rows], group.empty)])
+        pieces.append(Section(group.title))
+        rows = []
+        details = []
+        for row in group.rows:
+            if row.issue and row.issue.code == IssueCode.SETTINGS_INVALID and "\n" in row.issue.message:
+                details.append(Lines(row.issue.message.splitlines(), wrap=False))
+            else:
+                rows.append(_text_cells(row))
+        if rows or not details:
+            pieces.append(ListPiece(group.columns, rows, group.empty))
+        pieces.extend(details)
     if report.proofs:
         pieces.extend([Section("Tests"), Lines([proof_line(proof) for proof in report.proofs])])
     if report.show_setup:
