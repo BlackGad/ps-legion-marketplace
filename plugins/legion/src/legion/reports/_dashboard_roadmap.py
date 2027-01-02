@@ -256,20 +256,30 @@ def _milestone_step(details: ProjectDetails, goal: Goal | None, milestone: Miles
     return replace(step, detail=_milestone_detail(details, goal, step, closing, packs)) if step.milestone else step
 
 
+def milestone_summary(milestone: Milestone, closing: list[BoxRow]) -> str:
+    # The one line under a milestone in work: its waiting reason, or its count and the task in work.
+    if milestone.status == "waiting" and milestone.waiting_on:
+        return milestone.waiting_on
+    tasks = [task for task in milestone.tasks or [] if task.status != "dropped"]
+    done = sum(task.status == "done" for task in tasks)
+    summary = [f"{done} of {len(tasks)} tasks"] if tasks else []
+    if tasks and done == len(tasks):
+        summary.append("last checks")
+    elif active := next((task for task in tasks if task.status == "active"), None):
+        summary.append(f"now: {active.title}")
+    elif _closing_now(closing):
+        summary.append("last checks")
+    return " · ".join(summary)
+
+
 def _milestones_box(details: ProjectDetails, goals: dict[str, Goal], closing: dict[str, list[BoxRow]], packs: PacksByItem, *, terminal: bool) -> Box:
     rows = []
     for index, (item, running) in enumerate(details.milestones_in_work[:MILESTONES_SHOWN]):
         steps = closing[work_key(item)]
         step = _milestone_step(details, goals.get(item.goal_id), item, item.status, "current", steps, packs, terminal=terminal)
-        summary = [f"{step.tally.text} tasks"] if step.total else []
-        if step.total and step.done == step.total:
-            summary.append("last checks")
-        elif active := next((task for task in item.tasks or [] if task.status == "active"), None):
-            summary.append(f"now: {active.title}")
-        elif _closing_now(steps):
-            summary.append("last checks")
-        waiting = item.waiting_on if item.status == "waiting" else None
-        notes = [Cell("  " + (waiting or " · ".join(summary)), role="low" if waiting else "muted")] if waiting or summary else []
+        waiting = item.status == "waiting" and item.waiting_on
+        line = milestone_summary(item, steps)
+        notes = [Cell("  " + line, role="low" if waiting else "muted")] if line else []
         rows.append(
             BoxRow(
                 Cell(item.title, role=None if index else "strong"),

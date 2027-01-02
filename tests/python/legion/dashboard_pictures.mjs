@@ -45,6 +45,7 @@ function installFixture(fixture, state, subscription, image) {
           if (run) run.task_key = fixture.milestone.split("/").at(-1) + "/1";
           if (labels && answer.data.project?.id === fixture.project) {
             labels.taskLabel = "Payment · task 1 of 2";
+            labels.taskPlace = "task 1 of 2";
             labels.taskMilestone = fixture.milestone;
           }
         }

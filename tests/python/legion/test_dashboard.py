@@ -1927,6 +1927,8 @@ def test_project_milestone_rows_share_progress_and_links(place: DashboardHome, s
             if size == 1:
                 tasks += [(str(i + 3), f"Finished {i}", "done", None) for i in range(1, 30)]
             write_tasks(folder, GOAL, key, tasks)
+        elif n >= 5:
+            write_tasks(folder, GOAL, key, [("1", f"Step {n}", "active", None)])
     place.guardian("River")
     place.run("guide", "river", shop, "Check the guide", task_key=f"{keys[0]}/2")
 
@@ -1939,7 +1941,9 @@ def test_project_milestone_rows_share_progress_and_links(place: DashboardHome, s
     assert rows[0]["place"] == f"{key}/goals/milestone:{GOAL}/{keys[0]}"
     assert rows[0]["goal"]["title"] == "Shop goal"
     assert not any(part["kind"] == "closing" for part in rows[0]["parts"])
+    assert [row["note"] for row in rows[5:]] == [f"0 of 1 tasks · now: Step {n}" for n in range(5, size)]
     if size == 1:
+        assert rows[0]["note"] == "30 of 32 tasks · now: Check the guide"
         assert {part["title"] for part in rows[0]["parts"]} >= {"Examples", "Finished 1", "Finished 29", "Check the guide"}
         assert "27 more done" in terminal
         assert "● Finished 27" in terminal

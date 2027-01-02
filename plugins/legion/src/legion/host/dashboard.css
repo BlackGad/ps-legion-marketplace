@@ -105,18 +105,18 @@ section + section { margin-top:24px }
 main :is(.row, .it, .r) {
   position:relative; border-radius:8px; margin:0 -12px; padding:10px 12px; width:calc(100% + 24px);
   &[aria-expanded="true"] { --row-highlight:var(--selected) }
-  &:is([aria-expanded="true"], :active, :focus-visible, :has(:focus-visible)) {
+  &:is([aria-expanded="true"]:not(.opens-head), :active, :focus-visible, :has(:focus-visible)) {
     background:var(--row-highlight,var(--hover));
     &:not(.off) :is(b,.split > :first-child) { color:var(--hint) }
   }
   &:is(.it,.r,:not(:last-child))::after { content:""; position:absolute; inset:auto 12px 0; height:1px; background:var(--row-line); pointer-events:none }
   &:is([aria-expanded="true"], :active, :focus-visible, :has(:focus-visible), :has(+ :is(.row,.it,.r):is([aria-expanded="true"], :active, :focus-visible, :has(:focus-visible))))::after { opacity:0 }
   @media (hover:hover) {
-    &:is(:hover, :focus-within) {
+    &:hover {
       background:var(--row-highlight,var(--hover));
       &:not(.off) :is(b,.split > :first-child) { color:var(--hint) }
     }
-    &:is(:hover, :focus-within, :has(+ :is(.row,.it,.r):is(:hover, :focus-within)))::after { opacity:0 }
+    &:is(:hover, :has(+ :is(.row,.it,.r):hover))::after { opacity:0 }
   }
   & > button { margin:0; padding:0; width:100%; background:none }
 }
@@ -553,9 +553,6 @@ main .overview .r.short { padding-block:6px }
 .in-work .ms i { width:9px; height:9px; margin-top:7px; border-radius:50%; border:1.5px solid #4E5F73 }
 .in-work .ms.on i { background:#00CADD; border-color:#00CADD }
 .in-work .ms b { font-size:15px; font-weight:600; color:#C3CEDB }
-@media (min-width:701px) {
-  .in-work .row:first-of-type .ms b { font-size:17px; color:#E8EEF6 }
-}
 .in-work .ms small { grid-column:2 }
 @container (max-width:1050px) {
   .overview .r { grid-template-columns:18px minmax(0,1fr) 120px }
@@ -571,9 +568,6 @@ main .overview .r.short { padding-block:6px }
 
 .guardian-overview .windows + .guardian-now { margin-top:26px }
 .guardian-overview .r { grid-template-columns:18px minmax(0,1fr) 140px 130px }
-@media (min-width:701px) {
-  #view.guardian-overview .at-row { padding-inline-start:12px }
-}
 @container (max-width:1050px) {
   .guardian-overview .r { grid-template-columns:18px minmax(0,1fr) 120px }
 }
@@ -776,6 +770,8 @@ main .answers button:disabled { cursor:default; opacity:.6 }
 /* Shared dashboard headings and rows */
 @media (min-width:701px) {
   .section-heading { margin-bottom:8px }
+  .overview .section-heading > span { margin-left:0 }
+  .overview .pill.sb { color:var(--muted) }
   main .opens { position:relative; margin-inline:calc(-1 * var(--open-row-inset)); border-radius:10px }
   main .opens + .opens::before {
     content:""; position:absolute; inset:0 var(--open-row-inset) auto; height:1px; background:var(--row-line); pointer-events:none
@@ -816,7 +812,10 @@ main .overview .story-toggle { position:absolute; inset:0; margin:0; padding:0; 
   }
   .overview .ask h2::after { display:none }
   .overview .ask .opens-title, .inbox-section .opens-title { flex:1; min-width:0; font-size:15px; font-weight:600 }
-  .inbox-section .letter-text { white-space:pre-wrap }
+  .inbox-section .letter-text p { margin:0 0 8px; max-width:74ch; white-space:pre-wrap }
+  .inbox-section .letter-project { display:inline-flex; gap:10px }
+  .inbox-section .letter-name { color:var(--id) }
+  .inbox-section .letter-retry { width:auto; margin:0 0 8px -8px; color:var(--hint) }
   .overview .at { padding:8px 0 12px; border-bottom:1px solid var(--row-line) }
   .overview .at + .at { border-top:0; padding-top:8px }
   .overview .at .at-own, main .overview .at .at-row {
@@ -834,10 +833,10 @@ main .overview .story-toggle { position:absolute; inset:0; margin:0; padding:0; 
   .overview .need-body > p { margin:0 0 8px; max-width:74ch; white-space:pre-wrap }
   .overview .need-by { margin-top:10px; color:var(--muted); font-size:13px }
   .overview .need-body .answers { display:flex; gap:8px; flex-wrap:wrap; margin-top:12px }
-  .overview .need-body .answers button { width:auto; margin:0; padding:7px 16px; border:0; background:#3A3120; color:var(--text) }
-  .overview .need-body .answers button.first { background:var(--owner); color:#14100A }
+  .overview .need-body .answers button { width:auto; margin:0; padding:7px 16px; border:0 }
+  .overview .need-body .answers button:not(.first) { background:#3A3120; color:var(--text) }
   .overview .cols > div > section + section { margin-top:30px }
-  .overview .now-title { display:block; position:relative; padding-right:140px }
+  main .overview .now-title { flex-direction:column; align-items:stretch; gap:0; position:relative; padding-right:140px }
   .overview .now-title b { font-size:17px }
   .overview .now-title .split > small { position:absolute; right:12px; top:12px }
   .overview .now-title small > .low { display:inline; padding-right:10px }
@@ -847,18 +846,18 @@ main .overview .story-toggle { position:absolute; inset:0; margin:0; padding:0; 
   .overview .now-inline .opens { margin-inline:-6px; --open-row-inset:6px; --open-row-surface:#17273A; --open-row-hover:#132132 }
   .overview .window-story .top, .overview .window-status { margin:0; justify-content:flex-start }
   .overview .window-story .story-first { margin-top:3px; font-size:14px; color:#B9C5D3 }
-  .overview .window-story .story-paragraph { color:#B9C5D3; margin:0 0 8px }
+  .overview .window-story .story-paragraph { color:#B9C5D3; margin:0 0 8px; max-width:74ch }
   .overview .window-story .story-paragraph:last-child { margin-bottom:0 }
   .overview .project-cols .letter-project { display:none }
   .overview .window-projects { display:inline-flex; margin:0; flex-wrap:wrap }
   .overview .window-projects button { width:auto; padding:0; margin:0 8px 0 0; font-size:13px }
-  .overview .run-inline > .r { padding:9px var(--open-row-inset) }
+  main .overview .run-inline > .r { padding:9px var(--open-row-inset) }
   .overview .run-inline .tx > b { display:block; font-size:15px; line-height:1.45 }
   .overview .run-intent { line-height:1.45 }
   .overview .run-inline > .r::after { content:none }
   .overview .window-story + .now-part { border-top:1px solid var(--row-line); padding-top:10px }
   .overview .run-inline .ac, .overview .window-account { display:inline-flex; align-items:center; flex:none; color:var(--heading) }
-  .overview .run-inline .ac { width:96px }
+  .overview .run-inline .ac { display:block; width:96px }
   .overview .run-inline .gu { display:none }
   .overview .run-inline .tm { flex:0 0 64px }
   .overview .run-inline .purpose, .overview .run-inline .run-account { display:none }
@@ -875,13 +874,19 @@ main .overview .story-toggle { position:absolute; inset:0; margin:0; padding:0; 
   .overview .run-steps .split { display:block }
   .overview .run-steps .split > :first-child { display:block; font-size:13px; color:var(--muted); font-weight:400 }
   .overview .run-steps .split .state { color:var(--text) }
-  .overview .run-late-step .split > :is(:first-child,.state) { color:#D9B26A }
+  .overview .run-steps li > .split > :first-child { color:var(--muted) }
+  .overview .run-late-step .split > .state { color:#D9B26A }
+  .overview :is(.tm.late,.now-title small > .low) { color:#D9B26A }
+  .overview .milestone-link .milestone-kind { display:block; color:var(--muted); font-size:13px; font-weight:400 }
+  .overview .milestone-kind > * { display:inline; color:inherit; font-weight:inherit }
+  .overview .milestone-kind > :first-child::after { content:" · " }
+  .overview .milestone-link b { font-weight:600 }
   .overview .overview-away { width:100%; margin:14px 0 0; padding:9px 6px; border-top:1px solid #2F4A6B; border-radius:0 0 8px 8px }
   .overview .related-runs { margin-top:14px }
   .overview .related-runs h4 { margin:0 0 4px; color:var(--muted) }
   .overview .in-work + .in-work { margin-top:30px }
   main .overview .plan.row::after, .overview .plan + .plan::before { content:none }
-  .overview .plan > .ms b { font-size:15px; line-height:1.45 }
+  .overview .plan > .ms b { font-size:15px; line-height:1.45; color:#E8EEF6 }
   .overview .plan > .ms { align-items:flex-start }
   .overview .plan > .ms i { flex:none; width:9px; height:9px; margin-top:7px; border:1.5px solid #4E5F73; border-radius:50% }
   .overview .plan > .ms.on i { background:var(--running); border-color:var(--running) }
@@ -890,7 +895,15 @@ main .overview .story-toggle { position:absolute; inset:0; margin:0; padding:0; 
   .overview .plan .opens-body > p { color:#B9C5D3; margin:0 0 8px }
   .overview .plan .opens-body > p.low { color:var(--low) }
   .overview .work-in-parts .goal-part { display:grid; grid-template-columns:12px minmax(0,1fr) auto; gap:10px; padding:4px 0 }
+  .overview .work-in-parts .goal-part { font-size:14px; font-weight:400; color:var(--text) }
   .overview .work-in-parts .goal-part small { white-space:normal }
+  .overview .work-in-parts .goal-part:is(.done,.planned) { color:#A9B6C6 }
+  .overview .work-in-parts .goal-part:is(.active,.now) { font-weight:600 }
+  .overview .work-in-parts .goal-part:is(.active,.now) small { color:var(--running); font-weight:400 }
+  .overview .work-in-parts .goal-part i { width:6px; height:6px; margin:7px 0 0 3px; border:0; border-radius:50%; background:#4E5F73; transform:none }
+  .overview .work-in-parts .goal-part:is(.active,.now) i { background:var(--running) }
+  .overview .work-in-parts .goal-part.done i { width:auto; height:20px; margin:0; background:none }
+  .overview .work-in-parts .goal-part.done i::before { content:"✓"; display:block; color:var(--done); font-size:12px; font-style:normal; line-height:20px; text-align:center }
   .overview .work-shown { animation:overview-shown 1.4s ease-out }
   @keyframes overview-shown { from { background:#1F4262; box-shadow:0 0 0 1px var(--hint) } }
 }
@@ -899,6 +912,14 @@ main .overview .story-toggle { position:absolute; inset:0; margin:0; padding:0; 
   .overview .need-title b { font-weight:inherit }
   .overview .letter-row .need-title b { font-weight:700 }
   .overview :is(.window-account,.run-intent,.run-given-by,.run-late-step,.run-elapsed,.related-runs,.overview-away i) { display:none }
+  .overview .older-needs { position:relative; margin:0 -8px; border-radius:10px }
+  .overview .need-inline + .older-needs { margin-top:7px }
+  .overview .need-inline + .older-needs::before { content:""; position:absolute; inset:-4px 14px auto; height:1px; background:#F5A52433 }
+  .overview .older-needs > .opens-head { width:100%; margin:0; padding:10px 14px }
+  .overview .older-needs:has(> [aria-expanded="true"]) { background:#F5A52412 }
+  .overview .older-needs:has(> [aria-expanded="true"])::before { content:none }
+  .overview .older-needs .need-inline { margin:0 }
+  .overview .project-cols > div > .calm { margin:14px 0 22px 24px }
   .overview .story-head { display:block; width:100%; margin:0; padding:0 }
   .overview .story-first { margin-top:8px; font-size:14px; line-height:1.5; color:#A9B6C6 }
   .overview .window-story:not(:has(button.story-toggle)) { cursor:default }

@@ -1394,6 +1394,75 @@ const changed = check => new Promise(resolve => {
     assert 'data-result="passed"' in body, body
 
 
+def desktop_overview_in_chrome(tmp_path: Path, reading: dict, check: str) -> str:
+    setup = """
+<script>
+const fixture = READING;
+window.fetch = async path => Response.json(path.endsWith("/key") ? {key:"sample"} : path.endsWith("/limits") ? {subscriptions:[]} : fixture);
+</script>
+""".replace("READING", json.dumps(reading))
+    checks = """
+<script>
+{
+const expect = (ok, words) => { if (!ok) throw new Error(words); };
+(async () => {
+  try {
+    for (let n = 0; n < 100 && !$(".overview .opens"); n++) await new Promise(done => setTimeout(done, 10));
+    CHECK
+    document.body.dataset.result = "passed";
+  } catch (error) {
+    document.body.dataset.result = error.message;
+  }
+})();
+}
+</script>
+""".replace("CHECK", check)
+    page = tmp_path / "overview.html"
+    page.write_text(PAGE.replace('<script nonce="{nonce}">', setup + '<script nonce="{nonce}">') + checks, "utf-8")
+    return chrome_page(tmp_path, page, "1400,700")
+
+
+@pytest.mark.integration
+def test_desktop_story_stays_open_when_its_text_is_pressed(tmp_path: Path) -> None:
+    home = DashboardHome(tmp_path)
+    home.guardian("River")
+    launch = home.launch("river", "Payment page", home.project("shop"))
+    publish_launch(home.home, replace(launch, story="First line.\nSecond line.", story_at=time.time()))
+    check = """
+$(".now-title[aria-expanded=false]")?.click();
+$(".story-toggle").click();
+$(".window-story .story-paragraph").click();
+expect($(".story-toggle").getAttribute("aria-expanded") === "true", "A press on the text closed the story");
+"""
+    body = desktop_overview_in_chrome(tmp_path, browser_read(home), check)
+    assert 'data-result="passed"' in body, body
+
+
+@pytest.mark.integration
+def test_desktop_refresh_keeps_the_opened_task_in_place(tmp_path: Path) -> None:
+    home = DashboardHome(tmp_path)
+    home.guardian("River")
+    shop = home.project("shop")
+    asked = home.chat("river", "Receipts", shop)
+    home.handoff(asked.id, "- shop: Approve the receipt")
+    for index in range(20):
+        home.run(f"receipt-{index}", "river", shop, f"Check receipt {index}")
+    home.letter(shop, "Please check the receipt.")
+    check = """
+$(".run-inline button").click();
+$("main").scrollTop = 200;
+const opened = () => $(".run-inline [aria-expanded=true]").getBoundingClientRect().top;
+const top = opened();
+fixture.data.needs.push({...fixture.data.needs[0], id:"later", text:"Approve the refund"});
+fixture.data.letters.push({...fixture.data.letters[0], id:"later", first_line:"A second letter"});
+await read();
+expect($(".ask").textContent.includes("Approve the refund"), "The refresh did not show the new request");
+expect(Math.abs(opened() - top) < 1, "The opened task moved by " + (opened() - top));
+"""
+    body = desktop_overview_in_chrome(tmp_path, browser_read(home), check)
+    assert 'data-result="passed"' in body, body
+
+
 @pytest.mark.integration
 def test_phone_list_filters_and_file_rows_in_chrome(tmp_path: Path) -> None:
     place = DashboardHome(tmp_path)
@@ -1913,6 +1982,57 @@ def test_desktop_now_opens_first_running_project_and_keeps_it_closed(tmp_path: P
     )
     assert [step["inlineOpen"] for step in result["findResults"]] == [["card:" + key, run], [], [], ["card:" + key, run]]
     assert all(step["selection"] == "all" and step["opened"] is None for step in result["findResults"])
+
+
+@pytest.mark.integration
+def test_desktop_now_keeps_the_project_being_read_when_its_runs_end(tmp_path: Path) -> None:
+    home = DashboardHome(tmp_path)
+    for name in ("shop", "garden"):
+        home.run(f"{name}-1", "river", home.project(name), name)
+    reading = browser_read(home)
+    first, second = reading["display"]["overview"]["project"][:2]
+    ended = json.loads(json.dumps(reading))
+    ended["display"]["overview"]["project"][0]["now"]["running"] = 0
+    assert second["now"]["running"]
+    card = "card:" + first["id"]
+    result = opened(tmp_path, stored=json.dumps({"key": "k", "by": "project", "selection": "all"}), answer=reading, findSteps=[("refresh", ended)])
+    assert result["findResults"][0]["inlineOpen"] == [card]
+
+
+@pytest.mark.integration
+def test_desktop_try_again_stands_by_its_message_and_returns_to_the_letter(tmp_path: Path) -> None:
+    home = DashboardHome(tmp_path)
+    home.letter(home.project("shop"), "First line")
+    reading = browser_read(home)
+    letter = reading["data"]["letters"][0]
+    letter.update(start="First line\n\nBeginning", more=True)
+    row = "letter:" + letter["id"]
+    unread = {"letter": (503, {"detail": "The letter store is unavailable."}), "stored": KEPT, "answer": reading}
+    shown = [node[1:] for node in opened(tmp_path, findSteps=[("open", row)], **unread)["inlineNodes"]]
+    message = next(index for index, node in reversed(list(enumerate(shown))) if node[1] == "The letter store is unavailable.")
+    assert shown[message + 1] == ["overview-link letter-retry", "Try again"]
+    result = opened(tmp_path, findSteps=[("open", row), ("refresh", reading), ("open", "retry-letter:" + letter["id"])], **unread)
+    assert result["findResults"][-1]["focus"] == row
+
+
+@pytest.mark.integration
+def test_desktop_back_from_the_whole_goal_returns_to_the_overview_row(tmp_path: Path) -> None:
+    home = DashboardHome(tmp_path)
+    shop = home.project("shop", "Shop goal")
+    key = repo_key(shop)
+    reading = browser_read(home, key)
+    row = reading["display"]["project"]["in_work"]["goals"][0]["id"]
+    project = f"project:{key}"
+    result = opened(
+        tmp_path,
+        stored=json.dumps({"key": "k", "selection": project}),
+        answer=reading,
+        findSteps=[("open", row), ("open", "whole:" + row), ("settle-history", ""), ("back", None)],
+    )["findResults"]
+    assert result[1]["selection"] == project + "/goals"
+    assert result[-1]["selection"] == project
+    assert row in result[-1]["inlineOpen"]
+    assert result[-1]["focus"] == "whole:" + row
 
 
 @pytest.mark.integration

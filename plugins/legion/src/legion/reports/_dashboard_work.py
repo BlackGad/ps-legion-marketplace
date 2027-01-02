@@ -179,6 +179,8 @@ def browser_work(data: Dashboard) -> dict[str, JsonValue]:
             labels["taskLabel"] = label.text
         if milestone:
             labels["taskMilestone"] = work_key(milestone)
+            # The opened run names the milestone on its own line, so it takes the task's place alone.
+            labels["taskPlace"] = label.text.removeprefix(f"{milestone.title} · ")
         display[f"run:{run.id}"] = labels
     for need in data.needs:
         display[f"need:{need.id}"] = {"age": age_text(need.confirmed, data.read_at)}

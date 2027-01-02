@@ -30,6 +30,10 @@ function accountName(parent, name, color) {
   parent.append(name);
 }
 
+function paragraphs(parent, text, style) {
+  for (const paragraph of text.split(/\r?\n(?:[ \t]*\r?\n)+/)) element("p", parent, paragraph, style);
+}
+
 function windowStory(parent, item, prefix, showProjects = false) {
   const {label, color, storyLine, accountColor, age} = display[item.uid];
   const name = guardian(item.guardian), title = itemTitle(item);
@@ -61,16 +65,19 @@ function windowStory(parent, item, prefix, showProjects = false) {
   if (!toggle) return;
   inPlace(toggle, prefix, expanded => {
     if (expanded) {
-      const body = element("div", box, null, "opens-body");
-      for (const paragraph of rest.split(/\r?\n(?:[ \t]*\r?\n)+/)) element("p", body, paragraph, "story-paragraph");
+      paragraphs(element("div", box, null, "opens-body"), rest, "story-paragraph");
     }
     element("span", box, expanded ? "Show less" : "Read more", "whole-story");
   });
-  box.onclick = event => { if (!event.target.closest("a,button") && getSelection()?.isCollapsed) toggle.click(); };
+  // The invisible button over the row serves the keyboard and presses on the head. The opened text lies
+  // above it, so the box takes those presses: on a phone they close the story, on a computer they only read.
+  const kept = folded ? "a,button" : "a,button,.opens-body";
+  box.onclick = event => { if (!event.target.closest(kept) && getSelection()?.isCollapsed) toggle.click(); };
 }
 
 function nowRows(parent, page, prefix, hideGuardian = false, grouped = false) {
-  if (!page?.items?.length || !known) element("small", parent, known ? "No work" : "Not known");
+  const none = folded ? "No work" : "Nothing is running.";
+  if (!page?.items?.length || !known) element("small", parent, known ? none : "Not known");
   let workHeading = false, seenStory = false;
   for (const id of page?.items || []) {
     const item = workById.get(id);
@@ -114,13 +121,16 @@ function nowSection(parent, page, focused = false) {
 }
 
 function nowGroups(parent, groups, focused = false) {
-  const first = folded ? null : groups.find(group => group.now?.running);
+  const groupKey = id => focused ? "group:" + id.replace(/^project:/, "") : id || "none";
+  const cardKey = (id = "") => "card:" + (focused && id.startsWith("project:") ? id.slice(8) : groupKey(id));
+  const running = groups.find(group => group.now?.running), openKey = selection + "|now-projects";
+  // A computer opens the first project with running work once, and keeps it while the reader reads.
+  if (!folded && running && !inlineItems.has(openKey)) inlineItems.set(openKey, cardKey(running.id));
   for (const group of groups) {
     const {id = "", name, now = {}} = group;
-    const key = focused ? "group:" + id.replace(/^project:/, "") : id || "none";
+    const key = groupKey(id);
     const card = element("div", parent, null, "now-inline opens");
-    const cardId = "card:" + (focused && id.startsWith("project:") ? id.slice(8) : key);
-    const head = button(card, cardId, null, null, "now-title opens-head");
+    const head = button(card, cardKey(id), null, null, "now-title opens-head");
     const line = element("span", head, null, "split");
     element("b", line, name, "opens-title " + (id.startsWith("guardian:") ? "guardian" : "project"));
     const late = now.items?.filter(id => display[id]?.late).length;
@@ -146,7 +156,7 @@ function nowGroups(parent, groups, focused = false) {
         element("span", link, "Open " + name);
         element("i", link, "›").setAttribute("aria-hidden", "true");
       }
-    }, group === first);
+    });
   }
 }
 
@@ -157,7 +167,7 @@ function timeline(parent, label, value, stage, color = stage === "past" ? "done"
 }
 
 function runPanel(item, parent) {
-  const {runKind, badge, badgeColor, model, effort, elapsed, lateBy, taskLabel, taskMilestone} = display[item.uid];
+  const {runKind, badge, badgeColor, model, effort, elapsed, lateBy, taskLabel, taskPlace, taskMilestone} = display[item.uid];
   const panel = element("div", parent, null, "new");
   const head = element("div", panel, null, "task-head");
   const kind = element("span", head);
@@ -204,7 +214,7 @@ function runPanel(item, parent) {
       const id = folded ? taskMilestone : "show:" + item.uid;
       const link = button(part, id, null, () => showMilestone(taskMilestone, data.project.id), "overview-link overview-away milestone-link");
       const label = element("span", link);
-      const facts = split(label, "Milestone", taskLabel.replace(milestone.title + " · ", ""), "muted");
+      const facts = split(label, "Milestone", taskPlace, "muted");
       facts.classList.add("milestone-kind");
       element("b", label, milestone.title);
       element("i", link, "›").setAttribute("aria-hidden", "true");
@@ -303,16 +313,21 @@ function needRow(parent, need, group) {
 
 const letterAnswer = "To answer, give or delete it, open Inbox in legion.";
 
+function letterAge(letter) {
+  const age = display["letter:" + letter.id]?.age || "";
+  return age === "yesterday" ? "1 day" : age.replace(/ ago$/, "");
+}
+
 function letterWait(letter) {
-  const age = display["letter:" + letter.id]?.age;
-  if (!age || age === "just now") return age ? " · " + age : "";
-  return " · waits " + (age === "yesterday" ? "1 day" : age.replace(/ ago$/, ""));
+  const age = letterAge(letter);
+  if (!age) return "";
+  return age === "just now" ? " · " + age : " · waits " + age;
 }
 
 function letterHeading(parent, letter, inInbox = false) {
   element("span", parent, letter.sender || "Unknown sender", "guardian");
   const name = projectById(letter.project)?.name || "Unassigned";
-  if (inInbox) element("span", parent, " → " + name, "letter-project");
+  if (inInbox) element("span", element("span", parent, " → ", "letter-project"), name, "letter-name");
   else parent.append(" → " + name);
 }
 
@@ -330,30 +345,26 @@ function letterText(parent, letter, start) {
     letterReadAttempt = attempt;
   }
   if (!letterReads.has(letter.id)) {
-    const reading = {pending:true, text:start, problem:""};
-    reading.promise = readLetter(letter.id).then(({text, problem}) => {
+    const reading = {pending:true, text:start, problem:""}, opening = attempt;
+    letterReads.set(letter.id, reading);
+    readLetter(letter.id).then(({text, problem}) => {
       reading.pending = false;
       if (text !== undefined) reading.text = text ? letterBody(text, letter.first_line) : "This letter has no text.";
       reading.problem = problem || "";
+      if (opening === attempt) draw();
     });
-    letterReads.set(letter.id, reading);
   }
   const reading = letterReads.get(letter.id);
-  const body = element("p", parent, reading.text, "letter-text");
-  const status = element("p", parent, reading.pending ? "Reading…" : reading.problem, "muted");
-  status.setAttribute("role", "status");
-  const update = () => {
-    body.textContent = reading.text;
-    status.textContent = reading.problem;
-    if (reading.problem && reading.problem !== "This letter is gone.") {
-      button(parent, "retry-letter:" + letter.id, "Try again", () => {
-        letterReads.delete(letter.id);
-        draw();
-      }, "overview-link");
-    }
-  };
-  if (reading.pending) reading.promise.then(update);
-  else update();
+  if (folded) element("p", parent, reading.text, "letter-text");
+  else paragraphs(element("div", parent, null, "letter-text"), reading.text);
+  element("p", parent, reading.pending ? "Reading…" : reading.problem, "muted").setAttribute("role", "status");
+  if (reading.problem && reading.problem !== "This letter is gone.") {
+    button(parent, "retry-letter:" + letter.id, "Try again", () => {
+      letterReads.delete(letter.id);
+      draw();
+      find("letter:" + letter.id)?.focus({preventScroll:true});
+    }, "overview-link letter-retry");
+  }
 }
 
 function letterPage(address) {
@@ -365,6 +376,9 @@ function letterPage(address) {
   letterText(page, letter, letterBody(letter.start ?? "", letter.first_line));
   element("p", page, letterAnswer, "muted");
 }
+
+// An unreadable Inbox is shown too: it says so.
+const hasInbox = group => !data.letters || lettersFor(group).length > 0;
 
 function inboxSection(parent, group = null) {
   const letters = lettersFor(group);
@@ -378,13 +392,15 @@ function inboxSection(parent, group = null) {
     element("b", head, letter.first_line || "Letter", "opens-title");
     const line = element("small", head, null, "letter-from");
     letterHeading(line, letter, true);
-    element("span", line, letterWait(letter), "letter-wait");
+    // A computer lines the ages up in one column, without the words.
+    element("span", line, folded ? letterWait(letter) : letterAge(letter), "letter-wait");
     inPlace(head, "letters", open => {
       if (!open) return;
       const body = element("div", row, null, "need-body opens-body");
       const start = letter.start == null ? "The start of this letter is unavailable." : letterBody(letter.start, letter.first_line);
       if (!folded && (letter.more || letter.start == null)) letterText(body, letter, start);
-      else element("p", body, start, letter.more ? "letter-start" : "letter-text");
+      else if (folded) element("p", body, start, letter.more ? "letter-start" : "letter-text");
+      else paragraphs(element("div", body, null, "letter-text"), start);
       if (folded && letter.more) {
         const source = "whole-" + id;
         button(body, source, "Open the whole letter", () => openDetail({id, source, letter}), "overview-link");
@@ -394,17 +410,20 @@ function inboxSection(parent, group = null) {
   if (!letters?.length) element("div", card, letters ? "No letters need you" : "Not known", "muted");
 }
 
+const idle = group => !folded && known && !workFor(group).length;
+
 function overviewNeedsWidget(parent, group) {
   const lines = itemsOf(data.needs, group);
   const needs = lines.filter(need => !need.older);
   const older = lines.filter(need => need.older);
   const own = group && !group.path;
   const letters = lettersFor(group);
-  if (!needs.length && !letters?.length) element("p", parent, own && letters ? "Nothing needs you · no letters" : "Nothing needs you", "calm");
+  if (!needs.length && !letters?.length && !(own && idle(group))) element("p", parent, own && letters ? "Nothing needs you · no letters" : "Nothing needs you", "calm");
   if (lines.length) {
-    const fold = folding(parent, "needs-you", "Needs you", needs.length, "owner");
+    const amount = needs.length || null; // Only older lines wait: no "0" in the frame.
+    const fold = folding(parent, "needs-you", "Needs you", amount, "owner");
     const card = element("section", fold, null, "ask");
-    sectionHeading(card, "Needs you", needs.length, "owner");
+    sectionHeading(card, "Needs you", amount, "owner");
     for (const need of needs) needRow(card, need, group);
     if (older.length) {
       const row = element("div", card, null, "opens older-needs");
@@ -416,7 +435,7 @@ function overviewNeedsWidget(parent, group) {
       });
     }
   }
-  if (folded && own && (!letters || letters.length)) inboxSection(parent, group);
+  if (folded && own && hasInbox(group)) inboxSection(parent, group);
 }
 
 function openWorkPage(id, place) {
@@ -454,7 +473,9 @@ function overviewWorkList(parent, id, name, rows) {
     element("i", head).setAttribute("aria-hidden", "true");
     const text = element("span", head, null, "tx");
     element("b", text, item.title, "opens-title");
-    if (item.note) element("small", text, item.note);
+    const reason = !folded && id === "goals" && item.waiting;
+    const note = reason ? item.note.replace(/^waiting(?= ·|$)/, () => "waiting for " + reason) : item.note;
+    if (note) element("small", text, note);
     if (folded) head.onclick = () => openWorkPage(item.id, item.place);
     else inPlace(head, id, open => {
       if (!open) return;
@@ -489,9 +510,8 @@ function focusView(group) {
     workProblems();
     const {left, right} = columns(true);
     const now = overview?.project?.find(entry => entry.id === groupId(group))?.now;
-    const hasInbox = !data.letters || lettersFor(group).length;
     nowRows(nowSection(left, now), now, "now/");
-    if (hasInbox) inboxSection(left, group);
+    if (hasInbox(group)) inboxSection(left, group);
     const inWork = projectDetails?.in_work;
     overviewWorkList(right, "milestone", "Milestones in work", inWork?.milestones);
     overviewWorkList(folded ? view : right, "goals", "Goals in work", inWork?.goals);
@@ -508,24 +528,27 @@ function focusView(group) {
     overviewNeedsWidget(view, group);
     workProblems();
     const {left, right} = columns();
-    if (!folded && (!data.letters || lettersFor(group).length)) inboxSection(left, group);
-    const items = workFor(group);
+    if (!folded && hasInbox(group)) inboxSection(left, group);
+    const items = workFor(group), quiet = idle(group);
     const windows = items.filter(item => item.session);
     if (windows.length) {
       const card = element("section", folding(left, "windows", "Windows", windows.length, "muted"), null, "windows");
       sectionHeading(card, "Windows", windows.length);
       for (const item of windows) windowStory(card, item, "window/", true);
-    } else element("p", left, known ? "No open window." : "Open windows not known.", "calm");
+    } else if (!quiet) element("p", left, known ? "No open window." : "Open windows not known.", "calm");
+    else if (!lettersFor(group)?.length && !waiting(group)) element("p", left, "Nothing is running.", "calm");
     const runs = items.filter(item => !item.session);
-    const guardianNow = overview?.guardian?.find(entry => entry.id === groupId(group))?.now;
-    const now = nowSection(left, guardianNow, true);
-    const groups = [...data.projects, null].flatMap(p => {
-      const rows = runs.filter(item => inProject(item, p));
-      if (!rows.length) return [];
-      return [{id:p ? groupId(p) : "", name:p?.name || "No project", now:{items:rows.map(item => item.uid), running:rows.filter(active).length}}];
-    });
-    nowGroups(now, groups, true);
-    if (!runs.length) element("small", now, known ? "No work" : "Not known");
+    if (!quiet) {
+      const guardianNow = overview?.guardian?.find(entry => entry.id === groupId(group))?.now;
+      const now = nowSection(left, guardianNow, true);
+      const groups = [...data.projects, null].flatMap(p => {
+        const rows = runs.filter(item => inProject(item, p));
+        if (!rows.length) return [];
+        return [{id:p ? groupId(p) : "", name:p?.name || "No project", now:{items:rows.map(item => item.uid), running:rows.filter(active).length}}];
+      });
+      nowGroups(now, groups, true);
+      if (!runs.length) element("small", now, known ? "No work" : "Not known");
+    }
     accountsAtWork(right, (overview?.accounts || []).filter(entry => entry.guardian === group.id), true);
   }
 }
@@ -682,7 +705,8 @@ function accountsAtWork(parent, groups, focused = false) {
       element("span", row, account.count);
     }
   }
-  if (!known || !groups.length) element("small", section, known ? "No work" : "Not known");
+  const said = focused && !folded && known; // The drawing leaves the heading alone over no accounts.
+  if (!known || !groups.length && !said) element("small", section, known ? "No work" : "Not known");
   return section;
 }
 
@@ -691,9 +715,9 @@ function allWork(accountsScroll) {
   pageTitle();
   overviewNeedsWidget(view, null);
   workProblems();
-  if (folded && (!data.letters || data.letters.length)) inboxSection(view);
+  if (folded && hasInbox(null)) inboxSection(view);
   const {left, right} = columns();
-  if (!folded && (!data.letters || data.letters.length)) inboxSection(left);
+  if (!folded && hasInbox(null)) inboxSection(left);
   const now = nowSection(left, overview?.now);
   nowGroups(now, overview?.[by] || []);
   if (!known || !work.length) element("small", now, known ? "Nothing is running." : "Not known");
@@ -715,8 +739,10 @@ function workProblems() {
 function draw(keepInlinePosition = false) {
   let focus = document.activeElement.dataset.id;
   const top = main.scrollTop;
-  const bounds = keepInlinePosition && folded && main.getBoundingClientRect();
-  const anchor = bounds && [...view.querySelectorAll("button[aria-expanded]")].find(node => {
+  // A phone holds its first pressable row. A computer holds an opened one, and nothing on a page with none.
+  const bounds = keepInlinePosition && (folded || view.classList.contains("overview")) && main.getBoundingClientRect();
+  const held = folded ? "button[aria-expanded]" : 'button[aria-expanded="true"]';
+  const anchor = bounds && [...view.querySelectorAll(held)].find(node => {
     const y = node.getBoundingClientRect().top;
     return y >= bounds.top && y < bounds.bottom && !node.closest(closedContent);
   });
@@ -783,7 +809,10 @@ function draw(keepInlinePosition = false) {
   }
   main.scrollTop = beforeLarge && !scrollBeforeLarge ? beforeLarge.main : top;
   const sameRow = anchor && find(anchor.dataset.id);
-  if (sameRow && !sameRow.closest(closedContent)) keepInlineTitle(sameRow, anchorTop);
+  if (sameRow && !sameRow.closest(closedContent)) {
+    if (folded) keepInlineTitle(sameRow, anchorTop);
+    else main.scrollTop += sameRow.getBoundingClientRect().top - anchorTop;
+  }
   if (!folded && current && current.dataset.id !== markedPage) {
     markedPage = current.dataset.id;
     current.scrollIntoView({block:"nearest", inline:"nearest"});
