@@ -12,6 +12,7 @@ from datetime import (
     timezone,
 )
 from pathlib import Path
+from typing import BinaryIO
 from unittest.mock import patch
 
 import pytest
@@ -21,6 +22,7 @@ from legion.core._launch_record import GuardianLaunch
 from legion.core._launch_writer import publish_launch
 from legion.host._post_notices import PostNotices
 from legion.services.post.letters import (
+    BLOCK_BYTES,
     STORE_FORMAT,
     InboxRequest,
     Mailbox,
@@ -57,6 +59,247 @@ def plan(post: PostServices, *, at: datetime = DUE, text: str = "Pay the invoice
 
 def pack(home: Path, letter_id: str) -> Path:
     return home / ".legion" / "service" / "planned" / f"pack-{letter_id}"
+
+
+def hold_retirement(monkeypatch: pytest.MonkeyPatch) -> None:
+    move = _files.move
+
+    def held(source: Path, destination: Path, **options: bool) -> Path:
+        if destination.name.startswith("retired-"):
+            raise PermissionError(errno.EACCES, "file held open", source)
+        return move(source, destination, **options)
+
+    monkeypatch.setattr(_files, "move", held)
+
+
+def test_a_held_part_waits_and_the_rest_of_the_mail_goes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+    now = NOW.timestamp()
+    original = _files.open_read
+    with post_services(tmp_path, session_exists=lambda _: True, known=lambda _: True, clock=lambda: now) as post:
+        waiting = plan(post, parts=[INVOICE])
+        other = plan(post, message_id="other")
+        path = pack(tmp_path, waiting) / "part-0"
+
+        def hold(file: Path, *, raw: bool = False) -> BinaryIO:
+            if file == path:
+                raise PermissionError(errno.EACCES, "file held", file)
+            return original(file, raw=raw)
+
+        now = DUE.timestamp()
+        with monkeypatch.context() as held:
+            held.setattr(_files, "open_read", hold)
+            post.maintain()
+            post.maintain()
+            assert [item.message_id for item in post.letters.waiting(RECEIVER)] == [other]
+            row = post.planned.list()[waiting]
+            assert row is not None
+            assert not isinstance(row, str)
+            assert row.waiting_reason == "The file invoice.pdf is in use. Try again."
+            assert sum(waiting in message for message in caplog.messages) == 1
+            with pytest.raises(PostError, match=r"^Try again\.$"):
+                post.planned.read(waiting, part_id=INVOICE.part_id)
+        post.maintain()
+        arrived = post.letters.waiting(RECEIVER)[-1]
+        assert arrived.message_id == waiting
+        assert post.letters.fetch(RECEIVER, arrived.letter_id).manifest.parts == [INVOICE]
+
+
+def test_a_held_manifest_asks_to_try_again(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    original = _files.read_bytes
+    with post_services(tmp_path, session_exists=lambda _: True, known=lambda _: True, clock=NOW.timestamp) as post:
+        letter_id = plan(post)
+
+        def hold(file: Path) -> bytes:
+            if file == pack(tmp_path, letter_id) / "manifest.json":
+                raise PermissionError(errno.EACCES, "file held", file)
+            return original(file)
+
+        monkeypatch.setattr(_files, "read_bytes", hold)
+        with pytest.raises(PostError, match=r"^Try again\.$"):
+            post.planned.read(letter_id)
+        assert post.planned.list()[letter_id] == "Try again."
+
+
+def test_a_failed_index_write_releases_only_a_pack_with_no_receipt(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    now = NOW.timestamp()
+    original = sqlite3.connect
+
+    def connect(database: str, *, uri: bool, timeout: float) -> sqlite3.Connection:
+        db = original(database, uri=uri, timeout=timeout)
+        db.set_authorizer(lambda action, table, *_: sqlite3.SQLITE_DENY if action == sqlite3.SQLITE_INSERT and table == "receipts" else sqlite3.SQLITE_OK)
+        return db
+
+    with post_services(tmp_path, session_exists=lambda _: True, known=lambda _: True, clock=lambda: now) as post:
+        letter_id = plan(post, parts=[INVOICE])
+        now = DUE.timestamp()
+        with monkeypatch.context() as failed:
+            failed.setattr(sqlite3, "connect", connect)
+            post.maintain()
+            post.maintain()
+            assert list((pack(tmp_path, letter_id).parent.parent / "post").glob("pack-*")) == []
+            assert letter_id in post.planned.list()
+        post.maintain()
+        assert [item.message_id for item in post.letters.waiting(RECEIVER)] == [letter_id]
+
+
+def test_a_failed_flush_after_publishing_leaves_no_post_copy(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    now = NOW.timestamp()
+    move = _files.move
+
+    def publish(source: Path, destination: Path, **options: bool) -> Path:
+        moved = move(source, destination, **options)
+        if destination.parent.name == "post":
+            raise OSError(errno.ENOSPC, "flush failed")
+        return moved
+
+    with post_services(tmp_path, session_exists=lambda _: True, known=lambda _: True, clock=lambda: now) as post:
+        letter_id = plan(post, parts=[INVOICE])
+        now = DUE.timestamp()
+        with monkeypatch.context() as failed:
+            failed.setattr(_files, "move", publish)
+            post.maintain()
+            assert list((pack(tmp_path, letter_id).parent.parent / "post").glob("pack-*")) == []
+            assert letter_id in post.planned.list()
+        post.maintain()
+        assert [item.message_id for item in post.letters.waiting(RECEIVER)] == [letter_id]
+
+
+def test_cancel_during_attachment_read_sends_nothing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    now = NOW.timestamp()
+    original = _files.open_read
+    with post_services(tmp_path, session_exists=lambda _: True, known=lambda _: True, clock=lambda: now) as post:
+        letter_id = plan(post, parts=[INVOICE])
+
+        def cancel(file: Path, *, raw: bool = False) -> BinaryIO:
+            if file == pack(tmp_path, letter_id) / "part-0":
+                post.planned.delete(letter_id)
+            return original(file, raw=raw)
+
+        monkeypatch.setattr(_files, "open_read", cancel)
+        now = DUE.timestamp()
+        post.maintain()
+        assert post.letters.waiting(RECEIVER) == []
+        assert post.planned.list() == {}
+
+
+@pytest.mark.parametrize("before_start", [True, False])
+def test_planned_storage_failure_leaves_post_available_and_cleaning(tmp_path: Path, before_start: bool, caplog: pytest.LogCaptureFixture) -> None:
+    now = NOW.timestamp()
+    root = pack(tmp_path, "unused").parent
+    if before_start:
+        root.parent.mkdir(parents=True)
+        root.touch()
+    with post_services(tmp_path, session_exists=lambda _: True, known=lambda _: True, clock=lambda: now) as post:
+        with post.letters.upload(WRITER, DESTINATION, "ordinary", Manifest(text="Ordinary letter")) as upload:
+            pass
+        assert upload.letter_id is not None
+        if not before_start:
+            root.rmdir()
+            root.touch()
+        now += 4 * 86400
+        post.maintain()
+        with pytest.raises(PostError, match="Planned letters are unavailable"):
+            post.planned.list()
+        assert "Planned letters are unavailable" in caplog.text
+        with post.letters.upload(WRITER, DESTINATION, "ordinary", Manifest(text="After expiry")) as fresh:
+            pass
+        assert fresh.letter_id != upload.letter_id
+
+
+def test_due_letters_arrive_by_time_then_id(tmp_path: Path) -> None:
+    now = NOW.timestamp()
+    with post_services(tmp_path, session_exists=lambda _: True, known=lambda _: True, clock=lambda: now) as post:
+        names = {plan(post, at=DUE, message_id=name): name for name in ("one", "two", "three")}
+        ids = sorted(names)
+        post.planned.delete(ids[-1])
+        plan(post, at=DUE - timedelta(seconds=30), message_id=names[ids[-1]])
+        now = DUE.timestamp()
+        post.maintain()
+        rows = post.letters.waiting(RECEIVER)
+        assert [row.message_id for row in rows] == [ids[-1], *ids[:2]]
+
+
+def test_a_letter_mentions_its_planned_time_only_after_a_minute(tmp_path: Path) -> None:
+    now = NOW.timestamp()
+    with post_services(tmp_path, session_exists=lambda _: True, known=lambda _: True, clock=lambda: now) as post:
+        on_time = plan(post)
+        late = plan(post, at=DUE - timedelta(seconds=30), message_id="late")
+        now = DUE.timestamp() + 60
+        post.maintain()
+        text = {row.message_id: post.letters.fetch(RECEIVER, row.letter_id).manifest.text for row in post.letters.waiting(RECEIVER)}
+        assert text[on_time] == "Pay the invoice"
+        assert "Planned for" in text[late]
+
+
+@pytest.mark.parametrize("during_copy", [False, True])
+def test_stopping_leaves_the_current_plan_or_next_plan_to_resume(tmp_path: Path, during_copy: bool, monkeypatch: pytest.MonkeyPatch) -> None:
+    now = NOW.timestamp()
+    data = b"x" * (3 * BLOCK_BYTES)
+    part = INVOICE.model_copy(update={"size": len(data), "digest": hashlib.sha256(data).hexdigest()})
+    original = _files.open_read
+    readings = 0
+    notices: list[Reader] = []
+
+    def notice(_address: Mailbox, writer: Reader) -> bool:
+        notices.append(writer)
+        if not during_copy:
+            post.stop_maintenance()
+        return False
+
+    with post_services(tmp_path, session_exists=lambda _: True, known=lambda _: True, clock=lambda: now, planned_notice=notice) as post:
+        with post.planned.plan(WRITER, DESTINATION, DUE, Manifest(text="With file", parts=[part])) as upload:
+            upload.start(part.part_id)
+            upload.write(data)
+            upload.end()
+        first = upload.letter_id
+        assert first is not None
+        second = plan(post, at=DUE + timedelta(seconds=1))
+
+        def open_read(file: Path, *, raw: bool = False) -> BinaryIO:
+            nonlocal readings
+            stream = original(file, raw=raw)
+            if during_copy and file == pack(tmp_path, first) / "part-0":
+                readings += 1
+                if readings == 2:
+                    read = stream.read
+
+                    def stop_after_block(size: int = -1) -> bytes:
+                        post.stop_maintenance()
+                        return read(size)
+
+                    monkeypatch.setattr(stream, "read", stop_after_block)
+            return stream
+
+        monkeypatch.setattr(_files, "open_read", open_read)
+        now = DUE.timestamp() + 5
+        post.maintain()
+        assert set(post.planned.list()) == ({first, second} if during_copy else {second})
+        assert len(post.letters.waiting(RECEIVER)) == (0 if during_copy else 1)
+        assert len(notices) == (0 if during_copy else 1)
+
+
+def test_one_receipt_read_covers_the_tick(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    original = sqlite3.connect
+    queries: list[str] = []
+
+    def connect(database: str, *, uri: bool, timeout: float) -> sqlite3.Connection:
+        db = original(database, uri=uri, timeout=timeout)
+        db.set_trace_callback(queries.append)
+        return db
+
+    with post_services(tmp_path, session_exists=lambda _: True, known=lambda _: True, clock=NOW.timestamp) as post:
+        for name in ("one", "two", "three"):
+            plan(post, message_id=name)
+        monkeypatch.setattr(sqlite3, "connect", connect)
+        post.maintain()
+        assert sum(query.startswith("SELECT") and "FROM receipts" in query for query in queries) == 1
+
+
+def test_planned_notice_handles_a_window_lookup_failure(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    notices = PostNotices(SessionStore(tmp_path), lambda *_: True, lambda _: True)
+    with patch("legion.host._post_notices.session_launches", side_effect=OSError):
+        assert not notices.planned(DESTINATION, WRITER)
+    assert "Letter saved; wake failed." in caplog.messages
 
 
 def test_plans_retain_their_time_and_copied_files_across_restart(tmp_path: Path) -> None:
@@ -160,18 +403,12 @@ def test_a_failed_save_is_invisible_and_post_failure_keeps_due_letters(tmp_path:
 def test_a_plan_can_be_deleted_and_a_deleted_guardian_still_receives_letters(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     now = NOW.timestamp()
     known = True
-    move = _files.move
-
-    def held(source: Path, destination: Path, **options: bool) -> Path:
-        if destination.name.startswith("retired-"):
-            raise PermissionError(errno.EACCES, "file held open", source)
-        return move(source, destination, **options)
 
     with post_services(tmp_path, session_exists=lambda _: False, known=lambda _: known, clock=lambda: now) as post:
         cancelled = plan(post, message_id="cancelled", parts=[INVOICE])
         still_due = plan(post)
         with monkeypatch.context() as failure:
-            failure.setattr(_files, "move", held)
+            hold_retirement(failure)
             with pytest.raises(PostError, match="Try again"):
                 post.planned.delete(cancelled)
             assert post.planned.read(cancelled).parts == [INVOICE]
@@ -227,18 +464,12 @@ def test_a_plan_wakes_its_open_window_or_the_receivers_open_sessions(tmp_path: P
 
 def test_a_receipt_survives_clock_jumps_and_pruning_until_the_plan_is_removed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     now = NOW.timestamp()
-    move = _files.move
-
-    def held(source: Path, destination: Path, **options: bool) -> Path:
-        if destination.name.startswith("retired-"):
-            raise PermissionError(errno.EACCES, "file held open", source)
-        return move(source, destination, **options)
 
     with post_services(tmp_path, session_exists=lambda _: True, known=lambda _: True, clock=lambda: now) as post:
         letter_id = plan(post)
         now = DUE.timestamp()
         with monkeypatch.context() as failure:
-            failure.setattr(_files, "move", held)
+            hold_retirement(failure)
             post.maintain()
             [received] = post.letters.waiting(RECEIVER)
             post.letters.take(RECEIVER, received.letter_id)

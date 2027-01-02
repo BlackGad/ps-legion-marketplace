@@ -83,13 +83,17 @@ class Letters:
             upload = pack.upload
             yield upload
             upload.complete()
-            self._files.publish(pack.folder, pack.id, write_through=planned)
             try:
+                self._files.publish(pack.folder, pack.id, write_through=planned)
                 upload.letter_id = self._index.accept(pack.id, reader, destination, message_id, reply_to, manifest.first_line, pack.digest, manifest.size, self._clock(), content, planned=planned)
-            except PostError as error:
+            except (PostError, OSError) as error:
                 # An uncertain commit leaves the pack for startup recovery.
-                if error.code in {"conflict", "missing"}:
+                if isinstance(error, PostError) and error.code in {"conflict", "missing"}:
                     self._files.release([pack.id])
+                elif planned:
+                    with suppress(PostError):
+                        if self._index.planned_receipt(message_id) != pack.id:
+                            self._files.release([pack.id])
                 raise
             upload.accepted = upload.letter_id == pack.id
             upload.reply_session = reply_session

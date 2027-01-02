@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from functools import partial
 from pathlib import Path
+from threading import Event
 
 from legion.core._settings_io import finished_letter_days
 from legion.services.post._channel_mailbox import ChannelMailbox, LetterNotice
@@ -18,7 +19,7 @@ from legion.services.post._mailbox import Mailbox
 from legion.services.post._order_rights import OrderRights
 from legion.services.post._owner_answers import OwnerAnswers
 from legion.services.post._owner_inbox import OwnerInbox
-from legion.services.post._pack_files import PLANNED_FOLDER, PackFiles
+from legion.services.post._pack_files import PackFiles
 from legion.services.post._planned_letters import PlannedLetters
 from legion.services.post._program_keys import ProgramKeys
 from legion.services.post._queue import Queue
@@ -49,6 +50,7 @@ class PostServices:
     topic_post: TopicPost
     channel: ChannelMailbox
     maintain: Callable[[], None]
+    stop_maintenance: Callable[[], None]
 
 
 @contextmanager
@@ -72,14 +74,13 @@ def open_post(
         files = PackFiles(home)
         index = MailIndex(files.index(), Receipts(clock), session_exists, partial(finished_letter_days, home), packs=PackFiles.packs(files.root), planned_ids=partial(PackFiles.planned_ids, home))
         files.recover(index.letter_ids())
-        planned_files = PackFiles(home, PLANNED_FOLDER)
-        planned_files.recover()
         entries = Entries(entries_ready)
         topics = Topics(index, clock, guardian_exists, repository_root, entries)
         queue = Queue(index, files, topics, clock, entries)
         history = History(index, topics, queue, clock, entries, files)
         letters = Letters(index, files, Reactions(index, topics, clock, entries), clock)
-        planned = PlannedLetters(planned_files, index, letters, clock, planned_notice, known, repository_root)
+        planned = PlannedLetters(home, index, letters, clock, planned_notice, known, repository_root)
+        stopping = Event()
 
         def clean() -> None:
             if index.available:
@@ -88,10 +89,12 @@ def open_post(
                 files.release(index.clean(CLEAN_BATCH))
 
         def maintain() -> None:
-            if index.available:
-                planned_files.retry_released(CLEAN_BATCH)
-                planned.send_due()
-                clean()
+            if index.available and not stopping.is_set():
+                try:
+                    planned.send_due(stopping.is_set, CLEAN_BATCH)
+                finally:
+                    if not stopping.is_set():
+                        clean()
 
         services = PostServices(
             index=index,
@@ -109,6 +112,7 @@ def open_post(
             topic_post=TopicPost(index, files, topics, clock, history, entries),
             channel=ChannelMailbox(index, files, topics, clock, letter_notice, messages_per_minute=messages_per_minute, waiting_per_topic=waiting_per_topic),
             maintain=maintain,
+            stop_maintenance=stopping.set,
         )
         clean()
     except OSError as error:

@@ -215,7 +215,9 @@ _LETTER_COLUMNS = """*, (SELECT json_extract(data, '$.binding.kind') FROM channe
 
 
 class MailIndex:
-    def __init__(self, path: Path, receipts: Receipts, session_exists: Callable[[str], bool], finished_days: Callable[[], int | None], *, packs: set[str], planned_ids: Callable[[], set[str]]) -> None:
+    def __init__(
+        self, path: Path, receipts: Receipts, session_exists: Callable[[str], bool], finished_days: Callable[[], int | None], *, packs: set[str], planned_ids: Callable[[], set[str] | None]
+    ) -> None:
         self.session_exists = session_exists
         self.finished_days = finished_days
         self.receipts = receipts
@@ -306,8 +308,16 @@ class MailIndex:
             return letter_id
 
     def delivered_plan(self, letter_id: str) -> bool:
+        return self.planned_receipt(letter_id) is not None
+
+    def planned_receipt(self, letter_id: str) -> str | None:
         with self.connection() as db:
-            return self.receipts.find(db, "letter", PLANNED_SOURCE, letter_id, cutoff=float("-inf")) is not None
+            receipt = self.receipts.find(db, "letter", PLANNED_SOURCE, letter_id, cutoff=float("-inf"))
+        return None if receipt is None else receipt["answer"]
+
+    def delivered_plans(self) -> set[str]:
+        with self.connection() as db:
+            return {row["message_id"] for row in db.execute("SELECT message_id FROM receipts WHERE kind = 'letter' AND source = ?", [PLANNED_SOURCE])}
 
     def repeat(self, source: str, message_id: str, content: str) -> str | None:
         with self.connection() as db:
@@ -322,7 +332,10 @@ class MailIndex:
     # One small pass in one write, so the owner's number is read just before the letters go.
     def clean(self, limit: int) -> list[str]:
         with self.transaction() as db:
-            self.receipts.prune(db, limit, self.planned_ids())
+            plans = None
+            with suppress(OSError, PostError):
+                plans = self.planned_ids()
+            self.receipts.prune(db, limit, plans)
             return self._deleted_ids(
                 db,
                 "DELETE FROM letters WHERE letter_id IN (SELECT letter_id FROM letters WHERE done_at <= :cutoff ORDER BY done_at LIMIT :limit) RETURNING letter_id",

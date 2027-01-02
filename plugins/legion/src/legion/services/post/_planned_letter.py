@@ -1,4 +1,4 @@
-from pydantic import AwareDatetime
+from pydantic import AwareDatetime, Field
 
 from legion.services.post._envelope import LetterId
 from legion.services.post._mailbox import GuardianName, Mailbox
@@ -12,3 +12,4 @@ class PlannedLetter(Manifest):
     session: str
     conversation: str
     destination: Mailbox
+    waiting_reason: str | None = Field(default=None, exclude_if=lambda reason: reason is None)

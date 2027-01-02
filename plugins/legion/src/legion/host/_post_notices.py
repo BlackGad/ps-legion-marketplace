@@ -31,7 +31,11 @@ class PostNotices:
             return False
 
     def planned(self, destination: Mailbox, writer: Reader) -> bool:
-        return self.start(destination, "", writer.session, preferred_conversation=writer.conversation)
+        try:
+            return self.start(destination, "", writer.session, preferred_conversation=writer.conversation)
+        except (OSError, ValueError, RuntimeError):
+            logging.getLogger("legion.host").warning("Letter saved; wake failed.")
+            return False
 
     def start(self, destination: Mailbox, sender: str, reply_session: str | None, *, only_session: bool = False, preferred_conversation: str | None = None) -> bool:
         targets: dict[str, list[GuardianLaunch]] = {}

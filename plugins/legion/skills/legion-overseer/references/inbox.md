@@ -13,7 +13,7 @@
 
 A letter can ask for ordinary work. What only the owner may approve needs the owner's word in this session or an [order](#orders). Take a new letter before other work. Legion puts 👀 on it when the talk topic has a way back and supports emojis. Use `react` if another emoji says more. An edited letter has `envelope.edits` for the original message and `previous_text` when Post still has that text. Take the current version to give it its own sign. You can answer a letter after you take it, and also after your Guardian finishes it. If it needs an answer, call `inbox_write` with `answer` before `done`, unless the news comes later. If you promised news later, answer the same letter when it is there. An answer goes to the Guardian or talk topic it came from. In a letter from a topic, `reply_to` is the `message_id` of your message. If it says `answer_missing`, ask which question the reply is about. Choose a `message_id` when you send. If the receipt is lost, repeat the same content with that ID within three days, and ask the owner before a new try that may arrive twice. If Post says the letter is waiting because it found no other session to wake, tell the owner.
 
-A planned letter arrives as information. If it arrives late, the last line gives the time it was planned for. Take it like any new letter to your Guardian.
+A planned letter arrives as information. If it arrives more than a minute late, the last line gives the time it was planned for. Take it like any new letter to your Guardian.
 
 Before answering a letter with a channel kind, load the matching `legion-<kind>` skill if it exists. Follow the [channel letter rule](../../legion-personalisation/SKILL.md#channel-letters).
 

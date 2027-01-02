@@ -16,6 +16,7 @@ from legion.services.post.letters import Work
 class PostMaintenance:
     work: Work
     maintain_post: Callable[[], None]
+    stop_post: Callable[[], None]
     events: ProgramEvents
     replies: MenuReplies
     skills: SkillChannels
@@ -29,6 +30,7 @@ class PostMaintenance:
         try:
             yield
         finally:
+            self.stop_post()
             self.events.stop()
             await self.skills.stop()
             self.replies.stop()

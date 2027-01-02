@@ -145,7 +145,7 @@ session. [Dashboard answers](docs/design/post.md#dashboard-answers)
 
 Letter envelopes and topic filters show the kind of a connected skill channel. The Guardian uses that kind to find the skill before replying. The bundled channels are [Microsoft Teams](docs/design/teams.md) and [Telegram](docs/design/telegram.md). [Post](docs/design/post.md#capabilities)
 
-Post reads the owner's `finished_letter_days` each time it needs it. Only maintenance deletes letters whose time is over. The fixed three days for repeats, sending and receipts are separate. A planned letter's receipt stays while its planned pack exists. [Looking back](docs/design/post.md#looking-back)
+Post reads the owner's `finished_letter_days` each time it needs it. Only maintenance deletes letters whose time is over. The fixed three days for repeats, sending and receipts are separate. A planned letter's receipt stays while its planned pack exists. When the planned store cannot be listed, maintenance keeps planned receipts and continues ordinary cleanup. [Looking back](docs/design/post.md#looking-back)
 
 `legion mcp <tool>` is the shell route to the same tools. `call` in `mcp/server.py` opens an in-memory session with `build()` and shares MCP validation and request context. Dispatch progress goes to stderr. `mcp/_bridge.py` parses `-p` paths and types each value from the published schema. Either member marker blocks the shell bridge before home selection and blocks tool calls on a connected MCP server before validation. [Commands and answers](docs/design/commands.md). The approved design for one drawing of pages and command text is in [Console output](docs/design/console.md)
 

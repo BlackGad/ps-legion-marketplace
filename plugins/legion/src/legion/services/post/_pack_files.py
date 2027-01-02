@@ -9,7 +9,6 @@ from pathlib import Path
 from legion.core import _files
 from legion.core._home import (
     full_path,
-    is_reparse,
     is_reparse_stat,
     owner_path_safe,
     resolve_directory,
@@ -54,10 +53,14 @@ class PackFiles:
         self._held: dict[str, None] = {}
         self.root.mkdir(mode=0o700, parents=True, exist_ok=True)
         _sync_directory(self.root.parent)
-        if os.name != "nt":
-            info = self.root.stat()
-            if info.st_uid != os.geteuid() or info.st_mode & 0o077:
-                raise PostError("Post storage must be private to its owner", code="unavailable")
+        self.check()
+
+    def check(self) -> None:
+        info = self.root.lstat()
+        if is_reparse_stat(info) or not stat.S_ISDIR(info.st_mode):
+            raise PostError("Post storage needs a directory without links.", code="unavailable")
+        if os.name != "nt" and (info.st_uid != os.geteuid() or info.st_mode & 0o077):
+            raise PostError("Post storage must be private to its owner", code="unavailable")
 
     def recover(self, indexed: set[str] | None = None) -> None:
         for folder in self.root.iterdir():
@@ -103,11 +106,18 @@ class PackFiles:
         return {entry.name.removeprefix("pack-") for entry in root.iterdir() if entry.name.startswith("pack-")}
 
     @staticmethod
-    def planned_ids(home: Path) -> set[str]:
+    def planned_ids(home: Path) -> set[str] | None:
         try:
             return PackFiles.packs(_root(home, PLANNED_FOLDER))
         except FileNotFoundError:
-            return set()
+            return None
+
+    def require_pack(self, letter_id: str) -> Path:
+        folder = self.root / f"pack-{letter_id}"
+        info = folder.lstat()
+        if is_reparse_stat(info) or not stat.S_ISDIR(info.st_mode):
+            raise PostError("Letter pack has a missing or damaged folder", code="unavailable")
+        return folder
 
     @contextmanager
     def stage(self, letter_id: str, manifest: bytes) -> Iterator[Path]:
@@ -137,8 +147,8 @@ class PackFiles:
     def manifest_data(self, letter_id: str) -> bytes:
         folder = self.root / f"pack-{letter_id}"
         path = folder / _MANIFEST
-        if is_reparse(folder) or not _regular(path):
-            raise OSError
+        if is_reparse_stat(folder.lstat()) or not _regular(path):
+            raise ValueError
         return _files.read_bytes(path)
 
     def manifest(self, letter_id: str, digest: str) -> Manifest:
@@ -150,21 +160,24 @@ class PackFiles:
         except (OSError, ValueError):
             raise PostError("Letter pack has a missing or damaged manifest", code="unavailable") from None
 
-    def attachment(self, letter_id: str, manifest: Manifest, part_id: str) -> Attachment:
+    def attachment(self, letter_id: str, manifest: Manifest, part_id: str, *, preserve_io: bool = False) -> Attachment:
         for index, part in enumerate(manifest.parts):
             if part.part_id == part_id:
-                return self.open_part(letter_id, index, part)
+                return self.open_part(letter_id, index, part, preserve_io=preserve_io)
         raise PostError("Attachment not found", code="missing")
 
-    def open_part(self, letter_id: str, index: int, part: Part) -> Attachment:
+    def open_part(self, letter_id: str, index: int, part: Part, *, preserve_io: bool = False) -> Attachment:
         folder = self.root / f"pack-{letter_id}"
         path = folder / f"part-{index}"
+        damaged = "Letter pack has a missing or damaged attachment"
         try:
-            if is_reparse(folder) or not _regular(path) or path.stat().st_size != part.size:
-                raise OSError
+            if is_reparse_stat(folder.lstat()) or not _regular(path) or path.stat().st_size != part.size:
+                raise PostError(damaged, code="unavailable")
             return Attachment(part, _files.open_read(path), path)
-        except OSError:
-            raise PostError("Letter pack has a missing or damaged attachment", code="unavailable") from None
+        except OSError as error:
+            if preserve_io and not isinstance(error, FileNotFoundError):
+                raise
+            raise PostError(damaged, code="unavailable") from None
 
     def release(self, letter_ids: Iterable[str]) -> None:
         for letter_id in letter_ids:
