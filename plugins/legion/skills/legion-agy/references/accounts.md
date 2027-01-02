@@ -4,6 +4,6 @@ Preview `legion account add agy agy-a` with closed input. The plan creates an ac
 
 If the owner wants to use another account, show the choices from account add. The owner can keep the current sign-in or run `legion account signin <id> --switch` in their terminal. The confirmation names any running tasks it finds. Signing out changes the sign-in for the Antigravity app and editor extensions too.
 
-The owner logs in using the printed `legion account signin agy-a` command. It shows the steps, waits for Enter and opens Antigravity with the account folder. Ask the owner to confirm the intended account. Legion checks sign-in when the window closes and prints what to do next if the check fails.
+Only the owner can log in. Use the printed `legion account signin agy-a` command to show the steps, wait for Enter and open Antigravity with the account folder. Ask the owner to confirm the intended account. Legion checks sign-in when the window closes and prints what to do next if the check fails.
 
 Use `legion account remove agy-a` to forget the registration. The account folder, installation and login stay in place.

@@ -68,7 +68,7 @@ interactive session then do not apply. See
 | Need | Role | Required | Without it |
 | --- | --- | --- | --- |
 | An executable that Legion starts as a child process: a bare name on `PATH`, or a path an account registers | Both | Yes | No. Every launch, install check, sign-in and plugin step runs a command. |
-| A variable or argument that selects the account's profile folder | Both | Variable with a plugin. [Argument](#a-folder-given-by-an-argument) for a local member | [One fixed profile](#one-fixed-profile) on this computer. |
+| A variable or argument that selects the account's profile folder | Both | Variable with a plugin. [Argument](#a-folder-given-by-an-argument) for a local member | The tool needs a profile selector. |
 | A unique command and, if used, a unique profile variable | Both | Yes | Install finds a tool by command. Launch clears the other tools' profile variables. |
 | An install check: a command that exits 0 without opening a window | Both | Yes | No. Install runs it to see that the tool works. A desktop app qualifies when its executable has such a command, for example `--version`. |
 | The started process lives as long as the session | Overseer | Yes | No. A start that hands off to another process and exits ends the Guardian receipt. |
@@ -116,9 +116,8 @@ exist. "Not supported" means the current design rules it out.
 
 Some tools take their profile folder from an argument and
 not from a variable. Such a tool declares `configArgument`, for example
-`--profile={folder}`, in place of `configEnv`. A tool with a dedicated
-profile declares exactly one of the two. A [fixed profile](#one-fixed-profile)
-can still omit both.
+`--profile={folder}`, in place of `configEnv`. Each tool declares exactly
+one of the two.
 
 Legion puts the argument in front of the account's own arguments in the one
 place that forms an account's command. Runs, quota checks, sign-in and
@@ -127,35 +126,14 @@ Legion substitutes the account's `configDir` as part of one argument,
 including when the path contains spaces. Host version checks use a
 scratch folder in the same option.
 
-- `plugin` is optional. Without it, members read the skills packed with
-  Legion through `member_skills`, as today with a fixed profile.
+- A member without a plugin receives the packaged member and tool skill
+  folders through `member_skills`. Name both `SKILL.md` files in the prompt
+  and grant read access. Status shows the Legion package version. The tool
+  stays out of the plugin catalog and has no account or knowledge plugin
+  lifecycle.
 - An overseer needs `plugin`, and `plugin`, Foundry, containers and SSH
   workers still need `configEnv`. Each is a later step for the tool that
   needs it first. It adds the argument where that part sets the variable.
-
-Once the remaining tool with [one fixed profile](#one-fixed-profile)
-declares the argument, the fixed profile and its special cases can be removed.
-
-### One fixed profile
-
-**Built**, until [a folder given by an argument](#a-folder-given-by-an-argument)
-replaces it. Declare `configEnv` and `plugin` together. A local member-only
-tool can omit both to use a fixed profile. A tool that shares one sign-in
-declares `sharedSignin` separately. **Not built**
-for such a tool: a plugin, leading a Guardian, containers and SSH workers.
-**Not supported:** Foundry, which needs `configEnv`.
-
-The separately installed tool uses the login's settings, history and
-limits. Legion sets no profile variable, keeps the calling home even for
-version checks and creates no profile directory. The recorded `configDir`
-identifies the account for dispatch and quota records. Removing the
-account leaves the tool and its login alone.
-
-The start call supplies `member_skills`, the member and tool directories
-packed with Legion. Name their `SKILL.md` files in the prompt and grant
-read access. Status shows the installed Legion version. The tool stays
-out of the plugin catalog. Install, update and uninstall have no account
-plugin or knowledge plugin to manage.
 
 ## Words
 
@@ -163,8 +141,8 @@ plugin or knowledge plugin to manage.
 | --- | --- |
 | Tool | The agent program Legion works through, whatever its form. |
 | Skill | The one folder in the plugin that describes a tool to Legion and to agents. |
-| Account | The owner's login in one tool, with a dedicated or fixed profile and one place where it runs. See [Accounts](#accounts). |
-| Profile | The account's folder. The tool finds it through `configEnv` or `configArgument`, or uses its fixed folder. |
+| Account | The owner's login in one tool, with a dedicated profile and one place where it runs. See [Accounts](#accounts). |
+| Profile | The account's folder. The tool finds it through `configEnv` or `configArgument`. |
 | Overseer | The interactive session that talks to the owner, plans and dispatches. |
 | Member | An unattended run that does one task in a private checkout and writes a report ([member boundary](members.md)). |
 | Guardian | A named overseer, with its own profile and handoff. Several can oversee one repository. A Guardian needs its own launch to change a roadmap or dispatch. |
@@ -332,7 +310,7 @@ Legion's reaction.
 
 | Capability | The skill declares | Legion, when it is there | Legion, when it is missing | Declared by |
 | --- | --- | --- | --- | --- |
-| Folder by argument | `configArgument` in `tool.json`, such as `"--profile={folder}"`, in place of `configEnv` | **Built.** Puts the argument in front of every command of the account. See [A folder given by an argument](#a-folder-given-by-an-argument) | **Built.** Sets the variable in `configEnv` if declared. A tool with a fixed profile can omit both | Antigravity CLI. The other three have `configEnv` |
+| Folder by argument | `configArgument` in `tool.json`, such as `"--profile={folder}"`, in place of `configEnv` | **Built.** Puts the argument in front of every command of the account. See [A folder given by an argument](#a-folder-given-by-an-argument) | **Built.** Sets the variable in `configEnv`. Every tool declares one of the two | Antigravity CLI. The other three have `configEnv` |
 | One sign-in for the computer | `sharedSignin: true` in `tool.json`, with optional `sharedSigninHint` | **Built.** Keeps one subscription account of the tool in each place and offers choices instead of a second one. See [Several accounts in one place](#several-accounts-in-one-place) | **Built.** Any number of accounts side by side, each with its own sign-in | Antigravity CLI |
 | Sign-out | `signoutArgs` in `tool.json`, the arguments of the tool's own sign-out | **Built.** For local accounts, `legion account signin <id> --switch` asks, signs out and goes on with the sign-in. See [Changing the account](#changing-the-account) | **Built.** `--switch` directs the owner to change the account inside the tool | Claude Code `["auth", "logout"]`, Codex `["logout"]`. Antigravity CLI `["logout"]`. Copilot CLI has only `/logout` inside its window |
 | Sign-in steps | `signinHint` in `tool.json`, a list of short steps | **Built.** Prints the steps before the tool's local window opens and waits for Enter when input is a terminal. See [Signing in](#signing-in) | **Built.** Opens the window at once | Antigravity CLI |
@@ -372,7 +350,7 @@ command.` The skill writes the whole text and Legion only shows it.
 
 ## Accounts
 
-An account is the owner's login in one tool. It has a dedicated or fixed
+An account is the owner's login in one tool. It has a dedicated
 profile and one place where it runs: this machine, a container or an SSH
 worker. A tool with dedicated profiles and separate sign-ins can have many
 accounts side by side, for example two logins on two subscriptions.
@@ -752,7 +730,7 @@ Shared checklist:
 - [ ] **Version** *(optional)*. Set `versionBanner` with `{version}` to
   check `command --version`; `versionCheckArgs` go before `--version`.
   Without a banner, install skips the version check.
-- [ ] **Profile folder.** Use `configEnv` with a plugin. For a local member
+- [ ] **Profile folder.** Declare exactly one selector. Use `configEnv` with a plugin. For a local member
   whose tool takes a folder by argument, replace `configEnv` and `plugin`
   in the example with `"configArgument": "--profile={folder}"`. Legion
   adds the option to the command. Leave it out of the skill scripts.
@@ -779,8 +757,7 @@ Shared checklist:
   offers the same choices as the command.
 - [ ] **Changing the account** *(optional)*. If the tool has a command to sign
   out, set `signoutArgs` to its arguments as a nonempty list. Legion uses the
-  account's normal profile for sign-out. A tool with a fixed profile must
-  declare `sharedSignin: true` to offer sign-out. For shared sign-ins, use
+  account's normal profile for sign-out. For shared sign-ins, use
   `sharedSigninHint` to explain manual sign-out where it is needed.
   See [Changing the account](#changing-the-account).
 - [ ] **Sign-in.** Set `signinArgs` and `loginFiles`. Leave `loginFiles`
