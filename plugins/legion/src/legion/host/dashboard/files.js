@@ -70,31 +70,97 @@ function fileListPreview(preview, row, id, heading) {
     heading.textContent = file.name;
     showFile(file, preview);
   }
-  if (letter && row.keep && canAnswer && !(folded && file)) letterKeepRow(preview, state, row.keep);
-  if (letter && !row.tags?.includes("done")) {
-    element("p", preview, "To answer or give it, open Inbox in the Legion menu.", "letter-foot");
-  }
+  if (letter && !(folded && file)) letterActions(preview, state, row);
   if (!folded) measureFileHeading(preview, heading);
 }
 
-function letterKeepRow(preview, state, keep) {
+function letterActions(preview, state, row) {
   const box = element("div", preview, null, "letter-acts");
-  const row = button(box, "keep:" + state.id, null, event => {
-    if (event?.detail > 1 || state.saving) return;
-    if (!keep.saved) {
-      saveLetter(state);
-      return;
+  const busy = Boolean(state.saving || state.changing);
+  const control = (parent, id, label, run, cls) => {
+    const node = button(parent, id, label, event => {
+      if (!(event?.detail > 1) && !state.saving && !state.changing) run();
+    }, cls);
+    node.disabled = busy;
+    return node;
+  };
+  const line = (id, icon, label, note, run, cls = "") => {
+    const node = control(box, id, null, run, "save-row " + cls);
+    node.append($("#kind-" + icon).content.cloneNode(true));
+    const words = element("span", node);
+    element("b", words, label);
+    if (note) element("small", words, note);
+    return node;
+  };
+  if (state.letterResult) {
+    const {text, refused} = state.letterResult;
+    element("p", box, text, "act-result" + (refused ? " refused" : "")).setAttribute("role", "status");
+  }
+  const keep = row.keep;
+  if (keep && (canAnswer || keep.saved)) {
+    const node = line("keep:" + state.id, "artifacts", keep.saved ? "Open the artifact" : "Save as artifact",
+      keep.saved ? "Saved " + keep.where + "." : "Stays " + keep.where + " when this letter goes away.", () => {
+        if (!keep.saved) return saveLetter(state);
+        const shelf = keep.address.slice(0, keep.address.lastIndexOf("/"));
+        const id = "pack:" + keep.address;
+        choose((shelf.startsWith("guardian:") ? "" : "project:") + shelf, {id, source:id});
+      }, keep.saved ? "kept" : "");
+    if (keep.saved) element("span", node, "›", "save-go").setAttribute("aria-hidden", "true");
+  }
+  if (!canAnswer) {
+    state.letterQuestion = null;
+    element("p", box, "This token may only read. To allow more, open Authorization in Legion and switch answer on.", "letter-foot");
+    return;
+  }
+  if (!row.revision) return;
+  if (state.letterQuestion?.revision !== row.revision) state.letterQuestion = null;
+  const ask = (kind, focus) => {
+    state.letterQuestion = kind && {kind, revision:row.revision};
+    state.letterResult = null;
+    drawDetail();
+    const node = find(focus);
+    node?.closest(".act-ask")?.scrollIntoView({block:"nearest"});
+    restoreFocus(node);
+  };
+  const send = (action, guardian) => changeDashboardLetter(state, {id:state.id.slice("letter:".length), revision:row.revision, action, guardian});
+  const group = (label, cls = "") => {
+    const node = element("div", box, null, "act-ask " + cls);
+    node.setAttribute("role", "group");
+    node.setAttribute("aria-label", label);
+    return node;
+  };
+  const guardians = data.guardians.filter(guardian => guardian.id !== row.guardian && !guardianRepairs?.ids?.includes(guardian.id));
+  if (row.state !== "done" && guardians.length) {
+    const open = state.letterQuestion?.kind === "give";
+    const give = line("letter-give", "give", "Give it to a Guardian", row.takenBy ? row.takenBy + " has it in work now." : "Choose who gets it.",
+      () => open ? ask(null, "letter-give") : ask("give", "letter-give:" + guardians[0].id), "quiet act-give");
+    give.setAttribute("aria-expanded", String(open));
+    if (open) {
+      const list = group("Give it to a Guardian");
+      for (const guardian of guardians) control(list, "letter-give:" + guardian.id, guardian.name, () => send("give", guardian.id), "who");
     }
-    const shelf = keep.address.slice(0, keep.address.lastIndexOf("/"));
-    const id = "pack:" + keep.address;
-    choose((shelf.startsWith("guardian:") ? "" : "project:") + shelf, {id, source:id});
-  }, "save-row" + (keep.saved ? " kept" : ""));
-  row.disabled = Boolean(state.saving);
-  row.append($("#kind-artifacts").content.cloneNode(true));
-  const words = element("span", row);
-  element("b", words, keep.saved ? "Open the artifact" : "Save as artifact");
-  element("small", words, keep.saved ? "Saved " + keep.where + "." : "Stays " + keep.where + " when this letter goes away.");
-  if (keep.saved) element("span", row, "›", "save-go").setAttribute("aria-hidden", "true");
+  }
+  if (row.state === "taken") line("letter-put-back", "putback", "Put it back", "It waits again until someone takes it.", () => send("put_back"), "quiet act-back");
+  if (state.letterQuestion?.kind !== "delete") {
+    line("letter-delete", "delete", "Delete this letter", "", () => ask("delete", "letter-keep-it"), "quiet act-delete");
+    return;
+  }
+  const question = group("Delete?", "danger-ask");
+  element("b", question, "Delete this letter?");
+  if (row.takenBy) element("p", question, row.takenBy + " has this letter in work. Deleting it does not stop " + row.takenBy + ".");
+  const files = row.files?.length || 0;
+  element("p", question, (files ? (files === 1 ? "Its file goes" : "Its " + files + " files go") + " too. " : "") +
+    (keep?.saved ? "The artifact stays. " : "") + "This cannot be undone.");
+  const choices = element("div", question, null, "choices");
+  control(choices, "letter-delete-final", "Delete", () => send("delete"), "final");
+  control(choices, "letter-keep-it", "Keep it", () => ask(null, "letter-delete"), "keep");
+  question.addEventListener("keydown", event => {
+    if (event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      ask(null, "letter-delete");
+    }
+  });
 }
 
 const fileReadProblem = "{fileReadProblem}";
@@ -366,15 +432,21 @@ function replaceFile(file, answer, node) {
 }
 
 function letterOpening(page, address) {
-  const found = fileOpening(page, address);
-  const row = found.row || (address.inboxRow && data.letters?.some(letter => "letter:" + letter.id === address.id) && address.inboxRow);
-  if (!row || found.waiting) return found;
+  const row = page.rows?.find(row => row.id === address.id) || (address.inboxRow && data.letters?.some(letter => "letter:" + letter.id === address.id) && address.inboxRow);
+  if (!row || page.read_failed) return {row, waiting:page.read_failed, unavailable:true};
+  if (address.letterRevision !== row.revision) {
+    address.letterRevision = row.revision;
+    address.letterQuestion = null;
+    address.reading = null;
+    address.opened = null;
+  }
   if (!address.reading) {
-    address.reading = readLetter(address.id.slice("letter:".length)).then(opened => {
-      if (addresses[0] !== address) return;
+    const reading = readLetter(address.id.slice("letter:".length)).then(opened => {
+      if (addresses[0] !== address || address.reading !== reading) return;
       address.opened = opened;
       drawDetail();
     });
+    address.reading = reading;
   }
   const opened = address.opened;
   if (opened?.gone) return {row, unavailable:true};

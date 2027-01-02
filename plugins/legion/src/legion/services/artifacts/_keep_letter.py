@@ -7,7 +7,12 @@ from legion.core import _files
 from legion.core._home import repo_key
 from legion.core._strategy_models import TITLE_LIMIT
 from legion.services.artifacts._packs import Packs
-from legion.services.post.letters import Envelope, Letter, PostError, one_line
+from legion.services.post.letters import (
+    Envelope,
+    Letter,
+    PostError,
+    one_line,
+)
 
 
 def letter_home(letter: Envelope) -> str | None:
@@ -27,6 +32,8 @@ def keep_letter(
     name_of: Callable[[str], str],
     save_part: Callable[[str, Path], None],
     read_again: Callable[[], Letter],
+    *,
+    authorize: Callable[[], None] | None = None,
 ) -> dict[str, object]:
     manifest, envelope = letter.manifest, letter.envelope
     first_file = manifest.parts[0].display_name
@@ -45,5 +52,7 @@ def keep_letter(
     def confirm() -> None:
         if letter_home(read_again().envelope) != letter_home(envelope):
             raise PostError("Nothing is at this address.", code="missing")
+        if authorize is not None:
+            authorize()
 
     return {"pack": packs.create_with_files(letter_pack_id(envelope), title, description, files, confirm)}

@@ -90,13 +90,22 @@ def _last_used(token: TokenView, *, detail: bool = False) -> Cell:
     return Cell(label, role="low")
 
 
-def _rights[T](right: TokenRight, toggle: Callable[[], T], *, describe_read: bool = False) -> ActionGroup[T]:
+def _rights[T](right: TokenRight, toggle: Callable[[], T]) -> ActionGroup[T]:
     label = Cell(parts=[Cell("✓", role="done"), Cell(" read")])
-    description = [Cell("See the dashboard and read your letters. Every token may do this", role="muted")] if describe_read else []
+    description = [Cell("See the dashboard and read all letters. Every token may do this", role="muted")]
     mark = Cell("✓", role="done") if right == "read and answer" else Cell("–", role="muted")
     answer = Cell(parts=[mark, Cell(" answer")])
     return ActionGroup(
-        [Action("read", label, None, description), Action("answer", answer, toggle, [Cell("Answer questions in your name", role="muted")], enter="Switch")],
+        [
+            Action("read", label, None, description),
+            Action(
+                "answer",
+                answer,
+                toggle,
+                [Cell("Act in your name: answer questions, give, put back and delete letters, save them as artifacts and pin artifacts", role="muted")],
+                enter="Switch",
+            ),
+        ],
         "What it may do",
     )
 
@@ -146,7 +155,7 @@ class AuthorizationPage:
             ActionGroup(rows, columns=["Name", "May", "Created", "Last used"], empty="No tokens yet. Only this computer can open the dashboard."),
             ActionGroup([Action("new", Cell("New token"), self._new, enter="Open")], "Actions"),
         ]
-        view = View([title, Lines([*intro, "", "  Who may open the dashboard from another device."])])
+        view = View([title, Lines([*intro, "", "  Read only looks. Answer acts in your name, also on letters and artifacts."])])
         return Page(view, groups, color=self.color)
 
     def _new(self) -> TokenNotice | None:
@@ -167,7 +176,7 @@ class AuthorizationPage:
                         )
                     ]
                 ),
-                _rights(right, partial(str, "answer"), describe_read=True),
+                _rights(right, partial(str, "answer")),
                 ActionGroup([Action("create", Cell("Create"), partial(str, "create"), enter="Create")], "Actions"),
             ]
             action = Page(view, groups, color=self.color).choose(first=False, selected=selected)

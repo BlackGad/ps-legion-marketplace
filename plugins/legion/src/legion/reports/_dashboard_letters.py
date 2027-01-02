@@ -1,6 +1,7 @@
 from datetime import UTC, datetime
 
 from legion.console._list_filter import ListFilter
+from legion.reports._inbox_view import guardian_name
 from legion.services.dashboard._models import Dashboard
 from legion.services.post.letters import InboxRow
 
@@ -41,6 +42,10 @@ def letter_rows(data: Dashboard, letters: list[InboxRow]) -> dict:
                 "value": reason or {"new": "Waiting", "taken": "In work", "done": "Finished"}[letter.state],
                 "date": date,
                 "received": f"{written}, {received:%H:%M}",
+                "revision": letter.revision,
+                "state": letter.state,
+                "guardian": letter.destination.guardian,
+                "takenBy": guardian_name(letter.taken_guardian, names) if letter.state == "taken" else "",
             }
         )
     filters = [ListFilter("all", "All", len(rows))]

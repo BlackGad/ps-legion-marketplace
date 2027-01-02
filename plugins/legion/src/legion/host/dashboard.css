@@ -1034,12 +1034,32 @@ main :is(.list-larger,.file-download):active { color:var(--hint) }
 main .all-letters { display:block; width:auto; margin:6px 0 26px; padding:6px 0; color:var(--hint) }
 .letter-foot { margin-top:22px!important; color:var(--quiet); font-size:13px }
 .letter-acts { margin-top:18px }
+.letter-acts .save-row + .save-row { margin-top:2px }
 main .save-row { display:flex; align-items:center; gap:8px; width:100%; margin:0; padding:10px 0; min-height:44px; color:var(--hint); text-align:left }
 .save-row svg { width:20px; height:20px; flex:none; stroke:currentColor; fill:none; stroke-linecap:round; stroke-linejoin:round }
 .save-row > span:not(.save-go) { flex:1; min-width:0 }
 .save-row b, .save-row small { display:block }
 .save-row b { font-weight:600 }
 .save-row small { margin-top:2px; color:var(--muted); font-size:13px; font-weight:400 }
+.save-row svg:not(.kd) { stroke-width:1.2 }
+main .save-row.quiet { color:var(--detail) }
+.save-row.quiet svg { color:var(--muted) }
+:is(main .save-row.act-delete,.save-row.act-delete svg) { color:var(--danger) }
+main .act-result { margin:0 0 8px; color:var(--done) }
+main .act-result.refused { color:var(--owner) }
+.act-ask { margin:6px 0 8px; padding:2px 0 2px 14px; border-left:2px solid var(--line) }
+.act-ask p { margin:4px 0 0; color:var(--detail) }
+.act-ask b { font-weight:600 }
+.act-ask.danger-ask { border-left-color:var(--danger) }
+.danger-ask > b { color:var(--danger) }
+.act-ask .choices { display:flex; flex-wrap:wrap; gap:8px; margin-top:12px }
+main .act-ask .choices button { width:auto; margin:0; min-height:40px; padding:6px 18px; border:1px solid var(--line); border-radius:8px; color:var(--text) }
+main .act-ask .choices .final { color:var(--danger); border-color:var(--danger); font-weight:600 }
+@media (hover:hover) {
+  main .act-ask .choices .final:hover { background:color-mix(in srgb,var(--danger) 14%,transparent) }
+}
+main .act-ask .who { display:block; width:100%; margin:0; padding:9px 8px; min-height:40px; color:var(--guardian) }
+main .letter-acts button:disabled { opacity:.55; cursor:default }
 main .save-row.kept { color:var(--done) }
 .save-go { font-size:18px }
 .large-view .letter-acts { display:none }
@@ -1048,6 +1068,8 @@ main .file-download { display:flex; align-items:center; align-self:flex-start; g
 @media (max-width:700px) {
   main :is(.all-letters,.file-download) { min-height:44px }
   main .file-preview .file-button { min-height:48px }
+  main .act-ask :is(.choices button,.who) { min-height:48px }
+  main .act-ask .choices button { flex:1; text-align:center }
 }
 .large-view .file-content:has(iframe) { display:flex; flex-direction:column }
 .large-view .file-content iframe { flex:1; min-height:0 }

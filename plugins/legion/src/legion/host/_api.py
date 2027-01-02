@@ -134,7 +134,7 @@ Repeat the same call later after 429, 500, 503, 507 or a lost connection. After 
 """
 
 _TAGS = [
-    {"name": "Dashboard", "description": "Reads what Legion knows and sends answers. Key: a dashboard token."},
+    {"name": "Dashboard", "description": "Reads what Legion knows. With the answer right it can also send answers, change letters and pin artifacts. Key: a dashboard token."},
     {"name": "Your program", "description": "Letters in and messages out for a program of your own. Key: the program key. Calls are real: connect a separate test channel to try them."},
 ]
 
@@ -420,15 +420,12 @@ BOX = _dashboard(
 _TOO_LONG = {413: "`too_large`: The body is over 64 KiB. Send only the fields that this address describes."}
 PIN = _dashboard(
     "Put a star on an artifact",
-    "Sets or removes the star. **For the page only:** the page on the Legion computer sends its own private key. "
-    "A dashboard token cannot call this, so Swagger has no Try it out here." + _NEEDS_ORIGIN,
+    "Sets or removes the star. The token needs the right to read and answer." + _NEEDS_ORIGIN,
     {
         204: _empty("Saved. Repeating it is fine."),
-        **_errors({400: ("invalid",), 403: ("forbidden",), 404: ("missing",), 409: ("conflict",), 413: ("too_large",)}, _TOO_LONG, {"too_large": "The body is too long."}),
+        **_errors(_TOKEN_ERRORS | {400: ("invalid",), 404: ("missing",), 409: ("conflict",), 413: ("too_large",)}, _TOO_LONG, {"too_large": "The body is too long."}),
     },
-    token=False,
     requestBody={"description": "Which artifact, and whether it has the star, as JSON."},
-    **{"x-legion-page-only": True},
 )
 ANSWER = _dashboard(
     "Answer a question",
@@ -465,6 +462,22 @@ KEEP = _dashboard(
     requestBody={"description": "The ID of the letter to save, as JSON."},
 )
 KEEP_BODY = _sent({"id": models.SAMPLE_LETTER["id"]})
+LETTER_CHANGE = _dashboard(
+    "Give, put back or delete a letter",
+    "Changes one letter in the owner's name. Get its ID and revision from display.letters.rows in the Letters view. "
+    "Give needs a Guardian ID, Put back needs a letter in work, and Delete removes the letter and its files. "
+    "The token needs the right to read and answer." + _NEEDS_ORIGIN,
+    {
+        200: _json("What was done.", {"detail": "Deleted"}, models.LetterChangeResult),
+        **_errors(
+            _TOKEN_ERRORS | {400: ("invalid",), 404: ("missing",), 409: ("conflict",), 413: ("too_large",)},
+            _TOO_LONG | {409: "`conflict`: The revision is stale or the action does not fit the letter's state. Nothing was changed."},
+            {"missing": "This letter is already deleted.", "conflict": "This letter is finished. Nothing was changed."},
+        ),
+    },
+    requestBody={"description": "Which letter, what you saw, and what to do, as JSON."},
+)
+LETTER_CHANGE_BODY = _sent({"id": models.SAMPLE_LETTER["id"], "revision": "0123456789abcdef", "action": "delete"})
 PIN_BODY = _sent({"place": models.SAMPLE_ARTIFACT, "pinned": True})
 ANSWER_BODY = _sent({"need": models.SAMPLE_NEED["id"], "answer": 0, "confirmed": models.SAMPLE_TIME})
 

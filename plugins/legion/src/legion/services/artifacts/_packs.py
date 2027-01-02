@@ -441,12 +441,14 @@ class Packs:
                     delete_entry(self.folder, stage)
             return self._pack(folder, index, _entries(folder))
 
-    def change(self, identifier: str, **fields: object) -> dict[str, object]:
+    def change(self, identifier: str, *, confirm: Callable[[], None] | None = None, **fields: object) -> dict[str, object]:
         with self._changing():
             folder = self._path(identifier)
             entries = _entries(folder)
             index, original = self._index(folder, entries, changing=True)
             updated = self._updated(index.model_dump(), fields)
+            if confirm is not None:
+                confirm()
             return self._save(folder, updated, entries, fields, changed=updated != index, original=original)
 
     def _updated(self, values: dict[str, object], fields: dict[str, object]) -> _Index:
