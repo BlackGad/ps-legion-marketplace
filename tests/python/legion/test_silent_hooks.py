@@ -51,16 +51,9 @@ def guardian_answers(home: Path) -> list[str]:
             return [
                 answer(await client.call_tool("overseer")),
                 answer(await client.call_tool("context")),
-                answer(await client.call_tool("overseer", {"session": call_id(home), "title": "Named"})),
             ]
 
     return anyio.run(exercise)
-
-
-def call_id(home: Path) -> str:
-    launch = read_guardian_launch(home, IDENTIFIER)
-    assert launch is not None
-    return launch.call_id
 
 
 @pytest.mark.parametrize(

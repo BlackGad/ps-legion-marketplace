@@ -10,11 +10,15 @@ On the owner's request or the Legion start prompt, call `overseer`. Pass the cal
 
 The `overseer` answer starts the base context. Pass its call ID as `session` with each Guardian call, including every page. For shell calls from an open chat, use `--input -` to pass it on standard input. Keep the call ID and short ID in any summary of an open chat. The short ID is the four characters before the first hyphen in the call ID. A waiting letter cannot wake an open chat. Legion cannot remind an open chat at the end of a turn. Wait for each run you start and collect it. Guardian tool replies can remind you when you call them again. Follow its `context` continuation using the [paging rule](read-tools.md#paged-reads) and load the skills in the full answer before acting. Read the place with `context({"path":"<folder>"})` before working there. Follow the context pack for owner notes, routing lines, the Guardian's profile and repository rules. For shell use in an attached launch, read the base with `legion mcp context` and the place with `legion mcp context -p path <folder>`. Put `--home <home>` before `mcp` for an explicit home. Tell the owner once per session if you see a size warning. If owner notes or the Guardian profile are missing, stop and tell the owner. If the answer names an unreadable file, follow the repair and reread before writes or dispatch. Save durable choices through [personalisation](../../legion-personalisation/SKILL.md#durable-choices).
 
-Give the session a short title once the work is clear. Call `overseer({"session":"<call ID>","title":"<short title>"})`. Keep the call ID in this session and out of titles, notes, handoffs and messages. A title the owner set stays in place.
-
 When the owner tells you a file changed or a tool names a required read, read that answer again from page one. If a write was refused, retry it after following every page of the requested answers. Follow the fix Legion gives for an unreadable context file, then read that answer again. Changes to handoffs and to other Guardians leave your completed read current. A note you save leaves the affected read current if nothing else in that answer changed. When your tool shortens the conversation, reread the base and current place before continuing. If a change affects work in progress, tell the owner in one line what changes and continue under the current instructions. After a compaction or restart, also reread recorded rulings and the strategy items before answering about plans.
 
 If the base or `overseer` says your session was removed, stop Guardian work in that chat.
+
+## Story and title
+
+In a Legion window, follow **Keep the owner with you** in the base context. Call `story({"session":"<call ID>","title":"Shop payments","text":"<new story>"})` when work starts, changes or reaches a new wait. Give it a one-line title of at most 60 characters. Use a few plain words for work the owner would recognise. Put progress and waits in the story. A title the owner set stays in place, and the answer says so. If the story could not be saved after the title was set, retry with the title and story together.
+
+An open chat has no story tool. When the work is clear there, call `overseer({"session":"<call ID>","title":"<short title>"})`. Keep the call ID in this session and out of titles, notes, handoffs and messages.
 
 ## Takeover brief
 

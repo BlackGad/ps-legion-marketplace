@@ -71,11 +71,11 @@ class DashboardHome:
         self.age(session.id, newest.id, minutes)
         return session
 
-    def launch(self, guardian: str, title: str, *projects: Path, minutes: float = 0, pid: int | None = None, account: str = "claude-a") -> GuardianLaunch:
+    def launch(self, guardian: str, title: str, *projects: Path, minutes: float = 0, pid: int | None = None, account: str = "claude-a", by_owner: bool = True) -> GuardianLaunch:
         # A conversation whose launcher is this test, or a given process.
         store = self.stores.sessions
         session = store.create_session(guardian, "claude", account, self.root)
-        store.rename_session(session.id, title)
+        store.rename_session(session.id, title, by_owner=by_owner)
         conversation = session.conversations[0]
         launch = GuardianLaunch("claude", account, conversation.id, guardian, self.root.resolve(), session_id=session.id, conversation_id=conversation.id)
         publish_launch(self.home, launch)
