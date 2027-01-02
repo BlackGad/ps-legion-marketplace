@@ -14,11 +14,7 @@
 
 Your AI coding agent is fast until it hits a limit, forgets the plan or approves its own mistakes. Legion turns it into a team that works on its own: an **overseer** keeps the plan and the record, **members** do the tasks, and you step in for the decisions that are yours. Start with one account. Add another for extra capacity or a different provider's perspective.
 
-[Try Legion](#quick-start)
-
-**Built for professionals.** If you are an experienced developer, Legion multiplies you. It is not a factory that builds projects for you: you keep the ideas, the direction and the architecture, and Legion does the mechanical work. Without your experience, quality drifts no matter how many agents run.
-
-![Before: one session stops at its usage limit while two other subscriptions sit idle. After: the overseer joins all of them and passes a handoff forward.](docs/images/d0-problem.png)
+**Built for professionals.** If you are an experienced developer, Legion lets you get more done at once. It is not a factory that builds projects for you: you keep the ideas, the direction and the architecture, and Legion does the mechanical work. Without your experience, quality drifts no matter how many agents run.
 
 ## Why I built Legion
 
@@ -27,6 +23,27 @@ I develop with several AI subscriptions at once, from different providers. Each 
 Long sessions also forget. A context compaction or a restart, and the plan, the decisions and who was doing what were gone. One agent doing everything was slow, and it reviewed its own work; when a different provider reviewed it, it caught more. Running several agents by hand fixed the speed but meant juggling terminals, worktrees and branches until I lost track. I wanted to step away from the desk and still steer from my phone. And the lessons I learned on one project were lost by the next.
 
 I did not want a machine that writes software instead of me. So I built one overseer to do the part I kept doing badly. It keeps the plan and the record, hands each task to an account with room, has another provider review the result when one is available, asks me only the real decisions, and carries lessons to the next project.
+
+## Quick start
+
+Windows (PowerShell):
+
+```powershell
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/BlackGad/ps-legion-marketplace/main/install.ps1)))
+```
+
+macOS and Linux:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/BlackGad/ps-legion-marketplace/main/install.sh | sh
+```
+
+The installer shows its plan and asks before it changes anything. If your terminal cannot find `legion`, open a new one. Then:
+
+1. Add an account with `claude`, `codex` or `copilot`, for example `legion account add codex codex-a`. Approve the setup and run the sign-in command it prints.
+2. In your project folder, run `legion`. Choose **New session**, pick or create a Guardian, choose the account if asked, and say what you want done.
+
+Later, pick a recent session to reopen it. To add another account, ask your Guardian: "Add a Codex account called `codex-b`." `legion status` shows what is set up, and `legion update` keeps Legion current. [Commands, update and uninstall](docs/reference.md)
 
 ## What Legion gives you
 
@@ -38,9 +55,7 @@ The overseer is a role, played for you by a **Guardian**: a lasting identity wit
 
 ### Work keeps moving across subscriptions
 
-Your Guardian runs on Claude Code, Codex CLI or Copilot CLI; Antigravity CLI can join as a local member. An **account** is a subscription you signed in to. The overseer balances tasks between accounts by fit, room left and cost, and can send the next task to another eligible one. To move your own session, choose **Continue on another account**. On this computer an account stays an ordinary tool you can [run directly](docs/reference.md#run-an-accounts-tool-directly).
-
-![The overseer sends a task to Codex, the subscription with the most room left, while Claude Code and Copilot have less room left.](docs/images/d2-balance.png)
+Your Guardian runs on Claude Code, Codex CLI or Copilot CLI; Antigravity CLI can join as a local member. An **account** is a subscription you signed in to. The overseer spreads tasks across your accounts by fit, quota left and cost. When one runs low, the next task can go to another. To move your own session, choose **Continue on another account**. On this computer an account stays an ordinary tool you can [run directly](docs/reference.md#run-an-accounts-tool-directly).
 
 ### Choose where each member works
 
@@ -50,7 +65,9 @@ You choose a place for each account:
 - **In a container**, fresh for each task, with its own checkout. You can [prepare an environment](docs/reference.md#named-container-base) for special tools.
 - **On another computer**, which Legion calls a **worker**: a Windows PC, a Linux PC or a Mac.
 
-The place also decides how much a member can touch. [You choose how much to trust](#security)
+For a worker, run `legion remote setup build-box` on your computer, then the printed command as administrator on the worker. Back on your computer, accept the SSH fingerprint only if it matches. Ask your Guardian to add a Codex account on build-box, review the plan and sign in yourself. Guides: [Windows](docs/remote-windows.md), [Linux](docs/remote-linux.md), [macOS](docs/remote-macos.md).
+
+Where a member runs also decides what it can reach: see [Security](#security).
 
 ### The overseer remembers
 
@@ -64,11 +81,11 @@ A fresh session reviews changes before they land. By default the overseer prefer
 
 ### You decide what matters
 
-You and the overseer agree on the goal and the plan; then it keeps going until the milestone is done. It brings you the real decisions: a choice of direction, a cost, a risk worth a yes. Finished work lands as a pull request you merge or straight onto your branch, as you choose.
+You and the overseer agree on the goal and the plan; then it works through the milestone and pauses when it is blocked or needs a real decision from you: a choice of direction, a cost, a risk worth a yes. Finished work lands as a pull request you merge or straight onto your branch.
 
 ### See where everything stands
 
-Open the dashboard in your browser:
+Open it in your browser:
 
 ```sh
 legion dashboard
@@ -118,7 +135,7 @@ Your Guardian turns what you want into goals, milestones and tasks.
 
 ### Steer from your phone
 
-This is optional: open the dashboard in your phone's browser, chat with a Guardian, or both. Your computer stays on with Legion running.
+Optional: open the dashboard in your phone's browser, chat with a Guardian, or both. Your computer stays on with Legion running.
 
 <img src="docs/images/dashboard-phone.png" alt="The dashboard on two phones. 1: the questions that need you, on top of the first screen. 2: the Guardian's story on the project page." width="846">
 
@@ -127,17 +144,22 @@ This is optional: open the dashboard in your phone's browser, chat with a Guardi
 
 #### Open the dashboard on your phone
 
-Legion listens on your computer only, so you bring a private HTTPS way in; Tailscale is one example. Anyone who can reach the address sees only the sign-in page; anyone who holds a token can read everything on the dashboard, your letters included.
+Legion listens on your computer only, so you bring a private HTTPS way in; Tailscale is one example. At `/dashboard`, anyone who can reach your address sees only the sign-in page; anyone who holds a token can read everything on the dashboard, your letters included.
 
-1. **Fix the port.** In `legion`, open **Options** → **Service** → **Port** and enter a free one, such as `8765`.
-2. **Open the way in.** Your computer's full name will appear in public certificate logs. Install Tailscale on both devices, sign in, and enable MagicDNS and HTTPS Certificates on the **DNS** page of its admin console. Check `tailscale serve status` first. If port 443 is free, run `tailscale serve --bg 8765`. It prints your address, `https://<your-computer>.<your-network>.ts.net`, open to your Tailscale network and to people you share this computer with. It stays on after a restart; `tailscale serve --https=443 off` ends it. [Tailscale Serve](https://tailscale.com/kb/1312/serve)
-3. **Make a token.** Open **Authorization** → **New token** and name it after the phone. It can read; switch on **answer** to also send prepared answers in your name. Copy it while it is shown and keep it in your password manager.
-4. **Sign in** within ten minutes. On the phone, open your address with `/dashboard`, paste the token and select **Sign in**. Too late? Open the token in **Authorization** and choose **Change the token**. The sign-in lasts until you close the tab.
+<details>
+<summary><b>Five steps to your dashboard on your phone, and what to do if you lose it</b></summary>
+
+1. **Fix the port.** In `legion`, open **Options** → **Service** → **Port** and enter a free one, such as `8765`. The service restarts on it; one you started by hand needs your restart.
+2. **Open the way in.** Your computer's full name will appear in public certificate logs. Install Tailscale on both devices, sign in, and enable MagicDNS and HTTPS Certificates on the **DNS** page of its admin console. Check `tailscale serve status` first. Then run `tailscale serve --bg 8765`; if port 443 is busy, add `--https=8443` and use 8443 in the address and to turn it off. It prints your address, `https://<your-computer>.<your-network>.ts.net`, open to your Tailscale network and to people you share this computer with. It stays on after a restart; `tailscale serve --https=443 off` ends it. [Tailscale Serve](https://tailscale.com/kb/1312/serve)
+3. **Make a token.** On `legion`'s start page, open **Authorization** → **New token** and name it after the phone. It can read; switch on **answer** to also send prepared answers in your name. Copy it while it is shown and keep it in your password manager.
+4. **Sign in** within ten minutes. On the phone, open your address with `/dashboard`, paste the token and select **Sign in**. Too late? Open the token in **Authorization** and choose **Change the token**. The sign-in lasts until you close the tab; after that, paste the token again.
 5. **Save the address** under **Options** → **Service** → **Address for other devices**, and `/dashboard` in Telegram sends you the link.
 
 **Lost the phone?** Open its token under **Authorization**, choose **Revoke** and type `yes`. An open page loses access at its next refresh; an offline one still shows what it had loaded. Use one token for each device.
 
 Using another tunnel or your own proxy? First read [Open the dashboard on another device](docs/reference.md#open-the-dashboard-on-another-device).
+
+</details>
 
 #### Ask in the chat
 
@@ -152,36 +174,11 @@ Telegram also takes commands, each sent on its own. Legion answers these four it
 | `/inbox` | The letters that need you, or **No letters need you** |
 | `/dashboard` | Your saved dashboard link, or where to set it |
 
-`/dashboard` is in the bot's menu from the start; add the others on the channel's page. There you can also add a command that sends prepared text to the topic.
+`/dashboard` is in the bot's menu from the start; on the channel's page, add the others or your own that send prepared text to the topic.
 
 ### Lessons that carry over
 
 The overseer works the way I learned to work: a tidy repository, docs kept in step with the code, a proper finish to every milestone. Turn on [shared knowledge](docs/reference.md#knowledge-baseline) and it also carries lessons from one project to the next.
-
-## Quick start
-
-Windows (PowerShell):
-
-```powershell
-& ([scriptblock]::Create((irm https://raw.githubusercontent.com/BlackGad/ps-legion-marketplace/main/install.ps1)))
-```
-
-macOS and Linux:
-
-```sh
-curl -fsSL https://raw.githubusercontent.com/BlackGad/ps-legion-marketplace/main/install.sh | sh
-```
-
-The installer shows its plan and asks before it changes anything. If your terminal cannot find `legion`, open a new one. Then:
-
-1. Add an account with `claude`, `codex` or `copilot`, for example `legion account add codex codex-a`. Approve the setup and run the sign-in command it prints.
-2. In your project folder, run `legion`. Choose **New session**, pick or create a Guardian, choose the account if asked, and say what you want done.
-
-Later, pick a recent session to reopen it. To add another account, ask your Guardian: "Add a Codex account called `codex-b`." `legion status` shows what is set up, and `legion update` keeps Legion current. [Commands, update and uninstall](docs/reference.md)
-
-### Optional: another computer as a worker
-
-On the computer running Legion, run `legion remote setup build-box`. Run the line it prints as administrator on the worker, and check the SSH fingerprint when asked. Then ask your Guardian to add a Codex account on build-box, review the plan and run the sign-in command yourself. Guides: [Windows](docs/remote-windows.md), [Linux](docs/remote-linux.md), [macOS](docs/remote-macos.md).
 
 ## Working with Legion: hints from real use
 
@@ -203,11 +200,11 @@ Next on the road:
 
 ## Security
 
-An agent that runs commands can break things, even when it means well. You choose how much risk fits, from the most separate to the most free:
+An agent that runs commands can break things, even when it means well. You choose how far each member stays from your own files, starting with the farthest:
 
 1. **A computer of its own.** Members work on your other machine, under their own login. They get a copy of the project and can reach whatever that login permits.
 2. **A container on your computer.** The member runs without special rights and sees its own checkout; the rest of your files stay outside. Tasks on one account share its sign-in folder. It can reach the internet.
-3. **On your computer, Limited.** The coding tool keeps the member to writing in its checkout and a few folders. It helps against accidents. How strict it is depends on the tool and system, and it is no wall against code you do not trust.
+3. **On your computer, Limited.** The coding tool lets the member write only in its checkout and a few folders. It helps against accidents. How strict it is depends on the tool and system, and it is no wall against code you do not trust.
 4. **On your computer, Full access.** The member runs with your permissions. Staying in its checkout is only an instruction.
 
 On first setup in a terminal, Legion offers Full access by default; change it under **Options** → **Local members** → **Access**. [How the places differ](docs/reference.md#member-placement)
