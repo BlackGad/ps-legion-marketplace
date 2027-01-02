@@ -381,6 +381,10 @@ def test_a_name_may_be_a_path_and_folders_exist_through_their_files(project: Pro
         ("drawings/../new.txt", ""),
         ("/new.txt", ""),
         ("drawings\\new.txt", ""),
+        ("a\u202etxt.exe", ""),
+        ("new\u200b.txt", ""),
+        ("new\u2028.txt", ""),
+        ("drawings\u200b/new.txt", ""),
     ],
 )
 def test_a_path_that_cannot_be_used_is_refused_and_makes_nothing(project: Project, name: str, error: str) -> None:
