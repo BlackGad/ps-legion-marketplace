@@ -1,16 +1,17 @@
 // Page list, its width and the phone bar.
 function pageName(parent, name, counts) {
   parent.setAttribute("aria-label", [name, ...counts.map(([, , hint]) => hint)].join(", "));
-  element("span", parent, name, "nav-name").title = name;
+  const label = element("span", parent, name, "nav-name");
+  label.title = name;
   for (const [text, style, hint] of counts) element("small", parent, text, style).title = hint || "";
+  return label;
 }
 
 function navigation(list, group) {
   const id = groupId(group), items = workFor(group), amountWaiting = waiting(group);
   const n = items.filter(item => !item.session && active(item)).length;
   const name = group ? groupName(group) : "All work";
-  const expand = folded && group;
-  const node = button(list, id, null, expand ? () => {
+  const node = button(list, id, null, group ? () => {
     menuOwner = menuOwner === id ? null : id;
     drawNavigation();
     restoreFocus(find(id));
@@ -19,14 +20,15 @@ function navigation(list, group) {
   if (!known) counts.push(["?", "muted", "Work count not known"]);
   else if (n) counts.push([n, "running", count(n, "running item")]);
   if (amountWaiting) counts.push(["◆ " + amountWaiting, "owner", needsText(amountWaiting)]);
-  pageName(node, name, counts);
-  if (expand) {
+  if (group) element("span", node, null, "menu-chevron").setAttribute("aria-hidden", "true");
+  const label = pageName(node, name, counts);
+  if (group) {
     node.classList.add(group.path ? "project-owner" : "guardian-owner");
-    node.setAttribute("aria-expanded", String(menuOpen && menuOwner === id));
+    node.setAttribute("aria-expanded", String((menuOpen || !folded) && menuOwner === id));
     const [owner, page] = selection.split("/");
     if (owner === id) {
       node.setAttribute("data-current-owner", "");
-      if (menuOwner !== id) element("small", node.childNodes[0], pageNames[page] || "Overview", "current-page");
+      if (menuOwner !== id) element("small", label, pageNames[page] || "Overview", "current-page");
     }
   } else if (id === selection) node.setAttribute("aria-current", "page");
   if (known && !n && !amountWaiting && !underWork(group, items)) node.classList.add("quiet");
@@ -34,7 +36,7 @@ function navigation(list, group) {
 
 const navEdge = $("#nav-edge");
 const navWidthKey = "legion-dashboard-nav-width";
-const defaultNavWidth = 210;
+const defaultNavWidth = 240;
 let preferredNavWidth = defaultNavWidth, navWidth = defaultNavWidth, navDrag;
 try {
   const width = Number(localStorage.getItem(navWidthKey));
@@ -100,14 +102,19 @@ function childNavigation(list, id, page, amount) {
   const target = page ? id + "/" + page : id;
   const node = button(list, page ? target : id + "/overview", null, () => choose(target), "split child-page");
   pageName(node, pageNames[page] || "Overview", amount ? [[amount, "muted", spokenCount(amount, countNouns[page])]] : []);
-  if (folded) {
-    const sign = {goals:"goal", documents:"file-text"};
-    node.prepend($("#kind-" + (sign[page] || page || "overview")).content.cloneNode(true));
-  }
+  const sign = {goals:"goal", documents:"file-text"};
+  node.prepend($("#kind-" + (sign[page] || page || "overview")).content.cloneNode(true));
   if (target === selection) node.setAttribute("aria-current", "page");
 }
 
-let markedPage = "all", menuOpen = false, menuOwner, folded, firstShown;
+function pageTitle(group, page) {
+  const head = element("header", view, null, "page-title");
+  if (group) element("span", head, group.name, "owner-name " + (group.path ? "project" : "guardian"));
+  element("h1", head, pageNames[page] || (group ? "Overview" : "All work"), "list-heading");
+  return head;
+}
+
+let markedPage = "all", menuOpen = false, menuOwner, menuSelection, folded, firstShown;
 const phoneBar = $("#phone-bar"), phoneControl = $("#phone-control");
 const detailNames = {goal:"Goal", milestone:"Milestone", task:"Task", run:"Run", chat:"Story", need:"Needs you",
   "needs-you":"Needs you", older:"Needs you", inbox:"Inbox", letter:"Letter", limits:"Limits", account:"Account"};
@@ -157,6 +164,9 @@ phoneControl.onclick = () => {
 
 function drawNavigation() {
   const groupKey = selection.split("/")[0];
+  if (!folded && (selection !== menuSelection || menuOwner === undefined)) menuOwner = groupKey;
+  menuSelection = selection;
+  const expandedOwner = folded && !menuOpen ? groupKey : menuOwner;
   const offset = nav.scrollTop;
   nav.replaceChildren();
   element("h1", nav, "Legion");
@@ -165,22 +175,20 @@ function drawNavigation() {
     element("h2", nav, heading);
     for (const group of groups) {
       const id = groupId(group);
-      const list = folded ? element("div", nav, null, "menu-group") : nav;
+      const list = element("div", nav, null, "menu-group");
       navigation(list, group);
-      if (id !== (folded && menuOpen ? menuOwner : groupKey)) continue;
-      const children = folded ? element("div", list, null, "menu-pages") : list;
-      if (folded) childNavigation(children, id, "");
+      if (id !== expandedOwner) continue;
+      const children = element("div", list, null, "menu-pages");
+      childNavigation(children, id, "");
       if (group.path) {
         const view = data.project?.id === group.id ? projectView : null;
-        if (!folded && !view) continue;
         for (const [name, amount] of [["goals", view?.goals_page.badge?.text], ["backlog", view?.backlog.badge?.text],
           ["documents"], ["artifacts", id === groupKey ? artifacts?.count : null], ["history", view ? historyPage?.badge?.text : null]]) {
           childNavigation(children, id, name, amount);
         }
-      } else if (folded || id === artifacts?.owner) childNavigation(children, id, "artifacts", id === artifacts?.owner ? artifacts.count : null);
+      } else childNavigation(children, id, "artifacts", id === artifacts?.owner ? artifacts.count : null);
     }
   }
-  if (folded) nav.append(signed);
-  else if (signed.parentElement !== main) main.prepend(signed);
+  nav.append(signed);
   nav.scrollTop = offset;
 }

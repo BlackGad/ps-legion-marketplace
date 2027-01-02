@@ -37,6 +37,7 @@ function endSignIn(error, keepToken = false) {
   if (!keepToken) forget();
   key = null;
   menuOpen = false;
+  menuOwner = undefined;
   returningTo = undefined;
   inlineItems.clear();
   inlinePlace = null;
@@ -54,7 +55,7 @@ function endSignIn(error, keepToken = false) {
   [selection, listFilter, rangeDates, packRows, packEmpty, pinFocus] = ["all", "all", [], [], null, null];
   packSearch.value = "";
   packSearch.hidden = rangeEditor.hidden = true;
-  [openQuota, quotaDue, quotaFailed] = [null, 0, false];
+  [quotaDue, quotaFailed] = [0, false];
   answerNotice = canAnswer = undefined;
   sendingAnswers.clear();
   changedAnswers.clear();
@@ -236,10 +237,7 @@ async function readLimits() {
     if (attempt === opening) {
       quotaDue = performance.now() + delay;
       const card = view.querySelector(".limits-place");
-      if (delay === limitsInterval && card) {
-        drawLimits(card);
-        if (addresses[0]?.id === "limits") drawPanel();
-      }
+      if (delay === limitsInterval && card) drawLimits(card);
     }
     if (key && !document.hidden) quotaTimer = setTimeout(readLimits, attempt === opening ? Math.min(delay, 30000) : 0);
   }
@@ -376,7 +374,7 @@ async function openView() {
   clearInlineSpace();
   packSearch.value = "";
   quota = null;
-  openQuota = null;
+  inlineItems.delete("all|limits");
   quotaDue = 0;
   quotaFailed = false;
   closePanel();

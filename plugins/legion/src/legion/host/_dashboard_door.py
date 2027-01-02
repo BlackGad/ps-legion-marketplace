@@ -40,7 +40,12 @@ from legion.host._text_parts import file_parts, markdown_parts
 from legion.reports._answer import Answer
 from legion.reports._dashboard import DashboardReport
 from legion.reports._dashboard_artifacts import artifact_rows, document_rows, packs_by_item
-from legion.reports._dashboard_goals import goal_preview, goals_page, milestone_preview
+from legion.reports._dashboard_goals import (
+    goal_preview,
+    goals_page,
+    milestone_preview,
+    overview_work,
+)
 from legion.reports._dashboard_history import (
     HISTORY_EMPTY,
     MarkdownText,
@@ -521,6 +526,7 @@ class DashboardDoor:
             if (text := details.opened_words.get("text")) is not None:
                 words["text"] = MarkdownText(text)
             today = reading.data.read_at.astimezone().date()
+            goals = goals_page(details, project)
             backlog = backlog_page(details, today)
             preview = {}
             if opened := backlog_preview(details, today):
@@ -533,14 +539,13 @@ class DashboardDoor:
             display["project"] = {
                 "goals": {entry.goal.id: {"steps": entry.steps, "notes": entry.notes, "badge": entry.badge} for entry in project.goals},
                 "goals_page": {
-                    **vars(goals_page(details, project)),
+                    **vars(goals),
                     "preview": goal_preview(details, project, today),
                     "milestone": milestone_preview(details, today),
                     "requested": details.opened_work,
                     "problems": details.roadmap.problems if place.startswith(details.id + "/goals") else [],
                 },
-                "top": project.top,
-                "milestone": project.milestone,
+                "in_work": overview_work(details, project, goals, today),
                 "backlog": {**vars(backlog), "preview": preview},
                 "closing": project.closing,
                 "milestone_states": project.milestone_states,
