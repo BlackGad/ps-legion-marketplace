@@ -45,6 +45,7 @@ from legion.core._plugin import PLUGIN_ROOT
 from legion.core._settings_models import PersonalisationSettings
 from legion.core._stop_event import stop_path
 from legion.services.context._pack import build_member_pack
+from legion.services.dashboard._reader import DashboardReader
 from legion.services.dispatch import (
     DispatchError,
     Receipt,
@@ -71,12 +72,19 @@ from legion.services.limits import (
     configured_accounts,
     limit_reached_line,
 )
+from legion.services.post.letters import InboxListing
 from legion.services.repository import _guard
 from legion.services.stores import Stores
 from legion.services.strategy import goals_list
 from mcp_protocol_fake import Connection
 from ssh_fake import Workers
-from strategy_fixtures import write_orchestrated_scaffold
+from strategy_fixtures import (
+    DOCS,
+    SMALL_MILESTONE,
+    seed,
+    seed_small_request,
+    write_orchestrated_scaffold,
+)
 from waiting import eventually
 
 pytestmark = pytest.mark.integration
@@ -87,6 +95,7 @@ TASK = "Task 5 · Dispatch"
 TASK_KEY = "20261217-094500-c3d4/2"
 OTHER_TASK_KEY = "20261217-094500-c3d4/3"
 INTENT = "The dashboard needs a run summary. Record the reason for each dispatch."
+LINK_REMINDER = "This run is unlinked. Use dispatch link with its id and task_key if it belongs to a task."
 # Starting a container member runs Git and two detached Python processes.
 MEMBER_START_TIMEOUT = 75
 
@@ -1885,6 +1894,64 @@ def test_admission_refuses_in_order_without_creating_a_journal(dispatch: Dispatc
 def admit_without_running(dispatch: DispatchBench, id: str, **options: Any) -> Receipt:
     with external_dispatch("spawner", f"started {os.getpid()}"):
         return dispatch.admit(id, **options)
+
+
+@pytest.mark.parametrize("case", ["milestone", "small-request", "keyed", "resumed", "no-project", "empty", "closed"])
+def test_start_reminds_only_for_fresh_unlinked_project_work(orchestrated_repo: DispatchBench, tmp_path: Path, case: str) -> None:
+    bench = orchestrated_repo
+    options = {}
+    if case == "small-request" or case == "closed":
+        seed_small_request(bench.repo, status="done" if case == "closed" else "planned")
+    elif case != "empty":
+        seed(bench.repo)
+    if case == "keyed":
+        options["task_key"] = f"{DOCS}/2"
+    elif case == "resumed":
+        finish_for_resume(bench, cleanup=False, key=None)
+        options["resume"] = "run-1"
+    elif case == "no-project":
+        brief = tmp_path / "brief.md"
+        brief.write_text(BRIEF_TEXT, encoding="utf-8")
+        options.update(repo=None, worktree=None, brief=brief, report=tmp_path / "report.md")
+
+    receipt = admit_without_running(bench, "fresh", **options)
+    assert not receipt.skip
+    assert (LINK_REMINDER in (receipt.warning or "").splitlines()) == (case in ("milestone", "small-request"))
+    repeat = bench.admit("fresh", **options)
+    assert repeat.skip
+    assert LINK_REMINDER not in (repeat.warning or "")
+
+
+def test_mcp_links_running_dispatch_in_dashboard(orchestrated_repo: DispatchBench) -> None:
+    bench = orchestrated_repo
+    seed_small_request(bench.repo)
+    seed(bench.repo)
+    key = f"{SMALL_MILESTONE}/7"
+    assert admit_without_running(bench, "run-1").warning == LINK_REMINDER
+    pid = os.getpid()
+    assert _journal.claim(bench.home, "run-1", pid, psutil.Process().create_time())
+    dashboard = DashboardReader(Stores(bench.home), lambda: InboxListing(letters=[]))
+    assert {run.id: run.task_key for run in dashboard.read().runs or []} == {"run-1": None}
+    with bench.connect() as connection:
+        for number, candidate, expected in (
+            (3, f"{DOCS}/1", f"task {DOCS}/1 is closed"),
+            (4, key, f"linked: dispatch run-1 to {key}"),
+            (5, key, f"skip: dispatch run-1 linked to {key} (already done)"),
+            (6, f"{DOCS}/2", f"dispatch run-1 is already linked to {key}"),
+        ):
+            connection.send("tools/call", {"name": "dispatch", "arguments": {"action": "link", "id": "run-1", "task_key": candidate}}, number)
+            result = connection.receive(number)["result"]
+            assert result["isError"] == (number in (3, 6)), result["content"]
+            assert expected in result["content"][0]["text"]
+    assert {run.id: run.task_key for run in dashboard.read().runs or []} == {"run-1": key}
+    assert bench.admit("run-1").skip
+    with pytest.raises(DispatchError, match="active dispatch for this task: run-1"):
+        admit_without_running(bench, "duplicate", task_key=key)
+    assert _journal.finish(bench.home, "run-1", pid, "done", exit_code=0, session_id=SESSION, settlement_cleanup=True)
+    assert _journal.clear_cleanup(bench.home, "run-1")
+    resumed = admit_without_running(bench, "resumed", resume="run-1")
+    assert resumed.warning is None
+    assert {run.id: run.task_key for run in dashboard.read().runs or []}["resumed"] == key
 
 
 def test_local_admission_can_share_a_profile_with_a_contained_run(dispatch: DispatchBench) -> None:

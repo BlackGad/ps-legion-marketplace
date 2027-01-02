@@ -4,6 +4,7 @@ from legion.services.dispatch._admit import (
     Request,
     close_dispatch,
     dispatch_lock,
+    link_dispatch,
     start,
 )
 from legion.services.dispatch._attention import Attention, attention, attention_reason
@@ -36,6 +37,7 @@ __all__ = [
     "close_dispatch",
     "collect",
     "dispatch_lock",
+    "link_dispatch",
     "pending_containers",
     "progress",
     "read_dispatches",
