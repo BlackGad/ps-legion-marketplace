@@ -2,7 +2,7 @@
 
 **Built** for local Codex, Copilot CLI and Claude Code members on Windows, macOS and Linux.
 
-[Antigravity CLI](antigravity.md#limits) also supports both modes locally.
+[Antigravity CLI](antigravity.md#limits) also supports both modes locally. With a work account, an administrator's rule can keep Full access in a sandbox. Legion respects it. **Not built:** it [names the rule in the result](antigravity.md#honest-results).
 
 A [member](members.md) works without a person beside it. With Full access, one wrong command can reach everything the owner's login can reach. Limits narrow this for members on the owner's computer.
 
@@ -92,4 +92,4 @@ The answer sets `limited: true` when the script applies limits. Legion provides 
 
 The trials are recorded under [Codex](codex.md#limits), [Claude Code](claude-code.md#limits) and [Copilot CLI](copilot-cli.md#limits).
 
-Real members of these three tools have tried Limited on Windows and Linux, but not yet on macOS. [Antigravity CLI](antigravity.md#limits) has been tried on macOS only.
+Real members of these three tools have tried Limited on Windows and Linux, but not yet on macOS. [Antigravity CLI](antigravity.md#limits) has been tried with complete tasks on macOS only.
