@@ -67,7 +67,7 @@ def account_signin(context: click.Context, account_id: str) -> None:
     from legion.core._settings_models import resolve_worker
     from legion.services.accounts._accounts import AccountError, get_tool
     from legion.services.accounts._launch import run_account_result
-    from legion.services.accounts._launchers import LauncherError
+    from legion.services.accounts._launchers import LauncherError, NewTerminalError
     from legion.services.limits import _pool
     from legion.services.limits._summary import forget_reading
     from legion.services.workers import WorkerError, _container, _setup
@@ -93,6 +93,10 @@ def account_signin(context: click.Context, account_id: str) -> None:
         finally:
             _pool.forget(home, agent, worker)
             forget_reading(home, agent, worker)
+    except NewTerminalError as error:
+        command = f"{owner_hint(context)} account signin {account_id}"
+        click.echo(f"Error: {error.retry(command)}", err=True)
+        context.exit(1)
     except (AccountError, LauncherError, WorkerError, _settings_io.SettingsError, ValueError, OSError) as error:
         click.echo(error_line(str(error)), err=True)
         context.exit(1)

@@ -77,7 +77,7 @@ Version 1.6.7 on Windows with a personal account, with empty folders:
 
 Both scripts check the download against Google's SHA512. Linux needs glibc.
 
-On Windows an open terminal does not see the new command.
+On Windows an open terminal can miss the new command. See [When something is missing](tools.md#when-something-is-missing) for the retry message Legion shows.
 
 The skill sets `AGY_CLI_DISABLE_AUTO_UPDATE=true` for Legion's processes, so the program does not change under a running member. The owner updates it with `agy update` or winget. The minimum version is 1.6.7.
 

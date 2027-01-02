@@ -88,7 +88,7 @@ from legion.services.dispatch._security import SecurityError, container_folder
 from legion.services.foundry import _discovery
 from legion.services.foundry._az import AzAccessToken
 from legion.services.guardians._guardian_store import GuardianStore
-from legion.services.installation import _tool_install, _update
+from legion.services.installation import _tool_install, _update, _user_path
 from legion.services.launch import _start
 from legion.services.lifecycle import _account_add, _catalog, _plugins
 from legion.services.limits import AccountLimits, check_account
@@ -1162,6 +1162,40 @@ def member_request(repo: Path, worktree: Path, agent: Agent) -> Request:
         task="Example",
         kind="check",
     )
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows saved PATH")
+@pytest.mark.parametrize("page_tool", ["Overseer only", "Member only"], indirect=True)
+@pytest.mark.usefixtures("sample")
+def test_quill_on_saved_path(page_tool: Agent, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    assert page_tool.command is not None
+    saved = Path(page_tool.command).parent
+    (saved / "quill.cmd").touch()
+    agent = page_tool.model_copy(update={"command": None})
+    write_settings(tmp_path, agent)
+    repo, worktree = guardian_repo(tmp_path, monkeypatch)
+    monkeypatch.setattr(_user_path, "persistent_folders", lambda: [str(saved)])
+    message = "Quill is installed, but this terminal cannot see it yet.\nOpen a new terminal and run this there:"
+    cli = ["--home", str(tmp_path)]
+    assert run([*cli, "account", "signin", agent.id]) == 1
+    error = capsys.readouterr().err
+    assert message in error
+    assert f"account signin {agent.id}" in error
+    assert run([*cli, "run", "--account", agent.id]) == 1
+    assert message in capsys.readouterr().err
+    if get_tool(agent.tool).overseer is not None:
+        assert run([*cli, "--repo", str(repo), "--guardian", "guardian-a", "--account", agent.id]) == 1
+        error = capsys.readouterr().err
+        assert message in error
+        assert f"--account {agent.id}" in error
+    else:
+        with pytest.raises(DispatchError) as refused:
+            start(Stores(tmp_path), member_request(repo, worktree, agent), fixture_caller(tmp_path))
+        assert message in str(refused.value)
+        assert "retry the dispatch" in str(refused.value)
+    (saved / "quill.cmd").unlink()
+    assert run([*cli, "account", "signin", agent.id]) == 1
+    assert "quill is not installed; run legion" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize("page_tool", ["Overseer only"], indirect=True)

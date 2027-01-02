@@ -14,10 +14,10 @@ def list_lines(section: str | None, rows: Sequence[Sequence[str]]) -> list[str]:
     return lines
 
 
-def sign_in_lines(legion: str, account: str) -> list[str]:
+def sign_in_lines(legion: str, account: str, *, new_terminal: bool = False) -> list[str]:
     return [
         "Next: sign in to your account",
-        "  Run this command and follow the sign-in prompts.",
+        "  Open a new terminal and run this command there:" if new_terminal else "  Run this command and follow the sign-in prompts.",
         "",
         f"  {legion} account signin {account}",
     ]

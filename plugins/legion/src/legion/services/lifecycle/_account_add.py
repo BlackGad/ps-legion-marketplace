@@ -1,6 +1,7 @@
 # Add an account on this machine, in a container or on an SSH worker.
 
 import re
+import sys
 from functools import partial
 from pathlib import Path
 
@@ -11,7 +12,7 @@ from legion.core._apply import Plan
 from legion.core._output import error_line, sign_in_lines
 from legion.core._settings_models import NAME_PATTERN, container_name, parse_worker
 from legion.core._validate import placement_refusal
-from legion.services.accounts import _accounts
+from legion.services.accounts import _accounts, _launchers
 from legion.services.dispatch import DispatchError
 from legion.services.lifecycle._account_profile import AccountProfilePlanner
 from legion.services.lifecycle._approval import Approval
@@ -47,8 +48,9 @@ def add_account(home: Path, tool_id: str, account: str | None, worker: str, *, y
     decision = Approval(yes, approval)
     binding: list[str] = []
     try:
+        tool = _accounts.get_tool(tool_id)
+        needs_new_terminal = destination == "local" and sys.platform == "win32" and _launchers.stock_command(tool) is None
         with saved_path():
-            tool = _accounts.get_tool(tool_id)
             if alias is None and (reason := placement_refusal(tool, destination)):
                 raise LifecycleError(reason)
             settings = _settings_io.load_or_empty(home)
@@ -67,7 +69,7 @@ def add_account(home: Path, tool_id: str, account: str | None, worker: str, *, y
             agent = _accounts.profile_request(home, settings, tool_id, account, worker if destination == "container" else None)
             binding.append(agent.model_dump_json())
             AccountProfilePlanner(changes, home, settings, tool, agent).add_steps(source)
-            changes.summary = "\n" + "\n".join(sign_in_lines(legion, account))
+            changes.summary = "\n" + "\n".join(sign_in_lines(legion, account, new_terminal=needs_new_terminal and agent.command is None))
             add_notes_step(changes, home)
             code = decision.apply(changes, add_command(account), binding, errors=errors)
     except _accounts.OccupiedContainerFolderError as error:

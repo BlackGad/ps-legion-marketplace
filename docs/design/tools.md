@@ -602,7 +602,7 @@ holds each tool's version banner instead of reading the descriptor.
 | Case | What Legion does |
 | --- | --- |
 | Tool missing | Launch and dispatch refuse with "`<tool>` is not installed" and the fixing command. A limits check reports "tool missing". |
-| Tool installed, but this terminal has the old `PATH` | **Not built.** On Windows, a launch, sign-in or dispatch finds the command on the saved `PATH` and refuses with "`<tool>` is installed, but this terminal cannot see it yet. Open a new terminal and run this there:" and the same command. Adding an account goes on without a new terminal, and after an install it ends with "Open a new terminal and run this command there:" and the sign-in command. This needs no declaration. |
+| Tool installed, but this terminal has the old `PATH` | On Windows, a local launch, sign-in or dispatch finds the command on the saved user or computer `PATH` and says "`<tool>` is installed, but this terminal cannot see it yet. Open a new terminal and run this there:" The launch or sign-in gives the retry command. A launch with tool arguments asks the owner to rerun the same command. A dispatch gives the command to reopen the Guardian and asks it to retry. Adding an account goes on in the current terminal and prints "Open a new terminal and run this command there:" with the sign-in command when the tool was unavailable in that terminal. This uses the skill's `command` and `displayName`. |
 | A second account of a tool with `sharedSignin` | **Not built.** See [several accounts in one place](#several-accounts-in-one-place). |
 | Tool too old | For plugin tools with a version banner, install and update check the command on `PATH`. When it is too old or unreadable, they skip the accounts that use it and go on with accounts that register their own command. Dispatch checks the member's executable and refuses with "older than `<minimum>`; update it and dispatch again", or "cannot read the version". |
 | Role not declared | Automatic selection skips the account. An explicit request is refused: "cannot oversee this repository" or "cannot run as a member". |
@@ -612,6 +612,8 @@ holds each tool's version banner instead of reading the descriptor.
 | Member script refuses | Dispatch refuses with `<tool> plan failed:` and the first line of the script's error output, as under [Member](#member). |
 
 ## Add a tool
+
+Declare `command` and `displayName` as usual. On Windows, Legion uses them to identify a tool on saved `PATH` and show how to retry in a new terminal.
 
 Pick the path for the roles you declare; for both, do both paths. Each
 path starts from the smallest skill that works, then a checklist. Items
