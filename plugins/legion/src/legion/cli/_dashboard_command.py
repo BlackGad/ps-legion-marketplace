@@ -7,10 +7,9 @@ from urllib.parse import urlencode
 import click
 
 from legion.cli._command_context import command_stores, select_home
-from legion.cli._answer import exit_with_error, print_answer
-from legion.host._result import Result
 
 if TYPE_CHECKING:
+    from legion.host._result import Result
     from legion.reports._dashboard import DashboardGroup
     from legion.services.post.letters import InboxListing
 
@@ -41,8 +40,9 @@ def dashboard_letter_text(home: Path, letter_id: str) -> str:
         return PostClient(http, home).inbox(InboxRequest(action="open", letter_id=letter_id), InboxLetter).manifest.text
 
 
-def open_dashboard(home: Path, *, by: "DashboardGroup" = "project", project: str | None = None) -> Result:
+def open_dashboard(home: Path, *, by: "DashboardGroup" = "project", project: str | None = None) -> "Result":
     from legion.host._host_client import HostClient
+    from legion.host._result import Result
     from legion.host._service_folder import ServiceFolder
 
     url = HostClient(ServiceFolder(home)).dashboard_url()
@@ -62,6 +62,7 @@ def open_dashboard(home: Path, *, by: "DashboardGroup" = "project", project: str
 @click.option("--json", "as_json", is_flag=True, help="Print the dashboard as JSON.")
 @click.pass_context
 def dashboard(context: click.Context, by: "DashboardGroup", project: Path | None, as_json: bool) -> None:
+    from legion.cli._answer import exit_with_error, print_answer
     from legion.reports._dashboard import DashboardReport
     from legion.reports._report import ReportError
     from legion.services.post.letters import InboxListing
