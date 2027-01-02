@@ -46,7 +46,7 @@ from starlette.datastructures import QueryParams
 from strategy_fixtures import write_json
 from waiting import eventually
 
-DASHBOARD = {("get", "/dashboard"), ("post", "/dashboard/diagram"), ("post", "/dashboard/pin"), ("post", "/dashboard/answer")}
+DASHBOARD = {("get", "/dashboard"), ("post", "/dashboard/diagram"), ("post", "/dashboard/pin"), ("post", "/dashboard/answer"), ("post", "/dashboard/keep")}
 DASHBOARD |= {("get", f"/dashboard/{name}") for name in ("view", "limits", "file", "letter", "box")}
 PROGRAM = {("get", "/channel"), ("post", "/channel/letters"), ("post", "/channel/emojis"), ("get", "/channel/events")}
 PROGRAM |= {("get", "/channel/entries" + tail) for tail in ("", "/{entry}", "/{entry}/files/{part}", "/{entry}/files")}

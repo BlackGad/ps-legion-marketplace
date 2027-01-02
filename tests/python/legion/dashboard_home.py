@@ -17,7 +17,6 @@ from legion.services.guardians._guardian import Guardian
 from legion.services.post.letters import InboxListing, InboxRow, Mailbox
 from legion.services.repository._project_list import ProjectList
 from legion.services.sessions._launch_session import open_chat_launch
-from legion.services.sessions._reads import Reads
 from legion.services.sessions._session import Session
 from legion.services.stores import Stores
 from strategy_fixtures import item, write_json
@@ -86,9 +85,8 @@ class DashboardHome:
         return launch
 
     def read_places(self, launch: GuardianLaunch, *projects: Path) -> None:
-        reads = Reads(self.stores.sessions, launch)
         for path in projects:
-            reads.record(str(path), "tag", reads.generation, repository=path)
+            self.stores.sessions.add_conversation_project(launch, path)
 
     def age(self, session: str, conversation: str, minutes: float) -> None:
         at = time.time() - 60 * minutes
