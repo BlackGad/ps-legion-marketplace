@@ -14,9 +14,15 @@
   "install": {
     "check": ["agy", "--version"],
     "hint": "Install Antigravity CLI using https://antigravity.google/docs/cli/overview",
-    "windows": null,
-    "macos": {"needs": [], "commands": [], "docs": "https://antigravity.google/cli/install.sh"},
-    "linux": {"needs": [], "commands": [], "docs": "https://antigravity.google/cli/install.sh"}
+    "windows": {
+      "wingetId": "Google.AntigravityCLI", "portableCommand": "agy.exe",
+      "download": {
+        "msi": {"kind": "script", "url": "https://antigravity.google/cli/install.ps1"},
+        "zip": {"kind": "script", "url": "https://antigravity.google/cli/install.ps1"}
+      }
+    },
+    "macos": {"needs": [], "commands": [["bash", "-c", "exec </dev/null; set -o pipefail; curl -fsSL https://antigravity.google/cli/install.sh | bash"]], "docs": ""},
+    "linux": {"needs": [], "commands": [["bash", "-c", "exec </dev/null; set -o pipefail; curl -fsSL https://antigravity.google/cli/install.sh | bash"]], "docs": ""}
   },
   "minimumMemberVersion": "1.6.7",
   "versionBanner": "{version}(?:\\r?\\n)?",

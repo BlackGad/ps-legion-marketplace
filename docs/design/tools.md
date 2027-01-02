@@ -338,7 +338,7 @@ Legion's reaction.
 | Sign-in steps | `signinHint` in `tool.json`, a list of short steps | **Built.** Prints the steps before the tool's local window opens and waits for Enter when input is a terminal. See [Signing in](#signing-in) | **Built.** Opens the window at once | Antigravity CLI, planned |
 | Sign-in check | `read_pipe` in `limits.py`, which raises `ProbeError("not signed in")` | **Built.** Asks once after the local subscription window closes and says the result. See [Signing in](#signing-in) | A tool with no subscription readout can raise `ProbeError("no limit readout")` | All four |
 | Notice about a result | `notice` on `OutputStream` in the script named by `OUTPUT_STREAM`: one text or `None` | **Not built.** Shows the text below the result. See [A notice from the output](#a-notice-from-the-output) | **Built.** Shows the result and the report alone | Antigravity CLI, planned |
-| Install | `install` in `tool.json`, a recipe for each system | **Built.** Shows the command, asks once, installs and runs `install.check`. **Not built:** `legion account add` offers it also for a tool without `plugin` | **Built.** With empty `commands`, or `null` for Windows, shows the link and the owner installs the tool | Claude Code, Codex and Copilot CLI. Antigravity CLI has only links today; its recipes are planned |
+| Install | `install` in `tool.json`, a recipe for each system | **Built.** `legion account add` shows the command for a missing local CLI, asks once, installs and runs `install.check` before recording the account. The offer also works without `plugin` | **Built.** With empty `commands`, or `null` for Windows, the owner gets installation guidance | All four |
 | Sign | `icon` and `iconText` in `tool.json`, with the picture in the skill folder | **Built.** The picture in the dashboard and the character in the terminal | **Built.** The first letter of the tool's name | Claude Code, Codex and Copilot CLI. Antigravity CLI, planned |
 
 The words a person reads come from Legion, with the tool's `displayName` or
@@ -613,6 +613,7 @@ holds each tool's version banner instead of reading the descriptor.
 | Case | What Legion does |
 | --- | --- |
 | Tool missing | Launch and dispatch refuse with "`<tool>` is not installed" and the fixing command. A limits check reports "tool missing". |
+| Local account add needs a tool | The plan offers the skill's installer. Declining leaves the account and CLI untouched and gives the command to apply later. If installation fails, Legion reports the problem and gives the retry command. A tool without a recipe for this system gives manual installation guidance. |
 | Tool installed, but this terminal has the old `PATH` | **Not built.** On Windows, a launch, sign-in or dispatch finds the command on the saved `PATH` and refuses with "`<tool>` is installed, but this terminal cannot see it yet. Open a new terminal and run this there:" and the same command. Adding an account goes on without a new terminal, and after an install it ends with "Open a new terminal and run this command there:" and the sign-in command. This needs no declaration. |
 | A second account of a tool with `sharedSignin` | Offers choices before making any changes. See [Several accounts in one place](#several-accounts-in-one-place). |
 | Tool too old | For plugin tools with a version banner, install and update check the command on `PATH`. When it is too old or unreadable, they skip the accounts that use it and go on with accounts that register their own command. Dispatch checks the member's executable and refuses with "older than `<minimum>`; update it and dispatch again", or "cannot read the version". |
@@ -724,10 +725,11 @@ Shared checklist:
   [helper](../../plugins/legion/helpers.json) ID. Check by hand that no
   other tool in the [skills](../../plugins/legion/skills) uses your
   `command` or `configEnv`, ignoring case; nothing checks it for you.
-- [ ] **Install.** `install.check` must exit 0 without opening a window. A
-  system with empty `commands` shows its `docs` as a manual install;
-  `windows: null` says "no Windows install". Not supported: declaring a
-  system unsupported.
+- [ ] **Install.** `install.check` must exit 0 without opening a window.
+  Test that local account add offers the recipe for a missing CLI, including
+  for a skill without a plugin. For manual installation, leave `commands`
+  empty and give the link in `docs`, or use `windows: null` on Windows.
+  Give the owner a next step in `install.hint`.
 - [ ] **Version** *(optional)*. Set `versionBanner` with `{version}` to
   check `command --version`; `versionCheckArgs` go before `--version`.
   Without a banner, install skips the version check.

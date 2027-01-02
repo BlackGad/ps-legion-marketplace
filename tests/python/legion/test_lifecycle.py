@@ -387,7 +387,7 @@ def test_first_account_guidance(lifecycle: Lifecycle, monkeypatch: pytest.Monkey
         "Next: add your first account\n"
         "  An account lets Legion use one AI subscription that you sign in to yourself.\n\n"
         "  Tools you can use\n"
-        f"    agy      Antigravity CLI  {'Found on this computer' if found else 'Install it first using https://antigravity.google/cli/install.sh.'}\n"
+        f"    agy      Antigravity CLI  {'Found on this computer' if found else 'Legion can install it'}\n"
         "    claude   Claude Code      Legion can install it\n"
         f"    codex    Codex            {'Found on this computer' if found else 'Legion can install it'}\n"
         "    copilot  Copilot CLI      Legion can install it\n\n"
