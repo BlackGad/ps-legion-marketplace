@@ -14,13 +14,13 @@ from starlette.types import (
 
 from legion.core._bearer_keys import parse_fingerprint
 from legion.host._dashboard_door import (
-    ANSWER_ROUTE,
     BOX_ROUTE,
     BROWSER_POSTS,
     DIAGRAM_ROUTE,
     KEY_ROUTE,
     NO_STORE,
     READ_ROUTES,
+    TOKEN_WRITES,
     VIEW_ROUTES,
     DashboardDoor,
 )
@@ -107,7 +107,7 @@ class LocalGuard:
         headers = Headers(scope=scope)
         host, origins = headers["host"], headers.getlist("origin")
         read = scope["method"] == "GET" and not origins
-        post = path in {ANSWER_ROUTE, DIAGRAM_ROUTE} and scope["method"] == "POST" and origins in ([f"https://{host}"], [f"http://{host}"])
+        post = path in TOKEN_WRITES | {DIAGRAM_ROUTE} and scope["method"] == "POST" and origins in ([f"https://{host}"], [f"http://{host}"])
         if read and (path == "/dashboard" or (path == BOX_ROUTE and not supplied)):
             scope.setdefault("state", {})["dashboard_outside"] = True
             await self.app(scope, receive, send)
@@ -123,7 +123,7 @@ class LocalGuard:
         origins = Headers(scope=scope).getlist("origin")
         read = scope["method"] == "GET" and not origins
         # A dashboard token opens here what it opens from another address.
-        post = path in {ANSWER_ROUTE, DIAGRAM_ROUTE} and scope["method"] == "POST" and origins == [f"http://{self.state.address}"]
+        post = path in TOKEN_WRITES | {DIAGRAM_ROUTE} and scope["method"] == "POST" and origins == [f"http://{self.state.address}"]
         if len(supplied) == 1 and supplied[0].startswith("Bearer lg-") and ((read and path in READ_ROUTES) or post):
             await self.token_call(scope, receive, send, supplied, own=True)
             return True
@@ -148,7 +148,7 @@ class LocalGuard:
             return
 
         scope.setdefault("state", {}).update(dashboard_outside=True, dashboard_token=grant, dashboard_revision=revision, dashboard_own=own)
-        if scope["path"] == ANSWER_ROUTE:
+        if scope["path"] in TOKEN_WRITES:
             if grant.right != "read and answer":
                 await refusal(403, "forbidden", "This token can only read.", NO_STORE)(scope, receive, send)
             else:
