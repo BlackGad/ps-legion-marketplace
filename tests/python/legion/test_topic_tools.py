@@ -199,6 +199,41 @@ def test_a_topic_gets_the_last_part_of_an_artifact_file_name(post: PostServices,
         assert stream.read() == b"Release"
 
 
+def test_artifact_lookup_and_mixed_attachments(post: PostServices, session: Session, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.chdir(session.launch.repo)
+    project = session.data("artifacts", action="create", title="Project notes")["pack"]["id"]
+    guardian = session.data("artifacts", action="create", scope="guardian", title="Guardian notes")["pack"]["id"]
+    session.data("artifacts", action="add_file", scope="guardian", id=guardian, name="personal.txt", text="Personal")
+    own_docs = session.home / ".legion/guardians/keeper/docs"
+    (own_docs / guardian).rename(own_docs / project)
+    for folder in ("a", "b"):
+        session.data("artifacts", action="add_file", id=project, name=f"{folder}/note.txt", text=folder)
+    (session.launch.repo / "note.txt").write_text("Loose", encoding="utf-8")
+
+    refused = session.use("inbox_write", action="send", guardian="keeper", artifact="20000101-000000-0000", text="News")
+    assert refused.error is not None
+    assert "No artifact has this ID. List the artifacts first." in refused.error["message"]
+    assert session.data("inbox", action="waiting")["letters"] == []
+    attachments = {"artifact": project, "files": ["note.txt"]}
+    sent = session.data("inbox_write", action="send", guardian="keeper", **attachments)
+    kept = session.data("artifacts", action="keep", scope="guardian", letter_id=sent["letter_id"])["pack"]
+    assert {file["name"]: file["size"] for file in kept["files"]} == {"a/note.txt": 1, "b/note.txt": 1, "note.txt": 5, "letter.txt": 0}
+
+    add_channel(post, "example")
+    set_test_topic(post, "example", Topic(id="news", name="News", purpose="talk", guardians=frozenset({"keeper"})))
+    establish(post, "example")
+    version = session.data("inbox", action="topics")["version"]
+    assert session.data("inbox_write", action="tell_topics", version=version, **attachments)["status"] == "accepted"
+    [entry] = post.queue.ready("example")
+    parts = post.delivery.manifest("example", entry.id).parts
+    assert [part.display_name for part in parts] == ["note.txt"] * 3
+    delivered = []
+    for part in parts:
+        with post.delivery.attachment("example", entry.id, part.part_id).stream as stream:
+            delivered.append(stream.read())
+    assert sorted(delivered) == [b"Loose", b"a", b"b"]
+
+
 def test_a_session_reads_the_texts_and_sends_one_message_with_a_file(post: PostServices, session: Session) -> None:
     channel = add_channel(post, "example")
     text_only_channel(post)

@@ -42,7 +42,9 @@ class Part(BaseModel):
 
     @property
     def file_name(self) -> str:
-        return self.display_name.rsplit("/", 1)[-1]
+        name = self.display_name.rsplit("/", 1)[-1]
+        # Keep the manifest's display name for upload receipts.
+        return "attachment" if name in {".", ".."} else name
 
     def checked_chunks(self, chunks: Iterable[bytes]) -> Iterator[bytes]:
         size = 0

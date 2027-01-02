@@ -31,6 +31,7 @@ from legion.services.post.letters import (
     InboxRow,
     Mailbox,
     Manifest,
+    Part,
     PostError,
     PostServices,
     Reader,
@@ -218,17 +219,20 @@ def test_the_next_finished_letter_is_chosen_after_a_deletion(monkeypatch: pytest
     assert not post.inbox.envelopes(finished=True)
 
 
-def test_save_prefills_full_path(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, app: FastAPI, inbox: InboxPage) -> None:
+@pytest.mark.parametrize(("name", "default"), [("plans/file.bin", "file.bin"), (".", "attachment"), ("..", "attachment")])
+def test_save_prefills_full_path(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, app: FastAPI, inbox: InboxPage, name: str, default: str) -> None:
     monkeypatch.chdir(tmp_path)
     post: PostServices = app.state.mail
     payload = b"Fixture"
-    send(post, manifest=Manifest(text="Work", parts=[part(payload).model_copy(update={"display_name": "plans/file.bin"})]), chunks=[payload])
+    attachment = Part.model_validate(part(payload).model_dump() | {"display_name": name})
+    assert attachment.file_name == default
+    send(post, manifest=Manifest(text="Work", parts=[attachment]), chunks=[payload])
     keys = "\r" + DOWN + "\r\r\r" + ESC * 2
     with terminal(monkeypatch, keys, rows=26, columns=160) as screen:
         inbox.show()
-    assert str(tmp_path / "file.bin") in screen.getvalue()
+    assert str(tmp_path / default) in screen.getvalue()
     assert "Saved" in screen.getvalue()
-    assert (tmp_path / "file.bin").read_bytes() == payload
+    assert (tmp_path / default).read_bytes() == payload
 
 
 @pytest.mark.parametrize("hidden", [" " * 60, "x" * 3000])

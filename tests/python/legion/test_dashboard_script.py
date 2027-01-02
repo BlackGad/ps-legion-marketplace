@@ -1357,6 +1357,28 @@ expect(!$(".list-preview") && $("#notice").textContent.includes("A long letter")
 
 
 @pytest.mark.integration
+def test_a_letter_opens_both_files_with_the_same_path(tmp_path: Path) -> None:
+    check = """
+const address = files[0].address;
+files[0].name = "plans/note.txt";
+files.push({...files[0], address:address + "-second"});
+openLetter();
+await waitFor(() => $(".folder"));
+$(".folder").click();
+const rows = [...document.querySelectorAll(".list-preview .file-button:not(.folder)")];
+expect(rows.length === 2, "The folder lost an attachment with the same path");
+for (const [index, row] of rows.entries()) {
+  const id = "detail:file:" + address + (index ? "-second" : "");
+  expect(row.dataset.id === id, "The file row points to the wrong attachment");
+  document.querySelector(`[data-id="${id}"]`).click();
+  await waitFor(() => $(".file-download"));
+  expect(document.querySelector(`[data-id="${id}"]`).getAttribute("aria-pressed") === "true", "The file did not open");
+}
+"""
+    assert 'data-result="passed"' in letters_in_chrome(tmp_path, check, width=1400)
+
+
+@pytest.mark.integration
 @pytest.mark.parametrize("width", [1400, 390])
 def test_letter_save_row_in_chrome(tmp_path: Path, width: int) -> None:
     check = """
