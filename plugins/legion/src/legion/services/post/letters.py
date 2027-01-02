@@ -8,7 +8,7 @@ from legion.services.post._envelope import (
     LetterId,
     MailView,
 )
-from legion.services.post._error import PostCode, PostError
+from legion.services.post._error import PostCode, PostError, storage_error
 from legion.services.post._inbox_models import (
     REVISION_PATTERN,
     ExpiringLetters,
@@ -84,6 +84,7 @@ __all__ = [
     "short_name",
     "STORE_FORMAT",
     "store_recovery",
+    "storage_error",
     "Submission",
     "Upload",
     "Work",

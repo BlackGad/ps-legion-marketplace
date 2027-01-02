@@ -455,6 +455,16 @@ def _sent(example: dict[str, object]) -> Spec:
     return {"openapi_examples": {"one": {"value": example}}}
 
 
+KEEP = _dashboard(
+    "Save a letter as an artifact",
+    "Copies a retained letter's text and files to the address shown by the letter read. If an artifact exists there, it stays as it is. The token needs the right to read and answer." + _NEEDS_ORIGIN,
+    {
+        204: _empty("The letter is saved."),
+        **_errors(_TOKEN_ERRORS | {400: ("invalid",), 404: ("missing",), 409: ("conflict",), 413: ("too_large",), 507: ("full",)}, _TOO_LONG),
+    },
+    requestBody={"description": "The ID of the letter to save, as JSON."},
+)
+KEEP_BODY = _sent({"id": models.SAMPLE_LETTER["id"]})
 PIN_BODY = _sent({"place": models.SAMPLE_ARTIFACT, "pinned": True})
 ANSWER_BODY = _sent({"need": models.SAMPLE_NEED["id"], "answer": 0, "confirmed": models.SAMPLE_TIME})
 

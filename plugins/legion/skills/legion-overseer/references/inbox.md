@@ -1,6 +1,6 @@
 # Letters
 
-`inbox` lists waiting letters. Use `action: read` with `letter_id` for the text and files, `taken` for your unfinished letters, or `others` for those held by another session of this Guardian. Pass `next` back as `after` for more. Use `save` with `letter_id`, `part_id` and your chosen `path` for a file. An existing file is replaced.
+`inbox` lists waiting letters. Use `action: read` with `letter_id` for the text and files, `taken` for your unfinished letters, or `others` for those held by another session of this Guardian. Pass `next` back as `after` for more. Use `save` with `letter_id`, `part_id` and your chosen `path` for a file. An existing file is replaced. To keep a whole letter with its files, [save it as an artifact](artifacts.md#save-for-later).
 
 | `inbox_write` action | What to pass |
 | --- | --- |

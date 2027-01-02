@@ -128,6 +128,8 @@ A file saved by hand under the same name during an add stays in place when the l
 
 **Which place.** The tool uses the project of the chat. With `scope: guardian` it uses the artifacts of the Guardian that calls. Legion takes that Guardian from the call ID, so there is no field for another Guardian's name.
 
+**Letters as artifacts.** A letter with files can be copied into an artifact from the dashboard or with the `keep` action and its `letter_id`. See [keeping a letter](post.md#keeping-a-letter-as-an-artifact) for the copy and its ID.
+
 **Another Guardian's artifacts.** A Guardian cannot list or change them with the tool, and cannot add a file from another Guardian's folder. It sends that Guardian a letter, with files if needed. Things for several Guardians go in a project. This keeps things in order. It is not a wall, because an agent can read the owner's files with its own tools. The owner sees all artifacts on the dashboard.
 
 **Damaged artifacts.** An artifact with a missing or unreadable index or a link inside, at any depth, is named as a problem. Legion reads again after a short wait before reporting a problem, so a file swap during the first read can finish. The other artifacts still show. Legion changes or deletes it only after the owner or the Guardian has repaired the folder. An empty folder, or one more than three deep, does not break the artifact: its readable files show and can be changed, and the folder is named as a problem. Legion does not delete an artifact with a folder more than three deep, because it would delete files it never showed. A file named like an unfinished write, `.<name>.<8 characters>.tmp`, is not listed; the artifact is named as holding an unfinished file, and deleting the artifact removes it too.
