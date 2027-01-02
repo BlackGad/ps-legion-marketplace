@@ -31,7 +31,7 @@ OWNED = (
     "legion-overseer/references/setup.md",
     "legion-overseer/references/communication.md",
 )
-TOOL_RUN_GUIDES = {f"legion-{tool}/references/run.md" for tool in ("claude", "codex", "copilot")}
+TOOL_RUN_GUIDES = {f"legion-{tool}/references/run.md" for tool in ("agy", "claude", "codex", "copilot")}
 TOOL_WORKFLOW_LINKS = {
     ("legion-overseer/references/task-loop.md", "dispatch-checklist"),
     ("legion-overseer/references/task-loop.md", "settle-and-close"),
@@ -442,7 +442,7 @@ def test_skill_stops_when_a_required_skill_is_missing(skill: str) -> None:
     assert re.search(r"stop[^\n]*(missing|does not exist)|missing[^\n]*stop", content, re.IGNORECASE)
 
 
-@pytest.mark.parametrize("tool", ["claude", "codex", "copilot"])
+@pytest.mark.parametrize("tool", ["agy", "claude", "codex", "copilot"])
 def test_tool_skills_keep_owner_approval_and_route_to_shared_workflow(tool: str) -> None:
     folder = f"legion-{tool}/references"
     accounts = read(f"{folder}/accounts.md")
@@ -450,7 +450,9 @@ def test_tool_skills_keep_owner_approval_and_route_to_shared_workflow(tool: str)
     install = read(f"{folder}/install.md")
     assert re.search(r"owner.*log in|owner.*login", accounts, re.IGNORECASE)
     assert "--yes" in install
-    if tool != "copilot":
+    if tool == "agy":
+        assert "https://antigravity.google/cli/install.sh" in install
+    elif tool != "copilot":
         assert "SHA-256" in install
         assert re.search(r"vendor|checksum|integrity", install, re.IGNORECASE)
     for path, anchor in TOOL_WORKFLOW_LINKS:

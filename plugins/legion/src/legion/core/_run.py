@@ -85,6 +85,7 @@ def tool_environment(
         # Guest members receive approved grants. Tools with a separate identity directory still isolate that login.
         if not account_probe and (not guest or policy.config_variable):
             prefixes = tuple(policy.prefixes)
+        defaults.update(policy.defaults)
         if guest:
             defaults.update(policy.guest_defaults)
             empty_config = GUEST_CONFIG_ROOT / policy.directory if policy.directory else empty_config

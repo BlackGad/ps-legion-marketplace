@@ -83,7 +83,7 @@ def _knowledge(home: Path, settings: PersonalisationSettings | None, tools: list
     if settings and tools:
         pin = load_catalog(DEFAULT_SOURCE, "release").wiki
         for agent in settings.agents:
-            if placement(agent) == "local" and (tool := descriptors.get(agent.tool)) is not None:
+            if placement(agent) == "local" and (tool := descriptors.get(agent.tool)) is not None and tool.plugin:
                 folder = _targets.account_folder(home, agent)
                 if not _targets.is_default_folder(home, tool, folder) and (pin is None or _targets.installed_version(folder, tool, pin) is None):
                     missing.append(agent.id)

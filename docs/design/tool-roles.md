@@ -72,7 +72,7 @@ Every tool with the member role can run on this computer. Legion checks the capa
 | A tool that only runs a task and exits | No section | Yes |
 | A desktop app | `wake` when it has a way, otherwise no capability | No section |
 
-See [desktop apps](#desktop-apps) for what they still need.
+[Antigravity CLI](antigravity.md) has only the member section and no placement capabilities. See [desktop apps](#desktop-apps) for what they still need.
 
 ## How Legion finds skills
 
@@ -88,7 +88,7 @@ The ID in the manifest matches the folder name.
 
 `tools.json` stays as the catalog for installing, updating, checking and removing plugins, here and on workers. Install and update can read it from a version whose files are not on this computer yet. It also names the version of the knowledge plugin. Nothing else finds a tool through it.
 
-Each account has a copy of the same skills in its plugin. There the agent reads the texts and the tool runs the hooks. An update renews both.
+Only a local member with [one fixed profile](tools.md#one-fixed-profile) can omit both `configEnv` and `plugin`. It reads the installed package's skills directly and has no catalog entry.
 
 ## Calling a script
 
@@ -125,7 +125,7 @@ The answer holds arguments for the tool's own program. Legion chooses the progra
 | `options` | The [owner's choices](#options) for members of this tool |
 | `writable` | The [writable places](safety.md#the-places-a-member-writes) for local limits. A container or worker gets `null` |
 | `readable` | Extra folders available for reads in local limits. A container or worker gets `null` |
-| `member_skills` | Only in a container: the folders with Legion's skills |
+| `member_skills` | Member and tool skill folders in a container image or in the installed Legion package for local tools without a plugin |
 
 Names inside the run folder are fixed:
 
@@ -146,7 +146,7 @@ Names inside the run folder are fixed:
 | --- | --- |
 | `args` | The command line without the program |
 | `stdin` | `brief` sends the task to standard input. `none` sends nothing |
-| `fallback` | What Legion keeps beside the report, for a member that wrote none: `report` for nothing, `stdout` for the end of the printed output, or `last` for the file `out/report.md.last.md` that the tool wrote |
+| `fallback` | `report` makes the report the only answer. A missing or empty report fails the run even on exit 0. `stdout` keeps the end of the printed output as a fallback and `last` keeps `out/report.md.last.md`. |
 | `session` | The same ID when it continues a session. On a new run only for a tool with `memberResume`, which lets the script choose the ID |
 | `limited` | `true` tells Legion to provide the cache and run temp environment, add the Limited instructions to the brief and commit build changes after the process tree stops. Defaults to `false` |
 | `minimum_version` | Optional minimum version for a Limited local start. Legion checks the selected executable using the tool's `versionBanner` |
@@ -312,7 +312,7 @@ The two role sections, the three calls and the options stay the same for an app.
 The rule of JSON only holds for the role scripts. These parts of a skill still run inside Legion's own program and use its classes. They work and are separate steps:
 
 - `limits.py` and the reader of a member's output
-- `account.py` supplies profile settings, plugin checks, Foundry, the words that carry the launch ID, the lists of launch modes for `legion run` and the reader of a session ID from tool output.
+- `account.py` supplies profile settings, plugin checks, Foundry, the words that carry the launch ID, launch modes for overseer tools and the reader of a session ID from tool output.
 
 ## What must stay true
 

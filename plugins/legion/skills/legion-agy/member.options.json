@@ -1,0 +1,16 @@
+{
+  "properties": {
+    "mode": {
+      "default": "Full access",
+      "description": "A Limited member cannot run commands. Use it for reviews and small edits.",
+      "enum": [
+        "Full access",
+        "Limited"
+      ],
+      "title": "Mode",
+      "type": "string"
+    }
+  },
+  "title": "MemberOptions",
+  "type": "object"
+}

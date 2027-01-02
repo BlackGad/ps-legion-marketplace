@@ -1,0 +1,113 @@
+import json
+import runpy
+from datetime import UTC, datetime
+from io import StringIO
+from pathlib import Path
+from unittest.mock import Mock
+
+import pytest
+from legion.console import Renderer
+from legion.reports._limits_view import browser_limits, limits_view, remaining_capacity_cell
+from legion.services.limits import AccountLimits
+from legion.services.limits._models import LimitRow
+from legion.core._plugin import tool_file
+from legion.core._skill_limits import load_limits
+from conftest import REPO
+
+
+def test_group_windows() -> None:
+    reply = json.loads((REPO / "tests/fixtures/limits/agy-usage.json").read_bytes())
+    reply["command"]["data"]["groups"].insert(0, {"name": "Other"})
+    rows = load_limits("agy").read_pipe(Mock(receive=lambda: reply)).rows
+    assert [(row.limit_id, row.window, row.left) for row in rows] == [
+        ("Gemini Models", "weekly", "96%"),
+        ("Gemini Models", "5h", "97%"),
+        ("Third-Party Models", "weekly", "100%"),
+        ("Third-Party Models", "5h", "100%"),
+    ]
+    assert rows[0].reset_at is not None
+    assert rows[-1].reset_at is None
+
+
+def test_full_access_and_resume(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    script = str(tool_file("agy", "member.py"))
+    request = {"call": "start", "run": "/run", "member_skills": ["/skills/member", "/skills/tool"], "model": None, "options": {}, "resume": None}
+    monkeypatch.setattr("sys.stdin", StringIO(json.dumps(request)))
+    runpy.run_path(script, run_name="__main__")
+    plan = json.loads(capsys.readouterr().out)
+    args = plan["args"]
+    assert "--dangerously-skip-permissions" in args
+    assert args[args.index("--add-dir") + 1] == str(Path("/run"))
+    assert "--model" not in args
+    assert json.loads(args[args.index("--settings") + 1]) == {"useG1Credits": False}
+    assert plan["fallback"] == "report"
+    monkeypatch.setattr("sys.stdin", StringIO(json.dumps(request | {"resume": "previous"})))
+    with pytest.raises(SystemExit, match="resume"):
+        runpy.run_path(script, run_name="__main__")
+
+
+def test_limited_permissions() -> None:
+    member = runpy.run_path(str(tool_file("agy", "member.py")))
+    run = Path("/run")
+    writes = [str(run / name) for name in ("repo", "out", "tmp")]
+    request = {"run": str(run), "member_skills": ["/skills"], "model": None, "resume": None, "readable": ["/python"], "writable": [*writes, f"{run}-cache"]}
+    plan = member["start"](request, member["MemberOptions"](mode="Limited"))
+    assert plan["limited"]
+    args = plan["args"]
+    settings = json.loads(args[args.index("--settings") + 1])
+    assert settings["agentMode"] == ""
+    rules = settings["permissions"]
+    assert set(rules["allow"]) == {f"read_file({run})", "read_file(/skills)", *(f"write_file({path})" for path in writes)}
+    assert "--add-dir" not in args
+
+
+def quota_table(gemini: dict, third_party: dict) -> tuple[str, str]:
+    groups = [{"name": "Gemini Models", **gemini}, {"name": "Third-Party Models", **third_party}]
+    reply = {"status": "SUCCESS", "command": {"data": {"groups": groups}}}
+    rows = load_limits("agy").read_pipe(Mock(receive=lambda: reply)).rows
+    report = AccountLimits(account="agy-a", tool="agy", running=0, state="current", rows=rows)
+    output = StringIO()
+    renderer = Renderer(width=110)
+    renderer.write(limits_view([report]), output)
+    return output.getvalue(), renderer.inline([remaining_capacity_cell(report)])
+
+
+GEMINI = {"buckets": [{"window": "5h", "remaining_fraction": 0.97}, {"window": "weekly", "remaining_fraction": 1}]}
+
+
+@pytest.mark.parametrize("group", [{}, {"buckets": None}, {"buckets": []}, {"buckets": [{"window": "daily"}]}, {"buckets": [{"window": "weekly"}]}])
+def test_unknown_group(group: dict) -> None:
+    table, capacity = quota_table(group, {"buckets": [{"window": "5h", "remaining_fraction": 1}]})
+    assert any("Gemini Models" in line and "unknown" in line for line in table.splitlines())
+    assert any("Third-Party Models" in line and "100%" in line for line in table.splitlines())
+    assert capacity == "not known"
+
+
+def test_week_without_a_fraction() -> None:
+    gemini = {"buckets": [{"window": "5h", "remaining_fraction": 0.97}, {"window": "weekly"}]}
+    table, capacity = quota_table(gemini, {"buckets": []})
+    assert "97%" in table
+    assert "unknown" in table
+    assert capacity == "not known"
+
+
+def test_third_party_outside_plan() -> None:
+    table, capacity = quota_table(GEMINI, {"buckets": []})
+    assert "Gemini Models" not in table
+    assert "Third-Party Models" not in table
+    assert "97%" in table
+    assert capacity == "97% left"
+
+
+def test_spent_group() -> None:
+    table, capacity = quota_table(GEMINI, {"buckets": [{"window": "5h", "remaining_fraction": 0}]})
+    assert any("Gemini Models" in line and "97%" in line for line in table.splitlines())
+    assert any("Third-Party Models" in line and " 0%" in line for line in table.splitlines())
+    assert capacity.startswith("0%")
+
+
+def test_dashboard_names_the_window_first() -> None:
+    rows = [LimitRow(limit_id=group, window="5h", used="10%") for group in ("Gemini Models", "Third-Party Models")]
+    report = AccountLimits(account="agy-a", tool="agy", running=0, state="current", rows=rows)
+    [box] = browser_limits([report], datetime.now(UTC), grouped=True)
+    assert [line.label for line in box.windows] == ["5 hours · Gemini Models", "5 hours · Third-Party Models"]

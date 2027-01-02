@@ -413,7 +413,7 @@ problem. The text command announces the engine check on stderr.
 `legion status --json` and the MCP overview give the same report. Read
 `data.issues` for each problem and fix. Status exits 0 when it builds the
 report. The Status page places fixes beside the affected row. Press F5 or choose Refresh to read it again. Text prints
-the fix command or repair instructions below the row. A fresh home gets first-account guidance.
+the fix command or repair instructions below the row. First-account guidance lists all tools and chooses an example only from tools that can lead a local Guardian.
 Fix commands and guidance include `--home` when needed to target the selected home.
 
 The takeover brief reads repository and project facts, dispatches and

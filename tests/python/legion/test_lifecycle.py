@@ -381,15 +381,16 @@ def test_first_account_guidance(lifecycle: Lifecycle, monkeypatch: pytest.Monkey
     monkeypatch.setattr(_tool_install, "current_platform", lambda: "macos")
     lifecycle.enable("bash")
     if found:
-        lifecycle.enable("codex")
+        lifecycle.enable("agy", "codex")
     legion = lifecycle.legion
     guidance = (
         "Next: add your first account\n"
         "  An account lets Legion use one AI subscription that you sign in to yourself.\n\n"
         "  Tools you can use\n"
-        "    claude   Claude Code  Legion can install it\n"
-        f"    codex    Codex        {'Found on this computer' if found else 'Legion can install it'}\n"
-        "    copilot  Copilot CLI  Legion can install it\n\n"
+        f"    agy      Antigravity CLI  {'Found on this computer' if found else 'Install it first using https://antigravity.google/cli/install.sh.'}\n"
+        "    claude   Claude Code      Legion can install it\n"
+        f"    codex    Codex            {'Found on this computer' if found else 'Legion can install it'}\n"
+        "    copilot  Copilot CLI      Legion can install it\n\n"
         f"  {legion} account add <tool> <name>\n"
         f"  Example: {legion} account add {'codex codex' if found else 'claude claude'}-personal\n\n"
         "  Start the name with a lowercase letter. Use lowercase letters, digits and hyphens.\n"
@@ -419,7 +420,7 @@ def test_first_account_guidance(lifecycle: Lifecycle, monkeypatch: pytest.Monkey
 @pytest.mark.parametrize("platform", ["linux", "macos"])
 def test_account_guidance_requires_the_first_recipe_command(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch, platform: str) -> None:
     monkeypatch.setattr(_tool_install, "current_platform", lambda: platform)
-    lifecycle.enable("curl")
+    lifecycle.enable("curl", "agy")
     guidance = lifecycle.invoke("account", "add", code=2).stderr
     assert lifecycle.add_form in guidance
     assert "Install bash first" in guidance
@@ -461,7 +462,7 @@ def test_status_guides_first_run(lifecycle: Lifecycle, monkeypatch: pytest.Monke
     add = CliRunner().invoke(main, ["account", "add"])
     assert add.exit_code == 2
     guidance = add.stderr
-    assert "    fourth   Fourth CLI   Install it first using https://fixture.test/install.\n" in guidance
+    assert "    fourth   Fourth CLI       Install it first using https://fixture.test/install.\n" in guidance
     out = invoke("status").output
     ordered(out, "Next: add your first account", "Tools you can use", "Fourth CLI", "legion account add <tool> <name>", "Example: legion account add codex codex-personal")
     assert "No accounts yet." in out
@@ -1150,9 +1151,9 @@ def test_install_skips_copilot_stand_in_and_installs_legion(lifecycle: Lifecycle
     assert read_json(lifecycle.uv)["version"] == lifecycle.version
     if with_codex:
         lifecycle.assert_plugin("codex", lifecycle.outlander("codex"), lifecycle.version)
-        ordered(output, FIRST_ACCOUNT, "codex    Codex        Found on this computer", f"Example: {lifecycle.legion} account add codex codex-personal")
+        ordered(output, FIRST_ACCOUNT, "codex    Codex            Found on this computer", f"Example: {lifecycle.legion} account add codex codex-personal")
     else:
-        ordered(output, FIRST_ACCOUNT, "copilot  Copilot CLI  Install a supported version first.", lifecycle.add_form, INSTALL_DONE)
+        ordered(output, FIRST_ACCOUNT, "copilot  Copilot CLI      Install a supported version first.", lifecycle.add_form, INSTALL_DONE)
     assert output.splitlines()[-1] == INSTALL_DONE
 
 
@@ -1166,7 +1167,7 @@ def test_install_avoids_rejected_guardian_tools(lifecycle: Lifecycle, monkeypatc
 
     output = lifecycle.install().output
 
-    ordered(output, "skip: claude (could not verify the Claude Code version on PATH)", FIRST_ACCOUNT, "claude   Claude Code  Install a supported version first.", lifecycle.add_form)
+    ordered(output, "skip: claude (could not verify the Claude Code version on PATH)", FIRST_ACCOUNT, "claude   Claude Code      Install a supported version first.", lifecycle.add_form)
     if len(rejected) == 1:
         assert f"Example: {lifecycle.legion} account add codex codex-personal" in output
     else:
@@ -1209,7 +1210,8 @@ def test_install_with_a_member_cli(lifecycle: Lifecycle, monkeypatch: pytest.Mon
 
     lifecycle.assert_plugin("claude", lifecycle.outlander("claude"), lifecycle.version)
     if scenario == "recipe":
-        ordered(output, FIRST_ACCOUNT, "claude   Claude Code  Found on this computer", f"Example: {lifecycle.legion} account add claude claude-personal", INSTALL_DONE)
+        ordered(output, FIRST_ACCOUNT, "claude   Claude Code  Found on this computer", INSTALL_DONE)
+        assert "account add claude claude-personal" not in output
         settings = read_json(lifecycle.settings)
         settings["agents"] = [{"id": "member-a", "tool": "claude", "configDir": str(lifecycle.account("claude"))}]
         lifecycle.settings.write_text(json.dumps(settings), encoding="utf-8")
@@ -1308,7 +1310,7 @@ def test_install_skips_unusable_copilot_on_every_run(lifecycle: Lifecycle, monke
         if attempt:
             assert "Nothing to do." in output
         ordered(output, "Checking the Copilot CLI version on PATH...", f"skip: copilot ({reason})", hint)
-        ordered(output, FIRST_ACCOUNT, "copilot  Copilot CLI  Install a supported version first.", lifecycle.add_form, INSTALL_CURRENT if attempt else INSTALL_DONE)
+        ordered(output, FIRST_ACCOUNT, "copilot  Copilot CLI      Install a supported version first.", lifecycle.add_form, INSTALL_CURRENT if attempt else INSTALL_DONE)
         assert not lifecycle.outlander("copilot").exists()
         assert read_json(lifecycle.uv)["version"] == lifecycle.version
 
@@ -2388,6 +2390,17 @@ def test_declined_install_leaves_home_untouched(lifecycle: Lifecycle, answer: st
     assert list(lifecycle.home.iterdir()) == before
     assert not lifecycle.uv.exists()
     assert all(args in (["tool", "list"], ["tool", "dir", "--bin"]) for args in calls(lifecycle.uv.with_suffix(".log")))
+
+
+@pytest.mark.integration
+def test_fixed_profile_notice_before_approval(lifecycle: Lifecycle) -> None:
+    lifecycle.enable("agy")
+    notice = "Tasks run in your own Antigravity CLI setup, with the MCP servers, plugins and settings you added there. With Full access they run without asking you."
+    args = ("account", "add", "agy", "agy-a")
+    first = lifecycle.invoke(*args, answer="y\n").output
+    assert first.count(notice) == 1
+    assert first.index(notice) < first.index("Apply?")
+    assert notice not in lifecycle.invoke(*args).output
 
 
 @pytest.mark.integration
