@@ -7,6 +7,7 @@ from collections.abc import Callable
 from contextlib import suppress
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
+from hashlib import sha256
 from os import utime
 from os.path import lexists
 from pathlib import Path
@@ -14,8 +15,13 @@ from uuid import uuid4
 
 from legion.core import _files
 from legion.core._clear_folder import clear_folder
-from legion.core._home import owner_path_safe, resolve_directory
-from legion.core._launch_record import LAUNCH_ID_PATTERN, SHORT_ID
+from legion.core._home import (
+    is_reparse,
+    owner_path_safe,
+    repo_key,
+    resolve_directory,
+)
+from legion.core._launch_record import LAUNCH_ID_PATTERN, SHORT_ID, GuardianLaunch
 from legion.core._text import markdown_headings, outside_fences, text_tag
 from legion.services.sessions._conversation import Conversation
 from legion.services.sessions._session import CALL_ID_PATTERN, Session, validate_title
@@ -282,6 +288,80 @@ class SessionStore:
         with suppress(FileNotFoundError):
             conversation = replace(Conversation.read(path), thread=thread)
             conversation.write(path, verify=path.is_file)
+
+    def _conversation_projects_folder(self, launch: GuardianLaunch) -> Path:
+        self._conversation_path(launch.session_id, launch.conversation_id)
+        # Console conversation records can be reused for a fresh tool thread. Without a
+        # thread, the launch is the only identity we can use. An open chat keeps that ID.
+        scope = sha256(launch.thread.encode()).hexdigest() if launch.thread else launch.launch_id
+        if not launch.thread and not LAUNCH_ID_PATTERN.fullmatch(scope):
+            raise ValueError("invalid launch ID")
+        return self._record_path(launch.session_id, f"projects/{launch.conversation_id}/{scope}")
+
+    def _project_generation(self, marker: Path) -> str:
+        if owner_path_safe(marker, self.home):
+            try:
+                generation = _files.read_text(marker)
+            except FileNotFoundError:
+                return ""
+            if LAUNCH_ID_PATTERN.fullmatch(generation):
+                return generation
+        raise ValueError(f"Repair the conversation project file at {marker}.")
+
+    def shorten_conversation_projects(self, launch: GuardianLaunch) -> None:
+        folder = self._conversation_projects_folder(launch)
+        pending = folder / "pending"
+        conversation = self._conversation_path(launch.session_id, launch.conversation_id)
+        if folder.is_dir() and owner_path_safe(pending, self.home):
+            _files.write_bytes(pending, uuid4().hex.encode(), keep_mode=False, verify=conversation.is_file)
+
+    def add_conversation_project(self, launch: GuardianLaunch, project: Path) -> None:
+        with suppress(OSError, ValueError):
+            folder = self._conversation_projects_folder(launch)
+            pending = self._project_generation(folder / "pending")
+            current = self._project_generation(folder / "current")
+            path = folder / (pending or current) / f"{repo_key(project)}.txt"
+            if not owner_path_safe(path, self.home):
+                return
+            conversation = self._conversation_path(launch.session_id, launch.conversation_id)
+            data = str(project).encode()
+            if _files.read_if_present(path) != data:
+                _files.write_bytes(path, data, keep_mode=False, verify=conversation.is_file)
+            if pending and pending != current:
+                # Keep the old set visible until the next set has its first project.
+                _files.write_bytes(
+                    folder / "current",
+                    pending.encode(),
+                    keep_mode=False,
+                    verify=lambda: conversation.is_file() and self._project_generation(folder / "pending") == pending,
+                )
+
+    def conversation_projects(self, launch: GuardianLaunch, damaged: list[str]) -> list[Path]:
+        folder = self._conversation_projects_folder(launch)
+        folder /= self._project_generation(folder / "current")
+        if not owner_path_safe(folder, self.home):
+            raise ValueError(f"Repair the conversation project folder at {folder}.")
+        projects = []
+        with suppress(FileNotFoundError):
+            for path in folder.iterdir():
+                if path.suffix != ".txt":
+                    continue
+                try:
+                    if not owner_path_safe(path, self.home):
+                        raise ValueError("linked project record")
+                    project = Path(_files.read_text(path))
+                    if not project.is_absolute():
+                        raise ValueError("invalid project record")
+                    if is_reparse(project):
+                        continue
+                    if repo_key(project) != path.stem:
+                        raise ValueError("invalid project record")
+                    projects.append(project)
+                except FileNotFoundError:
+                    continue
+                except (OSError, ValueError, RuntimeError):
+                    damaged.append(f"Repair the conversation project file at {path}.")
+        return projects
 
     def rename_session(self, prefix: str, title: str, *, list_command: str = "legion session list", by_owner: bool = True) -> Session | None:
         validate_title(title)
