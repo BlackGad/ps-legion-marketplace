@@ -3,10 +3,11 @@ import os
 import re
 import stat
 import unicodedata
-from collections.abc import Callable, Iterator
+import tempfile
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager, suppress
 from io import BytesIO
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from time import sleep
 from typing import IO, Annotated
 
@@ -39,6 +40,8 @@ from legion.services.strategy._places import new_id
 _INDEX = "index.json"
 _INDEX_LIMIT = 16 * 1024
 _MAX_FOLDERS = 3
+_NAME_CHARS = 100
+_NAME_BYTES = 200
 _UNFINISHED = re.compile(r"\..+\.[a-z0-9_]{8}\.tmp")
 _ID = TypeAdapter(TimestampId)
 _NO_PACK = "No artifact has this ID. List the artifacts first."
@@ -86,6 +89,10 @@ class PackNotFoundError(ValueError):
     pass
 
 
+class PackFileTooLargeError(ValueError):
+    pass
+
+
 def _busy(name: str) -> ValueError:
     return ValueError(f"{name} is open in another program. Close it and try again.")
 
@@ -102,15 +109,37 @@ def _write(target: Path, write: Callable[[IO[bytes]], object], *, verify: Callab
 def _check_part(name: str) -> None:
     # Cf, Zl and Zp are invisible: with them "a\u202etxt.exe" is shown as "aexe.txt".
     if not (
-        1 <= len(name) <= 100
+        1 <= len(name) <= _NAME_CHARS
         and not any(unicodedata.category(char) in {"Cc", "Cs", "Cf", "Zl", "Zp"} for char in name)
-        and len(name.encode()) <= 200
+        and len(name.encode()) <= _NAME_BYTES
         and not name.startswith((".", " "))
         and not name.endswith((".", " "))
         and not any(char in name for char in '/\\:*?"<>|')
         and not windows_device_name(name)
     ):
         raise ValueError(_BAD_NAME)
+
+
+def _copy_name(name: str, used: set[str]) -> str:
+    clean = "".join("_" if char in '/\\:*?"<>|' or unicodedata.category(char) in {"Cc", "Cs", "Cf", "Zl", "Zp"} else char for char in name)
+    clean = clean.strip(" .") or "file"
+    if windows_device_name(clean):
+        clean = "_" + clean
+    path = PurePosixPath(clean)
+    stem, extension = path.stem, path.suffix
+    if len(extension.encode()) > 40:
+        stem, extension = clean, ""
+    number = 1
+    while True:
+        suffix = ("" if number == 1 else f"-{number}") + extension
+        base = stem[: _NAME_CHARS - len(suffix)].encode()[: _NAME_BYTES - len(suffix.encode())].decode(errors="ignore")
+        if not suffix:
+            base = base.rstrip(" .")
+        candidate = (base or "file") + suffix
+        if _key(candidate) not in used and not windows_device_name(candidate):
+            used.add(_key(candidate))
+            return candidate
+        number += 1
 
 
 # The place for a new file: `name` is a file name, or a path with `/` whose folders may not exist yet.
@@ -385,6 +414,32 @@ class Packs:
             folder = self.folder / new_id(self.folder, "")
             folder.mkdir(parents=True, exist_ok=False)
             return self._save(folder, index, {}, fields)
+
+    def create_with_files(self, identifier: str, title: str, description: str, files: Sequence[tuple[str, int, Callable[[Path], None]]], confirm: Callable[[], None]) -> dict[str, object]:
+        with self._changing():
+            folder = self.folder / _ID.validate_python(identifier)
+            if os.path.lexists(folder):
+                folder = self._path(identifier)
+                entries = _entries(folder)
+                return self._pack(folder, self._index(folder, entries, changing=True)[0], entries)
+            index = self._updated({}, {"title": title, "description": description})
+            if any(size > FILE_LIMIT for _, size, _ in files):
+                raise PackFileTooLargeError(_LARGE_FILE)
+            self.folder.mkdir(parents=True, exist_ok=True)
+            stage = Path(tempfile.mkdtemp(prefix=".keep-", dir=self.folder))
+            try:
+                used = {_INDEX}
+                for name, _, save in files:
+                    save(stage / _copy_name(name, used))
+                self._save(stage, index, _entries(stage), {})
+                confirm()
+                if os.path.lexists(folder):
+                    raise ValueError(BUSY)
+                _files.move(stage, folder)
+            finally:
+                with suppress(OSError):
+                    delete_entry(self.folder, stage)
+            return self._pack(folder, index, _entries(folder))
 
     def change(self, identifier: str, **fields: object) -> dict[str, object]:
         with self._changing():

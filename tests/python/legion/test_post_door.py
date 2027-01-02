@@ -43,6 +43,8 @@ from legion.host._program_events import ProgramEvents
 from legion.host._service_folder import ServiceFolder
 from legion.host._service_state import ServiceState
 from legion.host._skill_channels import SkillChannels
+from legion.mcp import _inbox_tools
+from legion.mcp.server import build
 from legion.services.guardians._guardian_store import GuardianStore
 from legion.services.artifacts import _packs
 from legion.services import limits
@@ -73,6 +75,7 @@ from legion.services.sessions._session_store import SessionStore
 from legion.services.stores import Stores
 from legion.services.status import status
 from missing_safe import MissingSafe
+from mcp.shared.memory import create_connected_server_and_client_session
 from post_fixtures import (
     CALL_HEADER,
     LETTERS,
@@ -341,7 +344,7 @@ def test_slow_dashboard_leaves_status_and_post_available(client: TestClient, mon
 
 OUTSIDE = "device.example:8443"
 TOKEN_READS = {"/dashboard/view", "/dashboard/limits", "/dashboard/file", "/dashboard/letter"}
-WRITES = {"/dashboard/pin", "/dashboard/answer"}
+WRITES = {"/dashboard/pin", "/dashboard/answer", "/dashboard/keep"}
 BROWSER_POSTS = WRITES | {"/dashboard/diagram", "/dashboard/key"}
 
 
@@ -363,7 +366,7 @@ def check_outside(response: httpx.Response, method: str, address: str, kind: str
             assert response.status_code in {200, 202, 400, 404}
         else:
             refused(response, method, 401, "unauthorized")
-    elif method == "POST" and address in {"/dashboard/answer", "/dashboard/diagram"}:
+    elif method == "POST" and address in {"/dashboard/answer", "/dashboard/keep", "/dashboard/diagram"}:
         if kind != "token":
             refused(response, method, 401, "unauthorized")
         elif address == "/dashboard/diagram":
@@ -377,7 +380,7 @@ def check_outside(response: httpx.Response, method: str, address: str, kind: str
 
 
 def check_own(own: httpx.Response, method: str, address: str, kind: str, has_post: bool) -> None:
-    token_route = (address in TOKEN_READS and method == "GET") or (address in {"/dashboard/answer", "/dashboard/diagram"} and method == "POST")
+    token_route = (address in TOKEN_READS and method == "GET") or (address in {"/dashboard/answer", "/dashboard/keep", "/dashboard/diagram"} and method == "POST")
     if address in PAGES and method == "GET":
         assert own.status_code == 200
     elif kind == "token" and token_route:
@@ -2136,15 +2139,22 @@ def test_dashboard_answer_follows_the_question_and_first_reply(tmp_path: Path, c
     assert post.letters.waiting(reader) == []
 
 
+@pytest.mark.parametrize("route", ["/dashboard/answer", "/dashboard/keep"])
 @pytest.mark.parametrize(("revoke", "status_code"), [(False, 403), (True, 401)])
-def test_outside_answer_checks_the_token_again_after_the_body(tmp_path: Path, client: TestClient, app: FastAPI, revoke: bool, status_code: int) -> None:
+def test_outside_write_checks_the_token_again_after_the_body(tmp_path: Path, client: TestClient, app: FastAPI, revoke: bool, status_code: int, route: str) -> None:
     launch = caller(tmp_path, mailbox(tmp_path, "shop", guardian="river"), guardian="river")
     save_question(SessionStore(tmp_path), launch.session_id)
     tokens = TokenStore(tmp_path)
     token = tokens.create("Phone", "read and answer")
     view = {"Authorization": f"Bearer {token.text}", "Host": OUTSIDE}
     [need] = answer_view(client, view)["data"]["needs"]
-    fields = {"need": need["id"], "answer": 0, "confirmed": need["confirmed"]}
+    post: PostServices = app.state.mail
+    reader = Reader("river", launch.session_id, launch.conversation_id)
+    if route == "/dashboard/keep":
+        identifier = letter_with_file(post, reader, Mailbox(guardian="river"), "notes.txt", b"notes")
+        fields = {"id": identifier}
+    else:
+        fields = {"need": need["id"], "answer": 0, "confirmed": need["confirmed"]}
     changed = False
 
     async def request() -> httpx.Response:
@@ -2159,13 +2169,15 @@ def test_outside_answer_checks_the_token_again_after_the_body(tmp_path: Path, cl
             changed = True
 
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url=f"https://{OUTSIDE}") as transport:
-            return await transport.post("/dashboard/answer", headers=view | {"Origin": f"https://{OUTSIDE}", "Content-Type": "application/json"}, content=chunks())
+            return await transport.post(route, headers=view | {"Origin": f"https://{OUTSIDE}", "Content-Type": "application/json"}, content=chunks())
 
     reply = asyncio.run(request())
     assert changed
     assert (reply.status_code, reply.json()["code"]) == (status_code, {401: "unauthorized", 403: "forbidden"}[status_code])
-    post: PostServices = app.state.mail
-    assert post.letters.waiting(Reader("river", launch.session_id, launch.conversation_id)) == []
+    if route == "/dashboard/keep":
+        assert not _packs.guardian_packs(tmp_path, "river").ids()
+    else:
+        assert post.letters.waiting(reader) == []
 
 
 def test_dashboard_answer_waits_for_a_closed_session_or_refuses_if_post_is_stopped(tmp_path: Path, state: ServiceState) -> None:
@@ -2280,3 +2292,114 @@ def test_dashboard_boxes_channel_html_without_scripts(tmp_path: Path, app: FastA
     assert download.content == html
     assert download.headers["content-type"] == "application/octet-stream"
     assert download.headers["content-disposition"].startswith("attachment;")
+
+
+@pytest.mark.parametrize("where", ["project", "guardian"])
+def test_dashboard_keeps_letter_as_one_artifact(tmp_path: Path, app: FastAPI, client: TestClient, state: ServiceState, where: str) -> None:
+    project = mailbox(tmp_path, "shop")
+    sender = caller(tmp_path, project, open_chat=True)
+    reads = Reads(SessionStore(tmp_path), sender)
+    reads.record(str(project), "tag", reads.generation, repository=project)
+    reader = Reader("keeper", sender.session_id, sender.conversation_id)
+    post: PostServices = app.state.mail
+    destination = Mailbox(repository=project) if where == "project" else Mailbox(guardian="keeper")
+    content = b"fixture"
+    names = {"repeat": "letter.txt", "ordinary": "reference .txt"}
+    parts = [{"part_id": identifier, "display_name": name, "size": len(content), "digest": hashlib.sha256(content).hexdigest()} for identifier, name in names.items()]
+    with post.letters.upload(reader, destination, "keep", Manifest.model_validate({"text": "Fixture letter\r\nDetails", "parts": parts})) as upload:
+        for identifier in names:
+            upload.start(identifier)
+            upload.write(content)
+            upload.end()
+    letter_id = upload.letter_id
+    assert letter_id
+    local = {"Authorization": f"Bearer {browser_view_key(client)}", "Origin": f"http://{state.address}"}
+    read = {"Host": OUTSIDE, "Origin": f"https://{OUTSIDE}", "Authorization": f"Bearer {TokenStore(tmp_path).create('Reader', 'read').text}"}
+    answer = read | {"Authorization": f"Bearer {TokenStore(tmp_path).create('Tablet', 'read and answer').text}"}
+    payload = {"id": letter_id}
+    route = "/dashboard/keep"
+    assert client.post(route, json=payload, headers=read).status_code == 403
+    assert client.post(route, json=payload, headers=answer | {"Origin": "https://elsewhere.example"}).status_code == 403
+    saved = client.post(route, json=payload, headers=answer if where == "project" else local)
+    assert saved.status_code == 200
+    address = saved.json()["address"]
+    assert address.startswith("guardian:keeper/artifacts/" if where == "guardian" else repo_key(project) + "/artifacts/")
+    assert address.endswith("-" + letter_id[:4])
+    assert client.post(route, json=payload, headers=local).json() == saved.json()
+    view = {"Authorization": local["Authorization"]}
+    detail = client.get("/dashboard/letter", params=payload, headers=view).json()
+    assert detail["keep"]["saved"] is True
+    assert detail["keep"]["address"] == address
+    for name, expected in (("letter.txt", b"Fixture letter\r\nDetails"), ("letter-2.txt", content), ("reference .txt", content)):
+        assert client.get("/dashboard/file", params={"place": f"{address}/{name}", "download": "true"}, headers=view).content == expected
+    row = post.inbox.current(letter_id)
+    assert row is not None
+    assert row.state == "new"
+    assert post.inbox.change(InboxSelection(letter_id=letter_id, revision=row.revision), "delete")
+    assert client.post(route, json=payload, headers=local).status_code == 404
+
+
+def letter_with_file(post: PostServices, reader: Reader, destination: Mailbox, name: str, chunk: bytes, copies: int = 1) -> str:
+    digest = hashlib.sha256()
+    for _ in range(copies):
+        digest.update(chunk)
+    manifest = Manifest.model_validate({"text": "Fixture letter", "parts": [{"part_id": "file", "display_name": name, "size": len(chunk) * copies, "digest": digest.hexdigest()}]})
+    with post.letters.upload(reader, destination, name, manifest) as upload:
+        upload.start("file")
+        for _ in range(copies):
+            upload.write(chunk)
+        upload.end()
+    assert upload.letter_id
+    return upload.letter_id
+
+
+@pytest.mark.parametrize(("name", "copies", "missing", "status"), [("lost.txt", 1, True, 503), ("wide.md", 1, False, 200), ("large.mp4", 101, False, 413)])
+def test_keep_uses_storage_size_and_leaves_no_partial_artifact(tmp_path: Path, app: FastAPI, client: TestClient, state: ServiceState, name: str, copies: int, missing: bool, status: int) -> None:
+    sender = caller(tmp_path, mailbox(tmp_path, "shop"), open_chat=True)
+    reader = Reader("keeper", sender.session_id, sender.conversation_id)
+    post: PostServices = app.state.mail
+    data = b"x" * (1024**2)
+    identifier = letter_with_file(post, reader, Mailbox(guardian="keeper"), name, data, copies)
+    if missing:
+        attachment = post.inbox.attachment(identifier, "file")
+        attachment.stream.close()
+        attachment.path.unlink()
+    view = {"Authorization": f"Bearer {browser_view_key(client)}"}
+    reply = client.post("/dashboard/keep", json={"id": identifier}, headers=view | {"Origin": f"http://{state.address}"})
+    assert reply.status_code == status
+    if status == 200:
+        place = f"{reply.json()['address']}/{name}"
+        assert client.get("/dashboard/file", params={"place": place}, headers=view).status_code == 413
+        assert client.get("/dashboard/file", params={"place": place, "download": "true"}, headers=view).content == data
+    else:
+        shelf = client.get("/dashboard/view", params={"place": "guardian:keeper/artifacts"}, headers=view)
+        assert shelf.json()["display"]["artifacts"]["count"] == "0"
+
+
+def test_guardian_keeps_only_a_letter_it_may_read(tmp_path: Path, state: ServiceState, app: FastAPI, client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    project = mailbox(tmp_path, "shop")
+    keeper = caller(tmp_path, project, open_chat=True)
+    other = caller(tmp_path, mailbox(tmp_path, "other", guardian="other"), guardian="other", open_chat=True)
+    reader = Reader("other", other.session_id, other.conversation_id)
+    post: PostServices = app.state.mail
+    identifier = letter_with_file(post, reader, Mailbox(guardian="keeper"), "evidence.txt", b"data")
+    monkeypatch.setattr(_inbox_tools, "post_http", lambda _: nullcontext(client))
+    folder = ServiceFolder(tmp_path)
+
+    async def check() -> None:
+        async with create_connected_server_and_client_session(build(tmp_path)) as mcp:
+            fields = {"action": "keep", "scope": "guardian", "letter_id": identifier}
+            refused = await mcp.call_tool("artifacts", fields | {"session": other.call_id})
+            assert refused.isError
+            saved = await mcp.call_tool("artifacts", fields | {"session": keeper.call_id})
+            assert not saved.isError, saved.content
+            repeated = await mcp.call_tool("artifacts", fields | {"session": keeper.call_id})
+            assert repeated.structuredContent == saved.structuredContent
+            assert saved.structuredContent is not None
+            result = saved.structuredContent["result"]["pack"]
+            assert result["title"] == "Fixture letter"
+            assert result["files"] == [{"name": "evidence.txt", "size": 4}, {"name": "letter.txt", "size": 14}]
+
+    folder.publish(state)
+    with folder.acquire():
+        asyncio.run(check())

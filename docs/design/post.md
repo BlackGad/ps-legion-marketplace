@@ -449,6 +449,10 @@ Post needs a local filesystem. It opens under the existing host lock and checks 
 
 **Built.** Install and update check the store before asking and after stopping the service. A format change stops if the store is unreadable or holds open letters or waiting messages. Channel commands stay out of the count and bulk deletion. A message already picked up by a channel becomes unconfirmed if the owner deletes it from the waiting queue. Resend is unavailable while delivery is unconfirmed. When a check detects a format change that can proceed, it names the channels and own programs to reconnect when Post starts fresh. It tells the owner to stop the old keys of skill channels at the provider.
 
+### Keeping a letter as an artifact
+
+Save copies the retained letter's bytes. Its project comes first. A letter without a project goes with its holder, addressee or writer, in that order. A letter with no available home or no files has no save row. A Guardian can use `artifacts keep` on letters it can read in the project or its own scope. The copy has the first line as its title, up to 60 characters, or the first attachment name for a files-only letter. Its description gives the sender and the letter's date. The original text goes in `letter.txt`. File names are made portable and repeated names are numbered. A missing or damaged file or one over 100 MiB leaves no artifact. The attachment preview limits still apply when reading the saved copy. The original letter keeps its usual lifetime.
+
 ## Reading and handling
 
 **Built.** List new and taken letters in acceptance order. Continue after the last sequence seen to get the next page of up to 100 envelopes. Fetch reads a letter without taking it. A done letter can be read for [the chosen time](#looking-back). New and taken letters stay.

@@ -70,10 +70,31 @@ function fileListPreview(preview, row, id, heading) {
     heading.textContent = file.name;
     showFile(file, preview);
   }
+  if (letter && row.keep && canAnswer && !(folded && file)) letterKeepRow(preview, state, row.keep);
   if (letter && !row.tags?.includes("done")) {
     element("p", preview, "To answer or give it, open Inbox in the Legion menu.", "letter-foot");
   }
   if (!folded) measureFileHeading(preview, heading);
+}
+
+function letterKeepRow(preview, state, keep) {
+  const box = element("div", preview, null, "letter-acts");
+  const row = button(box, "keep:" + state.id, null, event => {
+    if (event?.detail > 1 || state.saving) return;
+    if (!keep.saved) {
+      saveLetter(state);
+      return;
+    }
+    const shelf = keep.address.slice(0, keep.address.lastIndexOf("/"));
+    const id = "pack:" + keep.address;
+    choose((shelf.startsWith("guardian:") ? "" : "project:") + shelf, {id, source:id});
+  }, "save-row" + (keep.saved ? " kept" : ""));
+  row.disabled = Boolean(state.saving);
+  row.append($("#kind-artifacts").content.cloneNode(true));
+  const words = element("span", row);
+  element("b", words, keep.saved ? "Open the artifact" : "Save as artifact");
+  element("small", words, keep.saved ? "Saved " + keep.where + "." : "Stays " + keep.where + " when this letter goes away.");
+  if (keep.saved) element("span", row, "›", "save-go").setAttribute("aria-hidden", "true");
 }
 
 const fileReadProblem = "{fileReadProblem}";

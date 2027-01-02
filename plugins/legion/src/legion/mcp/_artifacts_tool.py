@@ -6,6 +6,9 @@ from mcp.server.fastmcp import FastMCP
 from mcp.types import ToolAnnotations
 
 from legion.core._place import find_place
+from legion.core._home import repo_key
+from legion.host._post_client import PostClient
+from legion.mcp._inbox_tools import with_post
 from legion.mcp._paging import (
     Page,
     PageBudget,
@@ -16,14 +19,17 @@ from legion.mcp._paging import (
 from legion.mcp._threading import finish_in_thread
 from legion.mcp._tool_context import ToolContext, chat_folder, page_launch
 from legion.services.artifacts import Packs, guardian_packs, project_packs
+from legion.services.artifacts._keep_letter import keep_letter, letter_home
+from legion.services.post.letters import PostError
 from legion.services.repository._repository import MISSING_REPOSITORY_SETUP, require_launch
 from legion.services.strategy._read import artifact_owner, project_artifact_users
 
-Action = Literal["list", "create", "set", "delete", "add_file", "rename_file", "replace_file", "remove_file"]
+Action = Literal["list", "create", "keep", "set", "delete", "add_file", "rename_file", "replace_file", "remove_file"]
 _FIELDS = {"title", "description", "tags", "pinned"}
 ARGUMENTS = {
     "list": (set(), {"id", "page", "tag"}),
     "create": ({"title"}, _FIELDS - {"title"}),
+    "keep": ({"letter_id"}, set()),
     "set": ({"id"}, _FIELDS),
     "delete": ({"id"}, set()),
     "add_file": ({"id"}, {"path", "name", "text"}),
@@ -42,6 +48,19 @@ def _list_with_users(packs: Packs, identifier: str | None, project: Path | None)
     return result
 
 
+def _keep(ctx: ToolContext, packs: Packs, owner: str, letter_id: str | None) -> dict[str, object]:
+    assert letter_id is not None
+
+    def save(post: PostClient) -> dict[str, object]:
+        read = partial(post.read, letter_id, show_emojis=False)
+        letter = read()
+        if not letter.manifest.parts or letter_home(letter.envelope) != owner:
+            raise PostError("Nothing is at this address.", code="missing")
+        return keep_letter(packs, letter, ctx.stores.guardians.guardian_name, partial(post.save, letter_id), read)
+
+    return with_post(ctx, save)
+
+
 def add_artifacts_tool(server: FastMCP) -> None:
     @server.tool(
         description=(
@@ -51,7 +70,8 @@ def add_artifacts_tool(server: FastMCP) -> None:
             "An empty description or tag list clears that field. add_file and replace_file take either an absolute local path or text. "
             "For text in add_file, also give a name. "
             "A file name may be a path with /, at most three folders deep; a folder exists through its files. "
-            "All actions but list and create need id (list takes it to show one artifact). rename_file, replace_file and remove_file need the file's exact name, "
+            "keep needs letter_id. It copies a letter you can read with its files into its project or your own artifacts, and repeating it gives the same artifact. "
+            "set, delete and file actions need id (list takes it to show one artifact). rename_file, replace_file and remove_file need the file's exact name, "
             "rename_file also new_name; add_file with path may omit name. "
             "Deleting, replacing or removing is final. Ask the owner before deleting an artifact or removing a file. tag only continues a paged list."
         ),
@@ -63,6 +83,7 @@ def add_artifacts_tool(server: FastMCP) -> None:
         scope: Literal["repo", "guardian"] = "repo",
         repo: str | None = None,
         id: str | None = None,
+        letter_id: str | None = None,
         title: str | None = None,
         description: str | None = None,
         tags: list[str] | None = None,
@@ -104,6 +125,9 @@ def add_artifacts_tool(server: FastMCP) -> None:
         fields = {"title": title, "description": description, "tags": tags, "pinned": pinned}
         if action == "create":
             return await finish_in_thread(partial(packs.create, **fields))
+        if action == "keep":
+            owner = f"guardian:{key}" if main is None else repo_key(main)
+            return await finish_in_thread(partial(_keep, ctx, packs, owner, letter_id))
         assert id is not None
         assert caller is not None
         if action == "set":
