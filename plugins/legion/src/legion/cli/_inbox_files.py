@@ -39,7 +39,7 @@ class InboxFiles:
         return "The file could not be opened." if self.launch(str(target)) else "Opened the file."
 
     def save(self, letter_id: str, part: Part) -> str:
-        default = Path(part.display_name or "attachment").absolute()
+        default = Path(part.file_name or "attachment").absolute()
         path = Page(View([Section("Save file")]), color=self.color).read(str(default), prefill=True, prompt="Save to")
         if not path:
             return ""

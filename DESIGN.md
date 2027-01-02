@@ -138,6 +138,8 @@ Inbox, its Start preview, the list command, the context summary and the Guardian
 
 Taking a talk letter and queuing its 👀 reaction share a Post transaction. Edits use a distinct letter ID for each version and preserve the original provider message ID for replies and reactions. [Post](docs/design/post.md#who-takes-a-letter)
 
+A Guardian can send an artifact by ID. The Post client reads the files from the current project or the Guardian's own artifacts and uploads them through Post's usual size and digest checks. The pack stores bytes by part ID and keeps the relative names in the manifest. The dashboard and Keep use those names to restore the folders. Channels receive each file's base name. [Post file handling](docs/design/post.md)
+
 Post saves a selected handoff answer as an order in the existing letter store.
 One write transaction keeps the first answer for a question until its letter is
 done and a later handoff save still asks it. The notice targets only the asking

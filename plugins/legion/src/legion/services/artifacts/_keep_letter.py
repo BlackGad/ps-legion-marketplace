@@ -36,7 +36,7 @@ def keep_letter(
     authorize: Callable[[], None] | None = None,
 ) -> dict[str, object]:
     manifest, envelope = letter.manifest, letter.envelope
-    first_file = manifest.parts[0].display_name
+    first_file = manifest.parts[0].file_name
     first_line = next((line.strip() for line in manifest.text.splitlines() if line.strip()), "")
     title = (first_line or one_line(first_file) or "Letter")[:TITLE_LIMIT].rstrip()
     sender = envelope.source_name or envelope.topic_name or "Unknown sender"

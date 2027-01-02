@@ -399,8 +399,14 @@ Every session of a Guardian can read a letter that its Guardian finished, also a
 **Built.** Post accepts information letters between Guardians and to repositories. A letter carries text, a stable message ID, an optional ID of the letter it answers, and all its files. Post supplies the letter ID, source Guardian and session or source channel and topic, time and state. Quotes and forwarded text carry information.
 
 - Send one multipart form. The first field is `metadata`. Its JSON manifest gives every file's part ID, display name, byte count and SHA-256 digest. Each attachment field uses its part ID.
-- Post rejects missing, extra, duplicate, truncated or mismatched parts. It stores the text as sent. It replaces path separators, colons and control characters in display names and opens only its own pack files.
+- Post rejects missing, extra, duplicate, truncated or mismatched parts. It stores the text as sent. It stores file bytes under numbered names. A relative display name can contain `/` for the dashboard's folders. Post replaces separators in names from channels to keep them flat. On delivery to a channel it uses only the final part of each name.
 - A reader gets the envelope and manifest as JSON. It downloads each file by part ID. Post checks the size before sending and checks the digest while sending a full file. A mismatch breaks the download. A reader can use the manifest digest to check a file assembled from ranges.
+
+### Sending an artifact
+
+A Guardian passes the artifact ID as `artifact` to `inbox_write` `send`, `answer` or `tell_topics`. The client looks in the session's current project first, then in the Guardian's own artifacts. `repo` keeps its routing meaning. The artifact can accompany text and individual files. An empty artifact contributes no files, so the usual rule requiring text or a file still applies.
+
+The client hashes the artifact files and streams them through the normal upload. If the streamed bytes disagree with the declared size or digest, Post discards the upload before accepting it. Once accepted, the saved letter keeps its copy even when the source artifact changes or is deleted. The dashboard groups those relative names into folders. `inbox save` uses the part ID and the path the reader chose.
 
 ### Size and number of files
 
@@ -451,7 +457,7 @@ Post needs a local filesystem. It opens under the existing host lock and checks 
 
 ### Keeping a letter as an artifact
 
-Save copies the retained letter's bytes. Its project comes first. A letter without a project goes with its holder, addressee or writer, in that order. A letter with no available home or no files has no save row. A Guardian can use `artifacts keep` on letters it can read in the project or its own scope. The copy has the first nonempty line as its title, up to 60 characters, or the first attachment name for a files-only letter. Its description gives the sender and the letter's date. The original text goes in `letter.txt`. File names are made portable and repeated names are numbered. A missing or damaged file or one over 100 MiB leaves no artifact. The attachment preview limits still apply when reading the saved copy. The original letter keeps its usual lifetime. HTML from a channel runs inline scripts in the artifact’s closed frame after saving.
+Save copies the retained letter's bytes. Its project comes first. A letter without a project goes with its holder, addressee or writer, in that order. A letter with no available home or no files has no save row. A Guardian can use `artifacts keep` on letters it can read in the project or its own scope. The copy has the first nonempty line as its title, up to 60 characters, or the first attachment name for a files-only letter. Its description gives the sender and the letter's date. The original text goes in `letter.txt`. Folders are recreated. File and folder names are made portable, and conflicting names are numbered. A missing or damaged file or one over 100 MiB leaves no artifact. The attachment preview limits still apply when reading the saved copy. The original letter keeps its usual lifetime. HTML from a channel runs inline scripts in the artifact’s closed frame after saving.
 
 The artifact ID combines the letter’s UTC second and the first four hex digits of its ID. The artifact uses the letter’s date. An existing artifact at that address stays openable after edits. Two letters for the same home from the same second have a 1 in 65,536 chance of sharing an artifact ID, in which case the second opens the first letter’s artifact.
 

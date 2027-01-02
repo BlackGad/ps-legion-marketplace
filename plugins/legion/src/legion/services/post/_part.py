@@ -18,6 +18,10 @@ PART_ID = r"[A-Za-z0-9_-]{1,64}"
 PartId = Annotated[str, Field(pattern=rf"^{PART_ID}$")]
 
 
+def flat_name(name: str) -> str:
+    return re.sub(r"[/\\:\x00-\x1f\x7f-\x9f]", "_", name)
+
+
 class Part(BaseModel):
     model_config = ConfigDict(frozen=True, strict=True, hide_input_in_errors=True)
 
@@ -30,8 +34,15 @@ class Part(BaseModel):
 
     @field_validator("display_name")
     @classmethod
-    def plain_name(cls, name: str) -> str:
-        return re.sub(r"[/\\:\x00-\x1f\x7f-\x9f]", "_", name)
+    def clean_name(cls, name: str) -> str:
+        parts = name.split("/")
+        if any(part in {"", ".", ".."} for part in parts):
+            return flat_name(name)
+        return "/".join(flat_name(part) for part in parts)
+
+    @property
+    def file_name(self) -> str:
+        return self.display_name.rsplit("/", 1)[-1]
 
     def checked_chunks(self, chunks: Iterable[bytes]) -> Iterator[bytes]:
         size = 0

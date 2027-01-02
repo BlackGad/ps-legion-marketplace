@@ -54,7 +54,14 @@ class Delivery:
                 raise
             return attachment
 
-        return OutgoingPack(self.files.manifest(pack_id, row["digest"]), open_part)
+        manifest = self.files.manifest(pack_id, row["digest"])
+        if any("/" in part.display_name for part in manifest.parts):
+            manifest = manifest.model_copy(
+                update={
+                    "parts": [part.model_copy(update={"display_name": part.file_name}) for part in manifest.parts],
+                }
+            )
+        return OutgoingPack(manifest, open_part)
 
     def attachment(self, channel: str, entry_id: str, part_id: str) -> Attachment:
         pack = self.pack(channel, entry_id)

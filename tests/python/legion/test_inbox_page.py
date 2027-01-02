@@ -222,7 +222,7 @@ def test_save_prefills_full_path(monkeypatch: pytest.MonkeyPatch, tmp_path: Path
     monkeypatch.chdir(tmp_path)
     post: PostServices = app.state.mail
     payload = b"Fixture"
-    send(post, manifest=Manifest(text="Work", parts=[part(payload)]), chunks=[payload])
+    send(post, manifest=Manifest(text="Work", parts=[part(payload).model_copy(update={"display_name": "plans/file.bin"})]), chunks=[payload])
     keys = "\r" + DOWN + "\r\r\r" + ESC * 2
     with terminal(monkeypatch, keys, rows=26, columns=160) as screen:
         inbox.show()

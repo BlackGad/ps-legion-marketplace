@@ -1,4 +1,5 @@
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
+from contextlib import suppress
 from pathlib import Path
 from typing import Annotated, Literal
 
@@ -6,6 +7,7 @@ from mcp.server.fastmcp import FastMCP
 from mcp.types import ToolAnnotations
 from pydantic import BaseModel, Field
 
+from legion.core._place import find_place
 from legion.core._settings_models import MAX_FINISHED_LETTER_DAYS
 from legion.host._post_client import PostClient, PostReceipt, post_http
 from legion.mcp._fastmcp import close_tool_schemas
@@ -18,6 +20,9 @@ from legion.mcp._paging import (
 from legion.mcp._progress import progress_sender
 from legion.mcp._threading import finish_in_thread
 from legion.mcp._tool_context import ToolContext, chat_folder
+from legion.services.artifacts import guardian_packs, project_packs
+from legion.services.artifacts._artifact_file import ArtifactFile
+from legion.services.artifacts._packs import PackNotFoundError
 from legion.services.post.channels import (
     Filters,
     OrderAnswer,
@@ -133,6 +138,16 @@ def change_letter(post: PostClient, action: str, letter_id: str, note: str | Non
     return post.change(letter_id, "put-back", {"taken_at": taken_at})
 
 
+def artifact_files(ctx: ToolContext, folder: Path, identifier: str) -> Sequence[ArtifactFile]:
+    launch = require_launch(ctx.caller)
+    home = ctx.stores.home
+    place = find_place(folder, home)
+    if place.sealed:
+        with suppress(PackNotFoundError):
+            return project_packs(place.main).files_to_send(identifier)
+    return guardian_packs(home, launch.guardian).files_to_send(identifier)
+
+
 async def inbox_write(
     ctx: ToolContext,
     action: Literal["send", "answer", "tell_topics", "take", "done", "put_back", "react"],
@@ -141,6 +156,7 @@ async def inbox_write(
     repo: str | None = None,
     text: str = "",
     files: list[str] | None = None,
+    artifact: str | None = None,
     message_id: str | None = None,
     note: str | None = None,
     version: str | None = None,
@@ -154,9 +170,11 @@ async def inbox_write(
     def write(post: PostClient) -> PostReceipt | SendReceipt | Letter | Envelope | str:
         folder = chat_folder(ctx.launch)
         if action in ("send", "answer", "tell_topics"):
-            if not text.strip() and not files:
+            paths: list[Path | ArtifactFile] = [folder / path for path in files or []]
+            if artifact is not None:
+                paths.extend(artifact_files(ctx, folder, artifact))
+            if not text.strip() and not paths:
                 raise PostError("Post needs text or files")
-            paths = [folder / path for path in files or []]
             if progress is not None and paths:
                 progress("Sending files...")
             if action == "tell_topics":
@@ -228,6 +246,7 @@ def add_inbox_tools(server: FastMCP) -> None:
         description=(
             "Take a new letter before working on it. Post adds 👀 when its talk topic supports emojis. Use react to replace it. "
             "Answer a letter after you take it, also after your Guardian finishes it. If it needs an answer, send it before done, unless the news comes later. To put it back, pass taken_at. "
+            "Send, answer and tell_topics can copy files by artifact ID. Legion looks in the current project, then in your own artifacts. "
             "tell_topics sends news to the owner's topics once per subject: pass the list version, every ID that fits and the same repo."
         ),
         annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=False, openWorldHint=True),
