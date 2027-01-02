@@ -268,31 +268,7 @@ function detailFor(address) {
     const item = workById.get(id);
     return item ? () => workPanel(item) : known ? null : undefined;
   }
-  if (kind === "inbox" || kind === "letter") {
-    if (folded && address.letter) return () => letterPanel(address);
-    const letters = lettersFor(group);
-    if (!letters && panel.open) return;
-    if (kind === "letter" && !address.letter) {
-      const letter = letters?.find(letter => letter.id === key);
-      if (!letter) return null;
-      if (folded) {
-        address.letter = letter;
-        return () => letterPanel(address);
-      }
-    }
-    return () => inboxPanel(group?.name, letters);
-  }
-  if (["need", "needs-you", "older"].includes(kind)) {
-    const needs = itemsOf(data.needs, group).filter(need => kind === "need" ? need.id === key : Boolean(need.older) === (kind === "older"));
-    if (kind === "need" && needs.length) return () => {
-      const [need] = needs;
-      const project = projectById(need.project);
-      title("Needs you" + (project ? " · " + project.name : ""), need.text);
-      needTile(details, need);
-    };
-    if (needs.length) return () => needsPanel(kind === "older" ? count(needs.length, "older line") : needsText(needs.length), needs);
-    return data.problems.some(problem => problem.about === "sessions") ? undefined : null;
-  }
+  if (kind === "letter") return address.letter ? () => letterPanel(address) : null;
   if (kind === "account") {
     const [guardianId, tool, ...name] = key.split(":");
     const account = name.join(":");

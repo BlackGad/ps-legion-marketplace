@@ -604,6 +604,7 @@ process.on("exit", () => {
     tag:node.tag, src:node.src, controls:node.controls === true, autoplay:node.autoplay === true, attributes:node.attributes,
   }));
   drawn.textNodes = textNodes;
+  drawn.inlineNodes = made.slice(shown).filter(node => within(node, shell)).map(node => [node.tag, node.className ?? "", node.textContent]);
   const preview = shell.querySelector(".list-preview");
   drawn.preview = preview ? made.find(node => node.parentElement === preview && node.tag === "h2")?.textContent : null;
   drawn.largeLabel = made.findLast(node => node.dataset.id === "large-view" && within(node, shell))?.attributes["aria-label"] ?? null;
@@ -913,7 +914,8 @@ def test_a_letter_without_a_request_keeps_the_quiet_line_off_its_pages(tmp_path:
         assert not reading["data"]["needs"]
         browser = opened(tmp_path, stored=json.dumps({"key": "k", "selection": selection}), answer=reading)
         terminal = drawn_view(DashboardPage(report(place), color=False).read(address).view(selection))
-        assert any(label.startswith(("Letter in ", "Letter to ", "Letter from ")) for label in browser["texts"])
+        assert "Please check the receipt." in browser["texts"]
+        assert "Inbox" in browser["texts"]
         assert any(label in terminal for label in ("Letter in shop", "Letter to River", "Letter from "))
         if selection.startswith("guardian:"):
             assert any("Letter from " in line and "›" in line for line in terminal.splitlines())
@@ -957,6 +959,27 @@ def test_phone_reads_a_whole_letter(tmp_path: Path, reply: tuple[int, dict], exp
 
 
 @pytest.mark.integration
+def test_desktop_letter_opens_in_place_and_reuses_its_reading(tmp_path: Path) -> None:
+    home = DashboardHome(tmp_path)
+    home.letter(home.project("shop"), "First line")
+    reading = browser_read(home)
+    letter = reading["data"]["letters"][0]
+    letter.update(start="First line\n\nBeginning", more=True)
+    row = "letter:" + letter["id"]
+    result = opened(
+        tmp_path,
+        stored=KEPT,
+        answer=reading,
+        letter=(200, {"text": "First line\n\nThe whole letter is here."}),
+        findSteps=[("open", row), ("refresh", reading), ("open", row), ("open", row)],
+    )
+    assert [step["inlineOpen"] for step in result["findResults"]] == [[row], [row], [], [row]]
+    assert not any(step["opened"] for step in result["findResults"])
+    assert "The whole letter is here." in result["texts"]
+    assert [url for url, *_ in result["requests"] if url.startswith("/dashboard/letter?")] == [f"/dashboard/letter?id={letter['id']}"]
+
+
+@pytest.mark.integration
 @pytest.mark.parametrize("subject", ["First line", "Long title " * 14])
 def test_phone_letter_displays_its_first_line_once(tmp_path: Path, subject: str) -> None:
     home = DashboardHome(tmp_path)
@@ -977,7 +1000,7 @@ def test_phone_letter_displays_its_first_line_once(tmp_path: Path, subject: str)
 
 
 @pytest.mark.integration
-def test_guardian_needs_heading_counts_letters_and_requests(tmp_path: Path) -> None:
+def test_guardian_needs_heading_counts_requests_and_inbox_lists_letters(tmp_path: Path) -> None:
     place = DashboardHome(tmp_path)
     place.guardian("River")
     shop = place.project("shop")
@@ -987,7 +1010,9 @@ def test_guardian_needs_heading_counts_letters_and_requests(tmp_path: Path) -> N
     place.letters[0] = place.letters[0].model_copy(update={"taken_guardian": "river"})
     selection = "guardian:river"
     result = opened(tmp_path, stored=json.dumps({"key": "k", "selection": selection}), answer=browser_read(place, selection))
-    assert result["needsHeading"] == [[None, "2"]]
+    assert result["needsHeading"] == [[None, "1"]]
+    assert "Inbox" in result["texts"]
+    assert "Please check the receipt." in result["texts"]
     needed = boxes(place, selection, selection)["needs-you"]
     assert needed.badge.text == "2"
     assert needed.detail is None
@@ -2485,8 +2510,10 @@ def test_the_browser_draws_each_page_and_its_older_lines(tmp_path: Path, monkeyp
     old = place.chat("river", "Old", tmp_path / "shop", minutes=20000)
     place.handoff(old.id, "- shop: An old question <https://example.com/old>", days=8)
     reading = browser_read(place)
+    old_id = next(need["id"] for need in reading["data"]["needs"] if need["older"])
     for selection in ("all", "guardian:river", f"project:{repo_key(tmp_path / 'shop')}"):
-        result = opened(Path(place.root), stored=json.dumps({"key": "k", "by": "project", "selection": selection}), answer=reading, click=("older",))
+        result = opened(Path(place.root), stored=json.dumps({"key": "k", "by": "project", "selection": selection}), answer=reading, click=("older", f"need:{old_id}"))
+        assert result["detailTitle"] is None
         assert result["status"] == ""
         assert "An old question" in result["texts"]
         assert result["links"] == ["https://example.com/old"]
@@ -3782,7 +3809,7 @@ def test_this_computer_opens_as_before_and_only_it_offers_stars(tmp_path: Path) 
 
 
 @pytest.mark.integration
-def test_dashboard_offers_answers_in_the_row_and_details_without_signing_in_again(tmp_path: Path) -> None:
+def test_dashboard_offers_one_set_of_answers_in_place_without_signing_in_again(tmp_path: Path) -> None:
     home = DashboardHome(tmp_path)
     home.guardian("River")
     launch = home.launch("river", "Requests")
@@ -3792,22 +3819,26 @@ def test_dashboard_offers_answers_in_the_row_and_details_without_signing_in_agai
     question = next(need for need in reading["data"]["needs"] if need["answers"])
     tab = json.dumps({"key": "k", "selection": "all"})
     local = opened(tmp_path, stored=tab, answer=reading, click=("need:" + question["id"],))
-    assert [node for node in local["detailNodes"] if node[0] == "button" and node[1] in {"first", ""}] == [["button", "first", "Done"], ["button", "", "Not now"]]
-    assert local["texts"].count("Done") == 2
-    assert local["answerGroups"] == ["Merge the form", "Merge the form"]
-    assert "Answer in your Guardian's chat or in a channel that takes orders." in local["texts"]
+    assert [text for tag, _, text in local["inlineNodes"] if tag == "button" and text in {"Done", "Not now"}] == ["Done", "Not now"]
+    assert local["texts"].count("Done") == 1
+    assert local["answerGroups"] == ["Merge the form"]
+    second = next(need for need in reading["data"]["needs"] if not need["answers"])
+    first_row, second_row = "need:" + question["id"], "need:" + second["id"]
+    switched = opened(tmp_path, stored=tab, answer=reading, findSteps=[("open", first_row), ("open", second_row)])
+    assert [step["inlineOpen"] for step in switched["findResults"]] == [[first_row], [second_row]]
+    assert "Answer in your Guardian's chat or in a channel that takes orders." in switched["texts"]
     read_only = reading | {"token": {"name": "My phone", "right": "read"}}
     can_answer = reading | {"token": {"name": "My phone", "right": "read and answer"}}
     answered = read_only | {"display": reading["display"] | {"answers": {question["id"]: {"answer": "Done", "state": "taken"}}}}
     click = ("need:" + question["id"],)
     away = opened(tmp_path, stored=SIGNED, answer=answered, outside=True, click=click)
-    assert away["texts"].count("✓ Done") == away["texts"].count("River has read it and goes on.") == 2
+    assert away["texts"].count("✓ Done") == away["texts"].count("River has read it and goes on.") == 1
     assert not any(text.startswith("This token may only read.") for text in away["texts"])
     away = opened(tmp_path, stored=SIGNED, answer=read_only, then=can_answer, outside=True, click=click)
     assert away["answerGroups"] == local["answerGroups"]
     away = opened(tmp_path, stored=SIGNED, answer=can_answer, then=read_only, outside=True, click=click)
     assert away["answerGroups"] == []
-    assert away["texts"].count("This token may only read. Answer in your Guardian's chat or in a channel that takes orders.") == 2
+    assert away["texts"].count("This token may only read. Answer in your Guardian's chat or in a channel that takes orders.") == 1
 
 
 @pytest.mark.integration
@@ -3872,26 +3903,26 @@ def test_dashboard_shows_the_answer_result(tmp_path: Path, status: int | str, af
     )
     body = json.dumps({"need": identifier, "answer": 1, "confirmed": need["confirmed"]}, separators=(",", ":"))
     assert result["answerRequest"] == ["/dashboard/answer", "POST", "same-origin", body]
-    assert result["disabledAnswers"] == [True] * 4
+    assert result["disabledAnswers"] == [True] * 2
     assert [path for path, _ in result["requests"]].count("/dashboard/view") == 2
     if status in {409, 503, 504, "lost"} and after == "new":
         assert result["answerNoticeBeforeRead"] == message
         assert result["notice"] == (message if status == 409 else "")
-        assert ["span", "said", "✓ Done"] in result["detailNodes"]
+        assert ["span", "said", "✓ Done"] in result["inlineNodes"]
     elif status == 404 and after == "reasked":
-        assert result["detailTitle"] == "Merge the form"
-        assert ["span", "changed", message] in result["detailNodes"]
+        assert "Merge the form" in result["texts"]
+        assert ["span", "changed", message] in result["inlineNodes"]
     elif after in {"reasked", "removed"} or (after == "back" and not outside):
         assert result["answerNoticeBeforeRead"] == message
         assert message not in result["notice"]
     elif after in {"gone", "", "back"}:
         assert result["notice"] == message
     else:
-        assert any(text == message for _, _, text in result["detailNodes"])
+        assert any(text == message for _, _, text in result["inlineNodes"])
     if after == "changed":
-        assert result["detailTitle"] == "Merge the revised form"
+        assert "Merge the revised form" in result["texts"]
     if status == 204:
-        assert ["span", "said", "✓ Done"] in result["detailNodes"]
+        assert ["span", "said", "✓ Done"] in result["inlineNodes"]
 
 
 @pytest.mark.integration
@@ -3903,8 +3934,9 @@ def test_signing_in_again_does_not_wait_for_an_answer_still_on_its_way(tmp_path:
     reading = browser_read(home)
     reading["token"] = {"name": "My phone", "right": "read and answer"}
     reading["display"]["answers"] = {}
-    answer = f"answer:{reading['data']['needs'][0]['id']}/0"
-    assert opened(tmp_path, stored=SIGNED, outside=True, answer=reading, pressAnswer=answer, signBack=TOKEN)["signedBack"]
+    row = f"need:{reading['data']['needs'][0]['id']}"
+    answer = f"detail:answer:{row.removeprefix('need:')}/0"
+    assert opened(tmp_path, stored=SIGNED, outside=True, answer=reading, click=(row,), pressAnswer=answer, signBack=TOKEN)["signedBack"]
 
 
 @pytest.mark.integration
@@ -3916,20 +3948,21 @@ def test_answer_focus_survives_a_refresh(tmp_path: Path) -> None:
     reading = browser_read(home)
     reading["display"]["answers"] = {}
     first, second = [need["id"] for need in reading["data"]["needs"]]
-    answer = f"answer:{first}/0"
+    answer = f"detail:answer:{first}/0"
     updated = browser_read(home)
     updated["display"]["answers"] = {second: {"answer": "Yes", "state": "new"}}
     result = opened(
         tmp_path,
         stored=json.dumps({"key": "k", "selection": "all"}),
         answer=reading,
+        click=(f"need:{first}",),
         findSteps=[("focus", answer), ("refresh", updated)],
     )
     assert [step["focus"] for step in result["findResults"]] == [answer, answer]
 
 
 @pytest.mark.integration
-def test_post_unavailable_hides_answer_buttons_in_the_row_and_details(tmp_path: Path) -> None:
+def test_post_unavailable_hides_answer_buttons_in_the_open_row(tmp_path: Path) -> None:
     home = DashboardHome(tmp_path)
     home.guardian("River")
     launch = home.launch("river", "Requests")
@@ -3939,10 +3972,10 @@ def test_post_unavailable_hides_answer_buttons_in_the_row_and_details(tmp_path: 
     tab = json.dumps({"key": "k", "selection": "all"})
     click = ("need:" + need["id"],)
     drawn = opened(tmp_path, stored=tab, answer=reading, click=click)
-    assert drawn["texts"].count("Legion cannot read your answers right now.") == 2
+    assert drawn["texts"].count("Legion cannot read your answers right now.") == 1
     assert "Done" not in drawn["texts"]
     assert drawn["answerGroups"] == []
     resumed = browser_read(home)
     resumed["display"]["answers"] = {need["id"]: {"answer": "Done", "state": "new"}}
     restored = opened(tmp_path, stored=tab, answer=reading, click=click, then=resumed)
-    assert ["span", "said", "✓ Done"] in restored["detailNodes"]
+    assert ["span", "said", "✓ Done"] in restored["inlineNodes"]

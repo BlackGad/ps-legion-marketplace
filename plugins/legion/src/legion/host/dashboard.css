@@ -564,7 +564,6 @@ main .list-preview .goal-pack { display:grid; grid-template-columns:16px minmax(
   #view > .page-title:not(:has(.muted)), .page-title > :is(.owner-name,.list-heading) { display:none }
   :is(main,dialog) :is(button,summary), #signin :is(input,button) { min-height:44px }
   main .overview .it:last-child::after { content:none }
-  .inbox-letter:last-child { border-bottom:0 }
   .fold { border-bottom:1px solid var(--row-line) }
   .fold > summary { display:flex; gap:10px; align-items:center; min-height:52px; padding:6px 0; font-size:17px }
   summary { list-style:none; cursor:pointer; font-weight:600; color:var(--heading) }
@@ -604,8 +603,6 @@ main .list-preview .goal-pack { display:grid; grid-template-columns:16px minmax(
 .overview :is(.gu,.ac) { color:#8C9BAE;font-size:13px;white-space:nowrap }
 .overview .ask { --row-line:#F5A5242B;background:#1F1A10;border:1px solid #F5A52455;border-radius:10px;padding:14px 18px 4px;margin-bottom:26px }
 .overview .ask :is(h2,h2 > span) { color:#F5A524 }
-.overview .q { display:grid;grid-template-columns:1fr auto 14px;gap:16px;align-items:center;cursor:pointer }
-.overview .q b { font-size:16px }
 .overview .ch { color:#F5A524;font-size:20px }
 .overview .calm { color:#6E7F93;margin:0 0 22px }
 .overview .cols { display:grid;grid-template-columns:minmax(0,5fr) minmax(0,3fr);gap:44px;align-items:start }
@@ -692,8 +689,6 @@ main .list-preview .goal-pack { display:grid; grid-template-columns:16px minmax(
 @media (min-width:701px) {
   #view.guardian-overview .at-row { padding-inline-start:12px }
 }
-.inbox-letter { padding:10px 0; border-bottom:1px solid var(--row-line) }
-.inbox-letter .meta { display:block }
 @container (max-width:1050px) {
   .guardian-overview .r { grid-template-columns:18px minmax(0,1fr) 120px }
 }
@@ -898,24 +893,48 @@ dialog .why { font-size:15px; line-height:1.55; margin:12px 0 0; white-space:pre
 }
 
 /* Shared dashboard headings and rows */
-.section-heading { margin-bottom:8px }
-main .opens { position:relative; margin-inline:calc(-1 * var(--open-row-inset)); border-radius:10px }
-main .opens + .opens::before {
-  content:""; position:absolute; inset:0 var(--open-row-inset) auto; height:1px; background:var(--row-line); pointer-events:none
-}
-main .opens:has(> [aria-expanded="true"]) { margin-block:var(--open-row-gap); background:var(--open-row-surface) }
-main .opens:has(> [aria-expanded="true"]):first-of-type { margin-top:0 }
-main .opens:has(> [aria-expanded="true"])::before, main .opens:has(> [aria-expanded="true"]) + .opens::before { opacity:0 }
-main .opens > .opens-head { display:flex; align-items:center; gap:14px; width:100%; margin:0; padding:9px var(--open-row-inset) }
-main .opens > .opens-body { padding:0 var(--open-row-inset) 14px }
-main .opens > button.opens-head[aria-expanded="true"]:active { background:transparent }
-@media (hover:hover) {
-  main .opens > button.opens-head[aria-expanded="false"]:hover { background:var(--open-row-hover) }
-  main .opens > button.opens-head[aria-expanded="true"]:hover { background:transparent }
-  main .opens > button.opens-head:hover .opens-title { color:var(--hint) }
+@media (min-width:701px) {
+  .section-heading { margin-bottom:8px }
+  main .opens { position:relative; margin-inline:calc(-1 * var(--open-row-inset)); border-radius:10px }
+  main .opens + .opens::before {
+    content:""; position:absolute; inset:0 var(--open-row-inset) auto; height:1px; background:var(--row-line); pointer-events:none
+  }
+  main .opens:has(> [aria-expanded="true"]) { margin-block:var(--open-row-gap); background:var(--open-row-surface) }
+  main .opens:has(> [aria-expanded="true"]):first-of-type { margin-top:0 }
+  main .opens:has(> [aria-expanded="true"])::before, main .opens:has(> [aria-expanded="true"]) + .opens::before { opacity:0 }
+  main .opens > .opens-head { display:flex; align-items:center; gap:14px; width:100%; margin:0; padding:9px var(--open-row-inset) }
+  main .opens > .opens-body { padding:0 var(--open-row-inset) 14px }
+  main .opens > button.opens-head[aria-expanded="true"]:active { background:transparent }
+  @media (hover:hover) {
+    main .opens > button.opens-head[aria-expanded="false"]:hover { background:var(--open-row-hover) }
+    main .opens > button.opens-head[aria-expanded="true"]:hover { background:transparent }
+    main .opens > button.opens-head:hover .opens-title { color:var(--hint) }
+  }
 }
 
 /* Overview pages */
+@media (min-width:701px) {
+  .overview .ask {
+    --row-line:#3D3015; --open-row-surface:#2A2315; --open-row-hover:#231D13;
+    background:#1E1A12; border-color:#6B4A12; border-radius:12px; padding:14px 20px 8px;
+  }
+  .overview .ask h2::after { display:none }
+  .overview .ask .opens-title, .inbox-section .opens-title { flex:1; min-width:0; font-size:15px; font-weight:600 }
+  .overview-side, .inbox-section .letter-from { display:flex; align-items:center; gap:10px; color:var(--muted); font-size:13px }
+  .inbox-section .letter-wait { min-width:52px; text-align:right }
+  .phone-need-project { display:none !important }
+  .overview .need-body > p { margin:0 0 8px; max-width:74ch; white-space:pre-wrap }
+  .overview .need-by { margin-top:10px; color:var(--muted); font-size:13px }
+  .overview .need-body .answers { display:flex; gap:8px; flex-wrap:wrap; margin-top:12px }
+  .overview .need-body .answers button { width:auto; margin:0; padding:7px 16px; border:0; background:#3A3120; color:var(--text) }
+  .overview .need-body .answers button.first { background:var(--owner); color:#14100A }
+  .overview .cols > div > .inbox-section + section { margin-top:30px }
+}
+@media (max-width:700px) {
+  .overview .overview-side { display:none }
+  .overview .need-title b { font-weight:inherit }
+  .overview .letter-row .need-title b { font-weight:700 }
+}
 
 /* Lists */
 

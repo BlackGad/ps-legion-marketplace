@@ -1,12 +1,4 @@
 // Overview pages, requests, letters, work and limits.
-function widget(parent, id, text, detail, context) {
-  const card = element("section", parent);
-  const header = element("h2", card);
-  const open = opener(header, id, text, detail, undefined, context);
-  card.onclick = event => { if (!event.target.closest("button") && getSelection()?.isCollapsed) open.click(); };
-  return card;
-}
-
 const runSigns = {
   research: ["id", [["circle", {cx: 6.9, cy: 6.9, r: 4.6}], ["path", {d: "M10.4 10.4l3.6 3.6"}]]],
   plan: ["id", [["path", {d: "M6 4h7.5M6 8h7.5M6 12h5"}], ["path", {d: "M2.6 4h.3M2.6 8h.3M2.6 12h.3", "stroke-width": 2}]]],
@@ -307,7 +299,7 @@ const sendingAnswers = new Set(), replacedAnswers = new Map(), changedAnswers = 
 let answerNotice, canAnswer;
 const questionChanged = "The question has changed. Nothing was sent.";
 
-function needAnswers(parent, need, inPanel = false) {
+function needAnswers(parent, need) {
   const row = element("div", parent, null, "answers");
   if (canAnswer && changedAnswers.has(need.id)) {
     element("span", row, questionChanged, "changed").setAttribute("role", "status");
@@ -329,7 +321,7 @@ function needAnswers(parent, need, inPanel = false) {
     row.setAttribute("role", "group");
     row.setAttribute("aria-label", need.text);
     need.answers.forEach((answer, number) => {
-      const id = (inPanel ? "detail:" : "") + "answer:" + need.id + "/" + number;
+      const id = "detail:answer:" + need.id + "/" + number;
       button(row, id, answer, () => sendAnswer(need, number), number ? undefined : "first").disabled = sendingAnswers.has(need.id);
     });
   }
@@ -340,61 +332,49 @@ function redrawChangedAnswers(needs) {
   for (const [old, seen] of replacedAnswers) {
     const changes = needs.filter(need => need.session === old.session && (!seen.has(need.id) || need.id === old.id));
     const replacement = changes.find(need => need.id === old.id) ?? (changes.length === 1 ? changes[0] : null);
-    const opened = addresses.find(address => address.id === "need:" + old.id);
     for (const [list, id] of inlineItems) if (id === "need:" + old.id) {
       if (replacement) inlineItems.set(list, "need:" + replacement.id);
       else inlineItems.delete(list);
     }
     if (replacement) {
       changedAnswers.add(replacement.id);
-      if (opened) opened.id = opened.source = "need:" + replacement.id;
     } else {
-      if (opened) closePanel(false);
       setNotice(changes.length ? questionChanged : "This question is no longer there. Nothing was sent.");
     }
   }
   replacedAnswers.clear();
 }
 
-function needTile(parent, need, inline = false) {
-  if (need.details) element("p", parent, need.details, "why");
-  if (need.link) {
-    const link = element("a", element("p", parent), need.link);
-    link.href = need.link;
-    link.target = "_blank";
-    link.rel = "noopener noreferrer";
-  }
-  needAnswers(parent, need, true);
-  if (inline) {
-    const by = element("div", parent, null, "need-by");
+function sectionHeading(parent, name, amount, role = "quiet") {
+  const head = element("h2", parent, name, "section-heading");
+  if (amount != null) element("span", head, amount, role);
+  return head;
+}
+
+function needRow(parent, need, group) {
+  const project = projectById(need.project);
+  const row = element("div", parent, null, "need-inline opens");
+  const head = button(row, "need:" + need.id, null, null, "need-title opens-head");
+  element("b", head, need.text, "opens-title");
+  const side = element("span", head, null, "overview-side");
+  if (project && !group?.path) element("span", side, project.name, "project");
+  if (!group || group.path) element("span", side, guardian(need.guardian), "guardian");
+  inPlace(head, "needs", expanded => {
+    if (!expanded) return;
+    const body = element("div", row, null, "need-body opens-body");
+    if (project && !group?.path) element("small", body, project.name, "phone-need-project");
+    if (need.details) element("p", body, need.details, "why");
+    if (need.link) {
+      const link = element("a", element("p", body), need.link);
+      link.href = need.link;
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+    }
+    needAnswers(body, need);
+    const by = element("div", body, null, "need-by");
     element("span", by, guardian(need.guardian), "guardian");
     by.append(" asked · confirmed " + (display["need:" + need.id]?.age || date(need.confirmed)));
-    return;
-  }
-  const facts = element("div", parent, null, "facts");
-  const who = element("div", facts);
-  element("small", who, "Guardian", "muted");
-  element("span", who, guardian(need.guardian), "guardian");
-  const asked = element("div", facts);
-  element("small", asked, "Last confirmed", "muted");
-  element("span", asked, display["need:" + need.id]?.age || date(need.confirmed));
-}
-
-function letterCount(n) {
-  return count(n, "letter") + (n === 1 ? " needs you" : " need you");
-}
-
-function inboxPanel(name, letters) {
-  title("Inbox" + (name ? " · " + name : ""), letters ? letterCount(letters.length) : "Not known");
-  for (const letter of letters || []) {
-    const card = element("div", details, null, "inbox-letter");
-    const to = letter.guardian ? guardian(letter.guardian) : projectById(letter.project)?.name || "Unassigned";
-    element("b", card, (letter.sender || "Unknown sender") + " → " + to, "guardian");
-    element("div", card, "Written " + date(letter.saved_at * 1000), "meta");
-    element("div", card, letter.reason, "owner");
-  }
-  element("div", details, "Read, give or delete a letter", "label");
-  element("div", details, "In legion, page Inbox", "reason");
+  });
 }
 
 const letterAnswer = "To answer, give or delete it, open Inbox in legion.";
@@ -415,6 +395,41 @@ function letterBody(text, heading) {
   return heading && first === heading ? text.slice(first.length).replace(/^[\r\n]+/, "") : text;
 }
 
+const letterReads = new Map();
+let letterReadAttempt;
+
+function letterText(parent, letter, start) {
+  if (letterReadAttempt !== attempt) {
+    letterReads.clear();
+    letterReadAttempt = attempt;
+  }
+  if (!letterReads.has(letter.id)) {
+    const reading = {pending:true, text:start, problem:""};
+    reading.promise = readLetter(letter.id).then(({text, problem}) => {
+      reading.pending = false;
+      if (text !== undefined) reading.text = text ? letterBody(text, letter.first_line) : "This letter has no text.";
+      reading.problem = problem || "";
+    });
+    letterReads.set(letter.id, reading);
+  }
+  const reading = letterReads.get(letter.id);
+  const body = element("p", parent, reading.text, "letter-text");
+  const status = element("p", parent, reading.pending ? "Reading…" : reading.problem, "muted");
+  status.setAttribute("role", "status");
+  const update = () => {
+    body.textContent = reading.text;
+    status.textContent = reading.problem;
+    if (reading.problem && reading.problem !== "This letter is gone.") {
+      button(parent, "retry-letter:" + letter.id, "Try again", () => {
+        letterReads.delete(letter.id);
+        draw();
+      }, "overview-link");
+    }
+  };
+  if (reading.pending) reading.promise.then(update);
+  else update();
+}
+
 function letterPanel(address) {
   const {letter} = address;
   const page = element("article", details, null, "letter-page");
@@ -422,59 +437,36 @@ function letterPanel(address) {
   const written = "Written " + date(letter.saved_at * 1000);
   element("p", page, written + letterWait(letter), "muted");
   if (letter.guardian) element("p", page, "To " + guardian(letter.guardian), "muted");
-  const body = element("p", page, address.text ?? letterBody(letter.start ?? "", letter.first_line), "letter-text");
-  const status = element("p", page, address.text === undefined ? "Reading…" : "", "muted");
-  status.setAttribute("role", "status");
+  letterText(page, letter, letterBody(letter.start ?? "", letter.first_line));
   element("p", page, letterAnswer, "muted");
-  if (address.text !== undefined) return;
-  (address.reading ||= readLetter(letter.id)).then(({text, problem}) => {
-    if (text !== undefined) body.textContent = address.text = text ? letterBody(text, letter.first_line) : "This letter has no text.";
-    status.textContent = problem || "";
-  });
 }
 
-function inboxWidget(parent, group = null) {
+function inboxSection(parent, group = null) {
   const letters = lettersFor(group);
   const fold = folding(parent, "inbox", "Inbox", letters ? letters.length : "?", "muted");
-  const card = folded ? element("section", fold) : widget(fold, "inbox", "Inbox");
-  if (!folded && letters?.length) element("span", card.querySelector("h2"), letters.length, "owner");
+  const card = element("section", fold, null, "inbox-section");
+  if (fold === parent) sectionHeading(card, "Inbox", letters?.length);
   for (const letter of letters || []) {
-    if (folded) {
-      const id = "letter:" + letter.id;
-      const row = element("div", card, null, "letter-row need-inline");
-      const head = button(row, id, null, null, "need-title");
-      element("b", head, letter.first_line || "Letter");
-      const line = element("small", head);
-      letterHeading(line, letter);
-      line.append(letterWait(letter));
-      inPlace(head, "letters", open => {
-        if (!open) return;
-        const body = element("div", row, null, "need-body");
-        const start = letter.start == null ? "The start of this letter is unavailable." : letterBody(letter.start, letter.first_line);
-        element("p", body, start, letter.more ? "letter-start" : null);
-        if (letter.more) {
-          const source = "whole-" + id;
-          button(body, source, "Open the whole letter", () => openDetail({id, source, letter}), "overview-link");
-        } else element("small", body, "Written " + date(letter.saved_at * 1000, true) + ". " + letterAnswer, "need-by");
-      });
-      continue;
-    }
-    const where = projectById(letter.project);
-    const label = group?.path && letter.guardian ? "Letter to " + guardian(letter.guardian) : where ? "Letter in " + where.name : "Letter";
-    split(opener(card, "letter:" + letter.id, null, undefined, "row"), label, "needs you", "owner");
+    const id = "letter:" + letter.id;
+    const row = element("div", card, null, "letter-row need-inline opens");
+    const head = button(row, id, null, null, "need-title opens-head");
+    element("b", head, letter.first_line || "Letter", "opens-title");
+    const line = element("small", head, null, "letter-from");
+    letterHeading(line, letter);
+    element("span", line, letterWait(letter), "letter-wait");
+    inPlace(head, "letters", open => {
+      if (!open) return;
+      const body = element("div", row, null, "need-body opens-body");
+      const start = letter.start == null ? "The start of this letter is unavailable." : letterBody(letter.start, letter.first_line);
+      if (!folded && (letter.more || letter.start == null)) letterText(body, letter, start);
+      else element("p", body, start, letter.more ? "letter-start" : "letter-text");
+      if (folded && letter.more) {
+        const source = "whole-" + id;
+        button(body, source, "Open the whole letter", () => openDetail({id, source, letter}), "overview-link");
+      } else element("small", body, "Written " + date(letter.saved_at * 1000, true) + ". " + letterAnswer, "need-by");
+    });
   }
   if (!letters?.length) element("div", card, letters ? "No letters need you" : "Not known", "muted");
-}
-
-function needsPanel(heading, needs) {
-  title("Needs you", heading);
-  for (const need of needs) {
-    const tile = element("div", details, null, "tile");
-    element("h4", tile, need.text);
-    const project = projectById(need.project);
-    if (project) element("div", tile, project.name, "meta");
-    needTile(tile, need);
-  }
 }
 
 function overviewNeedsWidget(parent, group) {
@@ -483,51 +475,21 @@ function overviewNeedsWidget(parent, group) {
   const older = lines.filter(need => need.older);
   const own = group && !group.path;
   const letters = lettersFor(group);
-  const desktopLetters = own && !folded ? letters || [] : [];
-  const amount = needs.length + desktopLetters.length;
-  if (!amount && !letters?.length) element("p", parent, own && letters ? "Nothing needs you · no letters" : "Nothing needs you", "calm");
-  if (amount) {
-    const fold = folding(parent, "needs-you", "Needs you", amount, "owner");
+  if (!needs.length && !letters?.length) element("p", parent, own && letters ? "Nothing needs you · no letters" : "Nothing needs you", "calm");
+  if (lines.length) {
+    const fold = folding(parent, "needs-you", "Needs you", needs.length, "owner");
     const card = element("section", fold, null, "ask");
-    const heading = element("h2", card);
-    if (needs.length && !desktopLetters.length) opener(heading, "needs-you", "Needs you");
-    else heading.textContent = "Needs you";
-    element("span", heading, amount);
-    for (const need of needs) {
-      const project = (own || !group) && projectById(need.project);
-      const id = "need:" + need.id;
-      if (folded) {
-        const row = element("div", card, null, "need-inline");
-        inPlace(button(row, id, need.text, null, "need-title"), "needs", expanded => {
-          if (!expanded) return;
-          const body = element("div", row, null, "need-body");
-          const project = projectById(need.project);
-          if (project && !group?.path) element("small", body, project.name);
-          needTile(body, need, true);
-        });
-        continue;
-      }
-      const row = element("div", card, null, "q ans row");
-      const open = opener(row, id);
-      element("b", open, need.text);
-      if (project) element("small", open, project.name);
-      element("span", row, own ? display[id].age : guardian(need.guardian), "gu");
-      needAnswers(row, need);
+    sectionHeading(card, "Needs you", needs.length, "owner");
+    for (const need of needs) needRow(card, need, group);
+    if (older.length) {
+      const row = element("div", card, null, "opens older-needs");
+      const head = button(row, "older", count(older.length, "older line"), null, "opens-head opens-title muted");
+      inPlace(head, "older", open => {
+        if (!open) return;
+        const body = element("div", row, null, "opens-body");
+        for (const need of older) needRow(body, need, group);
+      });
     }
-    for (const letter of desktopLetters) {
-      const id = "letter:" + letter.id;
-      const row = opener(card, id, null, id, "q");
-      const text = element("span", row);
-      element("b", text, "Letter from " + (letter.sender || "Unknown sender"));
-      element("small", text, "Inbox · " + letter.reason);
-      element("span", row, display[id].age, "gu");
-      element("span", row, "›", "ch").setAttribute("aria-hidden", "true");
-    }
-  }
-  if (own && (!letters || folded && letters.length)) inboxWidget(parent, group);
-  if (older.length) {
-    const text = count(older.length, "older line");
-    opener(parent, "older", text, "older", "row muted");
   }
 }
 
@@ -601,8 +563,10 @@ function focusView(group) {
     workProblems();
     const {left, right} = columns();
     const now = overview?.project?.find(entry => entry.id === groupId(group))?.now;
+    const hasInbox = !data.letters || lettersFor(group).length;
+    if (hasInbox && !folded) inboxSection(left, group);
     nowRows(nowSection(left, now), now, "now/");
-    if (!data.letters || lettersFor(group).length) inboxWidget(left, group);
+    if (hasInbox && folded) inboxSection(left, group);
     if (projectDetails) {
       const box = projectDetails.milestone;
       if (folded) {
@@ -649,6 +613,7 @@ function focusView(group) {
     overviewNeedsWidget(view, group);
     workProblems();
     const {left, right} = columns();
+    if (!data.letters || lettersFor(group).length) inboxSection(left, group);
     const items = workFor(group);
     const windows = items.filter(item => item.session);
     if (windows.length) {
@@ -862,9 +827,10 @@ function allWork(accountsScroll) {
   pageTitle();
   overviewNeedsWidget(view, null);
   workProblems();
-  if (!data.letters || data.letters.length) inboxWidget(view);
+  if (folded && (!data.letters || data.letters.length)) inboxSection(view);
   const limits = element("div", view, null, "limits-place");
   const {left, right} = columns();
+  if (!folded && (!data.letters || data.letters.length)) inboxSection(left);
   const now = nowSection(left, overview?.now);
   nowGroups(now, overview?.[by] || [], overview?.now?.compact || false);
   if (!known || !work.length) element("small", now, known ? "Nothing is running." : "Not known");
@@ -946,8 +912,7 @@ function draw(keepInlinePosition = false) {
   if (focus && !dateInputs.includes(document.activeElement) && (focus !== "pack-search" || packSearch.hidden)) {
     let node = find(focus === "pack-search" ? selection : focus);
     if (!node || node.disabled) {
-      if (focus.startsWith("answer:")) node = find("need:" + focus.slice("answer:".length).split("/")[0]);
-      if (focus.startsWith("detail:answer:")) node = folded && !panel.open ? find("need:" + focus.slice("detail:answer:".length).split("/")[0]) : $("#close");
+      if (focus.startsWith("detail:answer:")) node = find("need:" + focus.slice("detail:answer:".length).split("/")[0]);
     }
     if (!node && focus.startsWith("milestone:")) node = find(focus.split(":task:")[0]);
     restoreFocus(node);
