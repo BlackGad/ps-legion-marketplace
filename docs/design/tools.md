@@ -112,9 +112,31 @@ The "Not built" and "Not supported" lines in this spec name the known
 gaps. "Not built" means a shared contract that would work but does not
 exist. "Not supported" means the current design rules it out.
 
+### A folder given by an argument
+
+**Not built.** Some tools take their profile folder from an argument and
+not from a variable. Such a tool declares `configArgument`, for example
+`--profile={folder}`, in place of `configEnv`. Every tool declares exactly
+one of the two, so every account has its own folder.
+
+Legion puts the argument in front of the account's own arguments in the one
+place that forms an account's command. Runs, quota checks, sign-in and
+`legion run` get it from there. The member script does not add it.
+
+- `plugin` is optional. Without it, members read the skills packed with
+  Legion through `member_skills`, as today with a fixed profile.
+- An overseer needs `plugin`, and `plugin`, Foundry, containers and SSH
+  workers still need `configEnv`. Each is a later step for the tool that
+  needs it first. It adds the argument where that part sets the variable.
+
+This replaces [one fixed profile](#one-fixed-profile), which then has no
+user and is removed with its special cases: the sign-in arguments, the
+add, rename and remove messages and the account without a folder.
+
 ### One fixed profile
 
-**Built.** Declare `configEnv` and `plugin` together. A local member-only
+**Built**, until [a folder given by an argument](#a-folder-given-by-an-argument)
+replaces it. Declare `configEnv` and `plugin` together. A local member-only
 tool can omit both for one account per tool in the settings. **Not built**
 for such a tool: a plugin, leading a Guardian, containers and SSH workers.
 **Not supported:** Foundry, which needs `configEnv`.
@@ -285,6 +307,58 @@ back to a fresh run silently.
 | A sign-in is proven by a login file or by a live identity check | A container account needs the declared login file. A tool with a live check is pinned at container or worker sign-in and compared before each run. |
 | The tool reads one rules file and imports another | Repository setup picks the authoritative file from the descriptors. |
 
+### Capabilities and what Legion does
+
+A skill declares what its tool can do. Legion reacts to the declaration in
+the same way for every tool and never asks which tool it is. So a new tool
+is a new skill folder and no change in Legion. SSH workers are the
+exception today, see [The boundary](#the-boundary).
+
+A declaration has one of the forms that exist today. There is no other list:
+
+- A word in `capabilities` of a role, for what a role can do:
+  `start`, `wake`, `container`, `ssh-<system>`.
+- An optional field in `tool.json`. The field is there, so the tool can do it.
+- An optional export of a skill script, for what has to be read from the
+  tool's output.
+
+This table is the one home of the capabilities that the work on
+[Antigravity CLI](antigravity.md) needs. **Built** and **Not built** stand for
+Legion's reaction.
+
+| Capability | The skill declares | Legion, when it is there | Legion, when it is missing | Declared by |
+| --- | --- | --- | --- | --- |
+| Folder by argument | `configArgument` in `tool.json`, such as `"--profile={folder}"`, in place of `configEnv` | **Not built.** Puts the argument in front of every command of the account. See [A folder given by an argument](#a-folder-given-by-an-argument) | **Built.** Sets the variable in `configEnv`. A tool has exactly one of the two | Antigravity CLI, planned. The other three have `configEnv` |
+| One sign-in for the computer | `sharedSignin: true` in `tool.json` | **Not built.** Keeps one account of the tool in each place, offers choices instead of a second one, and says that the owner's own copy of the tool is affected. See [Several accounts in one place](#several-accounts-in-one-place) | **Built.** Any number of accounts side by side, each with its own sign-in | Antigravity CLI, planned |
+| Sign-out | `signoutArgs` in `tool.json`, the arguments of the tool's own sign-out | **Not built.** `legion account signin <id> --switch` asks, signs out and goes on with the sign-in. See [Changing the account](#changing-the-account) | **Not built.** `--switch` changes nothing and says that the owner can change the account inside the tool | Claude Code `["auth", "logout"]`, Codex `["logout"]`, Antigravity CLI `["logout"]`, all planned. Copilot CLI has only `/logout` inside its window |
+| Sign-in steps | `signinHint` in `tool.json`, a list of short steps | **Not built.** Prints the steps and waits for Enter before the tool's window opens. See [Signing in](#signing-in) | **Built.** Opens the window at once | Antigravity CLI, planned |
+| Sign-in check | `read_pipe` in `limits.py`, which raises `ProbeError("not signed in")` | **Not built.** Asks once after the window closes and says the result. See [Signing in](#signing-in) | **Not built.** Says that it could not check, and why | All four, built |
+| Notice about a result | `notice` on `OutputStream` in the script named by `OUTPUT_STREAM`: one text or `None` | **Not built.** Shows the text below the result. See [A notice from the output](#a-notice-from-the-output) | **Built.** Shows the result and the report alone | Antigravity CLI, planned |
+| Install | `install` in `tool.json`, a recipe for each system | **Built.** Shows the command, asks once, installs and runs `install.check`. **Not built:** `legion account add` offers it also for a tool without `plugin` | **Built.** With empty `commands`, or `null` for Windows, shows the link and the owner installs the tool | Claude Code, Codex and Copilot CLI. Antigravity CLI has only links today; its recipes are planned |
+| Sign | `icon` and `iconText` in `tool.json`, with the picture in the skill folder | **Built.** The picture in the dashboard and the character in the terminal | **Built.** The first letter of the tool's name | Claude Code, Codex and Copilot CLI. Antigravity CLI, planned |
+
+The words a person reads come from Legion, with the tool's `displayName` or
+its short `LABEL`. Only the steps of `signinHint` and the text of `notice` come
+from the skill, because only the skill knows them.
+
+### A notice from the output
+
+**Not built.** Some tools end well although something in the task was not
+allowed. The skill can see that in the output and say it in `notice`, one or
+two short sentences for a person, such as `Not allowed in this task: run a
+command.` The skill writes the whole text and Legion only shows it.
+
+- Legion reads `notice` from the saved output when it collects the result, in
+  every place.
+- It stands below the result for the Guardian, and in the
+  [run details](dashboard.md) of the dashboard for the owner.
+- It changes no state. A run with a report stays done.
+- The Guardian tells the owner what could not be done, even when the member
+  did not mention it. It ends with a question and its choices, which the dashboard
+  shows under Needs you as buttons: allow it and try again, give that part to
+  another account, or finish without it. The first choice is missing when
+  the notice names somebody else's rule.
+
 ## Accounts
 
 An account is the owner's login in one tool. It has a dedicated or fixed
@@ -304,7 +378,9 @@ Foundry account is a local account that reaches models through the
 owner's Azure Foundry deployments, paid per use; it has its own sign-in
 check.
 
-**Signing in.** The owner signs in, in their own terminal, where the
+### Signing in
+
+The owner signs in, in their own terminal, where the
 account runs. Legion prints the sign-in command and leaves the login to
 the tool. It does not copy, store or print a login, and never answers the
 tool's questions about where to keep one. A quota check may use the account's own login to
@@ -318,11 +394,148 @@ check (`check_login_stdio`), and the runner compares it before each run,
 unless the tool proves sign-in by file presence alone
 (`identityEnvironment.localPresenceOnly` with `loginFiles.ready`).
 
-**Shared limits.** Accounts signed in to the same subscription share its
+**Not built.** Before the window of a local account opens, Legion prints what
+the skill declares and waits for Enter, so the owner has time to read. The
+first two lines stand only with `sharedSignin`, the steps only with
+`signinHint`. With neither, the window opens at once. For a made-up tool,
+Quill, with both:
+
+```text
+All Quill programs on this computer use one sign-in.
+If you sign in or out here, your own Quill changes too.
+
+In the Quill window:
+  1. Sign in in the browser, if it opens.
+  2. Type /quit to come back.
+
+Press Enter to open Quill.
+```
+
+When the window closes, Legion asks the skill's quota reader once whether
+the account is signed in, and says the result:
+
+| The check | Legion says |
+| --- | --- |
+| Signed in | `<account> is signed in. Legion can use it now.` |
+| Not signed in | `<account> is not signed in yet, so Legion cannot use it.` Choices: `Try again` with the sign-in command, or `Do it later`. After a sign-out with `sharedSignin` also `Your own <tool> is signed out too.` |
+| Not possible | `Legion could not check the sign-in: <reason>. If you finished the steps, you can leave it like this.` Choice: `Check again later` with `legion limits --id <account>` |
+
+### What the owner can do
+
+**Not built.** A message that stops the owner names the next
+choices under `What you can do:`, each with a command to copy, or as rows in
+the menu. `Error:` stands only where something went wrong.
+
+| Adding stops because | The choices |
+| --- | --- |
+| The name is not allowed | `“My Account” cannot be a name.`, the rule, and a name that works, made from the one typed |
+| The owner says no to the plan | `Nothing changed.` Then `Add it later` with the command and `Go back to the menu` with `legion` |
+
+### Shared limits
+
+Accounts signed in to the same subscription share its
 limits. Legion groups accounts whose quota checks report the same
 verified identity, shows them together and counts the members running
 across the pool. A spent window on one account blocks a pool mate only
 when the mate's own reading shows it too.
+
+### Several accounts in one place
+
+**Not built.** Most tools keep a sign-in for each profile folder, so several
+accounts can work side by side. A tool whose programs all share one sign-in on
+a computer declares `sharedSignin`.
+
+It is a fact about the sign-in and not about the folder. A tool can have a
+folder for each account and still share the sign-in.
+
+| Place | Counts as |
+| --- | --- |
+| This computer | One place for the user who runs Legion |
+| SSH worker | One place for each SSH user. Two aliases of one user are one place |
+| Container | Never counted. Each container account keeps its own sign-in |
+
+For a tool with `sharedSignin`, one check in the settings rules finds a
+second account in one place. These use it:
+
+- `legion account add`, before it installs or changes anything.
+- The settings check, also for a file that was changed by hand. As with
+  other settings errors, the owner removes one account to go on.
+  Legion says `Only one can work here. Choose the one to keep.` and gives the
+  `legion account remove` command for each choice. The check runs with the
+  references between settings, which removing an account skips, so the
+  command works on such a file.
+- The list of tools for adding an account, in the command and in the Legion
+  [menu](console.md#interactive-pages). It says `Already added as <account>` in place of the
+  install state.
+
+Asking for a second account is a choice and not an error. The add changes
+nothing, ends with exit 1 and prints no `Error:`. It says why there is one
+account and then what the owner can do:
+
+```text
+Quill keeps one sign-in for this computer, so quill-home is the only account here. Nothing was changed.
+What you can do:
+  Sign in to quill-home with another account
+    It replaces the one in use, also in your own Quill.
+    legion account signin quill-home --switch
+  Keep quill-home as it is
+    You need to do nothing.
+Two accounts at the same time are not possible yet.
+```
+
+Without `signoutArgs` the first choice says to change the account inside the
+tool and gives `legion account signin quill-home`. In the menu the same
+choices are rows. The last line stands only while the
+skill's member capabilities declare no other place. Otherwise there is one
+more choice for each place, with its command: `Add a second account in a
+container` or `Add a second account on another computer (SSH)`, and `Both
+work at the same time.`
+
+The add plan and the sign-in also say that the sign-in is shared with the
+owner's own copy of the tool.
+
+### Changing the account
+
+**Not built.** The owner can change the login behind an account of Legion and
+keep its name, folder and place. This is for every local account whose tool
+declares `signoutArgs`, with one account or with many:
+
+1. `legion account signin <id> --switch` says what the sign-out changes and
+   what is running on the account, and asks one question.
+2. After a yes it runs the tool's own sign-out in the account's folder. If
+   that fails, Legion says so and stops.
+3. It goes on with the usual [sign-in](#signing-in) and forgets the old
+   limits, as today after each sign-in.
+
+```text
+This signs out every Quill program on this computer.
+quill-home is working on a task now: shop-check.
+If you sign out, this task can stop before it is finished.
+Then you sign in again, with this or another account.
+
+Sign out now? [y/N]
+```
+
+| Part of the question | When |
+| --- | --- |
+| `This signs out every <tool> program on this computer.` | With `sharedSignin` |
+| `This signs out <account>.` | Without it |
+| The lines about a task | Only when something runs on the account. Several tasks stand in one line. A Guardian that is open on the account is named too: `River is open on <account>` |
+
+**Nothing is refused.** The owner decides, also while a task runs. Legion does
+not stop the task. What a sign-out does to a running program differs by tool
+and moment, so the text says `can stop`. A task that stops ends as failed, and
+its Guardian reads that as usual.
+
+Without a yes nothing changes: `Nothing changed. You are still signed in.` and
+the command to do it later.
+
+A tool without `signoutArgs` gets no sign-out from Legion: `Legion cannot sign
+out of <tool>. Open it and change the account there:` and `legion account
+signin <id>`. Container and SSH accounts keep their usual sign-in. Their
+`--switch` comes when somebody needs it, and until then says the same.
+
+### Choosing, adding and removing accounts
 
 **Choosing an account.** The launcher offers local accounts whose tool can
 oversee and marks the one this Guardian used last in the folder.
@@ -359,6 +572,28 @@ Not built: neutral worker and bootstrap code. The SSH worker protocol, its
 deploy step and the install bootstraps list the supported tools by name. A
 local tool needs no change there; a tool for SSH workers does.
 
+**What still knows a tool.** These places in
+[the general code](../../plugins/legion/src/legion) name one of the tools. None
+names Antigravity, and a local member needs a change in none of them.
+
+| Place | What it does with the name |
+| --- | --- |
+| `core/_exchange_tools.py` | `EXCHANGE_TOOLS`, the tools of the SSH worker protocol. The one list that decides by ID. `core/_validate.py`, `services/workers/` and the two worker command files read it |
+| `services/workers/_deploy.py`, `_ssh.py` | Two patterns that recognize the worker's answers |
+| `core/_member_mode.py` | The Windows warning about Limited names Claude Code, for every tool |
+| `services/installation/_handover.py` | The request to close open windows names three tools |
+| `services/lifecycle/_targets.py` | `.claude-plugin` and `.codex-plugin`, folders of Legion's own package |
+| `reports/_proofs.py` | A sample launch for the hook's self check |
+| `host/_api.py`, `cli/_tool_commands.py` | Examples in the API description and in a help text |
+| `services/accounts/_launchers.py`, `services/runs/_named_run.py` | Comments |
+
+**Not built.** A repository test keeps the list from growing. It takes each
+tool's `id`, `command` and the first word of its `displayName` from the skills,
+counts them in every source file of the general code except the packed
+browser libraries, and compares the counts with the allowed ones. A new name
+fails, and so does an allowed one that has gone. A name in a test or a skill
+is free.
+
 Not built: a neutral container version check. The image check script
 holds each tool's version banner instead of reading the descriptor.
 
@@ -367,6 +602,8 @@ holds each tool's version banner instead of reading the descriptor.
 | Case | What Legion does |
 | --- | --- |
 | Tool missing | Launch and dispatch refuse with "`<tool>` is not installed" and the fixing command. A limits check reports "tool missing". |
+| Tool installed, but this terminal has the old `PATH` | **Not built.** On Windows, a launch, sign-in or dispatch finds the command on the saved `PATH` and refuses with "`<tool>` is installed, but this terminal cannot see it yet. Open a new terminal and run this there:" and the same command. Adding an account goes on without a new terminal, and after an install it ends with "Open a new terminal and run this command there:" and the sign-in command. This needs no declaration. |
+| A second account of a tool with `sharedSignin` | **Not built.** See [several accounts in one place](#several-accounts-in-one-place). |
 | Tool too old | For plugin tools with a version banner, install and update check the command on `PATH`. When it is too old or unreadable, they skip the accounts that use it and go on with accounts that register their own command. Dispatch checks the member's executable and refuses with "older than `<minimum>`; update it and dispatch again", or "cannot read the version". |
 | Role not declared | Automatic selection skips the account. An explicit request is refused: "cannot oversee this repository" or "cannot run as a member". |
 | Account in another place | A launch or direct run on a container or SSH account is refused, naming where it runs. |
@@ -498,6 +735,13 @@ Shared checklist:
   [account.py exports](#accountpy-exports).
 - [ ] **Launch modes** *(overseer tools only)*. Export `INTERACTIVE_MODES` and
   `NONINTERACTIVE_MODES` from `account.py`. Both may be empty.
+- [ ] **Accounts in one place.** **Not built.** Sign in with two folders on
+  one computer and compare the accounts. If the second sign-in changes the
+  first, set `sharedSignin` to `true`. Look at the system's own store
+  too: an empty folder that is already signed in shares the sign-in.
+- [ ] **Changing the account** *(optional)*. **Not built.** If the tool has a
+  command to sign out, set `signoutArgs`. If its window needs more than the
+  browser, set `signinHint`. See [the capabilities](#capabilities-and-what-legion-does).
 - [ ] **Sign-in.** Set `signinArgs` and `loginFiles`. Leave `loginFiles`
   `{}` when no file proves a sign-in. Not built: a live sign-in check on this
   machine other than the quota check.
@@ -646,7 +890,9 @@ if __name__ == "__main__":
   report after exit.
 - [ ] **Exit status.** Check that failed runs exit nonzero. If a run succeeds
   with a refused action, the member must report it. Document the gap and
-  ask for refusals in the first prompt. See [member limits](safety.md).
+  ask for refusals in the first prompt. Try an action that the tool would
+  ask about and one that a rule refuses: a tool can list only the first
+  kind. **Not built:** report both through `notice`. See [member limits](safety.md).
 - [ ] **Resume** *(optional)*. `resume` carries the session ID recorded
   for the earlier dispatch. Echo it in `session` and pass it to the tool;
   or set `memberResume` and supply a fresh UUID. Without it: refuse resume
@@ -742,6 +988,9 @@ authority. Roles: **O** overseer, **M** member, **O, M** both.
 | `memberResume.directory`, `memberResume.argumentPrefix` | Legion-chosen member IDs | M | Session folder in the profile and the exact argument prefix. |
 | `member.capabilities` | Placement beyond local | M | Declare `container` with `versionBanner` and `probe_guest`. For tools in the worker protocol, the host and worker check the `ssh-<system>` capabilities. See [the platform evidence](../../DESIGN.md#copilot-members). |
 
+**Not built.** The fields that are approved and not in the schema yet stand in
+[the capabilities](#capabilities-and-what-legion-does).
+
 ### account.py exports
 
 Legion loads `account.py` for its constants and functions.
@@ -790,7 +1039,7 @@ from `legion.services.limits.limit_probes`.
 | `probe_command(command, deadline) -> list[str]` | Probe | Gets the `AccountCommand` and a monotonic deadline; returns words to run instead of `command + ARGUMENTS`, such as a helper script. |
 | `local_provider(profile) -> bool` | Limits | True means a local model: no probe, shown as "local · no limit". |
 | `stderr_hit(line, now, zone, previous) -> Hit \| None` | Member error lines | A limit hit, `Hit(reset_at, terminal=True)`. |
-| `OUTPUT_STREAM: str` | Member output | Name of a skill module whose `OutputStream` class follows `OutputReader` in [the skill loader](../../plugins/legion/src/legion/core/_skill_limits.py): it reads output lines, may set `session_id`, and reports a terminal `Hit`, which fails the run even with exit 0. |
+| `OUTPUT_STREAM: str` | Member output | Name of a skill module whose `OutputStream` class follows `OutputReader` in [the skill loader](../../plugins/legion/src/legion/core/_skill_limits.py): it reads output lines, may set `session_id`, and reports a terminal `Hit`, which fails the run even with exit 0. **Not built:** it may set [`notice`](#a-notice-from-the-output). |
 | `unavailable_model(stderr: bytes) -> bool` | Member settlement | True when the bounded error tail names an unknown model. |
 | `check_login_stdio(words, environment, cwd, deadline, *, stop_requested)` | Container and worker | A live sign-in check, which may run a status command. Returns the verified identity tuple, or `None` when signed out. |
 | `probe_guest(program, seconds) -> None` | Container | Serves the quota probe over stdio inside the container. |
