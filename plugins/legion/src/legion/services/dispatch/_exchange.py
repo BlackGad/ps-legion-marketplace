@@ -50,7 +50,7 @@ from legion.core._exchange_archive import (
     RESULT_SUPERVISOR_ERROR,
 )
 from legion.core._run import native_command, hidden_creation_flags
-from legion.core._skill_limits import load_limits
+from legion.core._skill_limits import load_limits, read_notice
 from legion.services.accounts._accounts import get_tool
 from legion.services.context._pack import build_member_pack
 from legion.services.dispatch import _attachments, _journal, _target_git
@@ -475,6 +475,7 @@ class Outcome:
     hit: bool
     reset_at: datetime | None
     failure_reason: str | None = None
+    notice: str | None = None
 
     @property
     def succeeded(self) -> bool:
@@ -560,8 +561,8 @@ def settlement_status(id: str, row: _journal.Row, *, collected_now: bool = False
     label = f"already {outcome}" if outcome in ("collected", "abandoned") else outcome
     status = f"collected: dispatch {id}" if collected_now else f"skip: dispatch {id} ({label})"
     if outcome == "collected" and row["state"] == "failed" and row["reason"]:
-        return f"{status}: {row['reason']}"
-    return status
+        status = f"{status}: {row['reason']}"
+    return f"{status}\n{launch['notice']}" if launch.get("notice") else status
 
 
 def settle(
@@ -589,7 +590,7 @@ def settle(
             receive(archive)
             archive.seek(0)
             with read_result(directory, archive, require_manifest=True) as result:
-                outcome = _read_outcome(result)
+                outcome = replace(_read_outcome(result), notice=read_notice(request["tool"], result.folder / RESULT_STDOUT))
                 if outcome.succeeded and request["fallback"] == request["report"]:
                     report = result.folder / RESULT_REPORTS[0]
                     if not report.is_file() or not report.stat().st_size:

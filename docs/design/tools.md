@@ -333,7 +333,7 @@ Legion's reaction.
 | Sign-out | `signoutArgs` in `tool.json`, the arguments of the tool's own sign-out | **Not built.** `legion account signin <id> --switch` asks, signs out and goes on with the sign-in. See [Changing the account](#changing-the-account) | **Not built.** `--switch` changes nothing and says that the owner can change the account inside the tool | Claude Code `["auth", "logout"]`, Codex `["logout"]`, Antigravity CLI `["logout"]`, all planned. Copilot CLI has only `/logout` inside its window |
 | Sign-in steps | `signinHint` in `tool.json`, a list of short steps | **Not built.** Prints the steps and waits for Enter before the tool's window opens. See [Signing in](#signing-in) | **Built.** Opens the window at once | Antigravity CLI, planned |
 | Sign-in check | `read_pipe` in `limits.py`, which raises `ProbeError("not signed in")` | **Not built.** Asks once after the window closes and says the result. See [Signing in](#signing-in) | **Not built.** Says that it could not check, and why | All four, built |
-| Notice about a result | `notice` on `OutputStream` in the script named by `OUTPUT_STREAM`: one text or `None` | **Not built.** Shows the text below the result. See [A notice from the output](#a-notice-from-the-output) | **Built.** Shows the result and the report alone | Antigravity CLI, planned |
+| Notice about a result | `notice` on `OutputStream` in the script named by `OUTPUT_STREAM`: one text or `None` | **Built.** Shows the text below the result. See [A notice from the output](#a-notice-from-the-output) | **Built.** Shows the result and the report alone | Antigravity CLI, planned |
 | Install | `install` in `tool.json`, a recipe for each system | **Built.** Shows the command, asks once, installs and runs `install.check`. **Not built:** `legion account add` offers it also for a tool without `plugin` | **Built.** With empty `commands`, or `null` for Windows, shows the link and the owner installs the tool | Claude Code, Codex and Copilot CLI. Antigravity CLI has only links today; its recipes are planned |
 | Sign | `icon` and `iconText` in `tool.json`, with the picture in the skill folder | **Built.** The picture in the dashboard and the character in the terminal | **Built.** The first letter of the tool's name | Claude Code, Codex and Copilot CLI. Antigravity CLI, planned |
 
@@ -343,13 +343,15 @@ from the skill, because only the skill knows them.
 
 ### A notice from the output
 
-**Not built.** Some tools end well although something in the task was not
+Some tools end well although something in the task was not
 allowed. The skill can see that in the output and say it in `notice`, one or
 two short sentences for a person, such as `Not allowed in this task: run a
 command.` The skill writes the whole text and Legion only shows it.
 
 - Legion reads `notice` from the saved output when it collects the result, in
-  every place.
+  every place. A reader without the attribute has no notice.
+- The text comes from a tool's output, so Legion treats it as data: one line
+  of printable characters, at most 300, shown as plain text.
 - It stands below the result for the Guardian, and in the
   [run details](dashboard.md) of the dashboard for the owner.
 - It changes no state. A run with a report stays done.
@@ -892,7 +894,7 @@ if __name__ == "__main__":
   with a refused action, the member must report it. Document the gap and
   ask for refusals in the first prompt. Try an action that the tool would
   ask about and one that a rule refuses: a tool can list only the first
-  kind. **Not built:** report both through `notice`. See [member limits](safety.md).
+  kind. Report both through [`notice`](#a-notice-from-the-output). See [member limits](safety.md).
 - [ ] **Resume** *(optional)*. `resume` carries the session ID recorded
   for the earlier dispatch. Echo it in `session` and pass it to the tool;
   or set `memberResume` and supply a fresh UUID. Without it: refuse resume
@@ -1039,7 +1041,7 @@ from `legion.services.limits.limit_probes`.
 | `probe_command(command, deadline) -> list[str]` | Probe | Gets the `AccountCommand` and a monotonic deadline; returns words to run instead of `command + ARGUMENTS`, such as a helper script. |
 | `local_provider(profile) -> bool` | Limits | True means a local model: no probe, shown as "local · no limit". |
 | `stderr_hit(line, now, zone, previous) -> Hit \| None` | Member error lines | A limit hit, `Hit(reset_at, terminal=True)`. |
-| `OUTPUT_STREAM: str` | Member output | Name of a skill module whose `OutputStream` class follows `OutputReader` in [the skill loader](../../plugins/legion/src/legion/core/_skill_limits.py): it reads output lines, may set `session_id`, and reports a terminal `Hit`, which fails the run even with exit 0. **Not built:** it may set [`notice`](#a-notice-from-the-output). |
+| `OUTPUT_STREAM: str` | Member output | Name of a skill module whose `OutputStream` class follows `OutputReader` in [the skill loader](../../plugins/legion/src/legion/core/_skill_limits.py): it reads output lines, may set `session_id`, and reports a terminal `Hit`, which fails the run even with exit 0. It may set [`notice`](#a-notice-from-the-output). |
 | `unavailable_model(stderr: bytes) -> bool` | Member settlement | True when the bounded error tail names an unknown model. |
 | `check_login_stdio(words, environment, cwd, deadline, *, stop_requested)` | Container and worker | A live sign-in check, which may run a status command. Returns the verified identity tuple, or `None` when signed out. |
 | `probe_guest(program, seconds) -> None` | Container | Serves the quota probe over stdio inside the container. |
