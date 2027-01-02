@@ -372,20 +372,41 @@ def run_folder_protected(home: Path, token: str, *, marked: bool) -> bool:
 
 def task_dispatch(home: Path, repo: Path, key: str, *, skip: str | None) -> str | None:
     with _transaction(home, create=False) as connection:
-        if connection is None:
-            return None
-        rows = connection.execute(
-            """SELECT id, json_extract(request, '$.repo') AS repo FROM dispatches
-               WHERE json_extract(request, '$.task_key') = ? AND id IS NOT ?
-               AND (state IN (?, ?) OR json_extract(launch, '$.remote') IS NOT NULL)
-               ORDER BY requested_at, id""",
-            (key, skip, *ACTIVE),
-        ).fetchall()
+        return _task_dispatch(connection, repo, key, skip=skip) if connection is not None else None
+
+
+def _task_dispatch(connection: sqlite3.Connection, repo: Path, key: str, *, skip: str | None) -> str | None:
+    rows = connection.execute(
+        """SELECT id, json_extract(request, '$.repo') AS repo FROM dispatches
+           WHERE json_extract(request, '$.task_key') = ? AND id IS NOT ?
+           AND (state IN (?, ?) OR json_extract(launch, '$.remote') IS NOT NULL)
+           ORDER BY requested_at, id""",
+        (key, skip, *ACTIVE),
+    ).fetchall()
     repo = _home.resolve_directory(repo)
     for row in rows:
         if _home.same_path(repo, _home.resolve_directory(Path(row["repo"]))):
             return row["id"]
     return None
+
+
+def link_task(home: Path, repo: Path, id: str, key: str) -> str:
+    with _transaction(home, create=False) as connection:
+        row = connection.execute("SELECT request, state FROM dispatches WHERE id = ?", (id,)).fetchone() if connection is not None else None
+        if row is None or connection is None:
+            raise DispatchError(f"unknown dispatch {id}")
+        previous = json.loads(row["request"]).get("task_key")
+        if previous == key:
+            return f"skip: dispatch {id} linked to {key} (already done)"
+        if previous is not None:
+            raise DispatchError(f"dispatch {id} is already linked to {previous}")
+        if row["state"] in ACTIVE and (holding := _task_dispatch(connection, repo, key, skip=id)):
+            raise DispatchError(f"active dispatch for this task: {holding}")
+        connection.execute(
+            "UPDATE dispatches SET request = json_set(request, '$.task_key', ?), launch = json_set(launch, '$.linked_after_start', 1) WHERE id = ?",
+            (key, id),
+        )
+        return f"linked: dispatch {id} to {key}"
 
 
 def unimported_bundle(report: Path, id: str) -> Path:
