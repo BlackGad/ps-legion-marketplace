@@ -1579,6 +1579,8 @@ const observer = new MutationObserver(async () => {
     check(line && line !== content().querySelector("p"), "The fixture never scrolled into the file");
     large().click();
     check(document.body.classList.contains("large-view") && !file("16.txt").getClientRects().length, "Large view showed another file row");
+    check(preview().scrollWidth === preview().clientWidth && large().getBoundingClientRect().right > preview().clientWidth / 2,
+      "Large view squeezed the file name against the edge");
     check(reading() === line, "Large view moved the reading line");
     document.dispatchEvent(new KeyboardEvent("keydown", {key:"Escape", bubbles:true}));
     check(!document.body.classList.contains("large-view") && reading() === line, "Escape lost the opened file or its reading line");
@@ -1599,6 +1601,97 @@ observer.observe(view, {childList:true,subtree:true});
 </script>
 """
     page = tmp_path / "files.html"
+    shell = PAGE.replace("{outside}", "false").replace("<script nonce=", fixture + "<script nonce=", 1)
+    page.write_text(shell + checks, "utf-8")
+    body = chrome_page(tmp_path, page, "1000,900", project=shelf)
+    assert 'data-result="passed"' in body, body
+
+
+@pytest.mark.integration
+def test_desktop_document_tree_and_single_file_in_chrome(tmp_path: Path) -> None:
+    place = DashboardHome(tmp_path)
+    shop = place.project("shop")
+    document_git(shop, "init", "-q")
+    for name in ("design/Zebra.txt", "design/Beta/b.py", "design/alpha/Z.txt", "design/alpha/inner/needle.txt", "README.md"):
+        commit_document(shop, f"docs/{name}", f"Saved text for {name}")
+    shelf = repo_key(shop) + "/documents"
+    reading = browser_read(place, shelf)
+    fixture = """
+<script>
+const documentReading = READING;
+const [design, readme] = documentReading.display.documents.rows;
+const template = design.files[0];
+for (let i = 0; i < 1000; i++) {
+  const name = "many/" + String(i).padStart(4, "0") + ".txt";
+  design.files.push({...template, name, address:SHELF + "/design/" + name});
+}
+window.fetch = async path => Response.json(path.includes("/file?") ? {parts:["Saved file text"]} :
+  path.endsWith("/key") ? {key:"sample"} : path.endsWith("/limits") ? {subscriptions:[]} : documentReading);
+</script>
+""".replace("READING", json.dumps(reading)).replace("SHELF", json.dumps(shelf))
+    checks = """
+<script>
+{
+const view = document.querySelector("#view");
+const one = selector => view.querySelector(selector);
+const byId = id => one('[data-id=' + JSON.stringify(id) + ']');
+const check = (ok, message) => { if (!ok) throw Error(message); };
+const names = () => [...view.querySelectorAll(".list-preview .file-button > span")].map(node => node.textContent);
+const expect = (...expected) => check(names().join() === expected.join(), "Wrong visible rows: " + names().slice(0, 8));
+const folder = name => [...view.querySelectorAll(".list-preview .folder")].find(node => node.querySelector("span").textContent === name);
+const finder = one(".pack-search");
+const observer = new MutationObserver(async () => {
+  if (!byId("document:folder:design")) return;
+  observer.disconnect();
+  try {
+    byId("document:folder:design").click();
+    expect("alpha", "Beta", "many", "Zebra.txt");
+    check(folder("many").textContent.includes("1000 files"), "The large folder has the wrong count");
+    folder("many").click();
+    const many = names();
+    check(many.length === 1004 && many[3] === "0000.txt" && many[1002] === "0999.txt", "The large folder lost or misordered files");
+    folder("alpha").click();
+    expect("alpha", "inner", "Z.txt", "Beta", "many", "Zebra.txt");
+    folder("inner").click();
+    expect("alpha", "inner", "needle.txt", "Z.txt", "Beta", "many", "Zebra.txt");
+    folder("Beta").click();
+    expect("alpha", "Beta", "b.py", "many", "Zebra.txt");
+    check(one(".file-button:not(.folder) .file-kind.html"), "Source code should use the code sign");
+    finder.value = "needle";
+    finder.dispatchEvent(new Event("input", {bubbles:true}));
+    expect("alpha", "inner", "needle.txt", "Z.txt", "Beta", "many", "Zebra.txt");
+    const match = one(".list-preview .found");
+    check(match?.textContent === "needle.txt", "The nested match was not lit");
+    match.parentElement.click();
+    check(one(".file-content"), "The matching file did not open");
+    one(".list-larger").click();
+    check(one(".file-location").textContent === "design / alpha / inner", "Large view lost the folder path");
+    one(".list-larger").click();
+    folder("alpha").click();
+    expect("alpha", "Beta", "many", "Zebra.txt");
+    check(!one(".file-content"), "Closing a parent left its file open");
+    finder.value = "";
+    finder.dispatchEvent(new Event("input", {bubbles:true}));
+    folder("Beta").click();
+    one('.file-button:not(.folder)').click();
+    design.files = design.files.filter(file => file.name !== "Beta/b.py");
+    documentReading.data.read_at = "2026-08-20T12:00:00Z";
+    await read();
+    check(!one(".file-content") && !folder("Beta"), "Refresh left a removed file or folder open");
+    const root = byId("document:file-text:README.md");
+    check(root.querySelector(".stt").textContent === readme.files[0].sizeText, "A root document should show its size");
+    root.click();
+    check(one(".file-content") && one(".list-larger") && !one(".file-button"), "A root document did not open directly");
+    document.body.dataset.result = "passed";
+  } catch (error) {
+    document.body.dataset.result = error.message;
+  }
+});
+observer.observe(view, {childList:true,subtree:true});
+}
+</script>
+"""
+    page = tmp_path / "documents.html"
     shell = PAGE.replace("{outside}", "false").replace("<script nonce=", fixture + "<script nonce=", 1)
     page.write_text(shell + checks, "utf-8")
     body = chrome_page(tmp_path, page, "1000,900", project=shelf)
@@ -3179,6 +3272,10 @@ def test_the_browser_opens_a_committed_document_in_its_folder(tmp_path: Path, op
         assert ["/dashboard/view?" + urlencode({"place": address}), "Bearer new-key"] in result["requests"]
         key = "new-key"
     else:
+        phone = opened(tmp_path, answer=answer, stored=kept, click=("document:file-text:README.md",), viewport=390)
+        assert phone["preview"] == "README.md"
+        assert phone["selectedFile"] is None
+        assert not any(path.startswith("/dashboard/file") for path, _ in phone["requests"])
         (shop / ".git/HEAD").write_text("ref: refs/heads/missing\n", encoding="ascii")
         failed = browser_read(place, address)
         search = [("query", "SAMPLES absent"), ("query", "SAMPLES fixture")]
@@ -3190,7 +3287,7 @@ def test_the_browser_opens_a_committed_document_in_its_folder(tmp_path: Path, op
         reloaded_folder = opened(tmp_path, answer=answer, stored=opened_folder["stored"][TAB])
         assert reloaded_folder["preview"] == "design"
         assert reloaded_folder["selectedFile"] is None
-        result = opened(tmp_path, answer=answer, stored=kept, click=(folder, f"detail:file:{file}"), findSteps=[("refresh", failed)])
+        result = opened(tmp_path, answer=answer, stored=kept, click=(folder, "folder:samples/", f"detail:file:{file}"), findSteps=[("refresh", failed)])
         assert result["findResults"][0]["opened"] == folder
         key = "k"
     assert result["preview"] == "design"

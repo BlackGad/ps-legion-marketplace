@@ -112,7 +112,7 @@ def artifact_rows(data: Dashboard) -> ArtifactRows:
     return ArtifactRows(rows, cast(list[dict[str, str]], data.artifacts.get("problems", [])))
 
 
-def document_rows(data: Dashboard) -> dict:
+def document_rows(data: Dashboard, *, browser: bool = False) -> dict:
     if (documents := data.project_documents) is None:
         return {"rows": [], "message": "Loading…", "failed": False}
     groups: dict[tuple[bool, str], list[dict]] = {}
@@ -126,18 +126,23 @@ def document_rows(data: Dashboard) -> dict:
     rows = []
     for (root_file, name), files in sorted(groups.items()):
         kind = "file-text" if root_file else "folder"
-        rows.append(
-            {
-                "id": f"document:{kind}:{name}",
-                "title": name,
-                "subtitle": "Document of the project" if root_file else "Folder in the project's documents",
-                "mark": f"file-{files[0]['icon']}" if root_file else kind,
-                "files": files,
-                "value": count(len(files), "file"),
-                "date": "last saved state",
-                "searchText": " ".join(file["address"].removeprefix(shelf + "/") for file in files),
-            }
-        )
+        row = {
+            "id": f"document:{kind}:{name}",
+            "title": name,
+            "subtitle": "Document of the project" if root_file else "Folder in the project's documents",
+            "mark": f"file-{files[0]['icon']}" if root_file else kind,
+            "files": files,
+            "value": count(len(files), "file"),
+            "date": "last saved state",
+            "searchText": " ".join(file["address"].removeprefix(shelf + "/") for file in files),
+        }
+        if browser:
+            if root_file:
+                row["sizeText"] = files[0]["sizeText"]
+            else:
+                inside = {file["name"].partition("/")[:2] for file in files}
+                row["inside"] = [name for name, _ in sorted(inside, key=lambda entry: (not entry[1], entry[0].casefold(), entry[0]))]
+        rows.append(row)
     return {"rows": rows, "message": documents.message, "failed": documents.failed}
 
 

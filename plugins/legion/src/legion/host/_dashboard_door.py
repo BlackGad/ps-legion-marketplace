@@ -513,7 +513,7 @@ class DashboardDoor:
                 "filters": [asdict(entry) for entry in artifacts.filters],
             }
         if reading.data.project_documents is not None:
-            display["documents"] = document_rows(reading.data)
+            display["documents"] = document_rows(reading.data, browser=True)
         if (details := reading.data.project) is not None:
             packs = packs_by_item(artifacts)
             project = project_display(details, packs, terminal=False)

@@ -1,17 +1,10 @@
 // File previews, open files and Large view.
 function fileListPreview(preview, row, id, heading) {
   preview.classList.add("file-preview");
-  const meta = element("p", preview, [row.value, row.date].join(" · "), "muted");
-  if (row.usedBy?.length) element("span", meta, " · Used by ");
-  row.usedBy?.forEach((user, index) => {
-    if (index) element("span", meta, ", ");
-    const parts = user.place.split("/"), shelf = parts.slice(0, 2).join("/");
-    const id = parts[1] === "history" ? "history:" : parts[1] === "backlog" ? "backlog:" + parts[2] : parts.slice(2).join("/");
-    button(meta, "artifact-user:" + user.place, user.title, () => choose("project:" + shelf, {id, place:user.place, source:id}), "artifact-user");
-  });
-  if (row.subtitle) element("p", preview, row.subtitle);
+  const documents = id.startsWith("document:"), single = !folded && id.startsWith("document:file-text:");
+  const files = row.files || [], state = addresses[0];
   const chosen = addresses[1];
-  let file = row.files?.find(file => "file:" + file.address === chosen?.id);
+  let file = files.find(file => "file:" + file.address === chosen?.id);
   if (chosen?.restored && file?.kind === "page") {
     addresses.length = 1;
     file = undefined;
@@ -21,13 +14,37 @@ function fileListPreview(preview, row, id, heading) {
     remember();
     setNotice(missingItemNotice(chosen));
   }
+  if (single && !chosen && files.length && files[0].kind !== "page") {
+    file = files[0];
+    const id = "file:" + file.address;
+    addresses.push({id, source:"detail:" + id, title:file.name});
+    remember();
+  }
+  const tree = !folded && documents && !single ? folderRows(files.map(file => file.name)) : null;
+  const words = tree ? documentSearchWords() : [];
+  if (tree) file = prepareFolders(tree, words, row.title, state, file);
+  preview.classList.toggle("single-file", single && !!file);
   if (!file) {
     setLarge(false);
     releaseFileCopy(activeFile);
     activeFile?.body.remove();
     activeFile = null;
   }
-  fileRows(row.files, preview, file, row.title);
+  if (single && file) {
+    fileLargeButton(preview.querySelector(".list-actions"));
+    showFile(file, preview);
+    return;
+  }
+  const meta = element("p", preview, [row.value, row.date].join(" · "), "muted");
+  if (row.usedBy?.length) element("span", meta, " · Used by ");
+  row.usedBy?.forEach((user, index) => {
+    if (index) element("span", meta, ", ");
+    const parts = user.place.split("/"), shelf = parts.slice(0, 2).join("/");
+    const id = parts[1] === "history" ? "history:" : parts[1] === "backlog" ? "backlog:" + parts[2] : parts.slice(2).join("/");
+    button(meta, "artifact-user:" + user.place, user.title, () => choose("project:" + shelf, {id, place:user.place, source:id}), "artifact-user");
+  });
+  if (row.subtitle && (folded || !documents)) element("p", preview, row.subtitle);
+  fileRows(files, preview, file, row.title, tree, words);
   if (folded && file) {
     heading.textContent = file.name;
     showFile(file, preview);
@@ -37,6 +54,114 @@ function fileListPreview(preview, row, id, heading) {
 
 const fileReadProblem = "{fileReadProblem}";
 let closeFileClick;
+
+function documentSummaries(list) {
+  list.dataset.documents = "";
+  for (const [row, node] of packRows) {
+    if (!row.inside && row.sizeText == null) continue;
+    node.querySelector("span > small").textContent = row.inside?.join(", ") ?? "Document";
+    node.querySelector(".stt > span").textContent = row.sizeText ?? row.value;
+    node.querySelector(".stt > small")?.remove();
+    if (row.sizeText != null) {
+      const file = row.files[0], icon = wideFileIcon(file), sign = node.querySelector(".file-kind");
+      if (sign && !sign.classList.contains(icon)) sign.replaceWith($("#kind-file-" + icon).content.cloneNode(true));
+    }
+  }
+}
+
+function placeArtifactTags() {
+  const filters = view.querySelector(".list-filters"), tags = view.querySelector(".pack-tags");
+  if (!filters || !tags || tags.parentElement === filters) return;
+  filters.dataset.artifactFilters = "";
+  filters.append(tags);
+}
+
+const parentFolder = path => path.slice(0, path.lastIndexOf("/") + 1);
+const documentSearchWords = () => searchForm(packSearch.value).split(/[\p{White_Space}\x1c-\x1f]+/u).filter(Boolean);
+
+function matchesDocumentPath(words, path) {
+  if (!words.length) return false;
+  const name = searchForm(path);
+  return words.every(word => name.includes(word));
+}
+
+function wideFileIcon(file) {
+  const source = /\.(?:py|pyw|js|mjs|cjs|jsx|ts|tsx|css|sh|ps1|rb|go|rs|c|h|cpp|java|cs|sql)$/i;
+  return source.test(file.name) ? "html" : file.icon;
+}
+
+packSearch.addEventListener("input", () => {
+  if (!folded && selection?.endsWith("/documents") && addresses.length) drawPanel();
+});
+
+function folderRows(names) {
+  const root = new Map();
+  for (const path of names) {
+    let parent = "", siblings = root;
+    const parts = path.split("/");
+    for (const [depth, name] of parts.entries()) {
+      if (depth === parts.length - 1) {
+        siblings.set(name, {name, path, parent, depth});
+        break;
+      }
+      const folder = parent + name + "/";
+      if (!siblings.has(name + "/")) siblings.set(name + "/", {name, path:folder, parent, depth, count:0, children:new Map()});
+      const entry = siblings.get(name + "/");
+      entry.count++;
+      siblings = entry.children;
+      parent = folder;
+    }
+  }
+  const rows = [], alphabetic = new Intl.Collator("en", {sensitivity:"base"});
+  function flatten(entries) {
+    const sorted = [...entries.values()].sort((a, b) => Number(!!b.children) - Number(!!a.children) || alphabetic.compare(a.name, b.name) || a.name.localeCompare(b.name, "en"));
+    for (const {children, ...entry} of sorted) {
+      rows.push(entry);
+      if (children) flatten(children);
+    }
+  }
+  flatten(root);
+  return rows;
+}
+
+function prepareFolders(tree, words, title, state, file) {
+  const path = file ? parentFolder(file.name) : "";
+  let folder = state.openFolder || "";
+  if (file && !folder.startsWith(path)) folder = path;
+  const query = words.join(" ");
+  if (state.fileQuery !== query) {
+    state.fileQuery = query;
+    const match = query && tree.find(entry => entry.count == null && matchesDocumentPath(words, title + "/" + entry.path));
+    if (match) folder = match.parent;
+  }
+  state.openFolder = tree.findLast(entry => entry.count != null && folder.startsWith(entry.path))?.path || "";
+  if (!file || state.openFolder.startsWith(path)) return file;
+  addresses.length = 1;
+  remember();
+}
+
+function folderButton(parent, entry, selected) {
+  const state = addresses[0], expanded = state.openFolder.startsWith(entry.path), id = "folder:" + entry.path;
+  const node = button(parent, id, null, () => {
+    const top = node.getBoundingClientRect().top;
+    state.openFolder = expanded ? entry.parent : entry.path;
+    if (selected && !state.openFolder.startsWith(parentFolder(selected.name))) {
+      addresses.length = 1;
+      remember();
+    }
+    drawPanel();
+    const row = find(id);
+    const preview = view.querySelector(".list-preview");
+    preview.scrollTop += row.getBoundingClientRect().top - top;
+    row.focus({preventScroll:true});
+  }, "file-button folder");
+  node.append($("#kind-folder").content.cloneNode(true));
+  element("span", node, entry.name);
+  element("small", node, count(entry.count, "file"));
+  element("i", node).setAttribute("aria-hidden", "true");
+  node.style.setProperty("--depth", entry.depth);
+  node.setAttribute("aria-expanded", String(expanded));
+}
 
 const fileHeadingObserver = typeof ResizeObserver === "function" && new ResizeObserver(entries => {
   for (const {target} of entries) {
@@ -56,12 +181,22 @@ function measureFileHeading(preview, heading) {
   }
 }
 
-function fileRows(files, parent, selected, title) {
+function fileRows(files, parent, selected, title, tree, words) {
   const buttons = folded ? element("div", parent, null, "file-buttons") : parent;
-  for (const file of files || []) {
+  const byName = new Map(files.map(file => [file.name, file]));
+  const rows = tree ? tree.filter(entry => addresses[0].openFolder.startsWith(entry.parent)) : files.map(file => ({name:file.name, path:file.name, parent:"", depth:0}));
+  for (const entry of rows) {
+    if (entry.count != null) {
+      folderButton(buttons, entry, selected);
+      continue;
+    }
+    const file = byName.get(entry.path);
     const id = "file:" + file.address, source = "detail:" + id, chosen = selected === file;
     const head = chosen && !folded ? element("div", buttons, null, "file-head") : null;
-    if (head) element("small", head, title, "file-location");
+    if (head) {
+      const location = entry.parent ? title + " / " + entry.parent.slice(0, -1).replaceAll("/", " / ") : title;
+      element("small", head, location, "file-location");
+    }
     const node = button(head || buttons, source, null, event => {
       clearTimeout(closeFileClick);
       const double = !folded && event?.detail === 2;
@@ -77,9 +212,11 @@ function fileRows(files, parent, selected, title) {
         if (double && !chosen) setLarge(true);
       }
     }, "file-button");
-    node.append($("#kind-file-" + file.icon).content.cloneNode(true));
-    element("span", node, file.name);
+    const icon = folded ? file.icon : wideFileIcon(file);
+    node.append($("#kind-file-" + icon).content.cloneNode(true));
+    element("span", node, entry.name, matchesDocumentPath(words, title + "/" + entry.path) ? "found" : "");
     element("small", node, file.sizeText);
+    (head || node).style.setProperty("--depth", entry.depth);
     node.setAttribute("aria-pressed", String(chosen));
     if (chosen) {
       node.setAttribute("aria-label", "Close file: " + file.name);
@@ -88,6 +225,7 @@ function fileRows(files, parent, selected, title) {
     if (head) {
       fileLargeButton(head);
       showFile(file, parent);
+      activeFile.body.style.setProperty("--depth", entry.depth);
     }
   }
 }
@@ -163,13 +301,25 @@ function releaseFileCopy(file) {
 
 function replaceFile(file, answer, node) {
   const seen = file.scroller.scrollTop, pending = file.pendingScroll;
-  const scroll = pending?.seen === seen ? pending.scroll : seen;
+  const follow = pending && pending.seen === seen;
+  const scroll = follow ? pending.scroll : seen;
   delete file.pendingScroll;
   releaseFileCopy(file);
   file.body.textContent = answer.problem || "";
   if (node) file.body.append(node);
   else formattedText(file.body, answer);
   file.scroller.scrollTop = scroll;
+  if (node && follow && file.scroller.scrollTop < scroll) {
+    const placed = file.scroller.scrollTop;
+    const finishScroll = () => {
+      if (activeFile === file && !folded && !scrollBeforeLarge && file.scroller.scrollTop === placed) {
+        file.scroller.scrollTop = scroll;
+      }
+    };
+    // Pictures and video can gain their full height after the element is attached.
+    node.addEventListener("load", finishScroll, {once:true});
+    node.addEventListener("loadedmetadata", finishScroll, {once:true});
+  }
 }
 
 function fileOpening(page, address) {
@@ -191,9 +341,9 @@ function setLarge(open) {
   const preview = view.querySelector(".list-preview");
   const control = preview?.querySelector(".list-larger");
   if (open && (!control || narrow())) return;
-  const heading = preview?.querySelector(".file-head");
+  const heading = preview?.querySelector(".file-head") || preview?.querySelector("h2");
   const edge = heading?.getBoundingClientRect().bottom;
-  const blocks = [...(activeFile?.body.querySelectorAll(".formatted-text > *") || [])];
+  const blocks = [...(activeFile?.body.querySelectorAll(".formatted-text :is(h4, h5, p, li, tr, pre)") || [])];
   const reading = blocks.find(block => block.getBoundingClientRect().bottom > edge);
   const bounds = reading?.getBoundingClientRect();
   const fraction = bounds && bounds.top < edge ? (edge - bounds.top) / bounds.height : 0;

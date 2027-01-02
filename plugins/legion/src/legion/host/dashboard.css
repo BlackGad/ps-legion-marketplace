@@ -891,7 +891,7 @@ main .file-button { display:flex; gap:8px; align-items:center; max-width:100%; m
 .file-button span { flex:1; min-width:0; overflow-wrap:anywhere }
 .file-button small { color:var(--quiet); font-size:13px; white-space:nowrap }
 .file-kind { stroke:currentColor; stroke-width:1.8 }
-.file-button .file-kind { width:15px; height:15px; flex:none }
+.file-button .file-kind { width:20px; height:20px; flex:none }
 .file-kind.md { color:#6FA8DC }
 .file-kind.txt { color:#8EA3BC }
 .file-kind:is(.json,.yaml) { color:#A79BDD }
@@ -903,34 +903,61 @@ main .list-larger:active { color:var(--hint) }
 .list-larger svg { width:16px; height:16px; fill:none; stroke:currentColor; stroke-width:1.3; stroke-linecap:round; stroke-linejoin:round }
 
 @media (min-width:701px) {
-  .file-preview h2 { z-index:2; padding-right:34px; overflow-wrap:anywhere; box-shadow:-8px 0 var(--background), 8px 0 var(--background) }
+  [data-artifact-filters] .pack-tags { display:contents }
+  [data-documents] .it[data-id^="document:folder:"] > .kd,
+  .file-button.folder > .kd { color:#D2AE62; stroke:currentColor }
+  .file-button.folder > .kd { width:18px; height:18px; flex:none }
+  .file-button.folder span { color:#F2F6FA; font-weight:600 }
+  .file-button.folder i { width:6px; height:6px; margin:0 3px 0 6px; flex:none; border:solid var(--muted); border-width:0 1.5px 1.5px 0; transform:rotate(-45deg) }
+  .file-button.folder[aria-expanded="true"] i { transform:rotate(45deg) translate(-2px,-2px) }
+  .file-button .found { color:var(--hint); font-weight:600 }
+  .file-preview h2 { z-index:2; overflow-wrap:anywhere; box-shadow:-8px 0 var(--background), 8px 0 var(--background) }
   .file-preview .list-actions { z-index:3 }
+  .file-preview > :is(.file-button, .file-head, .file-content) { --indent:min(calc(var(--depth, 0) * 27px), 32cqw) }
   main .file-preview > .file-button {
-    position:relative; width:calc(100% + 16px); max-width:none; margin:0 -8px; padding:8px; border-radius:8px
+    position:relative; width:100%; max-width:calc(100% - var(--indent)); margin:0 -8px 0 calc(var(--indent) - 8px);
+    padding:8px; border-radius:8px
   }
   .file-button + .file-button::before {
     content:""; position:absolute; inset:0 8px auto; top:0; height:1px; background:var(--row-line); pointer-events:none
   }
-  .file-preview > :not(.file-button, .file-head, .file-content) + :is(.file-button, .file-head) { margin-top:16px }
+  :where(body:not(.large-view)) .file-preview > :not(.file-button, .file-head, .file-content) + :is(.file-button, .file-head) { margin-top:16px }
   .file-head {
-    display:flex; flex-wrap:wrap; align-items:center; position:sticky; top:var(--heading-height, 0px);
-    z-index:1; margin:var(--open-row-gap) -8px 0; background:var(--selected); border-radius:10px 10px 0 0
+    display:flex; align-items:center; position:sticky; top:var(--heading-height, 0px);
+    z-index:1; margin:var(--open-row-gap) -8px 0 calc(var(--indent) - 8px);
+    background:var(--selected); border-radius:10px 10px 0 0
   }
   main .file-head .file-button { flex:1; width:auto; min-width:0; padding:8px; background:none }
-  .file-head .file-location { display:none; flex:1 0 100%; overflow-wrap:anywhere }
+  .file-head .file-location { display:none; overflow-wrap:anywhere }
   .file-preview > .file-head + .file-content {
-    margin:0 -8px var(--open-row-gap); padding:4px 16px 14px; background:var(--open-row-surface); border-radius:0 0 10px 10px
+    position:relative; margin:0 -8px var(--open-row-gap) calc(var(--indent) - 8px);
+    padding:4px 16px 14px; background:var(--open-row-surface); border-radius:0 0 10px 10px
   }
+  .file-preview > :is(.file-button, .file-head, .file-head + .file-content)::after {
+    content:""; position:absolute; inset:0 auto 0 calc(15px - var(--indent)); width:var(--indent);
+    background:repeating-linear-gradient(to right, #22344A 0 1px, transparent 1px 27px); pointer-events:none
+  }
+  .file-preview > .file-head::after { top:calc(-1 * var(--open-row-gap)) }
+  .file-preview > .file-head + .file-content::after { bottom:calc(-1 * var(--open-row-gap)) }
+  main .file-preview > :is(.file-button, .file-head + .file-content):last-child { margin-bottom:18px }
   .file-head + .file-content pre { background:#0B1422 }
   .large-view .file-preview > :not(.file-head, .file-content) { display:none }
-  .large-view .file-head { top:0; margin:0; padding:12px 0 8px; background:var(--background) }
-  .large-view .file-head .file-location { display:block; color:var(--muted); font-size:13px }
-  .large-view main .file-head .file-button { padding:2px 0 }
-  .large-view .file-head .file-button span { font-size:18px; font-weight:600; color:var(--text) }
-  .large-view .file-preview > .file-head + .file-content { margin:0; padding:8px 0; background:none }
+  .single-file h2 { box-shadow:none }
+  main .single-file .list-larger { position:absolute; top:0; right:34px; padding:9px 8px }
+  .large-view .single-file > :is(h2, .list-actions) { display:block }
+  .large-view .single-file .list-actions { margin-right:-28px }
+  .large-view .single-file h2 { margin:0 -28px; padding:16px 104px 12px 28px }
+  .large-view .single-file .list-larger { top:12px; right:54px }
+  .large-view .single-file .list-close { top:12px; right:20px }
+  .large-view .file-preview > :is(.file-head, .file-content)::after { display:none }
+  .large-view .file-head { display:grid; grid-template-columns:minmax(0,1fr) auto; top:0; margin:0; padding:12px 0 8px; background:var(--background) }
+  .large-view .file-head .file-location { display:block; grid-column:1/-1; color:var(--muted); font-size:13px }
+  .large-view main .file-head .file-button { width:100%; padding:2px 0 }
+  .large-view .file-head .file-button span { font-size:18px; font-weight:600; color:#F2F6FA }
+  .large-view main .file-preview > .file-head + .file-content { margin:0; padding:8px 0; background:none }
   .large-view .file-preview > .file-head + .file-content:has(iframe) { margin-inline:-28px; padding:0 }
   @media (hover:hover) {
-    main .file-button[aria-pressed="false"]:hover { background:var(--open-row-hover) }
+    main .file-button:is([aria-pressed="false"], .folder):hover { background:var(--open-row-hover) }
     main .list-larger:hover, .file-button:hover span, .large-view .file-head .file-button:hover span { color:var(--hint) }
   }
 }
@@ -938,7 +965,7 @@ main .list-larger:active { color:var(--hint) }
 @media (max-width:700px) {
   .file-buttons { margin:12px 0 }
   main .file-button { width:100%; gap:10px; padding:6px 0; border-bottom:1px solid var(--row-line); border-radius:0 }
-  .file-button .file-kind { width:20px; height:20px }
+  .file-kind { stroke-width:1.3 }
   .file-preview:has(.file-content) > :not(h2, .file-content) { display:none }
   .file-button[aria-pressed="true"] { background:var(--selected); border-color:var(--selected) }
 }

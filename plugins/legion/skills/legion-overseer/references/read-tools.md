@@ -12,7 +12,7 @@ Read `dispatches.items` in the takeover brief for active runs and finished runs 
 
 All work starts with Needs you. Now groups work by project and Accounts at work groups it by Guardian. The live dashboard's page list shows active runs in cyan and marks current Needs you requests with `◆` and a count. A `?` means the run count is unknown. In the browser, expand an owner in the menu and choose a page. Open a run to read its description, requested model and reasoning level, and progress. Finished work stays in Now until its Guardian closes the run. A project's milestone box shows active and waiting milestones. Open a milestone for its tasks and closing steps. When the project shows five milestones and a link for more, open Goals for the rest.
 
-Under a project, Documents sits between Backlog and Artifacts. It shows the files under `docs/` from the last commit in the main checkout and reads them only while the page is open. To open a file in that page, use `<project>/documents/<path below docs>` as the dashboard place.
+Under a project, Documents sits between Backlog and Artifacts. It shows the files under `docs/` from the last commit in the main checkout and reads them only while the page is open. On a wide screen, folders open as a tree and a link to a document opens the folders leading to it. Use `<project>/documents/<path below docs>` as the dashboard place.
 
 ## Shell answers
 

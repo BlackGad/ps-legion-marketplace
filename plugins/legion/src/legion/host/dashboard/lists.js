@@ -335,6 +335,10 @@ function detailBox(parent, id, title, preview = element("aside", parent, null, "
 
 function drawListPreview(page, render, previousPreview = view.querySelector(".list-preview"), resolve = listOpening) {
   const address = addresses[0], list = view.querySelector(".list-view");
+  if (list && !folded && render === fileListPreview) {
+    if (selection.endsWith("/documents")) documentSummaries(list);
+    else placeArtifactTags();
+  }
   if (!address || !list || !page) {
     setLarge(false);
     return true;

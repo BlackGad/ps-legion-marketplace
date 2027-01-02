@@ -420,7 +420,7 @@ Needs you and the story keep their own rules for checking and removing links. Th
 
 ## Files
 
-Documents shows the top-level folders and files under `docs/`. A folder preview lists paths relative to that folder. Search matches each word against names and paths. Documents shares file choices and the viewer with Artifacts. Both use the same file signs on all screen sizes, with colours for Markdown, text, data, web files and media.
+Documents shows the top-level folders and files under `docs/`. On a wide screen, a folder row names its immediate contents. The preview shows folders first, with file counts, then files with their sizes. One folder per level stays open. The browser uses flat rows with a depth value so a refresh can keep an open file attached. Search matches names and paths, highlights matching files and opens the path to the first match inside the preview. A direct file link opens its path. A top-level text document shows its contents as soon as you open the row. To run a top-level HTML document, choose its file inside the preview. Phone and terminal previews show a flat list of paths relative to the folder. Documents and Artifacts share the file viewer, with colours for Markdown, text, data, web files and media.
 
 On a phone the file choices are rows with thin separators. An opened file fills the detail page under its name. Back restores the file choices and their scroll position. A wide diagram scrolls inside the file detail, with a finger-sized Source and Diagram switch. An HTML frame fits the width of the detail.
 
