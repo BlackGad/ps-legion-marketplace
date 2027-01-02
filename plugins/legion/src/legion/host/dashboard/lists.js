@@ -329,14 +329,7 @@ function detailBox(parent, id, title, preview = element("aside", parent, null, "
   preview.setAttribute("aria-label", title);
   const actions = element("div", preview, null, "list-actions");
   button(actions, "close-preview", "×", () => closePanel(), "list-close").setAttribute("aria-label", "Close preview");
-  const larger = button(actions, "large-view", null, () => {
-    setLarge(!scrollBeforeLarge);
-    larger.focus({preventScroll:true});
-  }, "list-larger");
-  markLargeButton(larger);
   const heading = element("h2", preview, title);
-  heading.onmousedown = event => { if (event.detail > 1) event.preventDefault(); };
-  heading.ondblclick = () => setLarge(!scrollBeforeLarge);
   return {preview, heading};
 }
 
@@ -381,7 +374,6 @@ function drawListPreview(page, render, previousPreview = view.querySelector(".li
   if (style) preview.classList.add(style);
   if (opened) render(preview, opened, address.id, heading);
   else element("p", preview, "Loading…", "muted");
-  if (body?.parentElement === preview) body.before(...[...preview.children].filter(child => child !== body));
   preview.scrollTop = previewScroll;
   if (target && previousPreview?.dataset.target !== target) {
     const anchor = find(target);

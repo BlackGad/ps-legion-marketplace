@@ -1,5 +1,6 @@
 // File previews, open files and Large view.
 function fileListPreview(preview, row, id, heading) {
+  preview.classList.add("file-preview");
   const meta = element("p", preview, [row.value, row.date].join(" · "), "muted");
   if (row.usedBy?.length) element("span", meta, " · Used by ");
   row.usedBy?.forEach((user, index) => {
@@ -20,37 +21,61 @@ function fileListPreview(preview, row, id, heading) {
     remember();
     setNotice(missingItemNotice(chosen));
   }
-  fileRows(row.files, preview, file);
-  if (file) {
-    if (folded) heading.textContent = file.name;
-    showFile(file, preview);
-  }
-  else {
+  if (!file) {
+    setLarge(false);
     releaseFileCopy(activeFile);
     activeFile?.body.remove();
     activeFile = null;
-    element("p", preview, "Click a file to see it here.", "muted file-hint");
   }
+  fileRows(row.files, preview, file, row.title);
+  if (folded && file) {
+    heading.textContent = file.name;
+    showFile(file, preview);
+  }
+  if (!folded) measureFileHeading(preview, heading);
 }
 
 const fileReadProblem = "{fileReadProblem}";
+let closeFileClick;
 
-function fileRows(files, parent, selected) {
-  const buttons = element("div", parent, null, "file-buttons");
+const fileHeadingObserver = typeof ResizeObserver === "function" && new ResizeObserver(entries => {
+  for (const {target} of entries) {
+    if (target.parentElement) sizeFileHeading(target.parentElement, target);
+  }
+});
+
+function sizeFileHeading(preview, heading) {
+  preview.style.setProperty("--heading-height", heading.offsetHeight + "px");
+}
+
+function measureFileHeading(preview, heading) {
+  sizeFileHeading(preview, heading);
+  if (fileHeadingObserver) {
+    fileHeadingObserver.disconnect();
+    fileHeadingObserver.observe(heading);
+  }
+}
+
+function fileRows(files, parent, selected, title) {
+  const buttons = folded ? element("div", parent, null, "file-buttons") : parent;
   for (const file of files || []) {
     const id = "file:" + file.address, source = "detail:" + id, chosen = selected === file;
-    const node = button(buttons, source, null, () => {
-      setNotice("");
-      if (folded) {
-        addresses[0].scroll = parent.scrollTop;
-        parent.scrollTop = 0;
+    const head = chosen && !folded ? element("div", buttons, null, "file-head") : null;
+    if (head) element("small", head, title, "file-location");
+    const node = button(head || buttons, source, null, event => {
+      clearTimeout(closeFileClick);
+      const double = !folded && event?.detail === 2;
+      if (double && chosen) return setLarge(!scrollBeforeLarge);
+      if (chosen && !folded && event?.detail === 1) {
+        // Keep the row in place long enough for a second mouse press to switch views.
+        const open = addresses[1];
+        closeFileClick = setTimeout(() => {
+          if (addresses[1] === open) toggleFile(file, source, true);
+        }, 500);
+      } else {
+        toggleFile(file, source, chosen);
+        if (double && !chosen) setLarge(true);
       }
-      if (chosen) addresses.splice(1);
-      else addresses.splice(1, 1, {id, source, title:file.name});
-      remember();
-      previewScroll = parent.scrollTop;
-      drawPanel();
-      (folded ? phoneControl : find(source))?.focus({preventScroll:true});
     }, "file-button");
     node.append($("#kind-file-" + file.icon).content.cloneNode(true));
     element("span", node, file.name);
@@ -58,15 +83,62 @@ function fileRows(files, parent, selected) {
     node.setAttribute("aria-pressed", String(chosen));
     if (chosen) {
       node.setAttribute("aria-label", "Close file: " + file.name);
-      element("span", node, "×").setAttribute("aria-hidden", "true");
+      if (folded) element("span", node, "×").setAttribute("aria-hidden", "true");
+    }
+    if (head) {
+      fileLargeButton(head);
+      showFile(file, parent);
     }
   }
+}
+
+function toggleFile(file, source, chosen) {
+  if (chosen && scrollBeforeLarge) setLarge(false);
+  const parent = view.querySelector(".list-preview"), top = find(source)?.getBoundingClientRect().top;
+  setNotice("");
+  if (folded) {
+    addresses[0].scroll = parent.scrollTop;
+    parent.scrollTop = 0;
+  }
+  if (chosen) addresses.splice(1);
+  else addresses.splice(1, 1, {id:"file:" + file.address, source, title:file.name});
+  remember();
+  previewScroll = parent.scrollTop;
+  drawPanel();
+  const current = find(source);
+  (folded ? phoneControl : current)?.focus({preventScroll:true});
+  if (!folded && current) keepFileRowInView(view.querySelector(".list-preview"), current, top, !chosen);
+}
+
+function keepFileRowInView(preview, row, top, opening) {
+  const bounds = preview.getBoundingClientRect(), current = row.getBoundingClientRect();
+  const belowHeading = preview.querySelector("h2")?.getBoundingClientRect().bottom ?? bounds.top;
+  const middle = (bounds.top + bounds.bottom) / 2;
+  const target = opening && current.bottom > middle ? belowHeading : Math.max(belowHeading, Math.min(top, bounds.bottom - (current.bottom - current.top)));
+  const scroll = preview.scrollTop + current.top - target;
+  preview.scrollTop = scroll;
+  if (opening && scroll > preview.scrollTop + 1 && activeFile && !activeFile.shown) {
+    // The loading line may be too short to scroll the row up until the file arrives.
+    activeFile.pendingScroll = {scroll, seen:preview.scrollTop};
+  }
+}
+
+function fileLargeButton(parent) {
+  const larger = button(parent, "large-view", null, () => {
+    clearTimeout(closeFileClick);
+    setLarge(!scrollBeforeLarge);
+    larger.focus({preventScroll:true});
+  }, "list-larger");
+  markLargeButton(larger);
 }
 
 function showFile(file, parent) {
   if (activeFile?.address === file.address) {
     activeFile.scroller = parent;
-    if (activeFile.body.parentElement !== parent) parent.append(activeFile.body);
+    const body = activeFile.body;
+    // Move the rebuilt rows around the attached body. Moving the body would reload a running frame.
+    if (body.parentElement === parent) body.before(...[...parent.children].filter(child => child !== body));
+    else parent.append(body);
     updateFile(file);
   } else {
     releaseFileCopy(activeFile);
@@ -90,7 +162,9 @@ function releaseFileCopy(file) {
 }
 
 function replaceFile(file, answer, node) {
-  const scroll = file.scroller.scrollTop;
+  const seen = file.scroller.scrollTop, pending = file.pendingScroll;
+  const scroll = pending?.seen === seen ? pending.scroll : seen;
+  delete file.pendingScroll;
   releaseFileCopy(file);
   file.body.textContent = answer.problem || "";
   if (node) file.body.append(node);
@@ -115,28 +189,34 @@ function markLargeButton(node) {
 function setLarge(open) {
   if (open === Boolean(scrollBeforeLarge)) return;
   const preview = view.querySelector(".list-preview");
-  if (open && (!preview || narrow())) return;
-  const blocks = open && preview.scrollTop > 0 ? [...preview.querySelectorAll(".file-content > .formatted-text > *")] : [];
-  const heading = blocks.length ? preview.querySelector("h2") : null;
-  const line = heading?.getBoundingClientRect().bottom;
-  const reading = blocks.find(block => block.getBoundingClientRect().bottom > line);
-  const before = reading && reading.getBoundingClientRect().top - line;
+  const control = preview?.querySelector(".list-larger");
+  if (open && (!control || narrow())) return;
+  const heading = preview?.querySelector(".file-head");
+  const edge = heading?.getBoundingClientRect().bottom;
+  const blocks = [...(activeFile?.body.querySelectorAll(".formatted-text > *") || [])];
+  const reading = blocks.find(block => block.getBoundingClientRect().bottom > edge);
+  const bounds = reading?.getBoundingClientRect();
+  const fraction = bounds && bounds.top < edge ? (edge - bounds.top) / bounds.height : 0;
   if (open) scrollBeforeLarge = {preview:preview.scrollTop, main:main.scrollTop};
   document.body.classList.toggle("large-view", open);
   if (open) {
-    // Reflow can change the height of the content above the visible text.
-    if (reading) preview.scrollTop += reading.getBoundingClientRect().top - heading.getBoundingClientRect().bottom - before;
+    if (reading) preview.scrollTop = 0;
   } else {
     if (preview) preview.scrollTop = scrollBeforeLarge.preview;
     main.scrollTop = scrollBeforeLarge.main;
     scrollBeforeLarge = undefined;
   }
-  const control = preview?.querySelector(".list-larger");
+  if (fraction || reading && reading !== blocks[0]) {
+    // The line wraps differently when the width changes.
+    const now = reading.getBoundingClientRect();
+    preview.scrollTop += now.top + now.height * fraction - heading.getBoundingClientRect().bottom + 1;
+  }
   if (control) markLargeButton(control);
 }
 
 function leaveLarge() {
   if (!scrollBeforeLarge || panel.open) return false;
+  clearTimeout(closeFileClick);
   setLarge(false);
   find("large-view")?.focus({preventScroll:true});
   return true;
