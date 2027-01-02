@@ -11,6 +11,9 @@ from legion.core._apply import Plan
 from legion.core._output import error_line, sign_in_lines
 from legion.core._settings_models import (
     NAME_PATTERN,
+    PersonalisationSettings,
+    ResolvedWorker,
+    ToolDescriptor,
     container_name,
     parse_worker,
     resolve_worker,
@@ -37,6 +40,18 @@ def _add_command(legion: str, tool_id: str, flags: str, account_id: str | None) 
     return f"{legion} account add {_operand(tool_id)}{selected_id}{flags}"
 
 
+def _ssh_target(home: Path, settings: PersonalisationSettings, tool: ToolDescriptor, account: str | None, alias: str, legion: str) -> _deploy.Target | None:
+    try:
+        return _deploy.inspect(home, settings, alias, [tool.id], account_tool=tool.id)
+    except _deploy.EnrolledAliasError as error:
+        placed = ResolvedWorker(f"ssh:{alias}", "ssh", alias, error.identity)
+        occupied = shared_signin_account(settings, tool, placed, excluding=account)
+        if occupied is None:
+            raise
+        click.echo("\n".join(shared_signin_guidance(tool, occupied.id, legion, alias=alias)))
+        return None
+
+
 def add_account(home: Path, tool_id: str, account: str | None, worker: str, *, yes: bool, source: str | None, legion: str = "legion", approval: str | None = None) -> int:
     errors = (*INSTALL_ERRORS, WorkerError, DispatchError, ValueError)
     destination, alias = parse_worker(worker)
@@ -58,17 +73,17 @@ def add_account(home: Path, tool_id: str, account: str | None, worker: str, *, y
             if alias is None and (reason := placement_refusal(tool, destination)):
                 raise LifecycleError(reason)
             settings = _settings_io.load_or_empty(home)
-            if alias is None or any(row.id == alias for row in settings.workers or []):
-                placed = resolve_worker(settings, worker)
-                if occupied := shared_signin_account(settings, tool, placed, excluding=account):
-                    click.echo("\n".join(shared_signin_guidance(tool, occupied.id, legion, alias=alias).lines()))
-                    return 1
+            if (alias is None or any(row.id == alias for row in settings.workers or [])) and (occupied := shared_signin_account(settings, tool, resolve_worker(settings, worker), excluding=account)):
+                click.echo("\n".join(shared_signin_guidance(tool, occupied.id, legion, alias=alias)))
+                return 1
             if alias is not None:
                 if source is not None:
                     raise WorkerError("SSH workers install Legion from the release or main archive.")
                 click.echo(f"Checking SSH worker {alias}...", err=True)
                 existing = _accounts.ssh_add_target(settings, account, tool.id, alias)
-                target = _deploy.inspect(home, settings, alias, [tool.id], account_tool=tool.id)
+                target = _ssh_target(home, settings, tool, account, alias, legion)
+                if target is None:
+                    return 1
                 account = _accounts.remote_add_plan(home, settings, tool, account, existing, target, changes, binding)
                 if changes.steps:
                     changes.summary = "\n".join(sign_in_lines(legion, account))
@@ -88,8 +103,9 @@ def add_account(home: Path, tool_id: str, account: str | None, worker: str, *, y
         click.echo(f"{error_line(str(error))} Retry: {retry}", err=True)
         return 1
     except errors as error:
-        message = error_line(str(error))
-        if alias is None:
+        choices = isinstance(error, _settings_io.SettingsChoicesError)
+        message = error_line(str(error), multiline=choices)
+        if alias is None and not choices:
             message += f" Retry: {retry}"
         click.echo(message, err=True)
         return 1

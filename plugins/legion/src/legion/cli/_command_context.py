@@ -58,7 +58,9 @@ def report_lines(context: click.Context, change: Callable[[], list[str]], errors
             from legion.cli._answer import exit_with_error
 
             exit_with_error(context, str(error))
-        click.echo(error_line(str(error)), err=True)
+        from legion.core._settings_io import SettingsChoicesError
+
+        click.echo(error_line(str(error), multiline=isinstance(error, SettingsChoicesError)), err=True)
         context.exit(1)
     if as_json:
         from legion.cli._answer import print_answer

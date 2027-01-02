@@ -343,9 +343,9 @@ def watched_lock() -> Iterator[list[str]]:
         events.append("read under lock" if held else "read without lock")
         return real_read(path)
 
-    def save(home: Path, settings: Any) -> None:
+    def save(home: Path, settings: Any, *, removing_account: bool = False) -> None:
         events.append("save under lock" if held else "save without lock")
-        real_save(home, settings)
+        real_save(home, settings, removing_account=removing_account)
 
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(_settings_io, "FileLock", lock)
