@@ -4,6 +4,7 @@ import io
 import json
 import os
 import time
+from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -12,6 +13,7 @@ from typing import cast
 import pytest
 from dashboard_home import DashboardHome
 from launch_fakes import read_contexts
+from legion.core import _files
 from legion.core._home import dispatch_journal, settings_path
 from legion.core._launch_record import (
     LAUNCH_ID,
@@ -24,6 +26,7 @@ from legion.hook._hook import main, mode_text, record_thread
 from legion.hook._turn_end import turn_end
 from legion.mcp.server import build
 from legion.reports._dashboard_work import browser_work
+from legion.reports._sessions import SessionsReport
 from legion.services.context._context import overseer_pack
 from legion.services.dashboard._models import Dashboard
 from legion.services.dashboard._reader import DashboardReader
@@ -46,7 +49,7 @@ def save_old_choice(home: Path, on: bool) -> None:
 
 # The launcher registry holds one window for each process, so a second window needs another live one.
 def window(place: DashboardHome, title: str = "Requests", pid: int | None = None) -> GuardianLaunch:
-    launch = place.launch("river", title, place.root, pid=pid)
+    launch = place.launch("river", title, place.root, pid=pid, by_owner=False)
     launch = replace(launch, thread=f"thread-{title}")
     publish_launch(place.home, launch)
     return launch
@@ -83,12 +86,15 @@ def tools(place: DashboardHome) -> dict:
     return asyncio.run(listed())
 
 
-def tell(place: DashboardHome, monkeypatch: pytest.MonkeyPatch, launch: GuardianLaunch, text: str) -> tuple[bool, str]:
+def tell(place: DashboardHome, monkeypatch: pytest.MonkeyPatch, launch: GuardianLaunch, text: str, *, title: str | None = "Requests") -> tuple[bool, str]:
     monkeypatch.setenv(LAUNCH_ID, launch.launch_id)
 
     async def call() -> tuple[bool, str]:
         async with create_connected_server_and_client_session(build(place.home)) as session:
-            result = await session.call_tool("story", {"session": launch.call_id, "text": text})
+            arguments = {"session": launch.call_id, "text": text}
+            if title is not None:
+                arguments["title"] = title
+            result = await session.call_tool("story", arguments)
             return result.isError, " ".join(getattr(part, "text", "") for part in result.content)
 
     return asyncio.run(call())
@@ -106,7 +112,9 @@ def test_each_launched_window_has_story_without_option(monkeypatch: pytest.Monke
         path.write_text(json.dumps(json.loads(path.read_bytes()) | {"storyOn": old_value}), encoding="utf-8")
         save_old_choice(place.home, old_value)
     monkeypatch.setenv(LAUNCH_ID, launch.launch_id)
-    assert set(tools(place)["story"].inputSchema["properties"]) == {"session", "text"}
+    schema = tools(place)["story"].inputSchema
+    assert set(schema["properties"]) == {"session", "text", "title"}
+    assert set(schema["required"]) == {"text", "title"}
     pack = overseer_pack(place.stores, stored(place, launch), show_extras=False)
     assert "`story`" in pack.text
     assert "call the people who check the work fresh eyes" in pack.text
@@ -122,6 +130,68 @@ def test_every_guardian_reads_the_owner_rules_and_only_a_window_the_story_text(p
     section = pack.text.split("## Keep the owner with you\n", 1)[1].split("\n## ", 1)[0]
     assert "When you need a decision, ask one question, as the last line of the message." in section
     assert ("`story`" in section) is not open_chat
+    if not open_chat:
+        assert "short title" in section
+
+
+def test_story_updates_the_dashboard_and_session_rows(monkeypatch: pytest.MonkeyPatch, place: DashboardHome) -> None:
+    launch = window(place)
+    sessions = SessionsReport(place.stores, "legion")
+    for title in ["Shop payments", "Payment receipts"]:
+        story = f"We are working on {title.lower()}."
+        failed, message = tell(place, monkeypatch, launch, story, title=title)
+        assert not failed
+        assert "Story and title saved" in message
+        chat = read(place).guardians[0].conversations[0]
+        assert chat.title == title
+        assert chat.story == story
+        assert [row.title for row in sessions.read().data] == [title]
+
+
+def test_story_requires_a_title(monkeypatch: pytest.MonkeyPatch, place: DashboardHome) -> None:
+    launch = window(place)
+    failed, message = tell(place, monkeypatch, launch, STORY, title=None)
+    assert failed
+    assert "Add title" in message
+    assert stored(place, launch).story == ""
+
+
+def test_story_keeps_the_owner_title_and_says_so(monkeypatch: pytest.MonkeyPatch, place: DashboardHome) -> None:
+    launch = window(place)
+    place.stores.sessions.rename_session(launch.session_id, "Owner's title")
+    failed, message = tell(place, monkeypatch, launch, STORY, title="Shop payments")
+    assert not failed
+    assert "Story saved. The owner set this title" in message
+    chat = read(place).guardians[0].conversations[0]
+    assert chat.title == "Owner's title"
+    assert chat.story == STORY
+
+
+def test_story_rejects_an_invalid_title_before_saving(monkeypatch: pytest.MonkeyPatch, place: DashboardHome) -> None:
+    launch = window(place)
+    failed, message = tell(place, monkeypatch, launch, STORY, title="a" * 61)
+    assert failed
+    assert "at most 60 characters" in message
+    assert stored(place, launch).story == ""
+    assert place.stores.sessions.read(launch.session_id).title == "Requests"
+
+
+def test_story_reports_when_only_the_title_was_saved(monkeypatch: pytest.MonkeyPatch, place: DashboardHome) -> None:
+    launch = window(place)
+    receipt = launch_path(place.home, launch.launch_id)
+    write_bytes = _files.write_bytes
+
+    def refuse_receipt(path: Path, data: bytes, *, keep_mode: bool = True, new_mode: int = 0, verify: Callable[[], bool] | None = None) -> None:
+        if path == receipt:
+            raise OSError("Cannot replace receipt.")
+        write_bytes(path, data, keep_mode=keep_mode, new_mode=new_mode, verify=verify)
+
+    monkeypatch.setattr(_files, "write_bytes", refuse_receipt)
+    failed, message = tell(place, monkeypatch, launch, STORY, title="Shop payments")
+    assert failed
+    assert "The session title is set. Legion could not save the story" in message
+    assert place.stores.sessions.read(launch.session_id).title == "Shop payments"
+    assert stored(place, launch).story == ""
 
 
 # Copilot offers only the tools that its list names.
@@ -312,10 +382,11 @@ def test_a_closed_window_leaves_the_dashboard(place: DashboardHome) -> None:
 )
 def test_a_bad_story_is_refused_with_a_plain_reason(monkeypatch: pytest.MonkeyPatch, place: DashboardHome, text: str, reason: str) -> None:
     launch = window(place)
-    failed, message = tell(place, monkeypatch, launch, text)
+    failed, message = tell(place, monkeypatch, launch, text, title="Shop payments")
     assert failed
     assert reason in message
     assert stored(place, launch).story == ""
+    assert place.stores.sessions.read(launch.session_id).title == "Requests"
 
 
 def test_a_story_loses_unsafe_links(monkeypatch: pytest.MonkeyPatch, place: DashboardHome) -> None:
@@ -332,7 +403,7 @@ def two_windows(monkeypatch: pytest.MonkeyPatch, place: DashboardHome) -> tuple[
         place.read_places(one, shop)
         stop(place, one)
     assert not tell(place, monkeypatch, first, "The older story.")[0]
-    assert not tell(place, monkeypatch, second, STORY)[0]
+    assert not tell(place, monkeypatch, second, STORY, title="Receipts")[0]
     publish_launch(place.home, replace(stored(place, first), story_at=time.time() - 3600))
     return shop, first, second
 
