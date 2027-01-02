@@ -4,12 +4,14 @@ import json
 import os
 import re
 import shutil
+import sqlite3
 import subprocess
 import sys
 import time
 import webbrowser
 from collections.abc import Iterable, Iterator
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 from dataclasses import replace
 from datetime import (
     UTC,
@@ -19,6 +21,7 @@ from datetime import (
 )
 from io import BytesIO
 from pathlib import Path
+from threading import Event
 from time import monotonic
 from typing import Any, cast, get_args
 from unittest.mock import Mock
@@ -42,6 +45,7 @@ from legion.console import (
 )
 from legion.console._action_group import ActionGroup
 from legion.console._page import Page as ConsolePage
+from legion.console._page_reload import PageReload
 from legion.cli._page_builders import start_page
 from legion.core import _place
 from legion.core._home import dispatch_journal, repo_key, repository_notes_path
@@ -56,7 +60,7 @@ from legion.host._service_folder import ServiceFolder
 from legion.host._service_state import ServiceState
 from legion.mcp._context_view import read_context
 from legion.mcp._paging import Page
-from legion.reports._dashboard import DashboardGroup, DashboardReport
+from legion.reports._dashboard import DashboardReport
 from legion.reports._dashboard_history import history_lines, history_rows
 from legion.reports._dashboard_roadmap import CLOSING_STEPS
 from legion.reports._report import ReportError
@@ -75,7 +79,7 @@ from legion.services.strategy._places import Places
 from legion.services.strategy._read import closed_list
 from legion.services.takeover.brief import takeover_brief
 from legion.services.takeover.dispatches import dispatch_status
-from prompt_toolkit.application import get_app_session
+from prompt_toolkit.application import Application, get_app_session
 from prompt_toolkit.input import PipeInput
 from pydantic import SecretStr
 from pygments.lexer import Lexer
@@ -94,7 +98,6 @@ from strategy_fixtures import (
 from waiting import eventually
 
 DESIGN = Path(__file__).parents[3] / "docs/design/dashboard.md"
-VIEWS: tuple[DashboardGroup, ...] = ("guardian", "project")
 START_HINT = "Post needs the Legion service. Run `legion service` to start it."
 
 
@@ -346,8 +349,8 @@ def test_goal_order_uses_owner_order_for_work_and_newest_pause_for_the_goals_pag
     assert data is not None
     assert data.goals_in_work == [ids[4], ids[3], ids[2]]
 
-    for identifier in ids[2:5]:
-        write_json(folder / identifier / "goal.json", item(identifier, "Finished work", "done"))
+    rows = browser_read(place, address)["display"]["project"]["goals_page"]["rows"]
+    assert [row["title"] for row in rows] == ["Second active", "First active", "Waiting goal", "Newer pause", "Older pause", "First idea"]
 
 
 def test_the_page_of_one_project_shows_its_parts_in_order(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -503,6 +506,43 @@ def test_a_shortcut_works_on_a_row_added_by_reload(monkeypatch: pytest.MonkeyPat
         typing.result()
         assert action is not None
         assert action() == "rename"
+
+
+def test_a_request_during_a_read_runs_again_without_waiting(monkeypatch: pytest.MonkeyPatch) -> None:
+    release = Event()
+    calls: list[int] = []
+    published: list[int] = []
+
+    def load() -> int:
+        calls.append(len(calls) + 1)
+        if len(calls) == 1:
+            release.wait()
+        return len(calls)
+
+    with terminal(monkeypatch, None):
+        app = Application[None]()
+
+        def publish(value: int) -> None:
+            published.append(value)
+            if value == 2:
+                app.exit()
+
+        reload = PageReload(load, publish, None, initial=True)
+
+        def refresh() -> None:
+            reload.watch(app)
+            reload.request()
+            release.set()
+
+        async def run_page() -> None:
+            await asyncio.wait_for(app.run_async(pre_run=refresh), timeout=5)
+
+        try:
+            asyncio.run(run_page())
+        finally:
+            release.set()
+
+    assert published == [1, 2]
 
 
 def test_plan_can_review_a_commit(place: DashboardHome) -> None:
@@ -758,7 +798,6 @@ def test_dashboard_shows_small_requests(place: DashboardHome, has_goal: bool) ->
     state = seed_small_request(shop, status="planned")
     folder = (state / SMALL_FOLDER).parent / MILESTONE
     write_json(folder / "milestone.json", item(MILESTONE, "Publish the guide", "waiting", goalId=SMALL_GOAL, waitingOn="Confirm the examples."))
-    report(place)
     display = browser_read(place, repo_key(shop))["display"]["project"]
     in_work = display["in_work"]
     assert bool(in_work.get("goals")) is has_goal
@@ -952,6 +991,47 @@ def test_letters_that_cannot_be_read(place: DashboardHome, error: PostError, wor
     assert (START_HINT in str(data.problems[0].fix)) == (words == "Not available, the Legion service is stopped")
 
 
+def test_dashboard_waits_for_a_busy_journal(place: DashboardHome, monkeypatch: pytest.MonkeyPatch) -> None:
+    place.run("form", "river", place.project("shop"), "Build the card form")
+    journal = dispatch_journal(place.home)
+    connected = Event()
+    connect = sqlite3.connect
+
+    def connect_reader(database: str, **options: Any) -> sqlite3.Connection:
+        connection = connect(database, **options)
+        if database == journal.as_uri() + "?mode=ro":
+            assert options["timeout"] == 1
+            connected.set()
+        return connection
+
+    with closing(connect(journal)) as holder, ThreadPoolExecutor(max_workers=1) as worker:
+        holder.execute("BEGIN EXCLUSIVE")
+        monkeypatch.setattr(sqlite3, "connect", connect_reader)
+        reading = worker.submit(read, place)
+        try:
+            eventually(lambda: connected.is_set() or reading.done(), "journal reader connected", timeout=5)
+            assert connected.is_set()
+            with pytest.raises(TimeoutError):
+                reading.result(timeout=0.1)  # wait-ok: Keep the journal locked long enough to observe the reader waiting.
+        finally:
+            holder.rollback()
+        data = reading.result(timeout=5)
+    assert data.known
+    assert [run.id for run in data.runs or []] == ["form"]
+
+
+def test_unsealed_project_of_a_visible_run_is_named(place: DashboardHome) -> None:
+    shop = place.root / "shop"
+    shop.mkdir()
+    place.run("form", "river", shop, "Build the card form")
+
+    data = read(place)
+    assert [run.id for run in data.runs or []] == ["form"]
+    assert [guardian.id for guardian in data.guardians] == ["river"]
+    assert [project.path for project in data.projects] == [shop]
+    assert any(problem.id == repo_key(shop) and problem.message == "Folder has no .legion" for problem in data.problems)
+
+
 def test_an_unreadable_journal_calls_nothing_quiet(place: DashboardHome) -> None:
     place.guardian("River")
     place.guardian("Stone")
@@ -1089,7 +1169,6 @@ def damaged_roadmap(place: DashboardHome, amount: int, mixed: bool) -> tuple[Pat
 @pytest.mark.parametrize(("amount", "mixed"), ROADMAP_DAMAGE_CASES, ids=["one", "several", "mixed"])
 def test_dashboard_summarizes_damaged_roadmaps(place: DashboardHome, amount: int, mixed: bool, capsys: pytest.CaptureFixture[str]) -> None:
     shop, files = damaged_roadmap(place, amount, mixed)
-    repo_key(shop)
 
     command = ["--home", str(place.home), "dashboard", "--project", str(shop)]
     assert run([*command, "--json"]) == 0
@@ -1146,6 +1225,16 @@ def test_a_damaged_session_record_stands_at_its_guardian(place: DashboardHome) -
 
     data = read(place)
     assert [item.under_work for item in data.projects] == [None]
+
+
+def test_a_damaged_conversation_of_a_deleted_guardian_is_shown(place: DashboardHome) -> None:
+    session = place.chat("gone", "Release notes")
+    folder = place.stores.sessions.sessions_folder() / session.id / "conversations"
+    next(folder.glob("*.json")).write_text("{", encoding="utf-8")
+
+    data = read(place)
+    assert not data.known
+    assert any(problem.about == "sessions" and problem.id == "gone" and session.id in problem.message for problem in data.problems)
 
 
 @pytest.mark.parametrize("damage", ["entry", "relative", "generation"])
@@ -1423,7 +1512,7 @@ def test_browser_command_passes_the_initial_view_to_the_opener(place: DashboardH
     opener.return_value = False
     assert run(command) == 1
     message = capsys.readouterr().err
-    assert "Could not open the default browser." in message
+    assert message.startswith("Error: Could not open the default browser.")
 
 
 @pytest.mark.integration
@@ -1550,6 +1639,7 @@ def test_backlog_lists_newest_first_and_keeps_zero_counts(place: DashboardHome) 
         write_json(shop / f".legion/state/backlog/{identifier}.json", item(identifier, f"Idea {index}", "open", origin="owner", reason="Private to the preview"))
     write_json(shop / ".legion/state/backlog/order.json", identifiers)
     backlog = browser_read(place, address)["display"]["project"]["backlog"]
+    assert [row["title"] for row in backlog["rows"]] == ["Idea 4", "Idea 3", "Idea 2", "Idea 1", "Idea 0"]
     assert [(entry["id"], entry["count"]) for entry in backlog["filters"]] == [("all", 5), ("new", 2), ("older", 2)]
 
 
@@ -2045,7 +2135,6 @@ def test_only_committed_documents_are_listed(document_repo: tuple[DashboardHome,
     (folder,) = documents["rows"]
     assert folder["title"] == "design"
     assert [file["name"] for file in folder["files"]] == ["Plan.md"]
-    f"{repo_key(repo)}/documents"
 
 
 @pytest.mark.integration

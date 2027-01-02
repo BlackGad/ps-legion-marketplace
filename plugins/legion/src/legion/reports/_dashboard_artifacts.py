@@ -2,7 +2,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import cast
 
-from legion.console._box import ListFilter
+from legion.console._list_filter import ListFilter
 from legion.core._strategy_models import BacklogItem, ClosedItem, Task
 from legion.reports._dashboard_work import count
 from legion.reports._inbox_view import file_size

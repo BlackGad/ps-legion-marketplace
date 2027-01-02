@@ -17,7 +17,7 @@ from legion.core._strategy_models import (
 )
 from legion.core._text import text_tag
 from legion.services.artifacts._address import artifact_address, document_address
-from legion.services.artifacts._file_kinds import READ_FAILED, file_kind, file_text
+from legion.services.artifacts._file_kinds import READ_FAILED
 from legion.services.artifacts._packs import Packs, guardian_packs, project_packs
 from legion.services.artifacts._project_docs import list_documents
 from legion.services.dashboard._item_detail import backlog_words, opened_words
@@ -122,17 +122,13 @@ class DashboardReader:
             details.opened_words = opened_words(self.paths[details.id], details.roadmap, parts[2])
         self._name_projects(needs, projects, conversations)
         artifacts: dict[str, object] = {}
-        opened = None
         documents = None
-        address = artifact_address(place) if selected is None else None
         if details is not None:
             owner = details.id
             packs = self.packs_of(owner)
-            if selected is None and (document := document_address(place)):
+            if selected is None and document_address(place):
                 main = self.paths[owner]
                 documents = list_documents(main)
-                if not documents.failed:
-                    opened = self._opened_file(place, document[1], lambda: documents.file(document[1]).read(main))
         if packs is not None:
             try:
                 artifacts = packs.list(versions=True)
@@ -140,9 +136,6 @@ class DashboardReader:
                 artifacts = {"problems": [{"message": str(error)}]}
             except OSError:
                 artifacts = {"problems": [{"message": READ_FAILED}]}
-            if address:
-                _, pack, name = address
-                opened = self._opened_file(place, name, lambda: packs.read(pack, name))
         return Dashboard(
             read_at=self.now,
             guardians=guardians,
@@ -155,23 +148,8 @@ class DashboardReader:
             project=details,
             artifact_owner=owner if packs is not None else "",
             artifacts=artifacts,
-            artifact_file=opened,
             project_documents=documents,
         )
-
-    @staticmethod
-    def _opened_file(place: str, name: str, read: Callable[[], tuple[bytes | None, str | None]]) -> tuple[str, str | None, str | None] | None:
-        if not name or file_kind(name) not in {"text", "markdown"}:
-            return None
-        try:
-            data, problem = read()
-        except FileNotFoundError:
-            return None
-        except OSError:
-            return place, None, READ_FAILED
-        if data is None:
-            return place, None, problem
-        return place, *file_text(data)
 
     def _places(self) -> tuple[list[DashboardRun] | None, dict[str, list[DashboardConversation]], bool]:
         self.launched: dict[str, str] = {}  # The launch IDs stay private.

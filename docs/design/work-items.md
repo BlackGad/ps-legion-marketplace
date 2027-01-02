@@ -140,15 +140,15 @@ The selected project opens its Goals, Backlog, Artifacts and History pages in th
 - Small requests and milestones without a goal stand in the open, beside the goals.
 - A work item counts its artifacts as “1 artifact” or “2 artifacts” and lists their names under “Artifacts” in its details. The heading and names follow the milestones in goal details. In Backlog they come before the long text. History puts the closed item's own artifacts below its story. An artifact's name there opens it on the Artifacts page. A dropped milestone in a goal has no count in the goal panel. Its artifacts stay on the Artifacts page.
 - All lists the project's artifacts with their dates, descriptions and tags. Pinned artifacts come first, with each group sorted by title.
-- The owner pins and unpins. In the terminal `P` switches the pin of the chosen artifact. In the browser each artifact has a star. A pinned star always shows. The others appear when the mouse is over the row or the keyboard is in it, and always on a touch screen. A Guardian pins when the owner says so.
-- Search works while you type. Both views compare the query, title, description and tags in lowercase NFC. Plain words look at title and description, and in the browser also at file names with their folders, and `#res` looks for tags starting with `res`. Every word must match. An open artifact stays visible until you close it. When a search finds no artifact, the page says “Nothing found.”
+- The owner uses the star to pin or unpin an artifact. A pinned star always shows. The others appear when the mouse is over the row or the keyboard is in it, and always on a touch screen. A Guardian pins when the owner says so.
+- Search works while you type. Search matches words in titles, descriptions and file paths. It ignores case and treats equivalent accent forms alike. Enter `#res` to find tags that start with `res`. Every word must match. An open artifact stays visible until you close it. When a search finds no artifact, the page says “Nothing found.”
 - Documents lists the top-level folders first, then each top-level file. Each row shows its file count and opens the same file choices and preview as Artifacts. Search matches names and paths.
 
 **What can be shown.** [Dashboard](dashboard.md#files) says how each kind of file is shown, the size limits and what happens to the rest. An HTML page runs its inline scripts in a closed frame. Its scripts have no access to dashboard data, credentials or other files.
 
 ## How it looks
 
-The clickable drawing is [demo/work-items.html](demo/work-items.html). Open it in a browser to try work item search, pins and file previews in both views. The names are examples.
+The clickable drawing is [demo/work-items.html](demo/work-items.html). Open it in a browser to try work item search, pins and file previews. The names are examples.
 
 ### The menu
 
@@ -156,66 +156,11 @@ The chosen project opens **Goals**, **Backlog**, **Documents**, **Artifacts** an
 
 ### A project
 
-The project's own page shows the first three active or waiting goals as timelines. Every further goal in work has a row in **Also in work**. Without a goal in work the page counts paused and planned goals. **Milestones in work** lists active and waiting milestones with or without a goal. See [how the dashboard orders them](dashboard.md#rules-of-the-content). The last line under the goals shows the backlog count when there are items and opens the full Goals page. When the backlog is the only planned work it opens Backlog. The list shows the newest parked item first and the preview shows why the selected item was parked. **Needs you**, **Now** and **Inbox** follow the goals. Letters appear in **Inbox**. **Needs you** holds only what a Guardian asks the owner, one short question each, such as what comes next or whether to finish with open work. Its choices, such as the paused goals, stand in the details that open from the row. The owner answers the Guardian in its window or on the phone.
-
-```text
- Legion            │ shop                                                                                1 needs you
-                   │
-  All work       2 │ ╭─ ❯ Open the spring shop ─────────────────────────────────────────── 0 of 2 milestones done ─╮
-                   │ │ ◉ ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ ○                                              │
-  Projects         │ │ Payment                                      Shipping                                       │
-  shop           2 │ │ now · 1 of 3                                 next                                           │
-    Goals        4 │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
-    Backlog      3 │
-  blog             │ ╭─ Release for Poland ─────────────────────────────────────────────── 0 of 2 milestones done ─╮
-                   │ │ ◉ ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ ○                                              │
-  Guardians        │ │ Translate the pages                          Polish payment                                 │
-  River          2 │ │ now · 1 of 3                                 next                                           │
-  Stone            │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
-                   │
-                   │ ╭─ Faster pages ───────────────────────────────────────────────────── 0 of 2 milestones done ─╮
-                   │ │ ◉ ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ ○                                              │
-                   │ │ Smaller pictures                             Measure again                                  │
-                   │ │ now · 1 of 3                                 next                                           │
-                   │ │ 3 backlog items · Also paused: Old shop · Without a goal · 1 open                           │
-                   │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
-                   │
-                   │ ╭─ Needs you ──────────────────────────────────── 1 ─╮  ╭─ Milestone in work ─────────────────╮
-                   │ │ • Check the payment terms.                just now │  │ Payment                             │
-                   │ │   River                                            │  │ 1 of 3 done · 1 active              │
-                   │ ╰────────────────────────────────────────────────────╯  │                                     │
-                   │                                                         │                                     │
-                   │ ╭─ Now ────────────────────────────────────────── 2 ─╮  │ ● Card form                         │
-                   │ │ Story · River                             just now │  │ ● Try with customers                │
-                   │ │ Customers can enter their card details. We are     │  │ ○ Prepare the release               │
-                   │ │ testing receipts next.                             │  │ Closing steps       after the tasks │
-                   │ │ ────────────────────────────────────────────────── │  ╰─────────────────────────────────────╯
-                   │ │ • Payment page · River                    Stand by │
-                   │ │   Your decision                                    │
-                   │ │ ────────────────────────────────────────────────── │
-                   │ │ ■ Build the card form                 Build 12 min │
-                   │ │   Customers can pay by card.                       │
-                   │ │   River · Codex codex-a                            │
-                   │ ╰────────────────────────────────────────────────────╯
-                   │
-                   │ ╭─ Inbox ──────────────────────────────────────── 1 ─╮
-                   │ │ • Letter in shop                         needs you │
-                   │ ╰────────────────────────────────────────────────────╯
-────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-[↑↓←→] Move  [Enter] Open  [Esc] Back
-```
-
-**Now** has three blocks with a line between them:
-
-1. **The story**, shown in full, from the Guardian that told one last. Read it in place. This block appears when a window has a story.
-2. **The state** of each open window: Working or Stand by, and what it waits for.
-3. **The tasks** that members work on.
-
-The row of a window opens its details with its own whole story: what was done, why, where the work stopped, and what the Guardian waits for. After an interruption the story names the paused work item and its next step, so the owner can follow the way back.
+The project overview starts with **Needs you**, where Guardians leave questions and requests. **Now** shows Guardian windows and member runs. Open a window to read its story and what it is waiting for. Letters appear in **Inbox** below Now. On a wide screen, **Milestones in work** and **Goals in work** stand on the right. Open a row for progress and details, or choose the project's **Goals** or **Backlog** page for the full list. [Project layout](dashboard.md#one-project)
 
 ### Goals
 
-Every open goal stands here, with its description, progress and where it stopped. The goals in work come first, then paused goals with the newest pause first, then planned goals in the owner's order. **Without a goal** holds milestones without a goal. The All filter, list frame and navigation count goals and standalone milestones together. Choose a row for its [progress and closing steps](visual-identity.md#a-goal-and-its-progress-line).
+Every open goal stands here, with its description, progress and where it stopped. The goals in work come first, then paused goals with the newest pause first, then planned goals in the owner's order. **Without a goal** holds milestones without a goal. The All filter and navigation count goals and standalone milestones together. Choose a row for its [progress and closing steps](visual-identity.md#a-goal-and-its-progress-line).
 
 A milestone's **closing steps** follow the tasks.
 
@@ -229,15 +174,15 @@ A milestone's **closing steps** follow the tasks.
 
 While active, waiting, paused or planned tasks are open, the steps take one line, *after the tasks*. An empty milestone shows that line until it reaches a closing step. Each step then shows done, now or to come. A done milestone shows five done steps. A dropped milestone shows its outcome. Paused and waiting milestones keep their state beside the stored closing step. Every milestone has them, with or without a goal. The fixed milestone for small requests is only a place and has none. The single milestone's task list uses this summary. The Goals preview lists all five steps under every active or waiting milestone.
 
-From a project widget you can still open a single item's details. In the browser, **View in Goals** opens that item's place in the whole goal preview. The preview reads the addressed item's companion file and shows the owner's words. The browser formats them. The terminal displays each tab as one space and leaves out control characters. A missing companion takes no space. An unreadable companion is reported in the details.
+From a project widget you can still open a single item's details. In the browser, **View in Goals** opens that item's place in the whole goal preview. The preview reads the addressed item's companion file and shows the owner's words. The browser formats them. A missing companion takes no space. An unreadable companion is reported in the details.
 
 ### Backlog
 
-The full list from newest parked item to oldest, with a date and up to two lines of the reason for each idea. Open a row for the whole reason.
+The full list from newest parked item to oldest, with a date and a short line from each item's reason. Open a row for the whole reason.
 
 ### Documents
 
-The list starts with the folders directly in `docs/`, followed by the files there. Each row gives its file count and says “last saved state”. Search by name or path with `/`. Every word must match. Open a row to see its files and their sizes. Names in deeper folders show their path within the selected folder. Open a file the same way as in an artifact. Git lists the documents only while this page is open.
+The list starts with the folders directly in `docs/`, followed by the files there. Each row gives its file count and says “last saved state”. Use the search field to find a name or path. Every word must match. Open a row to see its files and their sizes. Names in deeper folders show their path within the selected folder. Open a file the same way as in an artifact. Git lists the documents only while this page is open.
 
 ### Artifacts
 
@@ -245,34 +190,4 @@ The list starts with the folders directly in `docs/`, followed by the files ther
 
 ### History
 
-What is finished or dropped, the newest first, in one box per local day the work was finished: Today, Yesterday, then the date. A history file without a finish time stands under the day it was filed, an old table row under its saved day. Rows give the kind, title, any outcome other than done and what was inside. An entry shows the closed work's outcome, result, words and contents in plain text. The browser formats the owner's words, the reason for parking and old notes. A legacy row keeps its stored result above a readable note. If a file is missing or damaged, its details close and the page shows the reason. Old notes keep their original text. History shows the exact count of the rows it could read.
-
-```text
- Legion            │ shop › History                                   ┃ Milestone
-                   │                                                  ┃ Newsletter
-  All work       3 │ ╭─ December ─────────────────────────────────────┃ done · 28 December
-                   │ │ 28 Dec  milestone Newsletter                   ┃
-  Projects         │ │                   5 tasks                      ┃ Your words
-  shop           2 │ │ 27 Dec  task      Smaller mail pictures        ┃ “I want a mail for customers every month.”
-    Goals        5 │ │ 24 Dec  task      Voice on the phone           ┃
-    Backlog      7 │ │ 21 Dec  goal      First version of the shop    ┃ What came out
-    Documents      │ │                   6 milestones · 41 tasks      ┃ Customers can sign up on every page. The
-    Artifacts    7 │ │ 19 Dec  task      Faster pictures              ┃ first mail went out.
-    History     24 │ │ 17 Dec  milestone Loyalty points               ┃
-  blog             │ │                   5 tasks                      ┃ Tasks
-  Guardians        │ │ 12 Dec  task      New logo on the start page   ┃ 1 Sign-up field      done
-  River          2 │ │ 17 more                                        ┃ 2 First mail         done
-  Stone          1 │ ╰────────────────────────────────────────────────┃ 3 Sign-off link      done
-                   │                                                  ┃ 4 Smaller texts      done
-                   │                                                  ┃ 5 Old mail list      dropped
-                   │                                                  ┃
-                   │                                                  ┃ Artifacts
-                   │                                                  ┃ Newsletter texts
-                   │                                                  ┃
-                   │                                                  ┃
-                   │                                                  ┃
-                   │                                                  ┃
-
-────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-[↑↓] Move  [Esc] Close
-```
+What is finished or dropped, the newest first, grouped by the local day the work was finished. A history file without a finish time stands under the day it was filed, an old table row under its saved day. Rows give the kind, title, any outcome other than done and what was inside. An entry shows the closed work's outcome, result, words and contents in plain text. The browser formats the owner's words, the reason for parking and old notes. A legacy row keeps its stored result above a readable note. A confirmed missing entry closes its preview. A failed refresh keeps the preview open and shows the reason. Old notes keep their original text. History shows the exact count of the rows it could read.

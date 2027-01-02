@@ -242,7 +242,7 @@ class WorkCells:
         return Cell(chat.story.split("\n")[0]) if chat.story else None
 
     # What a window that stands by waits for.
-    def waiting(self, chat: DashboardConversation, *, story: bool = True) -> Cell | None:
+    def waiting(self, chat: DashboardConversation) -> Cell | None:
         if not chat.window or chat.working is not False:
             return None
         needs, members = self.waits(chat)
@@ -253,7 +253,7 @@ class WorkCells:
             return Cell(count(len(members), "member"), role="running")
         if self.waits_unknown():
             return Cell("Not known", role="muted")
-        return Cell(chat.story.split("\n")[0]) if story and chat.story else None
+        return Cell(chat.story.split("\n")[0]) if chat.story else None
 
     # The story's age where a story stands, so it never shows without one.
     def chat_age(self, chat: DashboardConversation) -> str:

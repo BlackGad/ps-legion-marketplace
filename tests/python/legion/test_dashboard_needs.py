@@ -113,8 +113,6 @@ def test_an_ambiguous_project_name_stays_in_the_text(place: DashboardHome, east_
     assert [project.path for project in data.projects] == ([east, west] if east_first else [west, east])
     (need,) = data.needs
     assert (need.text, need.project, need.guardian) == (text, repo_key(east), "river")
-    repo_key(east)
-    repo_key(west)
 
 
 @pytest.mark.parametrize("damage", ["binary", "cut", "long now", "folder"])

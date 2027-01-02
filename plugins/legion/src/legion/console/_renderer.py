@@ -47,7 +47,7 @@ def _separate(piece: object, previous: object, *, screen: bool) -> bool:
         isinstance(piece, (Section, Facts))
         or (screen and isinstance(previous, Section) and isinstance(piece, (ListPiece, Table)))
         or (isinstance(piece, Problem) and isinstance(previous, Problem))
-        or (isinstance(piece, Lines) and not piece.compact and isinstance(previous, ListPiece))
+        or (isinstance(piece, Lines) and isinstance(previous, ListPiece))
     )
 
 
@@ -56,13 +56,9 @@ def _text(value: str, style: str = "") -> Text:
     return Text("".join(char for char in value if category(char) not in {"Cc", "Cf"}), style=style)
 
 
-def _cell_text(cell: Cell, console: Console, *, tight: bool = False, bars: bool = True, width: int | None = None) -> Text:
+def _cell_text(cell: Cell, console: Console, *, tight: bool = False, bars: bool = True) -> Text:
     if (tight and cell.hide_when_tight) or (not bars and cell.hide_without_bar):
         return Text()
-    if cell.progress is not None:
-        length = width if width is not None else 20
-        filled = int(length * cell.progress)
-        return Text().append("━" * filled, cell.role).append("━" * (length - filled), _style.BORDER)
     value = cell.text
     if tight and cell.role == "title" and cell_len(value) > _style.COMPACT_TITLE_WIDTH:
         value = set_cell_size(value, _style.COMPACT_TITLE_WIDTH - 1).rstrip() + _style.ELLIPSIS
@@ -221,14 +217,6 @@ class Renderer:
         text = Text().join(_cell_text(cell, console) for cell in cells)
         console.print(Text("\n").join(self._wrap(text, console)), soft_wrap=True)
         return output.getvalue().removesuffix("\n")
-
-    def screen_cell(self, cell: Cell) -> Text:
-        return _cell_text(cell, self._console(StringIO(), screen=True))
-
-    def screen_text(self, lines: list[Text]) -> str:
-        output = StringIO()
-        self._console(output, screen=True).print(Text("\n").join(lines), soft_wrap=True)
-        return output.getvalue()
 
     def rule(self) -> str:
         return self.inline([Cell(_style.RULE * (self.width or 0), role="line")])
@@ -420,7 +408,7 @@ class Renderer:
 
     def _draw_lines(self, piece: Lines, console: Console) -> list[Text]:
         if piece.lines:
-            return [line for value in piece.lines for line in self._wrap(_cell_text(value, console, width=self.width) if isinstance(value, Cell) else _text(value), console)]
+            return [line for value in piece.lines for line in self._wrap(_cell_text(value, console) if isinstance(value, Cell) else _text(value), console)]
         return self._wrap(_text(piece.empty, _style.NOTE), console) if piece.empty else []
 
     def _draw_list(self, piece: ListPiece, console: Console) -> list[Text]:

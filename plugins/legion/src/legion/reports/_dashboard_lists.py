@@ -3,7 +3,7 @@ from dataclasses import dataclass
 from datetime import UTC, date, datetime
 
 from legion.console import Cell
-from legion.console._box import ListFilter
+from legion.console._list_filter import ListFilter
 from legion.reports._dashboard_artifacts import PacksByItem
 from legion.reports._dashboard_roadmap import list_badge, newest_backlog
 from legion.reports._dashboard_work import count

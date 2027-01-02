@@ -8,7 +8,7 @@ from itertools import groupby
 from operator import itemgetter
 
 from legion.console import Cell
-from legion.console._box import ListFilter
+from legion.console._list_filter import ListFilter
 from legion.console._cell import CellRole
 from legion.core._strategy_models import ClosedItem
 from legion.reports._dashboard_goals import PreviewLine

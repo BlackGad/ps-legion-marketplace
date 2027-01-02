@@ -14,7 +14,6 @@ DANGER_TOP = "╭╮"
 DANGER_BOTTOM = "╰╯"
 DANGER_WIDTH = 64
 POINTER = "❯ "
-POINTER_ROLE = "pointer"
 SEPARATOR = " · "
 ELLIPSIS = "…"
 DIAMOND = "◆"
@@ -41,7 +40,6 @@ MARKS = {
 SURFACE = "#142334"
 HEADING = "#A9B6C6"
 COLORS = {
-    POINTER_ROLE: "bold #8EC5FF",
     "name": "#00FAFE",
     "running": "#00CADD",
     "review": "#A79BFF",
@@ -73,7 +71,6 @@ COLORS = {
 }
 
 COLORS_16 = {
-    POINTER_ROLE: "bold bright_blue",
     "name": "bright_cyan",
     "running": "bright_cyan",
     "review": "bright_magenta",
@@ -98,10 +95,6 @@ COLORS_16 = {
     "tool": "",
     "strong": "bold bright_white",
     "selected": "bold reverse",
-    "goal": "bright_white",
-    "milestone": "bright_magenta",
-    "task": "bright_blue",
-    "backlog": "yellow",
 }
 
 DASHBOARD_COLORS = {

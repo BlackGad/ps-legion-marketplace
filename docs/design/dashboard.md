@@ -27,7 +27,7 @@ Choose a page from the menu. On a wide screen, details open beside the list or w
 
 ### All work
 
-Needs you spans the page. Each row gives its title and context, with the Guardian on the right. Inbox follows when a letter needs the owner or the Inbox read failed. The left column groups Now by project and shows work without a project separately. The right column lists accounts by Guardian, with the Guardian's window accounts above its worker accounts and run counts. Quiet names share a line when the read is complete. The columns stack on a phone. Limits follows the work with one box per subscription.
+Needs you spans the page. Each row gives its title and context, with the Guardian on the right. Inbox appears above Now when a letter needs the owner or the Inbox read failed. The left column groups Now by project and shows work without a project separately. The right column lists accounts by Guardian, with the Guardian's window accounts above its worker accounts and run counts. Quiet names share a line when the read is complete. The columns stack on a phone. Limits follows the work with one box per subscription.
 
 ### One project
 
@@ -52,7 +52,7 @@ Each goal opens its own panel with its description, milestones and their tasks. 
 
 ### Rules of the content
 
-- Every run that is not closed is shown. The dashboard uses [labelled signs](visual-identity.md#kinds-and-icons) for all four. `•` is an open conversation, a line or a letter. On All work and a project, every window that `legion` opened and that is still running makes a row. A work row uses up to three lines; a window in a project's Now is [shorter](#each-window). Its title and right-aligned state share a line, followed by the reason and the Guardian and account. Narrow cards shorten the state. Long titles and reasons end with an ellipsis, and the details show their full text. A run with no recorded kind shows Work in a neutral colour. A run with no usable title shows Untitled run.
+- Every run that is not closed is shown. The dashboard uses [labelled signs](visual-identity.md#kinds-and-icons) for Research, Plan, Build and Check. `•` is an open conversation, a line or a letter. On All work and a project, every window that `legion` opened and that is still running makes a row. A work row uses up to three lines; a window in a project's Now is [shorter](#each-window). Its title and right-aligned state share a line, followed by the reason and the Guardian and account. Narrow cards shorten the state. Long titles and reasons end with an ellipsis, and the details show their full text. A run with no recorded kind shows Work in a neutral colour. A run with no usable title shows Untitled run.
 - All work cards show `Finished`, `failed`, `lost` or `stopped` for ended runs. The project and Guardian names use their usual blue and pink.
 - A window stands in each project it has read, or in No project. Without a title it is called "Untitled conversation".
 - In the list, projects under work stand first, the one with the newest activity on top. Then come the others by name. Guardians follow the same order. Quiet names are grey. The page list shows an amber count for current Needs you lines and a cyan count for running work.

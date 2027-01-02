@@ -88,6 +88,8 @@ def dashboard(context: click.Context, by: "DashboardGroup", project: Path | None
         assert selected is not None
         project_id = selected.id
     result = open_dashboard(stores.home, by=by, project=project_id)
+    if result.message == BROWSER_FAILED:
+        raise click.ClickException(result.message)
     if result.code:
         click.echo(result.message, err=True)
         context.exit(result.code)

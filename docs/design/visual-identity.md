@@ -88,7 +88,7 @@ The console keeps the background and the ordinary text colour of the terminal. T
 
 The row of the current choice sets its background, and the colour of text that has none of its own.
 
-A terminal with 16 colours shows the nearest ones. For the four kinds they are not decided, and the sign carries the kind there:
+A terminal with 16 colours uses the nearest available colours.
 
 | Role | 16 colours |
 | --- | --- |
@@ -272,7 +272,7 @@ Workers ────────────────────────
 
 **Built.** The dashboard uses [the quiet style](#the-quiet-style-of-the-dashboard). Details open on the right with dots for sequences and cards for separate items. The style module supplies CSS variables.
 
-- Under work is cyan. Quiet is muted. Runs use `■`, reviews use `⬡` and conversations use `•`.
+- Under work is cyan. Quiet is muted. Research, Plan, Build and Check use their [labelled icons](#kinds-and-icons) in Now.
 - The intention is ordinary text below its run in Now. In browser details the run has a blue title, a larger white description and a state pill beside the account and model. Progress and the Guardian and milestone facts sit under separate rules. A run past its estimate is sand and marked with `!`. Did not start, No watcher and Stopped use the warning colour. Failed and Lost are red. Finished is green.
 - The number of letters that need the owner is amber.
 
@@ -1010,7 +1010,7 @@ The Project and All work overviews and the five project lists are built in the b
 
 **Built.** A row, card or heading that lights up under the pointer, when chosen or with keyboard focus has round corners and room around its text, and the text does not move. The line between two rows starts and ends with the text. The lit box is 12 pixels wider on each side, and the lines directly above and below it are hidden. An artifact's star shares its row's highlight. On wide screens, the details leave room for the highlighted row. [On a phone](#on-a-phone) the page list opens from the fixed bar, and the sections fold.
 
-**Built.** The current layout shows the [milestone in work and the paused and planned goal counts](dashboard.md#one-project), and [what a window on Stand by is waiting for](dashboard.md#each-window).
+**Built.** The current layout shows the [milestones and goals in work](dashboard.md#one-project), and [what a window on Stand by is waiting for](dashboard.md#each-window).
 
 The dashboard is quiet by default and expressive when something matters. [The dashboard document](dashboard.md) owns the facts, the addresses and how the page stays fresh.
 
@@ -1066,12 +1066,12 @@ That column holds something else in three places: the state in Goals, the star i
 
 **Built.** Each run names its kind and gives the outcome a plain one-line title when it starts. The kind gives Now its word and icon. A commit selects a review for any kind. An older run with no kind shows Work in a neutral colour.
 
-| Kind of a task | The owner gets | Browser | Terminal |
-| --- | --- | --- | --- |
-| Research | An answer | Magnifying glass in the ID colour | Only the word `Research`, in the ID colour |
-| Plan | Something to decide on | Short list in the ID colour | Only the word `Plan`, in the ID colour |
-| Build | Something that works. Repairs are Build too | Cyan circle with a triangle | `■` and `Build` in cyan |
-| Check | A verdict from fresh eyes | Violet eye | `⬡` and `Check` in violet |
+| Kind of a task | The owner gets | Icon |
+| --- | --- | --- |
+| Research | An answer | Magnifying glass in the ID colour |
+| Plan | Something to decide on | Short list in the ID colour |
+| Build | Something that works. Repairs are Build too | Cyan circle with a triangle |
+| Check | A verdict from fresh eyes | Violet eye |
 
 The one who checks work is called **fresh eyes**, in titles, stories, messages and closing steps: they did not build it, see it new and look for what is wrong. A title says "Fresh eyes on the card form". It does not name a tool or say "independent", because with one account the same tool builds and checks.
 
@@ -1142,77 +1142,24 @@ A press on a project or Guardian expands its pages in the menu and keeps the cur
 
 **Needs you** stands directly below the page title over the full width. When nothing waits, one Quiet line "Nothing needs you" stands at the same place, without a frame. The columns below start at the same height as each other in both cases. A question opens its full text in the panel at the right. Browser answers go below the title and context in the row and below the question and link in the panel. Buttons wrap, and on a phone each takes the full row. A sent answer uses a green check and muted status text. A changed question has an amber notice above its choices.
 
-**Inbox** appears below Needs you on All work and below Now on a project.
+**Inbox** appears above Now on All work and below Now on a project. On a phone, All work places it directly below Needs you when there are letters.
 
-**All work**, from top to bottom: Needs you, Limits, then two columns with Now at the left and Accounts at work at the right.
+**All work** puts Needs you first. On a wide screen, Inbox and Now are on the left and Accounts at work is on the right. Limits comes after both columns.
 
-```text
-╭─ Needs you ────────────────────────────────────────────────────────────────────────────────────── 2 ─╮
-│ Merge the card form                                                                            River │
-│ shop · It is checked and ready.                                                                      │
-├──────────────────────────────────────────────────────────────────────────────────────────────────────┤
-│ Choose a host                                                                                  Stone │
-│ blog · I recommend the second of three.                                                              │
-╰──────────────────────────────────────────────────────────────────────────────────────────────────────╯
-Limits  read 1 min ago
-╭───────────────────────────────╮  ╭───────────────────────────────╮  ╭───────────────────────────────╮
-│ ✱ Claude Pro                  │  │ ❯ Codex Business              │  │ ∞ Copilot                     │
-│   ⌂ claude-a and 1 more       │  │   ⌂ codex-a                   │  │   ⌂ copilot-a                 │
-│ 5 hours ▰▰▰▰▰▰▰▰▱▱      84%   │  │ Week    ▰▰▰▰▰▰▰▰▰▱      89%   │  │ Month   ▱▱▱▱▱▱▱▱▱▱       0% ! │
-│         in 3 hrs · 02:50      │  │         in 7 days · Tue 01:23 │  │         in 3 days · Fri 02:00 │
-│ Week    ▰▰▱▱▱▱▱▱▱▱      21% ! │  │                               │  │ Paid    ▰▰▰▰▰▰▰▰▰▱      88%   │
-│         in 2 days · Thu 03:00 │  │                               │  │                               │
-╰───────────────────────────────╯  ╰───────────────────────────────╯  ╰───────────────────────────────╯
-Now  3 running
-╭─ shop ─────────────────────────────────────────── 2 running ─╮  ╭─ Accounts at work ─────────────────╮
-│ Open the spring shop › Payment                               │  │ River                              │
-├──────────────────────────────────────────────────────────────┤  │ runs on ● claude-a                 │
-│ River · Payment page                     Stand by  1 min ago │  │   ● claude-b                     1 │
-│ The card form is ready to merge.                  ● claude-a │  │   ● codex-a                      1 │
-├──────────────────────────────────────────────────────────────┤  ├────────────────────────────────────┤
-│ ■ Build the receipts                            Build 18 min │  │ Stone                              │
-│   Customers get a receipt by mail.                 ● codex-a │  │ runs on ● claude-b                 │
-├──────────────────────────────────────────────────────────────┤  │   ● codex-b                      1 │
-│ ⬡ Fresh eyes on the card form                   Check  5 min │  ├────────────────────────────────────┤
-│   No payment gets lost.                           ● claude-b │  │ Quiet · Fern                       │
-╰──────────────────────────────────────────────────────────────╯  ╰────────────────────────────────────╯
-╭─ blog ─────────────────────────────────────────── 1 running ─╮
-│ Release 2 › Notes                                            │
-├──────────────────────────────────────────────────────────────┤
-│ Stone · Release notes                     Working  2 min ago │
-│ I compare three hosts.                            ● claude-b │
-├──────────────────────────────────────────────────────────────┤
-│ ■ Build the archive page                      Build 41 min ! │
-│   Readers find old articles.                       ● codex-b │
-╰──────────────────────────────────────────────────────────────╯
-```
+**Project** puts Needs you first. On a wide screen, Now and Inbox are on the left. Milestones in work and Goals in work are on the right. On a phone, Goals in work follows the stacked columns.
 
-**Project**, from top to bottom: Needs you, two columns with Now at the left and the milestone box at the right, then Goal over the full width.
-
-```text
-╭─ Needs you ────────────────────────────────────────────────────────────────────────────────────── 1 ─╮
-│ Merge the card form                                                                            River │
-│ It is checked and ready.                                                                             │
-╰──────────────────────────────────────────────────────────────────────────────────────────────────────╯
-╭─ Now ──────────────────────────────────────────── 2 running ─╮  ╭─ Milestone in work ────────────────╮
-│ River · Payment page                     Stand by  1 min ago │  │ Payment                            │
-│ The card form is ready to merge.                  ● claude-a │  │ 1 of 6 done · 1 active             │
-├──────────────────────────────────────────────────────────────┤  │ ● Card form                        │
-│ ■ Build the receipts                            Build 18 min │  │ ● Receipts                         │
-│   Customers get a receipt by mail.                 ● codex-a │  │ ○ Refunds                          │
-├──────────────────────────────────────────────────────────────┤  │ ○ Bank transfer                    │
-│ ⬡ Fresh eyes on the card form                   Check  5 min │  │ ○ Test with a card                 │
-│   No payment gets lost.                           ● claude-b │  │ 1 more                             │
-╰──────────────────────────────────────────────────────────────╯  │ Closing steps · after the tasks    │
-                                                                  ╰────────────────────────────────────╯
-╭─ Goal ────────────────────────────────────────────────────────────────────── 2 of 3 milestones done ─╮
-│ Open the spring shop                                                                                 │
-│                                                                                                      │
-│ ● ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ ● ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ ◉                                    │
-│ Catalogue                       Cart                            Payment                              │
-│                                                                                                      │
-│ 7 backlog items · Also paused: Release for Poland · 2 more goals                                     │
-╰──────────────────────────────────────────────────────────────────────────────────────────────────────╯
+```mermaid
+flowchart TB
+    subgraph AllWork["All work"]
+        AN["Needs you"] --> AL["Inbox and Now"]
+        AN --> AR["Accounts at work"]
+        AL --> AQ["Limits"]
+        AR --> AQ
+    end
+    subgraph Project
+        PN["Needs you"] --> PL["Now and Inbox"]
+        PN --> PR["Milestones in work and Goals in work"]
+    end
 ```
 
 - **Now** begins with one box for each Guardian window. Its heading gives the Guardian in rose and the window title in the normal text colour, both at 15 pixels. The account follows, and the state sits before the age on the right. The first line of the story follows with **Read the whole story**.
@@ -1220,8 +1167,7 @@ Now  3 running
 - At ten running tasks, the browser rows get shorter and leave the reasons and the late explanation in the details. The late time keeps its sand colour and `!`.
 
 - **All work** groups Now by project. Below the name stands the goal and its milestone, as in `Open the spring shop › Payment`.
-- **Milestones in work** shows a filled cyan dot for a milestone with a run under work and an empty dot for the rest. A milestone's waiting note uses sand in both layouts. With one milestone, **Milestone in work** shows its tasks. Active tasks use cyan dots, the last three finished tasks use green dots, and planned tasks have empty dots. A count above the finished rows opens the full milestone when there are earlier finished tasks. Waiting and paused tasks keep their notes. The list ends with any extra planned task count and the closing steps.
-- **Goal** shows its name, its description and a horizontal line of milestones: green dots and line for what is done, a cyan dot for now, an empty dot and a grey line for what comes. A last Quiet line names the backlog, paused goals and further goals. Several goals in work stand as [today](dashboard.md#one-project).
+- **Milestones in work** shows each milestone's progress, current task or waiting note. **Goals in work** shows each goal and its progress. Open a row to see its details.
 
 ### Boxes for limits
 
@@ -1336,13 +1282,13 @@ Inbox uses quiet headings and the same row spacing, separators and hover as othe
 
 ### Open points
 
-- **Colours for light and for 16 colours.** The new roles have none. Recommendation: choose them together with the light colours of the dashboard. Until then words and signs carry the meaning.
+- **Colours for light.** The dashboard palette is defined for a dark background.
 
 ## Where the look lives
 
 A view says what a value is, such as "account", "running" or "destroys something". One style file gives each role its colour and each part its lines and marks. A page or a command names no colour and draws no line.
 
-So the look is changed in that file. The HTML form of a view uses the same roles and the colours for dark. **Not built:** the colours for light.
+So the look is changed in that file. **Not built:** the colours for light.
 
 **Built.** The terminal renderer draws a view from these pieces:
 

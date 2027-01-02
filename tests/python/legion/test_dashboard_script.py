@@ -5,7 +5,6 @@ import re
 import shutil
 import subprocess
 import time
-from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
 from urllib.parse import urlencode
@@ -22,7 +21,6 @@ from legion.console._style import COLORS
 from legion.core._home import repo_key
 from legion.core._launch_writer import publish_launch
 from legion.host._dashboard_door import PAGE
-from prompt_toolkit.input import PipeInput
 from strategy_fixtures import (
     SMALL_GOAL,
     item,
@@ -514,7 +512,8 @@ process.on("exit", () => {
   drawn.windowTitles = made.filter(node => node.className === "window-title opens-title").map(node => node.title);
   drawn.needsHeading = made.filter(node => node.parentElement?.tag === "h2" && node.parentElement.parentElement?.className === "ask").map(node => [node.dataset.id ?? null, String(node.textContent)]);
   const inDay = day => [...made.filter(node => within(node, day)).map(node => node.textContent), ...said.filter(([node]) => within(node, day)).map(([, text]) => text)];
-  drawn.windowProjects = made.slice(shown).filter(node => node.className === "window-projects").map(group => made.filter(node => node.parentElement === group).map(node => node.textContent));
+  drawn.windowProjects = made.slice(shown).filter(node => node.className === "window-projects")
+    .map(group => made.filter(node => node.parentElement === group && node.tag === "button").map(node => node.textContent));
   drawn.workerRows = made.slice(shown).filter(node => node.className === "at-row").map(row =>
     [row.tag, ...inDay(row).filter(text => typeof text === "string" || typeof text === "number")]);
   drawn.overseers = made.slice(shown).filter(node => node.className === "at-own").map(row => inDay(row).filter(text => typeof text === "string"));
@@ -1062,6 +1061,7 @@ def test_project_pages_list_every_item_and_survive_a_reload(tmp_path: Path, page
     assert json.loads(result["stored"][TAB])["selection"] == identity
     assert result["opened"] == click[0]
     assert result["preview"] == names[-1]
+    assert all(name in result["texts"] for name in names)
     if page == "goals":
         assert "No milestones yet" in result["texts"]
     else:
@@ -2216,10 +2216,13 @@ def test_history_distinguishes_empty_and_damaged_lists(tmp_path: Path, history: 
     selection = f"project:{address}"
     result = opened(tmp_path, stored=json.dumps({"key": "k", "by": "project", "selection": selection, "listFilter": "all"}), answer=browser_read(place, address))
     assert result["status"] == ""
-    "\n".join(result["texts"])
     count = {"empty": "0", "damaged": "", "mixed": "1"}[history]
     texts = result["texts"]
     assert texts[texts.index("History") + 1 : texts.index("Guardians")] == ([count] if count else [])
+    assert ("No closed items." in texts) is (history == "empty")
+    assert ("Not known" in texts) is (history == "damaged")
+    assert any(damaged + ": not a history header" in text for text in texts) is (history != "empty")
+    assert ("Spring shop" in texts) is (history == "mixed")
 
 
 @pytest.mark.integration
@@ -2933,8 +2936,10 @@ def test_guardian_shows_each_full_window_once_and_labels_its_accounts(tmp_path: 
     place.run("cards-1", "river", shop, "Test cards")
     selection = "guardian:river"
     browser = opened(tmp_path, stored=json.dumps({"key": "k", "selection": selection}), answer=browser_read(place, selection), click=click)
-    "\n".join(browser["texts"])
+    assert ("No open window." in browser["texts"]) is not has_windows
+    assert "Nothing needs you · no letters" in browser["texts"]
     if has_windows:
+        assert {name for links in browser["windowProjects"] for name in links} == {"shop", "blog"}
         assert "Second line.\nThird line." in browser["texts"]
         assert set(browser["windowTitles"]) == {"River · Requests", "River · Receipts"}
     assert browser["workerRows"] == [["div", 1, "codex-a"]]
@@ -3039,14 +3044,6 @@ def test_words_and_tags_find_the_packs_in_the_browser(tmp_path: Path, owner: str
     assert [result["packs"] for result in results] == [[ids[i] for i in matches] for _, matches in cases] + [[ids[0]]]
     assert all(result["requests"] == 0 and result["opened"] is None for result in results)
 
-    def check(pipe: PipeInput, see: Callable[[str], list[str]]) -> None:
-        for query, matches in cases:
-            pipe.send_text("/" + query)
-            screen = see("/" + query.replace("\u00a0", " "))
-            assert [i for i, title in enumerate(titles) if any(title in line for line in screen)] == matches
-            pipe.send_text("\x1b")
-            see("Apple notes")
-
 
 @pytest.mark.integration
 @pytest.mark.parametrize("page", ["goals", "history"])
@@ -3093,36 +3090,6 @@ def test_a_pack_opens_from_its_work_item(tmp_path: Path, page: str) -> None:
     assert result["findResults"][-1]["selection"] == json.loads(result["stored"][TAB])["selection"] == shelf
     assert result["preview"] is None
 
-    def check(pipe: PipeInput, see: Callable[[str], list[str]]) -> None:
-        pipe.send_text("/unmatched\r")
-        see("/unmatched")
-        pipe.send_text("\x1b")
-        see("[Esc] Back")
-        pipe.send_text("\x1b")
-        see("❯ shop")
-        pipe.send_text("\x1b[B" * (1 if page == "goals" else 5) + "\r")
-        screen = see(f"shop › {page.title()}")
-        assert all("Evidence" not in line for line in screen)
-        if page == "history":
-            see("All 1")
-            pipe.send_text("\x1b[C")
-        pipe.send_text("\r")
-        if page == "goals":
-            see("╭─ Shop work")
-            see("Goal · in work")
-            pipe.send_text("\r")
-        else:
-            see("╭─ Shop work")
-            pipe.send_text("\r")
-        see("❯Evidence")
-        pipe.send_text("\r")
-        see("╭─ Evidence")
-        see("Saved measurements")
-        pipe.send_text("\x1b")
-        screen = see("[Esc] Back")
-        assert any("❯  Evidence" in line for line in screen)
-        assert all("╭─ Evidence" not in line and "/unmatched" not in line for line in screen)
-
 
 @pytest.mark.integration
 def test_search_keeps_its_caret_and_composition_during_refresh(tmp_path: Path) -> None:
@@ -3163,22 +3130,9 @@ def test_a_refresh_keeps_the_search_focus_and_the_open_pack(tmp_path: Path) -> N
     assert result[4]["opened"] == pack
     assert result[5]["packs"] == [other]
     assert result[5]["requests"] == 0
-
-    write_json(index, {"title": "Evidence", "tags": ["review"]})
-
-    def check(pipe: PipeInput, see: Callable[[str], list[str]]) -> None:
-        pipe.send_text("/#rev\r\x1b[C\x1b[C\x1b[B")
-        see("❯  Evidence")
-        write_json(index, {"title": "Evidence updated", "tags": ["review"]})
-        assert any("/#rev" in line for line in see("❯  Evidence updated"))
-        pipe.send_text("\r")
-        see("╭─ Evidence updated")
-        write_json(index, {"title": "Evidence kept open"})
-        assert any("/#rev" in line for line in see("╭─ Evidence kept open"))
-        pipe.send_text("\x1b")
-        screen = see("❯  Another pack")
-        assert any("/#rev" in line for line in screen)
-        assert all("Evidence kept open" not in line for line in screen)
+    assert result[3]["preview"] == "Evidence updated"
+    assert result[4]["preview"] == "Evidence kept open"
+    assert result[5]["preview"] is None
 
 
 def artifact_page(tmp_path: Path) -> tuple[DashboardHome, Path, str, str, dict]:
