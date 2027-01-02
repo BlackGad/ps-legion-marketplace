@@ -1,9 +1,9 @@
-import {spawn} from "node:child_process";
 import {once} from "node:events";
 import {mkdtemp, readFile, readdir, rm, writeFile} from "node:fs/promises";
 import {createServer} from "node:http";
 import {join} from "node:path";
 import {setTimeout as delay} from "node:timers/promises";
+import {openChrome, until} from "./dashboard_devtools.mjs";
 
 const [chrome, output, compare] = process.argv.slice(2);
 const fixture = JSON.parse(await readFile(join(output, "fixture.json"), "utf8"));
@@ -231,50 +231,6 @@ function matrix(phone) {
   return states;
 }
 
-async function until(check, message, timeout = 3000) {
-  for (const deadline = Date.now() + timeout; Date.now() < deadline;) {
-    const result = await check();
-    if (result) return result;
-    await delay(30);
-  }
-  throw Error(message);
-}
-
-function connect(url) {
-  const server = new WebSocket(url), pending = new Map();
-  let id = 0;
-  server.addEventListener("message", ({data}) => {
-    const reply = JSON.parse(data);
-    const listener = pending.get(reply.id);
-    if (!listener) return;
-    pending.delete(reply.id);
-    if (reply.error) listener.reject(Error(reply.error.message));
-    else listener.resolve(reply.result);
-  });
-  server.addEventListener("close", () => {
-    for (const listener of pending.values()) listener.reject(Error("Chrome closed the DevTools connection"));
-    pending.clear();
-  });
-  return {
-    server,
-    async send(method, params = {}) {
-      const next = ++id;
-      const result = new Promise((resolve, reject) => {
-        const timer = setTimeout(() => {
-          pending.delete(next);
-          reject(Error(method + " timed out"));
-        }, 15000);
-        pending.set(next, {
-          resolve: value => { clearTimeout(timer); resolve(value); },
-          reject: error => { clearTimeout(timer); reject(error); },
-        });
-      });
-      server.send(JSON.stringify({id:next, method, params}));
-      return result;
-    },
-  };
-}
-
 function onPage(action, selector, value) {
   if (action === "refresh") {
     if (!document.querySelector("#view h1") || reading) return false;
@@ -310,77 +266,61 @@ const server = createServer((request, response) => {
 });
 server.listen(0, "127.0.0.1");
 await once(server, "listening");
-const browser = spawn(chrome, [
-  "--headless", "--disable-gpu", "--disable-extensions", "--no-first-run", "--no-default-browser-check",
-  "--disable-partial-raster", "--disable-threaded-animation",
-  "--disable-background-networking", "--remote-debugging-port=0", "--user-data-dir=" + profile, "about:blank",
-], {stdio:"ignore", windowsHide:true});
+let browser;
 const failures = [], pictures = new Set();
 try {
-  const activePort = await until(() => readFile(join(profile, "DevToolsActivePort"), "utf8").catch(() => null), "Chrome did not start", 120000);
+  browser = await openChrome(chrome, profile, "--disable-partial-raster", "--disable-threaded-animation");
   const origin = "http://127.0.0.1:" + server.address().port;
-  const [port] = activePort.split("\n");
-  const tabs = await (await fetch("http://127.0.0.1:" + port + "/json/list")).json();
-  const {server:socket, send} = connect(tabs.find(tab => tab.type === "page").webSocketDebuggerUrl);
-  await once(socket, "open");
+  const {send} = browser;
   const evaluate = async expression => {
     const result = await send("Runtime.evaluate", {expression, returnByValue:true, awaitPromise:true});
     return result.exceptionDetails ? false : result.result.value;
   };
-  try {
-    await send("Page.enable");
-    await send("Emulation.setTimezoneOverride", {timezoneId:"UTC"});
-    for (const [width, height] of [[390, 844], [1400, 900]]) {
-      await send("Emulation.setDeviceMetricsOverride", {width, height, deviceScaleFactor:1, mobile:false});
-      for (const state of matrix(width === 390)) {
-        const name = state.name + "-" + width + "x" + height + ".png";
-        const setup = "(" + installFixture + ")(" + [fixture, state, subscription, image].map(value => JSON.stringify(value)).join(",") + ");";
-        const {identifier} = await send("Page.addScriptToEvaluateOnNewDocument", {source:setup});
-        try {
-          const previousFrames = framesServed;
-          const path = (state.outside ? "/outside/" : "/local/") + name;
-          await send("Page.navigate", {url:origin + path});
-          await until(() => evaluate("location.pathname === " + JSON.stringify(path) + " && document.readyState === 'complete'"), "Page did not load", 120000);
-          for (const step of [...state.steps, state.ready]) {
-            const expression = "(" + onPage + ")(..." + JSON.stringify(step) + ")";
-            await until(() => evaluate(expression), step.join(" "));
-          }
-          if (state.ready[0] === "frame") await until(() => framesServed > previousFrames, "HTML file did not load");
-          await evaluate(`(async () => {
-            await document.fonts.ready;
-            const finite = document.getAnimations().filter(animation => Number.isFinite(animation.effect.getComputedTiming().endTime));
-            await Promise.allSettled(finite.map(animation => animation.finished));
-            await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
-          })()`);
-          // wait-ok: Chrome paints its native audio controls after the document's animation frames.
-          if (state.ready[1] === ".file-content audio") await delay(300);
-          const {data} = await send("Page.captureScreenshot", {format:"png"});
-          const bytes = Buffer.from(data, "base64");
-          if (bytes.readUInt32BE(16) !== width || bytes.readUInt32BE(20) !== height) throw Error("Wrong screenshot size");
-          await writeFile(join(output, name), bytes);
-          pictures.add(name);
-          if (compare) {
-            const before = await readFile(join(compare, name)).catch(() => null);
-            if (!before?.equals(bytes)) failures.push(name + (before ? ": pixels differ" : ": missing from comparison"));
-          }
-        } catch (error) {
-          failures.push(name + ": state not reached (" + error.message + ")");
-        } finally {
-          await send("Page.removeScriptToEvaluateOnNewDocument", {identifier});
+  await send("Page.enable");
+  await send("Emulation.setTimezoneOverride", {timezoneId:"UTC"});
+  for (const [width, height] of [[390, 844], [1400, 900]]) {
+    await send("Emulation.setDeviceMetricsOverride", {width, height, deviceScaleFactor:1, mobile:false});
+    for (const state of matrix(width === 390)) {
+      const name = state.name + "-" + width + "x" + height + ".png";
+      const setup = "(" + installFixture + ")(" + [fixture, state, subscription, image].map(value => JSON.stringify(value)).join(",") + ");";
+      const {identifier} = await send("Page.addScriptToEvaluateOnNewDocument", {source:setup});
+      try {
+        const previousFrames = framesServed;
+        const path = (state.outside ? "/outside/" : "/local/") + name;
+        await send("Page.navigate", {url:origin + path});
+        await until(() => evaluate("location.pathname === " + JSON.stringify(path) + " && document.readyState === 'complete'"), "Page did not load", 120000);
+        for (const step of [...state.steps, state.ready]) {
+          const expression = "(" + onPage + ")(..." + JSON.stringify(step) + ")";
+          await until(() => evaluate(expression), step.join(" "));
         }
+        if (state.ready[0] === "frame") await until(() => framesServed > previousFrames, "HTML file did not load");
+        await evaluate(`(async () => {
+          await document.fonts.ready;
+          const finite = document.getAnimations().filter(animation => Number.isFinite(animation.effect.getComputedTiming().endTime));
+          await Promise.allSettled(finite.map(animation => animation.finished));
+          await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
+        })()`);
+        // wait-ok: Chrome paints its native audio controls after the document's animation frames.
+        if (state.ready[1] === ".file-content audio") await delay(300);
+        const {data} = await send("Page.captureScreenshot", {format:"png"});
+        const bytes = Buffer.from(data, "base64");
+        if (bytes.readUInt32BE(16) !== width || bytes.readUInt32BE(20) !== height) throw Error("Wrong screenshot size");
+        await writeFile(join(output, name), bytes);
+        pictures.add(name);
+        if (compare) {
+          const before = await readFile(join(compare, name)).catch(() => null);
+          if (!before?.equals(bytes)) failures.push(name + (before ? ": pixels differ" : ": missing from comparison"));
+        }
+      } catch (error) {
+        failures.push(name + ": state not reached (" + error.message + ")");
+      } finally {
+        await send("Page.removeScriptToEvaluateOnNewDocument", {identifier});
       }
     }
-  } finally {
-    await send("Browser.close").catch(() => {});
-    socket.close();
   }
 } finally {
   server.close();
-  if (browser.exitCode === null) {
-    const exited = once(browser, "exit");
-    browser.kill();
-    await exited;
-  }
+  await browser?.close();
   await rm(profile, {recursive:true, force:true, maxRetries:5, retryDelay:200});
 }
 if (compare) {
