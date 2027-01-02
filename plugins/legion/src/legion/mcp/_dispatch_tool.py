@@ -25,7 +25,7 @@ def add_dispatch_tool(server: FastMCP) -> None:
         description=(
             "Start a detached member with request, including kind and task, and return its receipt. "
             "Repeat an interrupted start with the same inputs. For a start from before an update, use progress with its ID. "
-            "Use link with id and task_key to link an active dispatch to an open task in its project. "
+            "Use link with id and task_key to link a dispatch to an open task in its project, even after the run ends. "
             "Use progress with id for the latest output, including skipped bytes. "
             "Use collect with id to recover a result. Set abandon only with the owner's approval. "
             "Use close with id to record closure and show account limits. Start, link, collect and close require a Guardian launch."

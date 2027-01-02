@@ -65,7 +65,12 @@ from legion.core._settings_models import (
     parse_worker,
     resolve_worker,
 )
-from legion.core._strategy_models import ClosedItem, Task, TaskKey
+from legion.core._strategy_models import (
+    ClosedItem,
+    Goal,
+    Task,
+    TaskKey,
+)
 from legion.core._tool_options import tool_options
 from legion.core._validate import placement_refusal
 from legion.services import workers
@@ -987,12 +992,11 @@ def start(stores: Stores, request: Request, caller: GuardianLaunch | None, *, co
         payload["error"] = found.error
     receipt.attention = payload
     if not receipt.skip and request.repo is not None and request.task_key is None and request.resume is None:
-        # This advisory read takes no lock and needs no activity tag.
-        with suppress(StrategyError, OSError, ValueError):
-            roadmap = _read.goals_list(request.repo)
-            milestones = [*roadmap.milestones, *(milestone for goal in roadmap.goals for milestone in goal.milestones or [])]
-            if any(item.status not in ("done", "dropped") for item in [*milestones, *roadmap.tasks]):
-                reminder = "This run is unlinked. Use dispatch link with its id and task_key if it belongs to a task."
+        # The run already started. A failure while preparing the reminder must leave its receipt available.
+        with suppress(Exception):
+            items = _read.roadmap_items(_read.goals_list(request.repo))
+            if any(not isinstance(item, Goal) and item.status not in ("done", "dropped") for item in items):
+                reminder = "This run has no task link. Call dispatch with action: link, this id and task_key. For unrelated work, nothing is needed."
                 receipt.warning = f"{receipt.warning}\n{reminder}" if receipt.warning else reminder
     return receipt
 
@@ -1009,7 +1013,10 @@ def link_dispatch(stores: Stores, id: str, task_key: str, caller: GuardianLaunch
     with _guard.guard(repo):
         _require_orchestrated(repo)
         _repository.require_guardian(repo, stores, caller)
-        _, chain = _read.goals_show(repo, task_key)
+        try:
+            _, chain = _read.goals_show(repo, task_key)
+        except StrategyError:
+            raise DispatchError(f"no open task {task_key}") from None
         if not isinstance(chain[0], Task):
             raise DispatchError(f"{task_key} is not a task key")
         if any(isinstance(item, ClosedItem) or item.status in ("done", "dropped") for item in chain):

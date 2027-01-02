@@ -400,9 +400,7 @@ def link_task(home: Path, repo: Path, id: str, key: str) -> str:
             return f"skip: dispatch {id} linked to {key} (already done)"
         if previous is not None:
             raise DispatchError(f"dispatch {id} is already linked to {previous}")
-        if row["state"] not in ACTIVE:
-            raise DispatchError(f"dispatch {id} is no longer active")
-        if holding := _task_dispatch(connection, repo, key, skip=id):
+        if row["state"] in ACTIVE and (holding := _task_dispatch(connection, repo, key, skip=id)):
             raise DispatchError(f"active dispatch for this task: {holding}")
         connection.execute(
             "UPDATE dispatches SET request = json_set(request, '$.task_key', ?), launch = json_set(launch, '$.linked_after_start', 1) WHERE id = ?",

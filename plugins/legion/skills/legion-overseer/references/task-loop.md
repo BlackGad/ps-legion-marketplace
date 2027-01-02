@@ -103,7 +103,7 @@ For a start from before an update, use progress with its ID and never repeat the
 
 For roadmap work, send `task_key` as `<milestone-id>/<n>`. For a small request, use the `milestoneId` and `id` of the returned item. Omit it for unrelated work. Keep the newest tag from the last strategy read as the pre-dispatch tag. If you receive `active dispatch for this task: <id>`, call `activity` from that tag and look for the `dispatch: started` entry with that exact dispatch ID. Tell the owner the holding ID and use only the entry's `by` field to name the starter. If you have no tag, the cursor is refused as stale, the entry is missing or `by` is empty, give the ID and say the starter is unknown. Then choose other work or ask the Guardian the entry names.
 
-For a link added after start, call `dispatch` with `action: link`, the dispatch `id` and `task_key` as top-level fields. Use the run's project context. Once linked, use that key in the recovery record.
+For a link added after start, call `dispatch` with `action: link`, the dispatch `id` and `task_key` as top-level fields. Use the run's project context. You can also do this after the run ends. Once linked, use that key in the recovery record.
 
 ### Wait results
 
