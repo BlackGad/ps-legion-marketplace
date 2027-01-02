@@ -158,10 +158,10 @@ function find(id) {
   return [...document.querySelectorAll("[data-id]")].find(node => node.dataset.id === id);
 }
 
-function split(parent, title, value, color, pill = false) {
+function split(parent, title, value, color) {
   const line = element("span", parent, null, "split");
-  element(pill ? "b" : "span", line, title);
-  if (value) element("span", line, value, (pill ? "pill " : "state ") + color);
+  element("span", line, title);
+  if (value) element("span", line, value, "state " + color);
   return line;
 }
 

@@ -1765,9 +1765,9 @@ def test_each_goal_uses_its_newest_linked_run(place: DashboardHome) -> None:
     place.run("next", "river", shop, "Newest task", minutes=3, task_key="20260501-110200-a002/1")
     place.run("lead", "river", shop, "Leading task", minutes=1, task_key=f"{MILESTONE}/1")
 
-    shown = browser_read(place, repo_key(shop))["display"]["project"]
-    assert list(shown["goals"]) == [GOAL, second]
-    assert [step["label"]["text"] for step in shown["goals"][second]["steps"] if step.get("stage") == "current"] == ["Newest task"]
+    active = browser_read(place, repo_key(shop))["display"]["project"]["in_work"]
+    assert [row["id"] for row in active["goals"]] == [f"goal:{GOAL}", f"goal:{second}"]
+    assert active["goals"][1]["parts"][0]["title"] == "Newest task"
 
 
 @pytest.mark.parametrize("newest", [None, "planned", "done", "missing", "missing task"])
@@ -1809,9 +1809,9 @@ def test_current_work_agrees_across_dashboard_forms(place: DashboardHome, newest
     assert shown["in_work"]["milestones"][0]["title"] == expected[1]
     if newest == "planned":
         assert [row["title"] for row in shown["in_work"]["milestones"]] == ["Self repair", "Payment"]
-        assert list(shown["goals"]) == [run_goal, fallback_goal, GOAL]
-        assert shown["goals"][run_goal]["steps"][0]["label"]["text"] == "Earlier repair"
-        assert shown["goals"][run_goal]["steps"][1]["value"]["text"].startswith("now")
+        assert [row["id"] for row in shown["goals_page"]["rows"]] == [f"goal:{key}" for key in (run_goal, fallback_goal, GOAL)]
+        assert [part["title"] for part in shown["in_work"]["goals"][0]["parts"]] == ["Earlier repair", "Self repair"]
+        assert shown["in_work"]["milestones"][0]["state"] == "in work"
 
     command = ["--home", str(place.home), "dashboard", "--project", str(shop)]
     assert run([*command, "--text"]) == 0
@@ -2061,8 +2061,10 @@ def test_dashboard_shows_a_paused_task(place: DashboardHome) -> None:
     browser = browser_read(place, repo_key(shop))
     project_view = browser["display"]["project"]
     assert not project_view.get("in_work", {}).get("milestones")
-    [closing] = project_view["closing"][f"milestone:{GOAL}/{MILESTONE}"]
-    assert closing["value"]["text"] == "after the tasks"
+    task_address = f"{repo_key(shop)}/goals/task:{GOAL}/{MILESTONE}/1"
+    goal = browser_read(place, task_address)["display"]["project"]["goals_page"]["preview"]
+    [task] = [line for line in goal["lines"] if line["kind"] == "task"]
+    assert task["notes"] == ["Check the total.", "Review the receipt."]
     goals = browser["data"]["project"]["roadmap"]["goals"]
     assert next(goal["pauseNote"] for goal in goals if goal["id"] == other.name) == "Resume the translation."
 
@@ -2788,11 +2790,13 @@ def test_dashboard_closing_steps(place: DashboardHome, standalone: bool, status:
         write_tasks(folder, parent, MILESTONE, [("1", "Card form", task_state, "Waiting for a decision." if task_state == "waiting" else None)])
     address = repo_key(shop) + "/goals"
     key = f"milestone:{parent}/{MILESTONE}"
-    reading = browser_read(place, address)
-    closing = reading["display"]["project"].get("closing", {}).get(key, [])
-    assert [row["value"]["text"] for row in closing] == expected
+    reading = browser_read(place, f"{address}/{key}")
+    milestone = reading["display"]["project"]["goals_page"].get("milestone")
+    closing = [line for line in milestone["lines"] if line["kind"] == "closing"] if milestone else []
+    assert [line["tone"] for line in closing] == (["to come"] * 5 if expected == ["after the tasks"] else expected)
     if len(closing) == 5:
-        assert [row["notes"][0]["text"] for row in closing] == [
+        assert [row["title"] for row in closing] == list(CLOSING_STEPS)
+        assert [row["notes"][0] for row in closing] == [
             "Do we need all of it, and does it fit together?",
             "What can go without losing anything?",
             "Fresh eyes decide if the result is good and complete.",
@@ -2807,8 +2811,9 @@ def test_dashboard_closing_steps(place: DashboardHome, standalone: bool, status:
             assert "└" not in preview
         return
     screen = drawn_view(goal_panel(place, shop))
-    for row in closing:
-        assert re.search(re.escape(row["label"]["text"]) + " +" + row["value"]["text"], screen)
+    names = ["Closing steps"] if expected == ["after the tasks"] else CLOSING_STEPS
+    for name, state in zip(names, expected):
+        assert re.search(re.escape(name) + " +" + state, screen)
     if "now" in expected:
         assert f"{status} · closing · Simplify" in screen
         note = waiting or pause

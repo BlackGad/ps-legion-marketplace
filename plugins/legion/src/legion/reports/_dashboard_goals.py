@@ -146,14 +146,7 @@ def overview_work(details: ProjectDetails, project: ProjectDisplay, page: ListPa
         if goal_title := titles.get(milestone.goal_id):
             goal_key = f"goal:{milestone.goal_id}"
             related = {"id": goal_key, "place": shelf + goal_key, "title": goal_title}
-        parts = []
-        for task in milestone.tasks or []:
-            if task.status == "dropped":
-                continue
-            line = _task_line(task, today)
-            if task.waiting_on:
-                line.notes = [f"Waiting for: {note}" if note == task.waiting_on else note for note in line.notes]
-            parts.append(line)
+        parts = [_task_line(task, today) for task in milestone.tasks or [] if task.status != "dropped"]
         state = "in work" if running and milestone.status == "planned" else _state_label(milestone, today)
         tally = _tally(sum(part.tone == "done" for part in parts), len(parts), "task")
         note = milestone_notes.get(key, milestone.waiting_on or tally)
@@ -190,7 +183,7 @@ def _milestone_lines(milestone: Milestone, target: str, today: date, *, standalo
         tasks = []
         for task in milestone.tasks or []:
             chosen = work_key(task) == target
-            if chosen or browser and task.status != "dropped":
+            if chosen or (browser and task.status != "dropped"):
                 line = _task_line(task, today)
                 line.extra = not chosen
                 tasks.append(line)

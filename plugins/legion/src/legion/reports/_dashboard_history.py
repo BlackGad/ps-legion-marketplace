@@ -109,7 +109,7 @@ def history_rows(details: ProjectDetails, today: date, packs: dict[str, dict[str
                     day=day,
                     group_label=label,
                     group_date=written,
-                    meta=" · ".join([kind, outcome, shown_time]),
+                    meta=f"{kind} · {outcome} · {shown_time}",
                     fallback=[Cell(result_heading, role="strong"), Cell(description)] if description and not covered else [],
                     legacy=legacy,
                 )

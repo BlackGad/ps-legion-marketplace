@@ -181,7 +181,7 @@ function backDetail() {
 
 function missingItemNotice(address) {
   const kind = address.id.split(":")[0];
-  const names = {backlog:"backlog item", goal:"goal", milestone:"milestone", task:"task", run:"run", chat:"conversation", letter:"letter", need:"request", file:"file"};
+  const names = {backlog:"backlog item", goal:"goal", milestone:"milestone", task:"task", file:"file"};
   const name = address.title ? '"' + address.title + '"' : "This " + (names[kind] || "item");
   if (kind === "backlog") return name + " is no longer in the Backlog. Look for it in Goals or History.";
   if (["goal", "milestone", "task"].includes(kind)) return name + " is no longer in Goals. Look for it in History.";

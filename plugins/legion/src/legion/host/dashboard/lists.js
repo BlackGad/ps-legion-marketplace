@@ -7,7 +7,7 @@ function packLinks(packs = [], parent) {
   for (const {title, address, file_count} of packs) {
     const id = "pack:" + address;
     const open = () => choose("project:" + address.slice(0, address.lastIndexOf("/")), {id, source:id});
-    const link = button(links, "work-pack:" + address, null, open, "work-detail goal-pack");
+    const link = button(links, "work-pack:" + address, null, open, "goal-pack");
     link.append($("#kind-folder").content.cloneNode(true));
     link.append($("#kind-artifacts").content.cloneNode(true));
     element("span", link, title);
@@ -69,7 +69,11 @@ function historyPreview(preview, row) {
   element("p", preview, row.meta, "muted");
   const lines = loaded ? openedFile.lines || [] : [];
   for (const line of [...(row.fallback || []), ...lines]) {
-    if (line.kind) partRow(preview, row.mark === "goal", line);
+    if (line.kind) {
+      // History shows the same check mark for every completed part.
+      if (!folded && line.kind === "milestone") partRow(preview, false, {...line, kind:"task"});
+      else partRow(preview, folded && row.mark === "goal", line);
+    }
     else if (line.parts) formattedText(line.role === "owner" ? element("div", preview, null, "list-quote") : preview, line);
     else element(line.role === "strong" ? "h4" : "div", preview, line.text, "history-text");
   }
@@ -290,20 +294,20 @@ function backlogPreview(preview, opened) {
   packLinks(itemPacks(opened.id.slice("backlog:".length)), preview);
 }
 
-function partRow(parent, goal, {kind, title, state = "", notes = [], rail, tone, id, extra, waiting_note}, closed = false, toggle, expanded) {
+function partRow(parent, goal, {kind, title, state = "", notes = [], rail, tone, id, extra, waiting_note}, toggle, expanded) {
   const inset = goal && kind !== "milestone" && kind !== "note" && title !== "Milestones";
   const classes = "goal-part " + kind + (inset ? " inset" : "") + (rail ? " rail-" + rail : "") + " " + (tone || state.split(" ")[0])
-    + (extra ? " extra" : "") + (closed ? " closed-part" : "");
+    + (extra ? " extra" : "");
   const row = toggle ? button(parent, "goal-preview:" + id, null, toggle, classes) : element("div", parent, null, classes);
   if (toggle) row.setAttribute("aria-expanded", String(expanded));
   if (id) row.dataset.id = "goal-preview:" + id;
   if (kind === "heading" || kind === "note") {
-    element(kind === "note" ? "p" : inset || !folded && title !== "Milestones" ? "h5" : "h4", row, title, kind === "note" ? "muted" : "");
+    element(kind === "note" ? "p" : inset ? "h5" : "h4", row, title, kind === "note" ? "muted" : "");
     return;
   }
   element("i", row).setAttribute("aria-hidden", "true");
   const text = element("span", row, title);
-  notes.forEach((note, index) => element("em", text, note, index === waiting_note ? "waiting-note" : ""));
+  notes.forEach((note, index) => element("em", text, index === waiting_note && !folded ? "Waiting for: " + note : note));
   element("small", row, state);
 }
 
@@ -338,9 +342,9 @@ function goalParts(preview, lines, id) {
         panel.scrollTop += row.getBoundingClientRect().top - top;
         row.focus({preventScroll:true});
       } : undefined;
-      partRow(preview, true, line, false, toggle, expanded);
+      partRow(preview, true, line, toggle, expanded);
       closed = !expanded;
-    } else partRow(preview, true, line, closed && line.kind !== "note");
+    } else if (!closed || line.kind === "note") partRow(preview, true, line);
   }
 }
 

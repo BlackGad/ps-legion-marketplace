@@ -2445,6 +2445,8 @@ def test_desktop_milestone_in_work_shows_parts_without_a_panel(tmp_path: Path) -
     shop = home.project("shop", "Spring shop", "Payment")
     folder = shop / f".legion/state/goals/{GOAL}/milestones/{MILESTONE}"
     write_tasks(folder, GOAL, MILESTONE, [("1", "Check the card form", "waiting", "A test receipt")])
+    task = folder / "tasks/1.json"
+    write_json(task, {**json.loads(task.read_bytes()), "description": "A test receipt"})
     key = repo_key(shop)
     row = f"milestone:{GOAL}/{MILESTONE}"
     result = opened(
@@ -2456,6 +2458,8 @@ def test_desktop_milestone_in_work_shows_parts_without_a_panel(tmp_path: Path) -
     assert result["findResults"][-1]["inlineOpen"] == [row]
     assert result["detailTitle"] is None
     assert {"Check the card form", "Waiting for: A test receipt"} <= set(result["texts"])
+    notes = [text for tag, _, text in result["inlineNodes"] if tag == "em"]
+    assert notes == ["A test receipt", "Waiting for: A test receipt"]
 
 
 @pytest.mark.integration
