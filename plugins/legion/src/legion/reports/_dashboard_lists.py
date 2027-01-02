@@ -2,10 +2,9 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 
-from legion.console import Cell, Lines, View
-from legion.console._box import Box, ListFilter
-from legion.console._box_row import BoxRow
-from legion.reports._dashboard_artifacts import PacksByItem, pack_links
+from legion.console import Cell
+from legion.console._list_filter import ListFilter
+from legion.reports._dashboard_artifacts import PacksByItem
 from legion.reports._dashboard_roadmap import list_badge, newest_backlog
 from legion.reports._dashboard_work import count
 from legion.services.dashboard._models import ProjectDetails
@@ -52,15 +51,6 @@ class BacklogPreview:
 
 def list_filters(rows: Sequence[ListRow], labels: dict[str, str], *, without_count: str = "") -> list[ListFilter]:
     return [ListFilter(key, label, None if key == without_count else len({row.id for row in rows if key in row.tags})) for key, label in labels.items()]
-
-
-def list_empty(text: str, failed: bool) -> str:
-    return "Not known" if failed else text
-
-
-def list_preview(title: str, lines: list[Cell], packs: list[dict[str, str]], *, repeat_cut_title: bool = False) -> View:
-    links = pack_links(packs)
-    return View([Lines(lines), *links], frame_title=title, frame_tail=len(links), repeat_cut_title=repeat_cut_title)
 
 
 def parked_day(identifier: str) -> date:
@@ -113,34 +103,3 @@ def backlog_preview(details: ProjectDetails, today: date) -> BacklogPreview | No
         ("Where it comes from", item.origin),
     ]
     return BacklogPreview(f"backlog:{item.id}", item.title, write_day(parked_day(item.id), today), [(label, text) for label, text in sections if text], words.get("error", ""))
-
-
-def backlog_box(details: ProjectDetails, packs: PacksByItem, today: date) -> Box:
-    page = backlog_page(details, today)
-    opened = backlog_preview(details, today)
-    loading = View([Lines(["Loading…"])])
-    preview = loading
-    if opened:
-        lines = [Cell(f"Parked {opened.day}", role="muted")]
-        for label, text in opened.sections:
-            shown = f"“{text}”" if label == "Your words" else text
-            lines.extend([Cell(), Cell(label, role="strong"), *(Cell(line) for line in shown.splitlines())])
-        if opened.error:
-            lines.extend([Cell(), Cell(opened.error, role="muted")])
-        preview = list_preview(opened.title, lines, packs.get(opened.id.removeprefix("backlog:"), []), repeat_cut_title=True)
-    rows = [
-        BoxRow(
-            Cell(row.title),
-            Cell(row.value, role="muted"),
-            [Cell("  " + row.subtitle, role="muted")],
-            id=row.id,
-            context=row.place,
-            mark=Cell("▤ ", role="backlog"),
-            tags=row.tags,
-            fit_notes=True,
-            detail=preview if opened and row.id == opened.id else loading,
-        )
-        for row in page.rows
-    ]
-    empty = Cell(list_empty(page.empty, bool(details.backlog_problems)), role="muted")
-    return Box("backlog", Cell("Backlog"), rows or [BoxRow(empty)], page.badge, filters=page.filters, read_failed=page.read_failed)

@@ -8,16 +8,14 @@ from legion.reports._answer import Answer, failure
 from legion.cli._output_options import color_enabled, terminal_width
 from legion.reports._report import Report, ReportError
 from legion.console import Lines, Renderer, View
-from legion.console._style import HTML_WIDTH
 from legion.core._output import error_line
 
 
 class ReportOutput:
-    def __init__(self, stdout: TextIO, stderr: TextIO, *, as_json: bool, no_color: bool, width: int | None, as_html: bool = False) -> None:
+    def __init__(self, stdout: TextIO, stderr: TextIO, *, as_json: bool, no_color: bool, width: int | None) -> None:
         self.stdout = stdout
         self.stderr = stderr
         self.as_json = as_json
-        self.as_html = as_html
         self.no_color = no_color
         self.width = width
 
@@ -35,10 +33,7 @@ class ReportOutput:
         if view is not None:
             if reading.messages:
                 self._write(View([Lines(reading.messages)]), self.stderr)
-            if self.as_html:
-                self.stdout.write(Renderer(width=self.width or HTML_WIDTH, color=not self.no_color).html(view))
-            else:
-                self._write(view, self.stdout)
+            self._write(view, self.stdout)
             if reading.warnings or reading.note:
                 self._write(View([Lines(reading.warnings)], note=reading.note), self.stderr)
             return 0

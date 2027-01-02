@@ -12,14 +12,14 @@ from legion.console._cell import Cell
 from legion.console._renderer import Renderer, ScreenColors
 
 
-def page_renderer(width: int, color: bool, *, selected: str = "", layout_width: int | None = None) -> Renderer:
+def page_renderer(width: int, color: bool) -> Renderer:
     depth = get_app().color_depth
     colors: ScreenColors = "standard"
     if depth == ColorDepth.TRUE_COLOR:
         colors = "truecolor"
     elif depth == ColorDepth.DEPTH_8_BIT:
         colors = "256"
-    return Renderer(width=width, color=color and depth != ColorDepth.DEPTH_1_BIT, screen_colors=colors, selected=selected, layout_width=layout_width)
+    return Renderer(width=width, color=color and depth != ColorDepth.DEPTH_1_BIT, screen_colors=colors)
 
 
 def run_page[R](layout: Layout, keys: "PageKeys", *, color: bool, after_render: Callable[[Application[R]], None] | None = None, start: Callable[[], None] | None = None) -> R:

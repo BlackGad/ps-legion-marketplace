@@ -26,7 +26,6 @@ from app_fakes import make_link
 from dashboard_home import DashboardHome
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from legion.console import Renderer, View
 from legion.core._launch_record import GuardianLaunch, launch_path
 from legion.core._home import repo_key, settings_path
 from legion.core._launch_writer import publish_launch
@@ -44,7 +43,6 @@ from legion.host._program_events import ProgramEvents
 from legion.host._service_folder import ServiceFolder
 from legion.host._service_state import ServiceState
 from legion.host._skill_channels import SkillChannels
-from legion.reports._limits_view import DashboardLimits, dashboard_limits_view
 from legion.services.guardians._guardian_store import GuardianStore
 from legion.services.artifacts import _packs
 from legion.services import limits
@@ -572,7 +570,6 @@ def test_live_limits_share_a_read_and_keep_last_values_on_failure(tmp_path: Path
         owner = {"Authorization": state.authorization}
         headers = {"Authorization": f"Bearer {browser_view_key(browser, owner)}"}
         assert browser.get(route, headers=owner).status_code == 403
-        assert browser.get("/limits", headers=headers).status_code == 403
         assert browser.get(route, headers=headers | {"Origin": f"http://{state.address}"}).status_code == 403
 
         def read() -> httpx.Response:
@@ -582,7 +579,6 @@ def test_live_limits_share_a_read_and_keep_last_values_on_failure(tmp_path: Path
             assert read().status_code == 202
             assert entered.wait(5)
             assert read().status_code == 202
-            assert browser.get("/limits", headers=owner).status_code == 202
             assert browser.get("/dashboard/view", headers=headers).status_code == 200
         finally:
             release.set()
@@ -590,7 +586,6 @@ def test_live_limits_share_a_read_and_keep_last_values_on_failure(tmp_path: Path
         first = read()
         assert first.headers["cache-control"] == "no-store"
         answer = first.json()
-        assert browser.get("/limits", headers=owner).json() == answer
         shared, separate, unknown = answer["subscriptions"]
         assert (shared["name"], shared["status"], shared["reason"]) == (names[0], None, None)
         (week,) = shared["windows"]
@@ -606,12 +601,6 @@ def test_live_limits_share_a_read_and_keep_last_values_on_failure(tmp_path: Path
         assert shared["paid"]["reset_note"] is None
         assert separate["paid"] is None
         assert (unknown["name"], unknown["status"], unknown["reason"]) == ("codex-d", "unknown", "unreadable reply")
-        panels = dashboard_limits_view(DashboardLimits.model_validate(answer), datetime.now(UTC))
-        terminal = "\n".join(line.plain for line in Renderer(width=120).screen_lines(View(list(panels))))
-        assert terminal.count("18%") == 1
-        assert f"⌂ {names[0]} and 1 more" in terminal
-        assert "codex-d" in terminal
-        assert "unreadable reply" in terminal
         clock.return_value = 309.0
         assert read().json() == answer
         assert calls == 4

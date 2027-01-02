@@ -1,16 +1,11 @@
 from dataclasses import dataclass, replace
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 
 from pydantic import JsonValue
 
 from legion.console import (
     Cell,
-    Facts,
-    Lines,
-    View,
 )
-from legion.console._box_row import BoxRow
-from legion.console._cell import CellRole
 from legion.core._strategy_models import NO_MILESTONE, Milestone
 from legion.reports._name_cells import account_cell, account_tools, activity_cell
 from legion.services.dashboard._item_detail import work_key
@@ -56,10 +51,6 @@ def heading(project: DashboardProject) -> str:
     return " › ".join(filter(None, [project.goal, project.milestone]))
 
 
-def progress(done: int, total: int, role: CellRole = "done") -> Cell:
-    return Cell(role=role, progress=min(1.0, done / total) if total else 0.0)
-
-
 def duration(run: DashboardRun, now: datetime) -> int:
     minutes = elapsed_minutes(((run.ended or now) - (run.started or run.requested)).total_seconds())
     # A run past its estimate never reads as exactly on plan.
@@ -68,10 +59,6 @@ def duration(run: DashboardRun, now: datetime) -> int:
 
 def age_text(at: datetime, now: datetime) -> str:
     return activity_text(at, now).removeprefix("active ")
-
-
-def _clock(at: datetime, now: datetime) -> str:
-    return activity_text(at, now, clock=True).removeprefix("today ")
 
 
 def _kind_in_state(run: DashboardRun) -> bool:
@@ -111,9 +98,7 @@ def chat_state(chat: DashboardConversation, now: datetime) -> Cell:
     return Cell("Working", role="running") if chat.working else Cell("Stand by", role="muted")
 
 
-def _short_state(item: Work, status: Cell) -> Cell:
-    if isinstance(item, DashboardConversation):
-        return replace(status, text=status.text.removeprefix("active "))
+def _short_state(item: DashboardRun, status: Cell) -> Cell:
     if item.ended and item.state != "done":
         return replace(status, text=status.text.lower())
     return status
@@ -143,10 +128,6 @@ class Now:
     def running(self) -> int:
         return sum(run.state in UNDER_WORK for run in self.runs)
 
-    @property
-    def compact(self) -> bool:
-        return self.running >= 10
-
     def browser(self) -> dict[str, JsonValue]:
         return {"items": [work_id(item) for item in [*self.windows, *self.runs]], "running": self.running}
 
@@ -169,7 +150,7 @@ def browser_work(data: Dashboard) -> dict[str, JsonValue]:
             "effort": run.effort,
             "active": run.state in UNDER_WORK,
             "elapsed": duration(run, data.read_at),
-            "time": plain_label(cells.now_time(run, show_kind=False)),
+            "time": plain_label(cells.now_time(run)),
             "late": LATE if run.state == "overdue" else "",
             "lateBy": duration(run, data.read_at) - run.expected_minutes if run.state == "overdue" and run.expected_minutes else None,
             "accountColor": cells.account(run).tool_color,
@@ -226,33 +207,9 @@ def _task_detail(data: Dashboard, task_key: str | None, project: DashboardProjec
     return Cell(f"{milestone.title} · {label}", role="id"), milestone
 
 
-def _belongs_to(run: DashboardRun, label: Cell, milestone: Milestone | None) -> str:
-    if milestone:
-        return milestone.title
-    if run.task_key and run.task_key.startswith(f"{NO_MILESTONE}/"):
-        return f"No milestone · {label.text}"
-    return label.text
-
-
-def task_rows(label: Cell, milestone: Milestone, task_id: str) -> list[Cell]:
-    return [
-        label,
-        *([Cell(milestone.description, role="muted")] if milestone.description else []),
-        *(
-            line
-            for task in milestone.tasks or []
-            for line in (
-                Cell(f"{'•' if task.id == task_id else ' '} {task.id} {task.title} · {task.status}"),
-                *([Cell(task.description, role="muted")] if task.description else []),
-            )
-        ),
-    ]
-
-
 class WorkCells:
-    def __init__(self, data: Dashboard, *, story_below: bool = False) -> None:
+    def __init__(self, data: Dashboard) -> None:
         self.data = data
-        self.story_below = story_below  # The printed forms tell each story in full below the rows.
         self.names = {guardian.id: guardian.name for guardian in data.guardians}
         self.projects = {project.path: project for project in data.projects}
         self.work: list[Work] = [*(data.runs or []), *(chat for guardian in data.guardians for chat in guardian.conversations if chat.window)]
@@ -285,7 +242,7 @@ class WorkCells:
         return Cell(chat.story.split("\n")[0]) if chat.story else None
 
     # What a window that stands by waits for.
-    def waiting(self, chat: DashboardConversation, *, story: bool = True) -> Cell | None:
+    def waiting(self, chat: DashboardConversation) -> Cell | None:
         if not chat.window or chat.working is not False:
             return None
         needs, members = self.waits(chat)
@@ -296,7 +253,7 @@ class WorkCells:
             return Cell(count(len(members), "member"), role="running")
         if self.waits_unknown():
             return Cell("Not known", role="muted")
-        return Cell(chat.story.split("\n")[0]) if story and chat.story else None
+        return Cell(chat.story.split("\n")[0]) if chat.story else None
 
     # The story's age where a story stands, so it never shows without one.
     def chat_age(self, chat: DashboardConversation) -> str:
@@ -304,180 +261,15 @@ class WorkCells:
             return ""
         return age_text(chat.story_at or chat.last_activity, self.data.read_at)
 
-    def reasons(self, chat: DashboardConversation) -> list[tuple[Cell, list[str]]]:
-        needs, members = self.waits(chat)
-        found = []
-        if needs:
-            found.append((Cell("Your decision · session", role="owner"), needs))
-        if members:
-            found.append((Cell(count(len(members), "member"), role="running"), [f"{_KINDS[run.kind].text} · {run.title}" for run in members]))
-        if not found and chat.window and chat.working is False and self.waits_unknown():
-            found.append((Cell("Not known", role="muted"), []))
-        return found
-
-    # The story and every reason, for the details and the printed forms.
-    def told(self, chat: DashboardConversation, *, story: bool = True) -> list[str | Cell]:
-        lines: list[str | Cell] = []
-        if story and chat.story and chat.story_at:
-            lines.extend(["", Cell(f"Story · {age_text(chat.story_at, self.data.read_at)}", role="muted"), *chat.story.split("\n")])
-        for heading_cell, waiting in self.reasons(chat):
-            lines.extend(["", heading_cell, *waiting])
-        return lines
-
     def story_line(self, chat: DashboardConversation) -> str:
         if chat.story:
             return chat.story.splitlines()[0]
         return plain_label(note) if (note := self.note(chat)) else ""
 
-    def now_time(self, run: DashboardRun, *, show_kind: bool = True) -> Cell:
+    def now_time(self, run: DashboardRun) -> Cell:
         if run.state == "overdue":
             return Cell(f"{duration(run, self.data.read_at)} min !", role="low")
-        if not show_kind and run.kind is not None and run.state == "running":
+        if run.kind is not None and run.state == "running":
             return Cell(f"{duration(run, self.data.read_at)} min", role="muted")
         label = state(run, self.data.read_at)
         return _short_state(run, label) if run.state in UNDER_WORK else label
-
-    def now_rows(self, page: Now, *, compact: bool | None = None, guardian_page: bool = False) -> list[BoxRow]:
-        short = page.compact if compact is None else compact
-        rows = []
-        for chat in page.windows:
-            row = self.row(chat)
-            name = self.names.get(self.guardian(chat), self.guardian(chat))
-            title = Cell(f"{name} · {chat.title or 'Untitled conversation'}", role="guardian")
-            account = self.account(chat)
-            meta = Cell(parts=[Cell("runs on ", role="muted"), account, Cell(f" · {self.chat_age(chat)}", role="muted")]) if chat.account else Cell(self.chat_age(chat), role="muted")
-            notes = [meta]
-            line = self.story_line(chat)
-            if self.story_below and chat.story:
-                waiting = self.waiting(chat, story=False)
-                line = plain_label(waiting) if waiting else ""
-            if line:
-                notes.append(Cell(line))
-            if guardian_page:
-                projects = [self.projects[path].name for path in chat.projects if path in self.projects]
-                if projects:
-                    notes.insert(0, Cell(" · ".join(projects), role="id"))
-                if chat.story:
-                    notes.extend(Cell(line) for line in chat.story.split("\n")[1:])
-            elif chat.story and not self.story_below:
-                notes.append(Cell("Read the whole story", role="hint"))
-            rows.append(replace(row, label=title, notes=notes, fit_notes=False, above="line" if rows and not guardian_page else None))
-        for run in page.runs:
-            row = self.row(run)
-            compact_run = short and run.state in UNDER_WORK
-            reason = [Cell("  " + run.intent, role="muted")] if run.intent and not compact_run else []
-            notes = [*reason, *([Cell(LATE, role="low")] if run.state == "overdue" else [])]
-            guardian = Cell(self.names.get(run.guardian, run.guardian), role="guardian")
-            account = self.account(run)
-            if guardian_page:
-                notes.append(Cell("  ", parts=[account]))
-            value = self.now_time(run)
-            if self.story_below:
-                value = row.compact_value if run.ended and compact is not None and row.compact_value is not None else row.value
-            rows.append(
-                replace(
-                    row,
-                    value=value,
-                    notes=notes,
-                    columns=None if guardian_page else (guardian, account),
-                    wrap_value=row.wrap_value if self.story_below else False,
-                    above="line" if rows and run is page.runs[0] else "nothing" if compact_run else None,
-                )
-            )
-        return rows
-
-    def row(self, item: Work, *, details: bool = True) -> BoxRow:
-        run = isinstance(item, DashboardRun)
-        title = item.title if run else (item.title or "Untitled conversation")
-        status = state(item, self.data.read_at) if run else chat_state(item, self.data.read_at)
-        short = _short_state(item, status)
-        kind = _KINDS[item.kind] if run else Cell(mark="bullet", role=status.role)
-        marks = [Cell(mark=kind.mark, role=status.role if run and item.ended else kind.role), Cell(" ")] if kind.mark else []
-        label = Cell(parts=[*marks, Cell(title, role="strong")])
-        guardian = Cell(self.names.get(self.guardian(item), self.guardian(item)), role="guardian")
-        account = self.account(item)
-        meta = [guardian]
-        if run and not _kind_in_state(item):
-            meta = [replace(kind, mark=None), Cell(" · ", role="muted"), guardian]
-        if item.account:
-            if meta:
-                meta.append(Cell(" · ", role="muted"))
-            meta.append(account)
-        told_below = not run and self.story_below and bool(item.story)
-        if not run and not told_below and (age := self.chat_age(item)):
-            meta.append(Cell(f" · {age}", role="muted"))
-        notes = [Cell(f"  {item.intent}", role="muted")] if run and item.intent else []
-        if not run and not told_below and (note := self.note(item)):
-            notes.append(Cell("  ", parts=[note]))
-        if meta:
-            notes.append(Cell("  ", parts=meta))
-        project = self.projects.get(item.project) if run and item.project else None
-        return BoxRow(
-            label,
-            status,
-            notes,
-            work_id(item),
-            self.detail(item, title, status, guardian, account, project) if details else None,
-            project.id if details and run and item.task_key and project else "",
-            compact_value=short,
-            fit_notes=True,
-            wrap_value=isinstance(item, DashboardRun) and item.state == "overdue",
-        )
-
-    def detail(self, item: Work, title: str, status: Cell, guardian: Cell, account: Cell, project: DashboardProject | None) -> View:
-        now = self.data.read_at
-        if isinstance(item, DashboardConversation):
-            conversation = [Cell("Conversation", role="muted"), Cell(title, role="strong"), status, *self.told(item)]
-            facts = {
-                "Guardian": guardian,
-                "Account": account if item.account else Cell("Not known", role="muted"),
-                "Last activity": Cell(activity_text(item.last_activity, now, clock=True)),
-                "Projects": Cell(", ".join(self.projects[path].name for path in item.projects) or NO_PROJECT, role="id"),
-            }
-            return View([Lines(conversation), Facts(facts)])
-        model = item.model or DEFAULT_MODEL
-        if item.effort:
-            model += f", {item.effort}"
-        badge = _run_badge(item)
-        lines: list[str | Cell] = [Cell(parts=[_KINDS[item.kind], Cell(" · "), account, Cell(f" · {model} · "), badge]), Cell(title, role="hint")]
-        if item.intent:
-            lines.append(item.intent)
-        began = item.started or item.requested
-        active = item.state in UNDER_WORK
-        expected = item.expected_minutes
-        elapsed = duration(item, now)
-        lines.extend(["", Cell("Progress", role="section")])
-        if item.ended:
-            estimate = f" · {expected} expected" if expected else " · No estimate"
-            lines.append(Cell(f"Took {elapsed} min{estimate}", role="muted"))
-        elif active:
-            late = item.state == "overdue"
-            role: CellRole = "low" if late else "running"
-            estimate = f" of {expected} expected" if expected else " · No estimate"
-            lines.append(Cell(f"{elapsed} min" + (" !" if late else "") + estimate, role=role))
-            if expected:
-                lines.append(progress(elapsed, expected, role))
-        lines.extend(["", Cell(f"●  Given to {item.account} · {_clock(item.requested, now)}", role="done")])
-        if item.started or active or item.ended:
-            when = _clock(item.started, now) if item.started else "Not started"
-            word = ("Running since" if item.started else "Starting") if active else "Started"
-            start_role: CellRole = ("low" if item.state == "overdue" else "running") if active else ("done" if item.started else "muted")
-            lines.append(Cell(f"{'◉' if item.started or active else '○'}  {word} · {when}", role=start_role))
-        if item.ended:
-            lines.append(Cell(f"●  {badge.text} · {_clock(item.ended, now)}", role=badge.role))
-            if item.started:
-                lines.append(Cell(f"○  {guardian.text} reads the result · next", role="muted"))
-        elif active and expected:
-            end = began + timedelta(minutes=expected)
-            lines.append(Cell(f"○  Expected end · {_clock(end, now)}", role="muted"))
-        label, milestone = _task_detail(self.data, item.task_key, project)
-        facts = {"Guardian": guardian, "Belongs to": Cell(_belongs_to(item, label, milestone))}
-        pieces = [Lines(lines), Facts(facts)]
-        if milestone and item.task_key:
-            pieces.append(Lines(["", *task_rows(label, milestone, item.task_key.partition("/")[2])]))
-        if item.task_key:
-            others = [other for other in self.data.runs or [] if other.id != item.id and other.project == item.project and other.task_key == item.task_key]
-            if others:
-                rows = [self.row(other, details=False) for other in others]
-                pieces.append(Lines(["", Cell("Other runs for this task", role="muted"), *(Cell(parts=[row.label, Cell(" · "), row.value]) for row in rows)]))
-        return View(pieces)

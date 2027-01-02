@@ -34,7 +34,7 @@ def start_page(stores: Stores, command: str, *, no_color: bool, launch: Callable
         StartEntry("Channels", partial(open_channels, stores, color), partial(_channels_preview, stores.home)),
         StartEntry("Limits", ReportPage("Limits", LimitsReport(stores.home, command=command), color=color).show),
         StartEntry("Status", partial(_open_status, stores.home, status, color)),
-        StartEntry("Dashboard", partial(_open_dashboard, stores, color)),
+        StartEntry("Dashboard", partial(_open_dashboard, stores.home, color)),
         StartEntry("Inbox", partial(_open_inbox, stores, color), partial(_inbox_count, stores.home)),
         StartEntry("Authorization", authorization.show, authorization.count),
         StartEntry("Options", partial(_open_options, stores.home, color)),
@@ -101,12 +101,13 @@ def _run_install(home: Path, color: bool) -> None:
     raise click.exceptions.Exit(main.main(["--home", str(home), *([] if color else ["--no-color"]), "install"], standalone_mode=False) or 0)
 
 
-def _open_dashboard(stores: Stores, color: bool) -> None:
-    from legion.cli._dashboard_command import dashboard_letters
-    from legion.cli._dashboard_page import DashboardPage
-    from legion.reports._dashboard import DashboardReport
+def _open_dashboard(home: Path, color: bool) -> None:
+    from legion.cli._dashboard_command import open_dashboard
+    from legion.cli._page_helpers import show_problem
 
-    DashboardPage(DashboardReport(stores, partial(dashboard_letters, stores.home)), color=color).show()
+    result = open_dashboard(home)
+    if result.code:
+        show_problem("Dashboard", result.message, color=color)
 
 
 def _open_inbox(stores: Stores, color: bool) -> None:
