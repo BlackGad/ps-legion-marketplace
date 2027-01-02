@@ -54,7 +54,7 @@ The place also decides how much a member can touch. [You choose how much to trus
 
 ### The overseer remembers
 
-The plan, the decisions and the next step live in your repository, not in one chat. The overseer's own context stays small and clean because members do the heavy work. When a session ends or restarts, the next one, even in a different tool, reads the record and carries on where the last one stopped.
+The plan, the decisions and the next step are saved in files, not in one chat. The overseer's own context stays small and clean because members do the heavy work. When a session ends or restarts, the next one, even in a different tool, reads the record and carries on where the last one stopped.
 
 ### A second opinion on every result
 
@@ -68,19 +68,70 @@ You and the overseer agree on the goal and the plan; then it breaks the plan int
 
 ### See where everything stands
 
-![The dashboard page of the project shop: a menu with its goals, backlog and history, two goals, two requests that need you, the Guardian's story with the conversation and the running tasks, the milestone in work and the Inbox.](docs/images/dashboard.png)
-
-When several members work at once, you want one place that says what is going on. The dashboard shows where each project stands: its goal, the milestone you are in, who works on what and why, and what waits for you. Look at everything, at one project or at one Guardian, and open any part for the details. Each project also has pages for its goals, its backlog and its finished work.
-
-Open it in your browser:
+Open the dashboard in your browser:
 
 ```sh
 legion dashboard
 ```
 
-It follows the work as it changes and also shows how much room each subscription has left and when it resets. To stay in the terminal, run `legion` and choose **Dashboard**.
+<img src="docs/images/dashboard-needs-you.png" alt="The All work page. 1: the questions that need you, one of them open with two answer buttons. 2: the Inbox with a letter that waits for you. 3: the running work, grouped by project." width="846">
 
-Use **Authorization** to make and revoke dashboard sign-in tokens for your devices. With the answer right, you can reply to your Guardians’ prepared questions from another device.
+#### See what waits for you
+
+One page puts your decisions first, above the work that goes on without you.
+
+1. Questions your Guardians have for you. Open one to read the advice and pick a prepared answer.
+2. Letters that wait for your answer.
+3. Running work, grouped by project.
+
+<img src="docs/images/dashboard-guardian.png" alt="The page of one project. 1: what the Guardian says about the work now. 2: three running tasks with their accounts and times. 3: the milestone in work with its tasks." width="846">
+
+#### Follow your Guardian at work
+
+A project page tells you what is happening now, in plain words.
+
+1. The Guardian's own words about the work.
+2. What is being built and checked right now, and for how long.
+3. The milestone in work and its tasks.
+
+<img src="docs/images/dashboard-goals.png" alt="The Goals page. 1: four goals, one in work, one paused and two planned. 2: the milestone in work with its tasks. 3: the two milestones that come next." width="846">
+
+#### Keep a plan you can read
+
+You tell your Guardian what you want to reach. It turns that into goals, milestones and tasks with you, and keeps them up to date.
+
+1. All goals of the project: in work, paused and planned.
+2. The milestone in work with its tasks.
+3. What comes next.
+
+<img src="docs/images/dashboard-artifacts.png" alt="The Artifacts page. 1: the list of artifacts, the pinned one first. 2: a drawing of a card payment, opened beside the list. 3: a link to the milestone that uses it." width="846">
+
+#### Find the drawings and reports
+
+What the team writes and draws for a project is kept together and opens in the page.
+
+1. The project's artifacts, with pinned ones first.
+2. A drawing, opened beside the list.
+3. The work it belongs to.
+
+<img src="docs/images/dashboard-limits.png" alt="The limits of three subscriptions. 1: a five-hour window that is running low, marked with an exclamation mark. 2: a weekly window with the time it resets. 3: a monthly allowance." width="846">
+
+#### Know how much room you have
+
+Your subscriptions stand side by side with what each has left.
+
+1. A window that is running low is marked.
+2. Each window says when it resets.
+3. A monthly allowance shows in the same way.
+
+<img src="docs/images/dashboard-phone.png" alt="The dashboard on two phones. 1: the questions that need you, on top of the first screen. 2: the Guardian's story on the project page." width="846">
+
+#### Look at it from your phone
+
+Make a token in Legion, paste it once in your phone's browser, and follow the work from there. A token with the answer right also lets you answer your Guardians. You give Legion an HTTPS address of your own for this.
+
+1. What needs you stays on top.
+2. The Guardian's story reads without side scrolling.
 
 ### Steer from your phone
 
@@ -143,7 +194,7 @@ These are things you can run into. Your flow may go differently from what you ex
 Legion grows with the way I work. Next on the road:
 
 - **More channels:** Slack next to Telegram and Microsoft Teams.
-- **More tools and models:** OpenCode and models that run on your own computer.
+- **More tools and models:** fuller support for Antigravity CLI, OpenCode and models that run on your own computer.
 
 ## Security
 
