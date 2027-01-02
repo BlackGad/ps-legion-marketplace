@@ -1353,7 +1353,7 @@ window.fetch = async path => new Response(JSON.stringify(
 <script>
 {
 const box = () => document.querySelector(".limit-cell .ab");
-const popup = () => document.querySelector(".pop .ab");
+const expanded = () => document.querySelector(".limits .ab[aria-expanded=true]");
 const verify = (ok, message) => { if (!ok) throw new Error(message); };
 const changed = check => new Promise(resolve => {
   if (check()) { resolve(); return; }
@@ -1370,31 +1370,26 @@ const changed = check => new Promise(resolve => {
     const next = () => document.querySelector(".limit-cell:last-child");
     const top = next().getBoundingClientRect().top;
     box().click();
-    verify(popup() === document.activeElement && next().getBoundingClientRect().top === top, "open focus or layout");
-    verify(popup().querySelector(".quota-close").textContent === "Close", "missing close control");
-    const list = popup().querySelector(".accs");
+    verify(expanded() === box() && box() === document.activeElement, "expanded subscription is not the focused box");
+    verify(document.querySelectorAll(".limit-cell:first-child .ab").length === 1, "duplicate subscription button");
+    verify(next().getBoundingClientRect().top === top, "neighbour moved");
+    const list = expanded().querySelector(".accs");
     verify(list.scrollHeight > list.clientHeight, "long list does not scroll");
     const kind = list.querySelector("em.container");
     verify(kind.getBoundingClientRect().height === parseFloat(getComputedStyle(kind).lineHeight), "kind wraps");
     list.scrollTop = 46;
-    const before = popup();
-    await changed(() => popup() !== before);
-    verify(popup() && popup() === document.activeElement, "refresh lost the popup or focus");
-    verify(popup().querySelector(".accs").scrollTop === 46, "refresh lost the list scroll");
-    popup().click();
-    verify(!popup() && box() === document.activeElement, "second click did not close and refocus");
+    const before = expanded();
+    await changed(() => expanded() !== before);
+    verify(expanded() && expanded() === document.activeElement, "refresh lost the open box or focus");
+    verify(expanded().querySelector(".accs").scrollTop === 46, "refresh lost the list scroll");
+    box().click();
+    verify(!expanded() && box() === document.activeElement, "second click did not close and refocus");
     box().click();
     document.querySelector("main h1").click();
-    verify(!popup() && box() === document.activeElement, "outside click did not close and refocus");
-    const main = document.querySelector("main");
-    const bottom = main.getBoundingClientRect().bottom;
-    document.querySelector(".limits-place").style.marginTop = (bottom - box().getBoundingClientRect().bottom - 10) + "px";
-    box().click();
-    const clipped = popup().getBoundingClientRect().bottom - bottom;
-    verify(clipped < 1, "popup clipped by " + clipped + "px");
-    popup().click();
-    document.querySelector("h2 [data-id='limits']").click();
-    verify(document.querySelector("dialog").open && document.querySelector("#details .accs em.container"), "Limits panel lost the account kinds");
+    verify(expanded() === box(), "outside click closed the box");
+    verify(!document.querySelector(".limits h2 button"), "Limits heading opens a separate page");
+    next().querySelector("button").click();
+    verify(expanded() === next().querySelector("button") && !box().matches("[aria-expanded=true]"), "another box did not close the first");
     document.body.dataset.result = "passed";
   } catch (error) {
     document.body.dataset.result = error.message;

@@ -21,22 +21,6 @@ function runSign(kind) {
   return sign;
 }
 
-function workCard(parent, item) {
-  const {label, color, kindNote, kindColor, note, noteColor, age, runKind} = display[item.uid];
-  const line = split(parent, itemTitle(item), label, color, true);
-  if (runKind) line.firstChild.prepend(runSign(runKind));
-  if (item.intent) element("span", parent, item.intent, "reason");
-  if (note) element("div", parent, note, noteColor || "reason");
-  const meta = element("span", parent, null, "meta");
-  if (kindNote) {
-    element("span", meta, kindNote, kindColor);
-    meta.append(" · ");
-  }
-  element("i", meta, guardian(item.guardian), "guardian");
-  if (item.account) meta.append((meta.childNodes.length ? " · " : "") + item.account);
-  if (age) meta.append(" · " + age);
-}
-
 function accountName(parent, name, color) {
   if (color) {
     const dot = element("i", parent);
@@ -430,16 +414,6 @@ function overviewNeedsWidget(parent, group) {
   }
 }
 
-function accountWorkPanel(account, items) {
-  title("Account", account);
-  for (const p of [...data.projects, null]) {
-    const group = items.filter(item => inProject(item, p));
-    if (!group.length) continue;
-    element("div", details, p?.name || "No project", "label project");
-    for (const item of group) workCard(element("div", details, null, "tile"), item);
-  }
-}
-
 function openWorkPage(id, place) {
   const shelf = place.slice(0, place.lastIndexOf("/"));
   const overviewKind = id.startsWith("goal:") ? "Goal" : "Milestone";
@@ -642,32 +616,13 @@ function lowestLimit(subscriptions = []) {
   return [lowest.name + " " + lowest.text + (warning ? " !" : ""), lowest.role];
 }
 
-function limitsPanel() {
-  title("Limits", "What is left on each subscription");
-  const limits = element("div", details, null, "limits");
-  element("small", limits, quotaStatus(), "quota-status");
-  for (const subscription of quota?.subscriptions || []) quotaBlock(element("div", limits, null, "ab"), subscription, true);
-}
-
-let openQuota = null;
-function toggleQuota(id) {
-  const focus = id || openQuota;
-  openQuota = openQuota === id ? null : id;
-  drawLimits(view.querySelector(".limits-place"), 0);
-  const button = find(focus);
-  button?.focus({preventScroll:true});
-  if (openQuota) button?.scrollIntoView({block:"nearest", inline:"nearest"});
-}
-
-document.addEventListener("click", event => {
-  if (!folded && openQuota && !event.target.closest(".limit-cell")) toggleQuota(null);
-}, true);
-
-function drawLimits(place, accountsScroll = place.querySelector(".pop .accs")?.scrollTop ?? 0) {
+function drawLimits(place, scroll = place.querySelector(".ab[aria-expanded=true] .accs")?.scrollTop ?? 0) {
   const top = main.scrollTop;
   const focused = place.contains(document.activeElement) && document.activeElement.dataset.id;
   const subscriptions = quota?.subscriptions;
-  if (subscriptions && !subscriptions.some(item => "quota:" + item.key === openQuota)) openQuota = null;
+  if (subscriptions && !subscriptions.some(item => "quota:" + item.key === inlineItems.get("all|limits"))) {
+    inlineItems.delete("all|limits");
+  }
   place.replaceChildren();
   place.hidden = subscriptions?.length === 0 && !quotaFailed;
   if (place.hidden) {
@@ -676,60 +631,48 @@ function drawLimits(place, accountsScroll = place.querySelector(".pop .accs")?.s
   }
   const fold = folding(place, "limits", "Limits", ...lowestLimit(subscriptions ?? []));
   const card = element("section", fold, null, "limits");
-  const heading = element("h2", card);
-  opener(heading, "limits", "Limits");
-  element("span", fold === place ? heading : card, quotaStatus(), "quiet quota-status");
+  const heading = folded ? element("h2", card, "Limits") : sectionHeading(card, "Limits");
+  element("span", folded ? card : heading, quotaStatus(), "quiet quota-status");
   const boxes = element("div", card, null, "lims");
+  let opened;
   for (const subscription of subscriptions || []) {
     const cell = element("div", boxes, null, "limit-cell");
-    const id = "quota:" + subscription.key;
-    const closed = button(cell, id, null, () => toggleQuota(id), "ab");
-    if (folded) {
-      inPlace(closed, "limits", expanded => quotaBlock(closed, subscription, expanded));
-      continue;
+    const box = button(cell, "quota:" + subscription.key, null, null, "ab");
+    inPlace(box, "limits", expanded => {
+      quotaBlock(box, subscription, folded && expanded);
+      if (expanded) opened = {box, cell, subscription};
+    });
+  }
+  if (opened) {
+    const {box, cell, subscription} = opened;
+    if (!folded) {
+      // Keep the closed box's space in the grid when the same button grows over it.
+      cell.style.minHeight = box.getBoundingClientRect().height + "px";
+      cell.classList.add("on");
+      box.replaceChildren();
+      quotaBlock(box, subscription, true);
     }
-    closed.setAttribute("aria-expanded", "false");
-    quotaBlock(closed, subscription, false);
-    if (openQuota === id) {
-      delete closed.dataset.id;
-      const opened = button(element("div", cell, null, "pop"), id, null, () => toggleQuota(id), "ab");
-      opened.setAttribute("aria-expanded", "true");
-      quotaBlock(opened, subscription, true);
-      element("span", opened.querySelector(".an"), "Close", "quota-close");
-      opened.querySelector(".accs").scrollTop = accountsScroll;
-    }
+    box.querySelector(".accs").scrollTop = scroll;
   }
   if (focused) restoreFocus(find(focused));
   if (folded) main.scrollTop = top;
 }
 
-function runsOn(parent, accounts) {
-  if (!accounts?.length) return;
-  const own = element("small", parent, "runs on ", "window-account");
-  for (const [index, account] of accounts.entries()) {
-    if (index) own.append(" · ");
-    accountName(element("span", own), account.name, account.color);
-  }
-}
-
 function accountsAtWork(parent, groups, focused = false) {
   const workers = new Set(groups.flatMap(group => (group.workers || []).map(account => account.tool + ":" + account.name)));
   const section = element("section", folding(parent, "accounts", "Accounts at work", known ? workers.size || (focused && groups[0]?.own?.length) || "quiet" : "?", "muted"));
-  element("h2", section, "Accounts at work");
+  sectionHeading(section, "Accounts at work");
   for (const group of groups) {
     const card = element("div", section, null, "at");
     const person = data.guardians.find(g => g.id === group.guardian);
-    if (!focused) {
-      element("b", card, person ? groupName(person) : group.guardian);
-      if (!folded) runsOn(card, group.own);
-    }
-    if (focused || folded) for (const account of group.own || []) {
+    if (!focused || !folded) element("b", card, person ? groupName(person) : group.guardian, folded ? undefined : "guardian");
+    for (const account of group.own || []) {
       const row = element("div", card, null, "at-own");
       accountName(element("span", row), account.name, account.color);
       element("span", row, "overseer", "pill guardian");
     }
     for (const account of group.workers || []) {
-      const row = opener(card, "account:" + group.guardian + ":" + account.tool + ":" + account.name, null, undefined, "at-row");
+      const row = element("div", card, null, "at-row");
       accountName(element("span", row), account.name, account.color);
       element("span", row, account.count);
     }
@@ -744,7 +687,6 @@ function allWork(accountsScroll) {
   overviewNeedsWidget(view, null);
   workProblems();
   if (folded && (!data.letters || data.letters.length)) inboxSection(view);
-  const limits = element("div", view, null, "limits-place");
   const {left, right} = columns();
   if (!folded && (!data.letters || data.letters.length)) inboxSection(left);
   const now = nowSection(left, overview?.now);
@@ -755,8 +697,7 @@ function allWork(accountsScroll) {
   const groups = by === "project" ? [...data.projects, ...data.guardians] : [...data.guardians, ...data.projects];
   const quiet = groups.filter(group => quietIds.includes(groupId(group))).map(groupName);
   if (known && quiet.length) element("div", accountSection, "Quiet · " + quiet.join(", "), "rest");
-  if (folded) view.append(limits);
-  drawLimits(limits, accountsScroll);
+  drawLimits(element("div", view, null, "limits-place"), accountsScroll);
 }
 
 function workProblems() {
@@ -780,7 +721,7 @@ function draw(keepInlinePosition = false) {
   const previousFilters = folded ? view.querySelector(".list-filters") : null;
   const filterScroll = previousFilters?.scrollLeft ?? 0;
   const previousFilter = previousFilters?.querySelector('[aria-pressed="true"]')?.dataset.id;
-  const accountsScroll = view.querySelector(".limits-place")?.querySelector(".pop .accs")?.scrollTop ?? 0;
+  const accountsScroll = view.querySelector(".limits-place")?.querySelector(".ab[aria-expanded=true] .accs")?.scrollTop ?? 0;
   const fileLayout = previousPreview && activeFile?.scroller === previousPreview ? previousPreview.parentElement : null;
   previewScroll = previousPreview?.scrollTop ?? previewScroll;
   if (folded !== narrow()) {

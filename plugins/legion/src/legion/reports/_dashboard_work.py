@@ -174,9 +174,6 @@ def browser_work(data: Dashboard) -> dict[str, JsonValue]:
             "lateBy": duration(run, data.read_at) - run.expected_minutes if run.state == "overdue" and run.expected_minutes else None,
             "accountColor": cells.account(run).tool_color,
         }
-        if not _kind_in_state(run):
-            kind = _KINDS[run.kind]
-            labels.update(kindNote=kind.text, kindColor=kind.role)
         label, milestone = _task_detail(data, run.task_key, projects.get(run.project) if run.project else None)
         if run.task_key:
             labels["taskLabel"] = label.text
@@ -190,12 +187,9 @@ def browser_work(data: Dashboard) -> dict[str, JsonValue]:
     for guardian in data.guardians:
         for chat in guardian.conversations:
             value = chat_state(chat, data.read_at)
-            note = cells.note(chat)
             fields: dict[str, JsonValue] = {
                 "label": value.text,
                 "color": "done" if value.role == "recent" else value.role,
-                "note": plain_label(note) if note else "",
-                "noteColor": note.role if note else None,
                 "age": cells.chat_age(chat),
                 "storyLine": cells.story_line(chat),
                 "accountColor": cells.account(chat).tool_color,

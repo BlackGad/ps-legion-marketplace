@@ -260,24 +260,15 @@ function title(label, text) {
 // Undefined means the reading cannot settle this address yet. Null means it is gone.
 function detailFor(address) {
   const {id} = address;
-  const splitAt = id.indexOf(":");
-  const kind = splitAt < 0 ? id : id.slice(0, splitAt), key = id.slice(splitAt + 1);
-  const group = currentOwner();
+  const kind = id.split(":")[0];
   if (kind === "letter") return address.letter ? () => letterPanel(address) : null;
-  if (kind === "account") {
-    const [guardianId, tool, ...name] = key.split(":");
-    const account = name.join(":");
-    const runs = work.filter(item => !item.session && active(item) && item.guardian === guardianId && item.tool === tool && item.account === account);
-    return runs.length ? () => accountWorkPanel(account, runs) : known ? null : undefined;
-  }
-  if (kind === "limits") return quotaFailed ? undefined : quota?.subscriptions?.length === 0 ? null : limitsPanel;
   if (!projectView) return;
   return workDetail(id) || (projectView.goals_page.read_failed ? undefined : null);
 }
 
 function missingItemNotice(address) {
   const kind = address.id.split(":")[0];
-  const names = {backlog:"backlog item", goal:"goal", milestone:"milestone", task:"task", run:"run", chat:"conversation", letter:"letter", need:"request", account:"account", file:"file"};
+  const names = {backlog:"backlog item", goal:"goal", milestone:"milestone", task:"task", run:"run", chat:"conversation", letter:"letter", need:"request", file:"file"};
   const name = address.title ? '"' + address.title + '"' : "This " + (names[kind] || "item");
   if (kind === "backlog") return name + " is no longer in the Backlog. Look for it in Goals or History.";
   if (["goal", "milestone", "task"].includes(kind)) return name + " is no longer in Goals. Look for it in History.";

@@ -295,7 +295,7 @@ In browser text previews, fenced Mermaid blocks and `.mmd` and `.mermaid` files 
 
 Open a task to see its number and milestone name. Open a small request to see its number.
 
-In the browser, All work shows Limits below the counts when accounts are configured. Each quota bar shows a live countdown and the local reset time underneath, or `not started` when there is no reset time. Click a subscription box to see every local, container or remote account sharing it. On a phone, tap the open box again to close it. On a wide screen, click the open box marked **Close** or click outside it. Open the Limits heading for details in the side panel. Paid appears on one line when there is a percentage or amount left. Limits refresh every five minutes while the tab is visible.
+In the browser, All work shows Limits below Now and Accounts at work when accounts are configured. Each quota bar shows a live countdown and the local reset time underneath, or `not started` when there is no reset time. Click a subscription box to see every local, container or remote account sharing it. Press the open box again to close it. On a wide screen the open box covers its neighbours. Paid appears on one line when there is a percentage or amount left. Limits refresh every five minutes while the tab is visible.
 
 The dashboard, Status, Limits and the lists fit the terminal width. Set `--width <columns>` after the verb. Set `NO_COLOR` or pass `--no-color` for plain text. JSON keeps original paths and values. [Console output](design/console.md)
 
