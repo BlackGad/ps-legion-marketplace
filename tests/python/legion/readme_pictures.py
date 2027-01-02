@@ -395,7 +395,7 @@ def sessions(place: DashboardHome, shop: Path, blog: Path, other_process: int) -
     place.run("login", "river", shop, "Check the login fix", check, account="claude-a", tool="claude", mode="review", kind="check", minutes=4, launch_id=payment.launch_id)
     place.run("archive", "stone", blog, "Build the archive page", "Readers find old articles.", minutes=21, expected=40, launch_id=archive.launch_id)
     place.letter(shop, "Can I get an invoice for my company?")
-    place.letters[0] = place.letters[0].model_copy(update={"source_name": "Site form", "source": None, "saved_at": now - 7200})
+    place.letters[0] = place.letters[0].model_copy(update={"source_name": "Site form", "source": None, "saved_at": now - 7200, "reason": "Waiting 2 hours"})
 
 
 def limits() -> list[BrowserSubscription]:

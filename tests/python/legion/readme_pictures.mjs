@@ -157,7 +157,7 @@ async function artifacts() {
   await calm(".list-preview{max-height:none} .list-view:has(.list-preview){grid-template-columns:minmax(0,7fr) minmax(0,8fr); gap:40px} "
     + ".pack-row .it{grid-template-columns:18px minmax(0,1fr) 136px}");
   const clip = await run(region, "#view header", ".svg-image", 18, 30);
-  await picture("artifacts", clip, [[1, "left", [".list-rows .pack-row"]], [2, "left", [".file-content .svg-image"]], [3, "right", ["[data-id^='artifact-user:']"], 3]], 6);
+  await picture("artifacts", clip, [[1, "left", [".list-rows .pack-row", ".list-rows .pack-row .it"]], [2, "left", [".file-content .svg-image"]], [3, "right", ["[data-id^='artifact-user:']"], 3]], 6);
 }
 
 async function limits() {
@@ -175,20 +175,16 @@ async function limits() {
 // Two pages at a phone's width, then both inside plain phone frames.
 async function phone() {
   const screens = [];
-  for (const [page, marks] of [["", [[1, "left", [".fold.need"]]]], ["project:" + job.project, [[2, "right", [".window-story"]]]]]) {
+  for (const [page, marks] of [["", [[1, "left", [".fold.need"]]]], ["project:" + job.project, [[2, "right", [".fold:has([data-id='fold:milestone'])", ".fold:has([data-id='fold:goals'])"]]]]]) {
     await open(390, 740, {mobile:true});
     await wait("!!document.querySelector('#view .fold')");
-    if (page) await choose(page);
-    // The picture shows "Needs you" open on the first screen and "Now" open on the second.
-    await run(shown => {
-      for (const fold of document.querySelectorAll("#view details.fold")) {
-        fold.open = fold.querySelector("summary").dataset.id === shown;
-      }
-      document.activeElement.blur();
-    }, page ? "fold:now" : "fold:needs-you");
-    if (page) await wait("!!document.querySelector('.window-story')?.checkVisibility()");
-    // wait-ok: the folds close before the page is measured.
-    await delay(500);
+    if (page) {
+      await choose(page);
+      await wait("!!document.querySelector(\"[data-id='fold:milestone']\") && !!document.querySelector(\"[data-id='fold:goals']\")");
+    }
+    await run(() => document.activeElement.blur());
+    // wait-ok: settle layout after focus clears before measuring.
+    await delay(300);
     const found = await run(find, marks);
     const {data} = await send("Page.captureScreenshot", {format:"png"});
     screens.push({data, found});
@@ -218,7 +214,7 @@ async function letters() {
   await wait("!!document.querySelector(\"[data-id='letter:" + job.letter + "']\")");
   await run(id => document.querySelector(`[data-id='letter:${id}']`).click(), job.letter);
   await wait("!!document.querySelector('.letter-acts .act-delete') && !!document.querySelector('.file-button')");
-  await calm(".list-preview{max-height:none} .list-view:has(.list-preview){grid-template-columns:minmax(0,7fr) minmax(0,8fr); gap:40px}");
+  await calm(".list-preview{max-height:none} .list-view:has(.list-preview){grid-template-columns:minmax(0,7fr) minmax(0,8fr); gap:40px} #view .letter-acts [data-id^='keep:']{margin-bottom:14px}");
   const clip = await run(region, "#view header", ".list-rows, .list-preview", 18, 30);
   await picture("letters", clip, [
     [1, "left", [".list-rows .it"], 6],
@@ -265,10 +261,10 @@ async function history() {
 }
 
 async function guardianPage() {
-  await open(WIDE, 1400);
+  await open(WIDE, 1600);
   await choose("guardian:river");
   await wait("!!document.querySelector('.windows .window-story') && !!document.querySelector('.guardian-now .now-inline') && !!document.querySelector('.at')");
-  await calm("#view .ask, " + LETTERS + "{display:none}");
+  await calm();
   const clip = await run(region, "#view header", ".guardian-now .now-inline, .at", 18, 28);
   await picture("guardian-page", clip, [
     [1, "left", [".windows .window-story"], 6],

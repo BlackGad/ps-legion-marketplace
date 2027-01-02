@@ -139,10 +139,10 @@ For a tour of every page, see the [dashboard guide](docs/dashboard.md).
 
 Optional: open the dashboard in your phone's browser, chat with a Guardian, or both. Your computer stays on with Legion running.
 
-<img src="docs/images/dashboard-phone.png" alt="The dashboard on two phones. 1: the questions that need you, on top of the first screen. 2: the Guardian's story on the project page." width="846">
+<img src="docs/images/dashboard-phone.png" alt="The dashboard on two phones. 1: the questions that need you, on top of All work. 2: the milestones and goals in work on the project page." width="846">
 
 1. What needs you stays on top.
-2. The Guardian's story reads without side scrolling.
+2. The plan in work reads without side scrolling.
 
 #### Open the dashboard on your phone
 

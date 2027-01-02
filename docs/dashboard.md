@@ -6,7 +6,11 @@ The dashboard gives you one calm place in your browser to see what your Guardian
 legion dashboard
 ```
 
-The left menu lists **All work**, **Letters**, each **Project** with its pages, and each **Guardian** with its pages. This tour follows the menu from top to bottom and ends on a phone. For port, token, keyboard and browser options, see [the dashboard reference](reference.md#read-status-before-making-changes).
+The left menu lists **All work**, **Letters**, each **Project** with its pages, and each **Guardian** with its pages. This tour follows the menu from top to bottom and ends on a phone. For tokens and browser options, see [Check that Legion works](reference.md#check-that-legion-works); for port and proxy setup, see [Open the dashboard on another device](reference.md#open-the-dashboard-on-another-device).
+
+A **Guardian** is your long-running coordinator for one or more projects (labelled **overseer** in Accounts at work), and each open chat with it is a **window**. A **member** is a short-lived worker a Guardian starts to build or review one task.
+
+On another device, a read-only token can browse every page and open saved artifacts; sending prepared answers, saving, giving, putting back or deleting letters, and pinning artifacts require a token with the **answer** right.
 
 ## All work
 
@@ -18,7 +22,7 @@ All work is the landing page. It gathers what needs a decision, new letters, run
 2. **Inbox** lists letters waiting for you, with a link to **All letters** below it.
 3. **Now** groups running Guardians and members by project. Choose **Open \<project\>** to jump straight into that project's overview.
 
-Beside them, **Accounts at work** shows which accounts each Guardian and its members are using, with quiet Guardians listed underneath.
+Beside them, **Accounts at work** shows which accounts each Guardian (labelled **overseer**) and its members are using, with quiet projects and Guardians listed underneath.
 
 At the bottom of All work, **Limits** shows how much of each subscription's allowance is left when accounts are configured. Click a subscription box to see every account sharing it.
 
@@ -36,8 +40,8 @@ Letters holds messages arriving from outside forms, channels and other Guardians
 
 1. Pick a letter in the list to open it beside the list.
 2. Read the message and open or download any attached files.
-3. **Save as artifact** copies the letter and its files into the project (or Guardian) so they stay after the letter expires or is deleted. Once saved, the button turns into **Open the artifact**.
-4. On the Legion computer or with an answer token, you can give the letter to a Guardian, put an in-work letter back in the queue, or delete it permanently.
+3. **Save as artifact** copies the letter and its files into the project (or Guardian) so they stay after the letter expires or is deleted. Once saved, the button turns into **Open the artifact** (which a read-only token can also use).
+4. You can also give the letter to a Guardian, put an in-work letter back in the queue, or delete it permanently.
 
 ## Projects
 
@@ -45,23 +49,23 @@ Open a project in the left menu to reach its six pages: **Overview**, **Goals**,
 
 ### Overview
 
-The project overview focuses on what is happening in one project right now. Any Needs you items or Inbox letters for that project appear at the top.
+The project overview focuses on what is happening in one project right now. **Needs you** appears at the top; any **Inbox** letters for the project sit below **Now**.
 
 <img src="images/dashboard-guardian.png" alt="The Overview page of one project. 1: what the Guardian says about the work now. 2: three running tasks with their accounts and times. 3: the milestone in work with its tasks." width="846">
 
 1. The Guardian's current story for the project, in plain words.
 2. Members currently building or checking work, with the account and elapsed time for each.
-3. Active milestones and their tasks, with a link to the goal they belong to.
+3. **Milestones in work** and their tasks, with **Goals in work** below them.
 
 ### Goals
 
-Goals shows the project's plan as goals, milestones and tasks. Filter the list by **All**, **In work**, **Paused**, or **Planned**.
+Goals shows the project's plan as goals, milestones and tasks, along with any milestones **Without a goal**. Filter the list by **All**, **In work**, **Paused**, or **Planned**.
 
 <img src="images/dashboard-goals.png" alt="The Goals page. 1: four goals, one in work, one paused and two planned. 2: the milestone in work with its tasks. 3: the two milestones that come next." width="846">
 
 1. Pick a goal on the left to open its plan on the right.
-2. Open a milestone to see its tasks, their status and any linked artifacts. One milestone opens at a time.
-3. Planned milestones stay visible below so you can see what comes next.
+2. Open a milestone to see its tasks, their status and its closing steps. One milestone opens at a time.
+3. Planned milestones stay visible below, and any linked artifacts appear at the foot of the goal.
 
 ### Backlog
 
@@ -85,13 +89,13 @@ Documents lets you read the committed files in the project's `docs/` folder dire
 
 ### Artifacts
 
-Artifacts holds drawings, reports, comparisons and other packs your Guardians save for you. Search by name or `#tag`, or filter by **Pinned** and tags.
+Artifacts holds drawings, reports, comparisons and other files your Guardians save for you. Search by name or `#tag`, or filter by **Pinned** and tags.
 
 <img src="images/dashboard-artifacts.png" alt="The Artifacts page. 1: the list of artifacts, the pinned one first. 2: a drawing of a card payment, opened beside the list. 3: a link to the milestone that uses it." width="846">
 
-1. Pick an artifact pack on the left; pinned packs appear first.
+1. Pick an artifact on the left; press the star beside a row to pin it so it stays at the top.
 2. Inspect drawings, formatted notes or data files beside the list, expand them to a larger view, or download them.
-3. Jump straight to the goal, milestone, task or backlog item that uses the pack.
+3. Jump straight to the goal, milestone, task or backlog item that uses the artifact.
 
 Each Guardian also has an **Artifacts** page under **Guardians** in the menu. It works in the same way for files saved with that Guardian rather than one project.
 
@@ -102,7 +106,7 @@ History records finished and removed goals, milestones, tasks and backlog items 
 <img src="images/dashboard-history.png" alt="The History page. 1: filters for Today, Yesterday, Week, All and Custom range. 2: closed items grouped by day. 3: the opened milestone with its result, your words, tasks and linked artifacts." width="846">
 
 1. Filter by **Today**, **Yesterday**, **Week**, **All**, or a **Custom range**.
-2. Entries are grouped by finish day (or filing day when the finish time is unknown).
+2. Entries are grouped by day.
 3. Open an entry to read its result or removal reason, your original words, the tasks inside it, and any artifacts it left behind.
 
 ## Guardians
@@ -111,7 +115,7 @@ Open a Guardian in the left menu to see its **Overview** and its **Artifacts** (
 
 ### Overview
 
-The Guardian overview shows everything one Guardian is handling across its open windows and projects.
+The Guardian overview shows everything one Guardian is handling across its open windows and projects. Any **Needs you** items and **Inbox** letters for that Guardian appear above its windows.
 
 <img src="images/dashboard-guardian-page.png" alt="The Overview page of one Guardian. 1: open Guardian windows and their stories. 2: running members with a link to open the project. 3: accounts at work for this Guardian." width="846">
 
@@ -121,11 +125,11 @@ The Guardian overview shows everything one Guardian is handling across its open 
 
 ## On your phone
 
-The dashboard adapts to a phone screen without losing any page. The left menu folds behind the top-left button, and the count of Needs you items stays visible in the top-right corner.
+The dashboard adapts to a phone screen without losing any page. The left menu folds behind the top-left button, and on overview pages the count of Needs you items stays visible in the top-right corner (list pages show their item count instead).
 
-<img src="images/dashboard-phone.png" alt="The dashboard on two phones. 1: the questions that need you, on top of the first screen. 2: the Guardian's story on the project page." width="846">
+<img src="images/dashboard-phone.png" alt="The dashboard on two phones. 1: the questions that need you, on top of All work. 2: Milestones in work and Goals in work on the project page." width="846">
 
-1. On **All work**, **Needs you** opens first while Inbox, Now, Accounts at work and Limits fold into rows you tap to open.
-2. On a project or Guardian page, **Now** opens first with a **Read more** toggle for longer stories. Opening a list item fills the screen with a back button to return to the list.
+1. On **All work**, **Needs you** and **Now** open first while Inbox, Accounts at work and Limits fold into rows you tap to open.
+2. On a project page, **Needs you**, **Milestones in work** and **Goals in work** open first while **Now** and **Inbox** fold (on a Guardian page, **Needs you**, **Windows** and **Now** open first). Opening a list item fills the screen with a back button to return to the list.
 
 To reach the dashboard from a phone or another device over HTTPS, see [Open the dashboard on another device](reference.md#open-the-dashboard-on-another-device).
