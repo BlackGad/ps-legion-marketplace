@@ -25,7 +25,7 @@ from legion.services.accounts._profile import Profile, account_profile
 from legion.services.dispatch._security import SecurityError, container_folder
 from legion.services.lifecycle import _plugins, _targets
 from legion.services.lifecycle._catalog import catalog_tool, load_catalog
-from legion.services.lifecycle._cli_step import cli_step
+from legion.services.lifecycle._cli_step import can_offer_install, cli_step
 from legion.services.lifecycle._errors import ERRORS, LifecycleError
 from legion.services.lifecycle._knowledge import KnowledgePlanner
 from legion.services.workers import _container
@@ -47,7 +47,8 @@ class AccountProfilePlanner:
         name = container_name(agent.worker)
         container_location = f"in container environment {name}" if name is not None else "in a local container"
         where = container_location if is_container else "on this machine"
-        changes.notices.append(f"Add {self._tool.id.capitalize()} account {agent.id} {where}.")
+        label = self._tool.title if self._tool.plugin is None else self._tool.id.capitalize()
+        changes.notices.append(f"Add {label} account {agent.id} {where}.")
         file = settings_path(home)
         location = where if file.is_file() else f"{where} in {file}"
 
@@ -82,7 +83,10 @@ class AccountProfilePlanner:
         home, agent, folder, existing, settings = self._home, self._agent, self._folder, self._existing, self._settings
         record = partial(self._record_account, self._prepare_local)
         if self._tool.plugin is None:
-            _launchers.target(agent, self._tool, home)
+            if agent.command is None and _launchers.stock_command(self._tool) is None and can_offer_install(self._tool):
+                self._changes.steps.append(cli_step(home, self._tool))
+            else:
+                _launchers.target(agent, self._tool, home)
         if not self._tool.has_profile_folder:
             if existing is None:
                 self._changes.notices.append(

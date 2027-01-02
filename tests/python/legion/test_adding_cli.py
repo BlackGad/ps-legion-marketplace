@@ -1088,6 +1088,65 @@ def test_config_argument_requires_one_folder_and_no_variable(shared_signin_tool:
         ToolDescriptor.model_validate(data)
 
 
+@pytest.mark.parametrize(
+    ("scenario", "platform"),
+    [("accept", "linux"), ("decline", "linux"), ("fail", "linux"), ("manual", "linux"), ("accept", "windows"), ("fail", "windows"), ("check fails", "windows"), ("manual", "windows")],
+)
+def test_account_add_offers_install_without_plugin(shared_signin_tool: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, scenario: str, platform: str) -> None:
+    data = json.loads(shared_signin_tool.read_bytes())
+    del data["configEnv"], data["plugin"]
+    data["configArgument"] = "--profile={folder}"
+    recipe = ["quill-installer", "--install"]
+    data["install"]["linux"]["commands"] = [] if scenario == "manual" else [recipe]
+    bin_dir = tmp_path / "bin"
+    if platform == "windows" and scenario != "manual":
+        script = {"kind": "script", "url": "https://fixture.test/install.ps1"}
+        data["install"]["windows"] = {"wingetId": "Example.Quill", "portableCommand": "quill.exe", "download": {"msi": script, "zip": script}}
+        recipe = _tool_install.winget_command("Example.Quill")
+        write_shim(bin_dir, "winget", tmp_path / "unused.py")
+    shared_signin_tool.write_text(json.dumps(data), encoding="utf-8")
+    monkeypatch.setattr(_tool_install, "current_platform", lambda: platform)
+    monkeypatch.setenv("PATH", str(bin_dir))
+    commands = []
+
+    def install(_installer: _tool_install.ToolInstaller, command: list[str], *, interactive: bool = True) -> int:
+        assert command == recipe
+        assert interactive == (platform != "windows")
+        commands.append(command)
+        if scenario == "fail":
+            return 1
+        write_shim(bin_dir, "quill", tmp_path / "unused.py")
+        return 0
+
+    check = Mock(return_value=RunResult(exit_code=int(scenario == "check fails"), output="Quill 1.2.3", error="", timed_out=False))
+    monkeypatch.setattr(_tool_install.ToolInstaller, "execute", install)
+    monkeypatch.setattr(_tool_install, "run_command", check)
+    folder = tmp_path / ".legion/agents/quill-a"
+    args = ["--home", str(tmp_path), "account", "add", "quill", "quill-a"]
+    result = CliRunner().invoke(main, args, input="n\n" if scenario == "decline" else "y\n")
+    assert result.exit_code == int(scenario in {"fail", "check fails", "manual"}), result.output
+    assert len(commands) == int(scenario in {"accept", "fail", "check fails"})
+    assert check.call_count == int(scenario in {"accept", "check fails"})
+    if check.called:
+        assert check.call_args.args[1] == ["--version"]
+    assert folder.is_dir() == (scenario == "accept")
+    assert [agent.id for agent in _settings_io.load_or_empty(tmp_path).agents] == (["quill-a"] if scenario == "accept" else [])
+    if scenario == "manual":
+        assert data["install"]["hint"] in result.output
+        assert "Apply?" not in result.output
+    else:
+        assert result.output.index(f"Install quill ({' '.join(recipe)})") < result.output.index("Apply? [y/N]")
+    if scenario == "decline":
+        assert "Nothing changed. Run again with --yes to apply." in result.output
+    if scenario == "fail":
+        failure = "quill installation command exited 1" if platform == "linux" else "legion tool install --tool quill with the method above and --yes."
+        assert failure in result.output
+        assert "Retry:" in result.output
+    if scenario == "check fails":
+        assert "Repair the installation, then run this command again." in result.output
+    assert ("account signin quill-a" in result.output) == (scenario == "accept")
+
+
 @pytest.fixture
 def argument_tool(shared_signin_tool: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Agent:
     monkeypatch.setattr(_plugin, "PLUGIN_ROOT", shared_signin_tool.parents[2])

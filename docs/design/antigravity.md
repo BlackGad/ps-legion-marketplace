@@ -2,7 +2,7 @@
 
 This document says how Antigravity CLI (`agy`) does what Legion needs from a tool. The needs stand in [Tools, roles and accounts](tools.md) and [Tool roles, scripts and options](tool-roles.md). The skill is [legion-agy](../../plugins/legion/skills/legion-agy/).
 
-**Built** means the code does this. **Not built** is approved design. This page has only facts about `agy` and the values that its skill declares. What Legion does with a value is the same for every tool and stands in [Capabilities and what Legion does](tools.md#capabilities-and-what-legion-does). Today a local member works with the configuration of the owner's own `agy`, and the owner installs the tool by hand.
+**Built** means the code does this. **Not built** is approved design. This page has only facts about `agy` and the values that its skill declares. What Legion does with a value is the same for every tool and stands in [Capabilities and what Legion does](tools.md#capabilities-and-what-legion-does). A local member works with the configuration of the owner's own `agy`.
 
 ## Roles
 
@@ -24,12 +24,12 @@ These values describe [tool.json](../../plugins/legion/skills/legion-agy/tool.js
 | Sign-out | `"signoutArgs": ["logout"]` | [Another Google account](#another-google-account) |
 | Sign-in steps | `"signinHint": ["Sign in in the browser, if it opens.", "Choose a plan, if it asks.", "Answer its first questions.", "Type /quit to come back."]` | Legion supports the field. The Antigravity skill has yet to declare it. [First sign-in](#first-sign-in) |
 | Notice about a result | `OutputStream.notice` in `stream.py`, named by `OUTPUT_STREAM` in `limits.py` | [Honest results](#honest-results) |
-| Install | `install.windows` with `wingetId` `Google.AntigravityCLI` and Google's `install.ps1`; `install.macos` and `install.linux` with Google's `install.sh` | [Installing](#installing) |
+| Install | `install.windows` with `wingetId` `Google.AntigravityCLI` and Google's `install.ps1`. `install.macos` and `install.linux` use Google's `install.sh` | **Built.** [Installing](#installing) |
 | Sign | `"icon": "icon.svg"`, `"iconText": "◉"` | [The sign](#the-sign) |
 
 The sign-in check is **built**. After the local window closes, Legion uses `limits.py` to check whether Antigravity is signed in.
 
-Sign-out, the skill's sign-in steps, notices, install recipes and the sign are planned.
+Sign-out, the skill's sign-in steps, notices and the sign are planned.
 
 ## Own folder, shared sign-in
 
@@ -70,7 +70,7 @@ Version 1.6.7 on Windows with a personal account, with empty folders:
 
 ## Installing
 
-**Not built.** The recipes, each with the latest version:
+**Built.** The skill supplies these recipes for the latest version.
 
 | System | Recipe |
 | --- | --- |

@@ -1,6 +1,6 @@
 # Register one local account
 
-Check the [installed version](install.md). Preview `legion account add agy agy-a` with closed input. Show the owner the plan's notice about their MCP servers, plugins and settings and how Full access skips prompts. Apply the printed command after approval. Register only one account. It shares this login's history and quota across Legion homes.
+Preview `legion account add agy agy-a` with closed input. The plan offers the [installer](install.md) if needed. Show the owner the plan's notice about their MCP servers, plugins and settings and how Full access skips prompts. Apply the printed command after approval. Register only one account. It shares this login's history and quota across Legion homes.
 
 If the owner wants to use another account, show the choices from account add. The owner can keep the current sign-in or sign out inside Antigravity and run `legion account signin <id>` with the existing Legion account ID. This changes the sign-in in their own Antigravity too.
 
