@@ -289,10 +289,6 @@ Status shows the worker's version from the last deploy by this Legion home. An o
 
 Use `legion account list`, `legion guardian list` and `legion session list` for their rosters. Use `legion goals list` and `legion backlog list` for planned work. Choose **Dashboard** in the Legion menu or run `legion dashboard` to open the live view in your default browser. The menu stays open. Open a project to find Goals, Backlog, Documents, Artifacts and History. History groups finished and removed work by local finish day or uses the filing day when the finish time is unknown. Goals shows the milestones, tasks and closing steps. Needs you shows the requests that Guardians saved in their handoffs, such as questions and pull requests ready to merge. The Inbox box shows letters that need you. Choose an Inbox row or open **Letters** in the menu to see the text and files. Letters has filters for Needs you, Waiting and in work, and Finished. Open a line for the full question. Click its link to open it. Press a prepared answer in the browser row or its details. On another device, use a token with the answer right. The first answer goes to the Guardian who asked. For questions without buttons, answer in your Guardian's chat or in a channel that takes orders. Legion listens on this computer. Under a different host name, sign in with a dashboard token. Opening codes, view keys and artifact pinning use the service address. For recently closed runs, ask a Guardian to read the takeover brief.
 
-To open the dashboard on another device, first set a fixed port under Options → Service → Port. Automatic takes a new port at each start. Legion listens on this computer only, over HTTP. It does not provide the tunnel, the HTTPS address or its certificate. Point your own tunnel or proxy at the dashboard's port on this computer. Keep the address the browser asked for (the `Host` header) and use HTTPS. Open `/dashboard` there, paste a token and select **Sign in**. **Sign out** forgets the token in that tab. If you see "Run legion dashboard again." there, the `Host` header reached Legion as `127.0.0.1:<port>`: the tunnel rewrote it, or it forwards the same port number on the other device.
-
-To get the link in Telegram, save the address under Options → Service → Address for other devices and choose `/dashboard` from the bot menu. The link contains only the address and `/dashboard`. Paste your dashboard token on the sign-in page.
-
 In a wide browser window, open a goal and choose a milestone to see its tasks in the preview. One milestone opens at a time. A milestone or task link opens the right milestone, and refresh keeps the one you chose. Backlog rows show artifact counts below their dates. Goal and backlog previews link to their artifacts and show how many files each holds. In History, open an entry for its result or reason for removal, the outcome of the parts inside, and its artifacts.
 
 Guardian windows tell their story on the dashboard as work changes. Open a conversation to read the full story with its paragraph breaks. The story says where work is going, what is done, what happens now and what the Guardian is waiting for. Telling the story uses a few tokens.
@@ -308,6 +304,20 @@ Status, Limits and the lists fit the terminal width. Set `--width <columns>` aft
 For commands with `--json`, read `data` when `ok` is true. A failure exits 1 with the reason in `error.message`. Success can include `warnings`. Usage errors exit 2 with text on stderr. [JSON answer fields](../AI.md#cli)
 
 The browser page list starts at 240 pixels and remembers its width across reloads when browser storage is available. Drag its edge or focus the separator with Tab and press Left or Right. Double-click the separator to reset it. Press a project's or Guardian's name to show its pages, then choose a page. The menu shows one owner's pages at a time and marks the current owner and page. At 700 pixels and below, use the fixed bar to open the menu or tap a section heading to fold it. The signed-in device's token name and Sign out are at the end of the menu. The cyan number counts running work, and the amber number beside ◆ counts current Needs you requests.
+
+#### Open the dashboard on another device
+
+To open the dashboard on another device, first set a fixed port under Options → Service → Port. Automatic takes a new port at each start. Legion listens on this computer only, over HTTP. It does not provide the tunnel, the HTTPS address or its certificate. Point your own tunnel or proxy at the dashboard's port on this computer. Keep the address the browser asked for (the `Host` header) and use HTTPS. Open `/dashboard` there, paste a token and select **Sign in**. **Sign out** forgets the token in that tab. If you see "Run legion dashboard again." there, the `Host` header reached Legion as `127.0.0.1:<port>`: the tunnel rewrote it, or it forwards the same port number on the other device.
+
+Anyone who can reach your address sees the sign-in page. Reading projects, artifacts and letters takes a token that works. Keep a token out of links and chat.
+
+With your own proxy:
+
+- Forward only `/dashboard` and the paths below it.
+- Pass `Host`, `Origin` and `Authorization` unchanged. Answers and diagrams are refused when `Origin` does not match `Host`.
+- Legion takes a request whose `Host` is `127.0.0.1:<port>` as one from this computer. Forwarding the whole service that way also opens Swagger, ReDoc and `/openapi.json` without a key while their switches are on. They describe the API; the calls that read or change your data still need a key.
+
+To get the link in Telegram, save the address under Options → Service → Address for other devices and choose `/dashboard` from the bot menu. The link contains only the address and `/dashboard`. Paste your dashboard token on the sign-in page.
 
 ### Give the overseer a request
 
