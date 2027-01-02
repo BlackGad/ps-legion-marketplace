@@ -19,7 +19,7 @@ These values describe [tool.json](../../plugins/legion/skills/legion-agy/tool.js
 
 | Capability | Value | Status and design |
 | --- | --- | --- |
-| Folder by argument | `"configArgument": "--gemini_dir={folder}"` | **Not built.** [Own folder](#own-folder-shared-sign-in) |
+| Folder by argument | `"configArgument": "--gemini_dir={folder}"` | Legion supports the field. The Antigravity skill has yet to declare it. [Own folder](#own-folder-shared-sign-in) |
 | One sign-in for the computer | `"sharedSignin": true` | **Built.** [Shared sign-in](#own-folder-shared-sign-in) |
 | Sign-out | `"signoutArgs": ["logout"]` | [Another Google account](#another-google-account) |
 | Sign-in steps | `"signinHint": ["Sign in in the browser, if it opens.", "Choose a plan, if it asks.", "Answer its first questions.", "Type /quit to come back."]` | [First sign-in](#first-sign-in) |
@@ -33,7 +33,7 @@ Sign-out, sign-in steps, notices, install recipes and the sign are planned.
 
 ## Own folder, shared sign-in
 
-The account folder is **not built**. The one-account rule and its choices are **built**.
+Legion supports account folders given by an argument. Antigravity still uses its fixed profile until the skill declares the option. The one-account rule and its choices are **built**.
 
 ```mermaid
 flowchart LR

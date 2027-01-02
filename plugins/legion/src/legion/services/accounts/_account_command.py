@@ -61,13 +61,13 @@ class AccountCommand:
         return tool_environment(inherited, tool, clear=self.clear_env, empty_config=scratch) | self.set_env
 
 
-# The account's own program, or the tool's stock one; the config folder variable comes from the tool, Foundry from its recipe.
+# The account's own program, or the tool's stock one, with the tool's profile and any Foundry settings.
 def account_command(agent: Agent, home: Path, *, token_check: Callable[[], AzAccessToken] = check_token) -> AccountCommand:
     tool = get_tool(agent.tool)
     program, prefix = command_prefix(target(agent, tool, home))
     environment = {"LEGION_HOME": str(full_path(home))}
     if agent.provider is None:
-        folder = full_path(home_path(agent.config_dir, home))
-        return AccountCommand(program, prefix, tool.profile_environment(str(folder)) | environment, tool, home=home)
+        folder = str(full_path(home_path(agent.config_dir, home)))
+        return AccountCommand(program, [*prefix, *tool.profile_arguments(folder)], tool.profile_environment(folder) | environment, tool, home=home)
     variables, removed, file, notice = launch(agent, home, tool, token_check)
     return AccountCommand(program, prefix, variables | environment, tool, removed, file, notice, home)

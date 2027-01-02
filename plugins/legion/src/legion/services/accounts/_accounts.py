@@ -144,7 +144,7 @@ def profile_request(home: Path, settings: PersonalisationSettings, tool: str, ac
     descriptor = get_tool(tool)
     if shared_signin_account(settings, descriptor, wanted):
         raise AccountError("This place already has an account for this tool. Run the add command again to see your choices.")
-    if descriptor.config_env:
+    if descriptor.has_profile_folder:
         folder = new_folder(home, account)
     data = {"id": account, "tool": tool, "configDir": str(folder)}
     if worker is not None:
@@ -390,6 +390,6 @@ def rename(home: Path, account: str, new_id: str) -> list[str]:
             raise AccountError("remote accounts cannot be renamed yet; remove and add it again.")
         old.id = new_id
         _settings_io.save_locked(home, settings)
-    if not get_tool(old.tool).config_env:
+    if not get_tool(old.tool).has_profile_folder:
         return [f"Renamed {account} to {new_id}."]
     return [f"Config folder kept at {old.config_dir}; rename it yourself only if you want to."]

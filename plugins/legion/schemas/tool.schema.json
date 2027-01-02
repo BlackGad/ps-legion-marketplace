@@ -708,6 +708,11 @@
       "pattern": "^[A-Z_][A-Z0-9_]*$",
       "type": "string"
     },
+    "configArgument": {
+      "description": "One profile argument with {folder}, used in place of configEnv.",
+      "pattern": "^[^{}\\r\\n]*\\{folder\\}[^{}\\r\\n]*$",
+      "type": "string"
+    },
     "sharedSignin": {
       "default": false,
       "description": "One sign-in per operating system user, shared by the tool's programs.",

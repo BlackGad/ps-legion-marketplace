@@ -38,7 +38,7 @@ For tool operations read `skills/legion-<agent.tool>/SKILL.md`; stop if missing.
 
 ## Account setup
 
-Create a local account with `legion account add <tool>`. A tool with a profile variable gets a fresh folder at `~/.legion/agents/<id>`. Never read credentials or test sign-in. Only the owner logs in, using the printed `legion account signin <id>` command to open the tool with its selected or fixed profile. Use the matching tool's account guide for commands.
+Create a local account with `legion account add <tool>`. A tool with a profile variable or folder option gets a fresh folder at `~/.legion/agents/<id>`. Never read credentials or test sign-in. Only the owner logs in, using the printed `legion account signin <id>` command to open the tool with its selected or fixed profile. Use the matching tool's account guide for commands.
 
 A local account whose tool declares a plugin needs a registered marketplace and an enabled Legion plugin in its recorded config folder. Use [setup and approval](create.md) for missing CLIs, a missing registration or a disabled plugin. Use the update flow to change versions.
 

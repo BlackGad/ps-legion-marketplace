@@ -216,6 +216,8 @@ For Antigravity CLI 1.6.7 or later, install the CLI yourself, run `legion accoun
 
 For a local account with a plugin, setup installs the missing stock tool, prepares `~/.legion/agents/<id>`, and installs Legion and the optional knowledge plugin before login. It displays plugin commands and output. The printed `legion account signin <id>` command starts the tool with the account folder variable set.
 
+For a local member tool that declares [a folder option](design/tools.md#a-folder-given-by-an-argument), account setup creates a folder under `~/.legion/agents/<id>`. You can set a custom folder in the account's `configDir`. Sign-in, quota checks, tasks and `legion run` pass the selected folder to the tool.
+
 If CLI installation fails or needs a new terminal, retry the add when the tool is available. If the account exists but plugin installation failed, run `legion install`. Install also covers the command, PATH and whole-home repairs. Run `legion` and choose **New session** to select the account.
 
 ### Read and apply the install plan
