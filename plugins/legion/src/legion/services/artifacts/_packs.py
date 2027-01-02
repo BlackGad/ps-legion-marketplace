@@ -48,7 +48,7 @@ _GONE = "This project or Guardian is no longer here. Nothing was changed."
 _PLAIN_FILE = "This is not a plain file that Legion can read."
 _PRIVATE_SOURCE = "This file is in Legion's own folder. Only files from your own Guardian folder or from temp can be added."
 _LARGE_FILE = "This file is larger than 100 MiB. Keep it elsewhere and write in the artifact where it is."
-_BAD_NAME = 'This name cannot be used for a file. Use up to 100 characters without / \\ : * ? " < > |, without a dot or space at the start or end.'
+_BAD_NAME = 'This name cannot be used for a file. Use up to 100 characters without / \\ : * ? " < > | or invisible characters, without a dot or space at the start or end.'
 _TOO_DEEP = "A file can be at most three folders deep."
 _INDEX_NAME = "This name belongs to the artifact itself. Choose another one."
 _TAKEN = "The artifact already has a file with this name. Replace that file or choose another name."
@@ -100,9 +100,10 @@ def _write(target: Path, write: Callable[[IO[bytes]], object], *, verify: Callab
 
 
 def _check_part(name: str) -> None:
+    # Cf, Zl and Zp are invisible: with them "a\u202etxt.exe" is shown as "aexe.txt".
     if not (
         1 <= len(name) <= 100
-        and not any(unicodedata.category(char) in {"Cc", "Cs"} for char in name)
+        and not any(unicodedata.category(char) in {"Cc", "Cs", "Cf", "Zl", "Zp"} for char in name)
         and len(name.encode()) <= 200
         and not name.startswith((".", " "))
         and not name.endswith((".", " "))
