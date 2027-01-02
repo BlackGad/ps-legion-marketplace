@@ -680,10 +680,69 @@ def test_dashboard_projects_follow_the_same_chat_after_shortening_and_reopening(
         launch_path(place.home, launch.launch_id).unlink()
         continued = start_window(replace(launch, launch_id=uuid4().hex), "resume")
         assert projects(continued) == [blog, shop]
+        if tool != "copilot":
+            asyncio.run(read_context(stores, continued, str(blog), 1, None, None))
+            assert projects(continued) == [blog]
         # A missing saved chat can start a new tool thread in the same Legion conversation record.
         event["sessionId" if tool == "copilot" else "session_id"] = "fresh-thread"
         fresh = start_window(replace(continued, launch_id=uuid4().hex, thread="" if tool == "codex" else "fresh-thread"), "startup")
     assert projects(fresh) == []
+
+
+def test_the_first_project_read_after_compaction_replaces_saved_projects(place: DashboardHome) -> None:
+    place.guardian("River")
+    shop, blog, garden = place.project("shop"), place.project("blog"), place.project("garden")
+    launch = replace(place.launch("river", "Payment page"), thread="fixture-thread")
+    publish_launch(place.home, launch)
+    env = {"LEGION_HOME": str(place.home), "LEGION_LAUNCH_ID": launch.launch_id}
+    compact = {"hook_event_name": "SessionStart", "source": "compact", "session_id": launch.thread}
+
+    def shown() -> list[Path]:
+        return read(place).guardians[0].conversations[0].projects
+
+    asyncio.run(read_context(place.stores, launch, str(shop), 1, None, None))
+    for _ in range(2):
+        assert "start overseer" in mode_text(env, compact)
+    assert shown() == [shop]
+    asyncio.run(read_context(place.stores, launch, None, 1, None, None))
+    assert shown() == [shop]
+    asyncio.run(read_context(place.stores, launch, str(blog), 1, None, None))
+    assert shown() == [blog]
+    asyncio.run(read_context(place.stores, launch, str(garden), 1, None, None))
+    assert shown() == [blog, garden]
+
+
+def test_clear_starts_a_window_with_no_projects(place: DashboardHome) -> None:
+    place.guardian("River")
+    shop = place.project("shop")
+    launch = replace(place.launch("river", "Payment page"), thread="fixture-thread")
+    publish_launch(place.home, launch)
+    place.read_places(launch, shop)
+    env = {"LEGION_HOME": str(place.home), "LEGION_LAUNCH_ID": launch.launch_id}
+
+    assert "start overseer" in mode_text(env, {"hook_event_name": "SessionStart", "source": "clear", "session_id": "fresh-thread"})
+    assert read(place).guardians[0].conversations[0].projects == []
+
+
+def test_a_window_without_a_tool_thread_keeps_projects_only_for_its_launch(place: DashboardHome) -> None:
+    place.guardian("River")
+    launch = place.launch("river", "Payment page", place.project("shop"))
+    fresh = replace(launch, launch_id=uuid4().hex)
+    publish_launch(place.home, fresh)
+    write_guardian_registration(place.home, fresh.repo, pid=os.getpid(), tool=fresh.tool, account=fresh.account, launch_id=fresh.launch_id, guardian=fresh.guardian)
+
+    assert read(place).guardians[0].conversations[0].projects == []
+
+
+def test_a_project_read_after_session_deletion_leaves_no_record(place: DashboardHome) -> None:
+    place.guardian("River")
+    launch = place.launch("river", "Payment page")
+    sessions = place.stores.sessions
+    sessions.delete(launch.session_id)
+
+    sessions.add_conversation_project(launch, place.project("shop"))
+
+    assert not list(sessions.sessions_folder().rglob("*.txt"))
 
 
 @pytest.mark.parametrize("first_closed", [False, True])
@@ -1327,6 +1386,46 @@ def test_a_damaged_conversation_project_makes_no_project_quiet(place: DashboardH
     (problem,) = data.problems
     assert (problem.about, problem.id) == ("sessions", "river")
     assert "Repair the conversation project file" in problem.message
+
+
+def test_a_linked_project_record_is_reported_and_never_opened(place: DashboardHome, monkeypatch: pytest.MonkeyPatch) -> None:
+    place.guardian("River")
+    shop = place.project("shop")
+    launch = place.launch("river", "Payment page", shop)
+    folder = place.stores.sessions.sessions_folder() / launch.session_id / "projects"
+    entry = next(folder.rglob(f"{repo_key(shop)}.txt"))
+    entry.unlink()
+    target = place.root / "outside"
+    target.mkdir()
+    make_link(entry, target)
+    opened = Path.open
+
+    def refuse_link(path: Path, *args: Any, **kwargs: Any) -> Any:
+        assert path != entry
+        return opened(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", refuse_link)
+    place.read_places(launch, shop)
+
+    data = read(place)
+    assert data.guardians[0].conversations[0].projects == []
+    assert project(data, "shop").under_work is None
+    assert "Repair the conversation project file" in data.problems[0].message
+
+
+def test_a_project_moved_behind_a_link_does_not_make_work_unknown(place: DashboardHome) -> None:
+    place.guardian("River")
+    shop = place.project("shop", listed=False)
+    garden = place.project("garden")
+    launch = place.launch("river", "Payment page", shop)
+    moved = shop.rename(place.root / "moved")
+    make_link(shop, moved)
+    asyncio.run(read_context(place.stores, launch, str(moved), 1, None, None))
+
+    data = read(place)
+    assert data.guardians[0].conversations[0].projects == [moved]
+    assert project(data, garden.name).under_work is False
+    assert not data.problems
 
 
 @pytest.mark.parametrize("missing", [True, False])

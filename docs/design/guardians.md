@@ -166,7 +166,6 @@ flowchart LR
 - An open chat that picks a session becomes one more conversation of it. Its account is blank.
 - If a new conversation cannot start, Legion removes it and the session stays as it was.
 - `session.json` holds what belongs to the session. Each conversation is one file in the session's `conversations` folder. The date of that file is its last activity, and the newest one counts for the session. The start hook records the tool's chat ID. Guardian calls and the turn-end hook update activity for the conversation making the call.
-- The [dashboard project paths](dashboard.md#under-work) belong to the chat and stay when the same chat is shortened or reopened.
 - A session without a conversation keeps its title and handoff. The list shows its creation date until the first conversation starts. Continue asks for the account. Its first conversation opens in the current folder.
 - Each conversation keeps an ID of its own inside Legion. The lists show the ID of the session, and under it the [accounts it was on](visual-identity.md#sessions).
 - Deleting a session deletes its record with all its conversations in Legion. The chats stay in their tools.

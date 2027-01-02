@@ -84,6 +84,10 @@ def mode_text(environment: Mapping[str, str], event: Mapping[str, object] | None
             return ""
         with suppress(OSError, ValueError):
             Reads(sessions, launch).reset()
+        if event.get("source") == "compact":
+            with suppress(OSError, ValueError):
+                if current := read_guardian_launch(home, launch.launch_id):
+                    sessions.shorten_conversation_projects(current)
     return (
         f"start overseer, session {launch.call_id}. Call `overseer` with this ID as session. Follow any recovery call in the answer. "
         "If the tool is missing or still fails, tell the owner and do not act as a Guardian."

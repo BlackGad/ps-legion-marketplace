@@ -101,7 +101,7 @@ Guardian MCP calls use one resolver. A live launch from the environment takes pr
 
 `overseer` delivers the base context and `context` serves any continuation using the same tag and read record. A wrong call ID in a live launch directs the model to `overseer({})`. The base names unreadable files and their repairs, and writes and dispatch wait for a readable base. The knowledge hub index and baseline notice are display text and do not affect completed reads. `context` verifies the Guardian receipt on every call. The server scopes paging by launch, read generation, place and text version. A whole readable answer or every page in order completes the read in the launch’s record in `.legion/run` for a console launch or in the session folder for an open chat. The start hook switches that launch to a new read generation. Each completed text has its own file in the generation folder. Only the current generation counts, and resets remove old generation folders. An open chat rereads after compaction and passes its call ID on every continuation. The start hook gives no guidance to a different conversation started from the Guardian's shell. The base context asks the Guardian to reread after compaction. The launcher and the base answer give a size warning above 48 KiB.
 
-Completed project context reads also save [project paths for the dashboard](docs/design/dashboard.md#under-work) for the life of the chat.
+Completed project context reads also save [project paths for the dashboard](docs/design/dashboard.md#under-work) in the session folder. A compaction event starts a new set of paths, which the dashboard uses once the first project read completes.
 
 ### Turn-end hook
 
