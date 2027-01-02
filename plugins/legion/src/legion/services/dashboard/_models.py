@@ -62,6 +62,7 @@ class DashboardRun(BaseModel):
     account: str
     model: str | None = None
     effort: str | None = None
+    notice: str | None = None
     tool: str = Field(exclude=True)
     state: RunState
     requested: datetime

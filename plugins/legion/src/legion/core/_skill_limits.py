@@ -7,6 +7,7 @@ from pathlib import Path
 from types import ModuleType
 from typing import IO, Protocol, Self
 
+from legion.core import _files
 from legion.core._limit_hit import Hit
 from legion.core._plugin import (
     UPDATE_PLUGIN,
@@ -18,6 +19,7 @@ from legion.core._plugin import (
 
 PROBE_SECONDS = 30
 CLEANUP_SECONDS = 0.2
+NOTICE_CHARACTERS = 300
 
 
 @cache
@@ -57,6 +59,26 @@ class OutputReader(Protocol):
 def load_output_stream(tool: str) -> type[OutputReader] | None:
     script = getattr(load_limits(tool), "OUTPUT_STREAM", None)
     return load_skill(tool, script, "OutputStream").OutputStream if script is not None else None
+
+
+# The skill's notice about saved member output, as one bounded line of plain text.
+def read_notice(tool: str, output: Path) -> str | None:
+    stream = load_output_stream(tool)
+    if stream is None or not output.is_file():
+        return None
+    # The notice is only display text, so a reader that fails must not hold back a finished result.
+    try:
+        reader = stream()
+        with _files.open_read(output) as lines:
+            reader.read(lines)
+    except Exception:
+        return None
+    # A reader may leave `notice` out. The text comes from a tool's output, so it is only data.
+    text = getattr(reader, "notice", None)
+    if not isinstance(text, str):
+        return None
+    plain = "".join(character for character in " ".join(text.split()) if character.isprintable())
+    return (plain if len(plain) <= NOTICE_CHARACTERS else plain[: NOTICE_CHARACTERS - 1] + "…") or None
 
 
 def tool_label(tool: str) -> str:
