@@ -468,6 +468,10 @@ The HTML response adds a script that sends a fixed message on Esc. The dashboard
 
 Page headings share `pageTitle`. Use `section-heading` for section headings that need the standard gap below them. An in-place row uses `opens`, with a button marked `opens-head` and `aria-expanded`, a label marked `opens-title`, and an optional `opens-body`. An open row has one surface with a 6-pixel gap. On hover the button and its title react together, and the open surface stays even. Page-specific styles have separate blocks in `dashboard.css`.
 
+## Browser checks
+
+The integration checks in `test_dashboard_script.py` use Node to start headless Chrome with a fresh profile. Chrome runs on its normal clock. The runner reads the fixture's `data-result` over Chrome's DevTools pipe and then closes the browser. This gives the checks a completion signal even when Chrome's virtual clock would stall during navigation.
+
 ## Comparing browser pictures
 
 Run `tests/python/legion/dashboard_pictures.py` in the repository's test environment with an output directory under `.legion/temp/`. It uses Node and headless Chrome to open the overview, list, file and frame states at 390 × 844 and 1400 × 900. It saves the fixture alongside the PNGs and reports any state the browser could not reach.
