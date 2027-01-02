@@ -84,6 +84,10 @@ def mode_text(environment: Mapping[str, str], event: Mapping[str, object] | None
             return ""
         with suppress(OSError, ValueError):
             Reads(sessions, launch).reset()
+        if event.get("source") == "compact":
+            with suppress(OSError, ValueError):
+                if current := read_guardian_launch(home, launch.launch_id):
+                    sessions.shorten_conversation_projects(current)
     return (
         f"start overseer, session {launch.call_id}. Call `overseer` with this ID as session. Follow any recovery call in the answer. "
         "If the tool is missing or still fails, tell the owner and do not act as a Guardian."
@@ -113,7 +117,12 @@ def record_thread(sessions: SessionStore, launch: GuardianLaunch, event: Mapping
         if now is None or not accepts_thread(now, event, thread):
             return False
         # A new window stands by. A start in the middle of a turn keeps it working.
-        publish_launch(sessions.home, replace(now, thread=thread, hook_reported=True, working=now.working is True))
+        updated = replace(now, thread=thread, hook_reported=True, working=now.working is True)
+        if now.thread != thread and event.get("source") == "compact":
+            with suppress(OSError, ValueError):
+                for project in sessions.conversation_projects(now, []):
+                    sessions.add_conversation_project(updated, project)
+        publish_launch(sessions.home, updated)
     return True
 
 
