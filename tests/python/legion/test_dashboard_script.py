@@ -1668,7 +1668,7 @@ def test_desktop_document_tree_and_single_file_in_chrome(tmp_path: Path) -> None
     place = DashboardHome(tmp_path)
     shop = place.project("shop")
     document_git(shop, "init", "-q")
-    for name in ("design/Zebra.txt", "design/Beta/b.py", "design/alpha/Z.txt", "design/alpha/inner/needle.txt", "README.md"):
+    for name in ("design/Zebra.txt", "design/Beta/b.py", "design/alpha/Z.txt", "design/alpha/inner/needle.txt", "README.md", "preview.html"):
         commit_document(shop, f"docs/{name}", f"Saved text for {name}")
     shelf = repo_key(shop) + "/documents"
     reading = browser_read(place, shelf)
@@ -1681,8 +1681,11 @@ for (let i = 0; i < 1000; i++) {
   const name = "many/" + String(i).padStart(4, "0") + ".txt";
   design.files.push({...template, name, address:SHELF + "/design/" + name});
 }
-window.fetch = async path => Response.json(path.includes("/file?") ? {parts:["Saved file text"]} :
-  path.endsWith("/key") ? {key:"sample"} : path.endsWith("/limits") ? {subscriptions:[]} : documentReading);
+window.fetch = async path => {
+  if (path.includes("/file?") && path.endsWith("preview.html")) return {ok:true, json:async () => ({box:"dt-" + "0".repeat(64)})};
+  return Response.json(path.includes("/file?") ? {parts:["Saved file text"]} :
+    path.endsWith("/key") ? {key:"sample"} : path.endsWith("/limits") ? {subscriptions:[]} : documentReading);
+};
 </script>
 """.replace("READING", json.dumps(reading)).replace("SHELF", json.dumps(shelf))
     checks = """
@@ -1738,6 +1741,12 @@ const observer = new MutationObserver(async () => {
     check(root.querySelector(".stt").textContent === readme.files[0].sizeText, "A root document should show its size");
     root.click();
     check(one(".file-content") && one(".list-larger") && !one(".file-button"), "A root document did not open directly");
+    byId("document:file-text:preview.html").click();
+    check(one(".file-content") && !one(".file-button"), "A root HTML document still asked for a second press");
+    await new Promise(resolve => setTimeout(resolve, 0));
+    const frame = one(".file-content iframe");
+    check(frame?.getAttribute("sandbox") === "allow-scripts" && frame.src.includes("/dashboard/box?"),
+      "Opening a root HTML document did not start its sandboxed frame");
     document.body.dataset.result = "passed";
   } catch (error) {
     document.body.dataset.result = error.message;

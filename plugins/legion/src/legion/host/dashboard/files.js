@@ -5,7 +5,7 @@ function fileListPreview(preview, row, id, heading) {
   const files = row.files || [], state = addresses[0];
   const chosen = addresses[1];
   let file = files.find(file => "file:" + file.address === chosen?.id);
-  if (chosen?.restored && file?.kind === "page") {
+  if (!single && chosen?.restored && file?.kind === "page") {
     addresses.length = 1;
     file = undefined;
     remember();
@@ -14,7 +14,7 @@ function fileListPreview(preview, row, id, heading) {
     remember();
     setNotice(missingItemNotice(chosen));
   }
-  if (single && !chosen && files.length && files[0].kind !== "page") {
+  if (single && !chosen && files.length) {
     file = files[0];
     const id = "file:" + file.address;
     addresses.push({id, source:"detail:" + id, title:file.name});
