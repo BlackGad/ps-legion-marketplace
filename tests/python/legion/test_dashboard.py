@@ -1046,14 +1046,13 @@ def test_goal_panel_reads_history_for_archived_and_empty_goals(place: DashboardH
     assert all(name in panel for name in ("Simplify the shop", "Simplify checkout", "One order form"))
     assert notice in drawn_view(goal_panel(place, shop, empty), 70)
     browser = browser_read(place, repo_key(shop))
-    goals = browser["display"]["project"]["goals"]
-    assert [step["label"]["text"] for step in goals[archived]["steps"]] == ["Simplify checkout", "One order form"]
-    empty_view = goals[empty]
-    assert notice in [empty_view.get("badge", {}).get("text"), *(note["text"] for note in empty_view.get("notes", []))]
+    shelf = f"{repo_key(shop)}/goals"
+    archived_preview = browser_read(place, f"{shelf}/goal:{archived}")["display"]["project"]["goals_page"]["preview"]
+    assert [line["title"] for line in archived_preview["lines"] if line["kind"] == "milestone"] == ["Simplify checkout", "One order form"]
+    empty_preview = browser_read(place, f"{shelf}/goal:{empty}")["display"]["project"]["goals_page"]["preview"]
+    assert notice in [line["title"] for line in empty_preview["lines"]]
     assert "Earlier milestones are found" not in panel
-    assert "Earlier milestones are found" not in json.dumps(goals)
-    assert "goal" not in goals[archived]
-    assert "detail" not in goals[archived]["steps"][0]
+    assert "Earlier milestones are found" not in json.dumps(archived_preview)
     cli = ["--home", str(place.home), "dashboard", "--json", "--project", str(shop)]
     assert run(cli) == 0
     found = answer(capsys.readouterr().out)["project"]["milestone_history"]

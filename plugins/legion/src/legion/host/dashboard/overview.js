@@ -356,10 +356,9 @@ function letterText(parent, letter, start) {
   else update();
 }
 
-function letterPanel(address) {
+function letterPage(address) {
   const {letter} = address;
-  const page = element("article", details, null, "letter-page");
-  element("h2", page, letter.first_line || "Letter").id = "title";
+  const {preview:page} = detailBox(view, address.id, letter.first_line || "Letter", element("article", view, null, "letter-page"));
   const written = "Written " + date(letter.saved_at * 1000);
   element("p", page, written + letterWait(letter), "muted");
   if (letter.guardian) element("p", page, "To " + guardian(letter.guardian), "muted");
@@ -736,12 +735,13 @@ function draw(keepInlinePosition = false) {
     clearInlineSpace();
   }
   folded = narrow();
+  if (!folded && addresses[0]?.letter) addresses.length = 0;
   inlinePlace = null;
   firstShown = false;
   const [groupKey, page] = selection.split("/");
   const group = currentOwner(groupKey);
   if (!group && selection !== "all") {
-    closePanel();
+    closeDetail();
     selection = "all";
     focus = selection;
     setNotice("That selection is no longer available. Showing All work.");
@@ -756,7 +756,8 @@ function draw(keepInlinePosition = false) {
   view.className = "";
   packEmpty = null;
   packRows = [];
-  if (group && page) {
+  if (addresses[0]?.letter) letterPage(addresses[0]);
+  else if (group && page) {
     workProblems();
     pageView(group, page);
   } else if (group) focusView(group);
@@ -771,7 +772,7 @@ function draw(keepInlinePosition = false) {
       else filters.scrollLeft += Math.max(0, offset + selected.offsetWidth + 16 - filters.clientWidth);
     }
   }
-  if (!drawPanel(previousPreview)) focus = selection;
+  if (!drawDetail(previousPreview)) focus = selection;
   if (focus && !dateInputs.includes(document.activeElement) && (focus !== "pack-search" || packSearch.hidden)) {
     let node = find(focus === "pack-search" ? selection : focus);
     if (!node || node.disabled) {

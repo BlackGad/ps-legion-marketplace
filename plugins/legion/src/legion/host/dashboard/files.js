@@ -94,7 +94,7 @@ function wideFileIcon(file) {
 }
 
 packSearch.addEventListener("input", () => {
-  if (!folded && /\/(documents|artifacts)$/.test(selection) && addresses.length) drawPanel();
+  if (!folded && /\/(documents|artifacts)$/.test(selection) && addresses.length) drawDetail();
 });
 
 function folderRows(names) {
@@ -152,7 +152,7 @@ function folderButton(parent, entry, selected) {
       addresses.length = 1;
       remember();
     }
-    drawPanel();
+    drawDetail();
     const row = find(id);
     const preview = view.querySelector(".list-preview");
     preview.scrollTop += row.getBoundingClientRect().top - top;
@@ -245,7 +245,7 @@ function toggleFile(file, source, chosen) {
   else addresses.splice(1, 1, {id:"file:" + file.address, source, title:file.name});
   remember();
   previewScroll = parent.scrollTop;
-  drawPanel();
+  drawDetail();
   const current = find(source);
   (folded ? phoneControl : current)?.focus({preventScroll:true});
   if (!folded && current) keepFileRowInView(view.querySelector(".list-preview"), current, top, !chosen);
@@ -369,7 +369,7 @@ function setLarge(open) {
 }
 
 function leaveLarge() {
-  if (!scrollBeforeLarge || panel.open) return false;
+  if (!scrollBeforeLarge) return false;
   clearTimeout(closeFileClick);
   setLarge(false);
   find("large-view")?.focus({preventScroll:true});

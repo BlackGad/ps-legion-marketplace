@@ -180,7 +180,3 @@ function date(time, showToday = false) {
   const day = today ? (showToday ? "today " : "") : when.toLocaleDateString("en-GB", {day:"numeric", month:"short"}) + " ";
   return day + when.toTimeString().slice(0, 5);
 }
-
-function description(parent, text) {
-  if (text) element("div", parent, text, "description muted");
-}

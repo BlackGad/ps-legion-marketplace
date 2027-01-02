@@ -1,135 +1,19 @@
 // List pages and details for goals, backlog and history.
 const itemPacks = id => projectView?.packs_by_item?.[id] || [];
-const taskPacks = task => itemPacks(task.milestoneId + "/" + task.id);
-
-function packCount(parent, packs) {
-  if (packs?.length) element("div", parent, count(packs.length, "artifact"), "muted");
-}
-
-function packLinks(packs = [], parent = details) {
+function packLinks(packs = [], parent) {
   if (!packs.length) return;
-  const panel = parent === details;
-  element("h4", parent, "Artifacts", panel ? "muted" : "label");
-  const links = panel ? parent : element("div", parent, null, "packs");
+  element("h4", parent, "Artifacts", "label");
+  const links = element("div", parent, null, "packs");
   for (const {title, address, file_count} of packs) {
     const id = "pack:" + address;
     const open = () => choose("project:" + address.slice(0, address.lastIndexOf("/")), {id, source:id});
     const link = button(links, "work-pack:" + address, null, open, "work-detail goal-pack");
     link.append($("#kind-folder").content.cloneNode(true));
-    if (!panel) link.append($("#kind-artifacts").content.cloneNode(true));
+    link.append($("#kind-artifacts").content.cloneNode(true));
     element("span", link, title);
     if (file_count != null) element("small", link, file_count, "muted");
-    if (!panel) element("i", link, "›").setAttribute("aria-hidden", "true");
+    element("i", link, "›").setAttribute("aria-hidden", "true");
   }
-}
-
-function childOpener(parent, id, text, place = data.project.id + "/goals/" + id, style = "work-detail") {
-  return opener(parent, "detail:" + id, text, id, style, place);
-}
-
-function taskRow(parent, task, selected) {
-  const row = element("div", parent, null, "row");
-  const node = childOpener(row, taskKey(task), null);
-  split(node, task.id + " " + task.title, task.status, roles[task.status]);
-  if (selected === task.id) row.setAttribute("data-selected", "");
-  taskNotes(row, task);
-  packCount(row, taskPacks(task));
-}
-
-function taskNotes(parent, task) {
-  description(parent, task.description);
-  description(parent, task.pauseNote);
-  if (task.status === "waiting") element("div", parent, task.waitingOn, "muted");
-}
-
-function workDetail(id) {
-  if (!id || !projectView) return;
-  const [kind, key] = id.split(":");
-  if (!key || !["goal", "milestone", "task"].includes(kind)) return;
-  const [goalId, milestoneId] = key.split("/");
-  const entry = projectView.goals?.[goalId], roadmap = data.project.roadmap;
-  const goal = entry && roadmap.goals.find(item => item.id === goalId);
-  if (kind === "goal") return goal && (() => folded ? phoneRoadmapDetail(goal, id, projectView.goals_page.preview) : goalPanel(goal, entry));
-  const milestone = (goal ? goal.milestones : roadmap.milestones)?.find(item =>
-    item.goalId === goalId && item.id === milestoneId && item.status !== "dropped");
-  if (kind === "milestone") return milestone && (() => folded ? phoneRoadmapDetail(milestone, id, projectView.goals_page.milestone) : milestonePanel(goal, milestone));
-  const task = (milestone?.tasks || roadmap.tasks).find(item => taskKey(item) === id);
-  if (task) return () => taskPanel(task, milestone);
-}
-
-function phoneRoadmapDetail(item, id, opened) {
-  const preview = element("div", details, null, "roadmap-detail goal-preview");
-  element("h3", preview, item.title).id = "title";
-  if (opened?.id === id) goalsPreview(preview, opened, id);
-  else element("p", preview, "Loading…", "muted");
-}
-
-function ownerWords(id) {
-  const shelf = data.project.id + "/goals";
-  if (!folded) button(details, "show-in-goals", "View in Goals", () => choose("project:" + shelf, {id, place:shelf + "/" + id, source:id}), "work-detail");
-  const words = projectView?.opened_words;
-  if (words?.id !== id || readPlace() !== shelf + "/" + id) return;
-  if (words.error) element("div", details, words.error, "muted");
-  else {
-    element("div", details, "Your words", "label");
-    formattedText(details, words.text);
-  }
-}
-
-function closingRows(parent, milestone) {
-  for (const row of projectView?.closing?.[milestoneKey(milestone)] || []) {
-    const block = element("div", parent, null, "row");
-    split(block, row.label.text, row.value.text, row.value.role);
-    for (const note of row.notes || []) description(block, note.text);
-  }
-}
-
-function taskPanel(task, milestone) {
-  title(milestone ? `Task ${task.id} · ${milestone.title}` : `Small request ${task.id}`, task.title);
-  element("div", details, task.status, roles[task.status]);
-  taskNotes(details, task);
-  if (task.result) element("div", details, task.result, "reason");
-  ownerWords(taskKey(task));
-  packLinks(taskPacks(task));
-}
-
-function goalPanel(goal, {steps = [], notes = [], badge}) {
-  title(badge?.text ? "Goal · " + badge.text : "Goal", goal.title);
-  element("div", details, goal.status, roles[goal.status]);
-  description(details, goal.description);
-  description(details, goal.pauseNote);
-  for (const cell of notes) {
-    if (cell.progress != null) progress(details, cell.progress, 1, cell.role);
-    else element("div", details, cell.text, cell.role === "muted" ? "meta" : cell.role);
-  }
-  ownerWords("goal:" + goal.id);
-  const line = steps.length ? element("ol", details) : null;
-  for (const {id, label, value, notes = [], stage = ""} of steps) {
-    const milestone = goal.milestones?.find(item => milestoneKey(item) === id);
-    const row = milestone ? element("li", line, null, stage) : timeline(line, label.text, value.text, stage, value.role);
-    if (milestone) split(milestone.status === "dropped" ? row : childOpener(row, id, null), label.text, value.text, value.role);
-    for (const note of notes) element("div", row, note.text, note.role);
-    if (milestone?.status === "dropped") continue;
-    for (const task of milestone?.tasks || []) taskRow(row, task);
-    if (milestone) closingRows(row, milestone);
-  }
-  packLinks(itemPacks(goal.id));
-}
-
-function milestonePanel(goal, milestone) {
-  title("Milestone", milestone.title);
-  element("div", details, projectView.milestone_states[milestoneKey(milestone)], roles[milestone.status]);
-  description(details, milestone.description);
-  description(details, milestone.pauseNote);
-  const tasks = (milestone.tasks || []).filter(task => task.status !== "dropped");
-  const done = tasks.filter(task => task.status === "done").length;
-  split(element("div", details, null, "label"), goal ? "Goal · " + goal.title : "Without a goal", tasks.length ? done + " of " + tasks.length : "", roles[milestone.status]);
-  progress(details, done, tasks.length);
-  if (milestone.status === "waiting") element("div", details, milestone.waitingOn, "muted");
-  ownerWords(milestoneKey(milestone));
-  packLinks(itemPacks(milestone.id));
-  for (const task of milestone.tasks || []) taskRow(details, task);
-  closingRows(details, milestone);
 }
 
 const pageNames = {goals:"Goals", backlog:"Backlog", documents:"Documents", artifacts:"Artifacts", history:"History"};
@@ -214,7 +98,7 @@ function matchesList(row) {
 
 function closeFilteredPreview(rows, returnFocus = true) {
   const row = rows.find(row => row.id === (addresses[0]?.root || addresses[0]?.id));
-  if (row && !matchesList(row)) closePanel(true, returnFocus);
+  if (row && !matchesList(row)) closeDetail(true, returnFocus);
 }
 
 function applyRange() {
@@ -276,7 +160,7 @@ function listView(page, name, wrap, tags) {
       element("small", element("h2", parent, row.group_label || group), row.group_date || visible.filter(item => item.group === group).length);
     }
     const node = button(wrap ? wrap(parent, row) : parent, row.id, null, () => {
-      if ((addresses[0]?.root || addresses[0]?.id) === row.id) return closePanel();
+      if ((addresses[0]?.root || addresses[0]?.id) === row.id) return closeDetail();
       previewScroll = 0;
       openDetail({id:row.id, place:row.place, source:row.id, title:row.title});
       remember();
@@ -335,7 +219,7 @@ function detailBox(parent, id, title, preview = element("aside", parent, null, "
   preview.dataset.row = id;
   preview.setAttribute("aria-label", title);
   const actions = element("div", preview, null, "list-actions");
-  button(actions, "close-preview", "×", () => closePanel(), "list-close").setAttribute("aria-label", "Close preview");
+  button(actions, "close-preview", "×", () => closeDetail(), "list-close").setAttribute("aria-label", "Close preview");
   const heading = element("h2", preview, title);
   return {preview, heading};
 }
@@ -366,7 +250,7 @@ function drawListPreview(page, render, previousPreview = view.querySelector(".li
     return true;
   }
   if ((!row && !opened) || (unavailable && !opened && !waiting)) {
-    closePanel(false);
+    closeDetail(false);
     if (unavailable !== false) setNotice(missingItemNotice(address));
     return false;
   }
@@ -448,7 +332,7 @@ function goalParts(preview, lines, id) {
         const source = "goal-preview:" + line.id;
         const top = find(source).getBoundingClientRect().top;
         address.goalMilestone = expanded ? "" : line.id;
-        drawPanel();
+        drawDetail();
         const row = find(source);
         const panel = view.querySelector(".list-preview");
         panel.scrollTop += row.getBoundingClientRect().top - top;

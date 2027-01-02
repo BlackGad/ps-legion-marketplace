@@ -54,7 +54,7 @@ from legion.reports._dashboard_history import (
     history_rows,
 )
 from legion.reports._dashboard_lists import backlog_page, backlog_preview
-from legion.reports._dashboard_roadmap import ROLES, list_badge, project_display
+from legion.reports._dashboard_roadmap import list_badge, project_display
 from legion.reports._dashboard_view import (
     GUARDIAN_REPAIR_DETAIL,
     GUARDIAN_REPAIR_MARK,
@@ -499,7 +499,7 @@ class DashboardDoor:
         data["problems"] = [problem.model_dump(mode="json", exclude_none=True) for problem in reading.data.work_problems]
         answer = Answer(ok=True, data=data, warnings=reading.warnings)
         repairs = {"ids": sorted(guardian_repair_ids(reading.data)), "mark": GUARDIAN_REPAIR_MARK, "detail": GUARDIAN_REPAIR_DETAIL}
-        display = {"known": reading.data.known, "work": browser_work(reading.data), "roles": ROLES, "guardian_repairs": repairs, "quiet": sorted(quiet_ids(reading.data))}
+        display = {"known": reading.data.known, "work": browser_work(reading.data), "guardian_repairs": repairs, "quiet": sorted(quiet_ids(reading.data))}
         display["overview"] = browser_overview(WorkCells(reading.data))
         answers: dict[str, dict[str, str]] | None = None
         if self.answers is not None:
@@ -537,7 +537,6 @@ class DashboardDoor:
                     "error": opened.error,
                 }
             display["project"] = {
-                "goals": {entry.goal.id: {"steps": entry.steps, "notes": entry.notes, "badge": entry.badge} for entry in project.goals},
                 "goals_page": {
                     **vars(goals),
                     "preview": goal_preview(details, project, today, browser=True),
@@ -547,8 +546,6 @@ class DashboardDoor:
                 },
                 "in_work": overview_work(details, project, goals, today),
                 "backlog": {**vars(backlog), "preview": preview},
-                "closing": project.closing,
-                "milestone_states": project.milestone_states,
                 "opened_words": words if not preview else {},
                 "packs_by_item": packs,
             }

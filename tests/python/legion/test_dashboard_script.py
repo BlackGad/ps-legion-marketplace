@@ -77,24 +77,11 @@ shell.querySelector = selector => {
   return selector.startsWith(".list-") ? made.slice(shown).find(node =>
     node.className === selector.slice(1) || (selector.includes("aria-expanded") && node.attributes["aria-expanded"] === "true")) : null;
 };
-const notice = {textContent: ""}, panelStatus = {textContent: ""}, clicked = [], focused = [];
+const notice = {textContent: ""}, clicked = [], focused = [];
 page.querySelector = selector => selector === "#status" ? status : selector === "#notice" ? notice : selector === "#view" ? shell : anything();
 const made = [], textNodes = [], said = [];
 const released = [];
 URL.revokeObjectURL = url => released.push(url);
-let detailsStart = 0;
-const detailsNode = anything();
-let hasDetails = false;
-detailsNode.append = () => { hasDetails = true; };
-detailsNode.hasChildNodes = () => hasDetails;
-detailsNode.replaceChildren = () => { detailsStart = made.length; hasDetails = false; };
-detailsNode.querySelector = selector => made.slice(detailsStart).find(node =>
-  typeof node.className === "string" && node.className.split(" ").includes(selector.slice(1)));
-const dialog = anything(), closeButton = anything(), actions = [];
-dialog.open = false;
-dialog.showModal = () => { dialog.open = true; };
-dialog.close = () => { dialog.open = false; };
-dialog.getBoundingClientRect = () => ({left:10, top:10, right:100, bottom:100});
 let signedBack;
 const signNodes = Object.fromEntries(["#signin", "#signin form", "#token", "#sign-in", "#sign-error", "#sign-warning", "#signed", "#signed-name", "#sign-out"]
   .map(name => [name, {hidden:true, value:"", textContent:""}]));
@@ -106,8 +93,7 @@ phoneNodes["#phone-control"].focus = () => focused.push("menu");
 // As in a browser, only a visible, enabled field takes the keyboard, and disabling it takes the keyboard away.
 signNodes["#token"].focus = function () { this.focused = !this.disabled && !signNodes["#signin"].hidden; };
 const findPageNode = page.querySelector;
-const pageNodes = {nav:sidebar, main:mainNode, dialog, "#details": detailsNode, "#close": closeButton,
-  "#panel-status": panelStatus, "#nav-edge": edge, ...signNodes, ...phoneNodes};
+const pageNodes = {nav:sidebar, main:mainNode, "#nav-edge": edge, ...signNodes, ...phoneNodes};
 page.querySelector = selector => selector.startsWith("#kind-") ? {content:{cloneNode: () => "[" + selector.slice(6) + " icon]"}}
   : pageNodes[selector] || findPageNode(selector);
 // Only what was made since the page was last emptied is on it.
@@ -150,7 +136,7 @@ page.createElement = tag => {
     Object.defineProperty(node, "textContent", {
       get: () => text,
       set: value => {
-        // A shorter body can clamp the dialog's scroll position during replacement.
+        // A shorter body can clamp the preview's scroll position during replacement.
         if (node.fileBody === true) fileScroller().scrollTop = 0;
         if (value === "Loading…") node.fileBody = true;
         text = value;
@@ -229,9 +215,9 @@ globalThis.history = {
   forward: () => traverse(1),
 };
 globalThis.setTimeout = () => 0;
-let releaseFile, releaseView;
+let releaseFile;
 const pinRequests = [];
-const fileScroller = () => activeFile?.scroller || dialog;
+const fileScroller = () => activeFile?.scroller || mainNode;
 const pinScrolls = [];
 const navScrolls = [];
 const refusalHeaders = {get: name => name === "Legion-Token-Store" ? scenario.storeHeader ?? null : "1"};
@@ -279,9 +265,6 @@ globalThis.fetch = async (path, options) => {
   if (refused) return {ok: false, status: refused, headers: refusalHeaders};
   const answer = scenario.answer;
   if (answer && path.startsWith("/dashboard/view")) {
-    if (scenario.reopen && options.headers.Authorization === "Bearer new-key" && !releaseView) {
-      await new Promise(resolve => { releaseView = resolve; });
-    }
     return {ok: true, status: 200, headers: {get: () => "1"}, json: async () => answer};
   }
   return {ok: false, status: scenario.service, headers: refusalHeaders};
@@ -402,8 +385,6 @@ process.once("beforeExit", async () => {
       const frame = activeFile.body.querySelector("iframe");
       const [sender, data] = value;
       messageHandlers.forEach(handler => handler({source:sender === "file" ? frame.contentWindow : {}, origin:"null", data}));
-    } else if (action === "dialog") {
-      dialog[value ? "showModal" : "close"]();
     } else if (action === "resize") {
       body.clientWidth = value;
       // A browser can blur the toggle when the phone layout hides it, before resize runs.
@@ -451,32 +432,12 @@ process.once("beforeExit", async () => {
       preview: shell.querySelector(".list-preview")?.childNodes.find(node => node.tag === "h2")?.textContent ?? null,
     });
   }
-  for (const action of scenario.actions || []) {
-    let prevented = false;
-    const event = {key:"Escape", preventDefault:() => { prevented = true; }};
-    if (action === "cancel") {
-      dialog.oncancel?.(event);
-      if (!prevented) {
-        dialog.close();
-        dialog.onclose();
-      }
-    }
-    else if (action === "outside") {
-      const pointer = {button:0, clientX:1, clientY:1};
-      dialog.onpointerdown(pointer);
-      dialog.onclick(pointer);
-    } else if (action === "Back") {
-      history.back();
-      await settleHistory();
-    } else closeButton.onclick();
-    actions.push({open:dialog.open, prevented, title:made.slice(detailsStart).findLast(node => node.id === "title")?.textContent ?? null});
-  }
   if (scenario.backAfterClose) {
     await settleHistory();
     history.back();
     await settleHistory();
   }
-  if (scenario.close) closePanel();
+  if (scenario.close) closeDetail();
   // A tap on the Now card: the card asks its target which of the named tags it stands in.
   if (scenario.tap) {
     for (const node of made) node.click = () => clicked.push(node.dataset.id);
@@ -512,25 +473,9 @@ process.once("beforeExit", async () => {
   releaseFile?.();
   await new Promise(resolve => setImmediate(resolve));
   if (scenario.flush) setImmediate(() => read());
-  if (scenario.reopen) {
-    await new Promise(resolve => setImmediate(resolve));
-    if (!activeFile) throw new Error("The first file did not open");
-    location.hash = scenario.reopen;
-    history.pushState(null, "", location.pathname + location.hash);
-    popstate?.({state:null});
-    await hashchange();
-    if (!releaseView || activeFile) throw new Error("The next reading is not waiting on its reply");
-    dialog.onclose();
-    releaseView();
-    await new Promise(resolve => setImmediate(resolve));
-    scenario.reopened = activeFile?.address;
-    if (activeFile) {
-      closePanel();
-    }
-  }
   if (scenario.closeMedia) {
     await new Promise(resolve => setImmediate(resolve));
-    closePanel();
+    closeDetail();
   }
 });
 process.on("exit", () => {
@@ -612,17 +557,18 @@ process.on("exit", () => {
   drawn.texts.push(...textNodes.map(([, text]) => text));
   drawn.listStarts = made.filter(node => node.tag === "ol").map(node => node.start).filter(Number.isInteger);
   drawn.anchors = made.filter(node => node.tag === "a").map(node => [node.href, node.target, node.rel]);
-  const titles = made.filter(node => node.id === "title" || (node.tag === "h2" && node.parentElement?.className === "list-preview")).map(node => node.textContent);
-  const left = {opened: addresses[0]?.source ?? null, panelTitle: titles.at(-1), panelTitles: titles,
-    detailTitle: drawn.preview ?? made.slice(detailsStart).findLast(node => node.id === "title")?.textContent ?? null,
-    detailNodes: made.slice(detailsStart).map(node => [node.tag, typeof node.className === "string" ? node.className : "", node.textContent]),
+  const titles = made.filter(node => node.tag === "h2" && node.parentElement?.className === "list-preview").map(node => node.textContent);
+  const letterPage = made.findLast(node => node.className === "letter-page" && within(node, shell));
+  const left = {opened: addresses[0]?.source ?? null, previewTitle: titles.at(-1), previewTitles: titles,
+    detailTitle: drawn.preview ?? letterPage?.childNodes.find(node => node.tag === "h2")?.textContent ?? null,
+    detailNodes: made.filter(node => letterPage && within(node, letterPage)).map(node => [node.tag, typeof node.className === "string" ? node.className : "", node.textContent]),
     historyMessage: preview?.querySelector(".history-loading")?.textContent ?? null,
-    notice: notice.textContent, panelStatus: panelStatus.textContent, detailsKept: scenario.detailsKept, loadingAgain: scenario.loadingAgain,
+    notice: notice.textContent, detailsKept: scenario.detailsKept, loadingAgain: scenario.loadingAgain,
     scroll: fileScroller().scrollTop, fileTextAfterFailure: scenario.fileTextAfterFailure, scrollAfterFailure: scenario.scrollAfterFailure,
     selectedFile: made.find(node => node.className === "file-button" && node.attributes["aria-pressed"] === "true" && preview && within(node, preview))?.dataset.id ?? null,
     fileProblem: activeFile?.body.textContent,
-    fileRows: made.filter(node => String(node.dataset.id).startsWith("detail:file:")).map(node => node.className), clicked, actions, focused: focused.at(-1) ?? null,
-    reopened: scenario.reopened, answerRequest, disabledAnswers, answerNoticeBeforeRead,
+    fileRows: made.filter(node => String(node.dataset.id).startsWith("detail:file:")).map(node => node.className), clicked, focused: focused.at(-1) ?? null,
+    answerRequest, disabledAnswers, answerNoticeBeforeRead,
     answerGroups: made.slice(shown).filter(node => node.className === "answers" && node.attributes.role === "group").map(node => node.attributes["aria-label"])};
   console.log(JSON.stringify({...drawn, ...left, status: status.textContent, stored: Object.fromEntries(stored), requests, signedBack}));
 });
@@ -1332,7 +1278,7 @@ if (action === "sign out") {
   if (action === "open letter") openLetter();
   else await read();
 }
-await waitFor(() => !$("#signin").hidden && !document.querySelector("dialog").open);
+await waitFor(() => !$("#signin").hidden && !$(".letter-page"));
 expect(getComputedStyle($("#phone-bar")).display === "none", "The old dashboard bar is still visible");
 expect($("#sign-error").textContent === (action === "sign out" ? "" : WRONG), "Wrong sign-in message");
 expect($("#signin form").getBoundingClientRect().height > 0 && document.activeElement === $("#token"), "The sign-in form is hidden or unfocused");
@@ -1346,18 +1292,31 @@ expect($("#signed-name").textContent === "My phone", "The device name was not re
 @pytest.mark.integration
 def test_phone_letter_keeps_its_scroll_place_on_refresh_in_chrome(tmp_path: Path) -> None:
     check = """
-openLetter();
+const inbox = $('[data-id="fold:inbox"]').parentElement;
+inbox.open = true;
+await new Promise(done => inbox.addEventListener("toggle", done, {once:true}));
+$(".letter-row button").click();
+const opener = $(".letter-row .overview-link");
+opener.scrollIntoView({block:"end"});
+const overviewTop = main.scrollTop;
+opener.focus({preventScroll:true});
+opener.click();
 await waitFor(() => $(".letter-text")?.textContent.includes("Words further down"));
-const panel = document.querySelector("dialog");
+expect(view.contains($(".letter-page")), "The letter is outside the page");
+expect(!document.querySelector("dialog"), "The details dialog is still present");
 for (const top of [400, 1500, 2500]) {
-  panel.scrollTop = top;
-  expect(panel.scrollTop === top, "The fixture letter is too short");
+  main.scrollTop = top;
+  expect(main.scrollTop === top, "The fixture letter is too short");
   fixture.data.read_at = new Date(Date.parse(fixture.data.read_at) + 60000).toISOString();
   const body = $(".letter-text");
   await read();
   expect(body !== $(".letter-text"), "The refresh did not redraw the letter");
-  expect(panel.scrollTop === top, "The refresh moved the reading place");
+  expect(main.scrollTop === top, "The refresh moved the reading place");
 }
+history.back();
+await waitFor(() => !$(".letter-page") && $(".letter-row .overview-link"));
+expect(main.scrollTop === overviewTop, "Back moved the overview");
+expect(document.activeElement === $(".letter-row .overview-link"), "Back lost the opener");
 """
     assert 'data-result="passed"' in phone_letter_in_chrome(tmp_path, check)
 
@@ -2191,7 +2150,7 @@ def test_history_rows_sharing_a_note_keep_their_own_identity_on_redraw(tmp_path:
         detailAnswer=browser_read(place, first["place"]),
         click=(first["id"],),
     )
-    assert result["panelTitles"] == ["First", "First"]
+    assert result["previewTitles"] == ["First", "First"]
     assert "First result" in result["texts"]
     assert "Loading…" in result["texts"]
     assert "Old note" in result["texts"]
@@ -2213,7 +2172,7 @@ def test_history_rows_sharing_a_note_keep_their_own_identity_on_redraw(tmp_path:
 
 @pytest.mark.integration
 @pytest.mark.parametrize("change", ["show", "damaged", "failed", "unreadable", "lost", "close", "other"])
-def test_history_file_opens_as_text_and_late_reads_leave_the_chosen_panel(tmp_path: Path, change: str) -> None:
+def test_history_file_opens_as_text_and_late_reads_leave_the_chosen_preview(tmp_path: Path, change: str) -> None:
     place = DashboardHome(tmp_path)
     shop = place.project("shop")
     folder = shop / ".legion/state/history"
@@ -2259,7 +2218,7 @@ def test_history_file_opens_as_text_and_late_reads_leave_the_chosen_panel(tmp_pa
     assert json.loads(result["stored"][TAB])["selection"] == selection
     if change in ("show", "failed"):
         assert result["opened"] == first
-        assert result["panelTitle"] == "First"
+        assert result["previewTitle"] == "First"
         assert "First" in result["texts"]
         assert "h5" in result["tags"]
         assert "<img> https://example.invalid" in result["texts"]
@@ -2375,7 +2334,7 @@ def test_titles_descriptions_story_and_needs_stay_plain(tmp_path: Path, monkeypa
 
 @pytest.mark.integration
 @pytest.mark.parametrize("keep_project", [True, False])
-def test_a_finished_goal_closes_only_its_panel(tmp_path: Path, keep_project: bool) -> None:
+def test_a_finished_goal_closes_its_preview(tmp_path: Path, keep_project: bool) -> None:
     place = DashboardHome(tmp_path)
     shop = place.project("shop", "Spring shop", "Payment")
     address = f"{repo_key(shop)}/goals"
@@ -3401,20 +3360,6 @@ def test_the_browser_opens_a_committed_document_in_its_folder(tmp_path: Path, op
 
 
 @pytest.mark.integration
-def test_a_late_close_leaves_the_next_file_open_until_the_owner_closes_it(tmp_path: Path) -> None:
-    place, source, address, _, steps = artifact_page(tmp_path)
-    name = "next.txt"
-    source.with_name(name).write_text("Next fixture", encoding="utf-8")
-    file = f"{address}/{PACK}/{name}"
-    reopen = "#" + urlencode({"code": "fresh", "place": file})
-    result = opened(tmp_path, answer=browser_read(place, address), reopen=reopen, **steps)
-    assert result["reopened"] == file
-    assert ["/dashboard/file?" + urlencode({"place": file}), "Bearer new-key"] in result["requests"]
-    assert result["opened"] is None
-    assert result["detailTitle"] is None
-
-
-@pytest.mark.integration
 def test_an_open_file_is_fetched_again_only_after_a_change(tmp_path: Path) -> None:
     place, source, address, file, steps = artifact_page(tmp_path)
     before = browser_read(place, address)
@@ -3469,7 +3414,7 @@ def test_a_late_file_reply_is_dropped(tmp_path: Path) -> None:
 
 
 @pytest.mark.integration
-def test_a_removed_file_closes_only_its_panel(tmp_path: Path) -> None:
+def test_a_removed_file_closes_only_its_preview(tmp_path: Path) -> None:
     place, source, address, _, steps = artifact_page(tmp_path)
     before = browser_read(place, address)
     source.unlink()
@@ -3477,7 +3422,6 @@ def test_a_removed_file_closes_only_its_panel(tmp_path: Path) -> None:
     assert result["preview"] == "Evidence"
     assert result["selectedFile"] is None
     assert result["notice"] == f'"{ARTIFACT_NAME}" is no longer shown.'
-    assert result["panelStatus"] == result["notice"]
 
 
 @pytest.mark.integration
@@ -3631,9 +3575,6 @@ def test_escape_only_leaves_large_view(tmp_path: Path) -> None:
             ("open", "large-view"),
             ("key", "ArrowLeft"),
             ("key", "e"),
-            ("dialog", True),
-            ("key", "Escape"),
-            ("dialog", False),
             ("key", "Escape"),
             ("open", "large-view"),
             ("frame-message", ("wrong", message)),
@@ -3642,9 +3583,9 @@ def test_escape_only_leaves_large_view(tmp_path: Path) -> None:
             ("frame-message", ("file", message)),
         ],
     )
-    _, normal, entered, arrow, letter, _, dialog, _, left, _, wrong_window, wrong_message, from_frame, normal_frame = result["findResults"]
-    assert all(step["large"] for step in (entered, arrow, letter, dialog))
-    assert not any(step["prevented"] for step in (normal, arrow, letter, dialog))
+    _, normal, entered, arrow, letter, left, _, wrong_window, wrong_message, from_frame, normal_frame = result["findResults"]
+    assert all(step["large"] for step in (entered, arrow, letter))
+    assert not any(step["prevented"] for step in (normal, arrow, letter))
     assert left["prevented"]
     assert wrong_window["large"]
     assert wrong_message["large"]
