@@ -576,7 +576,8 @@ process.on("exit", () => {
   drawn.needsHeading = made.filter(node => node.parentElement?.tag === "h2" && node.parentElement.parentElement?.className === "ask").map(node => [node.dataset.id ?? null, String(node.textContent)]);
   const inDay = day => [...made.filter(node => within(node, day)).map(node => node.textContent), ...said.filter(([node]) => within(node, day)).map(([, text]) => text)];
   drawn.windowProjects = made.slice(shown).filter(node => node.className === "window-projects").map(group => made.filter(node => node.parentElement === group).map(node => node.textContent));
-  drawn.workerRows = made.slice(shown).filter(node => node.className === "at-row").map(row => inDay(row).filter(text => typeof text === "string" || typeof text === "number"));
+  drawn.workerRows = made.slice(shown).filter(node => node.className === "at-row").map(row =>
+    [row.tag, ...inDay(row).filter(text => typeof text === "string" || typeof text === "number")]);
   drawn.overseers = made.slice(shown).filter(node => node.className === "at-own").map(row => inDay(row).filter(text => typeof text === "string"));
   drawn.days = made.filter(node => typeof node.dataset.day === "string").map(day => inDay(day).filter(text => typeof text === "string"));
   drawn.released = released;
@@ -896,6 +897,35 @@ def test_phone_overview_goal_has_its_timeline_without_a_second_goals_button(tmp_
     assert result["findResults"][-1]["phoneTitle"] == "Goal"
     assert "Milestones" in result["texts"]
     assert "View in Goals" not in result["texts"]
+
+
+@pytest.mark.integration
+def test_phone_overview_milestone_with_a_parent_goal_opens_goals_and_returns(tmp_path: Path) -> None:
+    place = drawn_home(tmp_path)
+    key = repo_key(tmp_path / "shop")
+    milestone = f"milestone:{GOAL}/{MILESTONE}"
+    folder = tmp_path / "shop" / ".legion/state/goals" / GOAL / "milestones" / MILESTONE
+    write_tasks(folder, GOAL, MILESTONE, [("1", "Check payment", "active", None)])
+    overview = browser_read(place, key)
+    opened_milestone = browser_read(place, f"{key}/goals/{milestone}")
+
+    result = opened(
+        tmp_path,
+        stored=json.dumps({"key": "k", "selection": f"project:{key}"}),
+        answer=overview,
+        viewport=390,
+        findSteps=[
+            ("scroll-main", 175),
+            ("open", milestone),
+            ("refresh", opened_milestone),
+            ("open", "menu"),
+            ("refresh", overview),
+        ],
+    )
+    steps = result["findResults"]
+    assert steps[2]["selection"] == f"project:{key}/goals"
+    assert (steps[2]["phoneTitle"], steps[2]["preview"]) == ("Milestone", "Payment")
+    assert (steps[-1]["phoneTitle"], steps[-1]["mainScroll"]) == ("Overview", 175)
 
 
 @pytest.mark.integration
@@ -2301,9 +2331,9 @@ def test_a_reload_draws_the_chosen_project(tmp_path: Path) -> None:
     folder = shop / f".legion/state/goals/{GOAL}/milestones/{MILESTONE}"
     write_json(folder / "tasks/1.json", item("1", "Check refunds", "paused", goalId=GOAL, milestoneId=MILESTONE, description="Check the total.", pauseNote="Review the receipt."))
     chosen = f"project:{repo_key(shop)}"
-    result = opened(tmp_path, stored=json.dumps({"key": "old-key", "by": "project", "selection": chosen}), answer=browser_read(place, repo_key(shop)))
+    result = opened(tmp_path, stored=json.dumps({"key": "old-key", "by": "project", "selection": chosen}), answer=browser_read(place, repo_key(shop)), click=(f"milestone:{GOAL}/{MILESTONE}",))
     assert (result["status"], result["projects"]) == ("", ["shop"])
-    assert all(line in result["descriptions"] for line in ("Check the total.", "Review the receipt."))
+    assert all(line in result["texts"] for line in ("Check the total.", "Review the receipt."))
 
 
 @pytest.mark.integration
@@ -2363,7 +2393,7 @@ def test_the_browser_and_the_terminal_show_the_same_awkward_lines(tmp_path: Path
     reading["display"]["answers"] = {}
     needs = reading["data"]["needs"]
     stored = json.dumps({"key": "k", "by": "project", "selection": "all"})
-    result = opened(Path(place.root), stored=stored, answer=reading, click=("needs-you", f"need:{needs[0]['id']}"))
+    result = opened(Path(place.root), stored=stored, answer=reading, click=(f"need:{needs[0]['id']}",))
     printed = drawn(report(place), 200)
 
     assert "secret" not in json.dumps(reading) + printed + " ".join(result["texts"])
@@ -2373,17 +2403,15 @@ def test_the_browser_and_the_terminal_show_the_same_awkward_lines(tmp_path: Path
         assert need["text"] in printed
     assert needs[0]["details"] == "Red \\x1b[31m text \\u202e and <script>alert(2)</script>.\nSigned: [link removed]"
     assert needs[0]["details"] in result["texts"]
-    assert ["button", "first", "Done"] in result["detailNodes"]
-    assert result["links"] == ["https://example.com/pull/1", "https://example.com/pull/1"]
-    assert "3 need you" in result["texts"]
-    assert "4 need you" not in result["texts"]
-    assert "Letter in shop" in result["texts"]
-    assert "Waiting 2 days" not in result["texts"]
+    assert ["button", "first", "Done"] in result["inlineNodes"]
+    assert result["links"] == ["https://example.com/pull/1"]
+    assert "Needs you" in result["texts"]
+    assert "◆ 3" in result["texts"]
     assert reading["data"]["letters"][0]["first_line"] == "Which card brands do we accept?"
     assert result["status"] == ""
-    inbox = opened(Path(place.root), stored=stored, answer=reading, click=("inbox",))
-    assert "1 letter needs you" in inbox["texts"]
-    assert "Waiting 2 days" in inbox["texts"]
+    inbox = opened(Path(place.root), stored=stored, answer=reading, click=(f"letter:{reading['data']['letters'][0]['id']}",))
+    assert "Inbox" in inbox["texts"]
+    assert "Which card brands do we accept?" in inbox["texts"]
     assert not inbox["links"]
 
 
@@ -2396,7 +2424,7 @@ def test_the_browser_link_of_a_markdown_like_line_is_the_checked_address(tmp_pat
     place.handoff(session.id, "- Read https://one.example/[go](https://two.example)", "- [https://one.example](https://two.example)")
     reading = browser_read(place)
 
-    result = opened(Path(place.root), stored=json.dumps({"key": "k", "by": "project", "selection": "all"}), answer=reading, click=("needs-you",))
+    result = opened(Path(place.root), stored=json.dumps({"key": "k", "by": "project", "selection": "all"}), answer=reading, click=tuple(f"need:{need['id']}" for need in reading["data"]["needs"]))
 
     assert result["links"] == ["https://one.example/[go](https://two.example)", "https://two.example"]
     assert "https://one.example/go" not in " ".join(result["texts"])
@@ -2519,7 +2547,7 @@ def test_single_line_stories_have_no_open_button(tmp_path: Path, monkeypatch: py
     result = opened(tmp_path, stored=kept, **readings)
     assert {"Told first.", "Told later."} <= set(result["texts"])
     assert sum(tag == "div" and style == "story-head opens-head" for tag, style, _ in result["inlineNodes"]) == 2
-    assert not any(tag == "button" and style == "story-head opens-head" for tag, style, _ in result["inlineNodes"])
+    assert not any(tag == "button" and style == "story-toggle" for tag, style, _ in result["inlineNodes"])
 
 
 @pytest.mark.integration
@@ -2544,7 +2572,7 @@ def test_guardian_shows_each_full_window_once_and_labels_its_accounts(tmp_path: 
         assert texts.count("Second line.") == int(has_windows)
         if has_windows:
             assert all(account in texts for account in ("claude-a", "claude-b"))
-    assert browser["workerRows"] == [[1, "codex-a"]]
+    assert browser["workerRows"] == [["div", 1, "codex-a"]]
     heading, accounts = terminal.split("Accounts at work", 1)
     assert not heading.startswith("River\nruns on")
     assert browser["overseers"] == ([["overseer", "claude-a"], ["overseer", "claude-b"]] if has_windows else [])

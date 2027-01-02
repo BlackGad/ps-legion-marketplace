@@ -174,7 +174,9 @@ function backPanel() {
     previewScroll = fromPage.detail ?? 0;
     returningTo = fromPage;
     previous = null;
-    remember();
+    draw();
+    main.scrollTop = fromPage.main;
+    restoreFocus(find(fromPage.focus));
     navigate();
     return;
   }

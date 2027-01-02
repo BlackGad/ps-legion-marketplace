@@ -1517,7 +1517,7 @@ def test_plan_can_review_a_commit(place: DashboardHome) -> None:
     assert any("Untitled run" in line and "Work" in line for line in text.splitlines())
     assert "In progress" not in text
     overdue = browser_read(place, repo_key(shop))["display"]["work"]["run:old-3"]
-    assert (overdue["kindNote"], overdue["kindColor"]) == ("Work", "muted")
+    assert overdue.get("runKind") is None
     assert (overdue["label"], overdue["color"]) == ("12 min, planned 10 !", "low")
 
 
@@ -2048,7 +2048,7 @@ def test_dashboard_shows_a_paused_task(place: DashboardHome) -> None:
     assert detail is None
     browser = browser_read(place, repo_key(shop))
     project_view = browser["display"]["project"]
-    assert not project_view["in_work"].get("milestones")
+    assert not project_view.get("in_work", {}).get("milestones")
     [closing] = project_view["closing"][f"milestone:{GOAL}/{MILESTONE}"]
     assert closing["value"]["text"] == "after the tasks"
     goals = browser["data"]["project"]["roadmap"]["goals"]

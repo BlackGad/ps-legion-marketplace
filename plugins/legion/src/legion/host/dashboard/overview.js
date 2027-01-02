@@ -38,7 +38,9 @@ function windowStory(parent, item, prefix, showProjects = false) {
   const rest = lines.join("\n").trim();
   const box = element("div", parent, null, "window-story opens");
   const id = prefix + item.uid;
-  const head = rest ? button(box, id, null, null, "story-head opens-head") : element("div", box, null, "story-head opens-head");
+  const toggle = rest ? button(box, id, null, null, "story-toggle") : null;
+  if (toggle) toggle.setAttribute("aria-label", [name + " · " + title, item.working != null ? label : "", age, first].filter(Boolean).join(" · "));
+  const head = element("div", box, null, "story-head opens-head");
   const text = element("span", head, null, "story-lead");
   const top = element("span", text, null, "top");
   const subject = element("span", top, null, "window-title opens-title");
@@ -48,37 +50,38 @@ function windowStory(parent, item, prefix, showProjects = false) {
   const status = element("span", top, null, "window-status");
   if (item.working != null) element("span", status, label, "pill " + (color === "running" ? "wk" : "sb"));
   element("span", status, age);
-  if (first || storyLine) element("span", text, first || storyLine, "story-first");
-  if (item.account) accountName(element("span", head, null, "window-account"), item.account, accountColor);
   if (showProjects && item.projects.length) {
-    const projects = element("div", box, null, "window-projects");
+    const projects = element("span", status, null, "window-projects");
     for (const p of item.projects.map(project).filter(Boolean)) {
       button(projects, id + ":" + p.id, p.name, () => choose(groupId(p)), "project");
     }
   }
-  if (!rest) return;
-  inPlace(head, prefix, expanded => {
+  if (first || storyLine) element("span", text, first || storyLine, "story-first");
+  if (item.account) accountName(element("span", head, null, "window-account"), item.account, accountColor);
+  if (!toggle) return;
+  inPlace(toggle, prefix, expanded => {
     if (expanded) {
       const body = element("div", box, null, "opens-body");
       for (const paragraph of rest.split(/\r?\n(?:[ \t]*\r?\n)+/)) element("p", body, paragraph, "story-paragraph");
     }
     element("span", box, expanded ? "Show less" : "Read more", "whole-story");
   });
-  box.onclick = event => { if (!event.target.closest("a,button") && getSelection()?.isCollapsed) head.click(); };
+  box.onclick = event => { if (!event.target.closest("a,button") && getSelection()?.isCollapsed) toggle.click(); };
 }
 
 function nowRows(parent, page, prefix, hideGuardian = false, grouped = false) {
   if (!page?.items?.length || !known) element("small", parent, known ? "No work" : "Not known");
-  let workHeading = false;
+  let workHeading = false, seenStory = false;
   for (const id of page?.items || []) {
     const item = workById.get(id);
     if (!item) continue;
     if (item.session) {
       windowStory(parent, item, prefix);
+      seenStory = true;
       continue;
     }
     const {time, late, accountColor, color, runKind} = display[id];
-    if (grouped && !workHeading) {
+    if ((grouped || seenStory) && !workHeading) {
       element("h3", parent, "Work", "now-part");
       workHeading = true;
     }
@@ -306,9 +309,11 @@ function letterWait(letter) {
   return " · waits " + (age === "yesterday" ? "1 day" : age.replace(/ ago$/, ""));
 }
 
-function letterHeading(parent, letter) {
+function letterHeading(parent, letter, inInbox = false) {
   element("span", parent, letter.sender || "Unknown sender", "guardian");
-  parent.append(" → " + (projectById(letter.project)?.name || "Unassigned"));
+  const name = projectById(letter.project)?.name || "Unassigned";
+  if (inInbox) element("span", parent, " → " + name, "letter-project");
+  else parent.append(" → " + name);
 }
 
 function letterBody(text, heading) {
@@ -373,7 +378,7 @@ function inboxSection(parent, group = null) {
     const head = button(row, id, null, null, "need-title opens-head");
     element("b", head, letter.first_line || "Letter", "opens-title");
     const line = element("small", head, null, "letter-from");
-    letterHeading(line, letter);
+    letterHeading(line, letter, true);
     element("span", line, letterWait(letter), "letter-wait");
     inPlace(head, "letters", open => {
       if (!open) return;
@@ -412,10 +417,11 @@ function overviewNeedsWidget(parent, group) {
       });
     }
   }
+  if (folded && own && (!letters || letters.length)) inboxSection(parent, group);
 }
 
 function openWorkPage(id, place) {
-  const shelf = place.slice(0, place.lastIndexOf("/"));
+  const shelf = place.slice(0, place.indexOf("/goals/") + "/goals".length);
   const overviewKind = id.startsWith("goal:") ? "Goal" : "Milestone";
   choose("project:" + shelf, {id, place, source:id, overviewKind});
 }
@@ -444,7 +450,8 @@ function overviewWorkList(parent, id, name, rows) {
   sectionHeading(card, name, rows.length);
   for (const item of rows) {
     const row = element("div", card, null, "row opens plan");
-    const head = button(row, item.id, null, null, "ms opens-head" + (item.state === "in work" ? " on" : ""));
+    const mark = item.state === "in work" ? " on" : item.state === "waiting" ? " waits" : "";
+    const head = button(row, item.id, null, null, "ms opens-head" + mark);
     element("i", head).setAttribute("aria-hidden", "true");
     const text = element("span", head, null, "tx");
     element("b", text, item.title, "opens-title");
@@ -484,9 +491,8 @@ function focusView(group) {
     const {left, right} = columns(true);
     const now = overview?.project?.find(entry => entry.id === groupId(group))?.now;
     const hasInbox = !data.letters || lettersFor(group).length;
-    if (hasInbox && !folded) inboxSection(left, group);
     nowRows(nowSection(left, now), now, "now/");
-    if (hasInbox && folded) inboxSection(left, group);
+    if (hasInbox) inboxSection(left, group);
     const inWork = projectDetails?.in_work;
     overviewWorkList(right, "milestone", "Milestones in work", inWork?.milestones);
     overviewWorkList(folded ? view : right, "goals", "Goals in work", inWork?.goals);
@@ -503,12 +509,12 @@ function focusView(group) {
     overviewNeedsWidget(view, group);
     workProblems();
     const {left, right} = columns();
-    if (!data.letters || lettersFor(group).length) inboxSection(left, group);
+    if (!folded && (!data.letters || lettersFor(group).length)) inboxSection(left, group);
     const items = workFor(group);
     const windows = items.filter(item => item.session);
     if (windows.length) {
       const card = element("section", folding(left, "windows", "Windows", windows.length, "muted"), null, "windows");
-      element("span", element("h2", card, "Windows"), windows.length);
+      sectionHeading(card, "Windows", windows.length);
       for (const item of windows) windowStory(card, item, "window/", true);
     } else element("p", left, known ? "No open window." : "Open windows not known.", "calm");
     const runs = items.filter(item => !item.session);
