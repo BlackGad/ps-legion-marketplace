@@ -3,7 +3,7 @@
 ## Capabilities
 
 - Overseer sessions coordinate work as Guardians who can work across repositories. Member sessions run one assigned task.
-- Register accounts for Claude Code (`claude`), Codex CLI (`codex`) and Copilot CLI (`copilot`). [Antigravity CLI](docs/design/antigravity.md) (`agy`) is available for fresh local member tasks only.
+- Register accounts for Claude Code (`claude`), Codex CLI (`codex`) and Copilot CLI (`copilot`). [Antigravity CLI](docs/design/antigravity.md) (`agy`) is available for fresh and continued local member tasks.
 - Track goals, milestones, tasks and backlog items with revision checks and Git history.
 - Read account quota metadata without a model turn and show live member counts.
 - Route letters and news through Post topics and optionally enable the llm-wiki knowledge hub.
@@ -40,7 +40,7 @@ A local member tool can declare `configArgument` in place of `configEnv`, for ex
 
 A tool can declare `signinHint` in `tool.json` as a list of steps for the owner. Local sign-in prints the steps and waits for Enter when input is a terminal. After the tool closes for a local subscription account, Legion checks once through the existing limit reader and reports whether it could confirm the sign-in. The check leaves the tool's exit status in place. [Signing in](docs/design/tools.md#signing-in)
 
-For Antigravity CLI 1.6.7 or later, register one local account with `legion account add agy agy-a`. The plan offers installation if the CLI is missing. The owner approves the plan and signs in using the printed command. The fixed profile uses the login home. The recorded `configDir` identifies the account and Legion creates no folder there. There is no plugin lifecycle. Use [Limited](docs/design/antigravity.md#limits) for reviews and small edits. Full access gives the member the owner's rights. Check the report for refusals even after exit 0. Omit `resume`.
+For Antigravity CLI 1.6.7 or later, register one local account with `legion account add agy agy-a`. The plan offers installation if the CLI is missing. The owner approves the plan and signs in using the printed command. Legion passes the recorded `configDir` to Antigravity and supplies its packaged skills directly. All local Antigravity programs share the sign-in. Use [Limited](docs/design/antigravity.md#limits) for reviews and small edits. An administrator's rules can restrict Full access. Check the notice and report for refusals even after exit 0. To continue a settled run on the same account and worktree, pass its dispatch ID as `resume`.
 
 In tool descriptors, `displayName` is the full name shown to the owner. It defaults to the tool ID. `plugin.list` returns JSON and can use `{marketplace}` from the plugin ID. Set `plugin.listing.collectionField` to name an array inside the response. When `marketplaceField` is set, Legion compares `idField` with the plugin name and `marketplaceField` with the marketplace.
 

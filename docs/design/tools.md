@@ -332,14 +332,14 @@ Legion's reaction.
 
 | Capability | The skill declares | Legion, when it is there | Legion, when it is missing | Declared by |
 | --- | --- | --- | --- | --- |
-| Folder by argument | `configArgument` in `tool.json`, such as `"--profile={folder}"`, in place of `configEnv` | **Built.** Puts the argument in front of every command of the account. See [A folder given by an argument](#a-folder-given-by-an-argument) | **Built.** Sets the variable in `configEnv` if declared. A tool with a fixed profile can omit both | Antigravity CLI, planned. The other three have `configEnv` |
+| Folder by argument | `configArgument` in `tool.json`, such as `"--profile={folder}"`, in place of `configEnv` | **Built.** Puts the argument in front of every command of the account. See [A folder given by an argument](#a-folder-given-by-an-argument) | **Built.** Sets the variable in `configEnv` if declared. A tool with a fixed profile can omit both | Antigravity CLI. The other three have `configEnv` |
 | One sign-in for the computer | `sharedSignin: true` in `tool.json`, with optional `sharedSigninHint` | **Built.** Keeps one subscription account of the tool in each place and offers choices instead of a second one. See [Several accounts in one place](#several-accounts-in-one-place) | **Built.** Any number of accounts side by side, each with its own sign-in | Antigravity CLI |
-| Sign-out | `signoutArgs` in `tool.json`, the arguments of the tool's own sign-out | **Built.** For local accounts, `legion account signin <id> --switch` asks, signs out and goes on with the sign-in. See [Changing the account](#changing-the-account) | **Built.** `--switch` directs the owner to change the account inside the tool | Claude Code `["auth", "logout"]`, Codex `["logout"]`. Antigravity CLI `["logout"]` is planned. Copilot CLI has only `/logout` inside its window |
-| Sign-in steps | `signinHint` in `tool.json`, a list of short steps | **Built.** Prints the steps before the tool's local window opens and waits for Enter when input is a terminal. See [Signing in](#signing-in) | **Built.** Opens the window at once | Antigravity CLI, planned |
+| Sign-out | `signoutArgs` in `tool.json`, the arguments of the tool's own sign-out | **Built.** For local accounts, `legion account signin <id> --switch` asks, signs out and goes on with the sign-in. See [Changing the account](#changing-the-account) | **Built.** `--switch` directs the owner to change the account inside the tool | Claude Code `["auth", "logout"]`, Codex `["logout"]`. Antigravity CLI `["logout"]`. Copilot CLI has only `/logout` inside its window |
+| Sign-in steps | `signinHint` in `tool.json`, a list of short steps | **Built.** Prints the steps before the tool's local window opens and waits for Enter when input is a terminal. See [Signing in](#signing-in) | **Built.** Opens the window at once | Antigravity CLI |
 | Sign-in check | `read_pipe` in `limits.py` reports whether it can establish the sign-in state | **Built.** Asks once after the local subscription window closes and says the result. See [Signing in](#signing-in) | A tool with no subscription readout can raise `ProbeError("no limit readout")` | All four |
-| Notice about a result | `notice` on `OutputStream` in the script named by `OUTPUT_STREAM`: one text or `None` | **Built.** Shows the text below the result. See [A notice from the output](#a-notice-from-the-output) | **Built.** Shows the result and the report alone | Antigravity CLI, planned |
+| Notice about a result | `notice` on `OutputStream` in the script named by `OUTPUT_STREAM`: one text or `None` | **Built.** Shows the text below the result. See [A notice from the output](#a-notice-from-the-output) | **Built.** Shows the result and the report alone | Antigravity CLI |
 | Install | `install` in `tool.json`, a recipe for each system | **Built.** `legion account add` shows the command for a missing local CLI, asks once, installs and runs `install.check` before recording the account. The offer also works without `plugin` | **Built.** With empty `commands`, or `null` for Windows, the owner gets installation guidance | All four |
-| Sign | `icon` and `iconText` in `tool.json`, with the picture in the skill folder | **Built.** The picture in the dashboard and the character in the terminal | **Built.** The first letter of the tool's name | Claude Code, Codex and Copilot CLI. Antigravity CLI, planned |
+| Sign | `icon` and `iconText` in `tool.json`, with the picture in the skill folder | **Built.** The picture in the dashboard and the character in the terminal | **Built.** The first letter of the tool's name | Claude Code, Codex, Copilot CLI and Antigravity CLI |
 
 The words a person reads come from Legion, with the tool's `displayName` or
 its short `LABEL`. The steps of `signinHint`, the sign-out guidance in
@@ -791,7 +791,8 @@ Shared checklist:
   `ProbeError("not signed in")` when it shows a signed-out account. The
   probe sees standard output only: for a tool that reports sign-in on its
   error output or exit code, `probe_command` runs a helper that turns it
-  into a reply.
+  into a reply. To share limits, put a stable account identity in the
+  measurement when the tool provides one. Legion keeps a keyed fingerprint.
 - [ ] **Rules file** *(optional)*. Set `hooks.rulesFile` for a file the tool reads by itself.
   Set `hooks.importPrefix` for repository setup to detect references between rules files.
   Set `hooks.expandsRuleImports` to `true` only when the tool is confirmed to load those imports.

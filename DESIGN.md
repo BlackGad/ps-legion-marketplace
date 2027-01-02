@@ -4,7 +4,7 @@ For developers who change legion. The [README](README.md) explains how to use it
 
 ## The idea
 
-Legion can run an **overseer** and its **member** sessions on one local Claude Code, Codex CLI or Copilot CLI account. One [Antigravity CLI](docs/design/antigravity.md) account can also run fresh local member tasks. More accounts can add capacity, and another provider can bring a second opinion. The overseer talks to the owner, plans the work, hands tasks to members, arranges reviews and keeps a handoff so the next session can continue. Members do one task each, commit locally and write a report.
+Legion can run an **overseer** and its **member** sessions on one local Claude Code, Codex CLI or Copilot CLI account. One [Antigravity CLI](docs/design/antigravity.md) account can also run fresh and continued local member tasks. More accounts can add capacity, and another provider can bring a second opinion. The overseer talks to the owner, plans the work, hands tasks to members, arranges reviews and keeps a handoff so the next session can continue. Members do one task each, commit locally and write a report.
 
 The shape follows one principle: **workflows live in skills; a small Python app holds only what must be deterministic.** How to plan, dispatch, review and talk to the owner is written as Markdown that every agent CLI can read and that can change without a release of code. Installing, starting processes, authorizing each change by launch receipt, editing strategy state and reporting status are done in Python, because they must behave the same way every time.
 

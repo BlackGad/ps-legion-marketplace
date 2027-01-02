@@ -11,8 +11,6 @@ class MemberOptions(BaseModel):
 
 
 def start(request: dict, options: MemberOptions) -> dict:
-    if request["resume"] is not None:
-        sys.exit("Antigravity CLI members cannot resume a session. Start a fresh task.")
     run = Path(request["run"])
     skills = request["member_skills"]
     files = ", ".join(f"`{Path(folder) / 'SKILL.md'}`" for folder in skills)
@@ -20,20 +18,27 @@ def start(request: dict, options: MemberOptions) -> dict:
     limited = options.mode == "Limited"
     if limited:
         prompt = f"Write files only under repo, out and tmp in {run}. Any other write ends the run without a report. {prompt}"
-    args = ["-p", prompt, "--output-format", "json", "--no-server"]
+    args = ["-p", prompt, "--output-format", "stream-json", "--no-server"]
+    session = request["resume"]
+    if session is not None:
+        args.extend(["--conversation", session])
     if request["model"]:
         args.extend(["--model", request["model"]])
     if request.get("effort"):
         args.extend(["--effort", request["effort"]])
 
     settings: dict = {"useG1Credits": False}
+    special = "*?[]{}()," + ("\\" if sys.platform != "win32" else "")
+
+    def literal(path: str) -> bool:
+        return path.isprintable() and not any(char in path for char in special)
+
     if limited:
         reads = [str(run), *skills]
         folders = {run / name for name in ("repo", "out", "tmp")}
         writes = [path for path in request["writable"] if Path(path) in folders]
-        special = "*?[]{}()," + ("\\" if sys.platform != "win32" else "")
-        if any(not path.isprintable() or any(char in path for char in special) for path in [*reads, *writes]):
-            sys.exit("Antigravity CLI needs literal folder names for Limited permissions.")
+        if not all(map(literal, [*reads, *writes])):
+            sys.exit("Antigravity CLI needs literal folder names for Limited permissions. Use folders without permission pattern characters and start the task again.")
 
         settings.update(
             # Select Default mode because Auto can create files outside the write grants.
@@ -48,8 +53,12 @@ def start(request: dict, options: MemberOptions) -> dict:
         )
     else:
         args.extend(["--add-dir", str(run), "--dangerously-skip-permissions"])
+        settings["permissions"] = {"allow": [f"read_file({path})" for path in skills if literal(path)]}
     args.extend(["--settings", json.dumps(settings)])
-    return {"args": args, "stdin": "none", "fallback": "report", "limited": limited}
+    plan = {"args": args, "stdin": "none", "fallback": "report", "limited": limited}
+    if session is not None:
+        plan["session"] = session
+    return plan
 
 
 if __name__ == "__main__":

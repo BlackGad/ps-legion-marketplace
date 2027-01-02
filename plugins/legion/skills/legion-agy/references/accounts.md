@@ -1,9 +1,9 @@
 # Register one local account
 
-Preview `legion account add agy agy-a` with closed input. The plan offers the [installer](install.md) if needed. Show the owner the plan's notice about their MCP servers, plugins and settings and how Full access skips prompts. Apply the printed command after approval. Register only one account. It shares this login's history and quota across Legion homes.
+Preview `legion account add agy agy-a` with closed input. The plan creates an account folder and offers the [installer](install.md) if needed. Apply the printed command after approval. Register one account on this computer. It keeps its own settings, plugins, MCP servers and history and shares the sign-in and quota with the owner's Antigravity programs.
 
-If the owner wants to use another account, show the choices from account add. The owner can keep the current sign-in or type `/logout` in the Antigravity CLI window and run `legion account signin <id>` with the existing Legion account ID. The Antigravity app and editor extensions share this sign-in too.
+If the owner wants to use another account, show the choices from account add. The owner can keep the current sign-in or run `legion account signin <id> --switch` in their terminal. The confirmation names any running tasks it finds. Signing out changes the sign-in for the Antigravity app and editor extensions too.
 
-The owner runs `agy login` in their terminal. The printed `legion account signin agy-a` opens that login. Ask the owner to confirm the intended account. [Quota](limits.md) can show a missing login but cannot confirm who signed in.
+The owner logs in using the printed `legion account signin agy-a` command. It shows the steps, waits for Enter and opens Antigravity with the account folder. Ask the owner to confirm the intended account. Legion checks sign-in when the window closes and prints what to do next if the check fails.
 
-Use `legion account remove agy-a` to forget the registration. The installation and login stay in place.
+Use `legion account remove agy-a` to forget the registration. The account folder, installation and login stay in place.

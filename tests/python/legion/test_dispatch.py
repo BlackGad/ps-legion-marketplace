@@ -69,6 +69,7 @@ from legion.services.dispatch import (
 from legion.services.dispatch._admit import fingerprint
 from legion.services.installation._uv_tool import plugin_version
 from legion.services.limits import (
+    _pool,
     check_account,
     configured_accounts,
     limit_reached_line,
@@ -3189,14 +3190,13 @@ def test_a_foundry_member_gets_its_provider_file_and_it_is_removed_afterwards(di
 def agy_account(dispatch: DispatchBench, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     write_shim(tmp_path, "agy", Path(__file__).with_name("fake_agy.py"))
     monkeypatch.setenv("PATH", str(tmp_path) + os.pathsep + os.environ["PATH"])
-    (Path.home() / "fixed-login").touch()
     path = _home.settings_path(dispatch.home)
     settings = json.loads(path.read_bytes())
     settings["member_mode"] = "Limited"
     path.write_text(json.dumps(settings), encoding="utf-8")
     added = CliRunner().invoke(main, ["--home", str(dispatch.home), "account", "add", "agy", "agy-a", "--yes"])
     assert added.exit_code == 0, added.output
-    assert not (dispatch.home / ".legion/agents/agy-a").exists()
+    assert (dispatch.home / ".legion/agents/agy-a").is_dir()
 
 
 @pytest.mark.usefixtures("agy_account")
@@ -3204,12 +3204,17 @@ def test_antigravity_limited_collects_report(dispatch: DispatchBench, tmp_path: 
     direct = CliRunner().invoke(main, ["--home", str(dispatch.home), "run", "--account", "agy-a", "--", "--version"])
     assert direct.exit_code == 0, direct.output
     agent = configured_accounts(dispatch.home)[-1]
+    # The earlier registration already listed the folder, but did not create it.
+    folder = dispatch.home / ".legion/agents/agy-a"
+    folder.rmdir()
     monkeypatch.delenv("FAKE_AGY_USAGE", raising=False)
     assert check_account(dispatch.home, agent).reason == "not signed in"
+    assert folder.is_dir()
     signed_in = CliRunner().invoke(main, ["--home", str(dispatch.home), "account", "signin", "agy-a"])
     assert signed_in.exit_code == 0, signed_in.output
     monkeypatch.setenv("FAKE_AGY_USAGE", str(PLUGIN_ROOT.parents[1] / "tests/fixtures/limits/agy-usage.json"))
     assert check_account(dispatch.home, agent).state == "current"
+    assert "agy-a" in _pool.subscriptions(dispatch.home, _settings_io.load(dispatch.home))
     python_folder = tmp_path / "managed Python"
     python_folder.mkdir()
     monkeypatch.setenv("UV_PYTHON_INSTALL_DIR", str(python_folder))
@@ -3217,8 +3222,15 @@ def test_antigravity_limited_collects_report(dispatch: DispatchBench, tmp_path: 
     dispatch.admit("small-edit", tool="agy", model="gemini-4-neon-low")
     result = dispatch.wait("small-edit")
     assert result.returncode == 0, result.stdout
+    assert "notice: Not allowed in this task: run a command." in result.stdout
+    assert f"session: {SESSION}" in result.stdout
     assert (dispatch.temp / "small-edit.md").read_text(encoding="utf-8") == "Command refused"
     assert (dispatch.worktree / "edit.txt").read_bytes() == b"edit"
+    monkeypatch.setenv("FAKE_AGY_REPLY", "resumed")
+    dispatch.admit("continued-edit", tool="agy", model="gemini-4-neon-low", resume="small-edit")
+    continued = dispatch.wait("continued-edit")
+    assert continued.returncode == 0, continued.stdout
+    assert f"session: {SESSION}" in continued.stdout
 
 
 @pytest.mark.usefixtures("agy_account")
@@ -3229,14 +3241,14 @@ def test_antigravity_failed_run(dispatch: DispatchBench, monkeypatch: pytest.Mon
     receipt = dispatch.admit("failed-run", tool="agy", model="gemini-4-neon-low")
     result = dispatch.wait("failed-run")
     assert result.returncode == 1, result.stdout
-    answer = json.loads(Path(receipt.log + ".member-stdout").read_bytes())
+    answer = json.loads(Path(receipt.log + ".member-stdout").read_bytes().splitlines()[-1])["result"]
     if reply == "error":
         assert answer["status"] == "ERROR"
         assert "failed: failed-run exit 1" in result.stdout
     else:
         named = receipt.log + ".member-stdout"
         assert f"The member wrote no report. Member output: {named}" in result.stdout
-        assert json.loads(Path(named).read_bytes())["denied_actions"][0]["action"] == "write_file"
+        assert answer["denied_actions"][0]["action"] == "write_file"
         assert not (dispatch.worktree / "edit.txt").exists()
         bundle = _journal.unimported_bundle(dispatch.temp / "failed-run.md", "failed-run")
         assert " refs/heads/legion-result" in git(dispatch.worktree, "bundle", "list-heads", str(bundle))

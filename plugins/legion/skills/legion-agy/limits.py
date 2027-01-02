@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 import sys
 import time
@@ -18,6 +19,7 @@ TABLE_WINDOWS = [["5h"], ["weekly"], []]
 WINDOW_SCOPES = {"Gemini Models": None, "Third-Party Models": None}
 ARGUMENTS = ("usage", "--json")
 FRAMED = False
+OUTPUT_STREAM = "stream.py"
 
 
 def probe_command(command: AccountCommand, _deadline: float) -> list[str]:
@@ -25,7 +27,8 @@ def probe_command(command: AccountCommand, _deadline: float) -> list[str]:
     from legion.services.limits.limit_probes._stdio import MAX_REPLY  # noqa: PLC0415
 
     usage = native_command(str(command.program), [*command.prefix, *ARGUMENTS])
-    return [sys.executable, "-I", __file__, str(MAX_REPLY), json.dumps(usage)]
+    status = native_command(str(command.program), [*command.prefix, "login", "--status"])
+    return [sys.executable, "-I", __file__, str(MAX_REPLY), json.dumps(usage), json.dumps(status)]
 
 
 def read_pipe(pipe: Stdio) -> Measurement:
@@ -68,7 +71,8 @@ def read_pipe(pipe: Stdio) -> Measurement:
         if not group_rows and name in WINDOW_SCOPES:
             group_rows = [LimitRow(limit_id=name, window=window, status="no readable windows") for window in ("5h", "weekly")]
         rows.extend(group_rows)
-    return Measurement(rows, time.time(), {})
+    account = reply.get("account")
+    return Measurement(rows, time.time(), {}, identity=[account] if identified(account) else None)
 
 
 def read_bounded(stream: IO[bytes], process: subprocess.Popen[bytes], limit: int) -> bytes:
@@ -79,9 +83,8 @@ def read_bounded(stream: IO[bytes], process: subprocess.Popen[bytes], limit: int
     return data
 
 
-if __name__ == "__main__":
-    limit = int(sys.argv[1])
-    with subprocess.Popen(json.loads(sys.argv[2]), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as process:  # noqa: S603 - Selected tool and fixed arguments.
+def capture(command: list[str], limit: int) -> subprocess.CompletedProcess[bytes]:
+    with subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as process:  # noqa: S603 - Selected tool and fixed arguments.
         assert process.stdout is not None
         assert process.stderr is not None
         # Drain both pipes together so a full warning stream cannot block the reply.
@@ -89,10 +92,20 @@ if __name__ == "__main__":
             warnings = reader.submit(read_bounded, process.stderr, process, limit)
             output = read_bounded(process.stdout, process, limit)
             error = warnings.result()
-        code = process.wait()
-        if code == 1 and b"Please sign in to view account usage" in error:
-            print('{"signedIn":false}')
-        elif code:
-            print('{"status":"ERROR"}')
-        else:
-            sys.stdout.buffer.write(b" ".join(output.splitlines()) + b"\n")
+        return subprocess.CompletedProcess(command, process.wait(), output, error)
+
+
+if __name__ == "__main__":
+    limit = int(sys.argv[1])
+    usage = capture(json.loads(sys.argv[2]), limit)
+    if usage.returncode == 1 and b"Please sign in to view account usage" in usage.stderr:
+        print('{"signedIn":false}')
+    elif usage.returncode:
+        print('{"status":"ERROR"}')
+    else:
+        reply = json.loads(usage.stdout)
+        status = capture(json.loads(sys.argv[3]), limit)
+        text = status.stdout.decode("utf-8", errors="replace")
+        account = re.search(r"^Signed in as ([\w.+%-]+@[\w.-]+)(?: \([^\r\n()]+\)\.)?\r?$", text, re.MULTILINE)
+        reply["account"] = account[1].lower() if status.returncode == 0 and account else None
+        print(json.dumps(reply))

@@ -11,7 +11,7 @@ from legion.reports._limits_view import browser_limits, limits_view, remaining_c
 from legion.services.limits import AccountLimits
 from legion.services.limits._models import LimitRow
 from legion.core._plugin import tool_file
-from legion.core._skill_limits import load_limits
+from legion.core._skill_limits import load_limits, read_notice
 from conftest import REPO
 
 
@@ -29,6 +29,30 @@ def test_group_windows() -> None:
     assert rows[-1].reset_at is None
 
 
+def test_saved_output_notice(tmp_path: Path) -> None:
+    output = tmp_path / "stdout"
+    output.write_text(
+        "\n".join(
+            json.dumps(event)
+            for event in (
+                {"event": "init", "init": {"permission_mode": "proceed-in-sandbox"}},
+                {
+                    "event": "step_update",
+                    "step_update": {
+                        "state": "ERROR",
+                        "step_type": "tool",
+                        "tool_name": "run_command",
+                        "tool_info": {"error": {"message": "permission check failed: private details"}},
+                    },
+                },
+                {"event": "result", "result": {"denied_actions": [{"action": "write_file"}]}},
+            )
+        ),
+        encoding="utf-8",
+    )
+    assert read_notice("agy", output) == ("Your organisation's Antigravity rules limited this task. Not allowed in this task: run a command, write a file.")
+
+
 def test_full_access_and_resume(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     script = str(tool_file("agy", "member.py"))
     request = {"call": "start", "run": "/run", "member_skills": ["/skills/member", "/skills/tool"], "model": None, "options": {}, "resume": None}
@@ -39,11 +63,16 @@ def test_full_access_and_resume(monkeypatch: pytest.MonkeyPatch, capsys: pytest.
     assert "--dangerously-skip-permissions" in args
     assert args[args.index("--add-dir") + 1] == str(Path("/run"))
     assert "--model" not in args
-    assert json.loads(args[args.index("--settings") + 1]) == {"useG1Credits": False}
+    assert json.loads(args[args.index("--settings") + 1]) == {
+        "useG1Credits": False,
+        "permissions": {"allow": ["read_file(/skills/member)", "read_file(/skills/tool)"]},
+    }
     assert plan["fallback"] == "report"
     monkeypatch.setattr("sys.stdin", StringIO(json.dumps(request | {"resume": "previous"})))
-    with pytest.raises(SystemExit, match="resume"):
-        runpy.run_path(script, run_name="__main__")
+    runpy.run_path(script, run_name="__main__")
+    resumed = json.loads(capsys.readouterr().out)
+    assert resumed["session"] == "previous"
+    assert resumed["args"][resumed["args"].index("--conversation") + 1] == "previous"
 
 
 def test_limited_permissions() -> None:
