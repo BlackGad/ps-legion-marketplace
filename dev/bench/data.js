@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798893733789,
+  "lastUpdate": 1798897042883,
   "repoUrl": "https://github.com/BlackGad/ps-legion-marketplace",
   "entries": {
     "integration timings": [
@@ -499306,6 +499306,789 @@ window.BENCHMARK_DATA = {
           {
             "name": "linux / knowledge-purge (repeat)",
             "value": 1.0835943530000236,
+            "unit": "s"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "lewis.kirkaldie@gmail.com",
+            "name": "Lewis Kirkaldie",
+            "username": "lewk2"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "f6c77e1c0d8463a8751928a2d32455a275c47e5a",
+          "message": "feat: run Antigravity CLI as a local member (#346)\n\n* feat(accounts): register Antigravity as a local worker-only reviewer\n\nSigned-off-by: Lewis Kirkaldie <lewis@tyranite.com>\n\n* feat(dispatch): run and collect read-only Antigravity reviews\n\nSigned-off-by: Lewis Kirkaldie <lewis@tyranite.com>\n\n* feat(limits): report agy quota by model group\n\nSigned-off-by: Lewis Kirkaldie <lewis@tyranite.com>\n\n* docs: explain local agy reviews and quota\n\nSigned-off-by: Lewis Kirkaldie <lewis@tyranite.com>\n\n* fix(agy): preserve Copilot refusals and trim worker documentation\n\nSigned-off-by: Lewis Kirkaldie <lewis@tyranite.com>\n\n* test: regenerate the worker-only schema baseline across line endings\n\nSigned-off-by: Lewis Kirkaldie <lewis@tyranite.com>\n\n* fix(agy): handle blank stderr, empty quota groups and login probes\n\nSigned-off-by: Lewis Kirkaldie <lewis@tyranite.com>\n\n* fix: restore the tempfile import after merging upstream\n\nSigned-off-by: Lewis Kirkaldie <lewis@tyranite.com>\n\n* style: wrap the long plugin import\n\nSigned-off-by: Lewis Kirkaldie <lewis@tyranite.com>\n\n* refactor(agy): use standard install and hook fields and trim shared overrides\n\nSigned-off-by: Lewis Kirkaldie <lewis@tyranite.com>\n\n* chore: resolve upstream merge for agy\n\nSigned-off-by: Lewis Kirkaldie <lewis@tyranite.com>\n\n* refactor(agy): move reviewer policy into the agy skill\n\nSigned-off-by: Lewis Kirkaldie <lewis@tyranite.com>\n\n* feat(tools): support a member tool with one fixed profile and no plugin\n\nSigned-off-by: Lewis Kirkaldie <lewis@tyranite.com>\n\n* feat(agy): run Antigravity CLI as a member\n\nSigned-off-by: Lewis Kirkaldie <lewis@tyranite.com>\n\n* fix(agy): use the current name of the second quota group\n\nSigned-off-by: Lewis Kirkaldie <lewis@tyranite.com>\n\n* fix(agy): narrow Limited permissions and separate quota warnings\n\nSigned-off-by: Lewis Kirkaldie <lewis@tyranite.com>\n\n* fix(accounts): suggest a first account that can lead locally\n\nSigned-off-by: Lewis Kirkaldie <lewis@tyranite.com>\n\n* fix(tools): require the profile variable and plugin together\n\nSigned-off-by: Lewis Kirkaldie <lewis@tyranite.com>\n\n* fix(agy): refuse Limited before starting a member\n\nSigned-off-by: Lewis Kirkaldie <lewis@tyranite.com>\n\n* fix(agy): use Default mode for Limited members\n\nSigned-off-by: Lewis Kirkaldie <lewis@tyranite.com>\n\n* docs(safety): say where Limited has been tried\n\nSigned-off-by: Lewis Kirkaldie <lewis@tyranite.com>\n\n* fix(limits): show remaining quota for each model group\n\nSigned-off-by: Lewis Kirkaldie <lewis@tyranite.com>\n\n* fix(accounts): explain when tasks use the owner's own setup\n\nSigned-off-by: Lewis Kirkaldie <lewis@tyranite.com>\n\n* fix(dispatch): fail runs that require a report when it is missing or empty\n\nSigned-off-by: Lewis Kirkaldie <lewis@tyranite.com>\n\n* fix(agy): keep quota windows with unreadable percentages\n\nSigned-off-by: Lewis Kirkaldie <lewis@tyranite.com>\n\n* fix(limits): name the window first for grouped quotas\n\nSigned-off-by: Lewis Kirkaldie <lewis@tyranite.com>\n\n* feat(agy): pass the effort of a dispatch\n\nSigned-off-by: Lewis Kirkaldie <lewis@tyranite.com>\n\n* test: give the fake planners a report and the agy request its skills\n\nSigned-off-by: Lewis Kirkaldie <lewis@tyranite.com>\n\n---------\n\nSigned-off-by: Lewis Kirkaldie <lewis@tyranite.com>\nCo-authored-by: Lewis Kirkaldie <lewis@tyranite.com>",
+          "timestamp": "2027-01-02T15:25:54+02:00",
+          "tree_id": "f253c2eaecffc6367f3e467af989ee46caf46d02",
+          "url": "https://github.com/BlackGad/ps-legion-marketplace/commit/f6c77e1c0d8463a8751928a2d32455a275c47e5a"
+        },
+        "date": 1798897030863,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "windows / bootstrap",
+            "value": 10.093000000000075,
+            "unit": "s",
+            "extra": "claude 2.1.356, codex 0.180.0, copilot 1.0.129"
+          },
+          {
+            "name": "windows / bootstrap (repeat)",
+            "value": 8.327999999999975,
+            "unit": "s"
+          },
+          {
+            "name": "windows / install-cli-claude",
+            "value": 14.45399999999995,
+            "unit": "s",
+            "extra": "claude 2.1.356, codex 0.180.0, copilot 1.0.129"
+          },
+          {
+            "name": "windows / install-cli-claude (repeat)",
+            "value": 0.7339999999999236,
+            "unit": "s"
+          },
+          {
+            "name": "windows / install-cli-codex",
+            "value": 17.672000000000025,
+            "unit": "s",
+            "extra": "claude 2.1.356, codex 0.180.0, copilot 1.0.129"
+          },
+          {
+            "name": "windows / install-cli-codex (repeat)",
+            "value": 0.6400000000001,
+            "unit": "s"
+          },
+          {
+            "name": "windows / install-cli-copilot",
+            "value": 15.57899999999995,
+            "unit": "s",
+            "extra": "claude 2.1.356, codex 0.180.0, copilot 1.0.129"
+          },
+          {
+            "name": "windows / install-cli-copilot (repeat)",
+            "value": 1,
+            "unit": "s"
+          },
+          {
+            "name": "windows / install-legion",
+            "value": 27.17100000000005,
+            "unit": "s",
+            "extra": "claude 2.1.356, codex 0.180.0, copilot 1.0.129"
+          },
+          {
+            "name": "windows / install-legion (repeat)",
+            "value": 7.4849999999999,
+            "unit": "s"
+          },
+          {
+            "name": "windows / update-legion",
+            "value": 11.077999999999975,
+            "unit": "s",
+            "extra": "claude 2.1.356, codex 0.180.0, copilot 1.0.129"
+          },
+          {
+            "name": "windows / update-legion (repeat)",
+            "value": 7.5470000000000255,
+            "unit": "s"
+          },
+          {
+            "name": "windows / setup",
+            "value": 15.405999999999949,
+            "unit": "s",
+            "extra": "claude 2.1.356, codex 0.180.0, copilot 1.0.129"
+          },
+          {
+            "name": "windows / setup (repeat)",
+            "value": 7.563000000000102,
+            "unit": "s"
+          },
+          {
+            "name": "windows / add",
+            "value": 4.561999999999898,
+            "unit": "s",
+            "extra": "claude 2.1.356, codex 0.180.0, copilot 1.0.129"
+          },
+          {
+            "name": "windows / add (repeat)",
+            "value": 2.1410000000000764,
+            "unit": "s"
+          },
+          {
+            "name": "windows / remove",
+            "value": 0.5779999999999745,
+            "unit": "s",
+            "extra": "claude 2.1.356, codex 0.180.0, copilot 1.0.129"
+          },
+          {
+            "name": "windows / remove (repeat)",
+            "value": 0.5470000000000255,
+            "unit": "s"
+          },
+          {
+            "name": "windows / repo-private",
+            "value": 2.6089999999999236,
+            "unit": "s",
+            "extra": "claude 2.1.356, codex 0.180.0, copilot 1.0.129"
+          },
+          {
+            "name": "windows / repo-private (repeat)",
+            "value": 3.109000000000151,
+            "unit": "s"
+          },
+          {
+            "name": "windows / repo-shared",
+            "value": 3.219000000000051,
+            "unit": "s",
+            "extra": "claude 2.1.356, codex 0.180.0, copilot 1.0.129"
+          },
+          {
+            "name": "windows / repo-shared (repeat)",
+            "value": 2.530999999999949,
+            "unit": "s"
+          },
+          {
+            "name": "windows / foundry-launch",
+            "value": 1.7819999999999254,
+            "unit": "s",
+            "extra": "claude 2.1.356, codex 0.180.0, copilot 1.0.129"
+          },
+          {
+            "name": "windows / foundry-launch (repeat)",
+            "value": 2.0930000000000746,
+            "unit": "s"
+          },
+          {
+            "name": "windows / copilot-image",
+            "value": 0.015999999999849024,
+            "unit": "s",
+            "extra": "claude 2.1.356, codex 0.180.0, copilot 1.0.129"
+          },
+          {
+            "name": "windows / copilot-image (repeat)",
+            "value": 0.016000000000076398,
+            "unit": "s"
+          },
+          {
+            "name": "windows / no-pwsh",
+            "value": 7.875,
+            "unit": "s",
+            "extra": "claude 2.1.356, codex 0.180.0, copilot 1.0.129"
+          },
+          {
+            "name": "windows / no-pwsh (repeat)",
+            "value": 8.25,
+            "unit": "s"
+          },
+          {
+            "name": "windows / uninstall",
+            "value": 13.047000000000025,
+            "unit": "s",
+            "extra": "claude 2.1.356, codex 0.180.0, copilot 1.0.129"
+          },
+          {
+            "name": "windows / uninstall (repeat)",
+            "value": 4.593000000000075,
+            "unit": "s"
+          },
+          {
+            "name": "windows / reinstall",
+            "value": 26.468999999999824,
+            "unit": "s",
+            "extra": "claude 2.1.356, codex 0.180.0, copilot 1.0.129"
+          },
+          {
+            "name": "windows / reinstall (repeat)",
+            "value": 11.2650000000001,
+            "unit": "s"
+          },
+          {
+            "name": "windows / update-uv-tool",
+            "value": 68.875,
+            "unit": "s",
+            "extra": "claude 2.1.356, codex 0.180.0, copilot 1.0.129"
+          },
+          {
+            "name": "windows / update-uv-tool (repeat)",
+            "value": 26.875,
+            "unit": "s"
+          },
+          {
+            "name": "windows / purge",
+            "value": 13.687999999999874,
+            "unit": "s",
+            "extra": "claude 2.1.356, codex 0.180.0, copilot 1.0.129"
+          },
+          {
+            "name": "windows / purge (repeat)",
+            "value": 5.7029999999999745,
+            "unit": "s"
+          },
+          {
+            "name": "windows / knowledge-setup",
+            "value": 51.516000000000076,
+            "unit": "s",
+            "extra": "claude 2.1.356, codex 0.180.0, copilot 1.0.129"
+          },
+          {
+            "name": "windows / knowledge-setup (repeat)",
+            "value": 19.811999999999898,
+            "unit": "s"
+          },
+          {
+            "name": "windows / knowledge-uninstall",
+            "value": 15.797000000000025,
+            "unit": "s",
+            "extra": "claude 2.1.356, codex 0.180.0, copilot 1.0.129"
+          },
+          {
+            "name": "windows / knowledge-uninstall (repeat)",
+            "value": 7.469000000000051,
+            "unit": "s"
+          },
+          {
+            "name": "windows / knowledge-declined",
+            "value": 42.875,
+            "unit": "s",
+            "extra": "claude 2.1.356, codex 0.180.0, copilot 1.0.129"
+          },
+          {
+            "name": "windows / knowledge-declined (repeat)",
+            "value": 8.530999999999949,
+            "unit": "s"
+          },
+          {
+            "name": "windows / knowledge-off",
+            "value": 52.656000000000176,
+            "unit": "s",
+            "extra": "claude 2.1.356, codex 0.180.0, copilot 1.0.129"
+          },
+          {
+            "name": "windows / knowledge-off (repeat)",
+            "value": 14.390999999999849,
+            "unit": "s"
+          },
+          {
+            "name": "windows / knowledge-purge",
+            "value": 9.859000000000151,
+            "unit": "s",
+            "extra": "claude 2.1.356, codex 0.180.0, copilot 1.0.129"
+          },
+          {
+            "name": "windows / knowledge-purge (repeat)",
+            "value": 3.1099999999999,
+            "unit": "s"
+          },
+          {
+            "name": "macos / bootstrap",
+            "value": 3.0597489589999896,
+            "unit": "s",
+            "extra": "claude 2.1.358, codex 0.180.0, copilot 1.0.129"
+          },
+          {
+            "name": "macos / bootstrap (repeat)",
+            "value": 0.9174517499999979,
+            "unit": "s"
+          },
+          {
+            "name": "macos / install-cli-claude",
+            "value": 6.6608344579999965,
+            "unit": "s",
+            "extra": "claude 2.1.358, codex 0.180.0, copilot 1.0.129"
+          },
+          {
+            "name": "macos / install-cli-claude (repeat)",
+            "value": 0.37262787499999206,
+            "unit": "s"
+          },
+          {
+            "name": "macos / install-cli-codex",
+            "value": 3.5734399579999945,
+            "unit": "s",
+            "extra": "claude 2.1.358, codex 0.180.0, copilot 1.0.129"
+          },
+          {
+            "name": "macos / install-cli-codex (repeat)",
+            "value": 0.34542566700000066,
+            "unit": "s"
+          },
+          {
+            "name": "macos / install-cli-copilot",
+            "value": 5.232752500000004,
+            "unit": "s",
+            "extra": "claude 2.1.358, codex 0.180.0, copilot 1.0.129"
+          },
+          {
+            "name": "macos / install-cli-copilot (repeat)",
+            "value": 0.5530190420000025,
+            "unit": "s"
+          },
+          {
+            "name": "macos / install-legion",
+            "value": 23.035962041000005,
+            "unit": "s",
+            "extra": "claude 2.1.358, codex 0.180.0, copilot 1.0.129"
+          },
+          {
+            "name": "macos / install-legion (repeat)",
+            "value": 4.94328183399999,
+            "unit": "s"
+          },
+          {
+            "name": "macos / update-legion",
+            "value": 5.197464042000007,
+            "unit": "s",
+            "extra": "claude 2.1.358, codex 0.180.0, copilot 1.0.129"
+          },
+          {
+            "name": "macos / update-legion (repeat)",
+            "value": 3.449135790999989,
+            "unit": "s"
+          },
+          {
+            "name": "macos / setup",
+            "value": 7.150038375000008,
+            "unit": "s",
+            "extra": "claude 2.1.358, codex 0.180.0, copilot 1.0.129"
+          },
+          {
+            "name": "macos / setup (repeat)",
+            "value": 3.5364916249999965,
+            "unit": "s"
+          },
+          {
+            "name": "macos / add",
+            "value": 1.9104757910000103,
+            "unit": "s",
+            "extra": "claude 2.1.358, codex 0.180.0, copilot 1.0.129"
+          },
+          {
+            "name": "macos / add (repeat)",
+            "value": 0.8994826249999903,
+            "unit": "s"
+          },
+          {
+            "name": "macos / remove",
+            "value": 1.004024500000014,
+            "unit": "s",
+            "extra": "claude 2.1.358, codex 0.180.0, copilot 1.0.129"
+          },
+          {
+            "name": "macos / remove (repeat)",
+            "value": 0.38845079200001464,
+            "unit": "s"
+          },
+          {
+            "name": "macos / repo-private",
+            "value": 3.8331266250000056,
+            "unit": "s",
+            "extra": "claude 2.1.358, codex 0.180.0, copilot 1.0.129"
+          },
+          {
+            "name": "macos / repo-private (repeat)",
+            "value": 1.2533739999999796,
+            "unit": "s"
+          },
+          {
+            "name": "macos / repo-shared",
+            "value": 1.868607792000006,
+            "unit": "s",
+            "extra": "claude 2.1.358, codex 0.180.0, copilot 1.0.129"
+          },
+          {
+            "name": "macos / repo-shared (repeat)",
+            "value": 1.3012789169999905,
+            "unit": "s"
+          },
+          {
+            "name": "macos / foundry-launch",
+            "value": 0.7371221250000133,
+            "unit": "s",
+            "extra": "claude 2.1.358, codex 0.180.0, copilot 1.0.129"
+          },
+          {
+            "name": "macos / foundry-launch (repeat)",
+            "value": 1.0874065000000144,
+            "unit": "s"
+          },
+          {
+            "name": "macos / copilot-image",
+            "value": 0.0009501250000027994,
+            "unit": "s",
+            "extra": "claude 2.1.358, codex 0.180.0, copilot 1.0.129"
+          },
+          {
+            "name": "macos / copilot-image (repeat)",
+            "value": 0.0007792499999936808,
+            "unit": "s"
+          },
+          {
+            "name": "macos / no-pwsh",
+            "value": 3.3798503749999895,
+            "unit": "s",
+            "extra": "claude 2.1.358, codex 0.180.0, copilot 1.0.129"
+          },
+          {
+            "name": "macos / no-pwsh (repeat)",
+            "value": 3.828312875000023,
+            "unit": "s"
+          },
+          {
+            "name": "macos / uninstall",
+            "value": 6.8993556660000195,
+            "unit": "s",
+            "extra": "claude 2.1.358, codex 0.180.0, copilot 1.0.129"
+          },
+          {
+            "name": "macos / uninstall (repeat)",
+            "value": 2.075499250000007,
+            "unit": "s"
+          },
+          {
+            "name": "macos / reinstall",
+            "value": 16.365784708000007,
+            "unit": "s",
+            "extra": "claude 2.1.358, codex 0.180.0, copilot 1.0.129"
+          },
+          {
+            "name": "macos / reinstall (repeat)",
+            "value": 7.854691834000022,
+            "unit": "s"
+          },
+          {
+            "name": "macos / update-uv-tool",
+            "value": 35.877801042000016,
+            "unit": "s",
+            "extra": "claude 2.1.358, codex 0.180.0, copilot 1.0.129"
+          },
+          {
+            "name": "macos / update-uv-tool (repeat)",
+            "value": 14.249689125000003,
+            "unit": "s"
+          },
+          {
+            "name": "macos / purge",
+            "value": 9.610749542000008,
+            "unit": "s",
+            "extra": "claude 2.1.358, codex 0.180.0, copilot 1.0.129"
+          },
+          {
+            "name": "macos / purge (repeat)",
+            "value": 3.6956547909999813,
+            "unit": "s"
+          },
+          {
+            "name": "macos / knowledge-setup",
+            "value": 33.81132549999995,
+            "unit": "s",
+            "extra": "claude 2.1.358, codex 0.180.0, copilot 1.0.129"
+          },
+          {
+            "name": "macos / knowledge-setup (repeat)",
+            "value": 11.21448133399997,
+            "unit": "s"
+          },
+          {
+            "name": "macos / knowledge-uninstall",
+            "value": 9.247272500000008,
+            "unit": "s",
+            "extra": "claude 2.1.358, codex 0.180.0, copilot 1.0.129"
+          },
+          {
+            "name": "macos / knowledge-uninstall (repeat)",
+            "value": 3.2334114999999883,
+            "unit": "s"
+          },
+          {
+            "name": "macos / knowledge-declined",
+            "value": 25.531402749999984,
+            "unit": "s",
+            "extra": "claude 2.1.358, codex 0.180.0, copilot 1.0.129"
+          },
+          {
+            "name": "macos / knowledge-declined (repeat)",
+            "value": 4.291618707999987,
+            "unit": "s"
+          },
+          {
+            "name": "macos / knowledge-off",
+            "value": 30.411066415999983,
+            "unit": "s",
+            "extra": "claude 2.1.358, codex 0.180.0, copilot 1.0.129"
+          },
+          {
+            "name": "macos / knowledge-off (repeat)",
+            "value": 9.225619957999982,
+            "unit": "s"
+          },
+          {
+            "name": "macos / knowledge-purge",
+            "value": 6.38200925000001,
+            "unit": "s",
+            "extra": "claude 2.1.358, codex 0.180.0, copilot 1.0.129"
+          },
+          {
+            "name": "macos / knowledge-purge (repeat)",
+            "value": 1.6136730000000057,
+            "unit": "s"
+          },
+          {
+            "name": "linux / bootstrap",
+            "value": 1.2938136349999922,
+            "unit": "s",
+            "extra": "claude 2.1.358, codex 0.180.0, copilot 1.0.129"
+          },
+          {
+            "name": "linux / bootstrap (repeat)",
+            "value": 0.8394999140000436,
+            "unit": "s"
+          },
+          {
+            "name": "linux / install-cli-claude",
+            "value": 8.237657892000016,
+            "unit": "s",
+            "extra": "claude 2.1.358, codex 0.180.0, copilot 1.0.129"
+          },
+          {
+            "name": "linux / install-cli-claude (repeat)",
+            "value": 0.290854779999961,
+            "unit": "s"
+          },
+          {
+            "name": "linux / install-cli-codex",
+            "value": 5.380957145000025,
+            "unit": "s",
+            "extra": "claude 2.1.358, codex 0.180.0, copilot 1.0.129"
+          },
+          {
+            "name": "linux / install-cli-codex (repeat)",
+            "value": 0.24850375500000155,
+            "unit": "s"
+          },
+          {
+            "name": "linux / install-cli-copilot",
+            "value": 4.814801251000006,
+            "unit": "s",
+            "extra": "claude 2.1.358, codex 0.180.0, copilot 1.0.129"
+          },
+          {
+            "name": "linux / install-cli-copilot (repeat)",
+            "value": 0.40411815499999193,
+            "unit": "s"
+          },
+          {
+            "name": "linux / install-legion",
+            "value": 16.711948909,
+            "unit": "s",
+            "extra": "claude 2.1.358, codex 0.180.0, copilot 1.0.129"
+          },
+          {
+            "name": "linux / install-legion (repeat)",
+            "value": 3.1962809310000466,
+            "unit": "s"
+          },
+          {
+            "name": "linux / update-legion",
+            "value": 4.227705925999999,
+            "unit": "s",
+            "extra": "claude 2.1.358, codex 0.180.0, copilot 1.0.129"
+          },
+          {
+            "name": "linux / update-legion (repeat)",
+            "value": 3.282538559000045,
+            "unit": "s"
+          },
+          {
+            "name": "linux / setup",
+            "value": 5.66584117299999,
+            "unit": "s",
+            "extra": "claude 2.1.358, codex 0.180.0, copilot 1.0.129"
+          },
+          {
+            "name": "linux / setup (repeat)",
+            "value": 3.111043913000003,
+            "unit": "s"
+          },
+          {
+            "name": "linux / add",
+            "value": 1.0460719339999969,
+            "unit": "s",
+            "extra": "claude 2.1.358, codex 0.180.0, copilot 1.0.129"
+          },
+          {
+            "name": "linux / add (repeat)",
+            "value": 0.5471777729999872,
+            "unit": "s"
+          },
+          {
+            "name": "linux / remove",
+            "value": 0.28842834900001435,
+            "unit": "s",
+            "extra": "claude 2.1.358, codex 0.180.0, copilot 1.0.129"
+          },
+          {
+            "name": "linux / remove (repeat)",
+            "value": 0.27904130000001715,
+            "unit": "s"
+          },
+          {
+            "name": "linux / repo-private",
+            "value": 0.865754566000021,
+            "unit": "s",
+            "extra": "claude 2.1.358, codex 0.180.0, copilot 1.0.129"
+          },
+          {
+            "name": "linux / repo-private (repeat)",
+            "value": 0.8526900349999664,
+            "unit": "s"
+          },
+          {
+            "name": "linux / repo-shared",
+            "value": 0.9046858700000371,
+            "unit": "s",
+            "extra": "claude 2.1.358, codex 0.180.0, copilot 1.0.129"
+          },
+          {
+            "name": "linux / repo-shared (repeat)",
+            "value": 0.8617958450000174,
+            "unit": "s"
+          },
+          {
+            "name": "linux / foundry-launch",
+            "value": 0.6782948080000324,
+            "unit": "s",
+            "extra": "claude 2.1.358, codex 0.180.0, copilot 1.0.129"
+          },
+          {
+            "name": "linux / foundry-launch (repeat)",
+            "value": 0.9552647360000037,
+            "unit": "s"
+          },
+          {
+            "name": "linux / copilot-image",
+            "value": 0.0006526210000288302,
+            "unit": "s",
+            "extra": "claude 2.1.358, codex 0.180.0, copilot 1.0.129"
+          },
+          {
+            "name": "linux / copilot-image (repeat)",
+            "value": 0.0004278859999544693,
+            "unit": "s"
+          },
+          {
+            "name": "linux / no-pwsh",
+            "value": 2.1755762230000073,
+            "unit": "s",
+            "extra": "claude 2.1.358, codex 0.180.0, copilot 1.0.129"
+          },
+          {
+            "name": "linux / no-pwsh (repeat)",
+            "value": 2.738354820999973,
+            "unit": "s"
+          },
+          {
+            "name": "linux / uninstall",
+            "value": 4.014524713000014,
+            "unit": "s",
+            "extra": "claude 2.1.358, codex 0.180.0, copilot 1.0.129"
+          },
+          {
+            "name": "linux / uninstall (repeat)",
+            "value": 1.3294262640000056,
+            "unit": "s"
+          },
+          {
+            "name": "linux / reinstall",
+            "value": 8.97963430599998,
+            "unit": "s",
+            "extra": "claude 2.1.358, codex 0.180.0, copilot 1.0.129"
+          },
+          {
+            "name": "linux / reinstall (repeat)",
+            "value": 4.424856261000002,
+            "unit": "s"
+          },
+          {
+            "name": "linux / update-uv-tool",
+            "value": 22.763681510000026,
+            "unit": "s",
+            "extra": "claude 2.1.358, codex 0.180.0, copilot 1.0.129"
+          },
+          {
+            "name": "linux / update-uv-tool (repeat)",
+            "value": 7.222830943000076,
+            "unit": "s"
+          },
+          {
+            "name": "linux / purge",
+            "value": 6.501946807999957,
+            "unit": "s",
+            "extra": "claude 2.1.358, codex 0.180.0, copilot 1.0.129"
+          },
+          {
+            "name": "linux / purge (repeat)",
+            "value": 2.6071007279999776,
+            "unit": "s"
+          },
+          {
+            "name": "linux / knowledge-setup",
+            "value": 16.193937748000053,
+            "unit": "s",
+            "extra": "claude 2.1.358, codex 0.180.0, copilot 1.0.129"
+          },
+          {
+            "name": "linux / knowledge-setup (repeat)",
+            "value": 5.936770592000016,
+            "unit": "s"
+          },
+          {
+            "name": "linux / knowledge-uninstall",
+            "value": 5.163160694999988,
+            "unit": "s",
+            "extra": "claude 2.1.358, codex 0.180.0, copilot 1.0.129"
+          },
+          {
+            "name": "linux / knowledge-uninstall (repeat)",
+            "value": 2.234807683999975,
+            "unit": "s"
+          },
+          {
+            "name": "linux / knowledge-declined",
+            "value": 14.270074123999962,
+            "unit": "s",
+            "extra": "claude 2.1.358, codex 0.180.0, copilot 1.0.129"
+          },
+          {
+            "name": "linux / knowledge-declined (repeat)",
+            "value": 2.7909269799999947,
+            "unit": "s"
+          },
+          {
+            "name": "linux / knowledge-off",
+            "value": 15.475749033999932,
+            "unit": "s",
+            "extra": "claude 2.1.358, codex 0.180.0, copilot 1.0.129"
+          },
+          {
+            "name": "linux / knowledge-off (repeat)",
+            "value": 4.608999259000029,
+            "unit": "s"
+          },
+          {
+            "name": "linux / knowledge-purge",
+            "value": 2.9175063510000427,
+            "unit": "s",
+            "extra": "claude 2.1.358, codex 0.180.0, copilot 1.0.129"
+          },
+          {
+            "name": "linux / knowledge-purge (repeat)",
+            "value": 0.8880003360000046,
             "unit": "s"
           }
         ]
