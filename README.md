@@ -124,20 +124,44 @@ Your subscriptions stand side by side with what each has left.
 2. Each window says when it resets.
 3. A monthly allowance shows in the same way.
 
+### Steer from your phone
+
+Remote control is optional, for when you step away. You can open the dashboard in your phone's browser, talk to a Guardian in a chat, or both. Your computer stays on with Legion running.
+
 <img src="docs/images/dashboard-phone.png" alt="The dashboard on two phones. 1: the questions that need you, on top of the first screen. 2: the Guardian's story on the project page." width="846">
-
-#### Look at it from your phone
-
-Make a token in Legion, paste it once in your phone's browser, and follow the work from there. A token with the answer right also lets you answer your Guardians. You give Legion an HTTPS address of your own for this.
 
 1. What needs you stays on top.
 2. The Guardian's story reads without side scrolling.
 
-### Steer from your phone
+#### Open the dashboard on your phone
 
-![A phone connected to the overseer, which leads its members.](docs/images/d4-remote.png)
+Legion listens on your computer only, so you bring the way in: a private network, another tunnel, or your own hosting behind a proxy. Tailscale is one example:
 
-Remote control is optional, for when you step away. Keep talking to the overseer from your phone, answer its questions and read its reports while the work goes on. Connect Telegram or Microsoft Teams from **Channels** in Legion and choose a topic for the Guardian you want to talk to. The Guardian can transcribe voice messages on your machine and send an audio reply when you ask.
+1. **Fix the port.** In `legion`, open **Options** → **Service** → **Port**. Without a fixed port it changes at each start.
+2. **Open the way in.** Install Tailscale on the computer and the phone, sign in on both, and switch on HTTPS certificates on its admin page. On the computer, run `tailscale serve --bg <port>`. The dashboard is then at `https://<your-computer>.<your-network>.ts.net` for devices in your Tailscale network, and for anyone you share this computer with there. It stays on after a restart, and `tailscale serve --https=443 off` ends it. The computer and network names appear in public certificate logs. See [Tailscale Serve](https://tailscale.com/kb/1312/serve).
+3. **Make a token for the phone.** In `legion`, open **Authorization** → **New token** and name it after the device. Every token can read: it sees the whole dashboard and your letters. Add **answer** and it can also send the prepared answers in your name. Copy the token when it is shown, because the text appears only then, and sign in with it within ten minutes.
+4. **Sign in on the phone.** Open your address with `/dashboard` at the end, paste the token and select **Sign in**. The sign-in lasts as long as the browser tab and survives a reload. After you close the tab, paste the token again, so keep it in your password manager.
+
+**Lost a phone, or a token got into the wrong hands?** Open that token under **Authorization** and select **Revoke**, or **Change the token**. The old token stops working, and an open page loses access at its next refresh, usually within seconds. With one token for each device, the others stay signed in.
+
+Any other tunnel or proxy works if it serves HTTPS and passes on the address the browser asked for (the `Host` header). If it rewrites that, Legion takes the phone for the computer itself, and the page only says "Run legion dashboard again." instead of asking for your token. Prefer a private way in over a public one. [More on remote access](docs/reference.md#check-that-legion-works).
+
+Save your address under **Options** → **Service** → **Address for other devices**, and Legion can send you the link in the chat.
+
+#### Ask in the chat
+
+Connect Telegram or Microsoft Teams from **Channels** in Legion and choose a topic for the Guardian you want to talk to. Keep talking to it from your phone, answer its questions and read its reports while the work goes on. In Telegram it can also transcribe your voice messages on your machine and send an audio reply when you ask.
+
+Telegram also takes commands. Legion answers these four itself, so they need no Guardian and use no subscription:
+
+| Command | What you get |
+| --- | --- |
+| `/status` | Whether Legion is running and what has a problem |
+| `/limits` | What is left on each account |
+| `/inbox` | The letters that need you, or **No letters need you** |
+| `/dashboard` | The link to your dashboard |
+
+`/dashboard` is in the bot's menu from the start. Type the others, or add them to the menu on the channel's page in Legion. There you can also add your own commands, each sending a message you prepared to the Guardian of the topic.
 
 ### Lessons that carry over
 
