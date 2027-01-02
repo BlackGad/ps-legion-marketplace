@@ -335,8 +335,8 @@ Legion's reaction.
 | Folder by argument | `configArgument` in `tool.json`, such as `"--profile={folder}"`, in place of `configEnv` | **Built.** Puts the argument in front of every command of the account. See [A folder given by an argument](#a-folder-given-by-an-argument) | **Built.** Sets the variable in `configEnv` if declared. A tool with a fixed profile can omit both | Antigravity CLI, planned. The other three have `configEnv` |
 | One sign-in for the computer | `sharedSignin: true` in `tool.json`, with optional `sharedSigninHint` | **Built.** Keeps one subscription account of the tool in each place and offers choices instead of a second one. See [Several accounts in one place](#several-accounts-in-one-place) | **Built.** Any number of accounts side by side, each with its own sign-in | Antigravity CLI |
 | Sign-out | `signoutArgs` in `tool.json`, the arguments of the tool's own sign-out | **Not built.** `legion account signin <id> --switch` asks, signs out and goes on with the sign-in. See [Changing the account](#changing-the-account) | **Not built.** `--switch` changes nothing and says that the owner can change the account inside the tool | Claude Code `["auth", "logout"]`, Codex `["logout"]`, Antigravity CLI `["logout"]`, all planned. Copilot CLI has only `/logout` inside its window |
-| Sign-in steps | `signinHint` in `tool.json`, a list of short steps | **Not built.** Prints the steps and waits for Enter before the tool's window opens. See [Signing in](#signing-in) | **Built.** Opens the window at once | Antigravity CLI, planned |
-| Sign-in check | `read_pipe` in `limits.py`, which raises `ProbeError("not signed in")` | **Not built.** Asks once after the window closes and says the result. See [Signing in](#signing-in) | **Not built.** Says that it could not check, and why | All four, built |
+| Sign-in steps | `signinHint` in `tool.json`, a list of short steps | **Built.** Prints the steps before the tool's local window opens and waits for Enter when input is a terminal. See [Signing in](#signing-in) | **Built.** Opens the window at once | Antigravity CLI, planned |
+| Sign-in check | `read_pipe` in `limits.py`, which raises `ProbeError("not signed in")` | **Built.** Asks once after the local subscription window closes and says the result. See [Signing in](#signing-in) | A tool with no subscription readout can raise `ProbeError("no limit readout")` | All four |
 | Notice about a result | `notice` on `OutputStream` in the script named by `OUTPUT_STREAM`: one text or `None` | **Not built.** Shows the text below the result. See [A notice from the output](#a-notice-from-the-output) | **Built.** Shows the result and the report alone | Antigravity CLI, planned |
 | Install | `install` in `tool.json`, a recipe for each system | **Built.** Shows the command, asks once, installs and runs `install.check`. **Not built:** `legion account add` offers it also for a tool without `plugin` | **Built.** With empty `commands`, or `null` for Windows, shows the link and the owner installs the tool | Claude Code, Codex and Copilot CLI. Antigravity CLI has only links today; its recipes are planned |
 | Sign | `icon` and `iconText` in `tool.json`, with the picture in the skill folder | **Built.** The picture in the dashboard and the character in the terminal | **Built.** The first letter of the tool's name | Claude Code, Codex and Copilot CLI. Antigravity CLI, planned |
@@ -398,11 +398,10 @@ check (`check_login_stdio`), and the runner compares it before each run,
 unless the tool proves sign-in by file presence alone
 (`identityEnvironment.localPresenceOnly` with `loginFiles.ready`).
 
-**Not built.** Before the window of a local account opens, Legion prints what
-the skill declares and waits for Enter, so the owner has time to read. The
-first two lines stand only with `sharedSignin`, the steps only with
-`signinHint`. With neither, the window opens at once. For a made-up tool,
-Quill, with both:
+Before the window of a local account opens, Legion prints the steps from
+`signinHint` and waits for Enter when input is a terminal. Without steps the
+window opens at once. The first two lines appear with `sharedSignin`, even
+when the skill has no steps. For a made-up tool, Quill, with both:
 
 ```text
 All Quill programs on this computer use one sign-in.
@@ -415,14 +414,19 @@ In the Quill window:
 Press Enter to open Quill.
 ```
 
-When the window closes, Legion asks the skill's quota reader once whether
-the account is signed in, and says the result:
+When the window closes for a local subscription account, Legion asks the
+skill's quota reader once whether it can confirm the sign-in:
 
 | The check | Legion says |
 | --- | --- |
 | Signed in | `<account> is signed in. Legion can use it now.` |
-| Not signed in | `<account> is not signed in yet, so Legion cannot use it.` Choices: `Try again` with the sign-in command, or `Do it later`. After a sign-out with `sharedSignin` also `Your own <tool> is signed out too.` |
-| Not possible | `Legion could not check the sign-in: <reason>. If you finished the steps, you can leave it like this.` Choice: `Check again later` with `legion limits --id <account>` |
+| No subscription sign-in found | `Legion could not check the sign-in: no subscription sign-in found.` Choices: `Try again` with the sign-in command, or `Do it later`. **Not built:** After a sign-out with `sharedSignin` also `Your own <tool> is signed out too.` |
+| Not possible | `Legion could not check the sign-in: <reason>.` followed by `If you finished the steps, you can leave it like this.` Choice: `Check again later` with `legion limits --id <account>` |
+
+The check leaves the sign-in command's exit status to the tool. A failed window
+gets the `Retry:` command when the check offered no sign-in answer or sign-in
+command. Foundry and local providers get no quota message. A quota reader may
+miss a sign-in stored outside its subscription login.
 
 ### What the owner can do
 
@@ -751,11 +755,11 @@ Shared checklist:
   first, set `sharedSignin` to `true`. Look at the system's own store
   too: an empty folder that is already signed in shares the sign-in.
 - [ ] **Changing the account** *(optional)*. **Not built.** If the tool has a
-  command to sign out, set `signoutArgs`. If its window needs more than the
-  browser, set `signinHint`. See [the capabilities](#capabilities-and-what-legion-does).
+  command to sign out, set `signoutArgs`. See [the capabilities](#capabilities-and-what-legion-does).
 - [ ] **Sign-in.** Set `signinArgs` and `loginFiles`. Leave `loginFiles`
-  `{}` when no file proves a sign-in. Not built: a live sign-in check on this
-  machine other than the quota check.
+  `{}` when no file proves a sign-in. If the owner needs steps for the local
+  window, write them in `signinHint`. Legion uses the quota reader after the
+  window closes to check the sign-in.
 - [ ] **Quota** *(optional)*. Read the real reply in `read_pipe`; raise
   `ProbeError("not signed in")` when it shows a signed-out account. The
   probe sees standard output only: for a tool that reports sign-in on its
@@ -968,6 +972,7 @@ authority. Roles: **O** overseer, **M** member, **O, M** both.
 | `sharedSigninHint` | Optional | O, M | Manual sign-out steps and any other programs affected by the shared sign-in. |
 | `overseer`, `member` | At least one | O, M | Each role section names its script, options schema and capabilities. |
 | `signinArgs` | Required | O, M | Sign-in arguments for local tools without `configEnv`, containers and workers. Use `[]` if the tool needs no sign-in arguments. Local tools with `configEnv` start bare for sign-in. |
+| `signinHint` | Optional | O, M | Short steps, shown in order before the local sign-in window opens. Omit it if the tool needs no instructions. |
 | `loginFiles`, `loginFiles.ready`, `loginFiles.link` | Required (`{}` if none) | O, M | `ready`: a file in the profile that proves sign-in, checked for container accounts. `link`: a file refused if it is a filesystem link, checked before each run in a container or on a worker. |
 | `foundry` | Required | O, M | `null` without Foundry support. |
 | `install`, `install.check`, `install.hint`, `install.windows`, `install.macos`, `install.linux` | Required | O, M | Check command (first word is the executable), owner hint, and a recipe per system; `windows` may be `null`. |
