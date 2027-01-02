@@ -68,7 +68,7 @@ unknown ID or bad usage, 3 for stopped, 4 for lost and 5 for pending or overdue.
 | Command after `legion` | How to request the answer |
 | --- | --- |
 | `status`, `limits` | Add `--json`. For `limits`, select configured accounts with `--id`. A bare limits read with no accounts returns an empty array. |
-| `dashboard` | Opens the live dashboard in the default browser. `--by guardian` groups the overview by Guardian. `--project <folder>` opens one project. Choose one of `--text`, `--html` or `--json` to print a single reading. `--by` leaves JSON as it is, and `--project <folder>` adds project details to it. `--width` and `--no-color` require `--text` or `--html`. |
+| `dashboard` | Opens the live dashboard in the default browser, as does Dashboard in the Legion menu. `--by guardian` groups the overview by Guardian. `--project <folder>` opens one project. `--json` prints one reading. `--by` leaves JSON as it is, and `--project <folder>` adds project details to it. |
 | `goals list`, `goals show <id>`, `backlog list`, `backlog show <id>` | Add `--json`. |
 | `update --check` | Add `--json` for a `data` object with `installed`, `available` and `newer`. |
 | `container info` | Add `--json` for an array in `data` with one string per line of the usual text output, in order. |

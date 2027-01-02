@@ -141,7 +141,6 @@ class Dashboard(BaseModel):
     known: bool = Field(exclude=True)  # Whether every run and conversation could be read. Without it nothing is called quiet.
     artifact_owner: str = Field(default="", exclude=True)
     artifacts: dict[str, object] = Field(default_factory=dict, exclude=True)
-    artifact_file: tuple[str, str | None, str | None] | None = Field(default=None, exclude=True)
     project_documents: ProjectDocuments | None = Field(default=None, exclude=True)
     # Only when one project was asked for.
     project: ProjectDetails | None = Field(default=None, exclude_if=lambda value: value is None)

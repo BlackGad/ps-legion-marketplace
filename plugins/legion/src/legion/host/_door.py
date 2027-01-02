@@ -115,7 +115,6 @@ def open_app(
         app.add_exception_handler(HTTPException, invalid)
         dashboard.mount(app)
         DocsDoor(stores.home).mount(app)
-        app.add_api_route("/limits", dashboard.limits, methods=["GET"], response_class=JSONResponse, include_in_schema=False)
 
         def stop_events() -> None:
             dashboard.stop_limits()

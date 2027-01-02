@@ -5,7 +5,6 @@ import re
 import shutil
 import subprocess
 import time
-from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
 from urllib.parse import urlencode
@@ -18,14 +17,10 @@ from dashboard_home import (
     DashboardHome,
     drawn_home,
 )
-from legion.cli._dashboard_page import DashboardPage
-from legion.console import ListPiece
-from legion.console._box_grid import BoxGrid
 from legion.console._style import COLORS
 from legion.core._home import repo_key
 from legion.core._launch_writer import publish_launch
 from legion.host._dashboard_door import PAGE
-from prompt_toolkit.input import PipeInput
 from strategy_fixtures import (
     SMALL_GOAL,
     item,
@@ -43,12 +38,7 @@ from test_dashboard import (
     commit_document,
     damaged_roadmap,
     document_git,
-    drawn,
-    drawn_view,
-    report,
-    terminal_artifacts,
 )
-from test_dashboard_needs import boxes
 
 # Every unknown part of the page accepts anything. The stand-in tracks storage, requests and history.
 STAND_IN = r"""
@@ -522,7 +512,8 @@ process.on("exit", () => {
   drawn.windowTitles = made.filter(node => node.className === "window-title opens-title").map(node => node.title);
   drawn.needsHeading = made.filter(node => node.parentElement?.tag === "h2" && node.parentElement.parentElement?.className === "ask").map(node => [node.dataset.id ?? null, String(node.textContent)]);
   const inDay = day => [...made.filter(node => within(node, day)).map(node => node.textContent), ...said.filter(([node]) => within(node, day)).map(([, text]) => text)];
-  drawn.windowProjects = made.slice(shown).filter(node => node.className === "window-projects").map(group => made.filter(node => node.parentElement === group).map(node => node.textContent));
+  drawn.windowProjects = made.slice(shown).filter(node => node.className === "window-projects")
+    .map(group => made.filter(node => node.parentElement === group && node.tag === "button").map(node => node.textContent));
   drawn.workerRows = made.slice(shown).filter(node => node.className === "at-row").map(row =>
     [row.tag, ...inDay(row).filter(text => typeof text === "string" || typeof text === "number")]);
   drawn.overseers = made.slice(shown).filter(node => node.className === "at-own").map(row => inDay(row).filter(text => typeof text === "string"));
@@ -877,28 +868,6 @@ def test_phone_overview_milestone_with_a_parent_goal_opens_goals_and_returns(tmp
 
 
 @pytest.mark.integration
-def test_a_letter_without_a_request_keeps_the_quiet_line_off_its_pages(tmp_path: Path) -> None:
-    place = DashboardHome(tmp_path)
-    place.guardian("River")
-    shop = place.project("shop")
-    place.letter(shop, "Please check the receipt.")
-    place.letters[0] = place.letters[0].model_copy(update={"taken_guardian": "river"})
-    key = repo_key(shop)
-    for selection, address in [("all", ""), (f"project:{key}", key), ("guardian:river", "guardian:river")]:
-        reading = browser_read(place, address)
-        assert not reading["data"]["needs"]
-        browser = opened(tmp_path, stored=json.dumps({"key": "k", "selection": selection}), answer=reading)
-        terminal = drawn_view(DashboardPage(report(place), color=False).read(address).view(selection))
-        assert "Please check the receipt." in browser["texts"]
-        assert "Inbox" in browser["texts"]
-        assert any(label in terminal for label in ("Letter in shop", "Letter to River", "Letter from "))
-        if selection.startswith("guardian:"):
-            assert any("Letter from " in line and "›" in line for line in terminal.splitlines())
-        assert "Nothing needs you" not in browser["texts"]
-        assert "Nothing needs you" not in terminal
-
-
-@pytest.mark.integration
 @pytest.mark.parametrize(
     ("reply", "expected"),
     [
@@ -988,9 +957,6 @@ def test_guardian_needs_heading_counts_requests_and_inbox_lists_letters(tmp_path
     assert result["needsHeading"] == [[None, "1"]]
     assert "Inbox" in result["texts"]
     assert "Please check the receipt." in result["texts"]
-    needed = boxes(place, selection, selection)["needs-you"]
-    assert needed.badge.text == "2"
-    assert needed.detail is None
 
 
 @pytest.mark.integration
@@ -1087,17 +1053,15 @@ def test_project_pages_list_every_item_and_survive_a_reload(tmp_path: Path, page
             write_json(shop / f".legion/state/backlog/{identifier}.json", item(identifier, name, "open", origin="owner", reason="The whole reason."))
     address = f"{repo_key(shop)}/{page}"
     identity = f"project:{address}"
-    book = DashboardPage(report(place), color=False).read(address)
-    printed = drawn_view(book.view(identity))
     reading = browser_read(place, address)
     click = (f"backlog:20260501-100200-{43:04x}",) if page == "backlog" else (f"goal:{goal_ids[-1]}",)
     detail = browser_read(place, f"{address}/{click[0].removeprefix('backlog:')}")
     result = opened(tmp_path, stored=json.dumps({"key": "k", "by": "project", "selection": identity}), answer=reading, click=click, detailAnswer=detail)
     assert result["status"] == ""
     assert json.loads(result["stored"][TAB])["selection"] == identity
-    assert all(name in printed and name in result["texts"] for name in names)
     assert result["opened"] == click[0]
     assert result["preview"] == names[-1]
+    assert all(name in result["texts"] for name in names)
     if page == "goals":
         assert "No milestones yet" in result["texts"]
     else:
@@ -2163,11 +2127,6 @@ def test_both_views_name_an_unassigned_run(tmp_path: Path) -> None:
     place.run("receipt", "", place.project("shop"), "Write the receipt")
     result = opened(tmp_path, stored=json.dumps({"key": "k", "selection": "all", "by": "project"}), answer=browser_read(place))
     assert result["texts"].count("Unassigned") == 3
-    page = boxes(place, "all")
-    assert page["accounts"].rows[0].label.text == "Unassigned"
-    columns = next(box.rows[0] for name, box in page.items() if name.startswith("card:project:")).columns
-    assert columns is not None
-    assert columns[0].text == "Unassigned"
 
 
 @pytest.mark.integration
@@ -2279,37 +2238,15 @@ def test_history_distinguishes_empty_and_damaged_lists(tmp_path: Path, history: 
     key = repo_key(shop)
     address = f"{key}/history"
     selection = f"project:{address}"
-    book = DashboardPage(report(place), color=False).read(address)
-    terminal = drawn_view(book.view(selection))
     result = opened(tmp_path, stored=json.dumps({"key": "k", "by": "project", "selection": selection, "listFilter": "all"}), answer=browser_read(place, address))
     assert result["status"] == ""
-    browser = "\n".join(result["texts"])
-    for text in (terminal, browser):
-        assert ("No closed items." in text) is (history == "empty")
-        assert ("Not known" in text) is (history == "damaged")
-        assert (damaged + ": not a history header" in text) is (history != "empty")
-        assert ("Spring shop" in text) is (history == "mixed")
     count = {"empty": "0", "damaged": "", "mixed": "1"}[history]
-    assert next(entry.badge.text for entry in book.entries if entry.id == selection) == count
     texts = result["texts"]
     assert texts[texts.index("History") + 1 : texts.index("Guardians")] == ([count] if count else [])
-
-
-@pytest.mark.integration
-def test_read_zero_counts_are_shown_beside_project_pages(tmp_path: Path) -> None:
-    place = DashboardHome(tmp_path)
-    key = repo_key(place.project("shop"))
-    page = DashboardPage(report(place), color=False)
-    for address, count in ((key, ""), (f"{key}/history", "0")):
-        book = page.read(address)
-        badges = {entry.id.rsplit("/", 1)[-1]: entry.badge.text for entry in book.entries if entry.parent == f"project:{key}"}
-        assert list(badges.items()) == [("goals", "0"), ("backlog", "0"), ("documents", ""), ("artifacts", "0"), ("history", count)]
-        selection = f"project:{address}"
-        result = opened(tmp_path, stored=json.dumps({"key": "k", "by": "project", "selection": selection}), answer=browser_read(place, address))
-        assert result["status"] == ""
-        texts = result["texts"]
-        start = texts.index("Goals")
-        assert texts[start : texts.index("Guardians")] == ["Goals", "0", "Backlog", "0", "Documents", "Artifacts", "0", "History", *([count] if count else [])]
+    assert ("No closed items." in texts) is (history == "empty")
+    assert ("Not known" in texts) is (history == "damaged")
+    assert any(damaged + ": not a history header" in text for text in texts) is (history != "empty")
+    assert ("Spring shop" in texts) is (history == "mixed")
 
 
 @pytest.mark.integration
@@ -2838,7 +2775,7 @@ def test_a_new_tab_has_no_key(tmp_path: Path) -> None:
 
 
 @pytest.mark.integration
-def test_the_browser_and_the_terminal_show_the_same_awkward_lines(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_browser_shows_awkward_lines_as_text(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("PATH", str(tmp_path))
     place = DashboardHome(tmp_path)
     place.guardian("River")
@@ -2861,14 +2798,10 @@ def test_the_browser_and_the_terminal_show_the_same_awkward_lines(tmp_path: Path
     needs = reading["data"]["needs"]
     stored = json.dumps({"key": "k", "by": "project", "selection": "all"})
     result = opened(Path(place.root), stored=stored, answer=reading, click=(f"need:{needs[0]['id']}",))
-    printed = drawn(report(place), 200)
 
-    assert "secret" not in json.dumps(reading) + printed + " ".join(result["texts"])
-    assert "\x1b" not in printed
-    for need in needs[:2]:
-        assert need["text"] in result["texts"]
-        assert need["text"] in printed
     assert needs[0]["details"] == "Red \\x1b[31m text \\u202e and <script>alert(2)</script>.\nSigned: [link removed]"
+    assert "secret" not in json.dumps(reading) + " ".join(result["texts"])
+    assert all(need["text"] in result["texts"] for need in needs if not need["older"])
     assert needs[0]["details"] in result["texts"]
     assert ["button", "first", "Done"] in result["inlineNodes"]
     assert result["links"] == ["https://example.com/pull/1"]
@@ -2985,11 +2918,6 @@ def test_an_open_conversation_shows_three_story_paragraphs(tmp_path: Path) -> No
     assert result["detailTitle"] is None
     assert result["storyParagraphs"] == [["opens-body", paragraph] for paragraph in paragraphs[1:]]
     assert ["span", "story-first", paragraphs[0]] in result["inlineNodes"]
-    detail = boxes(place, selection)[f"window:{chat}"].rows[0].detail
-    assert detail is not None
-    lines = [line.strip() for line in drawn_view(detail).splitlines()]
-    start = lines.index(paragraphs[0])
-    assert lines[start : start + 5] == [paragraphs[0], "", paragraphs[1], "", paragraphs[2]]
 
 
 def two_stories(tmp_path: Path, *, apart: float = 60) -> tuple[DashboardHome, str, list[str], dict]:
@@ -3032,26 +2960,14 @@ def test_guardian_shows_each_full_window_once_and_labels_its_accounts(tmp_path: 
     place.run("cards-1", "river", shop, "Test cards")
     selection = "guardian:river"
     browser = opened(tmp_path, stored=json.dumps({"key": "k", "selection": selection}), answer=browser_read(place, selection), click=click)
-    terminal = drawn_view(DashboardPage(report(place), color=False).read(selection).view(selection))
-    browser_text = "\n".join(browser["texts"])
-    for texts in (browser_text, terminal):
-        assert ("No open window." in texts) is not has_windows
-        assert "Nothing needs you · no letters" in texts
-        assert texts.count("Second line.") == int(has_windows)
-        if has_windows:
-            assert all(account in texts for account in ("claude-a", "claude-b"))
-    assert browser["workerRows"] == [["div", 1, "codex-a"]]
-    heading, accounts = terminal.split("Accounts at work", 1)
-    assert not heading.startswith("River\nruns on")
-    assert browser["overseers"] == ([["overseer", "claude-a"], ["overseer", "claude-b"]] if has_windows else [])
-    assert accounts.count("overseer") == 2 * has_windows
+    assert ("No open window." in browser["texts"]) is not has_windows
+    assert "Nothing needs you · no letters" in browser["texts"]
     if has_windows:
+        assert {name for links in browser["windowProjects"] for name in links} == {"shop", "blog"}
         assert "Second line.\nThird line." in browser["texts"]
-        first, second, worker = (accounts.index(name) for name in ("claude-a", "claude-b", "codex-a"))
-        assert first < second < worker
         assert set(browser["windowTitles"]) == {"River · Requests", "River · Receipts"}
-        [projects] = browser["windowProjects"]
-        assert set(projects) == {"shop", "blog"}
+    assert browser["workerRows"] == [["div", 1, "codex-a"]]
+    assert browser["overseers"] == ([["overseer", "claude-a"], ["overseer", "claude-b"]] if has_windows else [])
 
 
 @pytest.mark.integration
@@ -3061,13 +2977,11 @@ def test_the_browser_heading_of_now_counts_only_runs(tmp_path: Path, monkeypatch
     place.run("cards-1", "river", tmp_path / "shop", "Test cards")
     selection = json.loads(kept)["selection"]
     address = selection.removeprefix("project:")
-    rows = boxes(place, selection, address)["now"].rows
 
     texts = opened(tmp_path, stored=kept, answer=browser_read(place, address))["texts"]
 
     stories = {"Told first.", "Told later."}
     assert stories <= set(texts)
-    assert stories <= {note.text for row in rows for note in row.notes}
     assert texts[texts.index("Now") + 1] == "1 running"
 
 
@@ -3084,10 +2998,6 @@ def test_both_views_show_pinned_by_name_then_the_rest_with_files(tmp_path: Path)
     selection = f"project:{address}"
     reading = browser_read(place, address)
     assert [row["title"] for row in reading["display"]["artifacts"]["rows"]] == ["Summer evidence", "Winter evidence", "Autumn evidence"]
-    book = DashboardPage(report(place), color=False).read(address)
-    printed = drawn_view(book.view(selection))
-    assert printed.index("Summer evidence") < printed.index("Winter evidence") < printed.index("Autumn evidence")
-    assert next(entry.badge.text for entry in book.entries if entry.id == selection) == "3"
     kept = json.dumps({"key": "k", "selection": selection})
     initial = opened(tmp_path, answer=reading, stored=kept)
     assert initial["detailTitle"] is None
@@ -3099,10 +3009,6 @@ def test_both_views_show_pinned_by_name_then_the_rest_with_files(tmp_path: Path)
     assert any("Used by" in word for word in result["texts"])
     assert any("review" in word for word in result["texts"])
     assert result["fileRows"] == ["file-button"]
-    pack_detail = next(row.detail for piece in book.view(selection).pieces if isinstance(piece, BoxGrid) for box in piece.columns[0] for row in box.rows if row.id.endswith(PACK))
-    assert pack_detail is not None
-    assert "Used by" in drawn_view(pack_detail)
-    assert "2 KB" in drawn_view(pack_detail)
     assert not any(path.startswith("/dashboard/file") for path, _ in result["requests"])
 
     goal = f"{repo_key(shop)}/goals/goal:{GOAL}"
@@ -3120,7 +3026,7 @@ def test_both_views_show_pinned_by_name_then_the_rest_with_files(tmp_path: Path)
 
 @pytest.mark.integration
 @pytest.mark.parametrize("owner", ["shop", "River"])
-def test_words_and_tags_find_the_same_packs_in_both_views(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, owner: str) -> None:
+def test_words_and_tags_find_the_packs_in_the_browser(tmp_path: Path, owner: str) -> None:
     place = DashboardHome(tmp_path)
     ids = [PACK, "20260502-100200-a002", "20260503-100200-a003"]
     titles = ["Apple notes", "Pear notes", "Заметки CAFE\u0301"]
@@ -3162,20 +3068,10 @@ def test_words_and_tags_find_the_same_packs_in_both_views(tmp_path: Path, monkey
     assert [result["packs"] for result in results] == [[ids[i] for i in matches] for _, matches in cases] + [[ids[0]]]
     assert all(result["requests"] == 0 and result["opened"] is None for result in results)
 
-    def check(pipe: PipeInput, see: Callable[[str], list[str]]) -> None:
-        for query, matches in cases:
-            pipe.send_text("/" + query)
-            screen = see("/" + query.replace("\u00a0", " "))
-            assert [i for i, title in enumerate(titles) if any(title in line for line in screen)] == matches
-            pipe.send_text("\x1b")
-            see("Apple notes")
-
-    terminal_artifacts(place, monkeypatch, owner, check)
-
 
 @pytest.mark.integration
 @pytest.mark.parametrize("page", ["goals", "history"])
-def test_a_pack_opens_from_its_work_item(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, page: str) -> None:
+def test_a_pack_opens_from_its_work_item(tmp_path: Path, page: str) -> None:
     place = DashboardHome(tmp_path)
     shop = place.project("shop", "Shop work" if page == "goals" else "", "Payment" if page == "goals" else "")
     pack_folder = artifact(shop, description="Saved measurements")
@@ -3218,56 +3114,6 @@ def test_a_pack_opens_from_its_work_item(tmp_path: Path, monkeypatch: pytest.Mon
     assert result["findResults"][-1]["selection"] == json.loads(result["stored"][TAB])["selection"] == shelf
     assert result["preview"] is None
 
-    def check(pipe: PipeInput, see: Callable[[str], list[str]]) -> None:
-        pipe.send_text("/unmatched\r")
-        see("/unmatched")
-        pipe.send_text("\x1b")
-        see("[Esc] Back")
-        pipe.send_text("\x1b")
-        see("❯ shop")
-        pipe.send_text("\x1b[B" * (1 if page == "goals" else 5) + "\r")
-        screen = see(f"shop › {page.title()}")
-        assert all("Evidence" not in line for line in screen)
-        if page == "history":
-            see("All 1")
-            pipe.send_text("\x1b[C")
-        pipe.send_text("\r")
-        if page == "goals":
-            see("╭─ Shop work")
-            see("Goal · in work")
-            pipe.send_text("\r")
-        else:
-            see("╭─ Shop work")
-            pipe.send_text("\r")
-        see("❯Evidence")
-        pipe.send_text("\r")
-        see("╭─ Evidence")
-        see("Saved measurements")
-        pipe.send_text("\x1b")
-        screen = see("[Esc] Back")
-        assert any("❯  Evidence" in line for line in screen)
-        assert all("╭─ Evidence" not in line and "/unmatched" not in line for line in screen)
-
-    terminal_artifacts(place, monkeypatch, "shop", check)
-
-
-@pytest.mark.integration
-def test_escape_clears_the_search_before_it_leaves_the_page(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    place, *_ = artifact_page(tmp_path)
-
-    def check(pipe: PipeInput, see: Callable[[str], list[str]]) -> None:
-        pipe.send_text("/#missing\r")
-        screen = see("Nothing found.")
-        assert all("Project documents" not in line for line in screen)
-        assert all("Evidence" not in line and "╭─ All" not in line for line in screen)
-        assert any("[/] Search" in line for line in screen)
-        pipe.send_text("\x1b")
-        assert any("shop › Artifacts" in line for line in see("Evidence"))
-        pipe.send_text("\x1b")
-        assert all("shop › Artifacts" not in line for line in see("❯ shop"))
-
-    terminal_artifacts(place, monkeypatch, "shop", check)
-
 
 @pytest.mark.integration
 def test_search_keeps_its_caret_and_composition_during_refresh(tmp_path: Path) -> None:
@@ -3288,7 +3134,7 @@ def test_search_keeps_its_caret_and_composition_during_refresh(tmp_path: Path) -
 
 
 @pytest.mark.integration
-def test_a_refresh_keeps_the_search_focus_and_the_open_pack(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_refresh_keeps_the_search_focus_and_the_open_pack(tmp_path: Path) -> None:
     place, source, address, _, steps = artifact_page(tmp_path)
     index = source.parent / "index.json"
     other = "20260502-100200-a002"
@@ -3308,24 +3154,9 @@ def test_a_refresh_keeps_the_search_focus_and_the_open_pack(tmp_path: Path, monk
     assert result[4]["opened"] == pack
     assert result[5]["packs"] == [other]
     assert result[5]["requests"] == 0
-
-    write_json(index, {"title": "Evidence", "tags": ["review"]})
-
-    def check(pipe: PipeInput, see: Callable[[str], list[str]]) -> None:
-        pipe.send_text("/#rev\r\x1b[C\x1b[C\x1b[B")
-        see("❯  Evidence")
-        write_json(index, {"title": "Evidence updated", "tags": ["review"]})
-        assert any("/#rev" in line for line in see("❯  Evidence updated"))
-        pipe.send_text("\r")
-        see("╭─ Evidence updated")
-        write_json(index, {"title": "Evidence kept open"})
-        assert any("/#rev" in line for line in see("╭─ Evidence kept open"))
-        pipe.send_text("\x1b")
-        screen = see("❯  Another pack")
-        assert any("/#rev" in line for line in screen)
-        assert all("Evidence kept open" not in line for line in screen)
-
-    terminal_artifacts(place, monkeypatch, "shop", check)
+    assert result[3]["preview"] == "Evidence updated"
+    assert result[4]["preview"] == "Evidence kept open"
+    assert result[5]["preview"] is None
 
 
 def artifact_page(tmp_path: Path) -> tuple[DashboardHome, Path, str, str, dict]:
@@ -3969,11 +3800,6 @@ def test_both_views_open_the_artifacts_of_a_guardian(tmp_path: Path) -> None:
     owner = "guardian:river"
     address = f"{owner}/artifacts"
     file = f"{address}/{PACK}/{ARTIFACT_NAME}"
-    page = DashboardPage(report(place), color=False)
-    assert all(entry.id != address for entry in page.read().entries)
-    book = page.read(owner)
-    entry = next(entry for entry in book.entries if entry.id == address)
-    assert (entry.parent, entry.context, entry.badge.text) == (owner, address, "1")
     reading = browser_read(place, address)
     assert not reading["display"]["artifacts"]["rows"][0].get("usedBy")
     kept = json.dumps({"key": "k", "selection": owner})
@@ -3995,14 +3821,6 @@ def test_both_views_open_the_artifacts_of_a_guardian(tmp_path: Path) -> None:
     result = opened(tmp_path, answer=reading, stored=kept, click=(f"pack:{address}/{PACK}", f"detail:file:{file}"))
     assert ["/dashboard/file?" + urlencode({"place": file}), "Bearer k"] in result["requests"]
     assert "Opened fixture" in result["texts"]
-    view = page.read(file).view(address)
-    assert other_title not in drawn_view(view)
-    (grid,) = (piece for piece in view.pieces if isinstance(piece, BoxGrid))
-    detail = grid.columns[0][0].rows[0].detail
-    assert detail is not None
-    (row,) = (piece.opener for piece in detail.pieces if isinstance(piece, ListPiece) and piece.opener is not None)
-    assert row.detail is not None
-    assert drawn_view(row.detail).strip() == "Opened fixture"
 
 
 @pytest.mark.integration
@@ -4012,11 +3830,9 @@ def test_a_guardian_deleted_while_its_pack_is_open_returns_to_all_work(tmp_path:
     guardian = place.home / ".legion/guardians/river"
     write_json(guardian / "docs" / PACK / "index.json", {"title": "Evidence"})
     address = "guardian:river/artifacts"
-    page = DashboardPage(report(place), color=False)
     reading = browser_read(place, address)
     shutil.rmtree(guardian)
     browser_read(place, address, status=404)
-    assert all(entry.id != address for entry in page.read(address).entries)
     result = opened(
         tmp_path,
         answer=reading,
@@ -4041,13 +3857,10 @@ def test_artifacts_distinguish_an_empty_and_unreadable_folder(tmp_path: Path, li
         make_link(shop / ".legion/docs", target)
     address = f"{repo_key(shop)}/artifacts"
     selection = f"project:{address}"
-    book = DashboardPage(report(place), color=False).read(address)
     result = opened(tmp_path, answer=browser_read(place, address), stored=json.dumps({"key": "k", "selection": selection}))
     count = "Not known" if linked else "0"
-    assert next(entry.badge.text for entry in book.entries if entry.id == selection) == count
     assert result["texts"][result["texts"].index("Artifacts") + 1] == count
     message = "The artifacts folder is a link. Use a real folder." if linked else "No artifacts yet."
-    assert message in drawn_view(book.view(selection))
     assert message in result["texts"]
 
 
@@ -4354,3 +4167,33 @@ def test_post_unavailable_hides_answer_buttons_in_the_open_row(tmp_path: Path) -
     resumed["display"]["answers"] = {need["id"]: {"answer": "Done", "state": "new"}}
     restored = opened(tmp_path, stored=tab, answer=reading, click=click, then=resumed)
     assert ["span", "said", "✓ Done"] in restored["inlineNodes"]
+
+
+@pytest.mark.integration
+def test_a_letter_without_a_request_keeps_the_quiet_line_off_its_pages(tmp_path: Path) -> None:
+    place = DashboardHome(tmp_path)
+    place.guardian("River")
+    shop = place.project("shop")
+    place.letter(shop, "Please check the receipt.")
+    place.letters[0] = place.letters[0].model_copy(update={"taken_guardian": "river"})
+    key = repo_key(shop)
+    for selection, address in [("all", ""), (f"project:{key}", key), ("guardian:river", "guardian:river")]:
+        reading = browser_read(place, address)
+        assert not reading["data"]["needs"]
+        browser = opened(tmp_path, stored=json.dumps({"key": "k", "selection": selection}), answer=reading)
+        assert "Please check the receipt." in browser["texts"]
+        assert "Inbox" in browser["texts"]
+        assert "Nothing needs you" not in browser["texts"]
+
+
+@pytest.mark.integration
+def test_read_zero_counts_are_shown_beside_project_pages(tmp_path: Path) -> None:
+    place = DashboardHome(tmp_path)
+    key = repo_key(place.project("shop"))
+    for address, count in ((key, ""), (f"{key}/history", "0")):
+        selection = f"project:{address}"
+        result = opened(tmp_path, stored=json.dumps({"key": "k", "by": "project", "selection": selection}), answer=browser_read(place, address))
+        assert result["status"] == ""
+        texts = result["texts"]
+        start = texts.index("Goals")
+        assert texts[start : texts.index("Guardians")] == ["Goals", "0", "Backlog", "0", "Documents", "Artifacts", "0", "History", *([count] if count else [])]

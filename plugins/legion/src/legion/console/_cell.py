@@ -49,5 +49,3 @@ class Cell:
     hide_when_tight: bool = False
     hide_without_bar: bool = False
     word_limit: bool = False
-    progress: float | None = None
-    line_limit: int | None = None

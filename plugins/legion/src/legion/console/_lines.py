@@ -8,4 +8,3 @@ from legion.console._cell import Cell
 class Lines:
     lines: Sequence[str | Cell]
     empty: str = ""
-    compact: bool = False

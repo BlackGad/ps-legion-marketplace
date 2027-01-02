@@ -1,10 +1,10 @@
 # Dashboard
 
-The dashboard shows what Legion works on right now, for whom and why. This document says what stands on it, where each fact comes from and how it stays fresh in a terminal and in a browser. It is for people who build or change it.
+The dashboard shows what Legion works on right now, for whom and why. This document says what stands on it, where each fact comes from and how it stays fresh in the browser. It is for people who build or change it.
 
-`legion` opens the live terminal page. `legion dashboard` opens the live browser page. `legion dashboard --text` prints one reading.
+`legion dashboard` and **Dashboard** in the Legion menu open the live dashboard in your default browser. The menu stays open. You can open the dashboard from another device using [a dashboard address and token](#from-another-address).
 
-The dashboard is about the logical work. [Status](visual-identity.md#status) is mechanical data about Legion itself. [Console output](console.md) owns how a view is drawn, and [Visual identity](visual-identity.md) owns colours and marks.
+The dashboard is about the logical work. [Status](visual-identity.md#status) is mechanical data about Legion itself. [Visual identity](visual-identity.md#the-quiet-style-of-the-dashboard) owns colours and marks.
 
 | Word here | Meaning |
 | --- | --- |
@@ -12,13 +12,13 @@ The dashboard is about the logical work. [Status](visual-identity.md#status) is 
 | Run | One task that a Guardian gave to a member. A roadmap task can have several runs |
 | Intention | One or two sentences on why the run is needed. Every run has one |
 
-## The page in the terminal
+## The dashboard pages
 
-**Built.** A list stands on the left. The widgets of the chosen entry fill the rest, and the details of a widget open from the right.
+Choose a page from the menu. On a wide screen, details open beside the list or within the page.
 
 | Entry in the list | Its widgets |
 | --- | --- |
-| All work | Needs you, Inbox when it has letters or is unavailable, Limits, then Now by project and Accounts at work by Guardian |
+| All work | Needs you, Inbox when it has letters or is unavailable, Now by project, Accounts at work by Guardian, and Limits |
 | A project | Needs you, then Now and Milestones in work, with the goals in work at the bottom |
 | Goals | Counted filters for All, In work, Paused and Planned. Goals come first, followed by milestones without a goal. Choose a row to read its progress, descriptions, closing steps, words and artifacts in one preview. |
 | Backlog | One list from newest parked item to oldest, with counted filters for All, New this week and Older. Choose a row to see when it was parked, why, where it came from, its words and artifacts. |
@@ -27,35 +27,9 @@ The dashboard is about the logical work. [Status](visual-identity.md#status) is 
 
 ### All work
 
-Needs you spans the page. Each row gives its title and context, with the Guardian on the right. Inbox follows when a letter needs the owner or the Inbox read failed. Limits comes next, one box per subscription. The left column groups Now by project and shows work without a project separately. The right column lists accounts by Guardian, with the Guardian's window accounts above its worker accounts and run counts. Quiet names share a line when the read is complete. The two columns stack when space is tight.
+Needs you spans the page. Each row gives its title and context, with the Guardian on the right. Inbox appears above Now when a letter needs the owner or the Inbox read failed. The left column groups Now by project and shows work without a project separately. The right column lists accounts by Guardian, with the Guardian's window accounts above its worker accounts and run counts. Quiet names share a line when the read is complete. The columns stack on a phone. Limits follows the work with one box per subscription.
 
 ### One project
-
-```text
-shop
-
-╭─ Needs you ─────────────────────────────────────────────────────── 1 ─╮
-│ Merge the card form                                           River  › │
-│ Tests are green.                                                       │
-╰────────────────────────────────────────────────────────────────────────╯
-
-╭─ Now ────────────────────── 1 running ─╮  ╭─ Milestone in work ──────────╮
-│ River · Payment               Stand by │  │ Payment                      │
-│ runs on ● claude-a · 2 min ago          │  │ 1 of 3 done · 1 active        │
-│ The card form is being built.           │  │ ● Prices                     │
-│ Read the whole story                    │  │ ● Card form                  │
-│ ─────────────────────────────────────── │  │ ○ Refunds                    │
-│ ■ Build the card form            12 min │  │ Closing steps after the tasks│
-│   Customers cannot pay by card.         │  ╰──────────────────────────────╯
-│   River · ● codex-a                     │
-╰─────────────────────────────────────────╯
-
-╭─ Goal ────────────────────────────────────── 1 of 3 milestones done ─╮
-│ Open the spring shop                                                 │
-│ ● ━━━━━━━━━━━━━━━━ ◉ ──────────────── ○                              │
-│ Catalogue          Payment            Shipping                      │
-╰───────────────────────────────────────────────────────────────────────╯
-```
 
 ```mermaid
 flowchart TD
@@ -68,65 +42,17 @@ flowchart TD
     Project --> Milestones["Milestones in work and their progress"]
 ```
 
-The first three goals in work each span the page with their own timeline. Every remaining goal in work has one row in **Also in work**, with its state or current milestone and progress. A single goal's box also shows its description. With no active or waiting goal, **No goal in work** gives the paused and planned counts. While a goal is in work, **Also paused** names a known paused goal and gives the count of the other paused goals when the roadmap was read without problems. The last line under the goals shows the backlog count when there are items and opens Goals. If only the backlog holds work, it opens Backlog.
+The project page puts Needs you first. On a wide screen, Now and Inbox are on the left, and milestones and goals in work are on the right. A milestone row shows task progress and the first active task, or its waiting note. Open a milestone or goal to see its details. A phone opens those details in Goals.
 
-The timeline shows archived and recorded milestones from done through now, next and later. Waiting and paused milestones keep their state. When earlier milestones are uncertain, the goal says so in place of the count. The browser wraps the timeline. The terminal turns it into a list when space is tight.
+When an open item disappears, the dashboard closes its details and shows its last known title. If it was in Goals or Backlog, the notice points to History.
 
-Open details follow their work item between its goal box and Also in work. If the item or its parent leaves the dashboard, the details close and the notice names the missing item when its name is available. When a backlog item goes away, the browser points to Goals or History. A dropped milestone's outcome stays visible in its goal details.
+### Details
 
-Needs you spans the page. Now stands on the left above Inbox, with a box for each Guardian window followed by the runs. Milestones in work stands on the right and goal timelines span the bottom. Each row shows task progress and the first active task, or the waiting note. A run under work gives its milestone a filled cyan dot. The first five rows are shown, followed by a link to Goals for any others. With one milestone, Milestone in work shows the task list, notes and closing steps. The last three finished tasks have green dots. A “more done” row opens the full list when there are earlier finished tasks. Up to three planned tasks are shown, with a “more” row opening the full list. Dropped tasks are available in details and excluded from the progress count. Cards stack at narrow widths.
-
-### The details of a widget
-
-```text
- shop                                      ┃ Milestone
-                                           ┃ Payment
- ╭─ Goal ──────────────────────────────────┃ Customers pay by card and get a receipt
- │ Open the spring shop                    ┃ by mail. Bank transfer comes later.
- │ Customers order and pay online from Marc┃
- │                                         ┃ Goal · Open the spring shop       5 of 10
- │ ● ━━━━━━━━━━ ● ━━━━━━━━━━ ◉             ┃ ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
- │ Catalogue    Cart         Payment       ┃ 1 Prices                             done
- │ done         done         now · 5 of 10 ┃ Prices with and without tax.
- ╰─────────────────────────────────────────┃ 2 Order number                       done
-                                           ┃ Every order gets a number customers can
- ╭─ Now ───────────────────────────────────┃ quote.
-```
-
-Each goal opens its own panel with its description, milestones and their tasks. The Goals page lists every open goal and its progress, with **Without a goal** beside it for milestones without a goal. Small requests appear in Now and open in their own preview. Backlog lists every open item with its date and a preview of the reason. Open a row for the whole reason. Small request runs show the request number and its title while open, then the number alone after filing. A milestone with a record opens its own panel with the parent goal, any reason it is waiting, and every task. Each open goal lists its finished milestones from history before its recorded milestones. An empty goal says “No milestones yet”. When history is uncertain, the panel says “Earlier milestones · Not known”. Descriptions wrap in full. In the terminal the timeline connects milestones through descriptions and task rows.
-
-Enter on a Limits subscription box opens it over the board, covering the full height of the closed box. Down picks the last box in the next subscription row if that row ends before the current column. Enter on the Limits heading opens full details in the usual panel. The panel covers the widgets in place and dims the visible board when colour is on. The details hold what [the browser](#in-a-browser) shows for that widget. The terminal's Inbox details also show the first words of each letter. From the details of a [line](#needs-you) that has a link, Enter opens the link in the default browser. If that fails, a notice says so and the link stays readable.
-
-### Keys
-
-| Key | What it does |
-| --- | --- |
-| Arrows | Up and Down move through the list or widgets. From a widget row they move through its rows and continue into the next widget. Right enters the widgets or rows. From a row, Left and Right move along the Goal timeline or to the neighbouring column when there is one |
-| Enter | On a list entry or a project card, show that project or Guardian. On All work in the list, move into its widgets. On a widget or a row, open its details. In the details of a line with a link, open the link |
-| Esc | Close the details, then go back from Goals or Backlog to the project, then to All work, then leave the page |
-| Page Up, Page Down | Scroll what is longer than the window |
-| P | On an artifact row or its preview, switch its pin |
-| / | On Documents or Artifacts, start the search |
-
-In the terminal Goals list, Left and Right change the filter. Enter opens the preview, and Page Up or Page Down scrolls it. Press Enter again to select a linked artifact. Esc closes the preview.
-
-On the terminal Artifacts list, Left and Right change the filter. On Documents and Artifacts, Enter opens the selected row, then moves into its file list. Enter on a file opens it. Esc steps back to the preview and list. When a preview covers the list, Up and Down stay inside the preview and search is available again after closing it. If an open file disappears, Esc closes the remaining preview.
-
-The browser star is a button named "Pin <title>" that says pressed or not pressed. Tab reaches it, and Enter or Space switches it.
-
-In the terminal, the chosen entry keeps its background. The pointer marks where the arrows act in the list or widgets. The chosen widget has a bright border. A new reading keeps the entry, widget, open details and scroll position when it can still show the item. When a task leaves the milestone box, its details stay open. Closing them returns the pointer to the widget’s heading. When an item with its own details disappears, those details close and a notice stays above the widgets until the next key. A read failure is also visible above the widgets or details.
-
-### Width
-
-From 100 columns the widgets can stand side by side, and the details open from the right. In a narrower window the cards stack and the details cover them. Below 80 columns the scrollable list stands above the widgets. All projects and Guardians can be opened at every width.
-
-In terminal History, Left and Right change the filter. Enter on Custom range edits From then To. Esc cancels an unfinished range.
-
-In terminal Backlog, Up and Down choose a row, Enter shows its preview, Esc closes it, and Left and Right choose a visible filter. The preview follows the row and closes if the filter hides it. Enter again moves to preview actions. At 100 columns or more the preview sits beside the list. When an open item disappears, the browser uses the last title it showed and points to History for items from Goals or Backlog. The terminal shows a short notice. Opening another item, filter or page clears the notice.
+Each goal opens its own panel with its description, milestones and their tasks. The Goals page lists every open goal and its progress, with **Without a goal** beside it for milestones without a goal. Small requests appear in Now and open in their own preview. Backlog lists every open item with its date and a preview of the reason. Open a row for the whole reason. Small request runs show the request number and its title while open, then the number alone after filing. A milestone with a record opens its own panel with the parent goal, any reason it is waiting, and every task. Each open goal lists its finished milestones from history before its recorded milestones. An empty goal says “No milestones yet”. When history is uncertain, the panel says “Earlier milestones · Not known”. Descriptions wrap in full.
 
 ### Rules of the content
 
-- Every run that is not closed is shown. Build has a `■` and Check has a `⬡` in the terminal. Research and Plan use their names in the ID colour. The browser uses [labelled signs](visual-identity.md#kinds-and-icons) for all four. `•` is an open conversation, a line or a letter. On All work and a project, every window that `legion` opened and that is still running makes a row. A work row uses up to three lines; a window in a project's Now is [shorter](#each-window). Its title and right-aligned state share a line, followed by the reason and the Guardian and account. Narrow cards shorten the state. Long titles and reasons end with an ellipsis, and the details show their full text. A run with no recorded kind shows Work in a neutral colour. A run with no usable title shows Untitled run.
+- Every run that is not closed is shown. The dashboard uses [labelled signs](visual-identity.md#kinds-and-icons) for Research, Plan, Build and Check. `•` is an open conversation, a line or a letter. On All work and a project, every window that `legion` opened and that is still running makes a row. A work row uses up to three lines; a window in a project's Now is [shorter](#each-window). Its title and right-aligned state share a line, followed by the reason and the Guardian and account. Narrow cards shorten the state. Long titles and reasons end with an ellipsis, and the details show their full text. A run with no recorded kind shows Work in a neutral colour. A run with no usable title shows Untitled run.
 - All work cards show `Finished`, `failed`, `lost` or `stopped` for ended runs. The project and Guardian names use their usual blue and pink.
 - A window stands in each project it has read, or in No project. Without a title it is called "Untitled conversation".
 - In the list, projects under work stand first, the one with the newest activity on top. Then come the others by name. Guardians follow the same order. Quiet names are grey. The page list shows an amber count for current Needs you lines and a cyan count for running work.
@@ -135,10 +61,6 @@ In terminal Backlog, Up and Down choose a row, Enter shows its preview, Esc clos
 - Without a linked run, the takeover brief's choice leads. It prefers the first active goal with an active milestone, then the first active or waiting goal. The other active goals follow, then waiting goals, both in the owner's order. Within each goal the display looks for an active, waiting or paused milestone, in that order.
 - The project milestone box shows every active or waiting milestone, including standalone milestones. A planned milestone or one under a paused goal shows while a linked run is under work. Milestones with a linked run under work come first, then those with ended runs. Both groups use the latest finish, start or request time. The dashboard reads the newest 100 closed runs by finish time and skips damaged closed records. Milestones without linked activity follow in roadmap order. On Goals, paused goals come newest pause first, followed by planned goals in the owner's order.
 - All work project summaries use the first milestone from that same list and its parent goal, if it has one. With an empty list, the heading uses the first goal in work, if any.
-
-### Printed once
-
-`legion dashboard --text` prints the widgets of All work, without the list and the keys. `--by guardian` makes one card for each Guardian. `--project <folder>` prints the project page with the three newest backlog items and the total. Saved HTML includes the same preview. From the project folder, `legion goals list` prints the full open roadmap and `legion backlog list` prints the backlog. Add `--all` to include closed work.
 
 ## Needs you
 
@@ -158,7 +80,7 @@ Waiting for the hosted tests of pull request 615.
 
 - One top bullet is one line. Indented lines are the full question. `none`, plain paragraphs and code fences make no line.
 - The last indented line can start with `Answers:` and give one to four different answers without backticks, each 1 to 40 characters after trimming spaces. Separate them with `|` and put the recommended answer first.
-- The browser shows prepared answers as buttons in the row and details when the viewer may answer. Tab reaches them. Questions with no prepared answers say to answer in your Guardian's chat or in a channel that takes orders. Terminal details show the `Answers: Done | Not now` line. Dashboard JSON includes the ordered `answers` array.
+- The browser shows prepared answers as buttons in the row and details when the viewer may answer. Tab reaches them. Questions with no prepared answers say to answer in your Guardian's chat or in a channel that takes orders. Dashboard JSON includes the ordered `answers` array.
 - The first answer goes to the session that asked. The row shows the answer and says Sent, with a note when the window is closed. It says the Guardian has read it upon take or finish. The row leaves when the Guardian removes the question. A handoff saved after the letter is finished can ask the same question again.
 - If a send gets no reply, or gets a 5xx response from another address, the page reads again and says the result is unknown. If Post cannot read saved answers, the page shows that in place of the buttons until Post is back.
 - Changing the prepared answers or their order changes the request ID. An invalid answers line stays in the question text.
@@ -182,8 +104,6 @@ A window's row shows its title and **Working** or **Stand by**, as the [hooks](.
 On a project, Now starts with one box per Guardian window. Its heading names the Guardian and window, and the box shows its state, account and the first line of its story. Read the whole story opens the story with its age and the decisions and runs the window is waiting for. Without a story, the box shows what the window is waiting for when known. The runs follow with their sign, title, reason, Guardian, account and time. When ten or more runs are under work, their reasons move into the details. Windows and ended runs do not count toward that threshold.
 
 Run details start with the kind, account, requested model and state, followed by the title and full description. A chosen reasoning level follows the requested model or Default of the account after a comma. Progress lists the lifecycle. An ended run shows how long it took. If it started, the last step says its Guardian reads the result next. Only runs under work show a progress bar and an expected end when there is an estimate. Guardian and Belongs to come below Progress, then the linked milestone and its tasks. A run leaves Now when its Guardian closes it.
-
-The printed forms include each window’s whole story and reasons after the widgets.
 
 Every Guardian reads five short rules about keeping the owner informed, under Keep the owner with you in its base context. Every Guardian window also gets the story tool and, in the same section, guidance on when to use it. An open chat gets the rules only. The story stays on the window’s launch receipt until the next story replaces it or the window closes.
 
@@ -219,7 +139,7 @@ The dashboard skips a session when no live launch names it and none of its conve
 
 A run counts only when its record can be read. Otherwise the page names it as damaged, and it counts nowhere. The page trusts the values that Legion wrote itself. A record that somebody changed by hand can still give a wrong word. A damaged roadmap, Guardian record or entry in the list of projects hides no work, so it changes none of these words.
 
-A Guardian that needs repair stays in the list by name or ID. Its page points to Status in Legion, and printed views mark the Guardian where it appears. The command's JSON keeps the full problem and repair text.
+A Guardian that needs repair stays in the list by name or ID. Its page points to Status in Legion. The command's JSON keeps the full problem and repair text.
 
 ## Where each fact comes from
 
@@ -249,40 +169,31 @@ The list writes itself. When a Guardian has read the whole [context of a place](
 
 ## Staying fresh
 
-Other programs change the facts and share no signal. After each read the dashboard waits two seconds or ten times the read time, whichever is longer. Opening a project, one of its pages or a run linked to a roadmap task requests that project's details. Project, Goals, Backlog, Documents and Artifacts share the project reading, including artifact metadata for the Artifacts count. Documents adds one Git listing while its page is open. Both views search that list locally, and Git reads a file when you open it. Opening a goal, milestone or task in Goals adds that item's companion text to the reading. Its address is `<project>/goals/<kind>:<ids>`, with goal ID, then milestone ID, then task number as applicable. Legion matches the full key against the loaded roadmap before it opens the companion. A reply for a different place is discarded before updating the page, focus or details. An open run linked to a milestone can request a project reading. Closing it restores the page's own reading. Returning to All work requests its overview. [Status](visual-identity.md#status) reads again on F5, Refresh or return from an issue action.
+Other programs change the facts and share no signal. After each read the dashboard waits two seconds or ten times the read time, whichever is longer. Opening a project, one of its pages or a run linked to a roadmap task requests that project's details. Project, Goals, Backlog, Documents and Artifacts share the project reading, including artifact metadata for the Artifacts count. Documents adds one Git listing while its page is open. The browser searches that list locally, and Git reads a file when you open it. Opening a goal, milestone or task in Goals adds that item's companion text to the reading. Its address is `<project>/goals/<kind>:<ids>`, with goal ID, then milestone ID, then task number as applicable. Legion matches the full key against the loaded roadmap before it opens the companion. A reply for a different place is discarded before updating the page, focus or details. An open run linked to a milestone can request a project reading. Closing it restores the page's own reading. Returning to All work requests its overview. [Status](visual-identity.md#status) reads again on F5, Refresh or return from an issue action.
 
 ```mermaid
 flowchart LR
     X["Timer"] --> R["Report reads"]
     F["Journal, sessions, roadmaps, Inbox"] --> R
     R --> D["Data"]
-    D --> V["View"]
-    V --> T["Terminal renderer"]
-    V --> H["HTML renderer"]
+    D --> B["Browser dashboard"]
     D --> J["JSON"]
 ```
 
-- The terminal page shows `Loading…` and offers Esc from its first frame through the opening read. It shows the list and navigation hints when that read finishes. Later reads leave the page usable. A project's page names stand in the list at once; their contents and counts arrive with the project read. Each open page has one read at a time. Closing a page cancels its timer and drops the result of any read still running.
-- The terminal library writes only cells that differ, so an identical reading leaves the drawing steady. The pointer follows the same entry, widget and row IDs. Open details follow their item ID. When the selected row is gone, the pointer returns to its widget.
 - For project rows it reads the order and headings of goals and milestones. It also reads tasks for projects with runs under work that name a task. The page of one project reads its full roadmap and backlog.
-- The terminal and browser wait up to one second for a busy dispatch journal. The terminal gives the service at most two seconds to list letters. Whenever it lists the Inbox, the service puts back letters taken by deleted sessions.
+- Dashboard reads wait up to one second for a busy dispatch journal. Whenever it lists the Inbox, the service puts back letters taken by deleted sessions.
 - If the journal is busy or a file is half written, the page shows what the current read found, with the problem and any fix. Only a failure of the whole read keeps the previous view and adds `Read failed.`. The next round tries again.
 
 ## Forms
 
 | Form | How to get it |
 | --- | --- |
-| Live page | Dashboard in `legion`, next to Status among the Legion views |
-| Text, once | `legion dashboard --text`, with `--by guardian` for Guardian cards or `--project <folder>` for one project |
-| JSON, once | `legion dashboard --json` |
-| One HTML file, once | `legion dashboard --html > dashboard.html`. It is the text form with its colours for dark. It has its style inside, no script and no links to load. It is 100 columns wide unless `--width` says otherwise |
-| Live in a browser | `legion dashboard`. Add `--by guardian` or `--project <folder>` to choose the opening view |
+| Browser | Choose **Dashboard** in the Legion menu or run `legion dashboard`. Add `--by guardian` or `--project <folder>` to the command to choose the opening view. |
+| JSON | Run `legion dashboard --json` for one reading. |
 
-Choose at most one of `--text`, `--html` and `--json`. Use `--width` and `--no-color` with `--text` or `--html`.
+The live History page sits below Artifacts. It groups the closed rows under one heading for each local day the work was finished, the newest first (using the local filing day with no time when a history file has no usable finish time, and the saved date with no time for an old table row). An open page moves "Today" to "Yesterday" at the next reading after midnight. Its read gets the closed rows, exact count, and earlier milestones in one pass. With no readable rows, a read problem gives “Not known” beside the reason. A clean empty list says “No closed items.” A project, Goals or Backlog read checks closed goals when an old table needs a parent's title. Week includes today and the previous six days. A custom range includes both dates and sorts them if entered in reverse order. In the browser, Enter or leaving the field applies a typed date. The fields swap only after focus leaves the range. The browser gets row facts and the opened entry's readable text. On a wide screen, the list shows the outcome and the preview shows the saved time. Structured history shows Result or Why it was removed, then the names, states and saved results of the parts inside. The browser shows the owner's words for the selected item. Old table rows keep their saved result alongside any note. A linked old note is checked only when it is opened. Its request names the whole path relative to the history folder, including any legacy subfolder. A failed read keeps the open details on screen. When the file is confirmed missing, its details close with a notice. The History page gives the reason when a file cannot be opened.
 
-The live History page sits below Artifacts. It groups the closed rows under one heading for each local day the work was finished, the newest first (using the local filing day with no time when a history file has no usable finish time, and the saved date with no time for an old table row). An open page moves "Today" to "Yesterday" at the next reading after midnight. Its read gets the closed rows, exact count, and earlier milestones in one pass. With no readable rows, a read problem gives “Not known” beside the reason. A clean empty list says “No closed items.” A project, Goals or Backlog read checks closed goals when an old table needs a parent's title. Both views share day labels, local times and filter counts. Week includes today and the previous six days. A custom range includes both dates and sorts them if entered in reverse order. In the browser, Enter or leaving the field applies a typed date. The fields swap only after focus leaves the range. The browser gets row facts and the opened entry's readable text. On a wide screen, the list shows the outcome and the preview shows the saved time. Structured history shows Result or Why it was removed, then the names, states and saved results of the parts inside. The browser shows the owner's words for the selected item. The terminal also includes words saved with its parts. Old table rows keep their saved result alongside any note. A linked old note is checked only when it is opened. Its request names the whole path relative to the history folder, including any legacy subfolder. A failed read keeps the open details on screen. When the file is confirmed missing, its details close with a notice. The History page gives the reason when a file cannot be opened.
-
-In the terminal, browser and printed dashboard, roadmap problems give one line per affected project, “The roadmap has damaged files. Ask your Guardian.” The Goals page also names damaged roadmap files. Other problems keep their own wording, including damaged History files on the History page. The command's JSON keeps the file names and full diagnostics.
+Dashboard roadmap problems give one line per affected project, “The roadmap has damaged files. Ask your Guardian.” The Goals page also names damaged roadmap files. Other problems keep their own wording, including damaged History files on the History page. The command's JSON keeps the file names and full diagnostics.
 
 `--by` leaves the command’s JSON the same. `--project` adds the field `project` with the `roadmap`, the `letters`, the `backlog` count and `backlog_items` with ID, title, status and reason for every open or planned item. The roadmap includes the optional `description` of each goal, milestone and task. The ID starts with the UTC date. `goals_in_work` gives the IDs of goals in work in display order. `milestone_history` holds the `done` titles and any `problems` for each open goal by ID, from one history read. History records the parent title, so a rename can hide earlier work. A matching title shared with another open or closed goal makes that history uncertain. This is the `data` part of the [answer](commands.md#the-answer) that every command shares:
 
@@ -302,7 +213,7 @@ In the terminal, browser and printed dashboard, roadmap problems give one line p
 
 - `window` is false for an open chat. `working` is `null` before any hook has spoken. `story` and `story_at` are `null` without a story. `members` holds the IDs of the runs under work that the window started. A need's `project` is `null` when its bullet names none, and `older` marks a line that left the count.
 - `state` is `starting`, `running`, `overdue`, `not_started`, `no_watcher`, `done`, `failed`, `stopped` or `lost`. The first three count as under work.
-- A letter's `sender` is who wrote it, `project` its project and `saved_at` when it was written. `first_line` is the line the terminal Inbox shows. `start` is the first 600 characters of its plain text, and `more` says that the text goes on. `start` is `null` when the text cannot be read, and empty for a letter with only files.
+- A letter's `sender` is who wrote it, `project` its project and `saved_at` when it was written. `first_line` is the first line of the letter. `start` is the first 600 characters of its plain text, and `more` says that the text goes on. `start` is `null` when the text cannot be read, and empty for a letter with only files.
 - What cannot be read is `null`: `runs` without a readable journal, `letters` without the service. `under_work` is `null` for a project that is Not known.
 - Problems reading runs or conversations can leave a Guardian's work Not known. An unreadable handoff is named on the page and leaves the work counts and Quiet as they are.
 - Each item in `problems` says what it is `about`, with the `id` of the Guardian or project it stands at, a `message` and a `fix` when there is one.
@@ -341,15 +252,15 @@ sequenceDiagram
 ```
 
 - **Who may open it:** on the service's own address, the owner opens the dashboard with a one-use code. The service key stays in Legion. Under another host name, the shell is public and each dashboard read needs a valid token. The view includes the token's name and right. Both rights give the same access to the four read routes.
-- **The place** is empty for All work, `guardian:<id>` for a Guardian overview, a project ID for its overview, or the project ID followed by `/goals`, `/backlog`, `/documents`, `/artifacts` or `/history`. Terminal and browser use the same addresses. The browser sends `?place=<address>` and keeps its choice in the tab. An unknown project or Guardian, vanished folder or unsupported page address returns 404 and the tab returns to All work. Backlog accepts an exact item ID after the page name. An extra segment after Goals is accepted only when the detail starts with `goal:`, `milestone:` or `task:`. The reading opens a companion only for an exact item key. A missing item gets an unavailable notice. History accepts the relative file name described above. A failed dashboard read returns 500.
+- **The place** is empty for All work, `guardian:<id>` for a Guardian overview, a project ID for its overview, or the project ID followed by `/goals`, `/backlog`, `/documents`, `/artifacts` or `/history`. The browser sends `?place=<address>` and keeps its choice in the tab. An unknown project or Guardian, vanished folder or unsupported page address returns 404 and the tab returns to All work. Backlog accepts an exact item ID after the page name. An extra segment after Goals is accepted only when the detail starts with `goal:`, `milestone:` or `task:`. The reading opens a companion only for an exact item key. A missing item gets an unavailable notice. History accepts the relative file name described above. A failed dashboard read returns 500.
 - The browser keeps the open detail addresses in order and reads the top one from the latest data. A row can leave the page while its detail is still open. When a read confirms the item has gone, the browser returns to the previous detail or the page and shows the notice once. A dashboard opening link can include `place` for a goal, milestone, task, history file, document, artifact or artifact file. Backlog links use `<project>/backlog/<item-id>` and History links use `<project>/history/<relative-file-name>`. They open the row’s preview. A History link opens the preview even outside the filtered dates. The tab keeps the preview on refresh. Click the row again or use × (Close preview) to close the list preview.
 - On Goals and Backlog, a damaged file elsewhere in the same list can keep a missing item's open detail on screen until the list can be read in full.
 - In the wide Goals preview, one milestone with parts opens at a time. Its tasks show below it. Milestones in work also show their closing steps. The first milestone in work opens with the goal, and a milestone or task link opens its own milestone. Refresh keeps the open milestone. Backlog rows on wide screens show the number of linked artifacts below the parked date. Links in each preview show the artifact name and file count.
 - The whole text of one letter comes from `GET /dashboard/letter`, with one `id` parameter, as `{"text": "..."}`; the [description](service.md#the-description) lists its errors. It reads only a letter that the dashboard lists, through the [Inbox's reading](post.md#letters-that-need-the-owner), and takes, finishes or changes nothing. A letter that is not listed or is gone returns 404 `missing`. A listed letter that cannot be read returns 503 `unavailable` with "Could not read this letter. Try again."
 - Artifact lists use `<owner>/artifacts`, with a project ID or `guardian:<id>` as the owner. An artifact adds `/<artifact>` and a file in it adds `/<file>`, which may be a path with `/`. The browser reads the list at the page address and uses the file address for `GET /dashboard/file`, with one `place` parameter. It encodes the address once. Each request resolves the sealed project or the Guardian with a profile again. A Guardian that needs repair can still show its artifacts. If work still refers to a deleted Guardian, its overview remains available and its Artifacts address returns 404. The file request uses the exact listed file name or path. A wrong address or missing file returns 404.
-- In the terminal and browser, selecting an artifact name in a work item's details or history clears the artifact search and opens the artifact on the Artifacts page. The arrow or browser Back returns to the work item on both widths. On a wide screen closing the preview stays on Artifacts.
+- Selecting an artifact name in a work item's details or history clears the artifact search and opens the artifact on the Artifacts page. The arrow or browser Back returns to the work item on both widths. On a wide screen closing the preview stays on Artifacts.
 - A project document uses `<project>/documents/<path below docs>`. The file route lists the last commit again, looks up the exact path and reads that blob. Its Git object ID is the version. Git has up to three seconds to list files and ten seconds to read a file. The list skips links, submodules and names it cannot decode as UTF-8.
-- Project documents require a real `.git` directory with plain Git metadata. The service refuses linked metadata, a separate common Git directory, object alternates, and reftable storage. It resolves HEAD from the local metadata and reads the commit from the project's object folder using a temporary Git directory with its own settings. A partial clone can show documents when the required objects are present locally. The checks do not cover a folder changed at the moment it is being read. A linked worktree uses its main checkout's documents. If the list cannot be read during a refresh, the browser and terminal keep the open artifact, document folder or file on screen. The browser keeps the same search field on Documents and Artifacts while refreshing the rows, including its caret and any unfinished input.
+- Project documents require a real `.git` directory with plain Git metadata. The service refuses linked metadata, a separate common Git directory, object alternates, and reftable storage. It resolves HEAD from the local metadata and reads the commit from the project's object folder using a temporary Git directory with its own settings. A partial clone can show documents when the required objects are present locally. The checks do not cover a folder changed at the moment it is being read. A linked worktree uses its main checkout's documents. If the list cannot be read during a refresh, the browser keeps the open artifact, document folder or file on screen. The browser keeps the same search field on Documents and Artifacts while refreshing the rows, including its caret and any unfinished input.
 - **The view key** is made new at each start of the service. The service keeps it in memory, and the browser tab keeps a copy. It opens `/dashboard/view`, `/dashboard/limits`, `/dashboard/file`, `/dashboard/letter` and `/dashboard/diagram` across this Legion home. It grants two writes on the service address: pinning an artifact and sending a prepared answer as the owner.
 - **The star** uses `POST /dashboard/pin` with the artifact address and the new state in a JSON body. The service finds the artifact in its own list and changes only the pin. A repeat with the same state succeeds.
 - **An answer button** uses `POST /dashboard/answer` with the question ID, the choice and the displayed timestamp in a JSON body. The [description](service.md#the-description) lists the fields and errors. The service accepts a known session and rereads its handoff. Post saves the first answer and accepts a repeat of that answer. A changed or removed question returns 404. A question asked again after its answer was finished also returns 404 if the press came from a view confirmed before that finish. A different answer returns 409 with the first answer. Post unavailable returns 503.
@@ -359,9 +270,9 @@ sequenceDiagram
 - The script clears the fragment at once and exchanges the code in the Authorization header. It keeps the view key, the chosen project or Guardian and the `--by` grouping in the tab's `sessionStorage`, never in `localStorage` or the address. A reload without an opening code restores the current list, its filter and its open row. An opening code in the address wins. A refused view key is removed from the store. A new opening code drops what the tab kept, also when the code is refused. A tab opened on its own starts with an empty store and needs an opening code. A tab that is reopened, duplicated or opened from this one can carry the key, which works while the service that made it runs.
 - The service checks `Host` and `Origin` on all dashboard routes. Only the pin and an answer accept an `Origin`. The [service door](service.md#the-local-door) lists the routes available under other host names.
 - The browser asks for project details by ID when opening a project or a run with a roadmap task. The service looks this ID up in its own list and accepts no folder path from the browser. An existing folder named by a run can have an overview that says “Roadmap not available”. Project subpages require a folder with `.legion`. An unreadable project record is named on All work.
-- The browser receives dashboard facts with letter summaries and problems that belong on the work page. It looks up goals and milestones in the roadmap by ID. The `display` fields supply the report’s labels, ages, roadmap steps, counts, and previews, omitting empty display fields. The terminal draws those same project facts. The `letters` summaries carry the first line and the start of the text as plain strings; `project.letters` is left out. The script sets text and attributes. A nonce admits only the bundled script and style. The page may load nothing from elsewhere and may not stand inside another page.
+- The browser receives dashboard facts with letter summaries and problems that belong on the work page. It looks up goals and milestones in the roadmap by ID. The `display` fields supply the report’s labels, ages, roadmap steps, counts, and previews, omitting empty display fields. The `letters` summaries carry the first line and the start of the text as plain strings; `project.letters` is left out. The script sets text and attributes. A nonce admits only the bundled script and style. The page may load nothing from elsewhere and may not stand inside another page.
 - All work starts with Needs you and any Inbox entries. Now and Accounts at work come next, then Limits. Now groups work by project unless opened with `--by guardian`. Work without a project stands separately. Accounts at work lists window and worker accounts by Guardian, counting only active runs. On a phone the section heading counts distinct worker accounts. Runs without a Guardian say Unassigned. Quiet names share a line when the reading is complete.
-- Limits in All work shows the age of the reading and a [box for each subscription](visual-identity.md#boxes-for-limits). It uses the first current reading in each subscription for the numbers. Press a box to see every account with its kind. On a wide screen it opens over its neighbours. Press it again to close. One box opens at a time, and automatic refresh keeps it open while the subscription remains. On a phone, the closed Limits section shows the lowest remaining percentage. Paid appears when its percentage or amount is known. Without accounts the widget is hidden. The live terminal dashboard uses the same service reading. Text, HTML and JSON command output omit limits.
+- Limits in All work shows the age of the reading and a [box for each subscription](visual-identity.md#boxes-for-limits). It uses the first current reading in each subscription for the numbers. Press a box to see every account with its kind. On a wide screen it opens over its neighbours. Press it again to close. One box opens at a time, and automatic refresh keeps it open while the subscription remains. On a phone, the closed Limits section shows the lowest remaining percentage. Paid appears when its percentage or amount is known. Without accounts the widget is hidden. The JSON command output omits limits.
 - An open box shows `out until` with a live countdown when an account is out. It also shows pay-per-use status or sign-in instructions when available.
 - The browser requests limits when it opens and every five minutes while visible. Reset countdowns follow the page clock between readings. Returning to a tab after its next read is due requests limits at once. The service runs one limits check at a time in its own worker and shares the result across tabs for five minutes. A tab that receives 202 tries again in one second. If a check fails, the widget shows the failure and keeps the last values and their age.
 - The service supplies the refresh interval and countdown units to the page. On shutdown it cancels queued limits work and stops before checking another account. The service lock is released while an in-flight probe finishes.
@@ -400,7 +311,7 @@ The service turns Markdown into parts for headings, lists, tables, links and cod
 
 The renderer colours only listed languages within their individual length limits and leaves the rest plain.
 
-The browser draws fenced `mermaid` blocks and text files ending in `.mmd` or `.mermaid`. **Source** shows the original text and **Diagram** brings back the picture. A wide picture shrinks to 86% of its original width before it scrolls sideways. When drawing fails or takes five seconds, the browser shows the source and “This diagram could not be drawn.” The terminal keeps the source.
+The browser draws fenced `mermaid` blocks and text files ending in `.mmd` or `.mermaid`. **Source** shows the original text and **Diagram** brings back the picture. A wide picture shrinks to 86% of its original width before it scrolls sideways. When drawing fails or takes five seconds, the browser shows the source and “This diagram could not be drawn.”
 
 Legion bundles [Mermaid 11.17.0](https://github.com/mermaid-js/mermaid/tree/mermaid%4011.17.0) under the MIT license. The first diagram uses `POST /dashboard/diagram` to open a one-use box with a separate origin and only `allow-scripts`. The box policy allows only Legion's script and inline styles. It blocks network resources, and the response has an empty `Connection-Allowlist` like an HTML file. Mermaid uses strict security and SVG labels. The renderer locks the default configuration keys and the settings for HTML labels, the HTML sanitizer, the alternate font and wrapping. Diagram syntax can still style the picture. The dashboard accepts a bounded SVG string from its own renderer window for the current request and displays it as an image. It keeps unchanged drawings, the Source or Diagram choice and keyboard focus on refresh. Identical diagrams share the choice on the next redraw.
 
@@ -416,19 +327,19 @@ All code in one file shares a one-second colouring budget. The renderer checks t
 | An old history note | Rows of the old history tables |
 | | The story, Needs you, Inbox, the reason of a run and problems |
 
-Needs you and the story keep their own rules for checking and removing links. The terminal shows all of these as plain text.
+Needs you and the story keep their own rules for checking and removing links.
 
 ## Files
 
-Documents shows the top-level folders and files under `docs/`. On a wide screen, a folder row names its immediate contents. The preview shows folders first, with file counts, then files with their sizes. One folder per level stays open. The browser uses flat rows with a depth value so a refresh can keep an open file attached. Search matches names and paths, highlights matching files and opens the path to the first match inside the preview. A direct file link opens its path. A top-level document opens as soon as you select its row, including HTML in its sandboxed frame. Phone and terminal previews show a flat list of paths relative to the folder. Documents and Artifacts share the file viewer, with colours for Markdown, text, data, web files and media.
+Documents shows the top-level folders and files under `docs/`. On a wide screen, a folder row names its immediate contents. The preview shows folders first, with file counts, then files with their sizes. One folder per level stays open. The browser uses flat rows with a depth value so a refresh can keep an open file attached. Search matches names and paths, highlights matching files and opens the path to the first match inside the preview. A direct file link opens its path. A top-level document opens as soon as you select its row, including HTML in its sandboxed frame. Phone previews show a flat list of paths relative to the folder. Documents and Artifacts share the file viewer, with colours for Markdown, text, data, web files and media.
 
 On a phone the file choices are rows with thin separators. An opened file fills the detail page under its name. Back restores the file choices and their scroll position. A wide diagram scrolls inside the file detail, with a finger-sized Source and Diagram switch. An HTML frame fits the width of the detail.
 
-The Artifacts page for a project or Guardian shows a single list with All and, when available, Pinned. The project preview links to the work that holds the artifact under **Used by**, including finished work and History. In the terminal, these links open the work in the browser. An artifact preview shows its file count, day, description and files with their sizes. A Guardian's page shows the same list and file details, and work titles appear only in a project's artifacts. In the browser, click a tag to search for it. On a wide screen, a file opens below its row, which sticks below the artifact name while reading. Click the row again to close the file. An artifact with folders shows them on a wide screen as the [tree of Documents](#files), and search opens the folder of the first matching file and marks the name. On a phone and in the terminal the list stays flat and the path is the file name. Refreshes rebuild its neighbours around the attached file body, so a playing file or running HTML stays in place. The browser renders text using the parts of [Formatted text](#formatted-text). In the terminal, the selected file has a mark and its contents follow a divider with its name. Markdown shows headings, bullets and tables. Other text keeps its line breaks. Open a picture, sound, video, HTML or SVG file in the terminal to jump to it in the browser.
+The Artifacts page for a project or Guardian shows a single list with All and, when available, Pinned. The project preview links to the work that holds the artifact under **Used by**, including finished work and History. An artifact preview shows its file count, day, description and files with their sizes. A Guardian's page shows the same list and file details, and work titles appear only in a project's artifacts. In the browser, click a tag to search for it. On a wide screen, a file opens below its row, which sticks below the artifact name while reading. Click the row again to close the file. An artifact with folders shows them on a wide screen as the [tree of Documents](#files), and search opens the folder of the first matching file and marks the name. On a phone the list stays flat and the path is the file name. Refreshes rebuild its neighbours around the attached file body, so a playing file or running HTML stays in place. The browser renders text using the parts of [Formatted text](#formatted-text).
 
 - Files ending in `.md` or `.markdown` are shown as Markdown.
 - For other text, Pygments uses the file name to choose the language. The limits above decide whether it gets colours. A damaged JSON file still shows. Logs and CSV stay plain.
-- Any other file, or one that is too large, shows its name, size and the reason. In the terminal, the reason for a picture, sound, video or page shows in the browser.
+- Any other file, or one that is too large, shows its name, size and the reason.
 - Text previews read UTF-8, or UTF-16 or UTF-32 with its mark at the start. Up to 256 KiB is shown, never a part of a larger file.
 
 The browser fetches a file when the owner opens it. A file link opens the artifact preview with that file selected. A tab reload keeps the artifact or document selected and lists its files. On a wide screen, a top-level document opens directly again, including HTML. For HTML files inside a folder or artifact, and on a phone, choose the file again to run it. Other files reopen on reload. The file worker reads files separately from the dashboard worker. A polling refresh keeps the open file and scroll position, and replaces the contents when a new version is ready. An artifact file's version depends on its size and modification time. A replacement by hand that keeps both is noticed when the file is reopened. A project document's version is its Git object ID. Git LFS pointers display as plain text. If a refresh request fails, the browser keeps what it shows and tries again on the next page reading. The service formats each opened Markdown file without putting it in the cache for dashboard words and reasons. A late reply is dropped if the owner has moved on. A removed artifact closes its preview. A removed file leaves the artifact preview open or returns the document viewer to its folder.
@@ -450,7 +361,7 @@ The service reads HTML as UTF-8 or as UTF-16 or UTF-32 with a byte-order mark. I
 
 In a browser that ignores `Connection-Allowlist`, a page can still send its own content and the browser's internet address through WebRTC, prerender or connection hints. A prerender request can carry cookies for the site it calls. After a click inside the frame, the page can take keyboard focus and ask for text. It can show what was typed or send it in a browser that ignores the header. A page's history entries can also make Back take extra steps. Use the close button to leave the preview. A link opened in a new tab with the browser's controls is an ordinary page of that site.
 
-`legion dashboard --json`, `--text` and `--html` do not list artifacts.
+The JSON reading omits artifacts.
 
 ### Why files work this way
 
@@ -461,8 +372,6 @@ In a browser that ignores `Connection-Allowlist`, a page can still send its own 
 The HTML response adds a script that sends a fixed message on Esc. The dashboard checks that it came from the window of the open HTML file. The frame can send the same message on its own. Its only effect is to leave Large view.
 
 **The star.** A second key in the same tab would offer no extra protection. The page sends no referrer, so the pin request sets `referrerPolicy: "same-origin"` to send the dashboard's own `Origin` instead of `null`.
-
-**Terminal.** Formatted text there stays out for now. The page draws again on every key and would need a memory for drawn text and colours for three palettes.
 
 ## Shared browser styles
 
@@ -484,9 +393,9 @@ Run it again with a different output directory and `--compare <first-directory>`
 | --- | --- |
 | No runs and no open window | "Nothing is running." The list keeps the projects and Guardians |
 | No projects yet | "No projects yet. A project appears when a Guardian has read its whole context or works on it." |
-| The service is stopped | The console page works. Guardian requests still count, and Inbox says "Not known" and the page says "Not available, the Legion service is stopped". `legion dashboard` says how to start the service and offers `legion dashboard --text`. An open browser tab keeps the last view and marks it out of date |
+| The service is stopped | The menu and command explain how to start the service. An open browser tab keeps the last view and marks it out of date |
 | The journal cannot be read | The current reading's problem stands on top. Today its fix stands there too. Nothing is called [Quiet](#quiet-or-not-known) |
-| The whole reading fails | The last view stays with `Read failed.` until a read succeeds. If the terminal's opening read fails, the title and Esc stay |
+| The whole reading fails | The last view stays with `Read failed.` until a read succeeds. |
 | One run is damaged | The problem stands on top with the ID of the run. Nothing is called Quiet |
 | Roadmap files are damaged | One line at the project gives the count. The rest is shown |
 | A Guardian record needs repair | The Guardian stays in the list with a repair mark. Open its page for the Status guidance |
