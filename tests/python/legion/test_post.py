@@ -797,6 +797,7 @@ def test_guardian_inbox_lists_stop_at_one_hundred_and_report_the_total(tmp_path:
         waiting = inbox.list(InboxRequest(action="list"), owner=False)
         assert waiting.total == len(ids)
         assert [row.letter_id for row in waiting.letters] == ids[:100]
+        assert [row.letter_id for row in inbox.list(InboxRequest(action="all")).letters] == ids
         for letter_id in ids:
             post.letters.take(_FIRST, letter_id)
             post.letters.finish(_FIRST, letter_id)

@@ -154,7 +154,7 @@ PartId = Annotated[str, Path(description="ID of the file within the message.", e
 Place = Annotated[
     str,
     Query(
-        description="What to read: nothing for the overview; a project ID; or `<project ID>/artifacts`, `/documents`, `/goals`, `/backlog` or `/history`.",
+        description="What to read: nothing for the overview; letters for the Letters page; a project ID; or `<project ID>/artifacts`, `/documents`, `/goals`, `/backlog` or `/history`.",
         examples=[f"{models.SAMPLE_PROJECT}/artifacts"],
     ),
 ]
@@ -361,16 +361,17 @@ LIMITS = _dashboard(
 )
 FILE = _dashboard(
     "Read one file",
-    "One file of a document page or an artifact, by the address that the view lists. Text comes in parts, pictures and sound come as they are, HTML and SVG come as a ticket for the closed box.",
+    "One file of a document page, artifact or letter by its listed address. Text comes in parts, media comes as it is, and HTML and SVG come as a ticket for the closed box. "
+    "With download=true the bytes come as an attachment.",
     {
         200: {
-            "description": "Text: the parts. HTML or SVG: a ticket for /dashboard/box. A picture, sound or video: the file itself, with its media type.",
+            "description": "Text: the parts. HTML or SVG: a ticket for /dashboard/box. Media: the file with its media type. Download: the original bytes as an attachment.",
             "content": {
                 "application/json": {
                     "schema": {"anyOf": [_ref("FileText"), _ref("Ticket")]},
                     "examples": {"text": {"value": {"parts": models.SAMPLE_PARTS}}, "page": {"value": _TICKET}},
                 },
-                **_bytes("", "image/*", "audio/*", "video/*")["content"],
+                **_bytes("", "image/*", "audio/*", "video/*", "application/octet-stream")["content"],
             },
         },
         **_errors(
@@ -381,12 +382,12 @@ FILE = _dashboard(
 LETTER_FAILED = "Could not read this letter. Try again."
 LETTER = _dashboard(
     "Read one letter whole",
-    "The whole text of one letter that the view lists. Reading takes, finishes and changes nothing.",
+    "The whole text and the file list of a retained letter. Reading takes, finishes and changes nothing.",
     {
-        200: _json("The text.", {"text": models.SAMPLE_LETTER_TEXT}, models.LetterText),
+        200: _json("The text and its files.", {"text": models.SAMPLE_LETTER_TEXT, "files": []}, models.LetterText),
         **_errors(
             _TOKEN_ERRORS | {400: ("invalid",), 404: ("missing",)},
-            {404: "`missing`: The letter is not listed or is gone. Read the view again.", 503: "`unavailable`: The letter, or the saved tokens, could not be read. Try again."},
+            {404: "`missing`: The letter is gone. Read the view again.", 503: "`unavailable`: The letter, or the saved tokens, could not be read. Try again."},
             {"unavailable": LETTER_FAILED},
         ),
     },
