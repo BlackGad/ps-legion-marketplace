@@ -96,7 +96,7 @@ def fixture(root: Path) -> dict:
 
     readings = read_pages(home, project)
     readings["letters"] = deepcopy(readings[""])
-    readings["letters"]["display"]["letters"] = letter_rows(read(home), home.letters)
+    readings["letters"]["display"]["letters"] = letter_rows(read(home), home.letters, lambda _: 0, [])
     for reading in readings.values():
         reading["display"]["answers"] = {}
         reading["token"] = {"name": "My phone", "right": "read and answer"}

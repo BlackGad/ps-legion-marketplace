@@ -411,6 +411,10 @@ class MailIndex:
                 {"cutoff": cutoff, "finished": finished, "reply": reply_to},
             ).fetchall()
 
+    def inbox_count(self, cutoff: float) -> int:
+        with self.connection() as db:
+            return db.execute("SELECT count(*) FROM letters WHERE done_at IS NULL OR done_at > ?", [cutoff]).fetchone()[0]
+
     def inbox_expiring(self, cutoff: float, new_cutoff: float) -> ExpiringLetters:
         with self.connection() as db:
             row = db.execute(

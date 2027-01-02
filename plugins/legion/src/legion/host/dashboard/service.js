@@ -47,7 +47,7 @@ function endSignIn(error, keepToken = false) {
   clearTimeout(timer);
   clearTimeout(quotaTimer);
   closeDetail(false, false);
-  data = display = projectView = historyPage = artifacts = documentsPage = lettersPage = guardianRepairs = quietIds = sentAnswers = overview = previous = quota = undefined;
+  data = display = projectView = historyPage = artifacts = documentsPage = lettersPage = letterCount = guardianRepairs = quietIds = sentAnswers = overview = previous = quota = undefined;
   work = [];
   workById = new Map();
   for (const child of [...view.children]) if (child !== packSearch && child !== rangeEditor) view.removeChild(child);
@@ -192,31 +192,34 @@ async function readFile(file) {
   }
 }
 
-async function downloadFile(file) {
-  if (file.downloading) return;
-  file.downloading = true;
+async function downloadFile(file, button, label) {
+  if (button.disabled) return;
+  const opening = attempt;
+  button.disabled = true;
+  label.textContent = "Downloading…";
   setNotice("");
   try {
     const reply = await request("/dashboard/file?" + new URLSearchParams({place:file.address, download:"true"}), key);
-    if (activeFile !== file) return;
+    if (opening !== attempt) return;
     if (reply.status === 413) {
       const {detail} = await reply.json();
-      if (activeFile === file) setNotice(detail);
+      if (opening === attempt) setNotice(detail);
       return;
     }
     if (!reply.ok || !reply.headers.get("Content-Disposition")?.startsWith("attachment;")) throw new Error();
     const copy = await reply.blob();
-    if (activeFile !== file) return;
+    if (opening !== attempt) return;
     const url = URL.createObjectURL(copy);
     const link = document.createElement("a");
     link.href = url;
     link.download = file.name.split("/").at(-1);
     link.click();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
   } catch {
-    if (activeFile === file) setNotice(fileReadProblem);
+    if (opening === attempt) setNotice(fileReadProblem);
   } finally {
-    file.downloading = false;
+    button.disabled = false;
+    label.textContent = "Download";
   }
 }
 
@@ -336,6 +339,7 @@ async function read() {
     data = answer.data;
     redrawChangedAnswers(data.needs);
     ({known, work:display = {}, project:projectView, history:historyPage, artifacts, documents:documentsPage, letters:lettersPage, guardian_repairs:guardianRepairs, quiet:quietIds = [], answers:sentAnswers, overview} = answer.display);
+    letterCount = answer.display.letter_count;
     work = (data.runs || []).map(run => ({...run, uid:"run:" + run.id, projects:run.project ? [run.project] : []}));
     for (const g of data.guardians) {
       for (const chat of g.conversations) if (chat.window) work.push({...chat, uid:"chat:" + chat.session + ":" + chat.id, guardian:g.id});

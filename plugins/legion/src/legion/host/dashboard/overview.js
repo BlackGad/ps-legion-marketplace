@@ -334,7 +334,7 @@ function inboxSection(parent, group = null) {
     const id = "letter:" + letter.id;
     const row = element("div", card, null, "letter-row need-inline opens");
     const title = letter.first_line || "Letter";
-    const receiver = letter.guardian ? guardian(letter.guardian) : projectById(letter.project)?.name || "Unassigned";
+    const receiver = [letter.guardian && guardian(letter.guardian), projectById(letter.project)?.name].filter(Boolean).join(" · ") || "Unassigned";
     const subtitle = (letter.sender || "Unknown sender") + " → " + receiver;
     const head = button(row, id, null, () => choose("letters", {
       id, source:id, title, from:detailOrigin(id), inboxRow:{id, title, subtitle, date:date(letter.saved_at * 1000, true)}
@@ -343,9 +343,10 @@ function inboxSection(parent, group = null) {
     const line = element("small", head, null, "letter-from");
     element("span", line, letter.sender || "Unknown sender", "guardian");
     element("span", element("span", line, " → ", "letter-project"), receiver, letter.guardian ? "guardian" : "letter-name");
+    const files = display[id]?.file_count;
+    if (files) element("span", line, " · " + count(files, "file"));
     // A computer lines the ages up in one column, without the words.
     element("span", line, folded ? letterWait(letter) : letterAge(letter), "letter-wait");
-
   }
   if (!letters?.length) element("div", card, letters ? "No letters need you" : "Not known", "muted");
 }
