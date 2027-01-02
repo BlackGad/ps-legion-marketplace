@@ -32,6 +32,10 @@ async function receive(match) {
     if (message.method === "Runtime.bindingCalled" && message.params.name === "reportDashboardResult") {
       body = message.params.payload;
     }
+    if (message.method === "Runtime.exceptionThrown") {
+      const {exception, text} = message.params.exceptionDetails;
+      throw Error("The page failed: " + (exception?.description ?? text));
+    }
     if (match(message)) return message;
   }
 }
