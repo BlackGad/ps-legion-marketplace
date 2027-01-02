@@ -534,7 +534,7 @@ main .list-preview .goal-pack { display:grid; grid-template-columns:16px minmax(
 .overview .ask .gu, .overview :is(.gu,.ac) { overflow:hidden; text-overflow:ellipsis }
 .overview .window-projects { margin-top:4px; font-size:13px }
 .overview .window-projects button { width:auto; margin-right:10px }
-.window-story .story-paragraph { color:#A9B6C6; max-width:900px }
+.window-story .story-paragraph { color:#A9B6C6 }
 .window-story .story-paragraph:first-of-type { margin-top:8px }
 .overview .whole-story { width:auto; margin-left:6px; color:#8EC5FF; font-size:13px; white-space:nowrap }
 .overview .tx { min-width:0; grid-column:2 }
@@ -809,7 +809,7 @@ main .window-story:has(> .story-toggle[aria-expanded="false"]:active) { backgrou
   .overview-side, .inbox-section .letter-from { display:flex; align-items:center; gap:10px; color:var(--muted); font-size:13px }
   .inbox-section .letter-wait { min-width:52px; text-align:right }
   .phone-need-project { display:none !important }
-  .overview .need-body > p { margin:0 0 8px; max-width:74ch; white-space:pre-wrap }
+  .overview .need-body > p { margin:0 0 8px; white-space:pre-wrap }
   .overview .need-by { margin-top:10px; color:var(--muted); font-size:13px }
   .overview .need-body .answers { display:flex; gap:8px; flex-wrap:wrap; margin-top:12px }
   .overview .need-body .answers button { width:auto; margin:0; padding:7px 16px; border:0 }
@@ -824,8 +824,8 @@ main .window-story:has(> .story-toggle[aria-expanded="false"]:active) { backgrou
   .overview .now-inline > .opens-body { padding-bottom:2px }
   .overview .now-inline .opens { margin-inline:-6px; --open-row-inset:6px; --open-row-surface:#17273A; --open-row-hover:#132132 }
   .overview .window-story .top, .overview .window-status { margin:0; justify-content:flex-start }
-  .overview .window-story .story-first { margin-top:3px; font-size:14px; color:#B9C5D3; max-width:74ch }
-  .overview .window-story .story-paragraph { color:#B9C5D3; margin:0 0 8px; max-width:74ch }
+  .overview .window-story .story-first { margin-top:3px; font-size:14px; color:#B9C5D3 }
+  .overview .window-story .story-paragraph { color:#B9C5D3; margin:0 0 8px }
   .overview .window-story .story-paragraph:last-child { margin-bottom:0 }
   .overview .window-projects { display:inline-flex; margin:0; flex-wrap:wrap }
   .overview .window-projects button { width:auto; padding:0; margin:0 8px 0 0; font-size:13px }
