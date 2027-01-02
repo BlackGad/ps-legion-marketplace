@@ -23,7 +23,7 @@ For `agy usage --json`, the helper forwards stdout on success and checks stderr 
 
 ## Options
 
-Both modes set `useG1Credits` to false through `--settings`. Full access adds the run as a workspace with `--add-dir <run>` and skips prompts with `--dangerously-skip-permissions`. The member loads the login's installed plugins. There is no verified per-run switch to disable them or the login's MCP servers.
+Both modes set `useG1Credits` to false through `--settings`. Full access adds the run as a workspace with `--add-dir <run>` and skips prompts with `--dangerously-skip-permissions`. An organisation's administrator can force the sandbox. Full access then reaches only the run folder, and other actions are refused. The member loads the login's installed plugins. There is no verified per-run switch to disable them or the login's MCP servers.
 
 ## Limits
 

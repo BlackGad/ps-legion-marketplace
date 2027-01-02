@@ -593,7 +593,8 @@ def settle(
                 if outcome.succeeded and request["fallback"] == request["report"]:
                     report = result.folder / RESULT_REPORTS[0]
                     if not report.is_file() or not report.stat().st_size:
-                        outcome = replace(outcome, failure_reason="The member wrote no report. See the log for refused actions.")
+                        output = next(path for path, artifact in streams.items() if artifact == RESULT_STDOUT)
+                        outcome = replace(outcome, failure_reason=f"The member wrote no report. Member output: {output}")
                 # Archive extraction and cleanup stay outside the repository guard.
                 with importing as note:
                     worktree = Path(request["worktree"])
