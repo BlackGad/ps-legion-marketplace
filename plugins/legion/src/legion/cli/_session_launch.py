@@ -5,6 +5,7 @@ import click
 from legion.cli._launch_refused import LaunchRefused
 from legion.core import _settings_io
 from legion.core._generated import owner_shell_literal
+from legion.core._home import resolve_directory
 from legion.core._output import error_line
 from legion.core._settings_models import Agent
 from legion.services.guardians._overseer_error import OverseerError
@@ -51,11 +52,13 @@ def launch_selected(
 
         return new_session(request, stores, owner_command=owner_command, no_color=no_color, first=not interactive_page, after_start=mark_started)
     except NewTerminalError as error:
+        if interactive_page:
+            raise LaunchRefused(f"{error} Open a new terminal, run {owner_command} there and choose again.") from None
         command = owner_command
         if request.session_id:
             command += f" --session {request.session_id}"
         else:
-            command += f" --repo {owner_shell_literal(str(request.folder))}"
+            command += f" --repo {owner_shell_literal(str(resolve_directory(request.folder)))}"
             if request.guardian:
                 command += f" --guardian {request.guardian.id}"
             if request.tool:

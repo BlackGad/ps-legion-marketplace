@@ -26,7 +26,8 @@ def test_general_code_does_not_add_tool_names() -> None:
     for path in (PLUGIN / "skills").glob("*/tool.json"):
         tool = json.loads(path.read_bytes())
         names.update(name.lower() for name in (tool["id"], tool["command"], tool["displayName"].split()[0]))
-    pattern = re.compile(r"\b(?:" + "|".join(map(re.escape, sorted(names))) + r")\b", re.IGNORECASE)
+    # Match across underscores and digits. Names inside one word, including CamelCase, are outside this check.
+    pattern = re.compile(r"(?<![a-z])(?:" + "|".join(map(re.escape, sorted(names))) + r")(?![a-z])", re.IGNORECASE | re.ASCII)
     counts = {}
     for path in SOURCE.rglob("*"):
         if path.suffix not in {".py", ".js", ".html", ".css"} or path.name in PACKED_LIBRARIES:
@@ -36,4 +37,5 @@ def test_general_code_does_not_add_tool_names() -> None:
     changes = [
         f"{path}: expected {ALLOWED_COUNTS.get(path, 0)}, found {counts.get(path, 0)}" for path in sorted(counts.keys() | ALLOWED_COUNTS.keys()) if counts.get(path, 0) != ALLOWED_COUNTS.get(path, 0)
     ]
-    assert not changes, "\n".join(["Move new tool names into the tool's skill. If an existing reference was removed, lower its allowed count.", *changes])
+    advice = "Move new tool names into the tool's skill. If an existing reference was removed, lower its allowed count. If a listed file moved, move its count to the new path."
+    assert not changes, "\n".join([advice, *changes])

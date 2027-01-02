@@ -591,8 +591,9 @@ A repository test keeps the list from growing. It takes each
 tool's `id`, `command` and the first word of its `displayName` from the skills,
 counts them in every source file of the general code except the packed
 browser libraries, and compares the counts with the allowed ones. A new name
-fails, and so does an allowed one that has gone. A name in a test or a skill
-is free.
+fails, and so does an allowed one that has gone. Underscores and digits can
+border a name. Names inside a word, including CamelCase, are outside the
+check. A name in a test or a skill is free.
 
 Not built: a neutral container version check. The image check script
 holds each tool's version banner instead of reading the descriptor.
@@ -602,7 +603,7 @@ holds each tool's version banner instead of reading the descriptor.
 | Case | What Legion does |
 | --- | --- |
 | Tool missing | Launch and dispatch refuse with "`<tool>` is not installed" and the fixing command. A limits check reports "tool missing". |
-| Tool installed, but this terminal has the old `PATH` | On Windows, a local launch, sign-in or dispatch finds the command on the saved user or computer `PATH` and says "`<tool>` is installed, but this terminal cannot see it yet. Open a new terminal and run this there:" The launch or sign-in gives the retry command. A launch with tool arguments asks the owner to rerun the same command. A dispatch gives the command to reopen the Guardian and asks it to retry. Adding an account goes on in the current terminal and prints "Open a new terminal and run this command there:" with the sign-in command when the tool was unavailable in that terminal. This uses the skill's `command` and `displayName`. |
+| Tool installed, but this terminal has the old `PATH` | On Windows, a local launch, sign-in or dispatch finds the command on the saved user or computer `PATH` and says "`<tool>` is installed, but this terminal cannot see it yet." The menu says "Open a new terminal, run `legion` there and choose again." It includes `--home` when needed. The command line says "Open a new terminal and run this there:" and gives the retry command, with an absolute `--repo` for a launch. A launch with tool arguments asks the owner to rerun the same command. A dispatch gives the command to reopen the Guardian and asks it to retry. A limits check reports "open a new terminal". Adding an account goes on in the current terminal and prints "Open a new terminal and run this command there:" with the sign-in command when the tool was unavailable in that terminal. This uses the skill's `command` and `displayName`. |
 | A second account of a tool with `sharedSignin` | **Not built.** See [several accounts in one place](#several-accounts-in-one-place). |
 | Tool too old | For plugin tools with a version banner, install and update check the command on `PATH`. When it is too old or unreadable, they skip the accounts that use it and go on with accounts that register their own command. Dispatch checks the member's executable and refuses with "older than `<minimum>`; update it and dispatch again", or "cannot read the version". |
 | Role not declared | Automatic selection skips the account. An explicit request is refused: "cannot oversee this repository" or "cannot run as a member". |

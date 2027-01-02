@@ -2403,6 +2403,17 @@ def test_fixed_profile_notice_before_approval(lifecycle: Lifecycle) -> None:
     assert notice not in lifecycle.invoke(*args).output
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows saved PATH")
+@pytest.mark.usefixtures("recorded_tool_commands")
+def test_add_account_on_saved_path(lifecycle: Lifecycle, monkeypatch: pytest.MonkeyPatch) -> None:
+    saved = lifecycle.home / "saved bin"
+    saved.mkdir()
+    write_shim(saved, "codex", Path(__file__).with_name("fake_cli.py"))
+    monkeypatch.setattr(_user_path, "persistent_folders", lambda: [str(saved)])
+    result = lifecycle.invoke("account", "add", "codex", "codex-a", "--source", str(lifecycle.source), "--yes")
+    assert result.output.endswith(f"Next: sign in to your account\n  Open a new terminal and run this command there:\n\n  {lifecycle.legion} account signin codex-a\n")
+
+
 @pytest.mark.integration
 def test_add_new_account(lifecycle: Lifecycle) -> None:
     lifecycle.enable("claude")

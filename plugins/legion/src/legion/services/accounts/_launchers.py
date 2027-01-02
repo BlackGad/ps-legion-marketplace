@@ -37,7 +37,7 @@ class StockProgramMissingError(LauncherError):
 
 class NewTerminalError(LauncherError):
     def __init__(self, tool: ToolDescriptor) -> None:
-        super().__init__(f"{tool.title} is installed, but this terminal cannot see it yet.", program_missing=True)
+        super().__init__(f"{tool.title} is installed, but this terminal cannot see it yet.")
 
     def retry(self, command: str | None) -> str:
         if command is None:
