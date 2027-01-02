@@ -805,6 +805,7 @@ main .window-story:has(> .story-toggle[aria-expanded="false"]:active) { backgrou
     content:""; flex:1; height:1px; background:linear-gradient(90deg,var(--row-line),transparent)
   }
   .overview :is(.ask,.limits) > .section-heading::after { content:none }
+  .overview .project-cols .letter-project { display:none }
   .overview-side, .inbox-section .letter-from { display:flex; align-items:center; gap:10px; color:var(--muted); font-size:13px }
   .inbox-section .letter-wait { min-width:52px; text-align:right }
   .phone-need-project { display:none !important }
