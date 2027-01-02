@@ -9,6 +9,7 @@ from functools import partial
 from fastapi import FastAPI, Request
 from starlette.responses import Response, StreamingResponse
 
+from legion.host import _api
 from legion.host._menu_replies import MenuQuestion, MenuReplies
 from legion.host._post_file import PostFile, stream_file
 from legion.host._post_form import PostForm
@@ -53,15 +54,15 @@ class ProgramDoor:
     def mount(self, app: FastAPI) -> None:
         entries = "/channel/entries"
         entry = f"{entries}/{{entry}}"
-        app.add_api_route("/channel", self.state, methods=["GET"])
-        app.add_api_route("/channel/letters", self.bring, methods=["POST"])
-        app.add_api_route("/channel/emojis", self.emoji, methods=["POST"])
-        app.add_api_route(entries, self.ready, methods=["GET"])
-        app.add_api_route(entry, self.fetch, methods=["GET"])
-        app.add_api_route(f"{entry}/files/{{part}}", self.file, methods=["GET"])
-        app.add_api_route(f"{entry}/files", self.zip, methods=["GET"])
-        app.add_api_route(f"{entry}/result", self.result, methods=["POST"])
-        app.add_api_route("/channel/events", self.events, methods=["GET"])
+        app.add_api_route("/channel", self.state, methods=["GET"], response_model=None, **_api.STATE)
+        app.add_api_route("/channel/letters", self.bring, methods=["POST"], **_api.BRING)
+        app.add_api_route("/channel/emojis", self.emoji, methods=["POST"], status_code=204, response_class=Response, **_api.EMOJI)
+        app.add_api_route(entries, self.ready, methods=["GET"], response_model=None, **_api.READY)
+        app.add_api_route(entry, self.fetch, methods=["GET"], response_model=None, **_api.FETCH)
+        app.add_api_route(f"{entry}/files/{{part}}", self.file, methods=["GET"], response_class=Response, **_api.PROGRAM_FILE)
+        app.add_api_route(f"{entry}/files", self.zip, methods=["GET"], response_class=Response, **_api.ZIP)
+        app.add_api_route(f"{entry}/result", self.result, methods=["POST"], status_code=204, response_class=Response, **_api.RESULT)
+        app.add_api_route("/channel/events", self.events, methods=["GET"], response_class=Response, **_api.EVENTS)
 
     def revoke(self, channel: str, *, grant: ProgramGrant | None = None) -> None:
         for task, active in self.calls.items():
@@ -107,7 +108,7 @@ class ProgramDoor:
         entries = await self.work(partial(self.queue.ready, self.grant(request).channel))
         return [entry_view(item) for item in entries]
 
-    async def fetch(self, request: Request, entry: str) -> dict[str, object]:
+    async def fetch(self, request: Request, entry: _api.EntryId) -> dict[str, object]:
         channel = self.grant(request).channel
 
         def data() -> dict[str, object]:
@@ -118,10 +119,10 @@ class ProgramDoor:
 
         return await self.work(data)
 
-    async def file(self, request: Request, entry: str, part: str) -> PostFile:
+    async def file(self, request: Request, entry: _api.EntryId, part: _api.PartId) -> PostFile:
         return await stream_file(request, self.work, lambda: self.delivery.attachment(self.grant(request).channel, entry, part), use_part_type=True)
 
-    async def zip(self, request: Request, entry: str) -> StreamingResponse:
+    async def zip(self, request: Request, entry: _api.EntryId) -> StreamingResponse:
         channel = self.grant(request).channel
         pack = await self.work(partial(self.delivery.pack, channel, entry))
         selected = set(request.query_params.getlist("file"))
@@ -130,7 +131,7 @@ class ProgramDoor:
         parts = {index: part for index, part in enumerate(pack.manifest.parts) if not selected or part.part_id in selected}
         return PostZip(parts, pack.open_part, self.work)
 
-    async def result(self, request: Request, entry: str) -> Response:
+    async def result(self, request: Request, entry: _api.EntryId) -> Response:
         grant = self.grant(request)
         result = await read_post_data(request, Result)
         await self.work(partial(self.delivery.record, grant.channel, entry, result, grant=grant))

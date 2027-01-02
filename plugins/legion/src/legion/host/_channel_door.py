@@ -45,17 +45,17 @@ class ChannelDoor:
     def mount(self, app: FastAPI) -> None:
         base = "/post/owner/channels"
         channel = f"{base}/{{channel}}"
-        app.add_api_route(base, self.list_channels, methods=["GET"])
-        app.add_api_route(base, self.add, methods=["POST"])
-        app.add_api_route(channel, self.change, methods=["PATCH"])
-        app.add_api_route(channel, self.remove, methods=["DELETE"])
-        app.add_api_route(f"{channel}/key", self.rotate, methods=["POST"])
-        app.add_api_route(f"{channel}/topics", self.change_topic, methods=["PATCH"])
-        app.add_api_route(f"{channel}/topics", self.remove_topic, methods=["DELETE"])
-        app.add_api_route(f"{channel}/orders", self.allow_orders, methods=["PUT"])
-        app.add_api_route(f"{channel}/orders", self.withdraw_orders, methods=["DELETE"])
-        app.add_api_route(f"{channel}/entries/{{entry}}/resend", self.resend, methods=["POST"])
-        app.add_api_route(f"{channel}/test", self.test, methods=["POST"])
+        app.add_api_route(base, self.list_channels, methods=["GET"], include_in_schema=False)
+        app.add_api_route(base, self.add, methods=["POST"], include_in_schema=False)
+        app.add_api_route(channel, self.change, methods=["PATCH"], include_in_schema=False)
+        app.add_api_route(channel, self.remove, methods=["DELETE"], include_in_schema=False)
+        app.add_api_route(f"{channel}/key", self.rotate, methods=["POST"], include_in_schema=False)
+        app.add_api_route(f"{channel}/topics", self.change_topic, methods=["PATCH"], include_in_schema=False)
+        app.add_api_route(f"{channel}/topics", self.remove_topic, methods=["DELETE"], include_in_schema=False)
+        app.add_api_route(f"{channel}/orders", self.allow_orders, methods=["PUT"], include_in_schema=False)
+        app.add_api_route(f"{channel}/orders", self.withdraw_orders, methods=["DELETE"], include_in_schema=False)
+        app.add_api_route(f"{channel}/entries/{{entry}}/resend", self.resend, methods=["POST"], include_in_schema=False)
+        app.add_api_route(f"{channel}/test", self.test, methods=["POST"], include_in_schema=False)
 
     async def list_channels(self) -> list[ChannelOverview]:
         return await self.door.work(self.overviews)

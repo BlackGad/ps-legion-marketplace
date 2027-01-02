@@ -7,11 +7,15 @@ from concurrent.futures import Executor, ThreadPoolExecutor
 from functools import partial
 
 from fastapi import FastAPI, Request, Response
+from fastapi.exception_handlers import http_exception_handler
+from fastapi.exceptions import RequestValidationError
+from starlette.exceptions import HTTPException
 from starlette.responses import JSONResponse
 from starlette.routing import Route
 
+from legion.host._api import describe
 from legion.host._channel_door import ChannelDoor
-from legion.host._dashboard_door import DashboardDoor
+from legion.host._dashboard_door import NO_STORE, DashboardDoor
 from legion.host._health import Health
 from legion.host._inbox_door import InboxDoor
 from legion.host._letter_door import LetterDoor
@@ -20,7 +24,7 @@ from legion.host._menu_answers import MenuAnswers
 from legion.host._menu_replies import MenuReplies
 from legion.host._post_maintenance import PostMaintenance
 from legion.host._post_notices import PostNotices
-from legion.host._post_refusal import post_refusal
+from legion.host._post_refusal import post_refusal, refusal
 from legion.host._program_door import ProgramDoor
 from legion.host._program_events import ProgramEvents
 from legion.host._service_state import ServiceState
@@ -36,6 +40,13 @@ from legion.services.stores import Stores
 async def refused(_request: Request, error: Exception) -> JSONResponse:
     assert isinstance(error, post_letters.PostError)
     return post_refusal(error)
+
+
+async def invalid(request: Request, error: Exception) -> Response:
+    # FastAPI's own field checks answer in the one error form.
+    if isinstance(error, HTTPException) and error.status_code != 400:
+        return await http_exception_handler(request, error)
+    return refusal(400, "invalid", "Send the fields that this address describes.", NO_STORE)
 
 
 async def post_work[T](workers: Executor | None, operation: Callable[[], T]) -> T:
@@ -99,8 +110,10 @@ def open_app(
         dashboard = DashboardDoor(stores, letters, dashboard_worker, clock, limits_worker=limits_worker, file_worker=file_worker, post_worker=workers, letter_text=text, answers=answers)
         resources.callback(dashboard.token_worker.shutdown)
         resources.callback(dashboard.stop_limits)
+        app.add_exception_handler(RequestValidationError, invalid)
+        app.add_exception_handler(HTTPException, invalid)
         dashboard.mount(app)
-        app.add_api_route("/limits", dashboard.limits, methods=["GET"], response_class=JSONResponse)
+        app.add_api_route("/limits", dashboard.limits, methods=["GET"], response_class=JSONResponse, include_in_schema=False)
 
         def stop_events() -> None:
             dashboard.stop_limits()
@@ -108,7 +121,7 @@ def open_app(
 
         app.state.stop_events = stop_events
 
-        @app.get("/status", response_model=Health)
+        @app.get("/status", response_model=Health, include_in_schema=False)
         async def status() -> Health:
             channels = None
             if channel_door is not None and post is not None and post.index.available:
@@ -127,7 +140,7 @@ def open_app(
                         read.exception()
             return state.health.model_copy(update={"post_available": post is not None and post.index.available, "post_error": startup_error, "channels": channels})
 
-        @app.post("/stop", status_code=204, response_class=Response)
+        @app.post("/stop", status_code=204, response_class=Response, include_in_schema=False)
         async def shutdown() -> Response:
             dashboard.stop_limits()
             stop()
@@ -161,7 +174,7 @@ def open_app(
             app.add_exception_handler(post_letters.PostError, refused)
             letter_door.mount(app)
 
-            @app.post("/post/proof", status_code=204, response_class=Response)
+            @app.post("/post/proof", status_code=204, response_class=Response, include_in_schema=False)
             async def proof() -> Response:
                 await work(services.letters.prove)
                 return Response(status_code=204)
@@ -171,4 +184,5 @@ def open_app(
             skills.mount(app)
             channel_door = ChannelDoor(services.channels, services.topics, services.keys, services.queue, services.history, services.orders, programs, state.address, skills)
             channel_door.mount(app)
+        describe(app, state.health.version)
         yield app

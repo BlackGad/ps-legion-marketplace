@@ -233,12 +233,12 @@ globalThis.fetch = async (path, options) => {
   if (scenario.service === "gone") throw new TypeError("gone");
   if (path === "/dashboard/key" && options.headers.Authorization === "Bearer fresh") return {ok: true, status: 200, json: async () => ({key: "new-key"})};
   if (path === "/dashboard/limits" && scenario.quota) return {ok: true, status: 200, json: async () => scenario.quota};
-  if (path.startsWith("/dashboard/answer?")) {
+  if (path === "/dashboard/answer") {
     answerRequest = [path, options.method, options.referrerPolicy, options.body ?? null];
     await new Promise(resolve => { releaseAnswer = resolve; });
     if (scenario.answerAfter) scenario.answer = scenario.answerAfter;
     if (scenario.answerStatus === "lost") throw new TypeError("Connection lost");
-    return {status:scenario.answerStatus, headers:refusalHeaders, json:async () => ({answer:"Done"})};
+    return {status:scenario.answerStatus, headers:refusalHeaders, json:async () => ({code:"conflict", detail:"Another answer was sent first. Nothing more was sent. ✓ Done"})};
   }
   if (path.startsWith("/dashboard/pin")) {
     pinRequests.push([path, options.method, options.referrerPolicy, options.body ?? null]);
@@ -255,7 +255,7 @@ globalThis.fetch = async (path, options) => {
       if (status) return {ok: false, status};
     }
     if (scenario.fileProblem && requests.filter(([url]) => url.startsWith("/dashboard/file")).length > 1) {
-      return {ok:true, status:200, json:async () => ({problem:scenario.fileProblem})};
+      return {ok:false, status:413, json:async () => ({code:"too_large", detail:scenario.fileProblem})};
     }
     if (scenario.box) return {ok:true, status:200, headers:{get:() => "application/json"}, json:async () => ({box:scenario.box})};
     if (scenario.media) return {ok:true, status:200, headers:{get:() => scenario.media}, blob:async () => new Blob(["fixture"], {type:scenario.media})};
@@ -2559,8 +2559,9 @@ def test_the_star_says_its_name_and_state_and_keeps_focus(tmp_path: Path, saved:
         secondPin=f"pin:{address}/{other}" if saved and not keyboard else None,
     )
     assert result["stars"][:2] == [["button", "Pin Later", "true", "div"], ["button", "Pin Evidence", "false", "div"]]
-    route = "/dashboard/pin?" + urlencode({"place": pack, "pinned": "true"})
-    assert result["pinRequests"] == [[route, "POST", "same-origin", None]]
+    route = "/dashboard/pin"
+    body = json.dumps({"place": pack, "pinned": True}, separators=(",", ":"))
+    assert result["pinRequests"] == [[route, "POST", "same-origin", body]]
     assert result["pinScrolls"] == ([[star, {"block": "nearest"}]] if keyboard else [])
     assert [route, "Bearer k"] in result["requests"]
     if saved:
@@ -3358,8 +3359,8 @@ def test_dashboard_shows_the_answer_result(tmp_path: Path, status: int | str, af
         answerStatus=status,
         storeHeader="unavailable" if status == 503 and after == "new" else None,
     )
-    fields = urlencode({"need": identifier, "answer": "1", "confirmed": need["confirmed"]})
-    assert result["answerRequest"] == [f"/dashboard/answer?{fields}", "POST", "same-origin", None]
+    body = json.dumps({"need": identifier, "answer": 1, "confirmed": need["confirmed"]}, separators=(",", ":"))
+    assert result["answerRequest"] == ["/dashboard/answer", "POST", "same-origin", body]
     assert result["disabledAnswers"] == [True] * 4
     assert [path for path, _ in result["requests"]].count("/dashboard/view") == 2
     if status in {409, 503, 504, "lost"} and after == "new":
