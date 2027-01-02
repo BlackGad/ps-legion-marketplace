@@ -105,10 +105,11 @@ An artifact is a folder with an `index.json`:
       index.json
       Answer and recommendation.md
       Links.md
-      How it could sound.ogg
+      sound/How it could sound.ogg
 
 - The folder name is the ID and does not change. The owner sees the title.
-- The index alone is enough to start. Files can come later. There are no folders inside.
+- The index alone is enough to start. Files can come later.
+- A file's name may be a path with `/`, such as `drawings/phone/menu.html`, at most three folders deep. A folder exists only through its files: adding a file makes it, and removing or renaming its last file takes it away. There is no call for folders. Each part of the path follows the rules for a file name, and `index.json` is reserved at the top only. Two names that differ only in upper and lower case, or a file and a folder with one name, are refused. A list gives the files with their paths, in one order.
 - The index does not list the files. The folder is the truth, so a file put there by hand shows too, also one whose name starts with a dot.
 - A file's name is what the owner sees, so it must be a good name.
 - Links go in a Markdown file of the artifact, as many as needed, each with words that say what it is.
@@ -119,7 +120,7 @@ An artifact is a folder with an `index.json`:
 
 **Work holds its artifacts.** A goal, milestone, task or backlog item keeps `artifactIds`, an ordered list of project artifact IDs. A write checks that a newly added ID exists; one that has gone later stays and blocks nothing. Pickup from the backlog hands the list on. The header of a history file holds one list: the item's own and those of everything inside. A read of one item names the artifacts of the item and of what it stands in, with full folder paths and file names, and the path of its notes file when it has one. No path is saved in a work item or artifact. The read marks a gone or damaged one as missing. Listing a project artifact by ID names its users, including History. When a write files work, it identifies the available artifacts that no other work uses, including any artifacts inherited into the filed entry. A read problem leaves the list out.
 
-**One tool for agents, `artifacts`:** create, rename, delete and list artifacts and change their index. Add, rename, replace and remove files. Replacing swaps the whole file in one step: a reader sees the old file or the new one, and a failed replacement leaves the old one. On Windows, Legion leaves a read-only file in place when it tries to replace it. Secrets and private data do not belong in an artifact.
+**One tool for agents, `artifacts`:** create, rename, delete and list artifacts and change their index. Add, rename, replace and remove files. Renaming to another path moves the file. Deleting an artifact deletes its folders. Replacing swaps the whole file in one step: a reader sees the old file or the new one, and a failed replacement leaves the old one. On Windows, Legion leaves a read-only file in place when it tries to replace it. Secrets and private data do not belong in an artifact.
 
 **Two at once.** Each change takes the [repository guard](coordination.md#the-repository-guard), reads the artifact again, changes only what was asked and saves. So a pin and a new title at the same moment both stay. Guardian artifacts use the same guard on the Legion home, and deleting a Guardian takes it too. An edit by hand does not take the guard.
 
@@ -129,7 +130,7 @@ A file saved by hand under the same name during an add stays in place when the l
 
 **Another Guardian's artifacts.** A Guardian cannot list or change them with the tool, and cannot add a file from another Guardian's folder. It sends that Guardian a letter, with files if needed. Things for several Guardians go in a project. This keeps things in order. It is not a wall, because an agent can read the owner's files with its own tools. The owner sees all artifacts on the dashboard.
 
-**Damaged artifacts.** An artifact with a missing or unreadable index, a folder or a link inside is named as a problem. Legion reads again after a short wait before reporting a problem, so a file swap during the first read can finish. The other artifacts still show. Legion changes or deletes it only after the owner or the Guardian has repaired the folder.
+**Damaged artifacts.** An artifact with a missing or unreadable index or a link inside, at any depth, is named as a problem. Legion reads again after a short wait before reporting a problem, so a file swap during the first read can finish. The other artifacts still show. Legion changes or deletes it only after the owner or the Guardian has repaired the folder. An empty folder, or one more than three deep, does not break the artifact: its readable files show and can be changed, and the folder is named as a problem. Legion does not delete an artifact with a folder more than three deep, because it would delete files it never showed.
 
 ## On the dashboard
 
@@ -140,7 +141,7 @@ The selected project opens its Goals, Backlog, Artifacts and History pages in th
 - A work item counts its artifacts as “1 artifact” or “2 artifacts” and lists their names under “Artifacts” in its details. The heading and names follow the milestones in goal details. In Backlog they come before the long text. History puts the closed item's own artifacts below its story. An artifact's name there opens it on the Artifacts page. A dropped milestone in a goal has no count in the goal panel. Its artifacts stay on the Artifacts page.
 - All lists the project's artifacts with their dates, descriptions and tags. Pinned artifacts come first, with each group sorted by title.
 - The owner pins and unpins. In the terminal `P` switches the pin of the chosen artifact. In the browser each artifact has a star. A pinned star always shows. The others appear when the mouse is over the row or the keyboard is in it, and always on a touch screen. A Guardian pins when the owner says so.
-- Search works while you type. Both views compare the query, title, description and tags in lowercase NFC. Plain words look at title and description, and `#res` looks for tags starting with `res`. Every word must match. An open artifact stays visible until you close it. When a search finds no artifact, the page says “Nothing found.”
+- Search works while you type. Both views compare the query, title, description and tags in lowercase NFC. Plain words look at title and description, and in the browser also at file names with their folders, and `#res` looks for tags starting with `res`. Every word must match. An open artifact stays visible until you close it. When a search finds no artifact, the page says “Nothing found.”
 - Documents lists the top-level folders first, then each top-level file. Each row shows its file count and opens the same file choices and preview as Artifacts. Search matches names and paths.
 
 **What can be shown.** [Dashboard](dashboard.md#files) says how each kind of file is shown, the size limits and what happens to the rest. An HTML page runs its inline scripts in a closed frame. Its scripts have no access to dashboard data, credentials or other files.

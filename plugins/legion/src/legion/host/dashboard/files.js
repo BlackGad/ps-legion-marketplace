@@ -20,9 +20,12 @@ function fileListPreview(preview, row, id, heading) {
     addresses.push({id, source:"detail:" + id, title:file.name});
     remember();
   }
-  const tree = !folded && documents && !single ? folderRows(files.map(file => file.name)) : null;
+  const nested = documents || files.some(file => file.name.includes("/"));
+  const tree = !folded && nested && !single ? folderRows(files.map(file => file.name)) : null;
   const words = tree ? documentSearchWords() : [];
-  if (tree) file = prepareFolders(tree, words, row.title, state, file);
+  // A document's path starts with its top folder; an artifact's title is no part of a path.
+  const root = documents ? row.title + "/" : "";
+  if (tree) file = prepareFolders(tree, words, root, state, file);
   preview.classList.toggle("single-file", single && !!file);
   if (!file) {
     setLarge(false);
@@ -44,7 +47,7 @@ function fileListPreview(preview, row, id, heading) {
     button(meta, "artifact-user:" + user.place, user.title, () => choose("project:" + shelf, {id, place:user.place, source:id}), "artifact-user");
   });
   if (row.subtitle && (folded || !documents)) element("p", preview, row.subtitle);
-  fileRows(files, preview, file, row.title, tree, words);
+  fileRows(files, preview, file, row.title, tree, words, root);
   if (folded && file) {
     heading.textContent = file.name;
     showFile(file, preview);
@@ -91,7 +94,7 @@ function wideFileIcon(file) {
 }
 
 packSearch.addEventListener("input", () => {
-  if (!folded && selection?.endsWith("/documents") && addresses.length) drawPanel();
+  if (!folded && /\/(documents|artifacts)$/.test(selection) && addresses.length) drawPanel();
 });
 
 function folderRows(names) {
@@ -124,14 +127,14 @@ function folderRows(names) {
   return rows;
 }
 
-function prepareFolders(tree, words, title, state, file) {
+function prepareFolders(tree, words, root, state, file) {
   const path = file ? parentFolder(file.name) : "";
   let folder = state.openFolder || "";
   if (file && !folder.startsWith(path)) folder = path;
   const query = words.join(" ");
   if (state.fileQuery !== query) {
     state.fileQuery = query;
-    const match = query && tree.find(entry => entry.count == null && matchesDocumentPath(words, title + "/" + entry.path));
+    const match = query && tree.find(entry => entry.count == null && matchesDocumentPath(words, root + entry.path));
     if (match) folder = match.parent;
   }
   state.openFolder = tree.findLast(entry => entry.count != null && folder.startsWith(entry.path))?.path || "";
@@ -181,7 +184,7 @@ function measureFileHeading(preview, heading) {
   }
 }
 
-function fileRows(files, parent, selected, title, tree, words) {
+function fileRows(files, parent, selected, title, tree, words, root) {
   const buttons = folded ? element("div", parent, null, "file-buttons") : parent;
   const byName = new Map(files.map(file => [file.name, file]));
   const rows = tree ? tree.filter(entry => addresses[0].openFolder.startsWith(entry.parent)) : files.map(file => ({name:file.name, path:file.name, parent:"", depth:0}));
@@ -214,7 +217,7 @@ function fileRows(files, parent, selected, title, tree, words) {
     }, "file-button");
     const icon = folded ? file.icon : wideFileIcon(file);
     node.append($("#kind-file-" + icon).content.cloneNode(true));
-    element("span", node, entry.name, matchesDocumentPath(words, title + "/" + entry.path) ? "found" : "");
+    element("span", node, entry.name, matchesDocumentPath(words, root + entry.path) ? "found" : "");
     element("small", node, file.sizeText);
     (head || node).style.setProperty("--depth", entry.depth);
     node.setAttribute("aria-pressed", String(chosen));
@@ -325,7 +328,8 @@ function replaceFile(file, answer, node) {
 function fileOpening(page, address) {
   const row = page.rows?.find(row => row.id === address.id);
   if (page.filters && row && !matchesList(row)) return {unavailable:false};
-  const waiting = page.failed || page.problems?.some(problem => !problem.id || address.id.endsWith("/" + problem.id));
+  // A listed artifact can have a problem too, such as an empty folder.
+  const waiting = page.failed || !row && page.problems?.some(problem => !problem.id || address.id.endsWith("/" + problem.id));
   return {row, opened:row, waiting, unavailable:true};
 }
 

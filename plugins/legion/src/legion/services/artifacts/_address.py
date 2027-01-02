@@ -12,7 +12,7 @@ def artifact_address(place: str) -> tuple[str, str, str] | None:
     if not 2 <= len(parts) <= 4 or not all(parts) or parts[1] != "artifacts":
         return None
     owner, _, pack, name = [*parts, "", ""][:4]
-    if (pack and not re.fullmatch(TIMESTAMP_ID_PATTERN, pack)) or name in {".", ".."} or "/" in name:
+    if (pack and not re.fullmatch(TIMESTAMP_ID_PATTERN, pack)) or (name and not valid_document_path(name)):
         return None
     return owner, pack, name
 

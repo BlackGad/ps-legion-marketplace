@@ -72,6 +72,7 @@ from legion.reports._dashboard_roadmap import CLOSING_STEPS
 from legion.reports._limits_view import DashboardLimits, browser_limits
 from legion.reports._report import ReportError
 from legion.services.artifacts import _project_docs
+from legion.services.artifacts._address import artifact_address
 from legion.services.artifacts._packs import Packs
 from legion.services.dashboard import _reader as dashboard_reader
 from legion.services.dashboard._models import Dashboard, DashboardProject, ProjectDetails
@@ -3877,6 +3878,22 @@ def test_an_opened_pack_shows_names_and_sizes_and_reads_no_file(place: Dashboard
     assert "15 B" in drawn_view(detail)
     assert "Private fixture" not in drawn_view(detail)
     read_file.assert_not_called()
+
+
+def test_a_file_in_a_folder_of_an_artifact_has_its_path_in_the_address(place: DashboardHome) -> None:
+    shop = place.project("shop")
+    drawing = artifact(shop) / "drawings/phone/menu.txt"
+    drawing.parent.mkdir(parents=True)
+    drawing.write_bytes(b"Menu")
+    address = f"{repo_key(shop)}/artifacts"
+    file = f"{address}/{PACK}/drawings/phone/menu.txt"
+    [row] = browser_read(place, file)["display"]["artifacts"]["rows"]
+    assert [(entry["name"], entry["address"]) for entry in row["files"]] == [("drawings/phone/menu.txt", file)]
+    assert "drawings/phone/menu.txt" in row["searchText"]
+    assert artifact_address(file) == (repo_key(shop), PACK, "drawings/phone/menu.txt")
+    assert artifact_address(f"{address}/{PACK}/drawings/../index.json") is None
+    assert artifact_address(f"{address}/{PACK}/drawings//menu.txt") is None
+    assert Packs(shop / ".legion/docs", shop, shop / ".legion").read(PACK, "drawings/phone/menu.txt") == (b"Menu", None)
 
 
 def test_the_json_answer_does_not_list_packs(place: DashboardHome) -> None:

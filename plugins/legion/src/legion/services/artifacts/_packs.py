@@ -38,16 +38,18 @@ from legion.services.strategy._places import new_id
 
 _INDEX = "index.json"
 _INDEX_LIMIT = 16 * 1024
+_MAX_FOLDERS = 3
 _UNFINISHED = re.compile(r"\..+\.[a-z0-9_]{8}\.tmp")
 _ID = TypeAdapter(TimestampId)
 _NO_PACK = "No artifact has this ID. List the artifacts first."
 _LINK = "The artifacts folder is a link. Use a real folder."
-_DELETE_CONTENT = "This artifact holds a folder or a link. Legion deletes only plain files. Look inside first."
+_DELETE_CONTENT = "This artifact holds a link, or folders more than three deep. Legion deletes only what it can show. Look inside first."
 _GONE = "This project or Guardian is no longer here. Nothing was changed."
 _PLAIN_FILE = "This is not a plain file that Legion can read."
 _PRIVATE_SOURCE = "This file is in Legion's own folder. Only files from your own Guardian folder or from temp can be added."
 _LARGE_FILE = "This file is larger than 100 MiB. Keep it elsewhere and write in the artifact where it is."
 _BAD_NAME = 'This name cannot be used for a file. Use up to 100 characters without / \\ : * ? " < > |, without a dot or space at the start or end.'
+_TOO_DEEP = "A file can be at most three folders deep."
 _INDEX_NAME = "This name belongs to the artifact itself. Choose another one."
 _TAKEN = "The artifact already has a file with this name. Replace that file or choose another name."
 BUSY = "Another session is changing files here. Try again."
@@ -97,10 +99,7 @@ def _write(target: Path, write: Callable[[IO[bytes]], object], *, verify: Callab
         raise _busy(target.name) from None
 
 
-def _new_name(folder: Path, name: str, previous: Path | None = None) -> Path:
-    target = folder / name
-    if _key(name.rstrip(" .")) == _INDEX:
-        raise ValueError(_INDEX_NAME)
+def _check_part(name: str) -> None:
     if not (
         1 <= len(name) <= 100
         and not any(unicodedata.category(char) in {"Cc", "Cs"} for char in name)
@@ -111,48 +110,95 @@ def _new_name(folder: Path, name: str, previous: Path | None = None) -> Path:
         and not windows_device_name(name)
     ):
         raise ValueError(_BAD_NAME)
-    occupied = os.path.lexists(target)
-    if occupied:
-        with suppress(FileNotFoundError):
-            if target.samefile(folder / _INDEX):
-                raise ValueError(_INDEX_NAME)
-    key = _key(name)
-    previous_name = previous.name if previous is not None else None
-    if any(entry.name != previous_name and _key(entry.name) == key for entry in folder.iterdir()):
-        raise ValueError(_TAKEN)
-    if occupied and (previous is None or not target.samefile(previous)):
-        raise ValueError(_TAKEN)
-    return target
+
+
+# The place for a new file: `name` is a file name, or a path with `/` whose folders may not exist yet.
+def _new_name(folder: Path, name: str, previous: Path | None = None) -> Path:
+    parts = name.split("/")
+    if _key(parts[0].rstrip(" .")) == _INDEX:
+        raise ValueError(_INDEX_NAME)
+    if len(parts) > _MAX_FOLDERS + 1:
+        raise ValueError(_TOO_DEEP)
+    for part in parts:
+        _check_part(part)
+    parent = folder
+    for depth, part in enumerate(parts):
+        target = parent / part
+        occupied = os.path.lexists(target)
+        if depth == 0 and occupied:
+            with suppress(FileNotFoundError):
+                if target.samefile(folder / _INDEX):
+                    raise ValueError(_INDEX_NAME)
+        entries = parent.iterdir() if parent.is_dir() else ()
+        alike = [entry.name for entry in entries if str(entry) != str(previous) and _key(entry.name) == _key(part)]
+        if depth < len(parts) - 1:
+            # A folder on the way is new, or it has exactly this name.
+            if (occupied or alike) and not (alike == [part] and target.is_dir()):
+                raise ValueError(_TAKEN)
+        elif alike or (occupied and (previous is None or not target.samefile(previous))):
+            raise ValueError(_TAKEN)
+        parent = target
+    return parent
+
+
+# A folder exists only through its files: take away the ones that `path` leaves empty.
+def _prune(folder: Path, path: Path) -> None:
+    for parent in path.parents:
+        if parent == folder:
+            return
+        try:
+            _files.delete_folder(parent)
+        except FileNotFoundError:
+            continue
+        except OSError:
+            return
 
 
 def _entry_problem(folder: Path) -> NotRegularFileError:
     return NotRegularFileError(f"Artifact {folder.name} holds something that is not a plain file with a readable name.")
 
 
+# Every file and folder by its path with `/`. A link or a special file has None.
+# Folders are read down to three deep; a deeper one is listed and not entered.
 def _entries(folder: Path) -> dict[str, os.stat_result | None]:
-    files = {}
+    found = {}
+    waiting = [(folder, "")]
     try:
-        entries = list(folder.iterdir())
-    except FileNotFoundError:
-        return files
-    except OSError:
-        raise _entry_problem(folder) from None
-    try:
-        for entry in entries:
-            info = entry.lstat()
-            entry.name.encode()
-            files[entry.name] = None if is_reparse_stat(info) or not stat.S_ISREG(info.st_mode) else info
+        while waiting:
+            current, prefix = waiting.pop()
+            try:
+                entries = list(current.iterdir())
+            except FileNotFoundError:
+                continue
+            for entry in entries:
+                info = entry.lstat()
+                name = prefix + entry.name
+                name.encode()
+                plain = not is_reparse_stat(info) and (stat.S_ISREG(info.st_mode) or stat.S_ISDIR(info.st_mode))
+                found[name] = info if plain else None
+                if plain and stat.S_ISDIR(info.st_mode) and name.count("/") < _MAX_FOLDERS:
+                    waiting.append((entry, name + "/"))
     except (OSError, UnicodeError):
         raise _entry_problem(folder) from None
-    return files
+    return found
 
 
-def _file_entry(name: str) -> bool:
-    return name != _INDEX and not _UNFINISHED.fullmatch(name)
+def _is_folder(info: os.stat_result | None) -> bool:
+    return info is not None and stat.S_ISDIR(info.st_mode)
+
+
+def _file_entry(name: str, info: os.stat_result | None) -> bool:
+    return info is not None and not _is_folder(info) and name != _INDEX and not _UNFINISHED.fullmatch(name.rpartition("/")[2])
 
 
 def _populated(entries: dict[str, os.stat_result | None]) -> bool:
-    return any(info is None or not _UNFINISHED.fullmatch(name) for name, info in entries.items())
+    return any(info is None or not (_is_folder(info) or _UNFINISHED.fullmatch(name.rpartition("/")[2])) for name, info in entries.items())
+
+
+# An empty folder, or one that is too deep and so was not entered.
+def _has_odd_folder(entries: dict[str, os.stat_result | None]) -> bool:
+    parents = {name.rpartition("/")[0] for name in entries}
+    return any(_is_folder(info) and name not in parents for name, info in entries.items())
 
 
 class Packs:
@@ -237,7 +283,7 @@ class Packs:
             raise _entry_problem(folder)
         files = []
         for name, info in sorted(entries.items(), key=lambda entry: _key(entry[0])):
-            if info is None or not _file_entry(name):
+            if info is None or not _file_entry(name, info):
                 continue
             file: dict[str, object] = {"name": name, "size": info.st_size}
             if versions:
@@ -266,6 +312,8 @@ class Packs:
                     pack = self._pack(folder, index, entries, versions=versions)
                     if identifier is None or folder.name == identifier:
                         packs.append((not index.pinned, _key(index.title), folder.name, pack))
+                    if _has_odd_folder(entries):
+                        problems.append({"id": folder.name, "message": f"Artifact {folder.name} holds a folder that is empty or more than three deep."})
                 except ValueError as error:
                     if attempt == 0:
                         sleep(0.025)  # wait-ok: retry a read that may have overlapped a file swap
@@ -300,7 +348,7 @@ class Packs:
             entries = _entries(folder)
         except ValueError:
             return None, READ_FAILED
-        if name not in entries or entries[name] is None or not _file_entry(name):
+        if not _file_entry(name, entries.get(name)):
             raise FileNotFoundError
         if None in entries.values():
             return None, READ_FAILED
@@ -368,12 +416,16 @@ class Packs:
             index = None
             try:
                 entries = _entries(folder)
-                if None in entries.values():
+                if None in entries.values() or any(_is_folder(info) and name.count("/") == _MAX_FOLDERS for name, info in entries.items()):
                     raise NotRegularFileError
                 if _populated(entries):
                     index, _ = self._index(folder, entries, changing=True)
-                for name in sorted(entries, key=lambda name: name == _INDEX):
-                    delete_entry(folder, folder / name, plain=True)
+                # The files first, then the folders from the deepest up, and the index last.
+                for name, info in sorted(entries.items(), key=lambda entry: (entry[0] == _INDEX, _is_folder(entry[1]), -entry[0].count("/"))):
+                    if _is_folder(info):
+                        _files.delete_folder(folder / name)
+                    else:
+                        delete_entry(folder, folder / name, plain=True)
                 _files.delete_folder(folder)
             except FolderEntryBusyError as error:
                 raise _busy(error.entry) from None
@@ -399,13 +451,15 @@ class Packs:
                     raise ValueError("Give the file a name.")
                 target = _new_name(folder, name)
             else:
-                if name is None or name not in entries or not _file_entry(name):
+                if name is None or not _file_entry(name, entries.get(name)):
                     raise ValueError("The artifact has no file with this name.")
                 target = folder / name
             try:
                 operation(target)
             except FolderEntryBusyError as error:
                 raise _busy(error.entry) from None
+            finally:
+                _prune(folder, target)
             return {"pack": self._pack(folder, index, _entries(folder))}
 
     def put_file(self, identifier: str, name: str | None, *, path: str | None, text: str | None, home: Path, guardian: str, adding: bool) -> dict[str, object]:
@@ -428,8 +482,19 @@ class Packs:
 
     def rename_file(self, identifier: str, name: str, new_name: str) -> dict[str, object]:
         def rename(source: Path) -> None:
+            pack = self.folder / identifier
+
+            def move() -> None:
+                destination = _new_name(pack, new_name, source)
+                try:
+                    destination.parent.mkdir(parents=True, exist_ok=True)
+                    source.rename(destination)  # file-ok: the new name is checked before each try
+                except OSError:
+                    _prune(pack, destination)
+                    raise
+
             try:
-                _files.when_free(lambda: source.rename(_new_name(source.parent, new_name, source)))  # file-ok: the new name is checked before each try
+                _files.when_free(move)
             except FileExistsError:
                 raise ValueError(_TAKEN) from None
             except PermissionError:

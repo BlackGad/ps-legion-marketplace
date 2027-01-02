@@ -969,7 +969,7 @@ main .list-larger:active { color:var(--hint) }
     position:relative; margin:0 -8px var(--open-row-gap) calc(var(--indent) - 8px);
     padding:4px 16px 14px; background:var(--open-row-surface); border-radius:0 0 10px 10px
   }
-  .file-preview > :is(.file-button, .file-head, .file-head + .file-content)::after {
+  .file-preview > :where(.file-button, .file-head, .file-head + .file-content)::after {
     content:""; position:absolute; inset:0 auto 0 calc(15px - var(--indent)); width:var(--indent);
     background:repeating-linear-gradient(to right, #22344A 0 1px, transparent 1px 27px); pointer-events:none
   }

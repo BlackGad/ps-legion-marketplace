@@ -104,6 +104,8 @@ def artifact_rows(data: Dashboard) -> ArtifactRows:
                 "pinned": pack["pinned"],
                 "date": date,
                 "files": files,
+                # The page's search also finds a file by its name.
+                "searchText": " ".join([pack["title"], pack.get("description") or "", *(file["name"] for file in files)]),
                 "value": count(len(files), "file"),
                 "identifier": identifier,
                 "usedBy": [_user(data.artifact_owner, item) for item in users.get(identifier, [])],

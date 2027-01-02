@@ -1763,6 +1763,84 @@ observer.observe(view, {childList:true,subtree:true});
     assert 'data-result="passed"' in body, body
 
 
+def nested_artifact(tmp_path: Path) -> tuple[str, dict, str]:
+    place = DashboardHome(tmp_path)
+    shop = place.project("shop")
+    pack = artifact(shop)
+    for name in ("screens/small-phone/needle.txt", "screens/form.txt", "recordings/call.txt", "notes.txt"):
+        (pack / name).parent.mkdir(parents=True, exist_ok=True)
+        (pack / name).write_text("File body", encoding="utf-8")
+    shelf = repo_key(shop) + "/artifacts"
+    return shelf, browser_read(place, shelf), f"pack:{shelf}/{PACK}"
+
+
+@pytest.mark.integration
+def test_desktop_artifact_folders_are_a_tree_in_chrome(tmp_path: Path) -> None:
+    shelf, reading, row = nested_artifact(tmp_path)
+    fixture = """
+<script>
+window.fetch = async path => Response.json(path.includes("/file?") ? {parts:["p File body"]} :
+  path.endsWith("/key") ? {key:"sample"} : path.endsWith("/limits") ? {subscriptions:[]} : READING);
+</script>
+""".replace("READING", json.dumps(reading))
+    checks = """
+<script>
+{
+const view = document.querySelector("#view");
+const check = (ok, message) => { if (!ok) throw Error(message); };
+const names = () => [...view.querySelectorAll(".list-preview .file-button > span")].map(node => node.textContent).join();
+const expect = expected => check(names() === expected, "Wrong visible rows: " + names());
+const folder = name => [...view.querySelectorAll(".list-preview .folder")].find(node => node.querySelector("span").textContent === name);
+const row = () => view.querySelector('[data-id=' + JSON.stringify(ROW) + ']');
+const observer = new MutationObserver(() => {
+  if (!row()) return;
+  observer.disconnect();
+  try {
+    row().click();
+    expect("recordings,screens,notes.txt");
+    folder("screens").click();
+    expect("recordings,screens,small-phone,form.txt,notes.txt");
+    folder("screens").click();
+    const finder = view.querySelector(".pack-search");
+    finder.value = "needle";
+    finder.dispatchEvent(new Event("input", {bubbles:true}));
+    check(!row().closest(".pack-row")?.hidden && !row().hidden, "Search lost the artifact of a nested file");
+    expect("recordings,screens,small-phone,needle.txt,form.txt,notes.txt");
+    const match = view.querySelector(".list-preview .found");
+    check(match?.textContent === "needle.txt", "The nested match was not lit");
+    match.parentElement.click();
+    view.querySelector(".list-larger").click();
+    const location = view.querySelector(".file-location").textContent;
+    check(location === "Evidence / screens / small-phone", "Wrong path above the file: " + location);
+    document.body.dataset.result = "passed";
+  } catch (error) {
+    document.body.dataset.result = error.message;
+  }
+});
+observer.observe(view, {childList:true,subtree:true});
+}
+</script>
+""".replace("ROW", json.dumps(row))
+    page = tmp_path / "tree.html"
+    page.write_text(PAGE.replace("{outside}", "false").replace("<script nonce=", fixture + "<script nonce=", 1) + checks, "utf-8")
+    body = chrome_page(tmp_path, page, "1400,900", project=shelf)
+    assert 'data-result="passed"' in body, body
+
+
+@pytest.mark.integration
+def test_phone_artifact_folders_are_one_list_of_paths_in_chrome(tmp_path: Path) -> None:
+    shelf, reading, row = nested_artifact(tmp_path)
+    check = """
+const view = document.querySelector("#view");
+const pack = view.querySelector('[data-id=' + JSON.stringify(ROW) + ']');
+if (pack && !view.querySelector(".file-buttons")) pack.click();
+const names = [...view.querySelectorAll(".file-button > span:first-of-type")].map(node => node.textContent);
+if (names.length) document.body.dataset.result = view.querySelector(".folder") ? "folder" : names.join("|");
+""".replace("ROW", json.dumps(row))
+    body = read_in_phone_chrome(tmp_path, reading, check, project=shelf)
+    assert 'data-result="notes.txt|recordings/call.txt|screens/form.txt|screens/small-phone/needle.txt"' in body, body
+
+
 @pytest.mark.integration
 def test_phone_history_titles_get_three_lines_in_chrome(tmp_path: Path) -> None:
     place = DashboardHome(tmp_path)

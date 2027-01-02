@@ -987,7 +987,7 @@ def _stage(staged: ExitStack, home: Path, request: Request, checkout: Path, prog
             warning = _not_supplied([identifier for identifier, entry in found.items() if entry.missing])
         except (StrategyError, OSError, ValueError):
             warning = "Agreed files not supplied: the task could not be read."
-    files = [Path(str(entry.folder), name) for entry in found.values() for name in entry.files or []]
+    files = [(Path(str(entry.folder)), name) for entry in found.values() for name in entry.files or []]
     stage = partial(_attachments.stage, home, request.repo or checkout, checkout, request.attachments, progress=progress)
     try:
         snapshot = staged.enter_context(stage(agreed=files))

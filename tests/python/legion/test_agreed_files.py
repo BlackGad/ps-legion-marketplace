@@ -74,6 +74,14 @@ def test_artifacts_of_task_milestone_and_goal_arrive_once_and_the_brief_lists_th
     assert f"Agreed files are {', '.join(listed)}." in record["stdin"]
 
 
+def test_an_agreed_file_in_a_folder_is_listed_with_its_path(dispatch: DispatchBench) -> None:
+    drawing = artifact(dispatch, "Drawing", **{"screens/phone/menu": "menu"})
+    roadmap(dispatch, task=[drawing])
+    record = run(dispatch, "run-1", task_key=KEY)
+    assert record["inbox_files"] == {"agreed-1-menu.html": [b"menu".hex(), False]}
+    assert f"Agreed files are `agreed-1-menu.html` (artifact {drawing}, file `screens/phone/menu.html`)." in record["stdin"]
+
+
 def test_a_file_that_cannot_be_supplied_leaves_all_agreed_files_out(dispatch: DispatchBench, tmp_path: Path) -> None:
     good, long = artifact(dispatch, "Good", page="x"), artifact(dispatch, "Long")
     (dispatch.repo / ".legion/docs" / long / f"{'n' * 120}.md").write_text("x", encoding="utf-8")
