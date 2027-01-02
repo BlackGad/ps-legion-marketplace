@@ -83,6 +83,7 @@ class AccountProfilePlanner:
         record = partial(self._record_account, self._prepare_local)
         if self._tool.plugin is None:
             _launchers.target(agent, self._tool, home)
+        if not self._tool.has_profile_folder:
             if existing is None:
                 self._changes.notices.append(
                     f"Tasks run in your own {self._tool.title} setup, with the MCP servers, plugins and settings you added there. With Full access they run without asking you."
@@ -94,6 +95,10 @@ class AccountProfilePlanner:
         if existing is None or not folder.is_dir():
             action = f"Create account folder {folder}" + (f" and record {agent.id} {location}" if existing is None else "") + "."
             prepare = Step(action, agent.id, folder, record)
+        if self._tool.plugin is None:
+            if prepare is not None:
+                self._changes.steps.append(prepare)
+            return
         origin = _plugins.Source.resolve(source or DEFAULT_SOURCE, "release", source is not None)
         catalog = load_catalog(origin.checkout or origin.location, origin.ref)
         entry = catalog_tool(catalog, self._tool.id)
@@ -163,7 +168,7 @@ class AccountProfilePlanner:
 
     def _prepare_local(self) -> None:
         _launchers.target(self._agent, self._tool, self._home, registered=self._existing is not None)
-        if self._tool.config_env:
+        if self._tool.has_profile_folder:
             self._folder.mkdir(parents=True, exist_ok=True)
 
     def _recheck(self, run: Callable[[Say], str | StepResult], say: Say) -> str | StepResult:

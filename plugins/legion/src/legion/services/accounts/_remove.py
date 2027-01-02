@@ -69,7 +69,7 @@ def remove(home: Path, account: str, *, forget: bool = False) -> list[str]:
                     raise AccountError(f"account {account} has container runs to settle: {', '.join(unsettled)}.")
                 _forget_pin(home, agent, worker)
                 tool = load_tool_descriptor(agent.tool)
-                line = "Registration removed. The installation is unchanged." if tool and not tool.config_env else f"Config folder kept at {agent.config_dir}."
+                line = "Registration removed. The installation is unchanged." if tool and not tool.has_profile_folder else f"Config folder kept at {agent.config_dir}."
         settings.agents = [other for other in settings.agents if other.id != account]
         _settings_io.save_locked(home, settings, removing_account=True)
         if worker is not None:

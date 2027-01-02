@@ -88,7 +88,7 @@ The ID in the manifest matches the folder name.
 
 `tools.json` stays as the catalog for installing, updating, checking and removing plugins, here and on workers. Install and update can read it from a version whose files are not on this computer yet. It also names the version of the knowledge plugin. Nothing else finds a tool through it.
 
-Only a local member with [one fixed profile](tools.md#one-fixed-profile) can omit both `configEnv` and `plugin`. It reads the installed package's skills directly and has no catalog entry. **Not built:** such a tool gets its own folder through [an argument](tools.md#a-folder-given-by-an-argument).
+A local member can use [a folder given by an argument](tools.md#a-folder-given-by-an-argument) or [one fixed profile](tools.md#one-fixed-profile) without `configEnv` and `plugin`. It reads the installed package's skills directly and has no catalog entry.
 
 ## Calling a script
 

@@ -93,12 +93,13 @@ def host_tool_version(tool: str, program: Path | None = None) -> str | None:
         with tempfile.TemporaryDirectory(prefix="legion-version-") as folder:
             scratch = Path(folder)
             homes = ("HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "XDG_CONFIG_HOME")
-            if descriptor.config_env:
+            if descriptor.has_profile_folder:
                 environment.update(dict.fromkeys(homes, folder))
             else:
                 environment.update({key: os.environ[key] for key in homes if key in os.environ})
             environment = tool_environment(environment, descriptor, probe=scratch) | descriptor.profile_environment(folder)
-            result = run_command(str(executable), [*prefix, *descriptor.version_check_args, "--version"], _VERSION_TIMEOUT_SECONDS, environment, scratch, stdout_limit=_LIMIT)
+            arguments = [*prefix, *descriptor.profile_arguments(folder), *descriptor.version_check_args, "--version"]
+            result = run_command(str(executable), arguments, _VERSION_TIMEOUT_SECONDS, environment, scratch, stdout_limit=_LIMIT)
         if result.timed_out:
             raise VersionProbeTimeoutError(refusal)
         if (version := reported_version(descriptor, result)) is None:

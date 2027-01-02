@@ -571,6 +571,7 @@ class ToolDescriptor(ToolModel):
     icon_text: Annotated[str, Field(min_length=1, max_length=1)] | None = None
     command: Executable
     config_env: EnvironmentName | None = None
+    config_argument: Annotated[str, Field(pattern=r"^[^{}\r\n]*\{folder\}[^{}\r\n]*$", description="One profile argument with {folder}, used in place of configEnv.")] | None = None
     shared_signin: bool = Field(False, description="One sign-in per operating system user, shared by the tool's programs.")
     shared_signin_hint: Text | None = Field(None, description="Manual sign-out instructions and other programs that share the sign-in.")
     signin_args: list[str]
@@ -602,6 +603,8 @@ class ToolDescriptor(ToolModel):
     def _check_tool_requirements(self) -> Self:
         if self.overseer is None and self.member is None:
             raise ValueError("a tool needs an overseer or member section")
+        if self.config_env is not None and self.config_argument is not None:
+            raise ValueError("Choose either configEnv or configArgument.")
         if (self.config_env is None) != (self.plugin is None):
             raise ValueError("Give configEnv and plugin together or leave both out.")
         if self.config_env is None:
@@ -618,6 +621,13 @@ class ToolDescriptor(ToolModel):
     @property
     def title(self) -> str:
         return self.display_name or self.id
+
+    @property
+    def has_profile_folder(self) -> bool:
+        return self.config_env is not None or self.config_argument is not None
+
+    def profile_arguments(self, folder: str) -> list[str]:
+        return [self.config_argument.replace("{folder}", folder)] if self.config_argument is not None else []
 
     def profile_environment(self, folder: str) -> dict[str, str]:
         return {self.config_env: folder} if self.config_env else {}

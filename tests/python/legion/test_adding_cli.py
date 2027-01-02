@@ -12,7 +12,7 @@ from datetime import UTC, datetime
 from io import StringIO
 from pathlib import Path
 from subprocess import CompletedProcess
-from types import ModuleType
+from types import ModuleType, SimpleNamespace
 from typing import IO
 from unittest.mock import Mock
 
@@ -25,7 +25,7 @@ from cli_runner import run, terminal
 from click.testing import CliRunner
 from conftest import REPO
 from dispatch_fakes import reserve
-from fake_cli import sample_listing
+from fake_cli import sample_listing, write_shim
 from foundry_fakes import add_foundry
 from launch_fakes import (
     authorize,
@@ -52,7 +52,7 @@ from legion.core._home import (
     settings_path,
 )
 from legion.core._launch_record import LAUNCH_ID, read_guardian_launch
-from legion.core._run import RunResult
+from legion.core._run import RunResult, native_command
 from legion.core._runtime_grants import ContainerEnvironmentError, canonical_grants, encode_runtime_grants
 from legion.core._settings_models import (
     Agent,
@@ -77,6 +77,7 @@ from legion.services.dispatch import (
     _contained,
     _exchange,
     _journal,
+    _local_run,
     _tool_version,
     start,
     wait,
@@ -101,7 +102,7 @@ from legion.services.limits.limit_probes import (
     probe,
 )
 from legion.services.repository import _repository
-from legion.services.runs._entry import run_layout
+from legion.services.runs._entry import run_layout, supervise
 from legion.services.runs._named_run import MemberCommand, NamedRun
 from legion.services.sessions import _wake
 from legion.services.sessions._session_store import SessionStore
@@ -1079,6 +1080,93 @@ def shared_signin_tool(packaged_fixture: Path, monkeypatch: pytest.MonkeyPatch) 
     descriptor.write_text(json.dumps(data), encoding="utf-8")
     monkeypatch.setattr(_validate, "PLUGIN_ROOT", plugin)
     return descriptor
+
+
+@pytest.mark.parametrize("template", ["--profile=default", "--profile={folder}/{folder}", "--profile={folder}"])
+def test_config_argument_requires_one_folder_and_no_variable(shared_signin_tool: Path, template: str) -> None:
+    data = json.loads(shared_signin_tool.read_bytes())
+    data["configArgument"] = template
+    with pytest.raises(ValueError, match="Choose either configEnv or configArgument" if template == "--profile={folder}" else "String should match pattern"):
+        ToolDescriptor.model_validate(data)
+
+
+@pytest.fixture
+def argument_tool(shared_signin_tool: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Agent:
+    monkeypatch.setattr(_plugin, "PLUGIN_ROOT", shared_signin_tool.parents[2])
+    data = json.loads(shared_signin_tool.read_bytes())
+    del data["configEnv"], data["plugin"]
+    data.update(configArgument="--profile={folder}", signinArgs=["login"], versionBanner="Quill {version}")
+    shared_signin_tool.write_text(json.dumps(data), encoding="utf-8")
+    script = tmp_path / "fake_quill.py"
+    script.write_text("import json, sys\nprint(json.dumps(sys.argv[2:]))\n", encoding="utf-8")
+    bin_dir = tmp_path / "bin"
+    write_shim(bin_dir, "quill", script)
+    monkeypatch.setenv("PATH", str(bin_dir) + os.pathsep + os.environ.get("PATH", ""))
+    assert run(["--home", str(tmp_path), "account", "add", "quill", "quill-a", "--yes"]) == 0
+    (agent,) = _settings_io.load(tmp_path).agents
+    assert Path(agent.config_dir).is_dir()
+    agent = agent.model_copy(update={"config_dir": str(tmp_path / "custom profile")})
+    Path(agent.config_dir).mkdir()
+    write_settings(tmp_path, agent)
+    return agent
+
+
+@pytest.mark.integration
+def test_config_argument_signin_and_run(argument_tool: Agent, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    args = ["--home", str(tmp_path)]
+    capsys.readouterr()
+    assert run([*args, "account", "signin", argument_tool.id]) == 0
+    assert json.loads(capsys.readouterr().out) == [f"--profile={argument_tool.config_dir}", "login"]
+    assert run([*args, "run", "--account", argument_tool.id, "--", "ask", "two words"]) == 0
+    assert json.loads(capsys.readouterr().out) == [f"--profile={argument_tool.config_dir}", "ask", "two words"]
+
+
+def test_config_argument_quota_and_version(argument_tool: Agent, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("tempfile.tempdir", str(tmp_path))
+
+    @contextmanager
+    def pipe(words: list[str], *_args: object, **_options: object) -> Iterator[object]:
+        assert Path(words[0]).stem == "quill"
+        assert words[1:] == [f"--profile={argument_tool.config_dir}", *load_limits("quill", "ARGUMENTS").ARGUMENTS]
+        yield object()
+
+    monkeypatch.setattr(_shared, "open_stdio", pipe)
+    reading = check_account(tmp_path, argument_tool)
+    assert (reading.state, reading.reason) == ("unknown", "no limit readout")
+
+    def version(_program: str, arguments: list[str], _timeout: int, env: dict[str, str], cwd: Path, **_options: object) -> RunResult:
+        assert arguments == [f"--profile={cwd}", "--version"]
+        assert env["HOME"] == str(cwd)
+        return RunResult(exit_code=0, output="Quill 1.2.3", error="", timed_out=False)
+
+    monkeypatch.setattr(_tool_version, "run_command", version)
+    assert _tool_version.host_tool_version("quill") == "1.2.3"
+
+
+def test_config_argument_in_private_checkout(argument_tool: Agent, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    token = "a" * 32
+    root = _exchange.local_run_base(tmp_path) / token
+    checkout = root / "repo"
+    checkout.mkdir(parents=True)
+    (root / "brief.md").touch()
+    (root / "staged").write_text("1" * 40, encoding="ascii")
+    (root / "launch.json").write_text(json.dumps({"args": ["--headless"], "stdin": False, "mode": "review", "author": ["Fixture", "fixture@example.invalid"]}), encoding="utf-8")
+    started = False
+    program = tmp_path / "bin" / ("quill.cmd" if os.name == "nt" else "quill")
+
+    @contextmanager
+    def own(command: str | list[str], *, cwd: Path, env: dict[str, str], **_kwargs: object) -> Iterator[SimpleNamespace]:
+        nonlocal started
+        started = True
+        assert cwd == checkout
+        assert env["LEGION_PRIVATE_CHECKOUT"] == "1"
+        assert command == native_command(str(program), [f"--profile={argument_tool.config_dir}", "--headless"])
+        yield SimpleNamespace(poll=lambda: 0)
+
+    monkeypatch.setattr(_lifetime, "own", own)
+    monkeypatch.setattr(_lifetime, "end_and_confirm", lambda _owned: True)
+    supervise(_local_run._context(tmp_path), token, argument_tool.id)
+    assert started
 
 
 @pytest.mark.parametrize("can_use_container", [False, True])
