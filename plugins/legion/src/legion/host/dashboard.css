@@ -772,21 +772,23 @@ main .answers button:disabled { cursor:default; opacity:.6 }
   main .opens:has(> [aria-expanded="true"])::before, main .opens:has(> [aria-expanded="true"]) + .opens::before { opacity:0 }
   main .opens > .opens-head { display:flex; align-items:center; gap:14px; width:100%; margin:0; padding:9px var(--open-row-inset) }
   main .opens > .opens-body { padding:0 var(--open-row-inset) 14px }
-  main .opens > :is(button.opens-head,button.story-toggle)[aria-expanded="true"] { background:transparent }
+  main .opens > button.opens-head[aria-expanded="true"] { background:transparent }
   main .opens > button.r[aria-expanded="true"] .opens-title { color:var(--text) }
-  main .opens > button.story-toggle { border-radius:8px }
   @media (hover:hover) {
     main .opens > button.opens-head[aria-expanded="false"]:hover { background:var(--open-row-hover) }
-    main .opens > :is(button.opens-head,button.story-toggle)[aria-expanded="true"]:hover { background:transparent }
+    main .opens > button.opens-head[aria-expanded="true"]:hover { background:transparent }
     main .opens > button.opens-head:hover .opens-title,
     main .opens > button.story-toggle:hover + .opens-head .opens-title { color:var(--hint) }
-    main .opens > button.story-toggle[aria-expanded="false"]:hover { background:var(--open-row-hover) }
   }
 }
 
 /* Overview pages */
 .overview .story-lead, .overview .run-inline .tx { flex:1; min-width:0 }
-main .overview .story-toggle { position:absolute; inset:0; margin:0; padding:0; width:100%; z-index:1 }
+main .overview .story-toggle { position:absolute; inset:0; margin:0; padding:0; width:100%; z-index:1; background:transparent }
+main .window-story:has(> .story-toggle[aria-expanded="false"]:active) { background:var(--open-row-hover) }
+@media (hover:hover) {
+  main .window-story:has(> .story-toggle[aria-expanded="false"]:hover) { background:var(--open-row-hover) }
+}
 .overview .window-story .opens-body, .overview .window-projects { position:relative; z-index:2 }
 .overview .window-story .opens-body { cursor:auto }
 .overview .story-first, .overview .project-line { display:block; color:var(--muted); overflow-wrap:anywhere }

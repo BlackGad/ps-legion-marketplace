@@ -375,7 +375,7 @@ The HTML response adds a script that sends a fixed message on Esc. The dashboard
 
 ## Shared browser styles
 
-Page headings share `pageTitle`. Use `section-heading` for section headings that need the standard gap below them. An in-place row uses `opens`, with a button marked `opens-head` and `aria-expanded`, a label marked `opens-title`, and an optional `opens-body`. An open row has one surface with a 6-pixel gap. On hover the button and its title react together, and the open surface stays even. Page-specific styles have separate blocks in `dashboard.css`.
+Page headings share `pageTitle`. Use `section-heading` for section headings that need the standard gap below them. An in-place row uses `opens`, with a button marked `opens-head` and `aria-expanded`, a label marked `opens-title`, and an optional `opens-body`. An open row has one surface with a 6-pixel gap. On hover the row and its title react together, and the open surface stays even. Page-specific styles have separate blocks in `dashboard.css`.
 
 ## Browser checks
 

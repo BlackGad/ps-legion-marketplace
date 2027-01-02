@@ -1393,6 +1393,30 @@ const expect = (ok, words) => { if (!ok) throw new Error(words); };
 
 
 @pytest.mark.integration
+def test_desktop_story_text_stays_visible_under_a_hover_and_press(tmp_path: Path) -> None:
+    home = DashboardHome(tmp_path)
+    home.guardian("River")
+    launch = home.launch("river", "Payment page", home.project("shop"))
+    publish_launch(home.home, replace(launch, story="First line.\nSecond line.", story_at=time.time()))
+    check = """
+$(".now-title[aria-expanded=false]")?.click();
+const toggle = $(".story-toggle"), row = toggle.parentElement, first = row.querySelector(".story-first");
+first.scrollIntoView({block:"center"});
+const {left, top, height} = first.getBoundingClientRect();
+const colors = () => [getComputedStyle(toggle).backgroundColor, getComputedStyle(row).backgroundColor].join(" / ");
+let hover;
+toggle.addEventListener("mousemove", () => { hover = colors(); }, {once:true});
+const pressed = new Promise(done => toggle.addEventListener("mousedown", () => requestAnimationFrame(done), {once:true}));
+pressDashboardRow(JSON.stringify({x:left + 4, y:top + height / 2}));
+await pressed;
+const highlight = "rgba(0, 0, 0, 0) / rgb(19, 33, 50)";
+expect(hover === highlight && colors() === highlight, `Hover ${hover}, press ${colors()} (button / row)`);
+"""
+    body = desktop_overview_in_chrome(tmp_path, browser_read(home), check)
+    assert 'data-result="passed"' in body, body
+
+
+@pytest.mark.integration
 def test_desktop_story_stays_open_when_its_text_is_pressed(tmp_path: Path) -> None:
     home = DashboardHome(tmp_path)
     home.guardian("River")
