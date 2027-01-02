@@ -6,11 +6,9 @@ The dashboard gives you one calm place in your browser to see what your Guardian
 legion dashboard
 ```
 
-The left menu lists **All work**, **Letters**, each **Project** with its pages, and each **Guardian** with its pages. This tour follows the menu from top to bottom and ends on a phone. For tokens and browser options, see [Check that Legion works](reference.md#check-that-legion-works); for port and proxy setup, see [Open the dashboard on another device](reference.md#open-the-dashboard-on-another-device).
+The left menu lists **All work**, **Letters**, each **Project** with its pages, and each **Guardian** with its pages. This tour follows the menu from top to bottom and ends on a phone. For CLI and browser options, see [Check that Legion works](reference.md#check-that-legion-works).
 
-A **Guardian** is your long-running coordinator for one or more projects (labelled **overseer** in Accounts at work), and each open chat with it is a **window**. A **member** is a short-lived worker a Guardian starts to build or review one task.
-
-On another device, a read-only token can browse every page and open saved artifacts; sending prepared answers, saving, giving, putting back or deleting letters, and pinning artifacts require a token with the **answer** right.
+A **Guardian** is your long-running coordinator for one or more projects (shown as **overseer** in Accounts at work), and each open chat with it is a **window**. A **member** is a short-lived agent a Guardian starts to build or review one task.
 
 ## All work
 
@@ -28,20 +26,20 @@ At the bottom of All work, **Limits** shows how much of each subscription's allo
 
 <img src="images/dashboard-limits.png" alt="The limits of three subscriptions. 1: a five-hour window that is running low, marked with an exclamation mark. 2: a weekly window with the time it resets. 3: a monthly allowance." width="846">
 
-1. A short window that is running low is marked with an exclamation mark.
-2. A weekly window shows the remaining share and when it resets, if known.
+1. A short quota period (such as five hours) that is running low is marked with an exclamation mark.
+2. A weekly quota period shows the remaining share and when it resets, if known.
 3. A monthly allowance appears in the same way.
 
 ## Letters
 
-Letters holds messages arriving from outside forms, channels and other Guardians. Filter the list by **All**, **Needs you**, **Waiting and in work**, or **Finished**.
+**Letters** (the full list behind **Inbox**) holds messages arriving from outside forms, chat channels and other Guardians. Filter the list by **All**, **Needs you**, **Waiting and in work**, or **Finished**.
 
 <img src="images/dashboard-letters.png" alt="The Letters page. 1: the list of letters with their sender, destination and state. 2: the opened letter text and its attached file. 3: Save as artifact below the file. 4: Give it to a Guardian, Put it back and Delete this letter." width="846">
 
 1. Pick a letter in the list to open it beside the list.
 2. Read the message and open or download any attached files.
-3. **Save as artifact** copies the letter and its files into the project (or Guardian) so they stay after the letter expires or is deleted. Once saved, the button turns into **Open the artifact** (which a read-only token can also use).
-4. You can also give the letter to a Guardian, put an in-work letter back in the queue, or delete it permanently.
+3. **Save as artifact** copies the letter and its files into the project's (or Guardian's) saved **Artifacts** so they stay after the letter expires or is deleted. Once saved, the button changes to **Open the artifact**, which also works with a read-only token.
+4. You can also assign the letter to a Guardian (**Give it to a Guardian**), return an active letter to the queue (**Put it back**), or delete it permanently (**Delete this letter**).
 
 ## Projects
 
@@ -125,30 +123,36 @@ The Guardian overview shows everything one Guardian is handling across its open 
 
 ## On your phone
 
-The dashboard adapts to a phone screen without losing any page. The left menu folds behind the top-left button, and on overview pages the count of Needs you items stays visible in the top-right corner (list pages show their item count instead).
-
-<img src="images/dashboard-phone.png" alt="The dashboard on two phones. 1: the questions that need you, on top of All work. 2: Milestones in work and Goals in work on the project page." width="846">
-
-1. On **All work**, **Needs you** and **Now** open first while Inbox, Accounts at work and Limits fold into rows you tap to open.
-2. On a project page, **Needs you**, **Milestones in work** and **Goals in work** open first while **Now** and **Inbox** fold (on a Guardian page, **Needs you**, **Windows** and **Now** open first). Opening a list item fills the screen with a back button to return to the list.
-
 ### Open the dashboard on your phone
 
-Legion listens on your computer only, so you bring a private HTTPS way in; Tailscale is one example. At `/dashboard`, anyone who can reach your address sees only the sign-in page; anyone who holds a token can read everything on the dashboard, your letters included.
+Legion listens on your computer only, so you need your own private HTTPS tunnel (such as Tailscale) to reach it from a phone. Anyone who opens `/dashboard` sees only the sign-in page, but anyone with a token can read everything on the dashboard, including your letters.
 
-1. **Fix the port.** In `legion`, open **Options** → **Service** → **Port** and enter a free one, such as `8765`. The service restarts on it; one you started by hand needs your restart.
-2. **Open the way in.** Your computer's full name will appear in public certificate logs. Install Tailscale on both devices, sign in, and enable MagicDNS and HTTPS Certificates on the **DNS** page of its admin console. Check `tailscale serve status` first. Then run `tailscale serve --bg 8765`; if port 443 is busy, add `--https=8443` and use 8443 in the address and to turn it off. It prints your address, `https://<your-computer>.<your-network>.ts.net`, open to your Tailscale network and to people you share this computer with. It stays on after a restart; `tailscale serve --https=443 off` ends it. [Tailscale Serve](https://tailscale.com/kb/1312/serve)
+When you open the dashboard on another device, you sign in with a **token** (a device passcode you create in `legion`). A read-only token can browse every page and open saved artifacts. To send prepared answers, manage letters (save, give, put back or delete), or pin artifacts, give the token the **answer** right.
+
+1. **Set a fixed port.** In `legion`, open **Options** → **Service** → **Port** and enter a free port, such as `8765`. Legion restarts the background service automatically; if you started the service manually, restart it yourself.
+2. **Expose the port with Tailscale.** Install Tailscale on both devices, sign in, and enable **MagicDNS** and **HTTPS Certificates** on the **DNS** page of the Tailscale admin console. (Note: issuing an HTTPS certificate puts your computer's full Tailscale name in public certificate logs.) Run `tailscale serve status` on your computer to check that port 443 is free, then run `tailscale serve --bg 8765`. The command prints your address (`https://<your-computer>.<your-network>.ts.net`), which is reachable by your Tailscale network and anyone you share this computer with. [Tailscale Serve](https://tailscale.com/kb/1312/serve)
 3. **Make a token.** On `legion`'s start page, open **Authorization** → **New token** and name it after the phone. It can read; switch on **answer** to also send prepared answers in your name. Copy it while it is shown and keep it in your password manager.
-4. **Sign in** within ten minutes. On the phone, open your address with `/dashboard`, paste the token and select **Sign in**. Too late? Open the token in **Authorization** and choose **Change the token**. The sign-in lasts until you close the tab; after that, paste the token again.
-5. **Save the address** under **Options** → **Service** → **Address for other devices**, and `/dashboard` in Telegram sends you the link.
+4. **Sign in within ten minutes.** On your phone, open `https://<your-address>/dashboard`, paste the token and select **Sign in**. If ten minutes pass first, open the token in **Authorization** and choose **Change the token**. Your sign-in lasts until you close the browser tab; after that, paste the token again.
+5. **Save the address (optional, for Telegram).** In `legion`, save your address under **Options** → **Service** → **Address for other devices** so `/dashboard` in Telegram can send you the link.
+
+**Busy port or turning Tailscale off.** If port 443 is already in use, run `tailscale serve --bg --https=8443 8765` instead and add `:8443` to your address. Tailscale Serve stays active after a reboot; stop it later with `tailscale serve --https=443 off` (or `--https=8443 off`).
 
 **Lost the phone?** Open its token under **Authorization**, choose **Revoke** and type `yes`. An open page loses access at its next refresh; an offline one still shows what it had loaded. Use one token for each device.
 
 Using another tunnel or your own proxy? First read [Open the dashboard on another device](reference.md#open-the-dashboard-on-another-device).
 
+### How the pages fold on a phone
+
+The dashboard adapts to a phone screen without losing any page. The left menu folds behind the top-left button, and on overview pages the count of Needs you items stays visible in the top-right corner (list pages show their item count instead).
+
+<img src="images/dashboard-phone.png" alt="The dashboard on two phones. 1: the questions that need you, on top of All work. 2: Milestones in work and Goals in work on the project page." width="846">
+
+1. On **All work**, **Needs you** and **Now** open first while Inbox, Accounts at work and Limits fold into rows you tap to open.
+2. On a project page, **Needs you**, **Milestones in work** and **Goals in work** open first, while **Now** and **Inbox** fold. On a Guardian page, **Needs you**, **Windows** and **Now** open first. Tapping a list item opens it full screen with a back button.
+
 ## Ask in the chat
 
-In **Channels**, connect a [Telegram](reference.md#pairing-telegram) or [Microsoft Teams](reference.md#pairing-microsoft-teams) bot and choose a topic for your Guardian. Send it questions and read its reports. Approvals from a chat, such as a merge, need [Orders](design/post.md#orders), which you switch on for that topic; whoever controls the channel can then give orders in your name. With [voice set up](../plugins/legion/skills/legion-voice/SKILL.md), a Guardian can transcribe your Telegram voice messages and send spoken replies on request.
+In `legion`'s **Channels** menu, connect a [Telegram](reference.md#pairing-telegram) or [Microsoft Teams](reference.md#pairing-microsoft-teams) bot and choose a topic for your Guardian so you can send questions and read its reports. To approve actions like merges from chat, switch on [Orders](design/post.md#orders) for that topic. Warning: whoever controls the channel can then give orders in your name. With [voice set up](../plugins/legion/skills/legion-voice/SKILL.md), a Guardian can also transcribe your Telegram voice messages and send spoken replies on request.
 
 Telegram also takes commands, each sent on its own. Legion answers these four itself, with no Guardian and no subscription use:
 
@@ -159,4 +163,4 @@ Telegram also takes commands, each sent on its own. Legion answers these four it
 | `/inbox` | The letters that need you, or **No letters need you** |
 | `/dashboard` | Your saved dashboard link, or where to set it |
 
-`/dashboard` is in the bot's menu from the start; on the channel's page, add the others or your own that send prepared text to the topic.
+`/dashboard` is in the bot's menu by default. Open the channel's page in `legion` to add the other three commands, or to add custom commands that send preset text to the topic.
