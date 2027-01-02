@@ -1100,25 +1100,32 @@ def shared_signin_tool(packaged_fixture: Path, monkeypatch: pytest.MonkeyPatch) 
     return descriptor
 
 
-@pytest.mark.parametrize("answer", ["y", "n", "keep", "another"])
+@pytest.mark.parametrize("answer", ["y", "n", "keep", "another", "switch-yes", "switch-no"])
 def test_status_add_account(shared_signin_tool: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], answer: str) -> None:
     data = json.loads(shared_signin_tool.read_bytes())
     del data["configEnv"], data["plugin"]
     data.update(configArgument="--profile={folder}", signinArgs=["login"])
+    switching = answer.startswith("switch-")
+    if switching:
+        data["signoutArgs"] = ["logout"]
     shared_signin_tool.write_text(json.dumps(data), encoding="utf-8")
     monkeypatch.setattr(_plugin, "PLUGIN_ROOT", shared_signin_tool.parents[2])
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     write_shim(bin_dir, "quill", tmp_path / "unused.py")
     monkeypatch.setenv("PATH", str(bin_dir))
-    if answer in ("keep", "another"):
+    if switching or answer in ("keep", "another"):
         write_settings(tmp_path, Agent.model_validate({"id": "quill-home", "tool": "quill", "configDir": str(tmp_path / "profile")}))
-    signed_in = []
+    if switching:
+        assert reserve(tmp_path, "shop-check", account="quill-home", tool="quill")
+        SessionStore(tmp_path).create_session("river", "quill", "quill-home", tmp_path, open_chat=True)
+    monkeypatch.delattr(load_limits("quill"), "read_pipe")
+    launched = []
 
     def sign_in(agent: Agent, args: list[str], home: Path) -> _launch.LaunchResult:
-        assert (args, home) == (["login"], tmp_path)
-        signed_in.append(agent.id)
-        return _launch.LaunchResult(0, None, "fixture")
+        assert home == tmp_path
+        launched.append((agent.id, args))
+        return _launch.LaunchResult(0, None, None)
 
     def status(*_args: object, **_kwargs: object) -> StatusData:
         agents = _settings_io.load_or_empty(tmp_path).agents
@@ -1132,14 +1139,16 @@ def test_status_add_account(shared_signin_tool: Path, tmp_path: Path, monkeypatc
     def press(screen: Screen) -> None:
         screen.see("+ Add an account")
         screen.step(ENTER, "Choose a tool.")
-        if answer in ("keep", "another"):
+        if switching or answer in ("keep", "another"):
             screen.see("Already added as quill-home")
             screen.step(ENTER, "Keep quill-home as it is")
             if answer == "keep":
                 screen.step(DOWN + ENTER, "Choose a tool.")
                 screen.step(ESC, "+ Add an account")
-            else:
+            elif answer == "another":
                 screen.step(ENTER, "Sign out inside Quill first.")
+                screen.step(ENTER, "+ Add an account")
+            else:
                 screen.step(ENTER, "+ Add an account")
         else:
             screen.see("Found on this computer")
@@ -1153,18 +1162,26 @@ def test_status_add_account(shared_signin_tool: Path, tmp_path: Path, monkeypatc
         screen.press(ESC)
 
     def open_status() -> None:
-        monkeypatch.setattr(sys, "stdin", StringIO(answer + "\n"))
+        stdin = StringIO(answer.removeprefix("switch-") + "\n")
+        monkeypatch.setattr(stdin, "isatty", lambda: switching)
+        monkeypatch.setattr("click.termui.getchar", lambda **_: " ")
+        monkeypatch.setattr(sys, "stdin", stdin)
         _open_status(tmp_path, StatusReport(Stores(tmp_path)), False)
 
     drive(monkeypatch, tmp_path, press, size=[48, 25], open_page=open_status)
     registered = {"y": ["quill-work"], "n": [], "keep": ["quill-home"], "another": ["quill-home"]}
-    assert [agent.id for agent in _settings_io.load_or_empty(tmp_path).agents] == registered[answer]
-    assert signed_in == (registered[answer] if answer in ("y", "another") else [])
+    assert [agent.id for agent in _settings_io.load_or_empty(tmp_path).agents] == (["quill-home"] if switching else registered[answer])
+    expected_launches = {"y": [("quill-work", ["login"])], "another": [("quill-home", ["login"])], "switch-yes": [("quill-home", ["logout"]), ("quill-home", ["login"])]}
+    assert launched == expected_launches.get(answer, [])
     output = capsys.readouterr().out
     if answer in ("y", "n"):
         assert output.index("Add plan:") < output.index("Apply? [y/N]")
-    if answer == "n":
-        assert "Nothing changed." in output
+        assert ("Nothing changed." in output) == (answer == "n")
+    if switching:
+        assert output.count("Sign out now? [y/N]") == 1
+        assert "quill-home is working on a task now: shop-check." in output
+        assert "river is open on quill-home." in output
+        assert ("Nothing changed. You are still signed in." in output) == (answer == "switch-no")
 
 
 @pytest.mark.parametrize("template", ["--profile=default", "--profile={folder}/{folder}", "--profile={folder}"])

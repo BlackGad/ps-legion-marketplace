@@ -500,17 +500,18 @@ Two accounts at the same time are not possible yet.
 
 For a local account whose tool declares `signoutArgs`, the first choice says
 `It replaces the one in use, also in your own Quill.` and offers
-`legion account signin quill-home --switch`. When manual sign-out is needed,
-Legion prints any `sharedSigninHint` after the manual line. The hint can
-explain the steps and name other programs that share the sign-in. In the menu the same choices
-are rows. The last line stands only while the
+`legion account signin quill-home --switch`. The menu runs this command
+directly so its question is the only confirmation. When manual sign-out is
+needed, Legion shows any `sharedSigninHint` after the manual line before the
+owner opens ordinary sign-in. The hint can explain the steps and name other
+programs that share the sign-in. The last line stands only while the
 skill's member capabilities declare no other place. Otherwise there is one
 more choice for each place, with its command: `Add a second account in a
 container` or `Add a second account on another computer (SSH)`, and `Both
 work at the same time.`
 
-The planned add and sign-in notices also say that the sign-in is shared with
-the owner's own copy of the tool.
+Ordinary sign-in says that the sign-in is shared with the owner's own copy of
+the tool. The planned add notice also says this.
 
 ### Changing the account
 

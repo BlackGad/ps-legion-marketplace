@@ -96,8 +96,11 @@ class AddAccountPage:
     def _choice(self, choice: SigninChoice) -> bool | None:
         if not choice.command:
             return False
+        if "--switch" in choice.signin_args:
+            self.run(choice.signin_args)
+            return True
         view = View([Section(choice.label), Lines([*choice.details, choice.command])])
-        rows = [Action("signin", Cell("Open sign-in", role="hint"), partial(self.run, ["account", "signin", choice.signin_account]), enter="Open")] if choice.signin_account else []
+        rows = [Action("signin", Cell("Open sign-in", role="hint"), partial(self.run, choice.signin_args), enter="Open")] if choice.signin_args else []
         choose = Page(view, [ActionGroup(rows)], color=self.color).choose(first=False)
         if choose is None:
             return None

@@ -179,7 +179,7 @@ Use `legion account add <tool> [<id>]` with `--remote <alias>` or `--container <
 
 The Status page uses the same tool availability, shared-sign-in choices, add plan and sign-in command as the CLI. After a new local account is recorded, the page runs sign-in and reads Status again.
 
-For a local subscription account, `account signin <id> --switch` uses the tool's optional `signoutArgs` and the account's normal profile. The confirmation in the owner's terminal lists active local dispatches and open Guardians using that sign-in. See [Changing the account](docs/design/tools.md#changing-the-account).
+For a local subscription account, `account signin <id> --switch` uses the tool's optional `signoutArgs` and the account's normal profile. The Status page's shared-sign-in choice runs the same command when the tool declares sign-out. The command's confirmation lists active local dispatches and open Guardians using that sign-in. See [Changing the account](docs/design/tools.md#changing-the-account).
 
 Account add, settings and environment commands share the lowercase name rule and reject Windows device names on every host. The settings schema requires the canonical `container` selector for the packaged default.
 

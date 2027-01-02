@@ -1,6 +1,6 @@
 # What the owner reads about adding an account.
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from legion.core._output import list_lines
 from legion.core._settings_models import PersonalisationSettings, ToolDescriptor, resolve_worker
@@ -34,7 +34,7 @@ class SigninChoice:
     label: str
     details: list[str]
     command: str = ""
-    signin_account: str = ""
+    signin_args: list[str] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -48,9 +48,9 @@ def shared_signin_choices(tool: ToolDescriptor, account: str, legion: str, *, al
     place = f"SSH worker {alias}" if alias else "this computer"
     where = " on the worker" if alias else ""
     owner = "for that SSH user" if alias else f"also in your own {tool.title}"
-    signin = f"{legion} account signin {account}"
+    signin_args = ["account", "signin", account]
     if tool.signout_args and alias is None:
-        signin += " --switch"
+        signin_args.append("--switch")
         details = [f"It replaces the one in use, {owner}."]
     else:
         details = [f"Sign out inside {tool.title}{where} first."]
@@ -58,7 +58,7 @@ def shared_signin_choices(tool: ToolDescriptor, account: str, legion: str, *, al
             details.append(tool.shared_signin_hint)
         details.append(f"The next sign-in replaces the one in use, {owner}.")
     choices = [
-        SigninChoice(f"Sign in to {account} with another account", details, signin, account),
+        SigninChoice(f"Sign in to {account} with another account", details, f"{legion} {' '.join(signin_args)}", signin_args),
         SigninChoice(f"Keep {account} as it is", ["You need to do nothing."]),
     ]
     if placement_refusal(tool, "container") is None:
