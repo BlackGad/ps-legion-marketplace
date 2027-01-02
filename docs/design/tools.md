@@ -587,7 +587,7 @@ names Antigravity, and a local member needs a change in none of them.
 | `host/_api.py`, `cli/_tool_commands.py` | Examples in the API description and in a help text |
 | `services/accounts/_launchers.py`, `services/runs/_named_run.py` | Comments |
 
-**Not built.** A repository test keeps the list from growing. It takes each
+A repository test keeps the list from growing. It takes each
 tool's `id`, `command` and the first word of its `displayName` from the skills,
 counts them in every source file of the general code except the packed
 browser libraries, and compares the counts with the allowed ones. A new name
