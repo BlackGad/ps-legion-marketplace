@@ -60,7 +60,7 @@ def test_create_and_show_the_token_once(
         screen.step(ENTER, "required")
         screen.step(DOWN * 2 + ENTER, "How you recognise it")
         assert store.list() == []
-        screen.step(name + ("extra" if ending == "back" else "") + ENTER, "save letters as artifacts")
+        screen.step(name + ("extra" if ending == "back" else "") + ENTER, "delete letters for good")
         screen.step(ENTER, "Create")
         screen.step(DOWN + ENTER, "Waiting for the first sign-in")
         match = _KEY.search(screen.output.getvalue()[screen.mark :])
@@ -124,9 +124,10 @@ def test_edit_token_with_confirmation(
 
     def act(screen: Screen) -> None:
         eventually(lambda: "Tablet" in _screen_text(screen), "the Tablet token")
-        screen.step(ENTER, "save letters as artifacts")
+        screen.see("It can delete letters for good.")
+        screen.step(ENTER, "delete letters for good")
         for right in ("read and answer", "read"):
-            screen.step(ENTER, "save letters as artifacts")
+            screen.step(ENTER, "delete letters for good")
             eventually(lambda right=right: store.check(issued.text).right == right, f"the right {right!r}")
         screen.step(DOWN + ENTER, "Change the token?")
         screen.step(ESC, "What it may do")

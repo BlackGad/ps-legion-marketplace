@@ -92,5 +92,7 @@ class ExpiringLetters(BaseModel):
 
 class InboxChanged(BaseModel):
     changed: bool
+    # The dashboard sends this in its revision header.
+    revision: str | None = Field(default=None, exclude=True)
     current: InboxRow | None = None
     reason: str | None = None

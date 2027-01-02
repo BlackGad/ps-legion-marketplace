@@ -5,13 +5,16 @@ import re
 import shutil
 import subprocess
 import time
+from collections.abc import Callable
 from contextlib import suppress
 from dataclasses import replace
+from datetime import UTC, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Thread
 from urllib.parse import urlencode
 
+import httpx
 import pytest
 from app_fakes import make_link
 from dashboard_home import (
@@ -20,10 +23,18 @@ from dashboard_home import (
     DashboardHome,
     drawn_home,
 )
+from fastapi.testclient import TestClient
 from legion.console._style import COLORS
 from legion.core._home import repo_key
 from legion.core._launch_writer import publish_launch
 from legion.host._dashboard_door import PAGE
+from legion.host._health import Health
+from legion.host._service_state import ServiceState
+from legion.services.dashboard._tokens import TokenStore
+from legion.services.post.letters import Mailbox, Manifest, Reader
+from missing_safe import MissingSafe
+from post_fixtures import open_test_app, open_test_post
+from pydantic import SecretStr
 from strategy_fixtures import (
     SMALL_GOAL,
     item,
@@ -1107,19 +1118,31 @@ def chrome_page(tmp_path: Path, page: Path | str, size: str, **opening: str) -> 
     return found.stdout.split("<body", 1)[1].split(">", 1)[0]
 
 
-def letters_in_chrome(tmp_path: Path, check: str, width: int = 390) -> str:
+def letters_in_chrome(
+    tmp_path: Path,
+    check: str,
+    width: int = 390,
+    *,
+    reading: dict | None = None,
+    change: Callable[[bytes], httpx.Response] | None = None,
+) -> str:
     home = DashboardHome(tmp_path)
     home.guardian("River")
+    home.guardian("Stone")
     home.letter(home.project("shop"), "A long letter")
-    reading = token_read(home)
-    letter = reading["data"]["letters"][0]
+    fixture = reading or token_read(home)
     start = "A long letter\n\n" + "Start of the letter. " * 30
-    letter_id = letter["id"]
+    letter_id = reading["display"]["letters"]["rows"][0]["id"].removeprefix("letter:") if reading else fixture["data"]["letters"][0]["id"]
     fixture_file = {"address": f"letters/{letter_id}/file", "name": "shop.pdf", "kind": "text", "icon": "txt", "sizeText": "12 B"}
-    reading["display"]["letters"] = {
-        "rows": [{"id": f"letter:{letter_id}", "title": "A long letter", "subtitle": "Stone → shop", "mark": "letter", "tags": ["all", "needs"]}],
-        "filters": [{"id": "all", "label": "All", "count": 1}, {"id": "needs", "label": "Needs you", "count": 1}],
-    }
+    fixture["display"].setdefault(
+        "letters",
+        {
+            "rows": [
+                {"id": f"letter:{letter_id}", "title": "A long letter", "subtitle": "Stone → shop", "mark": "letter", "tags": ["all", "needs"], "state": "new", "revision": "0123456789abcdef"},
+            ],
+            "filters": [{"id": "all", "label": "All", "count": 1}, {"id": "needs", "label": "Needs you", "count": 1}],
+        },
+    )
     setup = (
         """
 <script>
@@ -1127,6 +1150,7 @@ const fixture = READING;
 const wholeText = WHOLE_LETTER;
 const files = [FIXTURE_FILE];
 let keep, finishKeep, keepPosts = 0;
+let changeLetterReply;
 localStorage.setItem("legion-dashboard-folds", JSON.stringify({"all|inbox":true}));
 let refusedPath, finishDownload, downloadRequested = false;
 let stallDownload = false;
@@ -1156,11 +1180,12 @@ window.fetch = async (path, options) => {
     keep.saved = true;
     return new Response(null, {status:204});
   }
+  if (path.endsWith("/letter/change")) return changeLetterReply ? changeLetterReply(JSON.parse(options.body)) : fetchFile(path, options);
   return Response.json(path.includes("/letter?") ? {text:wholeText, files, keep:keep && {...keep}} :
     path.endsWith("/limits") ? {subscriptions:[]} : fixture);
 };
 </script>
-""".replace("READING", json.dumps(reading))
+""".replace("READING", json.dumps(fixture))
         .replace("WHOLE_LETTER", json.dumps(start + "\n\nWords further down the letter.\n" * 180))
         .replace("FIXTURE_FILE", json.dumps(fixture_file))
     )
@@ -1197,6 +1222,18 @@ const openLetter = () => {
     page = (PAGE.replace("{outside}", "true").replace("<script nonce=", setup + "<script nonce=", 1) + checks).encode()
 
     class LetterServer(BaseHTTPRequestHandler):
+        def do_POST(self) -> None:
+            if self.path != "/dashboard/letter/change" or change is None:
+                self.send_error(404)
+                return
+            reply = change(self.rfile.read(int(self.headers["Content-Length"])))
+            self.send_response(reply.status_code)
+            for name in ("Content-Type", "Legion-Letter-Revision"):
+                if name in reply.headers:
+                    self.send_header(name, reply.headers[name])
+            self.end_headers()
+            self.wfile.write(reply.content)
+
         def do_GET(self) -> None:
             if self.path not in ("/download-slow", "/download-stall"):
                 self.send_response(200)
@@ -1375,6 +1412,212 @@ await read();
 await waitFor(() => !$(".save-row"), "A read token still has a row after the artifact was removed");
 """
     assert 'data-result="passed"' in letters_in_chrome(tmp_path, check, width)
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("width", [390, 1400])
+def test_letter_actions_in_chrome(tmp_path: Path, width: int) -> None:
+    check = """
+const row = fixture.display.letters.rows[0];
+Object.assign(row, {state:"taken", guardian:"river", takenBy:"River"});
+fixture.token.right = "read and answer";
+keep = {address:"guardian:river/artifacts/saved", where:"with River", saved:true};
+const click = (id, detail = 0) => {
+  const node = find(id);
+  node.focus({preventScroll:true});
+  node.dispatchEvent(new MouseEvent("click", {bubbles:true, detail}));
+};
+let sent = [], release;
+changeLetterReply = async body => {
+  sent.push(body);
+  expect(body.id === fixture.data.letters[0].id, "Wrong letter");
+  if (body.action === "delete") {
+    expect(body.revision === "4444444444444444", "Delete used an old revision");
+    fixture.display.letters.rows = [];
+    fixture.data.letters = [];
+    throw new TypeError("Reply lost after deletion");
+  }
+  if (body.action === "put_back") {
+    expect(body.revision === "1111111111111111", "Put back used an old revision");
+    Object.assign(row, {state:"new", takenBy:"", revision:"2222222222222222", tags:["all","work"]});
+    return Response.json({detail:"Put back"}, {headers:{"Legion-Letter-Revision":row.revision}});
+  }
+  await new Promise(done => { release = done; });
+  Object.assign(row, {state:"taken", takenBy:"Stone", revision:"1111111111111111", guardian:"stone", subtitle:"Stone → Stone"});
+  return Response.json({detail:"Stone has taken this letter. Nothing was changed."}, {status:409, headers:{"Legion-Letter-Revision":row.revision}});
+};
+openLetter();
+await waitFor(() => find("letter-delete"), "Delete did not appear for the answer token");
+const color = node => getComputedStyle(node).color;
+const danger = color(find("letter-delete"));
+expect(color($(".act-delete svg")) === danger && danger !== color(find("letter-give")), "The Delete row and sign need their own danger colour");
+const press = (x, y, pointerType = "mouse") => document.elementFromPoint(x, y)?.dispatchEvent(
+  new PointerEvent("click", {bubbles:true, detail:1, clientX:x, clientY:y, pointerType})
+);
+const center = node => {
+  const {top, bottom} = node.getBoundingClientRect();
+  return (top + bottom) / 2;
+};
+const aim = (id, x, y) => {
+  const preview = $(".list-preview"), node = find(id);
+  preview.scrollTop += center(node) - y;
+  expect(document.elementFromPoint(x, y)?.closest("button") === node, "The press missed " + id);
+};
+const padding = document.createElement("style");
+padding.textContent = ".list-preview {padding-bottom: 180px !important}";
+document.head.append(padding);
+const openAt = (id, pointerType) => {
+  const opener = find(id);
+  opener.scrollIntoView({block:"end"});
+  $(".list-preview").scrollTop += 32;
+  const x = opener.getBoundingClientRect().left + 48, y = center(opener);
+  expect(document.elementFromPoint(x, y)?.closest("button") === opener, "The press missed " + id);
+  const openedAt = performance.now();
+  press(x, y, pointerType);
+  return {x, y, openedAt};
+};
+const ready = id => waitFor(() => find(id)?.getAttribute("aria-disabled") === null ||
+  find(id)?.getAttribute("aria-disabled") === "false", id + " never became ready");
+for (const [opener, choice, cancel] of [
+  ["letter-delete", "letter-delete-final", "letter-keep-it"],
+  ["letter-give", "letter-give:stone", "letter-give"],
+]) {
+  for (const [offset, pointerType] of [[26, "touch"], [0, "touch"], [26, "mouse"], [0, "mouse"]]) {
+    const {x, y} = openAt(opener, pointerType);
+    aim(choice, x, y + offset);
+    press(x, y + offset, pointerType);
+    expect(sent.length === 0 && $(".act-ask"), "A second press activated " + choice + " at offset " + offset);
+    expect(find(choice).getAttribute("aria-disabled") === "true" && +getComputedStyle(find(choice)).opacity < 1,
+      choice + " looked ready during the pause");
+    click(cancel);
+  }
+  const focused = find(opener);
+  let openedOnEnter = false;
+  focused.addEventListener("click", () => { openedOnEnter = Boolean($(".act-ask")); }, {once:true});
+  focused.focus({preventScroll:true});
+  await new Promise(done => {
+    window.finishDashboardEnter = done;
+    pressDashboardEnter("");
+  });
+  expect(openedOnEnter, "Enter did not open " + opener);
+  expect(sent.length === 0, "Enter twice activated " + choice);
+  if (opener === "letter-delete") {
+    expect(!$(".act-ask") && document.activeElement === find(opener), "Enter on Keep it did not return to Delete");
+    click(opener);
+  }
+  expect(document.activeElement === find(opener === "letter-give" ? choice : "letter-keep-it"), "Keyboard focus moved away from " + opener);
+  find("keep:" + row.id).focus();
+  document.activeElement.dispatchEvent(new KeyboardEvent("keydown", {key:"Escape", bubbles:true}));
+  expect(!$(".act-ask") && document.activeElement === find(opener), "Escape from the letter did not close " + opener);
+}
+click("letter-delete");
+expect(document.activeElement === find("letter-keep-it"), "Delete did not focus Keep it");
+expect(color($(".danger-ask > b")) === danger && color(find("letter-delete-final")) === danger &&
+  getComputedStyle($(".danger-ask")).borderLeftColor === danger, "The confirmation is not red");
+expect($(".danger-ask").textContent.includes("Deleting it does not stop River.") &&
+  $(".danger-ask").textContent.includes("Its file goes too. The artifact stays."), "Delete did not explain what happens");
+click("letter-delete-final", 2);
+expect(sent.length === 0 && $(".danger-ask"), "The second click confirmed Delete");
+find("letter-keep-it").dispatchEvent(new KeyboardEvent("keydown", {key:"Escape", bubbles:true}));
+expect(!$(".danger-ask") && document.activeElement === find("letter-delete"), "Escape did not close Delete");
+
+click("letter-delete");
+row.revision = "aaaaaaaaaaaaaaaa";
+navigate();
+await waitFor(() => !$(".danger-ask") && find("letter-give"), "Changing the revision did not close the question");
+expect(document.activeElement === find("letter-delete") && $(".letter-text"), "The new revision lost the letter or its focus");
+const givePoint = openAt("letter-give", "mouse");
+expect(!find("letter-give:river"), "Give offered its current Guardian");
+await ready("letter-give:stone");
+expect(performance.now() - givePoint.openedAt >= 1000, "Give became ready before a second elapsed");
+expect(document.activeElement === find("letter-give:stone"), "Give moved focus when it became ready");
+aim("letter-give:stone", givePoint.x, givePoint.y);
+press(givePoint.x, givePoint.y);
+await waitFor(() => release, "Give did not reach the service");
+expect([...document.querySelectorAll(".letter-acts button")].every(button => button.disabled), "Rows stayed active during Give");
+release();
+await waitFor(() => $(".act-result")?.textContent.includes("Stone has taken") && find("letter-put-back"), "A stale Give did not show the new state");
+expect(document.activeElement === find("letter-give"), "Give lost its focus");
+const showRevision = async revision => {
+  row.revision = revision;
+  navigate();
+  await waitFor(() => addresses[0]?.letterRevision === revision, "The letter did not show the new revision");
+};
+await showRevision("3333333333333333");
+expect(!$(".act-result"), "A later revision kept the old refusal");
+await showRevision("1111111111111111");
+find("filter:needs").click();
+click("letter-put-back");
+await waitFor(() => $(".act-result")?.textContent === "Put back" && !find("letter-put-back") && find("letter-delete"), "Put back did not show the waiting letter");
+expect(document.activeElement === find("letter-give") && $(".letter-text"), "Put back lost the letter or its focus");
+expect(!find(row.id) && listFilter === "needs", "Put back did not preserve the filter after the letter moved");
+await showRevision("4444444444444444");
+expect(!$(".act-result"), "A later revision kept the old result");
+
+fixture.token.right = "read";
+navigate();
+await waitFor(() => $(".letter-foot")?.textContent.includes("This token may only read."), "The read token did not get its note");
+expect(!find("letter-delete") && $(".save-row.kept"), "Read access should only offer the saved artifact");
+fixture.token.right = "read and answer";
+navigate();
+await waitFor(() => find("letter-delete"), "The restored answer right did not bring back Delete");
+const deletePoint = openAt("letter-delete", "touch");
+await ready("letter-delete-final");
+expect(performance.now() - deletePoint.openedAt >= 1000, "Delete became ready before a second elapsed");
+aim("letter-delete-final", deletePoint.x, deletePoint.y);
+press(deletePoint.x, deletePoint.y, "touch");
+await waitFor(() => !$(".list-preview") && $("#notice").textContent.includes("Legion does not know yet whether this was done."), "The vanished letter and lost reply were not shown");
+expect(selection === "all" && sent.length === 3, "The lost reply did not return to All work after rereading");
+"""
+    assert 'data-result="passed"' in letters_in_chrome(tmp_path, check, width)
+
+
+@pytest.mark.integration
+def test_chrome_cannot_delete_a_letter_taken_since_it_opened(tmp_path: Path) -> None:
+    home = DashboardHome(tmp_path)
+    home.guardian("River")
+    project = home.project("shop")
+    session = home.chat("river", "Working", project)
+    reader = Reader("river", session.id, session.conversations[0].id)
+    stores = home.stores
+    state = ServiceState(port=9090, health=Health(pid=42, started_at=datetime.now(UTC), version="1.2.3"), key=SecretStr("a" * 64))
+    with (
+        open_test_post(home.home, session_exists=stores.sessions.session_exists) as post,
+        open_test_app(state, lambda: None, stores, post, safe=MissingSafe()) as app,
+        TestClient(app, base_url=f"http://{state.address}") as client,
+    ):
+        with post.letters.upload(reader, Mailbox(guardian="river", repository=project), "letter", Manifest(text="A long letter")) as upload:
+            pass
+        identifier = upload.letter_id
+        assert identifier
+        outside = "device.example:8443"
+        token = TokenStore(home.home).create("Phone", "read and answer")
+        headers = {"Host": outside, "Origin": f"https://{outside}", "Authorization": f"Bearer {token.text}"}
+        view = client.get("/dashboard/view", params={"place": "letters"}, headers={name: headers[name] for name in ("Host", "Authorization")})
+        assert view.status_code == 200, view.text
+        reading = view.json()
+        [row] = reading["display"]["letters"]["rows"]
+        assert row["state"] == "new"
+        post.letters.take(reader, identifier)
+
+        def change(body: bytes) -> httpx.Response:
+            return client.post("/dashboard/letter/change", content=body, headers=headers | {"Content-Type": "application/json"})
+
+        check = """
+choose("letters");
+const id = fixture.display.letters.rows[0].id;
+await waitFor(() => find(id), "The Letters list did not appear");
+find(id).click();
+await waitFor(() => find("letter-delete"), "Delete did not appear");
+find("letter-delete").click();
+await waitFor(() => find("letter-delete-final")?.getAttribute("aria-disabled") !== "true", "Delete did not become ready");
+find("letter-delete-final").click();
+await waitFor(() => $(".act-result") || !$(".list-preview"), "No reply appeared");
+expect($(".act-result")?.textContent === "River has taken this letter. Nothing was changed.",
+  "The service accepted Delete from a stale Letters preview");
+"""
+        assert 'data-result="passed"' in letters_in_chrome(tmp_path / "browser", check, reading=reading, change=change)
+        assert post.inbox.letter(identifier).envelope.state == "taken"
 
 
 @pytest.mark.integration

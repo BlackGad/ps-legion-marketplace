@@ -1,6 +1,7 @@
 // File previews, open files and Large view.
 function fileListPreview(preview, row, id, heading) {
   preview.classList.add("file-preview");
+  preview.onkeydown = null;
   const documents = id.startsWith("document:"), single = !folded && id.startsWith("document:file-text:");
   const letter = id.startsWith("letter:");
   const files = row.files || [], state = addresses[0];
@@ -70,32 +71,114 @@ function fileListPreview(preview, row, id, heading) {
     heading.textContent = file.name;
     showFile(file, preview);
   }
-  if (letter && row.keep && (canAnswer || row.keep.saved) && !(folded && file)) letterKeepRow(preview, state, row.keep);
-  if (letter) {
-    const foot = row.tags?.includes("done") ? "To delete it, open Inbox in the Legion menu." : "To answer, give or delete it, open Inbox in the Legion menu.";
-    element("p", preview, foot, "letter-foot");
-  }
+  if (letter && !(folded && file)) letterActions(preview, state, row);
   if (!folded) measureFileHeading(preview, heading);
 }
 
-function letterKeepRow(preview, state, keep) {
+const letterConfirmationPause = 1100;
+
+function letterActions(preview, state, row) {
   const box = element("div", preview, null, "letter-acts");
-  const row = button(box, "keep:" + state.id, null, event => {
-    if (event?.detail > 1 || state.saving) return;
-    if (!keep.saved) {
-      saveLetter(state);
-      return;
+  if (state.letterQuestion?.revision !== row.revision) state.letterQuestion = null;
+  if (state.letterRevision !== row.revision && state.letterResult) {
+    if (!state.letterResult.revision) state.letterResult.revision = row.revision;
+    else if (state.letterResult.revision !== row.revision) state.letterResult = null;
+  }
+  state.letterRevision = row.revision;
+  const busy = Boolean(state.saving || state.changing);
+  const pointerPress = event => event?.pointerType || event?.detail;
+  const control = (parent, id, label, run, cls, confirm = false) => {
+    const question = state.letterQuestion;
+    const node = button(parent, id, label, event => {
+      if (state.saving || state.changing) return;
+      if (confirm ? Math.min(performance.now(), event.timeStamp) < question.readyAt : event.detail > 1) return;
+      run(event);
+    }, cls);
+    node.disabled = busy;
+    // Leave the choice focusable so that it keeps focus when it becomes available.
+    if (confirm && performance.now() < question.readyAt) node.setAttribute("aria-disabled", "true");
+    return node;
+  };
+  const line = (id, icon, label, note, run, cls = "") => {
+    const node = control(box, id, null, run, "save-row " + cls);
+    node.append($("#kind-" + icon).content.cloneNode(true));
+    const words = element("span", node);
+    element("b", words, label);
+    if (note) element("small", words, note);
+    return node;
+  };
+  if (state.letterResult) {
+    const {text, refused} = state.letterResult;
+    element("p", box, text, "act-result" + (refused ? " refused" : "")).setAttribute("role", "status");
+  }
+  const keep = row.keep;
+  if (keep && (canAnswer || keep.saved)) {
+    const node = line("keep:" + state.id, "artifacts", keep.saved ? "Open the artifact" : "Save as artifact",
+      keep.saved ? "Saved " + keep.where + "." : "Stays " + keep.where + " when this letter goes away.", () => {
+        if (!keep.saved) return saveLetter(state);
+        const shelf = keep.address.slice(0, keep.address.lastIndexOf("/"));
+        const id = "pack:" + keep.address;
+        choose((shelf.startsWith("guardian:") ? "" : "project:") + shelf, {id, source:id});
+      }, keep.saved ? "kept" : "");
+    if (keep.saved) element("span", node, "›", "save-go").setAttribute("aria-hidden", "true");
+  }
+  if (!canAnswer) {
+    state.letterQuestion = null;
+    element("p", box, "This token may only read. To allow more, open Authorization in Legion and switch answer on.", "letter-foot");
+    return;
+  }
+  if (!row.revision) return;
+  const ask = (kind, focus, event) => {
+    const question = kind && {kind, revision:row.revision, readyAt:performance.now() + letterConfirmationPause};
+    state.letterQuestion = question;
+    if (question) setTimeout(() => {
+      if (addresses[0] !== state || state.letterQuestion !== question) return;
+      for (const node of view.querySelectorAll(".letter-acts button[aria-disabled=true]")) node.removeAttribute("aria-disabled");
+    }, letterConfirmationPause);
+    drawDetail();
+    const node = find(focus);
+    // A keyboard user needs to see the newly focused choice.
+    if (!pointerPress(event)) node?.scrollIntoView({block:"nearest"});
+    restoreFocus(node);
+  };
+  if (state.letterQuestion) preview.onkeydown = event => {
+    if (event.key !== "Escape" || event.defaultPrevented || event.repeat || scrollBeforeLarge) return;
+    event.preventDefault();
+    event.stopPropagation();
+    ask(null, "letter-" + state.letterQuestion.kind);
+  };
+  const send = (action, guardian) => changeDashboardLetter(state, {id:state.id.slice("letter:".length), revision:row.revision, action, guardian});
+  const group = (label, cls = "") => {
+    const node = element("div", box, null, "act-ask " + cls);
+    node.setAttribute("role", "group");
+    node.setAttribute("aria-label", label);
+    return node;
+  };
+  const guardians = data.guardians.filter(guardian => guardian.id !== row.guardian && !guardianRepairs?.ids?.includes(guardian.id));
+  if (row.state !== "done" && guardians.length) {
+    const open = state.letterQuestion?.kind === "give";
+    const give = line("letter-give", "give", "Give it to a Guardian", row.takenBy ? row.takenBy + " has it in work now." : "Choose who gets it.",
+      event => open ? ask(null, "letter-give", event) : ask("give", "letter-give:" + guardians[0].id, event), "quiet act-give");
+    give.setAttribute("aria-expanded", String(open));
+    if (open) {
+      const list = group("Give it to a Guardian");
+      for (const guardian of guardians) control(list, "letter-give:" + guardian.id, guardian.name, () => send("give", guardian.id), "who", true);
     }
-    const shelf = keep.address.slice(0, keep.address.lastIndexOf("/"));
-    const id = "pack:" + keep.address;
-    choose((shelf.startsWith("guardian:") ? "" : "project:") + shelf, {id, source:id});
-  }, "save-row" + (keep.saved ? " kept" : ""));
-  row.disabled = Boolean(state.saving);
-  row.append($("#kind-artifacts").content.cloneNode(true));
-  const words = element("span", row);
-  element("b", words, keep.saved ? "Open the artifact" : "Save as artifact");
-  element("small", words, keep.saved ? "Saved " + keep.where + "." : "Stays " + keep.where + " when this letter goes away.");
-  if (keep.saved) element("span", row, "›", "save-go").setAttribute("aria-hidden", "true");
+  }
+  if (row.state === "taken") line("letter-put-back", "putback", "Put it back", "It waits again until someone takes it.", () => send("put_back"), "quiet act-back");
+  if (state.letterQuestion?.kind !== "delete") {
+    line("letter-delete", "delete", "Delete this letter", "", event => ask("delete", "letter-keep-it", event), "quiet act-delete");
+    return;
+  }
+  const question = group("Delete?", "danger-ask");
+  element("b", question, "Delete this letter?");
+  if (row.takenBy) element("p", question, row.takenBy + " has this letter in work. Deleting it does not stop " + row.takenBy + ".");
+  const files = row.files?.length || 0;
+  element("p", question, (files ? (files === 1 ? "Its file goes" : "Its " + files + " files go") + " too. " : "") +
+    (keep?.saved ? "The artifact stays. " : "") + "This cannot be undone.");
+  const choices = element("div", question, null, "choices");
+  control(choices, "letter-delete-final", "Delete", () => send("delete"), "final", true);
+  control(choices, "letter-keep-it", "Keep it", event => ask(null, "letter-delete", event), "keep");
 }
 
 const fileReadProblem = "{fileReadProblem}";
@@ -367,14 +450,14 @@ function replaceFile(file, answer, node) {
 }
 
 function letterOpening(page, address) {
-  const found = fileOpening(page, address);
-  if (!found.row && page.read_failed) return {...found, waiting:true};
-  const row = found.row || (address.inboxRow && data.letters?.some(letter => "letter:" + letter.id === address.id) && address.inboxRow);
-  if (!row || found.waiting) return found;
+  const row = page.rows?.find(row => row.id === address.id) ||
+    (address.inboxRow && data.letters?.some(letter => "letter:" + letter.id === address.id) && address.inboxRow);
+  if (!row || page.read_failed) return {row, waiting:page.read_failed, unavailable:true};
   if (!address.reading) {
     address.reading = readLetter(address.id.slice("letter:".length)).then(opened => {
       if (addresses[0] !== address) return;
       address.opened = opened;
+      if (!opened.problem) address.letterReadRevision = row.revision;
       drawDetail();
     });
   }

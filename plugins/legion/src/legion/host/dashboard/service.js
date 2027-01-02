@@ -115,6 +115,56 @@ async function readLetter(id) {
   return {problem:"Could not read this letter. Try again."};
 }
 
+const unknownLetterChange = "Legion does not know yet whether this was done.";
+
+function closeChangedLetter(state, message) {
+  if (state.from) {
+    addresses.length = 1;
+    backDetail();
+  } else {
+    const row = find(state.source);
+    const next = row?.nextElementSibling || row?.previousElementSibling;
+    closeDetail(false, false);
+    row?.remove();
+    restoreFocus(next || find("filter:" + listFilter));
+  }
+  setNotice(message);
+}
+
+function letterActionFocus(id) {
+  if (id.startsWith("letter-give:")) return find("letter-give");
+  if (id === "letter-keep-it" || id === "letter-delete-final") return find("letter-delete");
+  if (id === "letter-put-back") return find("letter-give") || find("letter-delete");
+}
+
+async function changeDashboardLetter(state, fields) {
+  const opening = attempt;
+  const focus = document.activeElement.dataset.id;
+  state.changing = true;
+  state.letterQuestion = null;
+  state.letterResult = null;
+  setNotice("");
+  drawDetail();
+  try {
+    const reply = await request("/dashboard/letter/change", key, {method:"POST", referrerPolicy:"same-origin", body:JSON.stringify(fields)});
+    const result = await reply.json();
+    if (addresses[0] !== state) return;
+    if (typeof result.detail !== "string") throw new Error();
+    if (reply.status === 404 || (reply.ok && fields.action === "delete")) closeChangedLetter(state, result.detail);
+    else state.letterResult = {text:result.detail, refused:!reply.ok, revision:reply.headers.get("Legion-Letter-Revision")};
+  } catch {
+    if (addresses[0] === state) state.letterResult = {text:unknownLetterChange, refused:true};
+  } finally {
+    state.changing = false;
+    if (addresses[0] === state) {
+      drawDetail();
+      view.querySelector(".act-result")?.scrollIntoView({block:"nearest"});
+      if (focus?.startsWith("letter-") && document.activeElement === document.body) restoreFocus(find(focus) || letterActionFocus(focus) || find("close-preview"));
+    }
+    if (opening === attempt) navigate();
+  }
+}
+
 async function saveLetter(state) {
   const id = state.id.slice("letter:".length), focus = document.activeElement.dataset.id === "keep:" + state.id;
   state.saving = true;
@@ -134,7 +184,7 @@ async function saveLetter(state) {
     }
   } catch {
     if (addresses[0] === state) {
-      setNotice("Legion does not know yet whether this was done.");
+      setNotice(unknownLetterChange);
       navigate();
     }
   } finally {
@@ -146,12 +196,14 @@ async function saveLetter(state) {
   }
 }
 
-async function refreshLetterKeep(state) {
-  if (!state?.opened?.keep || state.saving) return false;
+async function refreshLetterKeep(state, revision) {
+  if (!state?.opened || state.saving || state.changing) return false;
+  if (!state.opened.keep && (!revision || state.letterReadRevision === revision)) return false;
   const previous = state.opened, oldKeep = previous.keep;
   const fresh = await readLetter(state.id.slice("letter:".length));
-  if (addresses[0] !== state || state.saving || state.opened !== previous || previous.keep !== oldKeep || fresh.problem) return false;
-  if (!fresh.gone && JSON.stringify(oldKeep) === JSON.stringify(fresh.keep)) return false;
+  if (addresses[0] !== state || state.saving || state.changing || state.opened !== previous || previous.keep !== oldKeep || fresh.problem) return false;
+  state.letterReadRevision = revision;
+  if (!fresh.gone && !previous.problem && JSON.stringify(oldKeep) === JSON.stringify(fresh.keep)) return false;
   state.opened = fresh;
   return true;
 }
@@ -285,8 +337,9 @@ async function request(path, bearer, options = {}) {
   const reply = await fetch(path, {headers, mode:"same-origin", credentials:"omit", redirect:"error", signal:AbortSignal.timeout(15000), ...options});
   if (outside && opening === attempt) {
     if (reply.status === 401) endSignIn(wrongToken);
-    // A failed answer reads again to resolve its result and check the token store.
-    if (!["/dashboard/answer", "/dashboard/keep"].includes(path) && reply.status === 503 && reply.headers.get("Legion-Token-Store") === "unavailable") endSignIn(unreadableTokens, true);
+    // A failed write reads again to resolve its result and check the token store.
+    if (!["/dashboard/answer", "/dashboard/keep", "/dashboard/pin", "/dashboard/letter/change"].includes(path) &&
+      reply.status === 503 && reply.headers.get("Legion-Token-Store") === "unavailable") endSignIn(unreadableTokens, true);
   }
   return reply;
 }
@@ -369,7 +422,7 @@ async function read() {
     }
     if (!reply.ok) throw new Error();
     const answer = await reply.json();
-    if (!current() || sendingAnswers.size) return;
+    if (!current() || sendingAnswers.size || addresses[0]?.changing) return;
     setStatus("");
     canAnswer = !outside || answer.token?.right === "read and answer";
     if (answerNotice) {
@@ -388,8 +441,10 @@ async function read() {
     }
     for (const diagram of document.querySelectorAll(".diagram")) diagram.retryDiagram?.();
     const snapshot = JSON.stringify({...answer.data, read_at:answer.data.read_at.slice(0, 16), display:answer.display, canAnswer});
-    const letterChanged = await refreshLetterKeep(addresses[0]);
-    if (!current()) return;
+    const openLetter = addresses[0];
+    const revision = answer.display.letters?.rows?.find(row => row.id === openLetter?.id)?.revision;
+    const letterChanged = openLetter?.id.startsWith("letter:") && await refreshLetterKeep(openLetter, revision);
+    if (!current() || addresses[0]?.changing) return;
     if (previous === snapshot && !pinFocus) {
       if (activeFile?.retry || letterChanged) drawDetail();
       return;

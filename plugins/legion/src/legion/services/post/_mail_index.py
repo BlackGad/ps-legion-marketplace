@@ -423,21 +423,22 @@ class MailIndex:
             ).fetchone()
         return ExpiringLetters(count=row["count"], size=row["size"])
 
-    def inbox_move(self, selection: InboxSelection, destination: Mailbox | None, at: float) -> bool:
+    def inbox_move(self, selection: InboxSelection, destination: Mailbox | None, at: float) -> str | None:
         params = {"id": selection.letter_id, "revision": selection.revision, "at": at}
+        returning = "RETURNING inbox_revision(state, taken_at, destination_key) AS revision"
         with self.connection() as db:
             if destination is None:
-                return bool(db.execute(f"{RESET_LETTER}, waiting_since = :at WHERE {_MATCH_REVISION} AND state = 'taken'", params).rowcount)
-            params |= {"guardian": destination.guardian or "", "key": destination.key}
-            return bool(
-                db.execute(
+                row = db.execute(f"{RESET_LETTER}, waiting_since = :at WHERE {_MATCH_REVISION} AND state = 'taken' {returning}", params).fetchone()
+            else:
+                params |= {"guardian": destination.guardian or "", "key": destination.key}
+                row = db.execute(
                     f"""{RESET_LETTER}, waiting_since = :at,
                    destination = json_set(destination, '$.guardian', :guardian), destination_key = :key,
                    reply_to = CASE WHEN source_channel IS NOT NULL THEN reply_to END, quoted_message_id = NULL, reply_session = NULL, authority = 'information', order_right = NULL
-                   WHERE {_MATCH_REVISION} AND state IN ('new', 'taken') AND destination_key <> :key""",
+                   WHERE {_MATCH_REVISION} AND state IN ('new', 'taken') AND destination_key <> :key {returning}""",
                     params,
-                ).rowcount
-            )
+                ).fetchone()
+            return str(row["revision"]) if row is not None else None
 
     def inbox_delete(self, cutoff: float, *, selection: InboxSelection | None = None, oldest: float = 0, read_at: float = 0) -> list[str]:
         with self.connection() as db:

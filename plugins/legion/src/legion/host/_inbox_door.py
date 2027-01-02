@@ -1,6 +1,7 @@
 from collections.abc import Callable
 from dataclasses import dataclass
 from functools import partial
+from typing import Literal
 
 from fastapi import FastAPI, Request
 
@@ -16,11 +17,39 @@ from legion.services.post.letters import (
     InboxLetter,
     InboxListing,
     InboxRequest,
+    InboxSelection,
     Mailbox,
     OwnerInbox,
     PostError,
     Work,
 )
+
+
+def change_letter(
+    inbox: OwnerInbox,
+    guardians: GuardianStore,
+    notices: PostNotices,
+    selection: InboxSelection,
+    action: Literal["give", "put_back", "delete"],
+    guardian: str | None,
+    *,
+    confirm: Callable[[], None] | None = None,
+) -> InboxChanged:
+    destination = Mailbox(guardian=guardian).known(guardians) if action == "give" else None
+    if confirm is not None:
+        confirm()
+    revision = None if action == "delete" else inbox.move(selection, destination)
+    changed = inbox.change(selection, "delete") if action == "delete" else revision is not None
+    if revision is not None and (letter := inbox.envelope(selection.letter_id)):
+        if letter.from_dashboard and letter.reply_session:
+            notices.answer(letter.destination, letter.reply_session)
+        else:
+            notices.start(letter.destination, "", None)
+    current = None if changed else inbox.current(selection.letter_id)
+    reason = None
+    if destination and current and current.revision == selection.revision and current.destination.guardian == destination.guardian:
+        reason = "This Guardian already has the letter."
+    return InboxChanged(changed=changed, revision=revision, current=current, reason=reason)
 
 
 @dataclass(eq=False)
@@ -63,20 +92,7 @@ class InboxDoor:
             if action == "open" and query.letter_id:
                 return inbox.open(query.letter_id)
             if action in ("give", "put_back", "delete") and query.selection:
-                destination = None
-                if action == "give":
-                    destination = Mailbox(guardian=query.guardian).known(self.guardians)
-                changed = inbox.change(query.selection, action, destination.guardian if destination else None)
-                if changed and action != "delete" and (letter := inbox.envelope(query.selection.letter_id)):
-                    if letter.from_dashboard and letter.reply_session:
-                        self.notices.answer(letter.destination, letter.reply_session)
-                    else:
-                        self.notices.start(letter.destination, "", None)
-                current = None if changed else inbox.current(query.selection.letter_id)
-                reason = None
-                if not changed and destination and current and current.revision == query.selection.revision and current.destination.guardian == destination.guardian:
-                    reason = "This Guardian already has the letter."
-                return InboxChanged(changed=changed, current=current, reason=reason)
+                return change_letter(inbox, self.guardians, self.notices, query.selection, action, query.guardian)
             raise PostError("Choose an Inbox action and supply its letter ID and revision")
 
         if owner and query.action == "file" and query.letter_id and query.part_id:

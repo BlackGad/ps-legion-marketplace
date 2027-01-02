@@ -345,7 +345,7 @@ def test_slow_dashboard_leaves_status_and_post_available(client: TestClient, mon
 
 OUTSIDE = "device.example:8443"
 TOKEN_READS = {"/dashboard/view", "/dashboard/limits", "/dashboard/file", "/dashboard/letter"}
-WRITES = {"/dashboard/pin", "/dashboard/answer", "/dashboard/keep"}
+WRITES = {"/dashboard/pin", "/dashboard/answer", "/dashboard/keep", "/dashboard/letter/change"}
 BROWSER_POSTS = WRITES | {"/dashboard/diagram", "/dashboard/key"}
 
 
@@ -367,7 +367,7 @@ def check_outside(response: httpx.Response, method: str, address: str, kind: str
             assert response.status_code in {200, 202, 400, 404}
         else:
             refused(response, method, 401, "unauthorized")
-    elif method == "POST" and address in {"/dashboard/answer", "/dashboard/keep", "/dashboard/diagram"}:
+    elif method == "POST" and address in WRITES | {"/dashboard/diagram"}:
         if kind != "token":
             refused(response, method, 401, "unauthorized")
         elif address == "/dashboard/diagram":
@@ -381,7 +381,7 @@ def check_outside(response: httpx.Response, method: str, address: str, kind: str
 
 
 def check_own(own: httpx.Response, method: str, address: str, kind: str, has_post: bool) -> None:
-    token_route = (address in TOKEN_READS and method == "GET") or (address in {"/dashboard/answer", "/dashboard/keep", "/dashboard/diagram"} and method == "POST")
+    token_route = (address in TOKEN_READS and method == "GET") or (address in WRITES | {"/dashboard/diagram"} and method == "POST")
     if address in PAGES and method == "GET":
         assert own.status_code == 200
     elif kind == "token" and token_route:
@@ -1975,7 +1975,7 @@ def test_the_star_changes_only_the_pin(artifact_browser: ArtifactBrowser, monkey
     assert pin_pack(artifact_browser).status_code == 404
 
 
-def test_the_pin_route_needs_our_origin_and_the_view_key(artifact_browser: ArtifactBrowser, state: ServiceState) -> None:
+def test_the_pin_route_needs_the_matching_origin_and_write_access(artifact_browser: ArtifactBrowser, state: ServiceState) -> None:
     _, _, folder, _, view = artifact_browser
     origin = ("Origin", f"http://{state.address}")
     authorized = [*view.items(), origin]
@@ -1995,6 +1995,20 @@ def test_the_pin_route_needs_our_origin_and_the_view_key(artifact_browser: Artif
         assert response.headers["Cache-Control"] == "no-store"
     assert json.loads((folder / "index.json").read_bytes()) == {"title": "Evidence"}
     assert pin_pack(artifact_browser).status_code == 204
+
+
+def test_an_answer_token_can_star_an_artifact_from_another_address(artifact_browser: ArtifactBrowser) -> None:
+    place, _, folder, _, _ = artifact_browser
+    tokens = TokenStore(place.home)
+    origin = {"Host": OUTSIDE, "Origin": f"https://{OUTSIDE}"}
+    reader = origin | {"Authorization": f"Bearer {tokens.create('Phone', 'read').text}"}
+    writer = origin | {"Authorization": f"Bearer {tokens.create('Tablet', 'read and answer').text}"}
+    denied = pin_pack(artifact_browser, headers=reader)
+    assert denied.status_code == 403
+    assert denied.json()["detail"] == "This token can only read."
+    assert "pinned" not in json.loads((folder / "index.json").read_bytes())
+    assert pin_pack(artifact_browser, headers=writer).status_code == 204
+    assert json.loads((folder / "index.json").read_bytes())["pinned"] is True
 
 
 def test_the_pin_route_takes_exactly_one_place_and_state(artifact_browser: ArtifactBrowser) -> None:
@@ -2145,7 +2159,7 @@ def test_dashboard_answer_follows_the_question_and_first_reply(tmp_path: Path, c
     assert post.letters.waiting(reader) == []
 
 
-@pytest.mark.parametrize("route", ["/dashboard/answer", "/dashboard/keep"])
+@pytest.mark.parametrize("route", ["/dashboard/answer", "/dashboard/keep", "/dashboard/pin", "/dashboard/letter/change"])
 @pytest.mark.parametrize(("revoke", "status_code"), [(False, 403), (True, 401)])
 def test_outside_write_checks_the_token_again_after_the_body(tmp_path: Path, client: TestClient, app: FastAPI, revoke: bool, status_code: int, route: str) -> None:
     launch = caller(tmp_path, mailbox(tmp_path, "shop", guardian="river"), guardian="river")
@@ -2156,9 +2170,18 @@ def test_outside_write_checks_the_token_again_after_the_body(tmp_path: Path, cli
     [need] = answer_view(client, view)["data"]["needs"]
     post: PostServices = app.state.mail
     reader = Reader("river", launch.session_id, launch.conversation_id)
-    if route == "/dashboard/keep":
+    packs = _packs.guardian_packs(tmp_path, "river")
+    if route in {"/dashboard/keep", "/dashboard/letter/change"}:
         identifier = letter_with_file(post, reader, Mailbox(guardian="river"), "notes.txt", b"notes")
         fields = {"id": identifier}
+        if route.endswith("/change"):
+            letter = post.inbox.current(identifier)
+            assert letter is not None
+            fields |= {"action": "delete", "revision": letter.revision}
+    elif route == "/dashboard/pin":
+        packs.create(title="Notes")
+        [pack_id] = packs.ids()
+        fields = {"place": f"guardian:river/artifacts/{pack_id}", "pinned": True}
     else:
         fields = {"need": need["id"], "answer": 0, "confirmed": need["confirmed"]}
     changed = False
@@ -2182,6 +2205,15 @@ def test_outside_write_checks_the_token_again_after_the_body(tmp_path: Path, cli
     assert (reply.status_code, reply.json()["code"]) == (status_code, {401: "unauthorized", 403: "forbidden"}[status_code])
     if route == "/dashboard/keep":
         assert not _packs.guardian_packs(tmp_path, "river").ids()
+    elif route == "/dashboard/pin":
+        [pack_id] = packs.ids()
+        saved = packs.find(pack_id)
+        assert saved is not None
+        assert saved.get("pinned") is not True
+    elif route.endswith("/change"):
+        unchanged = post.inbox.current(str(fields["id"]))
+        assert unchanged is not None
+        assert unchanged.revision == fields["revision"]
     else:
         assert post.letters.waiting(reader) == []
 
@@ -2256,6 +2288,7 @@ def test_dashboard_token_reads_waiting_and_finished_letters_and_files(tmp_path: 
     assert [row["id"] for row in shelf["rows"]] == [f"letter:{attention.letter_id}", f"letter:{newer_upload.letter_id}", f"letter:{waiting}", f"letter:{finished}"]
     assert [(item["id"], item["count"]) for item in shelf["filters"]] == [("all", 4), ("needs", 1), ("work", 2), ("done", 1)]
     assert shelf["rows"][0]["subtitle"] == "keeper → missing · shop"
+    envelope = post.inbox.letter(waiting).envelope
     assert shelf["rows"][2] == {
         "id": f"letter:{waiting}",
         "title": "Fixture letter",
@@ -2265,8 +2298,11 @@ def test_dashboard_token_reads_waiting_and_finished_letters_and_files(tmp_path: 
         "value": "Waiting",
         "tally": "3 files",
         "received": shelf["rows"][2]["received"],
+        "revision": envelope.revision,
+        "state": "new",
+        "guardian": "keeper",
     }
-    received = datetime.fromtimestamp(post.inbox.letter(waiting).envelope.saved_at, UTC).astimezone()
+    received = datetime.fromtimestamp(envelope.saved_at, UTC).astimezone()
     assert shelf["rows"][2]["received"] == f"{received:%a} {received.day} {received:%b}, {received:%H:%M}"
 
     whole = client.get("/dashboard/letter", params={"id": waiting}, headers=outside).json()
@@ -2307,6 +2343,62 @@ def test_dashboard_token_reads_waiting_and_finished_letters_and_files(tmp_path: 
     assert post.inbox.change(InboxSelection(letter_id=waiting, revision=row.revision), "delete")
     assert read_file(page["address"], download="true").status_code == 404
     assert client.get("/dashboard/letter", params={"id": waiting}, headers=outside).status_code == 404
+
+
+@pytest.mark.parametrize("letter_state", ["needs", "waiting", "taken", "done"])
+@pytest.mark.parametrize("action", ["give", "put_back", "delete"])
+def test_dashboard_changes_a_letter_at_its_shown_revision(tmp_path: Path, app: FastAPI, client: TestClient, state: ServiceState, letter_state: str, action: str) -> None:
+    project = mailbox(tmp_path, "shop")
+    keeper = caller(tmp_path, project, open_chat=True)
+    caller(tmp_path, mailbox(tmp_path, "studio", guardian="stone"), guardian="stone")
+    post: PostServices = app.state.mail
+    reader = Reader("keeper", keeper.session_id, keeper.conversation_id)
+    destination = Mailbox(guardian="missing" if letter_state == "needs" else "keeper")
+    identifier = letter_with_file(post, reader, destination, "notes.txt", b"notes")
+    if letter_state in {"taken", "done"}:
+        post.letters.take(reader, identifier)
+    if letter_state == "done":
+        post.letters.finish(reader, identifier)
+
+    local = {"Authorization": f"Bearer {browser_view_key(client, {'Authorization': state.authorization})}"}
+    [row] = client.get("/dashboard/view", params={"place": "letters"}, headers=local).json()["display"]["letters"]["rows"]
+    body = {"id": identifier, "revision": row["revision"], "action": action}
+    if action == "give":
+        body["guardian"] = "stone"
+    tokens = TokenStore(tmp_path)
+    read = {"Host": OUTSIDE, "Origin": f"https://{OUTSIDE}", "Authorization": f"Bearer {tokens.create('Tablet', 'read').text}"}
+    write = read | {"Authorization": f"Bearer {tokens.create('Phone', 'read and answer').text}"}
+    route = "/dashboard/letter/change"
+    denied = client.post(route, json=body, headers=read)
+    assert denied.status_code == 403
+    assert denied.json()["detail"] == "This token can only read."
+    assert client.post(route, json=body, headers=write | {"Origin": "https://foreign.example"}).status_code == 403
+    assert client.post(route, content=b" " * (64 * 1024 + 1), headers=write).status_code == 413
+
+    reply = client.post(route, json=body, headers=local | {"Origin": f"http://{state.address}"} if action == "put_back" else write)
+    if (action == "give" and letter_state == "done") or (action == "put_back" and letter_state != "taken"):
+        assert reply.status_code == 409
+        unchanged = post.inbox.current(identifier)
+        assert unchanged is not None
+        assert unchanged.revision == row["revision"]
+        return
+    assert reply.status_code == 200
+    assert reply.json()["detail"] == {"give": "Given to Stone", "put_back": "Put back", "delete": "Deleted"}[action]
+    repeated = client.post(route, json=body, headers=write)
+    current = post.inbox.current(identifier)
+    if action == "delete":
+        assert current is None
+        assert repeated.status_code == 404
+        assert repeated.json()["detail"] == "This letter is already deleted."
+        assert client.get("/dashboard/file", params={"place": f"letters/{identifier}/file"}, headers=local).status_code == 404
+    else:
+        assert current is not None
+        assert current.state == "new"
+        assert current.destination.guardian == ("stone" if action == "give" else "keeper")
+        assert reply.headers["Legion-Letter-Revision"] == current.revision
+        assert repeated.headers["Legion-Letter-Revision"] == current.revision
+        assert repeated.status_code == 409
+        assert repeated.json()["detail"] == f"This letter is waiting for {'Stone' if action == 'give' else 'Keeper'}. Nothing was changed."
 
 
 def test_dashboard_boxes_channel_html_without_scripts(tmp_path: Path, app: FastAPI, client: TestClient, state: ServiceState) -> None:

@@ -25,7 +25,7 @@ const [, , , input, output] = browser.stdio;
 input.on("error", () => {});
 const exited = once(browser, "exit").catch(error => { console.error(error.message); });
 const replies = messages(output);
-let id = 0, body, pointer, timedOut = false;
+let id = 0, body, pointer, enter, timedOut = false;
 
 async function receive(match) {
   for (;;) {
@@ -37,6 +37,7 @@ async function receive(match) {
     if (message.method === "Runtime.bindingCalled" && message.params.name === "pressDashboardRow") {
       pointer = JSON.parse(message.params.payload);
     }
+    if (message.method === "Runtime.bindingCalled" && message.params.name === "pressDashboardEnter") enter = true;
     if (message.method === "Runtime.exceptionThrown") {
       const {exception, text} = message.params.exceptionDetails;
       throw Error("The page failed: " + (exception?.description ?? text));
@@ -63,6 +64,7 @@ try {
   await send("Runtime.enable", {}, sessionId);
   await send("Runtime.addBinding", {name:"reportDashboardResult"}, sessionId);
   await send("Runtime.addBinding", {name:"pressDashboardRow"}, sessionId);
+  await send("Runtime.addBinding", {name:"pressDashboardEnter"}, sessionId);
   // Observe the fixture result before navigation so even a synchronous failure is reported.
   await send("Page.addScriptToEvaluateOnNewDocument", {source:`
     (() => {
@@ -76,12 +78,24 @@ try {
   `}, sessionId);
   const {errorText} = await send("Page.navigate", {url:page}, sessionId);
   if (errorText) throw Error(errorText);
-  if (body === undefined && !pointer) await receive(() => body !== undefined || pointer);
-  if (pointer) {
-    await send("Input.dispatchMouseEvent", {...pointer, type:"mouseMoved"}, sessionId);
-    await send("Input.dispatchMouseEvent", {...pointer, type:"mousePressed", button:"left", buttons:1, clickCount:1}, sessionId);
+  while (body === undefined) {
+    if (!pointer && !enter) await receive(() => body !== undefined || pointer || enter);
+    if (pointer) {
+      const point = pointer;
+      pointer = undefined;
+      await send("Input.dispatchMouseEvent", {...point, type:"mouseMoved"}, sessionId);
+      await send("Input.dispatchMouseEvent", {...point, type:"mousePressed", button:"left", buttons:1, clickCount:1}, sessionId);
+    }
+    if (enter) {
+      enter = false;
+      const key = {key:"Enter", code:"Enter", windowsVirtualKeyCode:13};
+      for (let press = 0; press < 2; press++) {
+        await send("Input.dispatchKeyEvent", {...key, type:"keyDown", text:"\r"}, sessionId);
+        await send("Input.dispatchKeyEvent", {...key, type:"keyUp"}, sessionId);
+      }
+      await send("Runtime.evaluate", {expression:"window.finishDashboardEnter()"}, sessionId);
+    }
   }
-  if (body === undefined) await receive(() => body !== undefined);
   console.log(body);
 } finally {
   clearTimeout(deadline);
