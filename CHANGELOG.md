@@ -1,5 +1,34 @@
 # Changelog
 
+## [0.61.0](https://github.com/BlackGad/ps-legion-marketplace/compare/v0.60.0...v0.61.0) (2027-01-02)
+
+
+### Features
+
+* **dashboard:** keep only the dashboard in the browser ([#729](https://github.com/BlackGad/ps-legion-marketplace/issues/729)) ([30d43b5](https://github.com/BlackGad/ps-legion-marketplace/commit/30d43b5e4b706a4b50b6ce667bce8a9ff0fabfe3))
+* **dashboard:** open every letter with its files ([#731](https://github.com/BlackGad/ps-legion-marketplace/issues/731)) ([a2a97ff](https://github.com/BlackGad/ps-legion-marketplace/commit/a2a97ff322c22044c208fc94d47c34e886564216))
+* **dashboard:** save a letter's files as an artifact ([#734](https://github.com/BlackGad/ps-legion-marketplace/issues/734)) ([00becd0](https://github.com/BlackGad/ps-legion-marketplace/commit/00becd0eeffadb32b695767cd4664263b5f4841c))
+* **dispatch:** remind a Guardian to link its work ([#733](https://github.com/BlackGad/ps-legion-marketplace/issues/733)) ([89a7f34](https://github.com/BlackGad/ps-legion-marketplace/commit/89a7f344c37b1ceea42c0ef92e1e58c6ddf6e505))
+* run Antigravity CLI as a local member ([#346](https://github.com/BlackGad/ps-legion-marketplace/issues/346)) ([f6c77e1](https://github.com/BlackGad/ps-legion-marketplace/commit/f6c77e1c0d8463a8751928a2d32455a275c47e5a))
+
+
+### Fixes
+
+* **dashboard:** keep a Guardian under its project ([#732](https://github.com/BlackGad/ps-legion-marketplace/issues/732)) ([458d466](https://github.com/BlackGad/ps-legion-marketplace/commit/458d466ea7172d8a373676513ea4061a8a53197c))
+* **dashboard:** keep a Guardian's row readable under the pointer ([#728](https://github.com/BlackGad/ps-legion-marketplace/issues/728)) ([d7b0256](https://github.com/BlackGad/ps-legion-marketplace/commit/d7b0256986cfb214571fcace8aa1405fc519c5c0))
+* **dispatch:** name the file that shows refused actions ([#727](https://github.com/BlackGad/ps-legion-marketplace/issues/727)) ([2ba3195](https://github.com/BlackGad/ps-legion-marketplace/commit/2ba3195ab4f357c4c9f19dbaffff3b8693f220b8))
+
+
+### Documentation
+
+* **design:** let each tool declare what Legion reacts to ([#736](https://github.com/BlackGad/ps-legion-marketplace/issues/736)) ([8447f6a](https://github.com/BlackGad/ps-legion-marketplace/commit/8447f6ac8bba9097aabfcac3c1c76cdbabf2e4c1))
+* explain Legion with pictures of the dashboard ([#730](https://github.com/BlackGad/ps-legion-marketplace/issues/730)) ([67cb540](https://github.com/BlackGad/ps-legion-marketplace/commit/67cb540401f5104067ba46f24f3a89695c39658f))
+
+
+### Tests
+
+* **dashboard:** prepare a letter's project the way a Guardian records it ([#747](https://github.com/BlackGad/ps-legion-marketplace/issues/747)) ([0125e03](https://github.com/BlackGad/ps-legion-marketplace/commit/0125e030e380a7383389e4ee280fbb626062b9c1))
+
 ## [0.60.0](https://github.com/BlackGad/ps-legion-marketplace/compare/v0.59.0...v0.60.0) (2027-01-02)
 
 
