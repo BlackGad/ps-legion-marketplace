@@ -34,7 +34,7 @@ Sign-out, the skill's sign-in steps, notices and the sign are planned.
 
 ## Own folder, shared sign-in
 
-Legion supports account folders given by an argument. Antigravity still uses its fixed profile until the skill declares the option. The one-account rule and its choices are **built**.
+Legion supports account folders given by an argument. Antigravity still uses its fixed profile until the skill declares the option. The one-account rule and its choices are **built** in the add command and in Status → **+ Add an account**.
 
 ```mermaid
 flowchart LR

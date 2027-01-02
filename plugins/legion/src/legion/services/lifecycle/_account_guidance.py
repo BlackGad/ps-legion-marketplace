@@ -12,40 +12,76 @@ PREREQUISITE_NAMES = {"winget": "Windows Package Manager (WinGet)", "brew": "Hom
 
 
 @dataclass(frozen=True)
+class ToolAvailability:
+    tool: ToolDescriptor
+    state: str
+    existing_account: str = ""
+
+    def cells(self) -> list[str]:
+        return [self.tool.id, self.tool.title, self.state]
+
+
+@dataclass(frozen=True)
 class AccountGuidance:
     heading: str
     intro: str
-    tools: list[list[str]]
+    tools: list[ToolAvailability]
     instructions: list[str]
 
 
-def shared_signin_guidance(tool: ToolDescriptor, account: str, legion: str, *, alias: str | None = None) -> list[str]:
+@dataclass(frozen=True)
+class SigninChoice:
+    label: str
+    details: list[str]
+    command: str = ""
+    signin_account: str = ""
+
+
+@dataclass(frozen=True)
+class SharedSignin:
+    heading: str
+    choices: list[SigninChoice]
+    footer: str = ""
+
+
+def shared_signin_choices(tool: ToolDescriptor, account: str, legion: str, *, alias: str | None = None) -> SharedSignin:
     place = f"SSH worker {alias}" if alias else "this computer"
     where = " on the worker" if alias else ""
-    lines = [
-        f"{tool.title} keeps one sign-in for {place}, so {account} is the only account here. Nothing was changed.",
-        "What you can do:",
-        f"  Sign in to {account} with another account",
-        f"    Sign out inside {tool.title}{where} first.",
-    ]
+    details = [f"Sign out inside {tool.title}{where} first."]
     if tool.shared_signin_hint:
-        lines.append(f"    {tool.shared_signin_hint}")
+        details.append(tool.shared_signin_hint)
     owner = "for that SSH user" if alias else f"also in your own {tool.title}"
-    lines.extend([f"    The next sign-in replaces the one in use, {owner}.", f"    {legion} account signin {account}", f"  Keep {account} as it is", "    You need to do nothing."])
-    container = placement_refusal(tool, "container") is None
-    ssh = placement_refusal(tool, "ssh") is None
-    if container:
-        lines.extend(["  Add a second account in a container", "    Both work at the same time.", f"    {legion} account add {tool.id} --container default"])
-    if ssh:
-        lines.extend(
-            [
-                "  Add a second account on another computer (SSH)",
-                "    Both work at the same time. Replace ssh-alias with the SSH alias for the other login.",
-                f"    {legion} account add {tool.id} --remote ssh-alias",
-            ]
+    details.append(f"The next sign-in replaces the one in use, {owner}.")
+    choices = [
+        SigninChoice(f"Sign in to {account} with another account", details, f"{legion} account signin {account}", account),
+        SigninChoice(f"Keep {account} as it is", ["You need to do nothing."]),
+    ]
+    if placement_refusal(tool, "container") is None:
+        choices.append(SigninChoice("Add a second account in a container", ["Both work at the same time."], f"{legion} account add {tool.id} --container default"))
+    if placement_refusal(tool, "ssh") is None:
+        choices.append(
+            SigninChoice(
+                "Add a second account on another computer (SSH)",
+                ["Both work at the same time. Replace ssh-alias with the SSH alias for the other login."],
+                f"{legion} account add {tool.id} --remote ssh-alias",
+            )
         )
-    if not container and not ssh:
-        lines.append("Two accounts at the same time are not possible yet.")
+    return SharedSignin(
+        f"{tool.title} keeps one sign-in for {place}, so {account} is the only account here.",
+        choices,
+        "Two accounts at the same time are not possible yet." if len(choices) == 2 else "",
+    )
+
+
+def shared_signin_guidance(tool: ToolDescriptor, account: str, legion: str, *, alias: str | None = None) -> list[str]:
+    guidance = shared_signin_choices(tool, account, legion, alias=alias)
+    lines = [f"{guidance.heading} Nothing was changed.", "What you can do:"]
+    for choice in guidance.choices:
+        lines.extend([f"  {choice.label}", *(f"    {line}" for line in choice.details)])
+        if choice.command:
+            lines.append(f"    {choice.command}")
+    if guidance.footer:
+        lines.append(guidance.footer)
     return lines
 
 
@@ -88,10 +124,10 @@ def account_setup_guidance(
     best_rank = 2
     for tool in tools:
         if settings is not None and (account := shared_signin_account(settings, tool, resolve_worker(settings, None))) is not None:
-            rows.append([tool.id, tool.title, f"Already added as {account.id}"])
+            rows.append(ToolAvailability(tool, f"Already added as {account.id}", account.id))
             continue
         description, rank = _tool_availability(tool, platform, rejected=tool.id in rejected_tools)
-        rows.append([tool.id, tool.title, description])
+        rows.append(ToolAvailability(tool, description))
         if rank < best_rank and tool.can_lead("local"):
             example, best_rank = tool.id, rank
     instructions = [f"{legion} account add <tool> <name>"]
@@ -110,6 +146,6 @@ def account_guidance(tools: list[ToolDescriptor], *, rejected_tools: set[str] | 
     guidance = account_setup_guidance(tools, rejected_tools=rejected_tools, legion=legion, adding_local=bool(settings and settings.agents), settings=settings)
     lines = [guidance.heading, f"  {guidance.intro}", ""]
     if guidance.tools:
-        lines.extend("  " + line for line in list_lines("Tools you can use", guidance.tools))
+        lines.extend("  " + line for line in list_lines("Tools you can use", [row.cells() for row in guidance.tools]))
     lines.extend(["", *(f"  {line}" if line else "" for line in guidance.instructions)])
     return lines

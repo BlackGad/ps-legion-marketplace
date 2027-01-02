@@ -770,7 +770,7 @@ def test_start_page_opens_status(monkeypatch: pytest.MonkeyPatch, tmp_path: Path
             try:
                 eventually(lambda: "❯ + New session" in screen.getvalue(), "start page", timeout=5)
                 pipe.send_text("\x1b[B" * 6 + "\r")
-                eventually(lambda: "Next: add your first account" in "\n".join(shown(screen.getvalue(), 100, 30)), "finished report", timeout=5)
+                eventually(lambda: "+ Add an account" in "\n".join(shown(screen.getvalue(), 100, 30)), "finished report", timeout=5)
             finally:
                 pipe.send_text("\x1b\x1b\r")
 

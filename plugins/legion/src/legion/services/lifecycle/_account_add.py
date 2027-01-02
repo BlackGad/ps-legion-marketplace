@@ -1,6 +1,7 @@
 # Add an account on this machine, in a container or on an SSH worker.
 
 import re
+from collections.abc import Callable
 from functools import partial
 from pathlib import Path
 
@@ -52,7 +53,18 @@ def _ssh_target(home: Path, settings: PersonalisationSettings, tool: ToolDescrip
         return None
 
 
-def add_account(home: Path, tool_id: str, account: str | None, worker: str, *, yes: bool, source: str | None, legion: str = "legion", approval: str | None = None) -> int:
+def add_account(
+    home: Path,
+    tool_id: str,
+    account: str | None,
+    worker: str,
+    *,
+    yes: bool,
+    source: str | None,
+    legion: str = "legion",
+    approval: str | None = None,
+    on_added: Callable[[str], None] | None = None,
+) -> int:
     errors = (*INSTALL_ERRORS, WorkerError, DispatchError, ValueError)
     destination, alias = parse_worker(worker)
     flags = ""
@@ -95,7 +107,8 @@ def add_account(home: Path, tool_id: str, account: str | None, worker: str, *, y
             AccountProfilePlanner(changes, home, settings, tool, agent).add_steps(source)
             changes.summary = "\n" + "\n".join(sign_in_lines(legion, account))
             add_notes_step(changes, home)
-            code = decision.apply(changes, add_command(account), binding, errors=errors)
+            added = partial(on_added, account) if on_added is not None and _accounts.find_agent(settings, account) is None else None
+            code = decision.apply(changes, add_command(account), binding, errors=errors, on_applied=added)
     except _accounts.OccupiedContainerFolderError as error:
         click.echo(f"{error_line(str(error))} Retry: {add_command(None)}", err=True)
         return 1

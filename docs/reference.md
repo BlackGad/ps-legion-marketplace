@@ -204,6 +204,8 @@ Approve the setup, then run the command under `Next: sign in to your account`. A
 
 ### Choose the account and sign in
 
+In the Legion menu, open **Status → + Add an account** to choose a tool and name a local account. Review and approve the add plan. Legion opens sign-in and returns you to Status. For a tool that shares one sign-in and already has an account here, the tool row opens the choices for that account.
+
 From any directory, use `legion account add <tool> [<id>] [--remote <alias>] [--container <name>]`. Omit both placement flags for local, use `--container default` or `--container <name>` for a container, or use `--remote <alias>` for SSH. A local plan includes the installer command if the CLI is missing and its skill has a recipe for this system. Approve the plan to install the CLI and continue adding the account. If the system has no recipe, follow the manual installation guidance and retry. See [member placement](#member-placement).
 
 1. Review the selected ID. For tools with dedicated profiles, adding the same tool again without an explicit ID creates another account. For SSH, Legion verifies the ID at both ends and checks the stock tool on the worker's PATH after Legion prepends its executable folder and `~/.local/bin`. Supply an existing ID to adopt a matching account.

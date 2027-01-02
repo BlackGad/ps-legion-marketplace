@@ -177,6 +177,8 @@ What an account is, where it can run, who signs in and how one is chosen are in 
 
 Use `legion account add <tool> [<id>]` with `--remote <alias>` or `--container <name>` to set placement. Local account add uses the shared CLI install step when the executable is missing and the descriptor supplies a recipe for the system, even for a tool without a Legion plugin. `legion account signin <id>` routes through the saved account binding. The reserved name `default` stores `container`. A named environment stores `container:<name>` and uses the same dedicated-profile rules. SSH aliases and enrollment identities apply only to SSH bindings.
 
+The Status page uses the same tool availability, shared-sign-in choices, add plan and sign-in command as the CLI. After a new local account is recorded, the page runs sign-in and reads Status again.
+
 Account add, settings and environment commands share the lowercase name rule and reject Windows device names on every host. The settings schema requires the canonical `container` selector for the packaged default.
 
 A [fixed profile](docs/design/tools.md#one-fixed-profile) uses the operating system login. This member runs without a plugin. Dispatch passes the packaged skill folders and status reports the package version. A tool that declares `sharedSignin` permits one subscription account on this computer and one per enrolled SSH user, with container accounts excluded. Account add offers choices before setup, and settings reference validation lists all conflicting accounts in each place with removal commands. Removing an account can save an intermediate repair. Only settings that pass the reference check become the last good copy.

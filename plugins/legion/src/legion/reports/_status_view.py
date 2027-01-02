@@ -208,7 +208,7 @@ def _setup(report: StatusReport, legion: str) -> list[Piece]:
         guidance = account_setup_guidance(tools, legion=legion, adding_local=bool(report.accounts))
         pieces: list[Piece] = [Section(guidance.heading), Lines([guidance.intro])]
         if guidance.tools:
-            pieces.extend([Section("Tools you can use"), ListPiece(["Tool", "Name", "Availability"], [[Cell(value) for value in row] for row in guidance.tools])])
+            pieces.extend([Section("Tools you can use"), ListPiece(["Tool", "Name", "Availability"], [[Cell(value) for value in row.cells()] for row in guidance.tools])])
         return [*pieces, Lines(guidance.instructions)]
     lines = []
     if not any(account.login_file_present for account in eligible):

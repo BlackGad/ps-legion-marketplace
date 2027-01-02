@@ -4,6 +4,7 @@ from functools import partial
 
 import click
 
+from legion.cli._add_account_page import AddAccountPage
 from legion.cli._new_session_page import NewSessionPage
 from legion.cli._page_actions import repair_row
 from legion.cli._page_builders import open_channels
@@ -56,10 +57,13 @@ class StatusPage:
                 rows.append(Action(identity, label, partial(self._apply, identity, issue, report.legion.version) if issue else None, [*cells, hint], enter=enter))
             columns = [*group.columns, ""] if group.columns else []
             groups.append(ActionGroup(rows, group.title, columns=columns, empty=group.empty, compact_columns=[0, len(columns) - 2, len(columns) - 1] if columns else []))
-        if report.show_setup and not report.accounts:
-            guide = Cell(f"Run {self.report.command} account add to see the tools.", role="side")
-            groups.append(ActionGroup([Action("first-account-help", guide, None)], "Next: add your first account"))
+            if group.title == "Accounts":
+                groups.append(ActionGroup([Action("add-account", Cell("Add an account", mark="add", role="add"), self._add_account, enter="Open")]))
         return Page(View([Section(status_title(report))]), groups, color=self.color)
+
+    def _add_account(self) -> str:
+        AddAccountPage(self.report.stores.home, self.report.command, self.run, color=self.color).show()
+        return "add-account"
 
     def _apply(self, identity: str, issue: Issue, version: str | None) -> str:
         if issue.code == IssueCode.GUARDIAN_NEEDS_DUTY:

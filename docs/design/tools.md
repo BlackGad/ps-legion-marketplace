@@ -429,6 +429,8 @@ confirm a sign-in yields the last result.
 
 ### What the owner can do
 
+The add menu keeps an invalid name in the field and suggests a valid spelling.
+
 **Not built.** A message that stops the owner names the next
 choices under `What you can do:`, each with a command to copy, or as rows in
 the menu. `Error:` stands only where something went wrong.
@@ -473,7 +475,7 @@ These use it:
   while references are still invalid. Only valid settings become the last good copy.
 - The list of tools in `legion account add` says `Already added as <account>`
   in place of the install state. The Legion [menu](console.md#interactive-pages)
-  will reuse those choices when it offers account add.
+  uses the same list and opens the choices for an account already added.
 
 Asking for a second account is a choice and not an error. The add changes
 nothing, ends with exit 1 and prints no `Error:`. It says why there is one
@@ -494,8 +496,9 @@ Two accounts at the same time are not possible yet.
 If the skill declares `sharedSigninHint`, Legion prints it after the manual
 sign-out line. It can explain the steps and name other programs that share
 the sign-in. The planned `--switch` command will replace the manual sign-out instruction
-for tools that declare `signoutArgs`. In the planned menu the same choices
-are rows. The last line stands only while the
+for tools that declare `signoutArgs`. In the menu the same choices
+are rows. The sign-in choice shows the manual sign-out steps before opening
+sign-in. The last line stands only while the
 skill's member capabilities declare no other place. Otherwise there is one
 more choice for each place, with its command: `Add a second account in a
 container` or `Add a second account on another computer (SSH)`, and `Both
@@ -755,6 +758,8 @@ Shared checklist:
   one computer and compare the accounts. If the second sign-in changes the
   first, set `sharedSignin` to `true`. Look at the system's own store
   too: an empty folder that is already signed in shares the sign-in.
+  Check that Status → **+ Add an account** shows the existing account and
+  offers the same choices as the command.
 - [ ] **Changing the account** *(optional)*. **Not built.** If the tool has a
   command to sign out, set `signoutArgs`. See [the capabilities](#capabilities-and-what-legion-does).
 - [ ] **Sign-in.** Set `signinArgs` and `loginFiles`. Leave `loginFiles`

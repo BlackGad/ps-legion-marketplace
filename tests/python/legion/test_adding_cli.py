@@ -36,6 +36,8 @@ from launch_fakes import (
 from legion.cli import main
 from legion.cli._finished_letters_option import FinishedLettersOption
 from legion.cli._options_page import OptionsPage
+from legion.cli._page_builders import _open_status
+from legion.reports._status import StatusReport
 from legion.reports._limits_view import browser_limits, limits_view
 from legion.console import Renderer
 from legion.core import (
@@ -111,10 +113,24 @@ from legion.services.lifecycle import _targets
 from legion.services.lifecycle._knowledge import KnowledgePlanner
 from legion.services.status._accounts import account_status
 from legion.services.status._checks import Checks
+from legion.services.status._models import (
+    AccountStatus,
+    KnowledgeStatus,
+    LegionStatus,
+    ServiceStatus,
+    StatusReport as StatusData,
+)
 from legion.services.stores import Stores
 from legion.services.workers import _container, _remote
 from ssh_fake import seed_worker_identity
 from strategy_fixtures import write_orchestrated_scaffold
+from test_channel_pages import (
+    DOWN,
+    ENTER,
+    ESC,
+    Screen,
+    drive,
+)
 
 generator = test_tools_index.generator
 code_repo_template = test_repository.code_repo_template
@@ -1081,6 +1097,73 @@ def shared_signin_tool(packaged_fixture: Path, monkeypatch: pytest.MonkeyPatch) 
     descriptor.write_text(json.dumps(data), encoding="utf-8")
     monkeypatch.setattr(_validate, "PLUGIN_ROOT", plugin)
     return descriptor
+
+
+@pytest.mark.parametrize("answer", ["y", "n", "keep", "another"])
+def test_status_add_account(shared_signin_tool: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], answer: str) -> None:
+    data = json.loads(shared_signin_tool.read_bytes())
+    del data["configEnv"], data["plugin"]
+    data.update(configArgument="--profile={folder}", signinArgs=["login"])
+    shared_signin_tool.write_text(json.dumps(data), encoding="utf-8")
+    monkeypatch.setattr(_plugin, "PLUGIN_ROOT", shared_signin_tool.parents[2])
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    write_shim(bin_dir, "quill", tmp_path / "unused.py")
+    monkeypatch.setenv("PATH", str(bin_dir))
+    if answer in ("keep", "another"):
+        write_settings(tmp_path, Agent.model_validate({"id": "quill-home", "tool": "quill", "configDir": str(tmp_path / "profile")}))
+    signed_in = []
+
+    def sign_in(agent: Agent, args: list[str], home: Path) -> _launch.LaunchResult:
+        assert (args, home) == (["login"], tmp_path)
+        signed_in.append(agent.id)
+        return _launch.LaunchResult(0, None, "fixture")
+
+    def status(*_args: object, **_kwargs: object) -> StatusData:
+        agents = _settings_io.load_or_empty(tmp_path).agents
+        legion = LegionStatus(version=None, service=ServiceStatus(), post="unknown", knowledge=KnowledgeStatus(state="unknown"), folder=str(tmp_path))
+        return StatusData(legion=legion, accounts=[AccountStatus(id=agent.id, tool=agent.tool) for agent in agents], workers=[], issues=[])
+
+    monkeypatch.setattr(_launch, "run_account_result", sign_in)
+    monkeypatch.setattr("legion.services.status.status", status)
+    monkeypatch.setattr(_tool_install, "load_tools", lambda: [get_tool("quill")])
+
+    def press(screen: Screen) -> None:
+        screen.see("+ Add an account")
+        screen.step(ENTER, "Choose a tool.")
+        if answer in ("keep", "another"):
+            screen.see("Already added as quill-home")
+            screen.step(ENTER, "Keep quill-home as it is")
+            if answer == "keep":
+                screen.step(DOWN + ENTER, "Choose a tool.")
+                screen.step(ESC, "+ Add an account")
+            else:
+                screen.step(ENTER, "Sign out inside Quill first.")
+                screen.step(ENTER, "+ Add an account")
+        else:
+            screen.see("Found on this computer")
+            screen.step(ENTER, "Name of the account.")
+            if answer == "y":
+                screen.step("\x15My Account" + ENTER, "“My Account” cannot be a name.")
+                screen.step("\x15quill-work", "work")
+            screen.step(ENTER, "+ Add an account")
+            if answer == "y":
+                screen.see("quill-work")
+        screen.press(ESC)
+
+    def open_status() -> None:
+        monkeypatch.setattr(sys, "stdin", StringIO(answer + "\n"))
+        _open_status(tmp_path, StatusReport(Stores(tmp_path)), False)
+
+    drive(monkeypatch, tmp_path, press, size=[48, 25], open_page=open_status)
+    registered = {"y": ["quill-work"], "n": [], "keep": ["quill-home"], "another": ["quill-home"]}
+    assert [agent.id for agent in _settings_io.load_or_empty(tmp_path).agents] == registered[answer]
+    assert signed_in == (registered[answer] if answer in ("y", "another") else [])
+    output = capsys.readouterr().out
+    if answer in ("y", "n"):
+        assert output.index("Add plan:") < output.index("Apply? [y/N]")
+    if answer == "n":
+        assert "Nothing changed." in output
 
 
 @pytest.mark.parametrize("template", ["--profile=default", "--profile={folder}/{folder}", "--profile={folder}"])
