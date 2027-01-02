@@ -18,6 +18,7 @@ from legion.services.post._mailbox import Mailbox
 from legion.services.post._manifest import Manifest, first_line_preview
 from legion.services.post._menu_choice import MenuChoice
 from legion.services.post._owner_emoji import OwnerEmoji
+from legion.services.post._part import flat_name
 from legion.services.post._pack_files import PackFiles
 from legion.services.post._program_keys import ProgramGrant, ProgramKeys
 from legion.services.post._queue import carries
@@ -72,6 +73,12 @@ class ChannelMailbox:
 
     @contextmanager
     def bring(self, source: ChannelSource, message: OutsideMessage, manifest: Manifest) -> Iterator[Submission[OutsideReceipt]]:
+        if any("/" in part.display_name for part in manifest.parts):
+            manifest = manifest.model_copy(
+                update={
+                    "parts": [part.model_copy(update={"display_name": flat_name(part.display_name)}) for part in manifest.parts],
+                }
+            )
         intake = self._inspect(source, message, manifest)
         if isinstance(intake, OutsideReceipt):
             yield Submission(Upload(None, manifest), receipt=intake)

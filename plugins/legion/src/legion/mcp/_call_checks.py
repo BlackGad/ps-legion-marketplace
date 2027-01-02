@@ -44,9 +44,9 @@ _ACTION_ARGUMENTS: dict[str, dict[str, tuple[set[str], set[str]]]] = {  # Requir
         "topics": (set(), {"repo", "page", "tag"}),
     },
     "inbox_write": {
-        "send": (set(), {"guardian", "repo", "text", "files", "message_id"}),
-        "answer": ({"letter_id"}, {"text", "files", "message_id"}),
-        "tell_topics": ({"version"}, {"repo", "text_ids", "text", "files", "message_id"}),
+        "send": (set(), {"guardian", "repo", "text", "files", "artifact", "message_id"}),
+        "answer": ({"letter_id"}, {"text", "files", "artifact", "message_id"}),
+        "tell_topics": ({"version"}, {"repo", "text_ids", "text", "files", "artifact", "message_id"}),
         "take": ({"letter_id"}, set()),
         "done": ({"letter_id"}, {"note"}),
         "put_back": ({"letter_id", "taken_at"}, set()),

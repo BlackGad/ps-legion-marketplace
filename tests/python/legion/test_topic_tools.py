@@ -8,6 +8,7 @@ from threading import Event
 from typing import Any
 
 import pytest
+import httpx
 import test_post_door
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -111,6 +112,126 @@ def text_ids(listing: dict[str, Any], *wanted: str) -> list[str]:
 
 def names(receipt: dict[str, Any], field: str = "topics") -> list[str]:
     return [topic["name"] for topic in receipt[field]]
+
+
+@pytest.mark.parametrize("action", ["send", "answer"])
+def test_an_artifact_letter_keeps_its_files_and_folders(post: PostServices, session: Session, client: TestClient, monkeypatch: pytest.MonkeyPatch, action: str) -> None:
+    monkeypatch.chdir(session.launch.repo)
+    scope = "repo" if action == "send" else "guardian"
+    artifact = session.data("artifacts", action="create", scope=scope, title="Drawings")["pack"]["id"]
+    name = "drawings/phone/menu.txt"
+    session.data("artifacts", action="add_file", scope=scope, id=artifact, name=name, text="Sketch")
+    arguments = {"guardian": "keeper"}
+    if action == "answer":
+        reader = Reader("keeper", session.launch.session_id, session.launch.conversation_id)
+        with post.letters.upload(reader, Mailbox(guardian="keeper"), "question", Manifest(text="Please send the sketch")) as original:
+            pass
+        arguments = {"letter_id": original.letter_id}
+        session.data("inbox_write", action="take", **arguments)
+
+    sent = session.data("inbox_write", action=action, artifact=artifact, **arguments)["letter_id"]
+    session.data("artifacts", action="delete", scope=scope, id=artifact)
+    [part] = session.data("inbox", action="read", letter_id=sent)["manifest"]["parts"]
+    assert part["display_name"] == name
+    session.data("inbox", action="save", letter_id=sent, part_id=part["part_id"], path="saved.txt")
+    assert (session.launch.repo / "saved.txt").read_text(encoding="utf-8") == "Sketch"
+    view = {"Authorization": f"Bearer {test_post_door.browser_view_key(client)}"}
+    detail = client.get("/dashboard/letter", params={"id": sent}, headers=view)
+    [file] = detail.json()["files"]
+    assert file["name"] == name
+    assert client.get("/dashboard/file", params={"place": file["address"], "download": "true"}, headers=view).content == b"Sketch"
+    kept = session.data("artifacts", action="keep", scope="guardian", letter_id=sent)["pack"]
+    assert kept["title"] == "menu.txt"
+    assert kept["files"] == [{"name": name, "size": 6}, {"name": "letter.txt", "size": 0}]
+
+
+def test_empty_artifact_uses_the_existing_text_or_files_rule(session: Session) -> None:
+    artifact = session.data("artifacts", action="create", scope="guardian", title="Empty")["pack"]["id"]
+    refused = session.use("inbox_write", action="send", guardian="keeper", artifact=artifact)
+    assert refused.error is not None
+    assert "Post needs text or files" in refused.error["message"]
+    sent = session.data("inbox_write", action="send", guardian="keeper", artifact=artifact, text="Here is the news")["letter_id"]
+    assert session.data("inbox", action="read", letter_id=sent)["manifest"] == {"text": "Here is the news", "parts": []}
+
+
+def test_changed_artifact_file_leaves_no_letter(session: Session, app: FastAPI, state: ServiceState, monkeypatch: pytest.MonkeyPatch) -> None:
+    artifact = session.data("artifacts", action="create", scope="guardian", title="Changing")
+    identifier = artifact["pack"]["id"]
+    session.data("artifacts", action="add_file", scope="guardian", id=identifier, name="drawings/note.txt", text="Before")
+    source = session.home / ".legion/guardians/keeper/docs" / identifier / "drawings/note.txt"
+
+    def change(request: httpx.Request) -> None:
+        if request.url.path == "/post/letters" and request.method == "POST":
+            source.write_text("Edited", encoding="utf-8")
+
+    def connect(_timeout: int) -> TestClient:
+        client = TestClient(app, base_url=f"http://{state.address}")
+        client.event_hooks["request"].append(change)
+        return client
+
+    monkeypatch.setattr("legion.mcp._inbox_tools.post_http", connect)
+    refused = session.use("inbox_write", action="send", guardian="keeper", artifact=identifier)
+    assert refused.error is not None
+    assert "Attachment does not match its size or digest" in refused.error["message"]
+    assert session.data("inbox", action="waiting")["letters"] == []
+
+
+@pytest.mark.parametrize("action", ["tell_topics", "answer"])
+def test_a_topic_gets_the_last_part_of_an_artifact_file_name(post: PostServices, session: Session, action: str) -> None:
+    add_channel(post, "example")
+    set_test_topic(post, "example", Topic(id="news", name="News", purpose="talk", guardians=frozenset({"keeper"})))
+    establish(post, "example")
+    artifact = session.data("artifacts", action="create", scope="guardian", title="News")["pack"]["id"]
+    session.data("artifacts", action="add_file", scope="guardian", id=artifact, name="news/today.txt", text="Release")
+    if action == "answer":
+        original = TestChannel(post, "example").bring(OutsideMessage(id="question", writer="owner", place="paired", topic="news", written_at=post.topics.clock()))
+        assert original.letter_id is not None
+        session.data("inbox_write", action="take", letter_id=original.letter_id)
+        sent = session.data("inbox_write", action=action, letter_id=original.letter_id, artifact=artifact)
+    else:
+        listing = session.data("inbox", action="topics")
+        sent = session.data("inbox_write", action=action, version=listing["version"], artifact=artifact)
+    assert sent["status"] == "accepted"
+    [entry] = post.queue.ready("example")
+    [part] = post.delivery.manifest("example", entry.id).parts
+    assert part.display_name == "today.txt"
+    with post.delivery.attachment("example", entry.id, part.part_id).stream as stream:
+        assert stream.read() == b"Release"
+
+
+def test_artifact_lookup_and_mixed_attachments(post: PostServices, session: Session, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.chdir(session.launch.repo)
+    project = session.data("artifacts", action="create", title="Project notes")["pack"]["id"]
+    guardian = session.data("artifacts", action="create", scope="guardian", title="Guardian notes")["pack"]["id"]
+    session.data("artifacts", action="add_file", scope="guardian", id=guardian, name="personal.txt", text="Personal")
+    own_docs = session.home / ".legion/guardians/keeper/docs"
+    (own_docs / guardian).rename(own_docs / project)
+    for folder in ("a", "b"):
+        session.data("artifacts", action="add_file", id=project, name=f"{folder}/note.txt", text=folder)
+    (session.launch.repo / "note.txt").write_text("Loose", encoding="utf-8")
+
+    refused = session.use("inbox_write", action="send", guardian="keeper", artifact="20000101-000000-0000", text="News")
+    assert refused.error is not None
+    assert "No artifact has this ID. List the artifacts first." in refused.error["message"]
+    assert session.data("inbox", action="waiting")["letters"] == []
+    attachments = {"artifact": project, "files": ["note.txt"]}
+    sent = session.data("inbox_write", action="send", guardian="keeper", **attachments)
+    kept = session.data("artifacts", action="keep", scope="guardian", letter_id=sent["letter_id"])["pack"]
+    assert {file["name"]: file["size"] for file in kept["files"]} == {"a/note.txt": 1, "b/note.txt": 1, "note.txt": 5, "letter.txt": 0}
+
+    add_channel(post, "example")
+    set_test_topic(post, "example", Topic(id="news", name="News", purpose="talk", guardians=frozenset({"keeper"})))
+    establish(post, "example")
+    version = session.data("inbox", action="topics")["version"]
+    assert session.data("inbox_write", action="tell_topics", version=version, **attachments)["status"] == "accepted"
+    [entry] = post.queue.ready("example")
+    parts = post.delivery.manifest("example", entry.id).parts
+    assert [part.display_name for part in parts] == ["note.txt"] * 3
+    delivered = []
+    for part in parts:
+        with post.delivery.attachment("example", entry.id, part.part_id).stream as stream:
+            delivered.append(stream.read())
+    assert sorted(delivered) == [b"Loose", b"a", b"b"]
 
 
 def test_a_session_reads_the_texts_and_sends_one_message_with_a_file(post: PostServices, session: Session) -> None:

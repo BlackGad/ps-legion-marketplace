@@ -2409,7 +2409,7 @@ def test_dashboard_boxes_channel_html_without_scripts(tmp_path: Path, app: FastA
     set_test_channel(post, Channel(id="fern", name="Fern", mode="simple", writer="owner", capabilities=caps, binding=TEST_BINDING))
     set_test_topic(post, "fern", Topic(name="Talk", purpose="talk", guardians=frozenset({"keeper"})))
     html = b"<script>document.body.textContent='changed'</script><p>Hello</p>"
-    manifest = Manifest.model_validate({"text": "A page", "parts": [{"part_id": "page", "display_name": 'café "shop".html', "size": len(html), "digest": hashlib.sha256(html).hexdigest()}]})
+    manifest = Manifest.model_validate({"text": "A page", "parts": [{"part_id": "page", "display_name": 'outside/café "shop".html', "size": len(html), "digest": hashlib.sha256(html).hexdigest()}]})
     with post.channel.bring(skill_source(post, "fern"), OutsideMessage(id="page", writer="owner", written_at=time()), manifest) as brought:
         brought.upload.start("page")
         brought.upload.write(html)
@@ -2427,7 +2427,7 @@ def test_dashboard_boxes_channel_html_without_scripts(tmp_path: Path, app: FastA
     download = client.get("/dashboard/file", params=params | {"download": "true"}, headers=view)
     assert download.content == html
     assert download.headers["content-type"] == "application/octet-stream"
-    assert download.headers["content-disposition"] == "attachment; filename*=UTF-8''caf%C3%A9%20%22shop%22.html"
+    assert download.headers["content-disposition"] == "attachment; filename*=UTF-8''outside_caf%C3%A9%20%22shop%22.html"
 
 
 @pytest.mark.parametrize("where", ["project", "guardian", "changed"])
@@ -2439,7 +2439,7 @@ def test_dashboard_keeps_letter_as_one_artifact(tmp_path: Path, app: FastAPI, cl
     post: PostServices = app.state.mail
     destination = Mailbox(repository=project) if where == "project" else Mailbox(guardian="keeper")
     content = b"fixture"
-    names = {"repeat": "letter.txt", "ordinary": "reference .txt", "index": "index.json", "device": "CON"}
+    names = {"repeat": "letter.txt", "ordinary": "reference .txt", "index": "index.json", "device": "plans/CON", "nested": "plans/next.txt"}
     parts = [{"part_id": identifier, "display_name": name, "size": len(content), "digest": hashlib.sha256(content).hexdigest()} for identifier, name in names.items()]
     with post.letters.upload(reader, destination, "keep", Manifest.model_validate({"text": "\r\nFixture letter\r\nDetails", "parts": parts})) as upload:
         for identifier in names:
@@ -2480,7 +2480,14 @@ def test_dashboard_keeps_letter_as_one_artifact(tmp_path: Path, app: FastAPI, cl
     assert detail["keep"]["saved"] is True
     listing = client.get("/dashboard/view", params={"place": address.rsplit("/", 1)[0]}, headers=view).json()
     assert listing["display"]["artifacts"]["rows"][0]["title"] == "Fixture letter"
-    for name, expected in (("letter.txt", b"\r\nFixture letter\r\nDetails"), ("letter-2.txt", content), ("reference .txt", content), ("index-2.json", content), ("_CON", content)):
+    for name, expected in (
+        ("letter.txt", b"\r\nFixture letter\r\nDetails"),
+        ("letter-2.txt", content),
+        ("reference .txt", content),
+        ("index-2.json", content),
+        ("plans/_CON", content),
+        ("plans/next.txt", content),
+    ):
         assert client.get("/dashboard/file", params={"place": f"{address}/{name}", "download": "true"}, headers=view).content == expected
     other_copy = packs.folder / address.rsplit("/", 1)[1] / "reference .txt"
     other_copy.write_bytes(b"changed")

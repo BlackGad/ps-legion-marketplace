@@ -33,6 +33,7 @@ from legion.core._strategy_models import (
     TimestampId,
     Title,
 )
+from legion.services.artifacts._artifact_file import ArtifactFile
 from legion.services.artifacts._file_kinds import FILE_LIMIT, READ_FAILED, size_limit
 from legion.services.repository._guard import GuardBusyError, guard
 from legion.services.strategy._places import new_id
@@ -374,6 +375,14 @@ class Packs:
         except (OSError, ValueError):
             return None
 
+    def files_to_send(self, identifier: str) -> Sequence[ArtifactFile]:
+        folder = self._path(identifier)
+        entries = _entries(folder)
+        index, _ = self._index(folder, entries, changing=False)
+        if None in entries.values():
+            raise _entry_problem(f'"{index.title}"')
+        return [ArtifactFile(folder / name, name, self.boundary) for name in sorted(entries, key=_key) if _file_entry(name, entries[name])]
+
     def read(self, identifier: str, name: str, *, download: bool = False) -> tuple[bytes | None, str | None]:
         try:
             self._check_folder()
@@ -444,9 +453,21 @@ class Packs:
                 raise PackFileTooLargeError(_LARGE_FILE)
             index = self._updated({}, {"title": title, "description": description})
             with self._keep_stage() as stage:
-                used = {_INDEX}
+                folders: dict[str, Path] = {"": stage}
+                used: dict[Path, set[str]] = {stage: {_INDEX}}
                 for name, _, save in files:
-                    save(stage / _copy_name(name, used))
+                    parts = name.split("/", _MAX_FOLDERS)
+                    parent = stage
+                    prefix = ""
+                    for part in parts[:-1]:
+                        prefix += part + "/"
+                        if prefix not in folders:
+                            directory = parent / _copy_name(part, used[parent])
+                            directory.mkdir()
+                            folders[prefix] = directory
+                            used[directory] = set()
+                        parent = folders[prefix]
+                    save(parent / _copy_name(parts[-1], used[parent]))
                 entries = _entries(stage)
                 self._save(stage, index, entries, {})
                 with self._changing():

@@ -23,7 +23,7 @@ function fileListPreview(preview, row, id, heading) {
     remember();
   }
   const nested = documents || files.some(file => file.name.includes("/"));
-  const tree = !folded && nested && !single ? folderRows(files.map(file => file.name)) : null;
+  const tree = !folded && nested && !single ? folderRows(files) : null;
   const words = tree ? searchWords() : [];
   // A document's path starts with its top folder; an artifact's title is no part of a path.
   const root = documents ? row.title + "/" : "";
@@ -218,14 +218,15 @@ function wideFileIcon(file) {
   return source.test(file.name) ? "html" : file.icon;
 }
 
-function folderRows(names) {
+function folderRows(files) {
   const root = new Map();
-  for (const path of names) {
+  for (const file of files) {
+    const path = file.name;
     let parent = "", siblings = root;
     const parts = path.split("/");
     for (const [depth, name] of parts.entries()) {
       if (depth === parts.length - 1) {
-        siblings.set(name, {name, path, parent, depth});
+        siblings.set(file.address, {file, name, path, parent, depth});
         break;
       }
       const folder = parent + name + "/";
@@ -307,14 +308,13 @@ function measureFileHeading(preview, heading) {
 
 function fileRows(files, parent, selected, title, tree, words, root) {
   const buttons = folded ? element("div", parent, null, "file-buttons") : parent;
-  const byName = new Map(files.map(file => [file.name, file]));
   const rows = tree ? tree.filter(entry => addresses[0].openFolder.startsWith(entry.parent)) : files.map(file => ({file, name:file.name, path:file.name, parent:"", depth:0}));
   for (const entry of rows) {
     if (entry.count != null) {
       folderButton(buttons, entry, selected);
       continue;
     }
-    const file = entry.file || byName.get(entry.path);
+    const file = entry.file;
     const id = "file:" + file.address, source = "detail:" + id, chosen = selected === file;
     const head = chosen && !folded ? element("div", buttons, null, "file-head") : null;
     if (head) {

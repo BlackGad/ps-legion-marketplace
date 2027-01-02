@@ -1,9 +1,9 @@
 import mimetypes
 import re
 import stat
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from contextlib import AbstractContextManager, contextmanager
-from hashlib import file_digest
+from hashlib import sha256
 from pathlib import Path
 from ssl import PROTOCOL_TLS_CLIENT, SSLContext
 from typing import IO
@@ -14,6 +14,7 @@ from pydantic import BaseModel, TypeAdapter, ValidationError
 
 from legion.core import _files
 from legion.core._launch_record import GuardianLaunch
+from legion.core._regular_file import NotRegularFileError, open_regular
 from legion.core._service_contract import register_hint
 from legion.host._post_refusal import (
     POST_REFUSAL_LIMIT,
@@ -24,6 +25,7 @@ from legion.host._post_refusal import (
 )
 from legion.host._post_submission import PostSubmission, TopicSubmission
 from legion.host._service_folder import ServiceFolder
+from legion.services.artifacts._artifact_file import ArtifactFile
 from legion.services.post.channels import Filters, OrderAnswer, SendReceipt
 from legion.services.post.letters import (
     BLOCK_BYTES,
@@ -161,7 +163,7 @@ class PostClient:
         with self.request("POST", self.letter_path(letter_id) + "/emoji", json={"emoji": emoji}):
             pass
 
-    def send(self, destination: Mailbox, text: str, files: list[Path], message_id: str | None, reply_to: str | None) -> PostReceipt:
+    def send(self, destination: Mailbox, text: str, files: Sequence[Path | ArtifactFile], message_id: str | None, reply_to: str | None) -> PostReceipt:
         parts = [attachment_part(path, str(index)) for index, path in enumerate(files)]
         submission = PostSubmission(
             destination=destination,
@@ -180,7 +182,7 @@ class PostClient:
     def send_topics(
         self,
         text: str,
-        files: list[Path],
+        files: Sequence[Path | ArtifactFile],
         message_id: str | None,
         *,
         version: str | None = None,
@@ -204,7 +206,7 @@ class PostClient:
         self,
         path: str,
         submission: PostSubmission | TopicSubmission,
-        files: list[Path],
+        files: Sequence[Path | ArtifactFile],
         receipt: type[T],
         retry: str,
     ) -> T:
@@ -252,27 +254,41 @@ def save_file(request: AbstractContextManager[httpx.Response], path: Path) -> No
             raise PostError("Post could not save the attachment") from None
 
 
-def attachment_part(path: Path, part_id: str) -> Part:
-    try:
-        if not stat.S_ISREG(path.stat().st_mode):
+@contextmanager
+def open_attachment(file: Path | ArtifactFile) -> Iterator[IO[bytes]]:
+    if isinstance(file, ArtifactFile):
+        with open_regular(file.path, stop_root=file.boundary) as (stream, _):
+            yield stream
+    else:
+        if not stat.S_ISREG(file.stat().st_mode):
             raise OSError
-        with _files.open_read(path) as stream:
-            digest = file_digest(stream, "sha256").hexdigest()
+        with _files.open_read(file) as stream:
+            yield stream
+
+
+def attachment_part(file: Path | ArtifactFile, part_id: str) -> Part:
+    path = file.path if isinstance(file, ArtifactFile) else file
+    name = file.name
+    try:
+        with open_attachment(file) as stream:
+            digest = sha256()
+            while chunk := stream.read(BLOCK_BYTES):
+                digest.update(chunk)
             mime = "audio/ogg" if path.suffix.lower() == ".ogg" else mimetypes.guess_type(path.name)[0]
-            return Part(part_id=part_id, display_name=path.name, type=mime or "application/octet-stream", size=stream.tell(), digest=digest)
-    except OSError:
+            return Part(part_id=part_id, display_name=name, type=mime or "application/octet-stream", size=stream.tell(), digest=digest.hexdigest())
+    except (OSError, NotRegularFileError):
         raise PostError(f"Post could not open or read file {int(part_id) + 1}") from None
 
 
-def multipart_chunks(boundary: str, submission: PostSubmission | TopicSubmission, paths: list[Path]) -> Iterator[bytes]:
+def multipart_chunks(boundary: str, submission: PostSubmission | TopicSubmission, paths: Sequence[Path | ArtifactFile]) -> Iterator[bytes]:
     yield f'--{boundary}\r\nContent-Disposition: form-data; name="metadata"\r\n\r\n'.encode("ascii")
     yield submission.model_dump_json().encode()
     for part, path in zip(submission.manifest.parts, paths, strict=True):
         yield f'\r\n--{boundary}\r\nContent-Disposition: form-data; name="{part.part_id}"; filename="attachment"\r\n\r\n'.encode("ascii")
         try:
-            with _files.open_read(path) as stream:
+            with open_attachment(path) as stream:
                 while chunk := stream.read(BLOCK_BYTES):
                     yield chunk
-        except OSError:
+        except (OSError, NotRegularFileError):
             raise PostError(f"Post could not read file {int(part.part_id) + 1}") from None
     yield f"\r\n--{boundary}--\r\n".encode("ascii")
