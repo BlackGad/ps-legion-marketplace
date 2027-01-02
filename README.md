@@ -133,6 +133,8 @@ Your Guardian turns what you want into goals, milestones and tasks.
 2. A window says when it resets, if known.
 3. A monthly allowance shows in the same way.
 
+For a tour of every page, see the [dashboard guide](docs/dashboard.md).
+
 ### Steer from your phone
 
 Optional: open the dashboard in your phone's browser, chat with a Guardian, or both. Your computer stays on with Legion running.

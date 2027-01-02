@@ -1,4 +1,4 @@
-// The six pictures of the README: what each shows and what it marks. Run through readme_pictures.py.
+// The pictures of the README and dashboard guide: what each shows and what it marks. Run through readme_pictures.py.
 import {mkdir, readFile, writeFile} from "node:fs/promises";
 import {join} from "node:path";
 import {setTimeout as delay} from "node:timers/promises";
@@ -212,11 +212,76 @@ async function phone() {
   await save("phone");
 }
 
+async function letters() {
+  await open(WIDE, 1200);
+  await choose("letters");
+  await wait("!!document.querySelector(\"[data-id='letter:" + job.letter + "']\")");
+  await run(id => document.querySelector(`[data-id='letter:${id}']`).click(), job.letter);
+  await wait("!!document.querySelector('.letter-acts .act-delete') && !!document.querySelector('.file-button')");
+  await calm(".list-preview{max-height:none} .list-view:has(.list-preview){grid-template-columns:minmax(0,7fr) minmax(0,8fr); gap:40px}");
+  const clip = await run(region, "#view header", ".list-rows, .list-preview", 18, 30);
+  await picture("letters", clip, [
+    [1, "left", [".list-rows .it"], 6],
+    [2, "left", [".letter-text", ".files-line", ".file-button"], 5],
+    [3, "left", ["[data-id^='keep:']"], 3],
+    [4, "left", ["[data-id='letter-give']", "[data-id='letter-put-back']", "[data-id='letter-delete']"], 3],
+  ]);
+}
+
+async function backlog() {
+  await open(WIDE, 1100, {place:job.project + "/backlog/" + job.backlog});
+  await wait("!!document.querySelector('.list-preview .list-quote') && !!document.querySelector('.list-preview .goal-pack')");
+  await calm(".list-preview{max-height:none} .list-view:has(.list-preview){grid-template-columns:minmax(0,7fr) minmax(0,8fr); gap:40px}");
+  const clip = await run(region, "#view header", ".list-rows, .list-preview", 18, 30);
+  await picture("backlog", clip, [
+    [1, "left", [".list-filters [data-id^='filter:']"], 5],
+    [2, "left", [".list-rows .it"], 6],
+    [3, "left", [".list-preview h4", ".list-preview .list-quote", ".list-preview .packs"], 6],
+  ]);
+}
+
+async function documents() {
+  await open(WIDE, 1100, {place:job.project + "/documents/checkout.md"});
+  await wait("!!document.querySelector('.file-content .formatted-text') && !!document.querySelector('[data-id=\"large-view\"]')");
+  await calm(".list-preview{max-height:none} .list-view:has(.list-preview){grid-template-columns:minmax(0,6fr) minmax(0,9fr); gap:40px}");
+  const clip = await run(region, "#view header", ".list-rows, .list-preview", 18, 30);
+  await picture("documents", clip, [
+    [1, "left", [".pack-search"], 6],
+    [2, "left", [".list-rows .it"], 6],
+    [3, "left", [".list-preview h2", "[data-id='large-view']", ".file-head", ".file-content"], 6],
+  ]);
+}
+
+async function history() {
+  await open(WIDE, 1100, {place:job.project + "/history/" + job.history});
+  await wait("!!document.querySelector('.list-preview .goal-pack') && !!document.querySelector('.list-group')");
+  await calm(".list-preview{max-height:none} .list-view:has(.list-preview){grid-template-columns:minmax(0,7fr) minmax(0,8fr); gap:40px}");
+  const clip = await run(region, "#view header", ".list-rows, .list-preview", 18, 30);
+  await picture("history", clip, [
+    [1, "left", [".list-filters [data-id^='filter:']"], 5],
+    [2, "left", [".list-rows .list-group", ".list-rows .it"], 6],
+    [3, "left", [".list-preview .history-text", ".list-preview .list-quote", ".list-preview .goal-part", ".list-preview .packs"], 6],
+  ]);
+}
+
+async function guardianPage() {
+  await open(WIDE, 1400);
+  await choose("guardian:river");
+  await wait("!!document.querySelector('.windows .window-story') && !!document.querySelector('.guardian-now .now-inline') && !!document.querySelector('.at')");
+  await calm("#view .ask, " + LETTERS + "{display:none}");
+  const clip = await run(region, "#view header", ".guardian-now .now-inline, .at", 18, 28);
+  await picture("guardian-page", clip, [
+    [1, "left", [".windows .window-story"], 6],
+    [2, "left", [".guardian-now .now-inline"], 6],
+    [3, "left", [".cols > div:last-child section"], 6],
+  ]);
+}
+
 try {
   await send("Page.enable");
   // The page's own policy refuses the styles added for a picture.
   await send("Page.setBypassCSP", {enabled:true});
-  for (const take of [needsYou, guardian, goals, artifacts, limits, phone]) {
+  for (const take of [needsYou, guardian, goals, artifacts, limits, phone, letters, backlog, documents, history, guardianPage]) {
     console.log("picture: " + take.name);
     await take();
   }
