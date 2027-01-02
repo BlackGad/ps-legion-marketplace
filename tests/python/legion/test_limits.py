@@ -180,7 +180,7 @@ def test_limits_returns_rows_per_account_in_requested_order(bench: Bench) -> Non
     write_settings(bench.home, ACCOUNTS)
     reports = limits(bench.home, ["copilot-a", "claude-a"])
     assert [(item.account, item.tool) for item in reports] == [("copilot-a", "copilot"), ("claude-a", "claude")]
-    assert [item.reason for item in reports] == ["unreadable reply", "not signed in"]
+    assert [item.reason for item in reports] == ["unreadable reply", "no subscription sign-in found"]
     assert [len(bench.calls(name)) for name in ("claude", "codex", "copilot", "az")] == [0, 0, 1, 0]
 
 

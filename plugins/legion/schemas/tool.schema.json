@@ -729,6 +729,15 @@
       },
       "type": "array"
     },
+    "signoutArgs": {
+      "description": "Arguments for the tool's own sign-out command.",
+      "items": {
+        "minLength": 1,
+        "type": "string"
+      },
+      "minItems": 1,
+      "type": "array"
+    },
     "signinHint": {
       "description": "Steps to show before opening a local sign-in window.",
       "items": {

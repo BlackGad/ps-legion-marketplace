@@ -81,7 +81,7 @@ class Stdio:
             if self.stop_requested is not None and self.stop_requested():
                 raise ProbeError("check stopped")
             try:
-                line = self.replies.get(timeout=min(0.1, remaining) if self.stop_requested is not None else remaining)
+                line = self.replies.get(timeout=min(0.1, remaining))
                 break
             except Empty:
                 continue

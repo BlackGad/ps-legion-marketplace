@@ -120,10 +120,11 @@ def read_dispatches(
     include_finished: bool = False,
     include_update_stopped: bool = False,
     include_closed: bool = False,
+    local_only: bool = False,
     busy_seconds: float = BUSY_SECONDS,
     damaged: list[str] | None = None,
 ) -> list[Dispatch]:
-    query = "SELECT * FROM dispatches WHERE state IN ('starting', 'running')"
+    query = "SELECT * FROM dispatches WHERE (state IN ('starting', 'running')"
     if include_finished:
         query += " OR closed_at IS NULL"
     parameters = ()
@@ -135,6 +136,9 @@ def read_dispatches(
             SELECT id FROM dispatches WHERE closed_at IS NOT NULL AND ended_at IS NOT NULL AND state NOT IN ('starting', 'running')
             ORDER BY ended_at DESC, requested_at, id LIMIT 100
         )"""
+    query += ")"
+    if local_only:
+        query += " AND COALESCE(json_extract(launch, '$.worker'), 'local') = 'local'"
     return _query_dispatches(home, repo, query + " ORDER BY requested_at, id", parameters, busy_seconds=busy_seconds, damaged=damaged)
 
 
@@ -372,20 +376,41 @@ def run_folder_protected(home: Path, token: str, *, marked: bool) -> bool:
 
 def task_dispatch(home: Path, repo: Path, key: str, *, skip: str | None) -> str | None:
     with _transaction(home, create=False) as connection:
-        if connection is None:
-            return None
-        rows = connection.execute(
-            """SELECT id, json_extract(request, '$.repo') AS repo FROM dispatches
-               WHERE json_extract(request, '$.task_key') = ? AND id IS NOT ?
-               AND (state IN (?, ?) OR json_extract(launch, '$.remote') IS NOT NULL)
-               ORDER BY requested_at, id""",
-            (key, skip, *ACTIVE),
-        ).fetchall()
+        return _task_dispatch(connection, repo, key, skip=skip) if connection is not None else None
+
+
+def _task_dispatch(connection: sqlite3.Connection, repo: Path, key: str, *, skip: str | None) -> str | None:
+    rows = connection.execute(
+        """SELECT id, json_extract(request, '$.repo') AS repo FROM dispatches
+           WHERE json_extract(request, '$.task_key') = ? AND id IS NOT ?
+           AND (state IN (?, ?) OR json_extract(launch, '$.remote') IS NOT NULL)
+           ORDER BY requested_at, id""",
+        (key, skip, *ACTIVE),
+    ).fetchall()
     repo = _home.resolve_directory(repo)
     for row in rows:
         if _home.same_path(repo, _home.resolve_directory(Path(row["repo"]))):
             return row["id"]
     return None
+
+
+def link_task(home: Path, repo: Path, id: str, key: str) -> str:
+    with _transaction(home, create=False) as connection:
+        row = connection.execute("SELECT request, state FROM dispatches WHERE id = ?", (id,)).fetchone() if connection is not None else None
+        if row is None or connection is None:
+            raise DispatchError(f"unknown dispatch {id}")
+        previous = json.loads(row["request"]).get("task_key")
+        if previous == key:
+            return f"skip: dispatch {id} linked to {key} (already done)"
+        if previous is not None:
+            raise DispatchError(f"dispatch {id} is already linked to {previous}")
+        if row["state"] in ACTIVE and (holding := _task_dispatch(connection, repo, key, skip=id)):
+            raise DispatchError(f"active dispatch for this task: {holding}")
+        connection.execute(
+            "UPDATE dispatches SET request = json_set(request, '$.task_key', ?), launch = json_set(launch, '$.linked_after_start', 1) WHERE id = ?",
+            (key, id),
+        )
+        return f"linked: dispatch {id} to {key}"
 
 
 def unimported_bundle(report: Path, id: str) -> Path:

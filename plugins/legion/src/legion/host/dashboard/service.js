@@ -47,7 +47,7 @@ function endSignIn(error, keepToken = false) {
   clearTimeout(timer);
   clearTimeout(quotaTimer);
   closeDetail(false, false);
-  data = display = projectView = historyPage = artifacts = documentsPage = guardianRepairs = quietIds = sentAnswers = overview = previous = quota = undefined;
+  data = display = projectView = historyPage = artifacts = documentsPage = lettersPage = letterCount = guardianRepairs = quietIds = sentAnswers = overview = previous = quota = undefined;
   work = [];
   workById = new Map();
   for (const child of [...view.children]) if (child !== packSearch && child !== rangeEditor) view.removeChild(child);
@@ -105,12 +105,12 @@ async function sendAnswer(need, number) {
 async function readLetter(id) {
   try {
     const reply = await request("/dashboard/letter?" + new URLSearchParams({id}), key);
-    if (reply.status === 404) return {problem:"This letter is gone."};
+    if (reply.status === 404) return {gone:true};
     const result = await reply.json();
     if (typeof result.text === "string") return result;
     if (result.detail) return {problem:result.detail};
   } catch {
-    // A connection or response failure leaves the beginning available.
+    // A connection or response failure leaves the letter row available.
   }
   return {problem:"Could not read this letter. Try again."};
 }
@@ -176,7 +176,7 @@ async function readFile(file) {
         };
       } else {
         node.title = file.name;
-        node.setAttribute("sandbox", "allow-scripts");
+        node.setAttribute("sandbox", answer.scripts === false ? "" : "allow-scripts");
       }
       node.src = "/dashboard/box?" + new URLSearchParams({page:answer.box});
       replaceFile(file, {}, node);
@@ -189,6 +189,52 @@ async function readFile(file) {
     if (activeFile !== file) return;
     if (file.shown) file.retry = true;
     else replaceFile(file, {problem:fileReadProblem});
+  }
+}
+
+async function downloadFile(file, button, label) {
+  if (button.disabled) return;
+  const opening = attempt;
+  const controller = new AbortController();
+  let idleTimer;
+  const resetTimeout = () => {
+    clearTimeout(idleTimer);
+    idleTimer = setTimeout(() => controller.abort(), 15000);
+  };
+  button.disabled = true;
+  label.textContent = "Downloading…";
+  setNotice("");
+  resetTimeout();
+  try {
+    const reply = await request("/dashboard/file?" + new URLSearchParams({place:file.address, download:"true"}), key, {signal:controller.signal});
+    if (opening !== attempt) return;
+    resetTimeout();
+    if (reply.status === 413) {
+      const {detail} = await reply.json();
+      if (opening === attempt) setNotice(detail);
+      return;
+    }
+    if (!reply.ok || !reply.headers.get("Content-Disposition")?.startsWith("attachment;")) throw new Error();
+    const body = reply.body?.pipeThrough(new TransformStream({
+      transform(chunk, stream) {
+        resetTimeout();
+        stream.enqueue(chunk);
+      },
+    }));
+    const copy = await new Response(body, {headers:{"Content-Type":"application/octet-stream"}}).blob();
+    if (opening !== attempt) return;
+    const url = URL.createObjectURL(copy);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = file.name.split("/").at(-1);
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+  } catch {
+    if (opening === attempt) setNotice(controller.signal.aborted ? "The download timed out. Try again." : fileReadProblem);
+  } finally {
+    clearTimeout(idleTimer);
+    button.disabled = false;
+    label.textContent = "Download";
   }
 }
 
@@ -307,7 +353,8 @@ async function read() {
     }
     data = answer.data;
     redrawChangedAnswers(data.needs);
-    ({known, work:display = {}, project:projectView, history:historyPage, artifacts, documents:documentsPage, guardian_repairs:guardianRepairs, quiet:quietIds = [], answers:sentAnswers, overview} = answer.display);
+    ({known, work:display = {}, project:projectView, history:historyPage, artifacts, documents:documentsPage, letters:lettersPage, guardian_repairs:guardianRepairs, quiet:quietIds = [], answers:sentAnswers, overview} = answer.display);
+    letterCount = answer.display.letter_count;
     work = (data.runs || []).map(run => ({...run, uid:"run:" + run.id, projects:run.project ? [run.project] : []}));
     for (const g of data.guardians) {
       for (const chat of g.conversations) if (chat.window) work.push({...chat, uid:"chat:" + chat.session + ":" + chat.id, guardian:g.id});
@@ -337,6 +384,15 @@ async function read() {
 }
 
 function followDetail(place) {
+  if (place === "letters") selection = place;
+  const letter = place?.match(/^letters\/([0-9a-f]{32})(?:\/(.+))?$/);
+  if (letter) {
+    selection = "letters";
+    const id = "letter:" + letter[1];
+    addresses.push({id, source:id});
+    if (letter[2]) addresses.push({id:"file:" + place, source:"detail:file:" + place});
+    return;
+  }
   const target = place?.match(/^([^/]+)\/(goals|backlog|history|documents|artifacts)\/([\s\S]+)$/);
   if (!target) return;
   const [, owner, page, path] = target, shelf = owner + "/" + page;

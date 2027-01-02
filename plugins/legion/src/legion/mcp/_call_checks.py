@@ -30,6 +30,7 @@ _ACTION_ARGUMENTS: dict[str, dict[str, tuple[set[str], set[str]]]] = {  # Requir
     "artifacts": {action: (required, optional | {"scope", "repo"}) for action, (required, optional) in ARTIFACT_ARGUMENTS.items()},
     "dispatch": {
         "start": ({"request"}, set()),
+        "link": ({"id", "task_key"}, set()),
         "progress": ({"id"}, set()),
         "collect": ({"id"}, {"abandon"}),
         "close": ({"id"}, set()),

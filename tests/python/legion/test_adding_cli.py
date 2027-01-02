@@ -7,7 +7,7 @@ import subprocess
 import sys
 import time
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager, redirect_stdout
+from contextlib import contextmanager, nullcontext, redirect_stdout
 from datetime import UTC, datetime
 from io import StringIO
 from pathlib import Path
@@ -26,7 +26,7 @@ from click.testing import CliRunner
 from conftest import REPO
 from dispatch_fakes import reserve
 from fake_cli import sample_listing, write_shim
-from foundry_fakes import add_foundry
+from foundry_fakes import add_foundry, foundry
 from launch_fakes import (
     authorize,
     fixture_caller,
@@ -96,7 +96,8 @@ from legion.services.installation import _tool_install, _update
 from legion.services.launch import _start
 from legion.services.lifecycle import _account_add, _catalog, _plugins
 from legion.services.limits import AccountLimits, check_account
-from legion.services.limits._pool import enroll_identity
+from legion.services.limits._pool import enroll_identity, remember as remember_pool
+from legion.services.limits._summary import limit_summary
 from legion.services.limits.limit_probes import (
     LimitRow,
     Measurement,
@@ -1176,7 +1177,17 @@ def test_config_argument_requires_one_folder_and_no_variable(shared_signin_tool:
 
 @pytest.mark.parametrize(
     ("scenario", "platform"),
-    [("accept", "linux"), ("decline", "linux"), ("fail", "linux"), ("manual", "linux"), ("accept", "windows"), ("fail", "windows"), ("check fails", "windows"), ("manual", "windows")],
+    [
+        ("accept", "linux"),
+        ("decline", "linux"),
+        ("fail", "linux"),
+        ("manual", "linux"),
+        ("accept", "windows"),
+        ("fail", "windows"),
+        ("missing from PATH", "windows"),
+        ("check fails", "windows"),
+        ("manual", "windows"),
+    ],
 )
 def test_account_add_offers_install_without_plugin(shared_signin_tool: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, scenario: str, platform: str) -> None:
     data = json.loads(shared_signin_tool.read_bytes())
@@ -1201,22 +1212,27 @@ def test_account_add_offers_install_without_plugin(shared_signin_tool: Path, tmp
         commands.append(command)
         if scenario == "fail":
             return 1
-        write_shim(bin_dir, "quill", tmp_path / "unused.py")
+        if scenario != "missing from PATH":
+            write_shim(bin_dir, "quill", tmp_path / "unused.py")
         return 0
 
     check = Mock(return_value=RunResult(exit_code=int(scenario == "check fails"), output="Quill 1.2.3", error="", timed_out=False))
     monkeypatch.setattr(_tool_install.ToolInstaller, "execute", install)
     monkeypatch.setattr(_tool_install, "run_command", check)
-    folder = tmp_path / ".legion/agents/quill-a"
-    args = ["--home", str(tmp_path), "account", "add", "quill", "quill-a"]
+    home = tmp_path / "alternate home"
+    home.mkdir()
+    folder = home / ".legion/agents/quill-a"
+    args = ["--home", str(home), "account", "add", "quill", "quill-a"]
     result = CliRunner().invoke(main, args, input="n\n" if scenario == "decline" else "y\n")
-    assert result.exit_code == int(scenario in {"fail", "check fails", "manual"}), result.output
-    assert len(commands) == int(scenario in {"accept", "fail", "check fails"})
+    assert result.exit_code == int(scenario in {"fail", "missing from PATH", "check fails", "manual"}), result.output
+    assert len(commands) == int(scenario in {"accept", "fail", "missing from PATH", "check fails"})
     assert check.call_count == int(scenario in {"accept", "check fails"})
     if check.called:
-        assert check.call_args.args[1] == ["--version"]
+        profile, *arguments = check.call_args.args[1]
+        assert profile.startswith("--profile=")
+        assert arguments == ["--version"]
     assert folder.is_dir() == (scenario == "accept")
-    assert [agent.id for agent in _settings_io.load_or_empty(tmp_path).agents] == (["quill-a"] if scenario == "accept" else [])
+    assert [agent.id for agent in _settings_io.load_or_empty(home).agents] == (["quill-a"] if scenario == "accept" else [])
     if scenario == "manual":
         assert data["install"]["hint"] in result.output
         assert "Apply?" not in result.output
@@ -1225,11 +1241,18 @@ def test_account_add_offers_install_without_plugin(shared_signin_tool: Path, tmp
     if scenario == "decline":
         assert "Nothing changed. Run again with --yes to apply." in result.output
     if scenario == "fail":
-        failure = "quill installation command exited 1" if platform == "linux" else "legion tool install --tool quill with the method above and --yes."
+        failure = f"legion --home '{home}' tool install --tool quill with the method above and --yes." if platform == "windows" else "quill installation command exited 1"
         assert failure in result.output
         assert "Retry:" in result.output
+    if scenario == "missing from PATH":
+        assert "quill is still missing from PATH. Open a new terminal, then run this command again." in result.output
+        assert f"Retry: legion --home '{home}' account add quill quill-a" in result.output
     if scenario == "check fails":
         assert "Repair the installation, then run this command again." in result.output
+    if scenario == "accept":
+        rows = [line.split() for line in result.output.split("Results:\n", 1)[1].splitlines() if line.strip()]
+        assert ["quill", *str(home).split(), "available"] in rows
+        assert ["quill-a", *str(folder).split(), "created"] in rows
     assert ("account signin quill-a" in result.output) == (scenario == "accept")
 
 
@@ -1255,7 +1278,7 @@ def argument_tool(shared_signin_tool: Path, tmp_path: Path, monkeypatch: pytest.
 
 
 @pytest.mark.integration
-def test_config_argument_signin_and_run(argument_tool: Agent, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+def test_config_argument_signin_and_run(argument_tool: Agent, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     args = ["--home", str(tmp_path)]
     capsys.readouterr()
     assert run([*args, "account", "signin", argument_tool.id]) == 0
@@ -1265,20 +1288,207 @@ def test_config_argument_signin_and_run(argument_tool: Agent, tmp_path: Path, ca
     assert "Press Enter" not in output
     assert run([*args, "run", "--account", argument_tool.id, "--", "ask", "two words"]) == 0
     assert json.loads(capsys.readouterr().out) == [f"--profile={argument_tool.config_dir}", "ask", "two words"]
+    test_tools_index.edit_json(_plugin.PLUGIN_ROOT / "skills/legion-quill/tool.json", "signoutArgs", ["logout"])
+    stdin = StringIO("y\n")
+    monkeypatch.setattr(stdin, "isatty", lambda: True)
+    monkeypatch.setattr(sys, "stdin", stdin)
+    assert run([*args, "account", "signin", argument_tool.id, "--switch"]) == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert [json.loads(line) for line in lines if line.startswith("[")] == [
+        [f"--profile={argument_tool.config_dir}", "logout"],
+        [f"--profile={argument_tool.config_dir}", "login"],
+    ]
+
+
+@pytest.mark.parametrize("outcome", ["yes", "no", "eof", "piped", "missing", "worker", "failed", "stopped", "isolated"])
+def test_switch_account(shared_signin_tool: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], outcome: str) -> None:
+    descriptor = shared_signin_tool
+    monkeypatch.setattr(_plugin, "PLUGIN_ROOT", descriptor.parents[2])
+    if outcome != "missing":
+        test_tools_index.edit_json(descriptor, "signoutArgs", ["logout"])
+    if outcome == "isolated":
+        test_tools_index.edit_json(descriptor, "sharedSignin", False)
+    profile = tmp_path / "profile"
+    profile.mkdir()
+    account = Agent.model_validate({"id": "quill-a", "tool": "quill", "configDir": str(profile)})
+    if outcome == "worker":
+        test_tools_index.edit_json(descriptor, "member.capabilities", ["container"])
+        account = account.model_copy(update={"worker": "container"})
+    write_settings(tmp_path, account)
+    assert reserve(tmp_path, "other-task", account="other-account", tool="quill", launch={"worker": "container"})
+    sessions = SessionStore(tmp_path)
+    sessions.create_session("other-guardian", "fixture", "other-account", tmp_path, open_chat=True)
+    if outcome != "isolated":
+        assert reserve(tmp_path, "shop-check", account=account.id, tool="quill")
+        sessions.create_session("river", "quill", account.id, tmp_path, open_chat=True)
+    if outcome == "yes":
+        assert reserve(tmp_path, "older-task", account="previous-id", tool="quill", launch={"worker": "local"})
+        sessions.create_session("older-guardian", "quill", "previous-id", tmp_path, open_chat=True)
+        broken = sessions.create_session("broken", "quill", account.id, tmp_path, open_chat=True)
+        (sessions.sessions_folder() / broken.id / "session.json").write_text("{", encoding="utf-8")
+    capsys.readouterr()
+    child_args: list[list[str]] = []
+
+    def launch(agent: Agent, arguments: list[str], home: Path) -> _launch.LaunchResult:
+        assert (agent, home) == (account, tmp_path)
+        child_args.append(arguments)
+        if arguments == ["logout"]:
+            return _launch.LaunchResult(7 if outcome == "failed" else 0, None, "update" if outcome == "stopped" else None)
+        return _launch.LaunchResult(0, None, None)
+
+    monkeypatch.setattr(_launch, "run_account_result", launch)
+    monkeypatch.delattr(load_limits("quill"), "read_pipe")
+    answers = {"no": "n\n", "eof": ""}.get(outcome, "y\n")
+    stdin = StringIO(answers)
+    monkeypatch.setattr(stdin, "isatty", lambda: outcome != "piped")
+    monkeypatch.setattr(sys, "stdin", stdin)
+    code = run(["--home", str(tmp_path), "account", "signin", account.id, "--switch"])
+    result = capsys.readouterr()
+    output = result.out + result.err
+    if outcome in {"no", "eof", "failed", "stopped"}:
+        assert output.startswith(
+            "This signs out every Quill program on this computer.\n"
+            "quill-a is working on a task now: shop-check.\n"
+            "If you sign out, this task can stop before it is finished.\n"
+            "river is open on quill-a.\n"
+            "Then you sign in again, with this or another account.\n\n"
+            "Sign out now? [y/N]"
+        )
+    assert "other-task" not in output
+    assert "other-guardian" not in output
+    if outcome == "yes":
+        assert "quill-a is working on tasks now: shop-check, older-task." in output
+        assert "older-guardian is open on previous-id." in output
+        assert "Legion could not check every open Guardian." in output
+    if outcome == "isolated":
+        assert output.startswith("This signs out quill-a.\nThen you sign in again, with this or another account.\n\nSign out now? [y/N]")
+    if outcome in {"yes", "isolated"}:
+        assert code == 0
+        assert child_args == [["logout"], []]
+        assert "Signing out...\nYou are signed out." in output
+    elif outcome in {"failed", "stopped"}:
+        assert code != 0
+        assert child_args == [["logout"]]
+        assert "account signin quill-a --switch" in output
+        assert "You are signed out." not in output
+    else:
+        assert not child_args
+        if outcome in {"missing", "worker"}:
+            assert "Legion cannot sign out of Quill. Open it and change the account there:" in output
+            assert "account signin quill-a\n" in output
+        else:
+            assert "account signin quill-a --switch" in output
+            if outcome == "piped":
+                assert "Sign out now?" not in output
+            else:
+                assert "Nothing changed. You are still signed in." in output
+
+
+def test_signout_without_a_profile_requires_shared_signin(shared_signin_tool: Path) -> None:
+    data = json.loads(shared_signin_tool.read_bytes())
+    del data["configEnv"], data["plugin"]
+    data["signoutArgs"] = ["logout"]
+    assert ToolDescriptor.model_validate(data).shared_signin
+    data["sharedSignin"] = False
+    with pytest.raises(ValueError, match="signoutArgs needs a profile folder or sharedSignin"):
+        ToolDescriptor.model_validate(data)
+
+
+def test_provider_signin_has_no_check_or_switch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    account = Agent.model_validate(foundry("api-account", "codex", "example-model", [{"name": "example-model"}]))
+    write_settings(tmp_path, account)
+    calls: list[list[str]] = []
+
+    def launch(agent: Agent, arguments: list[str], home: Path) -> _launch.LaunchResult:
+        assert (agent, home) == (account, tmp_path)
+        calls.append(arguments)
+        return _launch.LaunchResult(0, None, None)
+
+    monkeypatch.setattr(_launch, "run_account_result", launch)
+    monkeypatch.setattr("legion.services.limits.check_account", lambda *_args, **_kwargs: pytest.fail("provider sign-in ran a check"))
+    command = ["--home", str(tmp_path), "account", "signin", account.id]
+    assert run(command) == 0
+    assert calls == [[]]
+    capsys.readouterr()
+    assert run([*command, "--switch"]) == 1
+    assert "Open Azure CLI and change the account there:" in capsys.readouterr().out
+    assert calls == [[]]
+
+
+@pytest.mark.parametrize("stopped", [False, True])
+def test_switch_account_after_signout(argument_tool: Agent, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], stopped: bool) -> None:
+    descriptor = _plugin.PLUGIN_ROOT / "skills/legion-quill/tool.json"
+    test_tools_index.edit_json(descriptor, "signoutArgs", ["logout"])
+    test_tools_index.edit_json(descriptor, "signinHint", ["Sign in in the browser, if it opens."])
+    worker = resolve_worker(_settings_io.load(tmp_path), None)
+    calls: list[list[str]] = []
+    seen_checks: list[bool] = []
+
+    def read_pipe(_pipe: object) -> Measurement:
+        seen_checks.append(bool(calls))
+        if calls:
+            raise ProbeError("not signed in")
+        return Measurement([LimitRow(window="weekly", used="10%")], time.time(), {})
+
+    def launch(agent: Agent, arguments: list[str], home: Path) -> _launch.LaunchResult:
+        assert (agent, home) == (argument_tool, tmp_path)
+        calls.append(arguments)
+        output = capsys.readouterr().out
+        if arguments == ["logout"]:
+            assert "In the Quill window:" not in output
+            return _launch.LaunchResult(0, None, None)
+        assert output == "You are signed out.\n\nIn the Quill window:\n  1. Sign in in the browser, if it opens.\n\nPress Enter to open Quill.\n"
+        return _launch.LaunchResult(0 if stopped else 130, None, _launch.UPDATE_STOP if stopped else None)
+
+    monkeypatch.setattr(load_limits("quill"), "read_pipe", read_pipe)
+    monkeypatch.setattr(_shared, "open_stdio", lambda *_args, **_kwargs: nullcontext(object()))
+    monkeypatch.setattr("tempfile.tempdir", str(tmp_path))
+    limit_summary(tmp_path, argument_tool, worker)
+    remember_pool(tmp_path, argument_tool, worker, ["fixture-user"], plan=None)
+    root = tmp_path / ".legion/temp/limits"
+    [reading] = (root / "readings").iterdir()
+    [pool] = (root / "pool").iterdir()
+
+    stdin = StringIO("y\n\n")
+    monkeypatch.setattr(stdin, "isatty", lambda: True)
+    monkeypatch.setattr(sys, "stdin", stdin)
+    monkeypatch.setattr(_launch, "run_account_result", launch)
+    assert run(["--home", str(tmp_path), "account", "signin", argument_tool.id, "--switch"]) == (1 if stopped else 130)
+    assert calls == [["logout"], ["login"]]
+    assert not reading.exists()
+    assert not pool.exists()
+    result = capsys.readouterr()
+    if stopped:
+        assert seen_checks == [False]
+        assert "Sign-in was interrupted after sign-out." in result.err
+        assert f"account signin {argument_tool.id}\n" in result.err
+    else:
+        assert seen_checks == [False, True]
+        assert "quill-a is not signed in yet, so Legion cannot use it.\nYour own Quill is signed out too." in result.out
+        assert result.err == ""
 
 
 @pytest.mark.parametrize(
-    ("outcome", "interactive", "show_steps"),
-    [("signed in", True, True), ("signed in", False, True), ("not signed in", True, True), ("check offline", True, True), ("no reader", True, False)],
+    ("outcome", "interactive", "show_steps", "window_code"),
+    [
+        ("signed in", True, True, 1),
+        ("signed in", False, True, 0),
+        ("not signed in", True, True, 130),
+        ("check offline", True, True, 1),
+        ("local provider", True, False, 0),
+        ("update stop", True, True, 0),
+        ("interrupt", True, True, 0),
+    ],
 )
 def test_local_signin_guidance_and_check(
     argument_tool: Agent,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
-    outcome: Literal["signed in", "not signed in", "check offline", "no reader"],
+    outcome: Literal["signed in", "not signed in", "check offline", "local provider", "update stop", "interrupt"],
     interactive: bool,
     show_steps: bool,
+    window_code: int,
 ) -> None:
     capsys.readouterr()
     descriptor = _plugin.PLUGIN_ROOT / "skills/legion-quill/tool.json"
@@ -1293,6 +1503,8 @@ def test_local_signin_guidance_and_check(
 
         def readline(self, size: int = -1) -> str:
             events.append("enter")
+            if outcome == "interrupt":
+                raise KeyboardInterrupt
             return super().readline(size)
 
     def launch(agent: Agent, arguments: list[str], home: Path) -> _launch.LaunchResult:
@@ -1304,7 +1516,7 @@ def test_local_signin_guidance_and_check(
             expected += "Press Enter to open Quill.\n"
         assert capsys.readouterr().out == expected
         events.append("window")
-        return _launch.LaunchResult(0, None, None)
+        return _launch.LaunchResult(window_code, None, _launch.UPDATE_STOP if outcome == "update stop" else None)
 
     def read_pipe(_pipe: object) -> Measurement:
         events.append("check")
@@ -1318,17 +1530,31 @@ def test_local_signin_guidance_and_check(
         yield object()
 
     reader = load_limits("quill")
-    if outcome == "no reader":
-        monkeypatch.delattr(reader, "read_pipe")
-    else:
-        monkeypatch.setattr(reader, "read_pipe", read_pipe)
+    monkeypatch.setattr(reader, "read_pipe", read_pipe)
+    monkeypatch.setattr(reader, "local_provider", lambda _folder: outcome == "local provider", raising=False)
     monkeypatch.setattr(sys, "stdin", Input("\n"))
     monkeypatch.setattr(_launch, "run_account_result", launch)
     monkeypatch.setattr(_shared, "open_stdio", pipe)
     monkeypatch.setattr("tempfile.tempdir", str(tmp_path))
-    assert run(["--home", str(tmp_path), "account", "signin", argument_tool.id]) == 0
-    assert events == (["enter"] if waits else []) + ["window"] + ([] if outcome == "no reader" else ["check"])
-    output = capsys.readouterr().out
+    command = ["--home", str(tmp_path), "account", "signin", argument_tool.id]
+    if outcome == "interrupt":
+        remember_pool(tmp_path, argument_tool, resolve_worker(_settings_io.load(tmp_path), None), ["fixture-user"], plan=None)
+        [pool] = (tmp_path / ".legion/temp/limits/pool").iterdir()
+        assert run(command) == 1
+        assert pool.is_file()
+        assert events == ["enter"]
+        assert "Aborted!" in capsys.readouterr().err
+        return
+    assert run(command) == window_code
+    expected_events = (["enter"] if waits else []) + ["window"]
+    result = capsys.readouterr()
+    assert bool(result.err) == (outcome == "check offline")
+    if outcome in ("local provider", "update stop"):
+        assert events == expected_events
+        assert result.out == ""
+        return
+    assert events == [*expected_events, "check"]
+    output = result.out
     assert output.startswith("Checking the sign-in...\n")
     if outcome == "signed in":
         assert "quill-a is signed in. Legion can use it now." in output
@@ -1337,8 +1563,7 @@ def test_local_signin_guidance_and_check(
         assert f"Try again\n    legion --home '{tmp_path}' account signin quill-a" in output
         assert "Do it later\n    Your other accounts work as before." in output
     else:
-        reason = "no internet connection" if outcome == "check offline" else "no limit readout"
-        assert f"Legion could not check the sign-in: {reason}.\nIf you finished the steps, you can leave it like this." in output
+        assert "Legion could not check the sign-in: no internet connection.\nIf you finished the steps, you can leave it like this." in output
         assert f"Check again later\n    legion --home '{tmp_path}' limits --id quill-a" in output
 
 
@@ -1362,6 +1587,14 @@ def test_config_argument_quota_and_version(argument_tool: Agent, tmp_path: Path,
 
     monkeypatch.setattr(_tool_version, "run_command", version)
     assert _tool_version.host_tool_version("quill") == "1.2.3"
+
+    def install_version(_program: str, arguments: list[str], *, cwd: Path, **_options: object) -> RunResult:
+        assert cwd.parent == tmp_path
+        assert arguments == [f"--profile={cwd}", "--version"]
+        return RunResult(exit_code=0, output="Quill 1.2.3", error="", timed_out=False)
+
+    monkeypatch.setattr(_tool_install, "run_command", install_version)
+    assert _tool_install.installed_version(get_tool("quill").install) == "Quill 1.2.3"
 
 
 def test_config_argument_in_private_checkout(argument_tool: Agent, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1390,10 +1623,12 @@ def test_config_argument_in_private_checkout(argument_tool: Agent, tmp_path: Pat
     assert started
 
 
-@pytest.mark.parametrize("can_use_container", [False, True])
-def test_shared_signin_add_offers_choices(shared_signin_tool: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str], can_use_container: bool) -> None:
+@pytest.mark.parametrize(("can_use_container", "can_sign_out"), [(False, False), (True, False), (False, True)])
+def test_shared_signin_add_offers_choices(shared_signin_tool: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str], can_use_container: bool, can_sign_out: bool) -> None:
     if can_use_container:
         test_tools_index.edit_json(shared_signin_tool, "member.capabilities", ["container"])
+    if can_sign_out:
+        test_tools_index.edit_json(shared_signin_tool, "signoutArgs", ["logout"])
     home = ["--home", str(tmp_path)]
     path = settings_path(tmp_path)
     path.parent.mkdir(parents=True)
@@ -1409,15 +1644,16 @@ def test_shared_signin_add_offers_choices(shared_signin_tool: Path, tmp_path: Pa
     output = result.out + result.err
     assert "Quill keeps one sign-in for this computer, so quill-home is the only account here. Nothing was changed." in output
     assert "Sign in to quill-home with another account" in output
-    assert "Sign out inside Quill first." in output
-    assert "In the Quill window, type /logout. The app and editor extension share this sign-in." in output
+    assert ("Sign out inside Quill first." in output) is not can_sign_out
+    assert ("In the Quill window, type /logout. The app and editor extension share this sign-in." in output) is not can_sign_out
+    assert ("It replaces the one in use, also in your own Quill." in output) is can_sign_out
     assert "account signin quill-home" in output
     assert "Keep quill-home as it is" in output
     assert "You need to do nothing." in output
     assert ("Two accounts at the same time are not possible yet." in output) is not can_use_container
     assert ("account add quill --container default" in output) is can_use_container
     assert "Error:" not in output
-    assert "--switch" not in output
+    assert ("account signin quill-home --switch" in output) is can_sign_out
     assert json.loads(path.read_bytes()) == saved
     assert not (tmp_path / ".legion/agents/quill-work").exists()
 

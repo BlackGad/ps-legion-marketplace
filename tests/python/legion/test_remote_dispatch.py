@@ -483,7 +483,7 @@ def test_worker_reports_current_claude_failure_or_empty_windows(bench: Bench, si
     result = bench.cli("limits", "--json", "--id", "local")
     assert result.exit_code == 0, result.output
     (local,) = json.loads(result.stdout)["data"]
-    assert local["reason"] == "not signed in"
+    assert local["reason"] == "no subscription sign-in found"
     assert local["rows"][0]["left"] == "unknown"
     assert bench.workers.calls() == calls
 

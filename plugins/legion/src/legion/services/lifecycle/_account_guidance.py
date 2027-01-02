@@ -47,13 +47,18 @@ class SharedSignin:
 def shared_signin_choices(tool: ToolDescriptor, account: str, legion: str, *, alias: str | None = None) -> SharedSignin:
     place = f"SSH worker {alias}" if alias else "this computer"
     where = " on the worker" if alias else ""
-    details = [f"Sign out inside {tool.title}{where} first."]
-    if tool.shared_signin_hint:
-        details.append(tool.shared_signin_hint)
     owner = "for that SSH user" if alias else f"also in your own {tool.title}"
-    details.append(f"The next sign-in replaces the one in use, {owner}.")
+    signin = f"{legion} account signin {account}"
+    if tool.signout_args and alias is None:
+        signin += " --switch"
+        details = [f"It replaces the one in use, {owner}."]
+    else:
+        details = [f"Sign out inside {tool.title}{where} first."]
+        if tool.shared_signin_hint:
+            details.append(tool.shared_signin_hint)
+        details.append(f"The next sign-in replaces the one in use, {owner}.")
     choices = [
-        SigninChoice(f"Sign in to {account} with another account", details, f"{legion} account signin {account}", account),
+        SigninChoice(f"Sign in to {account} with another account", details, signin, account),
         SigninChoice(f"Keep {account} as it is", ["You need to do nothing."]),
     ]
     if placement_refusal(tool, "container") is None:

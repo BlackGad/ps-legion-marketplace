@@ -52,7 +52,23 @@ class OwnerInbox:
         return Letter(envelope=envelope(row), manifest=self._files.manifest(letter_id, row["manifest_digest"]))
 
     def attachment(self, letter_id: str, part_id: str) -> Attachment:
-        return self._files.attachment(letter_id, self.letter(letter_id).manifest, part_id)
+        return self.letter_attachment(letter_id, part_id)[1]
+
+    def letter_attachment(self, letter_id: str, part_id: str) -> tuple[Letter, Attachment]:
+        letter = self.letter(letter_id)
+        return letter, self._files.attachment(letter_id, letter.manifest, part_id)
+
+    def dashboard_count(self) -> int:
+        return self._index.inbox_count(self._index.finished_cutoff())
+
+    def dashboard_rows(self) -> tuple[list[InboxRow], list[str]]:
+        active = list(self._rows(reversed(self.envelopes())))
+        needs = [row for row in active if row.reason]
+        work = [row for row in active if not row.reason]
+        finished = self.envelopes(finished=True)
+        cut = [key for key, size in (("needs", len(needs)), ("work", len(work)), ("done", len(finished))) if size > INBOX_LIMIT]
+        rows = needs[:INBOX_LIMIT] + work[:INBOX_LIMIT] + list(self._rows(finished[:INBOX_LIMIT]))
+        return rows, cut
 
     def ids(self) -> InboxAttention:
         ids = [row.letter_id for row in self._rows(self.envelopes()) if row.reason]
@@ -120,7 +136,7 @@ class OwnerInbox:
                 selected.extend(row for row in rows if not row.reason)
         owner_list = owner and query.action == "list"
         return InboxListing(
-            letters=selected if owner_list or (owner and finished) else selected[:INBOX_LIMIT],
+            letters=selected if owner else selected[:INBOX_LIMIT],
             total=len(selected),
             other_count=other_count,
             finished_bytes=finished_bytes,

@@ -403,12 +403,6 @@ class DashboardReader:
         order = sorted(identifiers, key=lambda identifier: (-newest.get(identifier, 0), names.get(identifier, identifier).casefold()))
         return [DashboardGuardian(id=identifier, name=names.get(identifier, identifier or "Unassigned"), conversations=conversations.get(identifier, [])) for identifier in order]
 
-    def letter_text(self, letter_id: str) -> str | None:
-        # The whole text of a letter that the dashboard lists, None for any other. Reading takes nothing.
-        if all(row.letter_id != letter_id for row in self.letters().letters):
-            return None
-        return self._plain_text(letter_id)
-
     def _plain_text(self, letter_id: str) -> str:
         assert self.text is not None
         return self.text(letter_id).replace("\r\n", "\n")

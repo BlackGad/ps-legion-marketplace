@@ -575,6 +575,7 @@ class ToolDescriptor(ToolModel):
     shared_signin: bool = Field(False, description="One sign-in per operating system user, shared by the tool's programs.")
     shared_signin_hint: Text | None = Field(None, description="Manual sign-out instructions and other programs that share the sign-in.")
     signin_args: list[str]
+    signout_args: Annotated[list[Text], Field(min_length=1, description="Arguments for the tool's own sign-out command.")] | None = None
     signin_hint: list[Text] = Field(default_factory=list, description="Steps to show before opening a local sign-in window.")
     login_files: dict[Literal["ready", "link"], Annotated[str, Field(pattern=r"^\.?[A-Za-z0-9][A-Za-z0-9_.-]*$")]]
     local_login_file_only_on: UniqueItems[list[WorkerSystem]] = Field(default_factory=list, description="Host systems where loginFiles.ready is the only sign-in store.")
@@ -606,6 +607,8 @@ class ToolDescriptor(ToolModel):
             raise ValueError("a tool needs an overseer or member section")
         if self.config_env is not None and self.config_argument is not None:
             raise ValueError("Choose either configEnv or configArgument.")
+        if self.signout_args and not (self.has_profile_folder or self.shared_signin):
+            raise ValueError("signoutArgs needs a profile folder or sharedSignin: true.")
         if (self.config_env is None) != (self.plugin is None):
             raise ValueError("Give configEnv and plugin together or leave both out.")
         if self.config_env is None:
