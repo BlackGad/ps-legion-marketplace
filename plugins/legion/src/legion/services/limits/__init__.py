@@ -244,6 +244,7 @@ def check_account(
     stop_requested: Callable[[], bool] | None = None,
     worker_identity: str | None = None,
     worker: ResolvedWorker | None = None,
+    before_probe: Callable[[], None] = lambda: None,
 ) -> LimitSnapshot:
     if agent.provider:
         return _foundry_snapshot()
@@ -272,6 +273,7 @@ def check_account(
         if guest_probe is not None:
             measurement = guest_probe(deadline)
         else:
+            before_probe()
             command = account_command(agent, home)
             # A sharing violation during cleanup must not replace the result of the probe.
             with tempfile.TemporaryDirectory(prefix="legion-limits-", ignore_cleanup_errors=True) as folder:

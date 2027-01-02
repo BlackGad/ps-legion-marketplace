@@ -4,6 +4,7 @@ from functools import partial
 from pathlib import Path
 
 from legion.core._apply import Say, Step
+from legion.core._generated import legion_hint
 from legion.core._settings_models import CatalogTool, ToolDescriptor
 from legion.services.installation import _tool_install
 from legion.services.lifecycle import _targets
@@ -26,7 +27,7 @@ def cli_step(home: Path, entry: CatalogTool | ToolDescriptor, *, show_result: bo
 def _install_cli(home: Path, entry: CatalogTool | ToolDescriptor, say: Say) -> str:
     installer = _tool_install.ToolInstaller(home, _tool_install.current_platform(), True, say)
     if installer.install(entry.id) != 0:
-        raise LifecycleError(f"{entry.id} install failed. To choose another installer, run legion tool install --tool {entry.id} with the method above and --yes.")
+        raise LifecycleError(f"{entry.id} install failed. To choose another installer, run {legion_hint(home)} tool install --tool {entry.id} with the method above and --yes.")
     add_saved_folders()
     if _targets.account_command(home, entry, None) is None:
         raise LifecycleError(f"{entry.id} is still missing from PATH. Open a new terminal, then run this command again.")

@@ -99,6 +99,7 @@ def installed_version(recipe: InstallRecipe, *, program: Path | None = None) -> 
                 environment = tool_environment(os.environ, tool, probe=scratch) | tool.profile_environment(str(scratch))
                 if program is not None:
                     arguments = [*tool.version_check_args, *arguments]
+                arguments = [*tool.profile_arguments(str(scratch)), *arguments]
             result = run_command(found, arguments, timeout=60, env=environment, cwd=scratch)
     except OSError:
         return None

@@ -19,7 +19,8 @@ from launcher_fakes import (
 from legion.core import _settings_io
 from legion.core._home import settings_path
 from legion.core._settings_models import resolve_worker
-from legion.services.accounts import _accounts
+from legion.services import limits
+from legion.services.accounts import _accounts, _launch
 from legion.services.accounts._launchers import LauncherError
 from legion.services.limits import _pool
 from legion.services.status._remember import remember
@@ -140,6 +141,28 @@ def test_local_signin_opens_the_existing_profile_and_prints_a_retry(world: World
     assert f"var={world.folder('codex-a')}" in output.out
     assert f"Retry: legion --home '{world.home}' account signin codex-a" in output.err
     assert world.settings_bytes() == before
+
+
+def test_foundry_signin_skips_the_quota_check(world: World, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    assert add(world) == 0
+    data = json.loads(world.settings_bytes())
+    data["agents"][0]["provider"] = {
+        "kind": "foundry",
+        "endpoint": "https://example-resource.cognitiveservices.azure.com",
+        "default": "sample",
+        "deployments": [{"name": "sample"}],
+    }
+    write_settings(world.home, data)
+
+    def launch(*_args: object) -> _launch.LaunchResult:
+        print("fixture sign-in window")
+        return _launch.LaunchResult(0, None, None)
+
+    monkeypatch.setattr(_launch, "run_account_result", launch)
+    monkeypatch.setattr(limits, "check_account", lambda *_args, **_options: pytest.fail("Foundry sign-in must skip the quota check"))
+    capsys.readouterr()
+    assert account(world, "signin", "codex-a") == 0
+    assert capsys.readouterr().out == "fixture sign-in window\n"
 
 
 @pytest.mark.integration

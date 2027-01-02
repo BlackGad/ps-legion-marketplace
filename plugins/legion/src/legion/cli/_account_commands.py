@@ -95,32 +95,30 @@ def account_signin(context: click.Context, account_id: str, switch_account: bool
                 context.exit(1)
             if not _confirm_switch(home, agent, tool, signin):
                 context.exit(0)
+        signin_args: list[str] = []
+        if worker.kind == "local":
+            if not switch_account:
+                _show_signin_steps(tool, switching=False)
+            if not tool.config_env:
+                signin_args = tool.signin_args
         try:
             if worker.kind == "container":
                 context.exit(_container.container_signin(home, account_id))
             if worker.kind == "ssh":
                 context.exit(_setup.signin(home, account_id))
             if switch_account and tool.signout_args:
-                click.echo("Signing out...")
-                try:
-                    signed_out = run_account_result(agent, tool.signout_args, home)
-                except (LauncherError, OSError, ValueError) as error:
-                    raise LauncherError(f"Could not sign out of {account_id}. {error}\nTry again: {signin} --switch") from error
-                if signed_out.code or signed_out.stop_reason:
-                    click.echo(f"Could not finish signing out of {account_id}.\nTry again: {signin} --switch", err=True)
-                    context.exit(signed_out.code or 1)
-                click.echo("You are signed out.\n")
-            _show_signin_steps(tool, switching=switch_account)
-            result = run_account_result(agent, tool.signin_args if not tool.config_env else [], home)
+                _sign_out(context, home, agent, tool.signout_args, signin)
+                _show_signin_steps(tool, switching=True)
+            result = run_account_result(agent, signin_args, home)
         finally:
             _pool.forget(home, agent, worker)
             forget_reading(home, agent, worker)
         if result.stop_reason:
             context.exit(0)
-        if result.code:
-            click.echo(f"Retry: {legion} account signin {account_id}", err=True)
         shared_label = tool_label(tool.id) if switch_account and tool.shared_signin else None
-        _show_signin_result(home, agent, worker, legion, shared_label=shared_label)
+        explained = agent.provider is None and _show_signin_result(home, agent, worker, legion, shared_label=shared_label)
+        if result.code and not explained:
+            click.echo(f"Retry: {signin}", err=True)
         context.exit(result.code)
     except (AccountError, LauncherError, WorkerError, _settings_io.SettingsError, ValueError, OSError) as error:
         click.echo(error_line(str(error), multiline=isinstance(error, _settings_io.SettingsChoicesError)), err=True)
@@ -164,6 +162,21 @@ def _confirm_switch(home: Path, agent: "Agent", tool: "ToolDescriptor", signin: 
     return False
 
 
+def _sign_out(context: click.Context, home: Path, agent: "Agent", arguments: list[str], signin: str) -> None:
+    from legion.services.accounts._launch import run_account_result
+    from legion.services.accounts._launchers import LauncherError
+
+    click.echo("Signing out...")
+    try:
+        signed_out = run_account_result(agent, arguments, home)
+    except (LauncherError, OSError, ValueError) as error:
+        raise LauncherError(f"Could not sign out of {agent.id}. {error}\nTry again: {signin} --switch") from error
+    if signed_out.code or signed_out.stop_reason:
+        click.echo(f"Could not finish signing out of {agent.id}.\nTry again: {signin} --switch", err=True)
+        context.exit(signed_out.code or 1)
+    click.echo("You are signed out.\n")
+
+
 def _show_signin_steps(tool: "ToolDescriptor", *, switching: bool) -> None:
     from legion.core._skill_limits import tool_label
 
@@ -185,32 +198,27 @@ def _show_signin_steps(tool: "ToolDescriptor", *, switching: bool) -> None:
             sys.stdin.readline()
 
 
-def _show_signin_result(home: Path, agent: "Agent", worker: "ResolvedWorker", legion: str, *, shared_label: str | None) -> None:
-    from legion.core._skill_limits import load_limits
+def _show_signin_result(home: Path, agent: "Agent", worker: "ResolvedWorker", legion: str, *, shared_label: str | None) -> bool:
     from legion.services.limits import check_account
 
-    click.echo("Checking the sign-in...")
-    reason = "no limit readout"
-    try:
-        if hasattr(load_limits(agent.tool), "read_pipe"):
-            reading = check_account(home, agent, worker=worker)
-            # An unlimited snapshot can come from local provider settings alone.
-            if reading.observed_at is not None and reading.state != "unlimited":
-                click.echo(f"{agent.id} is signed in. Legion can use it now.")
-                return
-            reason = reading.reason or reason
-    except (OSError, RuntimeError, ValueError):
-        reason = "could not read limit status"
+    reading = check_account(home, agent, worker=worker, before_probe=lambda: click.echo("Checking the sign-in..."))
+    if reading.state == "unlimited":
+        return False
+    if reading.observed_at is not None:
+        click.echo(f"{agent.id} is signed in. Legion can use it now.")
+        return True
+    reason = reading.reason or "no limit readout"
     if reason == "not signed in":
-        click.echo(f"{agent.id} is not signed in yet, so Legion cannot use it.")
+        click.echo("Legion could not check the sign-in: no subscription sign-in found.")
         if shared_label:
             click.echo(f"Your own {shared_label} is signed out too.")
         click.echo(f"What you can do:\n  Try again\n    {legion} account signin {agent.id}\n  Do it later\n    Your other accounts work as before.")
-        return
+        return True
     if reason == "check offline":
         reason = "no internet connection"
     click.echo(f"Legion could not check the sign-in: {reason}.\nIf you finished the steps, you can leave it like this.")
     click.echo(f"What you can do:\n  Check again later\n    {legion} limits --id {agent.id}")
+    return False
 
 
 def _account_add_tool(context: click.Context, tool: str | None, account_id: str | None) -> str:

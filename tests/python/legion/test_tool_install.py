@@ -21,7 +21,7 @@ from legion.services.installation import _tool_install
 from legion.services.installation import _user_path
 from legion.services.repository._footprints import read as read_footprints
 from legion.core._run import RunResult
-from legion.core._settings_models import InstallRecipe, ToolDescriptor
+from legion.core._settings_models import InstallRecipe, ScriptDownload, ToolDescriptor
 from legion.services.installation._tool_install import ToolInstaller, ToolInstallError
 from app_fakes import make_link
 
@@ -32,6 +32,15 @@ CHOICE = "choose --method msi (official installer, may need admin) or --method z
 HASH = "1" * 64
 VENDOR_PREFIX = "exec </dev/null; set -o pipefail; "
 WINGET_FLAGS = " --source winget --accept-source-agreements --accept-package-agreements"
+TOOLS = _tool_install.load_tools()
+SCRIPT_DOWNLOADS = [
+    (tool.id, method)
+    for tool in TOOLS
+    if (windows := tool.install.windows) is not None
+    for method, download in (("msi", windows.download.msi), ("zip", windows.download.zip))
+    if isinstance(download, ScriptDownload)
+]
+UNIX_TOOLS = [tool for tool in TOOLS if tool.install.linux.commands or tool.install.macos.commands]
 
 
 def recipe(tool: str) -> InstallRecipe:
@@ -163,12 +172,12 @@ def test_container_prerequisites_are_outside_the_generic_installer(bench: Bench,
 
 
 def test_every_descriptor_installs_with_a_noninteractive_winget_command() -> None:
-    for tool in ("claude", "codex", "copilot"):
-        windows = recipe(tool).windows
-        assert windows is not None
+    for tool in TOOLS:
+        windows = tool.install.windows
+        if windows is None:
+            continue
         expected = f"winget install --id {windows.winget_id} -e{WINGET_FLAGS}"
-        assert " ".join(_tool_install.install_commands(recipe(tool), "windows")[0]) == expected
-    assert all(isinstance(tool, ToolDescriptor) for tool in _tool_install.load_tools())
+        assert " ".join(_tool_install.install_commands(tool.install, "windows")[0]) == expected
 
 
 # --- consent: preview executes nothing; yes installs once; a repeat skips ---
@@ -304,8 +313,7 @@ def test_vendor_downloads_resolve_with_a_hash(bench: Bench, tool: str, method: s
         assert "/qn" in download.arguments
 
 
-@pytest.mark.parametrize("tool", ["claude", "codex"])
-@pytest.mark.parametrize("method", ["msi", "zip"])
+@pytest.mark.parametrize(("tool", "method"), SCRIPT_DOWNLOADS)
 def test_agent_cli_downloads_delegate_to_the_vendor_script(bench: Bench, tool: str, method: str) -> None:
     download = bench.installer().resolve_download(tool, method)
     assert download.kind == "script"
@@ -814,9 +822,11 @@ def test_a_download_that_is_not_https_is_a_tool_install_error(tmp_path: Path) ->
 # --- the vendor recipes on macOS and Linux ---
 
 
-@pytest.mark.parametrize("tool", ["claude", "codex", "copilot"])
-def test_vendor_recipes_need_no_node_and_run_one_bash_command(tool: str) -> None:
-    for platform in (recipe(tool).macos, recipe(tool).linux):
+@pytest.mark.parametrize("tool", UNIX_TOOLS, ids=lambda tool: tool.id)
+def test_vendor_recipes_need_no_node_and_run_one_bash_command(tool: ToolDescriptor) -> None:
+    for platform in (tool.install.macos, tool.install.linux):
+        if not platform.commands:
+            continue
         assert platform.needs == []
         [command] = platform.commands
         assert command[:2] == ["bash", "-c"]
@@ -833,18 +843,18 @@ def fake_bin(folder: Path, curl: str) -> dict[str, str]:
 
 @pytest.mark.integration
 @pytest.mark.skipif(sys.platform == "win32", reason="the vendor recipes run on macOS and Linux")
-@pytest.mark.parametrize("tool", ["claude", "codex", "copilot"])
-def test_a_failed_download_fails_the_recipe(tool: str, tmp_path: Path) -> None:
-    command = recipe(tool).linux.commands[0]
+@pytest.mark.parametrize("tool", UNIX_TOOLS, ids=lambda tool: tool.id)
+def test_a_failed_download_fails_the_recipe(tool: ToolDescriptor, tmp_path: Path) -> None:
+    command = (tool.install.linux.commands or tool.install.macos.commands)[0]
     environment = fake_bin(tmp_path / "bin", "exit 22")
     assert subprocess.run(command, env=environment, input=b"", capture_output=True, check=False).returncode != 0
 
 
 @pytest.mark.integration
 @pytest.mark.skipif(sys.platform == "win32", reason="the vendor recipes run on macOS and Linux")
-@pytest.mark.parametrize("tool", ["claude", "codex", "copilot"])
-def test_the_recipe_never_reads_the_callers_stdin(tool: str, tmp_path: Path) -> None:
-    command = recipe(tool).linux.commands[0]
+@pytest.mark.parametrize("tool", UNIX_TOOLS, ids=lambda tool: tool.id)
+def test_the_recipe_never_reads_the_callers_stdin(tool: ToolDescriptor, tmp_path: Path) -> None:
+    command = (tool.install.linux.commands or tool.install.macos.commands)[0]
     seen = tmp_path / "seen.txt"
     environment = fake_bin(tmp_path / "bin", f"cat > {seen}; echo true")
     assert subprocess.run(command, env=environment, input=b"typed text", capture_output=True, check=False).returncode == 0
