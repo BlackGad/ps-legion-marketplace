@@ -98,7 +98,7 @@ Only the owner's own words or the start hook start a Guardian. An ordinary chat 
 | A session by its short ID | In an open chat, a conversation starts in the chat's folder under the same session. See [New, or continue](#new-or-continue) |
 | Name and duty | Create and start the first Guardian after the owner supplies both |
 | The call ID, as the start hook gives it | The chat attaches to its own launch note and gets its base context. Finish a paged answer through `context` using the tag in the answer |
-| The call ID and a new title | The Guardian can set its session's title when the owner has yet to title it |
+| The call ID and a new title | In an open chat, the Guardian can set its session's title when the owner has yet to title it. In a Legion window the title comes with `story` |
 | The call ID, handoff text and `tags` | `overseer` replaces the calling session's part when its tag still matches and returns the new tag |
 
 The model starts only what the owner or the hook named. A deleted session cannot be continued, and the answer says so. A chat stays with its Guardian. Another Guardian needs another chat.
@@ -176,7 +176,7 @@ A new session has no title and shows as "no work yet". The owner can use a full 
 
 | Action | Person in `legion` | Shell | MCP |
 | --- | --- | --- | --- |
-| Rename | `R` opens the selected session's title for editing | `legion session rename <id> <title>` | Only the calling session, when its title is Guardian-owned or empty |
+| Rename | `R` opens the selected session's title for editing | `legion session rename <id> <title>` | Only the calling session, when its title is Guardian-owned or empty. A Legion window uses `story`, an open chat uses `overseer` |
 | Pin | `P` pins or unpins the selected session and preserves its last activity. Pinned rows sort first | No | No |
 | Delete | `X` asks before deleting the selected session | No | No |
 
