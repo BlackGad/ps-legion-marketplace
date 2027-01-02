@@ -89,31 +89,34 @@ def account_signin(context: click.Context, account_id: str, switch_account: bool
         tool = get_tool(agent.tool)
         legion = owner_hint(context)
         signin = f"{legion} account signin {account_id}"
+        signout_args = tool.signout_args if switch_account else None
         if switch_account:
-            if worker.kind != "local" or not tool.signout_args:
+            if agent.provider is not None:
+                click.echo(f"Legion cannot sign out of {agent.id}. Open Azure CLI and change the account there:\n  az login")
+                context.exit(1)
+            if worker.kind != "local" or not signout_args:
                 click.echo(f"Legion cannot sign out of {tool_label(tool.id)}. Open it and change the account there:\n  {signin}")
                 context.exit(1)
             if not _confirm_switch(home, agent, tool, signin):
                 context.exit(0)
-        signin_args: list[str] = []
-        if worker.kind == "local":
-            if not switch_account:
-                _show_signin_steps(tool, switching=False)
-            if not tool.config_env:
-                signin_args = tool.signin_args
+        if worker.kind == "local" and not switch_account:
+            _show_signin_steps(tool, switching=False)
         try:
             if worker.kind == "container":
                 context.exit(_container.container_signin(home, account_id))
             if worker.kind == "ssh":
                 context.exit(_setup.signin(home, account_id))
-            if switch_account and tool.signout_args:
-                _sign_out(context, home, agent, tool.signout_args, signin)
+            if signout_args:
+                _sign_out(context, home, agent, signout_args, signin)
                 _show_signin_steps(tool, switching=True)
-            result = run_account_result(agent, signin_args, home)
+            result = run_account_result(agent, tool.signin_args if not tool.config_env else [], home)
         finally:
             _pool.forget(home, agent, worker)
             forget_reading(home, agent, worker)
         if result.stop_reason:
+            if switch_account:
+                click.echo(f"Sign-in was interrupted after sign-out. To sign in again:\n  {signin}", err=True)
+                context.exit(result.code or 1)
             context.exit(0)
         shared_label = tool_label(tool.id) if switch_account and tool.shared_signin else None
         explained = agent.provider is None and _show_signin_result(home, agent, worker, legion, shared_label=shared_label)
@@ -139,8 +142,12 @@ def _confirm_switch(home: Path, agent: "Agent", tool: "ToolDescriptor", signin: 
         return False
     label = tool_label(tool.id)
     click.echo(f"This signs out every {label} program on this computer." if tool.shared_signin else f"This signs out {agent.id}.")
+
+    def uses_signin(account: str, tool_id: str) -> bool:
+        return account == agent.id or (tool.shared_signin and tool_id == tool.id)
+
     try:
-        tasks = [run.id for run in read_dispatches(home) if run.account == agent.id]
+        tasks = [run.id for run in read_dispatches(home, local_only=True) if uses_signin(run.account, run.tool)]
     except (DispatchError, OSError, ValueError):
         tasks = []
         click.echo("Legion could not check which tasks are running. If you sign out, a running task can stop before it is finished.")
@@ -148,10 +155,20 @@ def _confirm_switch(home: Path, agent: "Agent", tool: "ToolDescriptor", signin: 
         task = "a task" if len(tasks) == 1 else "tasks"
         affected = "this task" if len(tasks) == 1 else "these tasks"
         click.echo(f"{agent.id} is working on {task} now: {', '.join(tasks)}.\nIf you sign out, {affected} can stop before it is finished.")
-    stores = Stores(home)
-    guardians = {item.session.guardian for item in open_conversations(stores.sessions, datetime.now(UTC), lambda *_: None) if item.launch.account == agent.id}
-    for guardian in sorted(guardians):
-        click.echo(f"{stores.guardians.guardian_name(guardian)} is open on {agent.id}.")
+    damaged: list[str] = []
+    guardians: set[str] = set()
+    try:
+        stores = Stores(home)
+        for item in open_conversations(stores.sessions, datetime.now(UTC), lambda message, _guardian: damaged.append(message)):
+            if uses_signin(item.launch.account, item.launch.tool):
+                name = stores.guardians.guardian_name(item.session.guardian)
+                guardians.add(f"{name} is open on {item.launch.account}.")
+    except (OSError, ValueError) as error:
+        damaged.append(str(error))
+    for line in sorted(guardians):
+        click.echo(line)
+    if damaged:
+        click.echo("Legion could not check every open Guardian.")
     click.echo("Then you sign in again, with this or another account.\n")
     try:
         if click.confirm("Sign out now?"):
@@ -209,7 +226,7 @@ def _show_signin_result(home: Path, agent: "Agent", worker: "ResolvedWorker", le
         return True
     reason = reading.reason or "no limit readout"
     if reason == "not signed in":
-        click.echo("Legion could not check the sign-in: no subscription sign-in found.")
+        click.echo(f"{agent.id} is not signed in yet, so Legion cannot use it.")
         if shared_label:
             click.echo(f"Your own {shared_label} is signed out too.")
         click.echo(f"What you can do:\n  Try again\n    {legion} account signin {agent.id}\n  Do it later\n    Your other accounts work as before.")

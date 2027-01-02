@@ -32,6 +32,7 @@ CheckFailure = Literal[
     "unreadable reply",
     "tool missing",
     "not signed in",
+    "no subscription sign-in found",
     "check unauthorized",
     "check access denied",
     "check offline",

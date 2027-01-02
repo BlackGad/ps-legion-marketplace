@@ -336,7 +336,7 @@ Legion's reaction.
 | One sign-in for the computer | `sharedSignin: true` in `tool.json`, with optional `sharedSigninHint` | **Built.** Keeps one subscription account of the tool in each place and offers choices instead of a second one. See [Several accounts in one place](#several-accounts-in-one-place) | **Built.** Any number of accounts side by side, each with its own sign-in | Antigravity CLI |
 | Sign-out | `signoutArgs` in `tool.json`, the arguments of the tool's own sign-out | **Built.** For local accounts, `legion account signin <id> --switch` asks, signs out and goes on with the sign-in. See [Changing the account](#changing-the-account) | **Built.** `--switch` directs the owner to change the account inside the tool | Claude Code `["auth", "logout"]`, Codex `["logout"]`. Antigravity CLI `["logout"]` is planned. Copilot CLI has only `/logout` inside its window |
 | Sign-in steps | `signinHint` in `tool.json`, a list of short steps | **Built.** Prints the steps before the tool's local window opens and waits for Enter when input is a terminal. See [Signing in](#signing-in) | **Built.** Opens the window at once | Antigravity CLI, planned |
-| Sign-in check | `read_pipe` in `limits.py`, which raises `ProbeError("not signed in")` | **Built.** Asks once after the local subscription window closes and says the result. See [Signing in](#signing-in) | A tool with no subscription readout can raise `ProbeError("no limit readout")` | All four |
+| Sign-in check | `read_pipe` in `limits.py` reports whether it can establish the sign-in state | **Built.** Asks once after the local subscription window closes and says the result. See [Signing in](#signing-in) | A tool with no subscription readout can raise `ProbeError("no limit readout")` | All four |
 | Notice about a result | `notice` on `OutputStream` in the script named by `OUTPUT_STREAM`: one text or `None` | **Not built.** Shows the text below the result. See [A notice from the output](#a-notice-from-the-output) | **Built.** Shows the result and the report alone | Antigravity CLI, planned |
 | Install | `install` in `tool.json`, a recipe for each system | **Built.** `legion account add` shows the command for a missing local CLI, asks once, installs and runs `install.check` before recording the account. The offer also works without `plugin` | **Built.** With empty `commands`, or `null` for Windows, the owner gets installation guidance | All four |
 | Sign | `icon` and `iconText` in `tool.json`, with the picture in the skill folder | **Built.** The picture in the dashboard and the character in the terminal | **Built.** The first letter of the tool's name | Claude Code, Codex and Copilot CLI. Antigravity CLI, planned |
@@ -420,13 +420,17 @@ skill's quota reader once whether it can confirm the sign-in:
 | The check | Legion says |
 | --- | --- |
 | Signed in | `<account> is signed in. Legion can use it now.` |
-| No subscription sign-in found | `Legion could not check the sign-in: no subscription sign-in found.` Choices: `Try again` with the sign-in command, or `Do it later`. After a sign-out with `sharedSignin` also `Your own <tool> is signed out too.` |
-| Not possible | `Legion could not check the sign-in: <reason>.` followed by `If you finished the steps, you can leave it like this.` Choice: `Check again later` with `legion limits --id <account>` |
+| Reader confirms the tool is signed out | `<account> is not signed in yet, so Legion cannot use it.` Choices: `Try again` with the sign-in command, or `Do it later`. After a sign-out with `sharedSignin` also `Your own <tool> is signed out too.` |
+| Reader cannot confirm | `Legion could not check the sign-in: <reason>.` followed by `If you finished the steps, you can leave it like this.` Choice: `Check again later` with `legion limits --id <account>` |
 
 The check leaves the sign-in command's exit status to the tool. A failed window
 gets the `Retry:` command when the check offered no sign-in answer or sign-in
-command. Foundry and local providers get no quota message. A quota reader may
-miss a sign-in stored outside its subscription login.
+command. Foundry and local providers get no quota message. Readers only use
+`ProbeError("not signed in")` when they can confirm the tool is signed out.
+Claude Code's quota reader can miss a Console sign-in, so a missing
+subscription login file reports `no subscription sign-in found`. Codex confirms
+sign-out when the app server returns `account: null` and reports
+`account identity unavailable` when it cannot tell.
 
 ### What the owner can do
 
@@ -509,7 +513,7 @@ the owner's own copy of the tool.
 ### Changing the account
 
 The owner can change the login behind an account of Legion and
-keep its name, folder and place. This is for every local account whose tool
+keep its name, folder and place. This is for every local subscription account whose tool
 declares `signoutArgs`, with one account or with many:
 
 1. `legion account signin <id> --switch` says what the sign-out changes and
@@ -532,7 +536,7 @@ Sign out now? [y/N]
 | --- | --- |
 | `This signs out every <tool> program on this computer.` | With `sharedSignin` |
 | `This signs out <account>.` | Without it |
-| The lines about a task | Only when something runs on the account. Several tasks stand in one line. A Guardian that is open on the account is named too: `River is open on <account>` |
+| The lines about a task | Only when something runs on the account. Several tasks stand in one line. A Guardian that is open on the account is named too: `River is open on <account>`. For a shared sign-in, this includes local tasks and Guardians using other account IDs for the same tool. |
 
 **Nothing is refused.** The owner decides, also while a task runs. Legion does
 not stop the task. What a sign-out does to a running program differs by tool
@@ -543,9 +547,13 @@ Without a yes nothing changes. A decline shows `Nothing changed. You are still
 signed in.` and the command to do it later. Without terminal input, Legion
 asks the owner to run the command in a terminal.
 
+If sign-in is interrupted after a successful sign-out, Legion exits with a
+failure and prints the ordinary sign-in command to finish later.
+
 A tool without `signoutArgs` gets no sign-out from Legion: `Legion cannot sign
 out of <tool>. Open it and change the account there:` and `legion account
-signin <id>`. Container and SSH accounts keep their usual sign-in. Their
+signin <id>`. For a Foundry account, Legion directs the owner to Azure CLI to
+change the account there with `az login`. Container and SSH accounts keep their usual sign-in. Their
 `--switch` comes when somebody needs it, and until then says the same.
 
 ### Choosing, adding and removing accounts
@@ -760,7 +768,8 @@ Shared checklist:
   too: an empty folder that is already signed in shares the sign-in.
 - [ ] **Changing the account** *(optional)*. If the tool has a command to sign
   out, set `signoutArgs` to its arguments as a nonempty list. Legion uses the
-  account's normal profile for sign-out. For shared sign-ins, use
+  account's normal profile for sign-out. A tool with a fixed profile must
+  declare `sharedSignin: true` to offer sign-out. For shared sign-ins, use
   `sharedSigninHint` to explain manual sign-out where it is needed.
   See [Changing the account](#changing-the-account).
 - [ ] **Sign-in.** Set `signinArgs` and `loginFiles`. Leave `loginFiles`

@@ -120,10 +120,11 @@ def read_dispatches(
     include_finished: bool = False,
     include_update_stopped: bool = False,
     include_closed: bool = False,
+    local_only: bool = False,
     busy_seconds: float = BUSY_SECONDS,
     damaged: list[str] | None = None,
 ) -> list[Dispatch]:
-    query = "SELECT * FROM dispatches WHERE state IN ('starting', 'running')"
+    query = "SELECT * FROM dispatches WHERE (state IN ('starting', 'running')"
     if include_finished:
         query += " OR closed_at IS NULL"
     parameters = ()
@@ -135,6 +136,9 @@ def read_dispatches(
             SELECT id FROM dispatches WHERE closed_at IS NOT NULL AND ended_at IS NOT NULL AND state NOT IN ('starting', 'running')
             ORDER BY ended_at DESC, requested_at, id LIMIT 100
         )"""
+    query += ")"
+    if local_only:
+        query += " AND COALESCE(json_extract(launch, '$.worker'), 'local') = 'local'"
     return _query_dispatches(home, repo, query + " ORDER BY requested_at, id", parameters, busy_seconds=busy_seconds, damaged=damaged)
 
 
