@@ -2,7 +2,7 @@
 body {
   --panel-width:clamp(320px,var(--preferred-panel-width,34vw),85vw);
   margin:0; background:var(--background); color:var(--text); font:14px/1.45 "Segoe UI",system-ui,sans-serif;
-  display:grid; grid-template-columns:var(--nav-width,210px) 6px minmax(300px,1fr); grid-template-rows:minmax(0,1fr) auto; height:100dvh;
+  display:grid; grid-template-columns:var(--nav-width,210px) 6px minmax(300px,1fr); grid-template-rows:minmax(0,1fr); height:100dvh;
   overflow-wrap:anywhere; color-scheme:dark; -webkit-tap-highlight-color:transparent;
 }
 button { background:none; border:0; color:inherit; font:inherit; text-align:left; cursor:pointer; padding:0; width:100%; border-radius:8px }
@@ -14,8 +14,8 @@ button:active { background:var(--hover) }
 :is(main h2, .pack-tags) button { width:auto }
 main button.artifact-user { width:auto; margin:0; padding:0; text-decoration:underline }
 :focus-visible { outline:2px solid var(--hint); outline-offset:2px }
-nav { grid-row:1/3; overflow:auto; padding:18px 8px 18px 10px }
-#nav-edge { grid-row:1/3; cursor:ew-resize; touch-action:none; border-inline-start:1px solid var(--frame) }
+nav { overflow:auto; padding:18px 8px 18px 10px }
+#nav-edge { cursor:ew-resize; touch-action:none; border-inline-start:1px solid var(--frame) }
 #nav-edge:is(:focus-visible,:active) { background:var(--selected); border-color:var(--hint) }
 @media (hover:hover) { #nav-edge:hover { background:var(--selected); border-color:var(--hint) } }
 #nav-edge:focus-visible { outline:none }
@@ -183,6 +183,7 @@ section:has(h2 button) { cursor:pointer }
 @media (hover:hover) { .limits button.ab:hover { border-color:#3A5270 } }
 .limits button.ab:focus-visible { outline:2px solid var(--hint); outline-offset:2px }
 .limits .pop button.ab { box-shadow:0 14px 34px 6px #000C; background:#0F1B2D; border-color:var(--hint) }
+.quota-close { margin-inline-start:auto; padding-inline-start:8px; color:var(--muted); font-size:13px; font-weight:400 }
 .limits .an { display:flex; align-items:center; font-weight:600; font-size:14.5px; color:var(--c) }
 .limits .mark { width:24px; height:24px; border-radius:6px; margin-right:8px; flex:none; display:grid; place-items:center; background:color-mix(in srgb,var(--c) 20%,transparent); position:relative }
 .limits .mark img { position:absolute; inset:0; margin:auto; width:16px; height:16px }
@@ -212,7 +213,7 @@ section:has(h2 button) { cursor:pointer }
 .limits span.quota-value { grid-column:2/4; text-align:right }
 #details .limits .ab + .ab { margin-top:10px }
 /* The sign-in of another address covers the whole page. */
-body:has(#signin:not([hidden])) > :is(nav,#nav-edge,main,footer) { display:none }
+body:has(#signin:not([hidden])) > :is(nav,#nav-edge,main) { display:none }
 #signin:not([hidden]) { grid-column:1/-1; grid-row:1/-1; overflow:auto; padding:26px; line-height:1.5 }
 .login { max-width:380px; margin:50px auto; text-align:center }
 .login .mk { color:#F2B84B; font-size:26px }
@@ -225,11 +226,8 @@ body:has(#signin:not([hidden])) > :is(nav,#nav-edge,main,footer) { display:none 
 #signed button { flex:none; width:auto; margin:0; padding:7px 16px; color:var(--text); border:1px solid var(--frame); text-align:center }
 #signed button:active { background:none; border-color:var(--hint) }
 @media (hover:hover) { #signed button:hover { background:none; border-color:var(--hint) } }
-footer { padding:9px 28px; border-top:1px solid var(--frame); color:var(--muted); font-size:13px }
-kbd { color:var(--text); border:1px solid var(--line); border-radius:5px; padding:0 7px; font:inherit; font-weight:600 }
-kbd + kbd { margin-left:16px }
 dialog {
-  margin:0 0 0 auto; height:calc(100% - 38px); max-height:none; width:var(--panel-width); max-width:100%;
+  margin:0 0 0 auto; height:100%; max-height:none; width:var(--panel-width); max-width:100%;
   background:var(--background); color:var(--detail); border:0; border-left:1px solid var(--frame); padding:18px 28px;
   overflow:auto;
 }
@@ -237,7 +235,7 @@ dialog {
   body:has(dialog[open]) main:has([data-selected]) { margin-inline-end:min(var(--panel-width),max(0px,calc(100vw - var(--nav-width,210px) - 306px))) }
 }
 #panel-edge {
-  position:fixed; inset:0 calc(var(--panel-width) - 14px) 38px auto; width:14px;
+  position:fixed; inset:0 calc(var(--panel-width) - 14px) 0 auto; width:14px;
   cursor:ew-resize; touch-action:none; user-select:none;
 }
 body:has(dialog.resizing) { cursor:ew-resize; user-select:none }
@@ -318,11 +316,9 @@ main .list-larger { position:absolute; right:34px; top:0; width:auto; margin:0; 
 main .list-larger:active { color:var(--hint) }
 @media (hover:hover) { main .list-larger:hover { color:var(--hint) } }
 .list-larger svg { width:16px; height:16px; fill:none; stroke:currentColor; stroke-width:1.3; stroke-linecap:round; stroke-linejoin:round }
-.large-keys, .large-view .list-keys { display:none }
-.large-view .large-keys { display:inline }
 .large-view :is(nav, #nav-edge, #signed, #view > :not(.list-view), .list-rows) { visibility:hidden }
-.large-view #page-status { position:fixed; inset:auto 0 39px; padding-inline:28px; z-index:6 }
-.large-view .list-preview { position:fixed; inset:0 0 39px; z-index:5; max-height:none; border:0; padding:0 28px 24px; background:var(--background) }
+.large-view #page-status { position:fixed; inset:auto 0 0; padding-inline:28px; z-index:6 }
+.large-view .list-preview { position:fixed; inset:0; z-index:5; max-height:none; border:0; padding:0 28px 24px; background:var(--background) }
 .large-view .list-actions { margin-right:-28px }
 .large-view .list-preview h2 { margin:0 -28px; padding:16px 104px 12px 28px }
 .large-view .list-preview :is(.list-close, .list-larger) { top:12px }
@@ -342,7 +338,6 @@ main .diagram-switch { display:block; width:auto; margin:0 0 4px auto; padding:2
 .diagram-switch:active { color:var(--hint) }
 @media (hover:hover) { .diagram-switch:hover { color:var(--hint) } }
 .diagram-bench { position:fixed; visibility:hidden; width:100%; border:0 }
-.large-view footer { margin-left:calc(-6px - var(--nav-width,210px)) }
 .large-view .list-preview > :not(.list-actions, h2, .file-buttons, .file-content) { max-width:820px }
 .list-preview h4 { font-size:13px; color:var(--muted); margin:18px 0 4px }
 .file-content h4 { font-size:19px; color:var(--text) }
@@ -407,7 +402,7 @@ main .list-preview .goal-pack { display:grid; grid-template-columns:16px minmax(
   }
 }
 @media (max-width:700px) {
-  body:has(.list-preview) :is(nav, footer, #view > header, .list-filters, .pack-search, .pack-tags, .history-range) { visibility:hidden }
+  body:has(.list-preview) :is(nav, #view > header, .list-filters, .pack-search, .pack-tags, .history-range) { visibility:hidden }
   main .pack-pin { top:26px }
   .list-view:has(.list-preview) { grid-template-columns:minmax(0,1fr) }
   .list-view:has(.list-preview) .list-rows { visibility:hidden }
@@ -424,7 +419,7 @@ main .list-preview .goal-pack { display:grid; grid-template-columns:16px minmax(
   .row > .split > :first-child { flex-basis:100% }
 }
 @media (max-width:700px) {
-  body { grid-template-columns:100%; grid-template-rows:auto minmax(0,1fr) auto }
+  body { grid-template-columns:100%; grid-template-rows:auto minmax(0,1fr) }
   nav { grid-row:1; max-height:75dvh; overflow:auto; padding:0; border-bottom:1px solid var(--frame) }
   nav h1 { display:none }
   nav h2 { margin:8px 18px 2px; padding:0; color:var(--muted); font-weight:500 }
@@ -460,7 +455,7 @@ main .list-preview .goal-pack { display:grid; grid-template-columns:16px minmax(
   #nav-edge { display:none }
   dialog { width:100% }
   #panel-edge { display:none }
-  main, footer { padding:16px }
+  main { padding:16px }
   #page-status { top:-16px }
 }
 

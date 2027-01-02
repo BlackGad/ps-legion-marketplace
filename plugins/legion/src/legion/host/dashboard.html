@@ -7,14 +7,14 @@
 {style}</style>
 <body>
 <div id="signin" hidden>
-  <div class="login">
+  <form class="login">
     <div class="mk">◆</div><b>LEGION</b>
     <input id="token" type="password" placeholder="Paste your token" aria-label="Token" autocomplete="off">
-    <button id="sign-in">Sign in</button>
+    <button id="sign-in" type="submit">Sign in</button>
     <p id="sign-warning" class="low" hidden>This page uses HTTP. Open the HTTPS address before pasting a token.</p>
     <p id="sign-error" class="danger" role="status"></p>
     <p class="small">Make a token in Legion under Authorization.</p>
-  </div>
+  </form>
 </div>
 <nav id="page-list" aria-label="Dashboard"><h1>Legion</h1></nav>
 <div id="nav-edge" role="separator" aria-label="Page list width" aria-orientation="vertical"
@@ -53,7 +53,6 @@
 <template id="kind-remote"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 19a5 5 0 0 1-.6-9.960A6 6 0 0 1 18 10.500 4.300 4.300 0 0 1 17.500 19Z"/></svg></template>
 <template id="kind-larger"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M9.500 2.500h4v4M13.500 2.500l-4.500 4.500M6.500 13.500h-4v-4M2.500 13.500l4.500-4.500"/></svg></template>
 <template id="kind-smaller"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M13 7H9V3M9 7l4.500-4.500M3 9h4v4M7 9l-4.500 4.500"/></svg></template>
-<footer><span class="list-keys"><kbd>↑ ↓ ← →</kbd> Move <kbd>Enter</kbd> Open <kbd>Esc</kbd> Back</span><span class="large-keys"><kbd>Esc</kbd> Back to the list</span></footer>
 <script nonce="{nonce}">{script}</script>
 </body>
 </html>

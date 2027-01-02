@@ -101,8 +101,7 @@ function endSignIn(error, keepToken = false) {
   showSignIn(error);
 }
 
-$("#sign-in").onclick = signIn;
-tokenField.onkeydown = event => { if (event.key === "Enter") signIn(); };
+$("#signin form").onsubmit = event => { event.preventDefault(); signIn(); };
 $("#sign-out").onclick = () => endSignIn("");
 
 function element(tag, parent, text, style) {
@@ -366,11 +365,12 @@ function folding(parent, id, name, value, role, first = false) {
   summary.dataset.id = "fold:" + id;
   const noun = id === "accounts" ? "account" : countNouns[id.split(":")[0]];
   pageName(summary, name, value == null ? [] : [[value, role, spokenCount(value, noun)]]);
-  box.setOpen = open => {
-    box.open = folds[key] = open;
+  let opened = box.open;
+  box.ontoggle = () => {
+    if (!box.isConnected || box.open === opened) return;
+    folds[key] = opened = box.open;
     try { localStorage.setItem(foldsKey, JSON.stringify(folds)); } catch {}
   };
-  summary.onclick = event => { event.preventDefault(); box.setOpen(!box.open); };
   return box;
 }
 
@@ -480,7 +480,6 @@ function backPanel() {
 }
 
 $("#close").onclick = closePanel;
-panel.oncancel = event => { event.preventDefault(); closePanel(); };
 panel.onclose = () => { if (!panel.open && details.hasChildNodes()) closePanel(); };
 if (!("closedBy" in panel)) {
   let startedOutside = false;
@@ -1325,10 +1324,11 @@ const fileReadProblem = "{fileReadProblem}";
 function fileRows(files, parent, selected) {
   const buttons = element("div", parent, null, "file-buttons");
   for (const file of files || []) {
-    const id = "file:" + file.address, source = "detail:" + id;
+    const id = "file:" + file.address, source = "detail:" + id, chosen = selected === file;
     const node = button(buttons, source, null, () => {
       setNotice("");
-      addresses.splice(1, 1, {id, source, title:file.name});
+      if (chosen) addresses.splice(1);
+      else addresses.splice(1, 1, {id, source, title:file.name});
       remember();
       previewScroll = parent.scrollTop;
       drawPanel();
@@ -1337,7 +1337,11 @@ function fileRows(files, parent, selected) {
     node.append($("#kind-file-" + file.icon).content.cloneNode(true));
     element("span", node, file.name);
     element("small", node, file.sizeText);
-    node.setAttribute("aria-pressed", String(selected === file));
+    node.setAttribute("aria-pressed", String(chosen));
+    if (chosen) {
+      node.setAttribute("aria-label", "Close file: " + file.name);
+      element("span", node, "×").setAttribute("aria-hidden", "true");
+    }
   }
 }
 
@@ -1539,7 +1543,7 @@ function listView(page, name, wrap) {
     node.setAttribute("aria-expanded", "false");
     if (wrap) element("span", node);
     else node.append($("#kind-" + row.mark).content.cloneNode(true));
-    if (searchable) packRows.push([row, wrap ? node.parentElement : node, node]);
+    if (searchable) packRows.push([row, wrap ? node.parentElement : node]);
     const text = element("span", node);
     element("b", text, row.title);
     const subtitle = element("small", text, row.subtitle);
@@ -1620,6 +1624,22 @@ function setLarge(open) {
   const control = preview?.querySelector(".list-larger");
   if (control) markLargeButton(control);
 }
+
+function leaveLarge() {
+  if (!scrollBeforeLarge || panel.open) return false;
+  setLarge(false);
+  find("large-view")?.focus({preventScroll:true});
+  return true;
+}
+
+window.addEventListener("keydown", event => {
+  if (event.key === "Escape" && !event.repeat && !event.defaultPrevented && leaveLarge()) event.preventDefault();
+});
+
+window.addEventListener("message", event => {
+  if (event.data !== "legion:leave-large-view" || event.origin !== "null" || !event.source) return;
+  if (event.source === activeFile?.body.querySelector("iframe")?.contentWindow) leaveLarge();
+});
 
 function drawListPreview(page, render, previousPreview = view.querySelector(".list-preview"), resolve = listOpening) {
   const address = addresses[0], list = view.querySelector(".list-view");
@@ -2010,6 +2030,7 @@ function drawLimits(place, accountsScroll = place.querySelector(".pop .accs")?.s
       const opened = button(element("div", cell, null, "pop"), id, null, () => toggleQuota(id), "ab");
       opened.setAttribute("aria-expanded", "true");
       quotaBlock(opened, subscription, true);
+      element("span", opened.querySelector(".an"), "Close", "quota-close");
       opened.querySelector(".accs").scrollTop = accountsScroll;
     }
   }
@@ -2145,9 +2166,15 @@ function draw() {
   if (summary) {
     list.open = menuOpen;
     summary.dataset.id = "menu";
-    summary.onclick = () => { menuOpen = !list.open; };
+    const name = current.getAttribute("aria-label");
+    const labelMenu = () => summary.setAttribute("aria-label", (list.open ? "Close" : "Open") + " page list: " + name);
+    list.ontoggle = () => {
+      if (!list.isConnected) return;
+      menuOpen = list.open;
+      labelMenu();
+    };
     summary.append(...[...current.childNodes].map(child => child.cloneNode(true)));
-    summary.setAttribute("aria-label", current.getAttribute("aria-label"));
+    labelMenu();
   }
   for (const child of [...view.children]) if (child !== packSearch && child !== rangeEditor && child !== fileLayout) view.removeChild(child);
   if (page !== "history" || listFilter !== "custom") rangeEditor.hidden = true;
@@ -2178,95 +2205,6 @@ function draw() {
     current.scrollIntoView({block:"nearest", inline:"nearest"});
   }
 }
-
-document.addEventListener("keydown", event => {
-  if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.isComposing || !data) return;
-  const key = event.key;
-  const preview = view.querySelector(".list-preview");
-  if (scrollBeforeLarge) {
-    if (key === "Escape") setLarge(false);
-    else if (key === "ArrowUp" || key === "ArrowDown") preview.scrollBy(0, key === "ArrowDown" ? 65 : -65);
-    else return;
-    event.preventDefault();
-    return;
-  }
-  if (openQuota && key === "Escape" && !panel.open && view.querySelector(".limits-place")) {
-    event.preventDefault();
-    toggleQuota(null);
-    return;
-  }
-  const accounts = document.activeElement.querySelector?.(".accs");
-  if (openQuota && accounts && (key === "ArrowUp" || key === "ArrowDown")) {
-    event.preventDefault();
-    accounts.scrollBy(0, key === "ArrowDown" ? 23 : -23);
-    return;
-  }
-  if (key === "Escape" && (preview || panel.open)) {
-    event.preventDefault();
-    backPanel();
-    return;
-  }
-  if (preview && (document.activeElement === document.body || ["close-preview", "large-view"].includes(document.activeElement.dataset.id)) && (key === "ArrowUp" || key === "ArrowDown")) {
-    event.preventDefault();
-    const row = find(addresses[0]?.source), down = key === "ArrowDown";
-    if (row && getComputedStyle(row).visibility === "visible") {
-      const rows = packRows.filter(([, parent]) => !parent.hidden).map(([, , node]) => node);
-      (rows.length ? rows[rows.indexOf(row) + (down ? 1 : -1)] : down ? row.nextElementSibling : row.previousElementSibling)?.focus();
-    } else preview.scrollBy(0, down ? 65 : -65);
-    return;
-  }
-  if (panel.open) {
-    if (key === "ArrowDown" || key === "ArrowUp") {
-      event.preventDefault();
-      panel.scrollBy(0, key === "ArrowDown" ? 65 : -65);
-    }
-    return;
-  }
-  if (!packSearch.hidden) {
-    if (key === "Escape" && packSearch.value) {
-      event.preventDefault();
-      packSearch.value = "";
-      packSearch.oninput();
-      return;
-    }
-    if (key !== "Escape" && document.activeElement === packSearch) {
-      if (key === "ArrowDown") {
-        event.preventDefault();
-        packRows.find(([, row]) => !row.hidden)?.[2].focus();
-      }
-      return;
-    }
-    if (key === "ArrowUp" && document.activeElement === packRows.find(([, row]) => !row.hidden)?.[2]) {
-      event.preventDefault();
-      packSearch.focus();
-      return;
-    }
-    if (key === "/") {
-      event.preventDefault();
-      packSearch.focus();
-      return;
-    }
-  }
-  if (key === "Escape" && selection !== "all") {
-    choose(selection.includes("/") ? selection.split("/")[0] : "all");
-    restoreFocus();
-  }
-  if (!key.startsWith("Arrow") || document.activeElement.type === "date") return;
-  event.preventDefault();
-  const active = document.activeElement;
-  const current = active.closest(".pack-row")?.querySelector(".pack-open") || active.closest(".q.ans")?.querySelector("button") || active;
-  const openButton = `button:not(.pack-pin, .pack-tag, .answers *, [hidden], [hidden] *, ${closedContent})`;
-  const buttons = [...document.querySelectorAll(`nav summary, nav ${openButton}, main summary, main ${openButton}`)];
-  const index = buttons.indexOf(current);
-  const column = current.closest(".cols > div");
-  const row = current.closest(".line");
-  let next;
-  if (index < 0) next = pageFocus();
-  else if (key === "ArrowRight") next = nav.contains(current) ? main.querySelector("summary, " + openButton) : column?.nextElementSibling?.querySelector(openButton) || buttons[index+1];
-  else if (key === "ArrowLeft") next = column?.previousElementSibling?.querySelector(openButton) || (row?.contains(buttons[index-1]) && buttons[index-1]) || pageFocus();
-  else next = buttons[index + (key === "ArrowDown" ? 1 : -1)];
-  next?.focus();
-});
 
 async function request(path, bearer, options = {}) {
   const opening = attempt;
