@@ -53,15 +53,21 @@ def _windows_page_shutdown_error(loop: AbstractEventLoop, context: dict[str, Any
     loop.default_exception_handler(context)
 
 
+def _run_windows_page[R](app: Application[R], start: Callable[[], None] | None) -> R:
+    with Runner() as runner:
+        # Detach can leave a queued callback that rearms the stopped Win32 input waiter.
+        runner.get_loop().set_exception_handler(_windows_page_shutdown_error)
+        try:
+            return runner.run(app.run_async(pre_run=start))
+        except (Exception, KeyboardInterrupt) as error:
+            failure = error
+    # Let shutdown callbacks run outside the page's exception context.
+    raise failure
+
+
 def run_application[R](app: Application[R], start: Callable[[], None] | None = None) -> R:
     try:
-        if sys.platform == "win32":
-            with Runner() as runner:
-                # Detach can leave a queued callback that rearms the stopped Win32 input waiter.
-                runner.get_loop().set_exception_handler(_windows_page_shutdown_error)
-                result = runner.run(app.run_async(pre_run=start))
-        else:
-            result = app.run(pre_run=start)
+        result = _run_windows_page(app, start) if sys.platform == "win32" else app.run(pre_run=start)
     except BaseException:
         # An interrupted or failed page must not leave keys for the next prompt.
         clear_typeahead(app.input)

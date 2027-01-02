@@ -14,11 +14,13 @@ from legion.console._text_page import TextPage
 from legion.console._view import View
 from prompt_toolkit.application import Application, get_app_session
 from prompt_toolkit.input import PipeInput
+from prompt_toolkit.input.typeahead import store_typeahead
 from waiting import WaitTimeoutError, eventually
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="requires prompt_toolkit's Windows input waiter")
-def test_page_closes_with_windows_input_ready_at_executor_shutdown(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+@pytest.mark.parametrize(("key", "error"), [("\r", None), ("\x03", KeyboardInterrupt), ("\r", RuntimeError)], ids=["normal", "ctrl-c", "page-error"])
+def test_page_closes_with_windows_input_ready_at_executor_shutdown(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, key: str, error: type[BaseException] | None) -> None:
     from prompt_toolkit.input import win32  # noqa: PLC0415 - This module only imports on Windows.
 
     closing = Event()
@@ -35,8 +37,24 @@ def test_page_closes_with_windows_input_ready_at_executor_shutdown(monkeypatch: 
 
     monkeypatch.setattr(win32, "wait_for_handles", ready)
     monkeypatch.setattr(BaseEventLoop, "shutdown_default_executor", shutdown_with_input)
+
+    def validate(_value: str) -> None:
+        if error is RuntimeError:
+            raise RuntimeError("Could not read the value")
+
     with terminal(monkeypatch, None):
-        Page(View([])).watch(lambda: True)
+        pipe = cast(PipeInput, get_app_session().input)
+        pipe.send_text(key)
+        store_typeahead(pipe, pipe.read_keys())  # Deliver the exit key ahead of the fake late event.
+        page = Page(View([]))
+        if error is None:
+            assert page.read(validate=validate) == ""
+        else:
+            with pytest.raises(error) as caught:
+                page.read(validate=validate)
+            if error is RuntimeError:
+                assert str(caught.value) == "Could not read the value"
+                assert caught.traceback[-1].name == "validate"
     assert "RuntimeError: Executor shutdown has been called" in caplog.text
     assert "_Win32Handles.add_win32_handle.<locals>.ready" not in caplog.text
 
@@ -78,6 +96,7 @@ def test_editor_passes_the_second_escape_before_later_keys(monkeypatch: pytest.M
 
 def test_escape_then_ctrl_c_in_one_read_dismisses_the_editor(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
     # Log loop errors instead of opening Prompt Toolkit's interactive error prompt.
+    monkeypatch.setattr(Application, "run", partialmethod(Application.run, set_exception_handler=False))
     monkeypatch.setattr(Application, "run_async", partialmethod(Application.run_async, set_exception_handler=False))
     with terminal(monkeypatch, None):
         pipe = cast(PipeInput, get_app_session().input)
