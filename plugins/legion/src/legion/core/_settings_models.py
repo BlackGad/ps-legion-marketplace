@@ -575,6 +575,7 @@ class ToolDescriptor(ToolModel):
     shared_signin: bool = Field(False, description="One sign-in per operating system user, shared by the tool's programs.")
     shared_signin_hint: Text | None = Field(None, description="Manual sign-out instructions and other programs that share the sign-in.")
     signin_args: list[str]
+    signout_args: Annotated[list[Text], Field(min_length=1, description="Arguments for the tool's own sign-out command.")] | None = None
     signin_hint: list[Text] = Field(default_factory=list, description="Steps to show before opening a local sign-in window.")
     login_files: dict[Literal["ready", "link"], Annotated[str, Field(pattern=r"^\.?[A-Za-z0-9][A-Za-z0-9_.-]*$")]]
     local_login_file_only_on: UniqueItems[list[WorkerSystem]] = Field(default_factory=list, description="Host systems where loginFiles.ready is the only sign-in store.")

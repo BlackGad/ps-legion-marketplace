@@ -2,6 +2,8 @@
 
 Use [legion-personalisation](../../legion-personalisation/SKILL.md) to add the account with `legion account add claude`. For local accounts, `legion account signin <id>` starts `claude` with `CLAUDE_CONFIG_DIR` set to the account folder. For container and SSH accounts, the same command opens sign-in where the account runs. Install and local account add supply the member launch permission and fills missing attribution defaults in `settings.json`, preserving other permissions and existing attribution. Repeating either command leaves the file untouched once those entries are in place. If Legion reports a linked `settings.json`, have the owner replace the link with a regular file and repeat the command. The owner runs the command to log in. Container sign-in reports whether the expected login file is present in the dedicated profile. Only the owner handles credentials.
 
+To change the sign-in behind a local account, the owner runs `legion account signin <id> --switch` in their terminal. Legion names any active work on the account and asks before running `claude auth logout` and opening sign-in again. [Claude Code CLI reference](https://code.claude.com/docs/en/cli-reference)
+
 ## Foundry agent
 
 Use the Foundry model mapping in [legion-personalisation](../../legion-personalisation/SKILL.md) for discovery, approval, replacement rules and whole-home setup. To apply explicit choices:

@@ -334,7 +334,7 @@ Legion's reaction.
 | --- | --- | --- | --- | --- |
 | Folder by argument | `configArgument` in `tool.json`, such as `"--profile={folder}"`, in place of `configEnv` | **Built.** Puts the argument in front of every command of the account. See [A folder given by an argument](#a-folder-given-by-an-argument) | **Built.** Sets the variable in `configEnv` if declared. A tool with a fixed profile can omit both | Antigravity CLI, planned. The other three have `configEnv` |
 | One sign-in for the computer | `sharedSignin: true` in `tool.json`, with optional `sharedSigninHint` | **Built.** Keeps one subscription account of the tool in each place and offers choices instead of a second one. See [Several accounts in one place](#several-accounts-in-one-place) | **Built.** Any number of accounts side by side, each with its own sign-in | Antigravity CLI |
-| Sign-out | `signoutArgs` in `tool.json`, the arguments of the tool's own sign-out | **Not built.** `legion account signin <id> --switch` asks, signs out and goes on with the sign-in. See [Changing the account](#changing-the-account) | **Not built.** `--switch` changes nothing and says that the owner can change the account inside the tool | Claude Code `["auth", "logout"]`, Codex `["logout"]`, Antigravity CLI `["logout"]`, all planned. Copilot CLI has only `/logout` inside its window |
+| Sign-out | `signoutArgs` in `tool.json`, the arguments of the tool's own sign-out | **Built.** For local accounts, `legion account signin <id> --switch` asks, signs out and goes on with the sign-in. See [Changing the account](#changing-the-account) | **Built.** `--switch` directs the owner to change the account inside the tool | Claude Code `["auth", "logout"]`, Codex `["logout"]`. Antigravity CLI `["logout"]` is planned. Copilot CLI has only `/logout` inside its window |
 | Sign-in steps | `signinHint` in `tool.json`, a list of short steps | **Built.** Prints the steps before the tool's local window opens and waits for Enter when input is a terminal. See [Signing in](#signing-in) | **Built.** Opens the window at once | Antigravity CLI, planned |
 | Sign-in check | `read_pipe` in `limits.py`, which raises `ProbeError("not signed in")` | **Built.** Asks once after the local window closes and says the result. See [Signing in](#signing-in) | **Built.** Says that it could not check, and why | All four |
 | Notice about a result | `notice` on `OutputStream` in the script named by `OUTPUT_STREAM`: one text or `None` | **Not built.** Shows the text below the result. See [A notice from the output](#a-notice-from-the-output) | **Built.** Shows the result and the report alone | Antigravity CLI, planned |
@@ -491,10 +491,11 @@ What you can do:
 Two accounts at the same time are not possible yet.
 ```
 
-If the skill declares `sharedSigninHint`, Legion prints it after the manual
-sign-out line. It can explain the steps and name other programs that share
-the sign-in. The planned `--switch` command will replace the manual sign-out instruction
-for tools that declare `signoutArgs`. In the planned menu the same choices
+For a local account whose tool declares `signoutArgs`, the first choice says
+`It replaces the one in use, also in your own Quill.` and offers
+`legion account signin quill-home --switch`. When manual sign-out is needed,
+Legion prints any `sharedSigninHint` after the manual line. The hint can
+explain the steps and name other programs that share the sign-in. In the planned menu the same choices
 are rows. The last line stands only while the
 skill's member capabilities declare no other place. Otherwise there is one
 more choice for each place, with its command: `Add a second account in a
@@ -506,7 +507,7 @@ the owner's own copy of the tool.
 
 ### Changing the account
 
-**Not built.** The owner can change the login behind an account of Legion and
+The owner can change the login behind an account of Legion and
 keep its name, folder and place. This is for every local account whose tool
 declares `signoutArgs`, with one account or with many:
 
@@ -537,8 +538,9 @@ not stop the task. What a sign-out does to a running program differs by tool
 and moment, so the text says `can stop`. A task that stops ends as failed, and
 its Guardian reads that as usual.
 
-Without a yes nothing changes: `Nothing changed. You are still signed in.` and
-the command to do it later.
+Without a yes nothing changes. A decline shows `Nothing changed. You are still
+signed in.` and the command to do it later. Without terminal input, Legion
+asks the owner to run the command in a terminal.
 
 A tool without `signoutArgs` gets no sign-out from Legion: `Legion cannot sign
 out of <tool>. Open it and change the account there:` and `legion account
@@ -755,8 +757,11 @@ Shared checklist:
   one computer and compare the accounts. If the second sign-in changes the
   first, set `sharedSignin` to `true`. Look at the system's own store
   too: an empty folder that is already signed in shares the sign-in.
-- [ ] **Changing the account** *(optional)*. **Not built.** If the tool has a
-  command to sign out, set `signoutArgs`. See [the capabilities](#capabilities-and-what-legion-does).
+- [ ] **Changing the account** *(optional)*. If the tool has a command to sign
+  out, set `signoutArgs` to its arguments as a nonempty list. Legion uses the
+  account's normal profile for sign-out. For shared sign-ins, use
+  `sharedSigninHint` to explain manual sign-out where it is needed.
+  See [Changing the account](#changing-the-account).
 - [ ] **Sign-in.** Set `signinArgs` and `loginFiles`. Leave `loginFiles`
   `{}` when no file proves a sign-in. If the owner needs steps for the local
   window, write them in `signinHint`. Legion uses the quota reader after the
@@ -971,6 +976,7 @@ authority. Roles: **O** overseer, **M** member, **O, M** both.
 | `configArgument` | For a local member with a folder option | M | One argument containing `{folder}` once. See [A folder given by an argument](#a-folder-given-by-an-argument). |
 | `sharedSignin` | Optional | O, M | Set to `true` when all copies of the tool share one sign-in for an operating system user. |
 | `sharedSigninHint` | Optional | O, M | Manual sign-out steps and any other programs affected by the shared sign-in. |
+| `signoutArgs` | Optional | O, M | Nonempty list of arguments for the tool's own sign-out command. Enables `account signin <id> --switch` locally. |
 | `overseer`, `member` | At least one | O, M | Each role section names its script, options schema and capabilities. |
 | `signinArgs` | Required | O, M | Sign-in arguments for local tools without `configEnv`, containers and workers. Use `[]` if the tool needs no sign-in arguments. Local tools with `configEnv` start bare for sign-in. |
 | `signinHint` | Optional | O, M | Short steps, shown in order before the local sign-in window opens. Omit it if the tool needs no instructions. |

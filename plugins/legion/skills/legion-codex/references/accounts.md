@@ -2,6 +2,8 @@
 
 Use [legion-personalisation](../../legion-personalisation/SKILL.md) to add the account with `legion account add codex`. For local accounts, `legion account signin <id>` starts `codex` with `CODEX_HOME` set to the account folder. For container and SSH accounts, the same command opens sign-in where the account runs. The owner runs the command to log in. Container sign-in reports whether the expected login file is present in the dedicated profile. Only the owner handles credentials.
 
+To change the sign-in behind a local account, the owner runs `legion account signin <id> --switch` in their terminal. Legion names any active work on the account and asks before running `codex logout` and opening sign-in again. [Codex CLI reference](https://learn.chatgpt.com/docs/developer-commands?surface=cli#codex-logout)
+
 Container and SSH setup use file storage for the dedicated profile. Legion initializes a missing or empty `config.toml` and preserves an existing file with the required setting. If sign-in asks for the file-store setting, have the owner set `cli_auth_credentials_store = "file"` above the first table header in the named file and repeat the printed sign-in command.
 
 ## Foundry agent

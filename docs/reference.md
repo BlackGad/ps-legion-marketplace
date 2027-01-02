@@ -364,6 +364,7 @@ Without that option, every command uses `LEGION_HOME` when set or your login hom
 | `legion account add <tool> [<id>] [--remote <alias>] [--container <name>] [--yes]` | Prepare an account and print its sign-in command. |
 | `legion account list [--json]` | List account IDs, tools, placement and plugin version, without starting a coding CLI or reading quota. |
 | `legion account signin <id>` | Sign in interactively where the account was set up. |
+| `legion account signin <id> --switch` | Change the sign-in for a local account and keep its name and folder. When the tool declares a sign-out command, as Claude Code and Codex do, Legion names any active work on the account and waits for your yes before signing out and opening sign-in. For other tools and for worker accounts, change the sign-in inside the tool. |
 | `legion account add <tool> <id> --provider foundry --endpoint <url> --deployment <name> --default <name> [--yes]` | Plan and ask before creating a Foundry account. Use `--list` for read-only discovery. |
 | `legion account models --id <id> [--deployment <name> --default <name>] [--alias <a>=<b>] [--standard] [--list]` | Show or change a Foundry account's deployments |
 | `legion account rename <id> <new-id>` | Rename an account and keep its folder. |

@@ -26,12 +26,17 @@ def shared_signin_guidance(tool: ToolDescriptor, account: str, legion: str, *, a
         f"{tool.title} keeps one sign-in for {place}, so {account} is the only account here. Nothing was changed.",
         "What you can do:",
         f"  Sign in to {account} with another account",
-        f"    Sign out inside {tool.title}{where} first.",
     ]
-    if tool.shared_signin_hint:
-        lines.append(f"    {tool.shared_signin_hint}")
     owner = "for that SSH user" if alias else f"also in your own {tool.title}"
-    lines.extend([f"    The next sign-in replaces the one in use, {owner}.", f"    {legion} account signin {account}", f"  Keep {account} as it is", "    You need to do nothing."])
+    signin = f"{legion} account signin {account}"
+    if tool.signout_args and alias is None:
+        lines.extend([f"    It replaces the one in use, {owner}.", f"    {signin} --switch"])
+    else:
+        lines.append(f"    Sign out inside {tool.title}{where} first.")
+        if tool.shared_signin_hint:
+            lines.append(f"    {tool.shared_signin_hint}")
+        lines.extend([f"    The next sign-in replaces the one in use, {owner}.", f"    {signin}"])
+    lines.extend([f"  Keep {account} as it is", "    You need to do nothing."])
     container = placement_refusal(tool, "container") is None
     ssh = placement_refusal(tool, "ssh") is None
     if container:

@@ -5,6 +5,7 @@
   "icon": "icon.svg", "iconText": "❯",
   "displayName": "Codex",
   "signinArgs": ["login", "--device-auth"], "loginFiles": {"ready": "auth.json"},
+  "signoutArgs": ["logout"],
   "versionBanner": "codex-cli {version}(?:\\r?\\n)?",
   "foundry": {"deploymentPrefix": "gpt", "aliases": [], "preferredToken": "sol"},
   "overseer": {"script": "overseer.py", "options": "overseer.options.json", "capabilities": ["start", "wake"]},
