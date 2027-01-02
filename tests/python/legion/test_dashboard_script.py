@@ -111,7 +111,9 @@ shell.removeChild = node => {
 };
 const searchInput = () => shellChildren.find(node => node.tag === "input" && !node.hidden);
 page.querySelectorAll = selector => {
-  if (selector === "[data-id]") return [phoneNodes["#phone-control"], ...made.slice(navStart), ...shellChildren, ...made.slice(0, navStart).filter(node => within(node, shell))];
+  // A removed element is not found, as in a browser.
+  const onPage = node => within(node, sidebar) || within(node, shell);
+  if (selector === "[data-id]") return [phoneNodes["#phone-control"], ...made.slice(navStart).filter(onPage), ...shellChildren, ...made.slice(0, navStart).filter(node => within(node, shell))];
   return [];
 };
 page.hidden = false;
@@ -1638,6 +1640,11 @@ const observer = new MutationObserver(async () => {
     check(milestone("Refunds").getAttribute("aria-expanded") === "true" && visible("Refund form") && !visible("Card form"),
       "The task link did not open just its milestone");
     check(milestone("Emails").tagName !== "BUTTON", "A milestone without parts is pressable");
+    // Both halves of the line between two rows stand at one place.
+    const edge = (row, side) => row.getBoundingClientRect().left + parseFloat(getComputedStyle(row, side).left);
+    const joins = [...view.querySelectorAll(".goal-part:is(.rail-line,.rail-done) + .goal-part:not(.closing)")];
+    check(joins.some(row => row.tagName === "BUTTON"), "No line meets a milestone that opens");
+    for (const row of joins) check(edge(row, "::before") === edge(row.previousElementSibling, "::after"), "The line breaks above " + row.textContent);
     milestone("Payment").click();
     check(visible("Card form") && !visible("Refund form"), "Opening a milestone left its neighbour open");
     goalReading.data.read_at = "2026-08-20T12:00:00Z";
@@ -1658,6 +1665,40 @@ observer.observe(view, {childList:true,subtree:true});
     shell = PAGE.replace("{outside}", "false").replace("<script nonce=", fixture + "<script nonce=", 1)
     page.write_text(shell + checks, "utf-8")
     body = chrome_page(tmp_path, page, "1000,900", place=place)
+    assert 'data-result="passed"' in body, body
+
+
+@pytest.mark.integration
+def test_desktop_history_dates_stand_before_the_list_in_chrome(tmp_path: Path) -> None:
+    place = DashboardHome(tmp_path)
+    shop = place.project("shop")
+    archive_work(shop, "goal", GOAL)
+    shelf = repo_key(shop) + "/history"
+    fixture = """
+<script>
+window.fetch = async path => Response.json(path.endsWith("/key") ? {key:"sample"} :
+  path.endsWith("/limits") ? {subscriptions:[]} : READING);
+</script>
+""".replace("READING", json.dumps(browser_read(place, shelf)))
+    checks = """
+<script>
+{
+const observer = new MutationObserver(() => {
+  const custom = document.querySelector('#view [data-id="filter:custom"]');
+  if (!custom) return;
+  observer.disconnect();
+  custom.click();
+  const dates = document.querySelector(".history-range").getBoundingClientRect();
+  const list = document.querySelector(".list-view").getBoundingClientRect();
+  document.body.dataset.result = dates.height && dates.bottom <= list.top ? "passed" : "The dates stand below the list";
+});
+observer.observe(document.querySelector("#view"), {childList:true,subtree:true});
+}
+</script>
+"""
+    page = tmp_path / "history.html"
+    page.write_text(PAGE.replace("{outside}", "false").replace("<script nonce=", fixture + "<script nonce=", 1) + checks, "utf-8")
+    body = chrome_page(tmp_path, page, "1000,900", project=shelf)
     assert 'data-result="passed"' in body, body
 
 
@@ -3043,9 +3084,10 @@ def test_both_views_show_pinned_by_name_then_the_rest_with_files(tmp_path: Path)
         stored=kept,
         click=(f"pack:{address}/{PACK}",),
         detailAnswer=browser_read(place, goal),
-        findSteps=[("open", f"artifact-user:{goal}"), ("settle-history", "")],
-    )
-    assert linked["preview"] == "Spring shop"
+        findSteps=[("open", f"artifact-user:{goal}"), ("settle-history", ""), ("back", None)],
+    )["findResults"]
+    assert linked[0]["preview"] == "Spring shop"
+    assert (linked[-1]["selection"], linked[-1]["preview"]) == (selection, "Winter evidence")
 
 
 @pytest.mark.integration

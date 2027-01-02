@@ -8,8 +8,7 @@ function packLinks(packs = [], parent) {
     const id = "pack:" + address;
     const open = () => choose("project:" + address.slice(0, address.lastIndexOf("/")), {id, source:id});
     const link = button(links, "work-pack:" + address, null, open, "goal-pack");
-    link.append($("#kind-folder").content.cloneNode(true));
-    link.append($("#kind-artifacts").content.cloneNode(true));
+    link.append($(folded ? "#kind-folder" : "#kind-artifacts").content.cloneNode(true));
     element("span", link, title);
     if (file_count != null) element("small", link, file_count, "muted");
     element("i", link, "›").setAttribute("aria-hidden", "true");
@@ -18,16 +17,21 @@ function packLinks(packs = [], parent) {
 
 const pageNames = {goals:"Goals", backlog:"Backlog", documents:"Documents", artifacts:"Artifacts", history:"History"};
 const searchForm = text => text.toLowerCase().normalize("NFC");
+const searchWords = () => searchForm(packSearch.value).split(/[\p{White_Space}\x1c-\x1f]+/u).filter(Boolean);
 const packSearch = element("input", view, null, "pack-search");
 packSearch.dataset.id = "pack-search";
 packSearch.setAttribute("aria-label", "Search");
 packSearch.placeholder = "Find by name or #tag";
 packSearch.hidden = true;
-packSearch.oninput = filterPacks;
+packSearch.oninput = () => {
+  filterPacks();
+  // On a computer the open item's file names light up as the words are typed.
+  if (!folded && /\/(documents|artifacts)$/.test(selection) && addresses.length) drawDetail();
+};
 
 function filterPacks() {
   if (!packEmpty) return;
-  const words = searchForm(packSearch.value).split(/[\p{White_Space}\x1c-\x1f]+/u).filter(Boolean);
+  const words = searchWords();
   for (const [pack, row] of packRows) {
     const text = searchForm(pack.searchText || pack.title + " " + (pack.subtitle || ""));
     row.hidden = !words.every(word =>
@@ -145,7 +149,7 @@ function listView(page, name, wrap, tags) {
   if (history && listFilter === "custom") {
     if (rangeEditor.hidden) dateInputs.forEach((input, i) => { input.value = rangeDates[i] ?? page.today; });
     if (folded) list.parentElement.before(rangeEditor);
-    else rangeEditor.before(...[...view.children].filter(child => child !== rangeEditor && child !== packSearch));
+    else rangeEditor.before(...[...view.children].filter(child => child !== rangeEditor && child !== packSearch && child !== list.parentElement));
     rangeEditor.hidden = false;
   }
   if (history) list.parentElement.setAttribute("data-history", "");
@@ -177,7 +181,7 @@ function listView(page, name, wrap, tags) {
     const text = element("span", node);
     element("b", text, row.title);
     const subtitle = element("small", text, row.subtitle);
-    if (wrap && row.searchTags?.length) element("span", subtitle, row.searchTags.map(tag => "#" + tag).join("  "), "pack-row-tags");
+    if (wrap && row.searchTags?.length) element("span", subtitle, row.searchTags.map(tag => "#" + tag).join("  "), row.subtitle ? "pack-row-tags" : "pack-row-tags alone");
     const state = element("span", node, null, "stt");
     element("span", state, row.value);
     if (row.tally || row.date) element("small", state, row.tally || row.date, history ? "history-time" : "");

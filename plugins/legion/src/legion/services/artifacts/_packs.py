@@ -154,8 +154,8 @@ def _prune(folder: Path, path: Path) -> None:
             return
 
 
-def _entry_problem(folder: Path) -> NotRegularFileError:
-    return NotRegularFileError(f"Artifact {folder.name} holds something that is not a plain file with a readable name.")
+def _entry_problem(name: str) -> NotRegularFileError:
+    return NotRegularFileError(f"Artifact {name} holds something that is not a plain file with a readable name.")
 
 
 # Every file and folder by its path with `/`. A link or a special file has None.
@@ -179,7 +179,7 @@ def _entries(folder: Path) -> dict[str, os.stat_result | None]:
                 if plain and stat.S_ISDIR(info.st_mode) and name.count("/") < _MAX_FOLDERS:
                     waiting.append((entry, name + "/"))
     except (OSError, UnicodeError):
-        raise _entry_problem(folder) from None
+        raise _entry_problem(folder.name) from None
     return found
 
 
@@ -187,12 +187,17 @@ def _is_folder(info: os.stat_result | None) -> bool:
     return info is not None and stat.S_ISDIR(info.st_mode)
 
 
+# The name a write uses until it is done: such a file is not listed.
+def _unfinished(name: str) -> bool:
+    return _UNFINISHED.fullmatch(name.rpartition("/")[2]) is not None
+
+
 def _file_entry(name: str, info: os.stat_result | None) -> bool:
-    return info is not None and not _is_folder(info) and name != _INDEX and not _UNFINISHED.fullmatch(name.rpartition("/")[2])
+    return info is not None and not _is_folder(info) and name != _INDEX and not _unfinished(name)
 
 
 def _populated(entries: dict[str, os.stat_result | None]) -> bool:
-    return any(info is None or not (_is_folder(info) or _UNFINISHED.fullmatch(name.rpartition("/")[2])) for name, info in entries.items())
+    return any(info is None or not (_is_folder(info) or _unfinished(name)) for name, info in entries.items())
 
 
 # An empty folder, or one that is too deep and so was not entered.
@@ -274,13 +279,13 @@ class Packs:
             note = " Look at the file before you change this artifact." if changing else ""
             raise ValueError(f"The index of artifact {folder.name} is damaged.{note}") from None
         if changing and None in entries.values():
-            raise _entry_problem(folder)
+            raise _entry_problem(folder.name)
         return index, data
 
     @staticmethod
     def _pack(folder: Path, index: _Index, entries: dict[str, os.stat_result | None], *, versions: bool = False) -> dict[str, object]:
         if None in entries.values():
-            raise _entry_problem(folder)
+            raise _entry_problem(f'"{index.title}"')
         files = []
         for name, info in sorted(entries.items(), key=lambda entry: _key(entry[0])):
             if info is None or not _file_entry(name, info):
@@ -313,7 +318,9 @@ class Packs:
                     if identifier is None or folder.name == identifier:
                         packs.append((not index.pinned, _key(index.title), folder.name, pack))
                     if _has_odd_folder(entries):
-                        problems.append({"id": folder.name, "message": f"Artifact {folder.name} holds a folder that is empty or more than three deep."})
+                        problems.append({"id": folder.name, "message": f'Artifact "{index.title}" holds a folder that is empty or more than three deep.'})
+                    if any(not _is_folder(info) and _unfinished(name) for name, info in entries.items()):
+                        problems.append({"id": folder.name, "message": f'Artifact "{index.title}" holds an unfinished file.'})
                 except ValueError as error:
                     if attempt == 0:
                         sleep(0.025)  # wait-ok: retry a read that may have overlapped a file swap

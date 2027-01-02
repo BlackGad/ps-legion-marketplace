@@ -15,6 +15,7 @@ body {
   --open-row-inset:12px;
   --open-row-surface:#0F1B2A;
   --open-row-hover:#0B1420;
+  --late:#A89878;
   margin:0; background:var(--background); color:var(--text); font:14px/1.45 "Segoe UI",system-ui,sans-serif;
   display:grid; grid-template-columns:var(--nav-width,240px) 6px minmax(300px,1fr); grid-template-rows:minmax(0,1fr); height:100dvh;
   overflow-wrap:anywhere; color-scheme:dark; -webkit-tap-highlight-color:transparent;
@@ -25,7 +26,7 @@ button:active { background:var(--hover) }
 @media (hover:hover) { button:hover { background:var(--hover) } }
 /* What lights up has room around its text, and the text stays where it is. */
 main button { margin:-2px -8px; padding:2px 8px; width:calc(100% + 16px) }
-:is(main h2, .pack-tags) button { width:auto }
+.pack-tags button { width:auto }
 main button.artifact-user { width:auto; margin:0; padding:0; text-decoration:underline }
 :focus-visible { outline:2px solid var(--hint); outline-offset:2px }
 nav { overflow:auto }
@@ -45,10 +46,8 @@ main { padding:18px 28px 40px; overflow:auto; container-type:inline-size }
 #status:not(:empty), #notice:not(:empty) { padding:6px 0 }
 header { margin-bottom:16px }
 h2 { font-size:15px; color:var(--heading); margin:0; font-weight:600 }
-h2 button { font-weight:inherit }
 section > h2 { display:flex; gap:10px; align-items:center }
 section > h2::after { content:""; height:1px; flex:1; background:linear-gradient(to right,var(--frame),transparent) }
-section > h2 button { width:auto }
 section > h2 span { text-align:right }
 section > h2 :is(.muted,.quiet) { color:var(--quiet); font-weight:400 }
 .project, .id { color:var(--id) }
@@ -138,14 +137,12 @@ main .pack-pin { position:absolute; z-index:1; left:-1px; top:50%; translate:0 -
 .pack-row .it { grid-template-columns:18px minmax(0,1fr) clamp(78px, 25%, 128px) }
 .pack-row .stt small { color:var(--quiet) }
 .pack-row-tags { margin-left:8px; white-space:pre }
+.pack-row-tags.alone { margin-left:0 }
 @media (hover: none) { main .pack-pin { opacity:1 } }
 button > .muted { display:block }
-.story { font-size:16px; white-space:pre-wrap; overflow-wrap:anywhere }
 .story-paragraph { margin:0; line-height:1.5; white-space:pre-wrap }
 .story-paragraph + .story-paragraph { margin-top:10px }
-.story-paragraph strong { color:var(--text); font-weight:600 }
 a { color:var(--hint) }
-section:has(h2 button) { cursor:pointer }
 .bar { height:6px; background:var(--frame); border-radius:5px; overflow:hidden; margin:8px 0 }
 .bar span { display:block; height:100%; background:currentColor; border-radius:inherit }
 .empty { color:var(--empty) }
@@ -207,11 +204,9 @@ body:has(#signin:not([hidden])) > :is(nav,#nav-edge,main) { display:none }
 h3 { margin:2px 0; font-size:18px; font-weight:600; color:var(--text) }
 .task-head { display:flex; flex-wrap:wrap; align-items:center; gap:10px; padding-right:34px; font-size:13px; font-weight:600; color:var(--muted) }
 .task-head > :first-child { white-space:nowrap }
-.task-head .pill { margin-left:auto }
-.new h3 { font-size:22px; line-height:1.25; margin:12px 0 0; color:var(--hint) }
 .task-head .model { color:var(--text); font-weight:400 }
 .task-head .level { color:var(--muted) }
-.task-head .model::before { content:"·"; color:var(--quiet); margin-right:10px }
+.task-head .model::before { content:"·"; color:var(--quiet) }
 .new .purpose { font-size:16px; line-height:1.55; color:var(--text); margin:16px 0 0; max-width:62ch; white-space:pre-wrap }
 .new .part { margin-top:28px; padding-top:16px; border-top:1px solid var(--row-line) }
 .new .part > .split { margin-bottom:12px }
@@ -501,9 +496,9 @@ main .list-preview .goal-pack { display:grid; grid-template-columns:16px minmax(
   .fold.need > summary { color:var(--owner) }
   .fold > section { margin:0 0 0 24px; padding-bottom:14px }
   .overview .fold > .ask { background:none; border:0; padding:0 }
-  .fold > section > h2:not(:has(button)) { display:none }
-  /* The summary replaces the heading. Keep the goal opener visible inside its expanded section. */
-  .fold > section > :is(h2:not(:has(button[data-id^="goal:"])), button[data-id^="card:"]):not(:focus-within, :focus) {
+  /* The summary replaces the heading. */
+  .fold > section > h2 { display:none }
+  .fold > section > :is(h2, button[data-id^="card:"]):not(:focus-within, :focus) {
     position:absolute; width:1px; height:1px; margin:0; padding:0; overflow:hidden; clip-path:inset(50%)
   }
   main .it, .pack-row .it { grid-template-columns:18px minmax(0,1fr) }
@@ -520,7 +515,6 @@ main .list-preview .goal-pack { display:grid; grid-template-columns:16px minmax(
 .overview :is(.gu,.ac) { color:#8C9BAE;font-size:13px;white-space:nowrap }
 .overview .ask { --row-line:#F5A5242B;background:#1F1A10;border:1px solid #F5A52455;border-radius:10px;padding:14px 18px 4px;margin-bottom:26px }
 .overview .ask :is(h2,h2 > span) { color:#F5A524 }
-.overview .ch { color:#F5A524;font-size:20px }
 .overview .calm { color:#6E7F93;margin:0 0 22px }
 .overview .cols { display:grid;grid-template-columns:minmax(0,5fr) minmax(0,3fr);gap:44px;align-items:start }
 .overview .window-story .top { display:flex; flex-wrap:wrap; align-items:center; gap:4px 10px; color:var(--muted); font-size:13px }
@@ -534,8 +528,7 @@ main .list-preview .goal-pack { display:grid; grid-template-columns:16px minmax(
 .overview .r .run-kind-sign { width:17px; height:17px; margin:0 }
 .overview .ac i { display:inline-block;width:7px;height:7px;border-radius:50%;margin-right:6px }
 .overview .tm { text-align:right;font-size:13px;white-space:nowrap }
-.overview .late { color:#A89878 }
-.overview ul { list-style:none;margin:14px 0 8px;padding:0 }
+.overview .late { color:var(--late) }
 .overview section > h2 { display:block }
 .overview section > h2::after { content:none }
 .overview .ask .gu, .overview :is(.gu,.ac) { overflow:hidden; text-overflow:ellipsis }
@@ -543,7 +536,6 @@ main .list-preview .goal-pack { display:grid; grid-template-columns:16px minmax(
 .overview .window-projects button { width:auto; margin-right:10px }
 .window-story .story-paragraph { color:#A9B6C6; max-width:900px }
 .window-story .story-paragraph:first-of-type { margin-top:8px }
-.window-story .story-paragraph strong { font-size:16px }
 .overview .whole-story { width:auto; margin-left:6px; color:#8EC5FF; font-size:13px; white-space:nowrap }
 .overview .tx { min-width:0; grid-column:2 }
 .overview .tx > :is(b,small) { display:block }
@@ -658,7 +650,6 @@ main .overview .at-row { display:flex; justify-content:space-between; padding-bl
     margin:0 0 -20px; padding:3px 0 0; min-width:44px; min-height:44px; color:#6FA8DC
   }
   .overview .window-story .story-paragraph { margin:8px 0 0; color:#A9B6C6; font-size:14px; line-height:1.5; overflow-wrap:anywhere }
-  .overview .window-story .story-paragraph strong { color:inherit; font-size:inherit; font-weight:inherit }
   .overview .whole-story { display:flex; align-items:center; gap:8px; margin:8px 0 0; padding:0; color:#C3CEDB; font-size:14px; font-weight:600 }
   .overview .whole-story::after { content:"" / ""; width:6px; height:6px; border:solid var(--muted); border-width:0 2px 2px 0; transform:translateY(-2px) rotate(45deg) }
   .window-story:has(.story-toggle[aria-expanded="true"]) .whole-story::after { transform:translateY(2px) rotate(225deg) }
@@ -875,8 +866,8 @@ main .overview .story-toggle { position:absolute; inset:0; margin:0; padding:0; 
   .overview .run-steps .split > :first-child { display:block; font-size:13px; color:var(--muted); font-weight:400 }
   .overview .run-steps .split .state { color:var(--text) }
   .overview .run-steps li > .split > :first-child { color:var(--muted) }
-  .overview .run-late-step .split > .state { color:#D9B26A }
-  .overview :is(.tm.late,.now-title small > .low) { color:#D9B26A }
+  body { --late:#D9B26A }
+  .overview .run-late-step .split > .state, .overview .now-title small > .low { color:var(--late) }
   .overview .milestone-link .milestone-kind { display:block; color:var(--muted); font-size:13px; font-weight:400 }
   .overview .milestone-kind > * { display:inline; color:inherit; font-weight:inherit }
   .overview .milestone-kind > :first-child::after { content:" · " }
@@ -939,12 +930,11 @@ main .overview .story-toggle { position:absolute; inset:0; margin:0; padding:0; 
   .goal-part.task.waiting i { width:7px; height:7px }
   main button.goal-part.milestone { width:calc(100% + 16px); margin:0 -8px; padding:9px 8px; border-radius:8px; text-align:left }
   main button.goal-part.milestone:is(.rail-line,.rail-done)::after,
-  main button.goal-part.milestone::before { left:12px }
+  main .goal-part + button.goal-part.milestone::before { left:12px }
   .packs { margin:4px -8px 0; max-width:640px }
   main .list-preview .packs .goal-pack {
     display:flex; position:relative; align-items:center; gap:11px; margin:0; padding:8px; max-width:none; color:var(--hint)
   }
-  .packs .goal-pack > .kd:first-child { display:none }
   .packs .goal-pack > .kd { width:16px; height:16px; flex:none; stroke:var(--muted) }
   .packs .goal-pack span { flex:1; min-width:0 }
   .packs .goal-pack small { color:var(--muted); font-size:13px }
@@ -961,7 +951,7 @@ main .overview .story-toggle { position:absolute; inset:0; margin:0; padding:0; 
 }
 
 @media (max-width:700px) {
-  .goal-part.extra, .backlog-artifacts, .packs .goal-pack > :is(.kd:nth-of-type(2), i) { display:none }
+  .goal-part.extra, .list-rows .it .stt .backlog-artifacts, .packs .goal-pack i { display:none }
   .packs { display:contents }
 }
 
@@ -1029,7 +1019,7 @@ main .list-larger:active { color:var(--hint) }
   .large-view .single-file .list-larger { top:12px; right:54px }
   .large-view .single-file .list-close { top:12px; right:20px }
   .large-view .file-preview > :is(.file-head, .file-content)::after { display:none }
-  .large-view .file-head { display:grid; grid-template-columns:minmax(0,1fr) auto; top:0; margin:0; padding:12px 0 8px; background:var(--background) }
+  .large-view .file-head { display:grid; grid-template-columns:minmax(0,1fr) auto; top:0; margin:0; padding:12px 0 8px; background:var(--background); border-radius:0 }
   .large-view .file-head .file-location { display:block; grid-column:1/-1; color:var(--muted); font-size:13px }
   .large-view main .file-head .file-button { width:100%; padding:2px 0 }
   .large-view .file-head .file-button span { font-size:18px; font-weight:600; color:#F2F6FA }

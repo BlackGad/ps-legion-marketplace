@@ -291,6 +291,16 @@ def test_a_file_dropped_in_by_hand_is_listed(project: Project) -> None:
     assert project.call("list")["packs"][0]["files"] == [{"name": ".hidden", "size": 3}, {"name": "Later.txt", "size": 3}]
 
 
+@pytest.mark.parametrize("folder", ["", "drawings"])
+def test_an_unfinished_file_is_named(project: Project, folder: str) -> None:
+    identifier = project.create()
+    project.call("add_file", id=identifier, text="notes", name="drawings/notes.txt")
+    (project.folder / identifier / folder / ".notes.abcdefgh.tmp").touch()
+    result = project.call("list")
+    assert names(result["packs"][0]) == ["drawings/notes.txt"]
+    assert result["problems"] == [{"id": identifier, "message": 'Artifact "Compare options" holds an unfinished file.'}]
+
+
 def test_list_reads_again_before_reporting_a_problem(project: Project, monkeypatch: pytest.MonkeyPatch) -> None:
     folder = project.folder / project.create()
     file = folder / "Notes.txt"
@@ -413,7 +423,7 @@ def test_an_empty_or_too_deep_folder_is_named_and_the_files_still_show(project: 
         (folder / odd / "hidden.txt").write_bytes(b"hidden")
     result = project.call("list")
     assert names(result["packs"][0]) == ["a/b/c/notes.txt"]
-    assert result["problems"] == [{"id": identifier, "message": f"Artifact {identifier} holds a folder that is empty or more than three deep."}]
+    assert result["problems"] == [{"id": identifier, "message": 'Artifact "Compare options" holds a folder that is empty or more than three deep.'}]
     assert _packs.project_packs(project.repo).read(identifier, "a/b/c/notes.txt") == (b"notes", None)
     project.call("add_file", id=identifier, text="more", name="more.txt")
     if odd == "empty":
@@ -429,7 +439,7 @@ def test_a_link_in_a_folder_is_refused_like_one_at_the_top(project: Project, tmp
     (outside / "secret.txt").write_bytes(b"secret")
     make_link(project.folder / identifier / "drawings/linked", outside)
     message = f"Artifact {identifier} holds something that is not a plain file with a readable name."
-    assert project.call("list")["problems"] == [{"id": identifier, "message": message}]
+    assert project.call("list")["problems"] == [{"id": identifier, "message": message.replace(identifier, '"Compare options"')}]
     project.call("add_file", id=identifier, text="x", name="drawings/linked/new.txt", error=message)
     assert _packs.project_packs(project.repo).read(identifier, "drawings/notes.txt") == (None, _packs.READ_FAILED)
     assert list(outside.iterdir()) == [outside / "secret.txt"]

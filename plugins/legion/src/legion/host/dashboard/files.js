@@ -22,7 +22,7 @@ function fileListPreview(preview, row, id, heading) {
   }
   const nested = documents || files.some(file => file.name.includes("/"));
   const tree = !folded && nested && !single ? folderRows(files.map(file => file.name)) : null;
-  const words = tree ? documentSearchWords() : [];
+  const words = tree ? searchWords() : [];
   // A document's path starts with its top folder; an artifact's title is no part of a path.
   const root = documents ? row.title + "/" : "";
   if (tree) file = prepareFolders(tree, words, root, state, file);
@@ -41,10 +41,12 @@ function fileListPreview(preview, row, id, heading) {
   const meta = element("p", preview, [row.value, row.date].join(" · "), "muted");
   if (row.usedBy?.length) element("span", meta, " · Used by ");
   row.usedBy?.forEach((user, index) => {
-    if (index) element("span", meta, ", ");
+    if (index) element("span", meta, " ");
     const parts = user.place.split("/"), shelf = parts.slice(0, 2).join("/");
     const id = parts[1] === "history" ? "history:" : parts[1] === "backlog" ? "backlog:" + parts[2] : parts.slice(2).join("/");
-    button(meta, "artifact-user:" + user.place, user.title, () => choose("project:" + shelf, {id, place:user.place, source:id}), "artifact-user");
+    // A long name wraps as one block, so its comma stands inside it.
+    const name = index < row.usedBy.length - 1 ? user.title + "," : user.title;
+    button(meta, "artifact-user:" + user.place, name, () => choose("project:" + shelf, {id, place:user.place, source:id}), "artifact-user");
   });
   if (row.subtitle && (folded || !documents)) element("p", preview, row.subtitle);
   fileRows(files, preview, file, row.title, tree, words, root);
@@ -80,7 +82,6 @@ function placeArtifactTags() {
 }
 
 const parentFolder = path => path.slice(0, path.lastIndexOf("/") + 1);
-const documentSearchWords = () => searchForm(packSearch.value).split(/[\p{White_Space}\x1c-\x1f]+/u).filter(Boolean);
 
 function matchesDocumentPath(words, path) {
   if (!words.length) return false;
@@ -92,10 +93,6 @@ function wideFileIcon(file) {
   const source = /\.(?:py|pyw|js|mjs|cjs|jsx|ts|tsx|css|sh|ps1|rb|go|rs|c|h|cpp|java|cs|sql)$/i;
   return source.test(file.name) ? "html" : file.icon;
 }
-
-packSearch.addEventListener("input", () => {
-  if (!folded && /\/(documents|artifacts)$/.test(selection) && addresses.length) drawDetail();
-});
 
 function folderRows(names) {
   const root = new Map();
@@ -209,7 +206,7 @@ function fileRows(files, parent, selected, title, tree, words, root) {
         const open = addresses[1];
         closeFileClick = setTimeout(() => {
           if (addresses[1] === open) toggleFile(file, source, true);
-        }, 500);
+        }, 250);
       } else {
         toggleFile(file, source, chosen);
         if (double && !chosen) setLarge(true);
