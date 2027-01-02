@@ -29,10 +29,10 @@ function keepInlineTitle(node, top) {
   } else if (inlineScroll !== undefined) inlineScroll = main.scrollTop;
 }
 
-function inPlace(node, list, render, openByDefault = false) {
+function inPlace(node, list, render) {
   const key = selection + "|" + list;
   const id = node.dataset.id;
-  const open = inlineItems.has(key) ? inlineItems.get(key) === id : openByDefault;
+  const open = inlineItems.get(key) === id;
   node.setAttribute("aria-expanded", String(open));
   node.onclick = () => {
     const top = node.getBoundingClientRect().top, before = readPlace();
@@ -81,7 +81,8 @@ function choose(id, detail = null) {
   if (!folded) menuOwner = undefined;
   returningTo = undefined;
   clearInlineSpace();
-  if (folded && detail && (addresses.length || id !== selection)) {
+  // Back returns to the row it came from: every page change on a phone, and the whole goal on a computer.
+  if ((folded || detail?.overviewKind) && detail && (addresses.length || id !== selection)) {
     detail.from = {selection, listFilter, rangeDates, addresses:[...addresses], search:packSearch.value,
       main:main.scrollTop, detail:panel.open ? panel.scrollTop : view.querySelector(".list-preview")?.scrollTop,
       focus:document.activeElement.dataset.id};
@@ -165,7 +166,7 @@ function closePanel(refresh = true, returnFocus = true) {
 }
 
 function backPanel() {
-  const fromPage = folded && addresses.length === 1 && addresses[0].from;
+  const fromPage = addresses.length === 1 && addresses[0].from;
   if (fromPage) {
     closePanel(false, false);
     ({selection, listFilter, rangeDates} = fromPage);

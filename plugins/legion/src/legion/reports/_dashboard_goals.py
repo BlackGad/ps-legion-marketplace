@@ -27,6 +27,7 @@ from legion.reports._dashboard_roadmap import (
     ProjectDisplay,
     closing_rows,
     list_badge,
+    milestone_summary,
     project_display,
     owner_words,
     task_heading,
@@ -132,10 +133,6 @@ def overview_work(details: ProjectDetails, project: ProjectDisplay, page: ListPa
     shelf = f"{details.id}/goals/"
     goal_labels = {row.id: row.tally for row in page.rows}
     titles = {entry.goal.id: entry.goal.title for entry in project.goals}
-    milestone_notes = {row.id: row.notes[0].text.strip() for row in project.milestone.rows if row.id and row.notes}
-    if project.milestone.badge and project.milestone.id.startswith("milestone:"):
-        milestone_notes[project.milestone.id] = project.milestone.badge.text
-
     milestones = []
     for milestone, running in details.milestones_in_work:
         key = work_key(milestone)
@@ -153,7 +150,7 @@ def overview_work(details: ProjectDetails, project: ProjectDisplay, page: ListPa
             parts.append(line)
         state = "in work" if running and milestone.status == "planned" else _state_label(milestone, today)
         tally = _tally(sum(part.tone == "done" for part in parts), len(parts), "task")
-        note = milestone_notes.get(key, milestone.waiting_on or tally)
+        note = milestone_summary(milestone, closing_rows(milestone)) or milestone.waiting_on or tally
         milestones.append(OverviewWork(key, shelf + key, milestone.title, note, state, milestone.description or "", milestone.waiting_on or "", parts, related))
 
     goals = []
