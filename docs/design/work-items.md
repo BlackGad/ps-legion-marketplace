@@ -144,7 +144,7 @@ The selected project opens its Goals, Backlog, Artifacts and History pages in th
 - Search works while you type. Search matches words in titles, descriptions and file paths. It ignores case and treats equivalent accent forms alike. Enter `#res` to find tags that start with `res`. Every word must match. An open artifact stays visible until you close it. When a search finds no artifact, the page says “Nothing found.”
 - Documents lists the top-level folders first, then each top-level file. Each row shows its file count and opens the same file choices and preview as Artifacts. Search matches names and paths.
 
-**What can be shown.** [Dashboard](dashboard.md#files) says how each kind of file is shown, the size limits and what happens to the rest. An HTML page runs its inline scripts in a closed frame. Its scripts have no access to dashboard data, credentials or other files.
+**What can be shown.** [Dashboard](dashboard.md#files) says how each kind of file is shown, the size limits and what happens to the rest. An HTML page runs its inline scripts in a closed frame. Its scripts have no access to dashboard data, credentials or other files. Artifacts share their preview and **Download** action with Letters and Documents. Download returns the stored file up to 100 MiB.
 
 ## How it looks
 

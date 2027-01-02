@@ -67,10 +67,6 @@ def available_inbox(post: post_letters.PostServices | None) -> post_letters.Owne
     return post.inbox
 
 
-def letter_text(post: post_letters.PostServices | None, letter_id: str) -> str:
-    return available_inbox(post).letter(letter_id).manifest.text
-
-
 @contextlib.contextmanager
 def open_app(
     state: ServiceState,
@@ -107,8 +103,17 @@ def open_app(
         file_worker = resources.enter_context(ThreadPoolExecutor(max_workers=1, thread_name_prefix="dashboard-files"))
         workers = resources.enter_context(ThreadPoolExecutor(max_workers=4, thread_name_prefix="post")) if post is not None else None
         answers = post.owner_answers if post else None
-        text = partial(letter_text, post)
-        dashboard = DashboardDoor(stores, letters, dashboard_worker, clock, limits_worker=limits_worker, file_worker=file_worker, post_worker=workers, letter_text=text, answers=answers)
+        dashboard = DashboardDoor(
+            stores,
+            letters,
+            dashboard_worker,
+            clock,
+            limits_worker=limits_worker,
+            file_worker=file_worker,
+            post_worker=workers,
+            inbox=partial(available_inbox, post),
+            answers=answers,
+        )
         resources.callback(dashboard.token_worker.shutdown)
         resources.callback(dashboard.stop_limits)
         app.add_exception_handler(RequestValidationError, invalid)

@@ -88,7 +88,7 @@ function choose(id, detail = null) {
   clearInlineSpace();
   // Back returns to the place a detail was opened from.
   if (detail && (addresses.length || id !== selection)) {
-    detail.from = detailOrigin(document.activeElement.dataset.id);
+    detail.from ??= detailOrigin(document.activeElement.dataset.id);
   }
   if (addresses.length) closeDetail(false);
   if (id !== selection) {
@@ -108,13 +108,8 @@ function openDetail(address) {
   const before = readPlace();
   setNotice("");
   addresses.length = 0;
-  if (address.letter) address.from = detailOrigin(address.source);
   addresses.push(address);
-  if (address.letter) {
-    main.scrollTop = 0;
-    draw();
-    phoneControl.focus({preventScroll:true});
-  } else drawDetail();
+  drawDetail();
   if (readPlace() !== before) navigate();
 }
 
@@ -141,7 +136,6 @@ function closeDetail(refresh = true, returnFocus = true) {
   const pane = view.querySelector(".list-preview");
   if (pane) pane.parentElement.removeChild(pane);
   view.querySelector('.list-rows [aria-expanded="true"]')?.setAttribute("aria-expanded", "false");
-  view.querySelector(".letter-page")?.remove();
   filterPacks();
   drawPhoneBar();
   if (returnFocus) restoreFocus(focus);
@@ -155,20 +149,17 @@ function backDetail() {
   // A phone closes an open file first. A computer shows it beside its detail, so one Back leaves both.
   const fromPage = (addresses.length === 1 || !folded) && addresses[0]?.from;
   if (fromPage) {
-    const {letter} = addresses[0];
     closeDetail(false, false);
     ({selection, listFilter, rangeDates} = fromPage);
     packSearch.value = fromPage.search;
     addresses.push(...fromPage.addresses);
     previewScroll = fromPage.detail ?? 0;
-    if (!letter) {
-      returningTo = fromPage;
-      previous = null;
-    }
+    returningTo = fromPage;
+    previous = null;
     draw();
     main.scrollTop = fromPage.main;
     restoreFocus(find(fromPage.focus));
-    if (!letter) navigate();
+    navigate();
     return;
   }
   if (addresses.length < 2 || !folded) return closeDetail();
@@ -183,7 +174,7 @@ function backDetail() {
 
 function missingItemNotice(address) {
   const kind = address.id.split(":")[0];
-  const names = {backlog:"backlog item", goal:"goal", milestone:"milestone", task:"task", file:"file"};
+  const names = {backlog:"backlog item", goal:"goal", milestone:"milestone", task:"task", file:"file", letter:"letter"};
   const name = address.title ? '"' + address.title + '"' : "This " + (names[kind] || "item");
   if (kind === "backlog") return name + " is no longer in the Backlog. Look for it in Goals or History.";
   if (["goal", "milestone", "task"].includes(kind)) return name + " is no longer in Goals. Look for it in History.";
@@ -198,6 +189,7 @@ function drawDetail(previousPreview) {
 
 function renderDetail(previousPreview) {
   queueMicrotask(syncDetailHistory);
+  if (selection === "letters") return drawListPreview(lettersPage, fileListPreview, previousPreview, letterOpening);
   if (selection.endsWith("/backlog")) return drawListPreview(projectView?.backlog, backlogPreview, previousPreview);
   if (selection.endsWith("/goals")) return drawListPreview(projectView?.goals_page, goalsPreview, previousPreview, goalOpening);
   if (selection.endsWith("/history")) return drawListPreview(historyPage, historyPreview, previousPreview, historyOpening);
