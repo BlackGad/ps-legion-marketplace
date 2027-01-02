@@ -474,16 +474,14 @@ def test_now_with_only_runs_has_no_line(place: DashboardHome) -> None:
     assert "Test cards" in "\n".join(lines)
 
 
-def test_the_browser_gets_the_story_and_what_a_window_waits_for(monkeypatch: pytest.MonkeyPatch, place: DashboardHome) -> None:
+def test_the_browser_gets_the_story_and_its_first_line(monkeypatch: pytest.MonkeyPatch, place: DashboardHome) -> None:
     two_windows(monkeypatch, place)
     data = read(place)
     chat = next(chat for chat in data.guardians[0].conversations if chat.title == "Receipts")
     web = cast(dict, browser_work(data)[f"chat:{chat.session}:{chat.id}"])
     assert chat.story == STORY
-    assert "story" not in web
-    assert web["storyAge"] == "just now"
-    assert web["note"] == "We are making Legion easier to follow."
-    assert web["reasons"] == []
+    assert web["storyLine"] == "We are making Legion easier to follow."
+    assert {"story", "storyAge", "note", "reasons"}.isdisjoint(web)
 
 
 def test_a_window_still_shows_when_a_read_failed(monkeypatch: pytest.MonkeyPatch, place: DashboardHome) -> None:
@@ -492,8 +490,8 @@ def test_a_window_still_shows_when_a_read_failed(monkeypatch: pytest.MonkeyPatch
     data = read(place)
     chat = next(chat for chat in data.guardians[0].conversations if chat.title == "Receipts")
     web = cast(dict, browser_work(data)[f"chat:{chat.session}:{chat.id}"])
-    assert web["note"] == "Not known"
-    assert web["reasons"] == [{"title": "Not known", "color": "muted", "items": []}]
+    assert chat.story == STORY
+    assert web["storyLine"] == "We are making Legion easier to follow."
     project_data = DashboardReader(place.stores, place.inbox).read(place=data.projects[0].id)
     assert "Not known" in "\n".join(drawn_box(now_box(project_data)))
 

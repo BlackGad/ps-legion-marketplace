@@ -87,7 +87,10 @@ from legion.services.repository._repository import _check_templates
 
 assert Path(legion.__file__).resolve().is_relative_to(Path(sys.prefix).resolve())
 assert version("legion") == sys.argv[1]
-for asset in ("dashboard.html", "dashboard.css", "dashboard.js"):
+for asset in (
+    "dashboard.html", "dashboard.css", "dashboard/base.js", "dashboard/text.js", "dashboard/open.js",
+    "dashboard/overview.js", "dashboard/lists.js", "dashboard/files.js", "dashboard/menu.js", "dashboard/service.js",
+):
     assert (Path(legion.__file__).parent / "host" / asset).read_text(encoding="utf-8").strip()
 tool_ids = json.loads(sys.argv[2])
 assert [tool.id for tool in load_catalog(DEFAULT_SOURCE, "release").tools] == tool_ids

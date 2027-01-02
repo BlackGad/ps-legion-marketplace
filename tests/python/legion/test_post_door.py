@@ -267,7 +267,8 @@ def test_browser_dashboard_has_its_own_view_key(tmp_path: Path, app: FastAPI, st
         assert "innerHTML" not in page.text
         assert "textContent" in page.text
         assert ".split > .state, .pill { flex:none; white-space:nowrap }" in page.text
-        assert 'id="panel-edge"' in page.text
+        assert 'id="nav-edge"' in page.text
+        assert "<dialog" not in page.text
         assert "--running:" in page.text
         assert overview.headers["content-type"] == "application/json"
         assert overview.json()["ok"]

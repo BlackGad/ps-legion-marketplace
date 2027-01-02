@@ -47,16 +47,21 @@ from legion.host._text_parts import file_parts, markdown_parts
 from legion.reports._answer import Answer
 from legion.reports._dashboard import DashboardReport
 from legion.reports._dashboard_artifacts import artifact_rows, document_rows, packs_by_item
-from legion.reports._dashboard_goals import goal_preview, goals_page
+from legion.reports._dashboard_goals import (
+    goal_preview,
+    goals_page,
+    milestone_preview,
+    overview_work,
+)
 from legion.reports._dashboard_history import (
     HISTORY_EMPTY,
     MarkdownText,
-    history_detail,
     history_filters,
+    history_lines,
     history_rows,
 )
 from legion.reports._dashboard_lists import backlog_page, backlog_preview
-from legion.reports._dashboard_roadmap import ROLES, list_badge, project_display
+from legion.reports._dashboard_roadmap import list_badge, project_display
 from legion.reports._dashboard_view import (
     GUARDIAN_REPAIR_DETAIL,
     GUARDIAN_REPAIR_MARK,
@@ -97,6 +102,8 @@ from legion.services.post.letters import InboxListing, OwnerAnswers, PostError
 from legion.services.stores import Stores
 
 ASSETS = files("legion.host")
+SCRIPT_PARTS = ("base", "text", "open", "overview", "lists", "files", "menu", "service")
+SCRIPT = "\n".join(ASSETS.joinpath("dashboard", f"{part}.js").read_text("utf-8") for part in SCRIPT_PARTS)  # file-ok: Legion's own package
 PALETTE = "".join(f"--{role}:{color};" for role, color in DASHBOARD_COLORS.items())
 LIMITS_TTL = 300
 _EMPTY_DISPLAY_VALUES = (None, "", [], {})
@@ -128,7 +135,7 @@ PAGE = (
     .read_text("utf-8")  # file-ok: Legion's own package
     .replace("{style}", ASSETS.joinpath("dashboard.css").read_text("utf-8"))  # file-ok: Legion's own package
     .replace("{palette}", PALETTE)
-    .replace("{script}", ASSETS.joinpath("dashboard.js").read_text("utf-8"))  # file-ok: Legion's own package
+    .replace("{script}", SCRIPT)
     .replace('"{resetCountdown}"', json.dumps(RESET_COUNTDOWN))
     .replace('["{resetUnits}"]', json.dumps([asdict(unit) for unit in RESET_UNITS]))
     .replace('"{limitsInterval}"', str(LIMITS_TTL * 1000))
@@ -534,7 +541,7 @@ class DashboardDoor:
         data["problems"] = [problem.model_dump(mode="json", exclude_none=True) for problem in reading.data.work_problems]
         answer = Answer(ok=True, data=data, warnings=reading.warnings)
         repairs = {"ids": sorted(guardian_repair_ids(reading.data)), "mark": GUARDIAN_REPAIR_MARK, "detail": GUARDIAN_REPAIR_DETAIL}
-        display = {"known": reading.data.known, "work": browser_work(reading.data), "roles": ROLES, "guardian_repairs": repairs, "quiet": sorted(quiet_ids(reading.data))}
+        display = {"known": reading.data.known, "work": browser_work(reading.data), "guardian_repairs": repairs, "quiet": sorted(quiet_ids(reading.data))}
         display["overview"] = browser_overview(WorkCells(reading.data))
         answers: dict[str, dict[str, str]] | None = None
         if self.answers is not None:
@@ -553,7 +560,7 @@ class DashboardDoor:
                 "filters": [asdict(entry) for entry in artifacts.filters],
             }
         if reading.data.project_documents is not None:
-            display["documents"] = document_rows(reading.data)
+            display["documents"] = document_rows(reading.data, browser=True)
         if (details := reading.data.project) is not None:
             packs = packs_by_item(artifacts)
             project = project_display(details, packs, terminal=False)
@@ -561,7 +568,8 @@ class DashboardDoor:
             if (text := details.opened_words.get("text")) is not None:
                 words["text"] = MarkdownText(text)
             today = reading.data.read_at.astimezone().date()
-            backlog = backlog_page(details, today)
+            goals = goals_page(details, project)
+            backlog = backlog_page(details, today, packs=packs)
             preview = {}
             if opened := backlog_preview(details, today):
                 preview = {
@@ -571,25 +579,22 @@ class DashboardDoor:
                     "error": opened.error,
                 }
             display["project"] = {
-                "goals": {entry.goal.id: {"steps": entry.steps, "notes": entry.notes, "badge": entry.badge} for entry in project.goals},
                 "goals_page": {
-                    **vars(goals_page(details, project)),
-                    "preview": goal_preview(details, project, today),
+                    **vars(goals),
+                    "preview": goal_preview(details, project, today, browser=True),
+                    "milestone": milestone_preview(details, today),
                     "requested": details.opened_work,
                     "problems": details.roadmap.problems if place.startswith(details.id + "/goals") else [],
                 },
-                "top": project.top,
-                "milestone": project.milestone,
+                "in_work": overview_work(details, project, goals, today),
                 "backlog": {**vars(backlog), "preview": preview},
-                "closing": project.closing,
-                "milestone_states": project.milestone_states,
                 "opened_words": words if not preview else {},
                 "packs_by_item": packs,
             }
             if details.history is not None:
                 opened = details.history.opened
-                content = history_detail(details)
-                rows = history_rows(details, today, artifacts.links, content)
+                content = history_lines(opened.text, browser=True) if opened and opened.text is not None else []
+                rows = history_rows(details, today, artifacts.links, content, browser=True)
                 display["history"] = {
                     "rows": rows,
                     "filters": history_filters(rows),

@@ -1006,11 +1006,11 @@ Service ────────────────────────
 
 ## The quiet style of the dashboard
 
-**Built.** The live browser shares the terminal palette. Browser sections have quiet headings and row rules. Only current Needs you requests tint their section. Under [another address](dashboard.md#from-another-address), the sign-in is one centred column 380 pixels wide on the page background: an amber `◆`, `LEGION` spaced out in cyan, the token field, a full-width Sign in button, the HTTP warning when it applies, the error in red and a muted hint. Once signed in, a muted line above the page says "Signed in with" and the token's name, with a framed Sign out button at the right. The quiet line appears when the page has neither current requests nor letters that need the owner. The terminal draws the current requests in an amber frame and keeps the other frames grey. The page list counts running work and current requests.
+**Built.** The live browser shares the terminal palette. Browser sections have quiet headings and row rules. Only current Needs you requests tint their section. Under [another address](dashboard.md#from-another-address), the sign-in is one centred column 380 pixels wide on the page background: an amber `◆`, `LEGION` spaced out in cyan, the token field, a full-width Sign in button, the HTTP warning when it applies, the error in red and a muted hint. Once signed in, a muted line at the end of the page menu says "Signed in with" and the token's name, with Sign out below. The quiet line appears when the page has neither current requests nor letters that need the owner. The terminal draws the current requests in an amber frame and keeps the other frames grey. The page list counts running work and current requests.
 
 The Project and All work overviews and the five project lists are built in the browser and terminal. The decisions on individual features still apply. What is undecided stands under [Open points](#open-points).
 
-**Built.** A row, card or heading that lights up under the pointer, when chosen or with keyboard focus has round corners and room around its text, and the text does not move. The line between two rows starts and ends with the text. The lit box is 12 pixels wider on each side, and the lines directly above and below it are hidden. An artifact's star shares its row's highlight. On wide screens, the details leave room for the highlighted row. [On a phone](#on-a-phone) the page list and the sections fold.
+**Built.** A row, card or heading that lights up under the pointer, when chosen or with keyboard focus has round corners and room around its text, and the text does not move. The line between two rows starts and ends with the text. The lit box is 12 pixels wider on each side, and the lines directly above and below it are hidden. An artifact's star shares its row's highlight. On wide screens, the details leave room for the highlighted row. [On a phone](#on-a-phone) the page list opens from the fixed bar, and the sections fold.
 
 **Built.** The current layout shows the [milestone in work and the paused and planned goal counts](dashboard.md#one-project), and [what a window on Stand by is waiting for](dashboard.md#each-window).
 
@@ -1123,7 +1123,7 @@ These are the browser's values in pixels. The font is `"Segoe UI", system-ui, sa
 
 | Place | Distance |
 | --- | --- |
-| Page edge | 18 above, 28 at the sides, 40 below. On a phone 16 |
+| Page edge | 18 above, 28 at the sides, 40 below. On a phone 12 above, 16 at the sides, 32 below |
 | Page title to what follows | 16 |
 | Two columns of an overview | 5 to 3, 44 between them, at least 400 and 240 |
 | List and preview | 5 to 7, 44 between them, at least 300 and 420 |
@@ -1139,11 +1139,11 @@ One Row line of 1 pixel separates rows. The last row of a group has none.
 
 ### The overviews: All work and Project
 
-**Built navigation.** The browser starts the page list at 210 pixels and remembers its width across reloads when browser storage is available. Drag its edge or focus the separator and use Left and Right. Double-click the edge to reset it. Home and End move it to the limits. It takes 130 to 480 pixels and leaves at least 300 for the content. At 700 pixels and below the list [folds into one line](#on-a-phone) above the page. Names wrap between words. A long word ends in an ellipsis, and hovering shows the full name.
+**Built navigation.** The browser starts the page list at 240 pixels and remembers its width across reloads when browser storage is available. Drag its edge or focus the separator and use Left and Right. Double-click the edge to reset it. Home and End move it to the limits. It takes 130 to 480 pixels and leaves at least 300 for the content. At 700 pixels and below a [fixed bar](#on-a-phone) opens the page list. Names wrap between words. A long word ends in an ellipsis, and hovering shows the full name.
 
 The browser has no frames around the sections of All work, a project or a Guardian. Needs you, account limits and Guardian windows have frames. The terminal has the same sections in the same places, each in a quiet frame with its title in the frame line. In All work, Limits and Now are only headings above their boxes.
 
-The page order under a project is Goals, Backlog, Documents, Artifacts, History. Beside a name, an amber count after `◆` says how much needs the owner, and a cyan one how much runs. `?` means the running count is unknown. The drawings leave this list out, and Inbox too.
+A press on a project or Guardian expands its pages in the menu and keeps the current page in view. A project has Overview, Goals, Backlog, Documents, Artifacts and History. A Guardian has Overview and Artifacts. Beside a name, an amber count after `◆` says how much needs the owner, and a cyan one how much runs. `?` means the running count is unknown. The wide frame marks the current page and shows the owner above its title.
 
 **Needs you** stands directly below the page title over the full width. When nothing waits, one Quiet line "Nothing needs you" stands at the same place, without a frame. The columns below start at the same height as each other in both cases. A question opens its full text in the panel at the right. Browser answers go below the title and context in the row and below the question and link in the panel. Buttons wrap, and on a phone each takes the full row. A sent answer uses a green check and muted status text. A changed question has an amber notice above its choices.
 
@@ -1275,10 +1275,10 @@ Today  29 December ────────                 │ Newsletter      
 
 **Built.** In a browser window up to 700 pixels wide:
 
-- The page list is one line with the current page and its counts. Long names shorten with an ellipsis and keep their full spoken name. Tap that line again or choose a page to close the list. A refresh that removes the focused item returns focus to that line.
+- The 56 px bar stays above the content. It shows the page title and, on a second line, the project in grey or the Guardian in pink. All work has one line. The menu opens below the bar, with the current owner expanded and the current page marked. In a detail, the arrow takes the menu button's place. Scrollbars are hidden and controls have at least 44 px to press.
 - A hover look shows only where a real pointer hovers. On a touch screen a press shows the same rounded background, which goes when the finger lifts and replaces the browser's own tap highlight; keyboard focus and the selected row stay.
 - A tap on a section heading folds or opens the section. Its contents line up with the heading text. The open or closed state stays through a refresh, even if sections move. A tap or an artifact search saves the new state across reloads.
-- Needs you starts open, and so does the first project or section with running work. A list page opens its first section. The rest starts closed and shows its number or the one thing that matters: Limits shows the lowest one.
+- Needs you starts open, with each request showing just its title. Now starts open on All work and Guardian overviews when work is running. On a project overview, Now starts closed. Project rows in Now start closed and show the name, running and late counts, and a short preview. Expanded titles stay in place when you switch rows. A closed Limits section shows its lowest remaining percentage.
 
 Wider windows fold nothing.
 
@@ -1288,7 +1288,7 @@ The layout inside the page follows the space left for its content:
 | --- | --- |
 | Two columns do not fit in [their smallest widths](#text-and-space): below 684 for an overview, 640 for Goals and 764 for Backlog | The columns of an overview stack. The preview covers the list, and × goes back to it |
 | Now is narrower than 700 | The rows of runs leave out Guardian and account |
-| Content up to 700 pixels wide | The preview covers the whole page. In every row of a list the state moves below the text. Needs you leaves out the Guardian. The milestones of the goal stand below each other. On a phone, All work stacks Needs you, any Inbox, Now, Accounts at work and Limits |
+| Content up to 700 pixels wide | The preview covers the whole page. List states move below the text. History keeps the state at the right edge. Needs you leaves out the Guardian. The milestones of the goal stand below each other. On a phone, All work stacks Needs you, any Inbox, Now, Accounts at work and Limits |
 
 In the terminal a list or a left column needs 43 columns, a preview, and a right column 33, with 2 between them. Beside the list of pages that fits [from 100 columns](dashboard.md#width). Below that the columns stack and the preview covers the list. Filters wrap to the next line. Tight limits boxes and rows use the steps of [Console output](console.md#width). Limits boxes take up to 36 columns each. In plain text the heading still shows the tool and the account rows still spell out their kinds.
 
@@ -1427,7 +1427,7 @@ Today 3  Yesterday 1  [Week 4]  All 24  Custom range
 
 ### A Guardian and Inbox
 
-**Built.** Needs you spans the Guardian page and includes that Guardian's letters. Below it, Windows uses the same cards as All work, adding project links and the whole story. Full stories in the cards and conversation details have a stronger first line, 1.5 line height and 10 pixels between paragraphs. Now groups the runs by project. Accounts at work lists overseer accounts first, then worker accounts and their active run counts. The Needs you box leaves 26 pixels below it. On a phone the columns stack and the sections fold.
+**Built.** Needs you spans the Guardian page and includes that Guardian's letters. Below it, Windows uses the same cards as All work, adding project links and the whole story. Full stories on wider screens have a stronger first line, 1.5 line height and 10 pixels between paragraphs. Phone stories use the same grey for the opening line and the rest of the story. Now groups the runs by project. Accounts at work lists overseer accounts first, then worker accounts and their active run counts. The Needs you box leaves 26 pixels below it. On a phone the columns stack and the sections fold.
 
 Inbox uses quiet headings and the same row spacing, separators and hover as other browser lists. It shows the reason for each letter that needs the owner and says where to read and answer it.
 

@@ -50,6 +50,7 @@ def add_artifacts_tool(server: FastMCP) -> None:
             "create needs a title. set changes only the fields you pass. "
             "An empty description or tag list clears that field. add_file and replace_file take either an absolute local path or text. "
             "For text in add_file, also give a name. "
+            "A file name may be a path with /, at most three folders deep; a folder exists through its files. "
             "All actions but list and create need id (list takes it to show one artifact). rename_file, replace_file and remove_file need the file's exact name, "
             "rename_file also new_name; add_file with path may omit name. "
             "Deleting, replacing or removing is final. Ask the owner before deleting an artifact or removing a file. tag only continues a paged list."
