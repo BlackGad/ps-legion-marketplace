@@ -71,5 +71,6 @@ def settings_status(home: Path, checks: Checks | None = None) -> SettingsStatus:
             checks.repair(IssueCode.SETTINGS_INVALID, "Settings", DAMAGE_HINT, "install")
         else:
             for problem in reading.problems:
-                checks.manual(IssueCode.SETTINGS_INVALID, "Settings", problem["problem"], f"{problem['fix'].rstrip('.')}. File: {path}")
+                separator = "\n" if "\n" in problem["fix"] else " "
+                checks.manual(IssueCode.SETTINGS_INVALID, "Settings", problem["problem"], f"{problem['fix'].rstrip('.')}.{separator}File: {path}")
     return SettingsStatus(settings, tools or [], reading.problems, tools is not None, reading.has_retired_settings)

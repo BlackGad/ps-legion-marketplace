@@ -1,6 +1,5 @@
 import re
 from collections.abc import Callable
-from contextlib import suppress
 from typing import Optional
 
 import click
@@ -95,7 +94,7 @@ def account_signin(context: click.Context, account_id: str) -> None:
             _pool.forget(home, agent, worker)
             forget_reading(home, agent, worker)
     except (AccountError, LauncherError, WorkerError, _settings_io.SettingsError, ValueError, OSError) as error:
-        click.echo(error_line(str(error)), err=True)
+        click.echo(error_line(str(error), multiline=isinstance(error, _settings_io.SettingsChoicesError)), err=True)
         context.exit(1)
 
 
@@ -111,12 +110,10 @@ def _account_add_tool(context: click.Context, tool: str | None, account_id: str 
         if tool is not None and load_tool_descriptor(tool) is not None:
             return tool
         tools = load_tools()
-        settings = None
-        with suppress(_settings_io.SettingsError):
-            settings = _settings_io.load_or_empty(context.meta["session_home"])
+        settings = _settings_io.load_or_empty(context.meta["session_home"])
         guidance = account_guidance(tools, legion=legion, settings=settings)
-    except (OSError, ValueError, ToolInstallError) as error:
-        click.echo(error_line(str(error)), err=True)
+    except (OSError, ValueError, ToolInstallError, _settings_io.SettingsError) as error:
+        click.echo(error_line(str(error), multiline=isinstance(error, _settings_io.SettingsChoicesError)), err=True)
         context.exit(1)
     if tool is None:
         click.echo("\n".join(guidance), err=True)
@@ -201,22 +198,14 @@ def account_add(
         StepResult,
         apply,
     )
-    from legion.core._settings_models import resolve_worker
-    from legion.core._validate import shared_signin_account
     from legion.services.accounts import _accounts
-    from legion.services.lifecycle._account_guidance import shared_signin_guidance
     from legion.services.lifecycle._errors import ERRORS
     from legion.services.lifecycle._home_files import add_notes_step
 
     home = context.meta["session_home"]
 
     def foundry() -> list[str]:
-        settings = _settings_io.load_or_empty(home)
-        descriptor = _accounts.get_tool(tool)
-        if not list_only and (occupied := shared_signin_account(settings, descriptor, resolve_worker(settings, None))):
-            click.echo("\n".join(shared_signin_guidance(descriptor, occupied.id, owner_hint(context)).lines()))
-            return context.exit(1)
-        name = account_id or _accounts.next_id(home, settings, tool)
+        name = account_id or _accounts.next_id(home, _settings_io.load_or_empty(home), tool)
         change = _accounts.prepare_foundry(home, name, tool, endpoint, list(deployments), default_model, list(aliases), standard, list_only)
         if isinstance(change, list):
             return change

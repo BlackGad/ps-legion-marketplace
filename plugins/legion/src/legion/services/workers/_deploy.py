@@ -227,6 +227,12 @@ def _refuse_runs(home: Path, alias: str, accounts: dict[str, str], *, locked: bo
         raise WorkerError(f"worker {alias} has runs to settle: {', '.join(sorted(runs))}; collect them, then run this again.")
 
 
+class EnrolledAliasError(WorkerError):
+    def __init__(self, alias: str, identity: str) -> None:
+        super().__init__(_setup.OTHER_HOST.format(w=alias))
+        self.identity = identity
+
+
 def _inspect_hello(alias: str, probe: _ssh.SystemProbe, record: Worker | None, *, required: bool) -> _setup.Hello:
     before = _setup.Hello() if probe.launcher_present is False else _setup.deploy_hello(alias, probe.system, recorded=record is not None)
     if before.protocol is not None and before.protocol > int(_setup.PROTOCOL):
@@ -235,7 +241,7 @@ def _inspect_hello(alias: str, probe: _ssh.SystemProbe, record: Worker | None, *
         if not _ssh.probe_identity(alias, probe.system, record.identity if record else None, required=required):
             raise WorkerError((_setup.DIFFERENT_MACHINE if record else _setup.OTHER_HOST).format(w=alias))
     elif record is None and before.identity is not None:
-        raise WorkerError(_setup.OTHER_HOST.format(w=alias))
+        raise EnrolledAliasError(alias, before.identity)
     elif record is not None and before.identity != record.identity and (before.identity is not None or record.os is not None or required):
         raise WorkerError(_setup.DIFFERENT_MACHINE.format(w=alias))
     return before
